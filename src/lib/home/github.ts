@@ -15,6 +15,7 @@ import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { mcpState } from '#lib/stores/mcpServers.svelte.ts';
 import type { FetchSkip } from '#lib/home/fetchedCards.svelte.ts';
+import { _resetForTests as resetOwnerLogin, ownerLogin } from '#lib/github/requests.ts';
 
 export type GitHubPreset = 'issues_from_others' | 'prs_to_review' | 'prs_from_others';
 
@@ -174,10 +175,6 @@ export function parseOutcome<T>(outcome: McpCallOutcome): T {
 }
 
 // ── Replies (v1.12.0) ───────────────────────────────────────────────────
-
-interface MeReply {
-	login: string;
-}
 
 interface RepoSearchReply {
 	items?: { full_name: string; archived?: boolean }[];
@@ -380,7 +377,7 @@ export async function fetchGitHub(
 	const notice = serverNotice();
 	if (notice) return { skip: notice };
 	const config = { ...DEFAULT_GITHUB_CONFIG, ...(raw as Partial<GitHubConfig>) };
-	const { login } = await callTool<MeReply>('get_me', {});
+	const login = await ownerLogin();
 	const items =
 		config.preset === 'issues_from_others'
 			? await fetchIssues(config, login, now)
@@ -402,4 +399,5 @@ export async function readIssueBody(repo: string, number: number): Promise<strin
 
 export function _resetForTests(): void {
 	repoCache.clear();
+	resetOwnerLogin();
 }
