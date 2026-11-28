@@ -224,3 +224,28 @@ Three subtask cards run, then fold away behind **Show N steps** with a **Report*
 - Tests swap Redis for an in-memory map in `test/setup.ts` …
 
 Read more: code-subtasks
+
+## Ask Haruspex to look into an issue from your phone
+
+Comment on an issue in one of your repositories, from GitHub's app or anywhere else. Haruspex picks it up within a few minutes, reads the code in a fresh worktree of your checkout and posts what it finds on the issue.
+
+Tab: Jobs
+Required settings: Settings → MCP servers → GitHub, started; a GitHub requests job listing the repository and your checkout of it
+
+Prompt:
+
+> /haruspex investigate the export button does nothing on Safari since 2.3
+
+Example output:
+
+A comment appears on the issue: **Haruspex** · Picked up on `desk`. Investigating. A few minutes later a second one follows:
+
+> **What the issue reports**: clicking Export on Safari does nothing.
+>
+> **Where it happens**: `src/export/download.ts:31`, where the file is saved with `showSaveFilePicker`.
+>
+> **Likely cause**: Safari has no `showSaveFilePicker`, and the call throws before the fallback runs. Fairly sure: 2.3 is when the picker was added.
+>
+> **Suggested fix**: check `'showSaveFilePicker' in window` first, and use the `<a download>` path otherwise.
+
+Read more: github-requests, job-types

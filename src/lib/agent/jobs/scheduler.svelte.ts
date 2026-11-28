@@ -120,11 +120,17 @@ async function processDueJob(job: JobSummary, now: number): Promise<void> {
  * Settings → General → Home tab is off. Nobody would see its result, so its
  * scheduled run is skipped; Run now in the Jobs tab still runs it. A pinned
  * job, or one a card was given (Add card → Use a job), is the user's own and
- * keeps its schedule. Research by email always runs: its answer goes by
- * email, so nobody needs the card to see it.
+ * keeps its schedule. Research by email and GitHub requests always run:
+ * their answers go by email or to GitHub, so nobody needs the card to see them.
  */
 async function pausedWithHome(job: JobSummary): Promise<boolean> {
-	if (getSettings().homeTab || job.job_type === 'email_research') return false;
+	if (
+		getSettings().homeTab ||
+		job.job_type === 'email_research' ||
+		job.job_type === 'github_requests'
+	) {
+		return false;
+	}
 	const jobId = job.id;
 	await loadHomeCards();
 	return getHomeCards().some(

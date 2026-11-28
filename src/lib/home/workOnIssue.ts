@@ -4,29 +4,13 @@
  * or a new guided-planning job filled in from it, unsaved. The checkout is
  * the newest saved Code session whose folder's `origin` is the repo.
  */
-import { invoke } from '@tauri-apps/api/core';
-import { listCodeSessions } from '#lib/code/db.ts';
+import { checkoutOf } from '#lib/code/checkoutOf.ts';
 import { getJobType } from '#lib/agent/jobs/types/index.ts';
 import { readIssueBody, type GitHubItem } from '#lib/home/github.ts';
 import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 import { openCodeSessionAt } from '#lib/stores/code.svelte.ts';
 import { newJobDraft } from '#lib/stores/jobsTabSelection.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
-
-/** The newest saved Code session's folder that is a checkout of `repo`, or null. */
-async function checkoutOf(repo: string): Promise<string | null> {
-	const saved = await listCodeSessions();
-	// Host folders only: a WSL session's root is a path inside its distro.
-	const roots = [
-		...new Set(
-			saved
-				.filter((s) => !s.wsl_distro)
-				.sort((a, b) => b.updated_at - a.updated_at)
-				.map((s) => s.root)
-		)
-	];
-	return invoke<string | null>('code_checkout_find', { repo, roots });
-}
 
 /** The checkout and the issue's body, or null after telling the user why not. */
 async function prepare(item: GitHubItem): Promise<{ root: string; body: string } | null> {

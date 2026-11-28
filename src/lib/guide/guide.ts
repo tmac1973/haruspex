@@ -46,6 +46,7 @@ const ORDER = [
 	'jobs',
 	'job-types',
 	'email-research',
+	'github-requests',
 	'3d-models',
 	'memory',
 	'images',

@@ -371,7 +371,10 @@ fn client_page() -> Response {
     // The hostname comes from the OS rather than from a request, but it is
     // still interpolated into a page, and "trusted enough" is how injection
     // happens.
-    let page = CLIENT_HTML.replace("{{host}}", &crate::text_util::escape_xml(&host_name()));
+    let page = CLIENT_HTML.replace(
+        "{{host}}",
+        &crate::text_util::escape_xml(&crate::host_util::host_name()),
+    );
     no_cache(Html(page).into_response())
 }
 
@@ -408,18 +411,6 @@ fn no_cache(mut response: Response) -> Response {
         "no-store, must-revalidate".parse().expect("static header"),
     );
     response
-}
-
-/// Whose computer this is, for the notice on the page. Best effort by design —
-/// the fallback still says something true.
-fn host_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this computer".to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -968,7 +959,11 @@ mod http_tests {
             assert_eq!(page.status(), 200);
             // No cookie: it would outlast the setting that let this computer in.
             assert!(page.headers().get("set-cookie").is_none());
-            assert!(page.text().await.unwrap().contains(&host_name()));
+            assert!(page
+                .text()
+                .await
+                .unwrap()
+                .contains(&crate::host_util::host_name()));
             running.stop();
         }
     }
@@ -1124,7 +1119,7 @@ mod http_tests {
         assert!(body.contains("You need a link"));
         // No chat box, and nothing about the machine or who owns it.
         assert!(!body.contains("id=\"composer\""));
-        assert!(!body.contains(&host_name()));
+        assert!(!body.contains(&crate::host_util::host_name()));
         running.stop();
     }
 
@@ -1177,7 +1172,10 @@ mod http_tests {
         let body = page.text().await.unwrap();
         assert!(body.contains("id=\"composer\""));
         // The notice naming whose machine this is must survive templating.
-        assert!(body.contains(&host_name()), "hostname not interpolated");
+        assert!(
+            body.contains(&crate::host_util::host_name()),
+            "hostname not interpolated"
+        );
         assert!(!body.contains("{{host}}"));
         running.stop();
     }

@@ -14,7 +14,7 @@ import type { JobType } from '#lib/stores/jobs.svelte.ts';
 
 export interface ChainRunFacts {
 	status: JobRunStatus;
-	trigger: 'manual' | 'scheduled' | 'chained' | 'email';
+	trigger: 'manual' | 'scheduled' | 'chained' | 'email' | 'github';
 	/** Each step's output, in order. */
 	stepOutputs: (string | null)[];
 }
