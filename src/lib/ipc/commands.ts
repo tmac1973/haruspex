@@ -563,6 +563,7 @@ export const IPC = {
 	start_whisper: 'start_whisper',
 	stop_recording: 'stop_recording',
 	stop_server: 'stop_server',
+	system_host_name: 'system_host_name',
 	task_cancel: 'task_cancel',
 	task_create: 'task_create',
 	task_list: 'task_list',

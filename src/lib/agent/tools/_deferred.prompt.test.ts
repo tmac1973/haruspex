@@ -157,9 +157,11 @@ describe('the system prompt with deferred families', () => {
 	});
 
 	// The Code tab was 16 KB until the jobs family (propose_job) took it 44
-	// bytes past: it had been 9 bytes short of it.
-	it('keeps the schemas and index under 20 KB in Chat and 17 KB in the Code tab', () => {
-		expect(size(resolveTurnTools(CHAT))).toBeLessThan(20 * 1024);
+	// bytes past: it had been 9 bytes short of it. Chat was 20 KB until the
+	// github-requests guide page, in haruspex_docs' list of pages, took it 1
+	// byte past.
+	it('keeps the schemas and index under 20.25 KB in Chat and 17 KB in the Code tab', () => {
+		expect(size(resolveTurnTools(CHAT))).toBeLessThan(20.25 * 1024);
 		expect(size(resolveTurnTools(CODE))).toBeLessThan(17 * 1024);
 	});
 });

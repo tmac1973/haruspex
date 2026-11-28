@@ -157,7 +157,8 @@ describe('tool families', () => {
 		expect(chatAll.some((s) => s.function.name === 'video_cut')).toBe(true);
 		expect(codeAll.some((s) => s.function.name === 'make_asset')).toBe(true);
 		// 18.25: recall_result joined every core (about 420 bytes).
-		expect(size(chatAll, false)).toBeLessThan(18.25 * 1024);
+		// 18.5: the github-requests guide page, in haruspex_docs' page list.
+		expect(size(chatAll, false)).toBeLessThan(18.5 * 1024);
 		// 14.75: fs_read_image joined the Code tab's core (about 320 bytes).
 		// 15.25: show_preview, the Web preview helper's tool, is on by default.
 		// 15.75: recall_result.

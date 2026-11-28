@@ -24,6 +24,7 @@ mod file_util;
 mod fs_tools;
 mod hardware;
 mod hash_util;
+mod host_util;
 mod http_util;
 mod image_cache;
 mod image_engine;
@@ -901,6 +902,7 @@ pub fn run() {
             code_tools::job_worktree::job_worktree_create,
             code_tools::job_worktree::job_worktree_branch,
             code_tools::job_worktree::job_worktree_remove,
+            host_util::system_host_name,
             skills::skills_list,
             skills::skill_read,
             skills::skill_read_file,
