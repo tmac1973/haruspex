@@ -413,7 +413,13 @@ describe('trusted servers', () => {
 		updateSettings({
 			inferenceBackend: {
 				...getSettings().inferenceBackend,
-				remoteServerUrls: ['http://192.168.1.20:8080/', 'https://api.example.com']
+				remoteServers: ['http://192.168.1.20:8080', 'https://api.example.com'].map((url) => ({
+					url,
+					name: '',
+					apiKeyId: null,
+					hidden: false,
+					models: {}
+				}))
 			}
 		});
 		render(CamerasSection);

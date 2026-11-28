@@ -8,6 +8,7 @@
  */
 
 import { getSettings } from '#lib/stores/settings.ts';
+import { serverKeyId } from '#lib/stores/savedServers.ts';
 import { hostOf, toolchestJson } from '#lib/toolchest/client.ts';
 import {
 	parseGenerationModels,
@@ -27,7 +28,7 @@ export function inferenceToolchest(): FoundToolchest | null {
 	if (inf.mode !== 'remote' || inf.remoteBackendKind !== 'llama-toolchest' || !baseUrl) {
 		return null;
 	}
-	return { baseUrl, apiKeyId: inf.remoteApiKeyId };
+	return { baseUrl, apiKeyId: serverKeyId(inf, baseUrl) };
 }
 
 /** The inference toolchest's host and how many `kind` models it has, or null for none. */

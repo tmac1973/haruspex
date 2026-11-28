@@ -7,13 +7,29 @@ const settings = vi.hoisted(() => ({
 		mode: 'remote',
 		remoteBaseUrl: 'http://box:3000',
 		remoteModelId: 'qwen3.8-flash',
-		remoteApiKeyId: 'k1',
 		remoteApiKey: 'inline-secret',
+		remoteServers: [
+			{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} },
+			{
+				url: 'https://openrouter.ai/api',
+				name: '',
+				apiKeyId: 'k2',
+				hidden: true,
+				models: {
+					'x/y': {
+						contextSize: 200000,
+						contextSource: 'probe',
+						vision: true,
+						visionSource: 'probe',
+						updatedAt: 1
+					}
+				}
+			}
+		],
 		remoteProfiles: {
 			openrouter: {
 				remoteBaseUrl: 'https://openrouter.ai/api',
 				remoteModelId: 'x/y',
-				remoteApiKeyId: 'k2',
 				remoteApiKey: 'sk-or'
 			}
 		}
@@ -52,7 +68,7 @@ describe('models', () => {
 					baseUrl: 'https://openrouter.ai/api',
 					modelId: 'x/y',
 					apiKeyId: 'k2',
-					contextSize: null
+					contextSize: 200000
 				}
 			},
 			apiKeys: [

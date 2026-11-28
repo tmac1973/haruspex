@@ -21,6 +21,16 @@
 		type ProbeResult
 	} from '#lib/inferenceProbe.ts';
 	import { isOpenRouterUrl } from '#lib/openrouter.ts';
+	import {
+		findServer,
+		listServers,
+		modelFacts,
+		serverKeyId,
+		withFacts,
+		withoutServer,
+		withServer,
+		withServerKey
+	} from '#lib/stores/savedServers.ts';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import ToggleField from '#lib/components/ToggleField.svelte';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -32,29 +42,22 @@
 
 	let { config, onConfigChange }: Props = $props();
 
-	// Mirror the config into local editable state. We commit back via
-	// onConfigChange after each meaningful user action (probe success,
-	// model selection, etc.) so the parent can persist. We capture the
-	// initial values once at mount — the form owns the editing state
-	// from that point forward and only sync down via the parent reload.
+	// The URL being edited and the model chosen are the form's own; the saved
+	// servers (their keys, and each model's context and vision) are read from
+	// `config.remoteServers` and changed through `#lib/stores/savedServers.ts`,
+	// committed with the rest of the config.
 	let baseUrl = $state(untrack(() => config.remoteBaseUrl));
-	// Saved server URLs the user can switch between. Seed from the active
-	// URL so upgrading users (who only ever had a single `remoteBaseUrl`)
-	// see it in the dropdown straight away and can add more alongside it.
-	let serverUrls = $state<string[]>(
-		untrack(() => {
-			const saved = config.remoteServerUrls ?? [];
-			if (config.remoteBaseUrl && !saved.includes(config.remoteBaseUrl)) {
-				return [...saved, config.remoteBaseUrl];
-			}
-			return [...saved];
-		})
-	);
 	let apiKey = $state(untrack(() => config.remoteApiKey));
-	let apiKeyId = $state<string | null>(untrack(() => config.remoteApiKeyId ?? null));
 	let modelId = $state(untrack(() => config.remoteModelId));
-	let manualContextSize = $state<number | ''>(untrack(() => config.remoteContextSize ?? ''));
-	let visionOverride = $state<boolean | null>(untrack(() => config.remoteVisionSupported));
+	/** A key picked for a URL not saved yet; saved with it on Add or Probe. */
+	let pendingKeyId = $state<string | null>(null);
+
+	const serverUrls = $derived(listServers(config).map((s) => s.url));
+	const savedServer = $derived(findServer(config, baseUrl));
+	const apiKeyId = $derived(savedServer ? savedServer.apiKeyId : pendingKeyId);
+	const facts = $derived(modelFacts(config, baseUrl, modelId));
+	const contextSize = $derived(facts?.contextSize ?? '');
+	const vision = $derived(facts?.vision ?? null);
 
 	let probing = $state(false);
 	let probeError = $state<string | null>(null);
@@ -68,17 +71,27 @@
 		probeResult?.models.some((m) => m.id === modelId && m.vision_supported !== null) ?? false
 	);
 
-	// Options shown in the Server URL dropdown. OpenRouter URLs are hidden
-	// (they have a dedicated backend option in InferenceSection). If the user
+	// Options shown in the Server URL dropdown. OpenRouter's entry is hidden
+	// (it has a dedicated backend option in InferenceSection). If the user
 	// has typed/edited a URL that isn't saved yet, surface it as the
 	// (selected) first option so the dropdown always reflects the active
 	// `baseUrl` — otherwise a `<select>` whose value matches no <option>
 	// renders blank.
 	let urlOptions = $derived(
-		baseUrl && !serverUrls.includes(baseUrl)
+		baseUrl && !savedServer
 			? [baseUrl, ...serverUrls.filter((u) => !isOpenRouterUrl(u))]
 			: serverUrls.filter((u) => !isOpenRouterUrl(u))
 	);
+	/** The dropdown's value: the saved spelling of the URL being edited. */
+	const selectedUrl = $derived(savedServer?.url ?? baseUrl);
+
+	/** `cfg` with the server at `url` saved, carrying a key picked before it was. */
+	function saveServer(cfg: InferenceBackendConfig, url: string): InferenceBackendConfig {
+		let next = withServer(cfg, url);
+		if (pendingKeyId && !serverKeyId(next, url)) next = withServerKey(next, url, pendingKeyId);
+		pendingKeyId = null;
+		return next;
+	}
 
 	function commit(partial: Partial<InferenceBackendConfig>) {
 		onConfigChange({ ...config, ...partial });
@@ -109,6 +122,9 @@
 	// --- "Detected capabilities" readout (llama-toolchest only) ----------
 	// Driven off the persisted `config` so it survives a settings reload, not
 	// just the moment after a probe.
+	const activeFacts = $derived(modelFacts(config, config.remoteBaseUrl, config.remoteModelId));
+	const activeContextSize = $derived(activeFacts?.contextSize ?? null);
+	const activeVision = $derived(activeFacts?.vision ?? null);
 	let showCaps = $derived(
 		config.remoteBackendKind === 'llama-toolchest' &&
 			(config.remoteReasoning !== null || config.remoteSampling !== null)
@@ -140,22 +156,21 @@
 
 	function addUrl() {
 		const url = baseUrl.trim();
-		if (!url || serverUrls.includes(url)) return;
-		serverUrls = [...serverUrls, url];
-		baseUrl = url;
-		commit({ remoteBaseUrl: url, remoteServerUrls: serverUrls });
+		if (!url || findServer(config, url)) return;
+		const next = saveServer(config, url);
+		baseUrl = findServer(next, url)?.url ?? url;
+		onConfigChange({ ...next, remoteBaseUrl: baseUrl });
 	}
 
 	function removeUrl() {
-		const next = serverUrls.filter((u) => u !== baseUrl);
-		serverUrls = next;
+		const next = withoutServer(config, baseUrl);
 		// Fall back to the first remaining saved URL (or blank) as the new
 		// active server.
-		const replacement = next[0] ?? '';
+		const replacement = listServers(next).find((s) => !isOpenRouterUrl(s.url))?.url ?? '';
 		baseUrl = replacement;
 		probeResult = null;
 		probeError = null;
-		commit({ remoteBaseUrl: replacement, remoteServerUrls: next });
+		onConfigChange({ ...next, remoteBaseUrl: replacement });
 	}
 
 	async function testConnection() {
@@ -164,46 +179,40 @@
 		try {
 			const result = await probeInferenceServer(baseUrl, apiKeyId, apiKey);
 			probeResult = result;
-			// Commit the normalized URL (the Rust side may have stripped
-			// a trailing slash or /v1 suffix), and pick a sensible default
-			// model: prefer the current selection if it's still in the
-			// list, otherwise take the first loaded model, otherwise the
-			// first model overall.
+			// Pick a sensible default model: prefer the current selection if
+			// it's still in the list, otherwise take the first loaded model,
+			// otherwise the first model overall.
 			const pick = pickProbedModel(result.models, modelId);
 			if (pick) {
 				modelId = pick.id;
 			}
-			// Use the probe's detected context size, or keep the manual
-			// value the user had previously entered.
-			if (result.default_context_size !== null && result.default_context_size !== undefined) {
-				manualContextSize = result.default_context_size;
-			}
-			// Vision: if the selected model carries a concrete flag, use it;
-			// otherwise leave the manual override alone.
 			const selectedModel = result.models.find((m) => m.id === modelId);
 			const caps = probedModelCaps(selectedModel);
-			if (caps.vision !== null) {
-				visionOverride = caps.vision;
-			}
-			// A successful probe means this URL is a working server — make
-			// sure it's in the saved list (swapping out the pre-normalization
-			// spelling if that's what was there) so list consumers like the
-			// Jobs tab see it without requiring an explicit "Add".
-			const probedInput = baseUrl;
+			// A successful probe means this URL is a working server: save it
+			// under the normalized URL the probe returned (the Rust side may
+			// have stripped a trailing slash or /v1), so list consumers like
+			// the Jobs tab see it without an explicit "Add". A pressed Probe
+			// replaces a context or vision typed by hand; nothing it didn't
+			// learn is cleared.
+			let next = saveServer(config, result.base_url);
+			next = withFacts(
+				next,
+				result.base_url,
+				modelId,
+				{
+					contextSize: caps.contextSize ?? result.default_context_size ?? null,
+					vision: caps.vision
+				},
+				'pressed-probe'
+			);
 			baseUrl = result.base_url;
-			if (!serverUrls.includes(result.base_url)) {
-				serverUrls = [...serverUrls.filter((u) => u !== probedInput), result.base_url];
-			}
-			commit({
+			onConfigChange({
+				...next,
 				remoteBaseUrl: result.base_url,
 				remoteApiKey: apiKey,
-				remoteApiKeyId: apiKeyId,
 				remoteModelId: modelId,
-				remoteContextSize: typeof manualContextSize === 'number' ? manualContextSize : null,
-				remoteVisionSupported: visionOverride,
 				remoteBackendKind: result.kind,
 				remoteEngine: result.engine ?? null,
-				remoteServerUrls: serverUrls,
 				...capabilityCommit(selectedModel, result.kind)
 			});
 		} catch (e) {
@@ -216,38 +225,30 @@
 
 	function onModelChange(newId: string) {
 		modelId = newId;
-		// If the newly selected model has its own context/vision metadata,
-		// auto-fill those fields.
+		// The newly selected model's own context and vision, when the probe
+		// reported them, are saved; a value typed by hand for it is kept.
 		const m = probeResult?.models.find((x) => x.id === newId);
 		const caps = probedModelCaps(m);
-		if (caps.contextSize !== null) {
-			manualContextSize = caps.contextSize;
-		}
-		if (caps.vision !== null) {
-			visionOverride = caps.vision;
-		}
-		commit({
+		onConfigChange({
+			...withFacts(config, baseUrl, newId, caps, 'auto-probe'),
 			remoteModelId: newId,
-			remoteContextSize: typeof manualContextSize === 'number' ? manualContextSize : null,
-			remoteVisionSupported: visionOverride,
 			...capabilityCommit(m, probeResult?.kind ?? null)
 		});
 	}
 
 	function onContextChange(val: string) {
 		const parsed = parseInt(val, 10);
-		if (!Number.isNaN(parsed) && parsed > 0) {
-			manualContextSize = parsed;
-			commit({ remoteContextSize: parsed });
-		} else {
-			manualContextSize = '';
-			commit({ remoteContextSize: null });
-		}
+		const size = !Number.isNaN(parsed) && parsed > 0 ? parsed : null;
+		onConfigChange(withFacts(config, baseUrl, modelId, { contextSize: size }, 'manual'));
 	}
 
 	function onVisionToggle(val: boolean) {
-		visionOverride = val;
-		commit({ remoteVisionSupported: val });
+		onConfigChange(withFacts(config, baseUrl, modelId, { vision: val }, 'manual'));
+	}
+
+	function onKeySelect(id: string | null) {
+		if (savedServer) onConfigChange(withServerKey(config, baseUrl, id));
+		else pendingKeyId = id;
 	}
 </script>
 
@@ -259,19 +260,14 @@
 				<select
 					class="url-select"
 					aria-label="Saved server URLs"
-					value={baseUrl}
+					value={selectedUrl}
 					onchange={(e) => selectUrl((e.target as HTMLSelectElement).value)}
 				>
 					{#each urlOptions as url (url)}
 						<option value={url}>{url}</option>
 					{/each}
 				</select>
-				<button
-					class="btn"
-					type="button"
-					onclick={removeUrl}
-					disabled={!serverUrls.includes(baseUrl)}
-				>
+				<button class="btn" type="button" onclick={removeUrl} disabled={!savedServer}>
 					Remove
 				</button>
 			</div>
@@ -288,7 +284,7 @@
 				class="btn"
 				type="button"
 				onclick={addUrl}
-				disabled={!baseUrl.trim() || serverUrls.includes(baseUrl.trim())}
+				disabled={!baseUrl.trim() || !!savedServer}
 			>
 				Add
 			</button>
@@ -303,13 +299,7 @@
 
 	<div class="field">
 		<label for="inf-api-key">API Key</label>
-		<ApiKeyPicker
-			selectedId={apiKeyId}
-			onSelect={(id) => {
-				apiKeyId = id;
-				commit({ remoteApiKeyId: id });
-			}}
-		/>
+		<ApiKeyPicker selectedId={apiKeyId} onSelect={onKeySelect} />
 		<p class="hint">
 			Only needed for servers that require authentication. Sent as
 			<code>Authorization: Bearer …</code>. Managed in Settings → API keys.
@@ -354,7 +344,7 @@
 				min="512"
 				step="512"
 				placeholder="e.g. 32768"
-				value={manualContextSize}
+				value={contextSize}
 				oninput={(e) => onContextChange((e.target as HTMLInputElement).value)}
 				readonly={contextDetected}
 			/>
@@ -371,7 +361,7 @@
 
 		<div class="field">
 			<ToggleField
-				checked={visionOverride === true}
+				checked={vision === true}
 				onchange={onVisionToggle}
 				title="This model supports vision (image input)"
 				description={visionDetected
@@ -414,13 +404,13 @@
 					<dt>Parallel</dt>
 					<dd>{config.remoteParallel} slot{config.remoteParallel === 1 ? '' : 's'}</dd>
 				{/if}
-				{#if config.remoteContextSize !== null}
+				{#if activeContextSize !== null}
 					<dt>Context</dt>
-					<dd>{config.remoteContextSize.toLocaleString()} tokens / request</dd>
+					<dd>{activeContextSize.toLocaleString()} tokens / request</dd>
 				{/if}
-				{#if config.remoteVisionSupported !== null}
+				{#if activeVision !== null}
 					<dt>Vision</dt>
-					<dd>{config.remoteVisionSupported ? 'supported' : 'not supported'}</dd>
+					<dd>{activeVision ? 'supported' : 'not supported'}</dd>
 				{/if}
 			</dl>
 			<p class="hint">

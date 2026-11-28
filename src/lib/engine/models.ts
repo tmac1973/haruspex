@@ -6,15 +6,22 @@
  */
 import { settingsModelName } from '#lib/code/backends.ts';
 import { probeInferenceServer } from '#lib/inferenceProbe.ts';
-import { getApiKeys, getSettings, type RemoteProfile } from '#lib/stores/settings.ts';
+import {
+	getApiKeys,
+	getSettings,
+	type InferenceBackendConfig,
+	type RemoteProfile
+} from '#lib/stores/settings.ts';
+import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import type { ModelsOp } from '#lib/engine/types.ts';
 
-const profileOut = (p: RemoteProfile | undefined) =>
+/** A stashed remote option, with its key and context from its saved server. */
+const profileOut = (inf: InferenceBackendConfig, p: RemoteProfile | undefined) =>
 	p && {
 		baseUrl: p.remoteBaseUrl,
 		modelId: p.remoteModelId,
-		apiKeyId: p.remoteApiKeyId ?? null,
-		contextSize: p.remoteContextSize ?? null
+		apiKeyId: serverKeyId(inf, p.remoteBaseUrl),
+		contextSize: modelFacts(inf, p.remoteBaseUrl, p.remoteModelId)?.contextSize ?? null
 	};
 
 export async function dispatchModels(op: ModelsOp): Promise<unknown> {
@@ -28,11 +35,11 @@ export async function dispatchModels(op: ModelsOp): Promise<unknown> {
 					model: settingsModelName(s),
 					baseUrl: inf.mode === 'remote' ? inf.remoteBaseUrl : null,
 					modelId: inf.mode === 'remote' ? inf.remoteModelId : null,
-					apiKeyId: inf.mode === 'remote' ? inf.remoteApiKeyId : null
+					apiKeyId: inf.mode === 'remote' ? serverKeyId(inf, inf.remoteBaseUrl) : null
 				},
 				profiles: {
-					generic: profileOut(inf.remoteProfiles?.generic) ?? null,
-					openrouter: profileOut(inf.remoteProfiles?.openrouter) ?? null
+					generic: profileOut(inf, inf.remoteProfiles?.generic) ?? null,
+					openrouter: profileOut(inf, inf.remoteProfiles?.openrouter) ?? null
 				},
 				apiKeys: getApiKeys().map((k) => ({ id: k.id, name: k.name }))
 			};

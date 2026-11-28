@@ -26,6 +26,7 @@ import {
 import { deleteSecret, keepSecret, secretStoreAvailable, setSecret } from '#lib/stores/secrets.ts';
 import { getJob, getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
 import { dbMutate } from '#lib/stores/dbCall.ts';
+import { serverKeyId } from '#lib/stores/savedServers.ts';
 
 export function apiKeySecretKey(id: string): string {
 	return `apikey:${id}`;
@@ -99,7 +100,8 @@ export async function migrateApiKeys(): Promise<void> {
 		if (now?.value === k.value) updateApiKey(k.id, { value: '', stored: true });
 	}
 	const inf = getSettings().inferenceBackend;
-	const listed = getApiKeys().find((k) => k.id === inf.remoteApiKeyId);
+	const activeKeyId = serverKeyId(inf, inf.remoteBaseUrl);
+	const listed = getApiKeys().find((k) => k.id === activeKeyId);
 	if (inf.remoteApiKey && listed?.stored) {
 		updateSettings({ inferenceBackend: { ...inf, remoteApiKey: '' } });
 	}

@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
 	getChatTemplateKwargs,
 	getSamplingParams,
+	recordFacts,
 	setActiveLocalModel,
+	setServerKey,
 	updateInferenceBackend,
 	updateSettings
 } from '#lib/stores/settings.ts';
@@ -19,10 +21,8 @@ function resetToLocalDefaults(): void {
 		mode: 'local',
 		remoteBaseUrl: '',
 		remoteApiKey: '',
-		remoteApiKeyId: null,
+		remoteServers: [],
 		remoteModelId: '',
-		remoteContextSize: null,
-		remoteVisionSupported: null,
 		remoteBackendKind: null,
 		remoteSampling: null,
 		remoteReasoning: null,
@@ -82,10 +82,14 @@ describe('resolveBackendDescriptor — remote', () => {
 			mode: 'remote',
 			remoteBaseUrl: 'http://localhost:1234/',
 			remoteApiKey: 'sk-abc',
-			remoteModelId: 'llama-3.3-70b-instruct',
-			remoteContextSize: 8192,
-			remoteVisionSupported: false
+			remoteModelId: 'llama-3.3-70b-instruct'
 		});
+		recordFacts(
+			'http://localhost:1234',
+			'llama-3.3-70b-instruct',
+			{ contextSize: 8192, vision: false },
+			'manual'
+		);
 		const d = resolveBackendDescriptor();
 		expect(d.kind).toBe('remote');
 		expect(d.baseUrl).toBe('http://localhost:1234'); // trailing slash stripped
@@ -103,7 +107,7 @@ describe('resolveBackendDescriptor — remote', () => {
 		updateInferenceBackend({
 			mode: 'remote',
 			remoteBaseUrl: 'http://localhost:1234',
-			remoteContextSize: null
+			remoteModelId: 'm'
 		});
 		expect(resolveBackendDescriptor().contextSize).toBe(32768);
 	});
@@ -112,8 +116,9 @@ describe('resolveBackendDescriptor — remote', () => {
 		updateInferenceBackend({
 			mode: 'remote',
 			remoteBaseUrl: 'http://localhost:1234',
-			remoteVisionSupported: null
+			remoteModelId: 'm'
 		});
+		recordFacts('http://localhost:1234', 'm', { contextSize: 8192 }, 'manual');
 		expect(resolveBackendDescriptor().vision).toBe(true);
 	});
 
@@ -159,12 +164,13 @@ describe('resolveBackendDescriptor — remote', () => {
 		updateInferenceBackend({
 			mode: 'remote',
 			remoteBaseUrl: 'http://localhost:1234',
-			remoteApiKey: 'sk-inline',
-			remoteApiKeyId: 'key_1'
+			remoteApiKey: 'sk-inline'
 		});
+		setServerKey('http://localhost:1234', 'key_1');
 		expect(resolveBackendDescriptor().apiKey).toBe('sk-store');
 		updateSettings({ apiKeys: [] });
-		updateInferenceBackend({ remoteApiKeyId: null });
+		setServerKey('http://localhost:1234', null);
+		expect(resolveBackendDescriptor().apiKey).toBe('sk-inline');
 	});
 
 	it('threads toolchest-discovered sampling and reasoning caps', () => {
@@ -341,11 +347,15 @@ describe('resolveBackendDescriptor — OpenRouter', () => {
 			remoteBaseUrl: 'https://openrouter.ai/api',
 			remoteApiKey: 'sk-or-test',
 			remoteModelId: 'openai/o3',
-			remoteContextSize: 200000,
-			remoteVisionSupported: false,
 			remoteBackendKind: 'openrouter',
 			openrouterReasoningEffort: null
 		});
+		recordFacts(
+			'https://openrouter.ai/api',
+			'openai/o3',
+			{ contextSize: 200000, vision: false },
+			'manual'
+		);
 		setOpenRouterCatalog([
 			{
 				id: 'openai/o3',
@@ -458,9 +468,9 @@ describe('resolveBackendDescriptor — per-job override', () => {
 		updateInferenceBackend({
 			mode: 'remote',
 			remoteBaseUrl: 'http://settings-server:9999',
-			remoteContextSize: 4096,
-			remoteVisionSupported: false
+			remoteModelId: 'm'
 		});
+		recordFacts('http://settings-server:9999', 'm', { contextSize: 4096, vision: false }, 'manual');
 		const d = resolveBackendDescriptor({ baseUrl: 'http://job-server:3000' });
 		expect(d.contextSize).toBe(4096);
 		expect(d.vision).toBe(false);

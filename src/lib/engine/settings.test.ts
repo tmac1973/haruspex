@@ -38,7 +38,7 @@ beforeEach(() => {
 			mode: 'local',
 			remoteBaseUrl: '',
 			remoteApiKey: 'inline',
-			remoteApiKeyId: null
+			remoteServers: []
 		},
 		apiKeys: [{ id: 'k1', name: 'OpenRouter', value: 'sk-or', stored: false }],
 		integrations: {
@@ -157,7 +157,7 @@ describe('settings.patch', () => {
 			mode: 'remote',
 			remoteBaseUrl: 'http://box:3000',
 			remoteApiKey: 'inline',
-			remoteApiKeyId: null
+			remoteServers: []
 		});
 	});
 

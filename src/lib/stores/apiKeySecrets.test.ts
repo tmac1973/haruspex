@@ -71,8 +71,11 @@ describe('inference API keys', () => {
 			apiKeys: [{ id: 'k1', name: 'Migrated', value: 'sk-old' }],
 			inferenceBackend: {
 				...getSettings().inferenceBackend,
+				remoteBaseUrl: 'http://box:3000',
 				remoteApiKey: 'sk-old',
-				remoteApiKeyId: 'k1'
+				remoteServers: [
+					{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} }
+				]
 			}
 		});
 		await migrateApiKeys();

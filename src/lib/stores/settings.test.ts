@@ -62,8 +62,7 @@ describe('inference backend settings', () => {
 			remoteBaseUrl: '',
 			remoteApiKey: '',
 			remoteModelId: '',
-			remoteContextSize: null,
-			remoteVisionSupported: null,
+			remoteServers: [],
 			remoteBackendKind: null
 		});
 	});
@@ -73,8 +72,7 @@ describe('inference backend settings', () => {
 		expect(s.inferenceBackend.mode).toBe('local');
 		expect(s.inferenceBackend.remoteBaseUrl).toBe('');
 		expect(s.inferenceBackend.remoteModelId).toBe('');
-		expect(s.inferenceBackend.remoteContextSize).toBeNull();
-		expect(s.inferenceBackend.remoteVisionSupported).toBeNull();
+		expect(s.inferenceBackend.remoteServers).toEqual([]);
 		expect(s.inferenceBackend.remoteBackendKind).toBeNull();
 	});
 
@@ -84,12 +82,12 @@ describe('inference backend settings', () => {
 			remoteApiKey: 'secret',
 			remoteModelId: 'qwen'
 		});
-		updateInferenceBackend({ remoteContextSize: 16384 });
+		updateInferenceBackend({ allowParallelInference: true });
 		const inf = getSettings().inferenceBackend;
 		expect(inf.remoteBaseUrl).toBe('http://host:8080');
 		expect(inf.remoteApiKey).toBe('secret');
 		expect(inf.remoteModelId).toBe('qwen');
-		expect(inf.remoteContextSize).toBe(16384);
+		expect(inf.allowParallelInference).toBe(true);
 	});
 });
 
@@ -100,8 +98,6 @@ describe('sampling profile resolution', () => {
 			remoteBaseUrl: '',
 			remoteApiKey: '',
 			remoteModelId: '',
-			remoteContextSize: null,
-			remoteVisionSupported: null,
 			remoteBackendKind: null
 		});
 		updateSettings({ thinkingEnabled: true });
@@ -528,8 +524,6 @@ describe('OpenRouter backend', () => {
 			remoteBaseUrl: 'https://openrouter.ai/api',
 			remoteApiKey: 'sk-or-test',
 			remoteModelId: 'openai/o3',
-			remoteContextSize: 200000,
-			remoteVisionSupported: false,
 			remoteBackendKind: 'openrouter',
 			openrouterKeyStatus: null,
 			openrouterKeyStatusAt: null,
@@ -793,67 +787,6 @@ describe('load-time Chat / Code / Shell split', () => {
 		expect((await loadWith({})).shellMaxIterations).toBe(40);
 		const set = await loadWith({ codeMaxIterations: 80, shellMaxIterations: 20 });
 		expect(set.shellMaxIterations).toBe(20);
-	});
-});
-
-describe('load-time remoteServerUrls seeding', () => {
-	// The store is a module singleton, so exercising load() requires a
-	// fresh module instance: prime localStorage, reset the registry, and
-	// dynamically re-import. The static import used by the other suites
-	// keeps pointing at the original instance, so they're unaffected.
-	let priorRaw: string | null;
-
-	beforeEach(() => {
-		priorRaw = localStorage.getItem(SETTINGS_KEY);
-	});
-
-	afterEach(() => {
-		if (priorRaw === null) {
-			localStorage.removeItem(SETTINGS_KEY);
-		} else {
-			localStorage.setItem(SETTINGS_KEY, priorRaw);
-		}
-		vi.resetModules();
-	});
-
-	const loadWith = async (inferenceBackend: Record<string, unknown>) =>
-		(await freshSettings({ inferenceBackend })).getSettings().inferenceBackend;
-
-	it('seeds the saved list from a legacy remoteBaseUrl', async () => {
-		const inf = await loadWith({ mode: 'remote', remoteBaseUrl: 'http://host:8080' });
-		expect(inf.remoteServerUrls).toEqual(['http://host:8080']);
-	});
-
-	it('does not duplicate a URL already in the list', async () => {
-		const inf = await loadWith({
-			mode: 'remote',
-			remoteBaseUrl: 'http://host:8080',
-			remoteServerUrls: ['http://host:8080', 'http://other:1234']
-		});
-		expect(inf.remoteServerUrls).toEqual(['http://host:8080', 'http://other:1234']);
-	});
-
-	it('appends an active URL missing from a non-empty list', async () => {
-		const inf = await loadWith({
-			mode: 'remote',
-			remoteBaseUrl: 'http://host:8080',
-			remoteServerUrls: ['http://other:1234']
-		});
-		expect(inf.remoteServerUrls).toEqual(['http://other:1234', 'http://host:8080']);
-	});
-
-	it('does not seed the OpenRouter URL', async () => {
-		const inf = await loadWith({
-			mode: 'remote',
-			remoteBaseUrl: 'https://openrouter.ai/api/v1',
-			remoteBackendKind: 'openrouter'
-		});
-		expect(inf.remoteServerUrls).toEqual([]);
-	});
-
-	it('leaves an empty config alone', async () => {
-		const inf = await loadWith({ mode: 'local', remoteBaseUrl: '' });
-		expect(inf.remoteServerUrls).toEqual([]);
 	});
 });
 

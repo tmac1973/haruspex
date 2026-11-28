@@ -1,0 +1,197 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/svelte';
+import type { InferenceBackendConfig, SavedServer } from '#lib/stores/settings.ts';
+import type { NormalizedModel, ProbeResult } from '#lib/inferenceProbe.ts';
+
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore()
+);
+
+const probe = vi.fn<(...args: unknown[]) => Promise<ProbeResult>>();
+vi.mock('#lib/inferenceProbe.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/inferenceProbe.ts')>()),
+	probeInferenceServer: (...args: unknown[]) => probe(...args)
+}));
+
+import InferenceBackendForm from './InferenceBackendForm.svelte';
+import { updateSettings } from '#lib/stores/settings.ts';
+import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
+
+const BOX = 'http://box:3000';
+const M = 'MiniMax-M3.1-Flash';
+
+function server(url: string, over: Partial<SavedServer> = {}): SavedServer {
+	return { url, name: '', apiKeyId: null, hidden: false, models: {}, ...over };
+}
+
+function config(over: Partial<InferenceBackendConfig> = {}): InferenceBackendConfig {
+	return {
+		mode: 'remote',
+		remoteBaseUrl: BOX,
+		remoteServers: [],
+		remoteApiKey: '',
+		remoteModelId: M,
+		remoteBackendKind: 'openai-compat',
+		remoteEngine: null,
+		remoteSampling: null,
+		remoteReasoning: null,
+		remoteParallel: null,
+		allowParallelInference: false,
+		openrouterKeyStatus: null,
+		openrouterKeyStatusAt: null,
+		openrouterReasoningEffort: null,
+		remoteProfiles: {},
+		...over
+	};
+}
+
+function model(id: string, over: Partial<NormalizedModel> = {}): NormalizedModel {
+	return {
+		id,
+		display_name: id,
+		context_size: null,
+		vision_supported: null,
+		loaded: true,
+		parallel: null,
+		reasoning: null,
+		sampling: null,
+		...over
+	};
+}
+
+function answer(models: NormalizedModel[], defaultContext: number | null = null) {
+	probe.mockResolvedValue({
+		base_url: BOX,
+		kind: 'openai-compat',
+		models,
+		default_context_size: defaultContext,
+		notes: '',
+		engine: null
+	});
+}
+
+/** The form, fed back each config it commits, as Settings → Inference does. */
+function form(start: InferenceBackendConfig) {
+	let current = start;
+	const props = {
+		config: current,
+		onConfigChange: (next: InferenceBackendConfig) => {
+			current = next;
+			view.rerender({ ...props, config: next });
+		}
+	};
+	const view = render(InferenceBackendForm, { props });
+	return { latest: () => current };
+}
+
+async function pressProbe() {
+	await fireEvent.click(screen.getByRole('button', { name: 'Probe connection' }));
+	await vi.waitFor(() => expect(screen.getByLabelText('Context size (tokens)')).toBeTruthy());
+}
+
+beforeEach(() => {
+	probe.mockReset();
+	updateSettings({
+		apiKeys: [
+			{ id: 'k1', name: 'MiniMax', value: 'sk-1' },
+			{ id: 'k2', name: 'Other', value: 'sk-2' }
+		]
+	});
+});
+
+describe('InferenceBackendForm', () => {
+	it('lists the saved servers, without OpenRouter, and shows the active one’s key', () => {
+		form(
+			config({
+				remoteServers: [
+					server(BOX, { apiKeyId: 'k1' }),
+					server('http://other:8080'),
+					server('https://openrouter.ai/api', { hidden: true })
+				]
+			})
+		);
+		const urls = screen.getByLabelText('Saved server URLs') as HTMLSelectElement;
+		expect([...urls.options].map((o) => o.value)).toEqual([BOX, 'http://other:8080']);
+		const key = screen.getAllByRole('combobox').find((s) => s !== urls) as HTMLSelectElement;
+		expect(key.value).toBe('k1');
+	});
+
+	it('saves a typed context size for this server and model, by hand', async () => {
+		answer([model(M)]);
+		const f = form(config({ remoteServers: [server(BOX)] }));
+		await pressProbe();
+		await fireEvent.input(screen.getByLabelText('Context size (tokens)'), {
+			target: { value: '196608' }
+		});
+		expect(modelFacts(f.latest(), BOX, M)).toMatchObject({
+			contextSize: 196608,
+			contextSource: 'manual'
+		});
+	});
+
+	it('lets a pressed Probe replace a size typed by hand', async () => {
+		answer([model(M, { context_size: 131072, vision_supported: true })]);
+		const typed = server(BOX, {
+			models: {
+				[M]: {
+					contextSize: 4096,
+					contextSource: 'manual',
+					vision: false,
+					visionSource: 'manual',
+					updatedAt: 1
+				}
+			}
+		});
+		const f = form(config({ remoteServers: [typed] }));
+		await pressProbe();
+		expect(modelFacts(f.latest(), BOX, M)).toMatchObject({
+			contextSize: 131072,
+			contextSource: 'probe',
+			vision: true
+		});
+		expect(f.latest().remoteBackendKind).toBe('openai-compat');
+	});
+
+	it('keeps a hand-typed size when another model is picked and back', async () => {
+		answer([model(M), model('other', { context_size: 32768 })]);
+		const f = form(config({ remoteServers: [server(BOX)] }));
+		await pressProbe();
+		await fireEvent.input(screen.getByLabelText('Context size (tokens)'), {
+			target: { value: '196608' }
+		});
+		const pick = screen.getByLabelText('Model') as HTMLSelectElement;
+		await fireEvent.change(pick, { target: { value: 'other' } });
+		expect(modelFacts(f.latest(), BOX, 'other')?.contextSize).toBe(32768);
+		await fireEvent.change(pick, { target: { value: M } });
+		expect(modelFacts(f.latest(), BOX, M)?.contextSize).toBe(196608);
+		expect((screen.getByLabelText('Context size (tokens)') as HTMLInputElement).value).toBe(
+			'196608'
+		);
+	});
+
+	it('saves a key picked for a new URL with the server when it is probed', async () => {
+		answer([model(M)]);
+		const f = form(config({ remoteBaseUrl: '', remoteServers: [] }));
+		await fireEvent.input(screen.getByPlaceholderText('http://localhost:8080'), {
+			target: { value: `${BOX}/v1` }
+		});
+		const key = screen
+			.getAllByRole('combobox')
+			.find((s) => [...(s as HTMLSelectElement).options].some((o) => o.value === 'k1'))!;
+		await fireEvent.change(key, { target: { value: 'k1' } });
+		expect(f.latest().remoteServers).toEqual([]);
+		await pressProbe();
+		expect(probe).toHaveBeenCalledWith(`${BOX}/v1`, 'k1', '');
+		expect(serverKeyId(f.latest(), BOX)).toBe('k1');
+		expect(f.latest().remoteBaseUrl).toBe(BOX);
+	});
+
+	it('changes the saved server’s key when another is picked', async () => {
+		const f = form(config({ remoteServers: [server(BOX, { apiKeyId: 'k1' })] }));
+		const key = screen
+			.getAllByRole('combobox')
+			.find((s) => (s as HTMLSelectElement).value === 'k1')!;
+		await fireEvent.change(key, { target: { value: 'k2' } });
+		expect(serverKeyId(f.latest(), BOX)).toBe('k2');
+	});
+});

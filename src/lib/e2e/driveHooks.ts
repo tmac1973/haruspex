@@ -26,6 +26,7 @@ import {
 } from '#lib/engine/types.ts';
 import { applyOwnerApi, createOwnerClient, ALL_SCOPES } from '#lib/owner/service.ts';
 import { pickProbedModel, probedModelCaps, type ProbeResult } from '#lib/inferenceProbe.ts';
+import { withFacts } from '#lib/stores/savedServers.ts';
 import { getOpenSessions, getOpenViews, setActiveSession } from '#lib/stores/code.svelte.ts';
 import type { PeerConfig } from '#lib/ipc/gen/PeerConfig.ts';
 import { applyPeers } from '#lib/peers/service.ts';
@@ -145,12 +146,15 @@ async function probeRemote(
 	return {
 		mode: 'remote',
 		remoteBaseUrl: result.base_url,
-		remoteServerUrls: [result.base_url],
+		remoteServers: withFacts(
+			{ remoteServers: [] },
+			result.base_url,
+			model.id,
+			{ contextSize: caps.contextSize ?? result.default_context_size ?? null, vision: caps.vision },
+			'pressed-probe'
+		).remoteServers,
 		remoteApiKey: apiKey,
-		remoteApiKeyId: null,
 		remoteModelId: model.id,
-		remoteContextSize: caps.contextSize ?? result.default_context_size ?? null,
-		remoteVisionSupported: caps.vision,
 		remoteBackendKind: result.kind,
 		remoteEngine: result.engine ?? null,
 		remoteSampling: model.sampling ?? null,

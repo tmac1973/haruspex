@@ -17,7 +17,8 @@ import { logDebug } from '#lib/debugLog.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { randomSeed } from '#lib/utils/random.ts';
-import { fetchOpenRouterKeyStatus } from '#lib/openrouter.ts';
+import { fetchOpenRouterKeyStatus, OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
+import { serverKeyId } from '#lib/stores/savedServers.ts';
 import {
 	fetchWithin,
 	hourlyList,
@@ -118,8 +119,7 @@ async function priceOf(id: string, signal?: AbortSignal): Promise<string | null>
  */
 export function inferenceOpenRouterKeyId(): string | null {
 	const inf = getSettings().inferenceBackend;
-	if (inf.remoteBackendKind === 'openrouter') return inf.remoteApiKeyId ?? null;
-	return inf.remoteProfiles?.openrouter?.remoteApiKeyId ?? null;
+	return serverKeyId(inf, OPENROUTER_BASE_URL);
 }
 
 /** A picture to edit as a data URL. */

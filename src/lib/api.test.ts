@@ -554,7 +554,15 @@ describe('OpenRouter provider pin', () => {
 				mode: 'remote',
 				remoteBaseUrl: 'https://openrouter.ai/api',
 				remoteApiKey: '',
-				remoteApiKeyId: 'key-test',
+				remoteServers: [
+					{
+						url: 'https://openrouter.ai/api',
+						name: '',
+						apiKeyId: 'key-test',
+						hidden: true,
+						models: {}
+					}
+				],
 				remoteModelId: MODEL,
 				remoteBackendKind: 'openrouter'
 			}
@@ -761,7 +769,15 @@ describe('chatCompletion — OpenRouter', () => {
 				mode: 'remote',
 				remoteBaseUrl: 'https://openrouter.ai/api',
 				remoteApiKey: '',
-				remoteApiKeyId: 'key-test',
+				remoteServers: [
+					{
+						url: 'https://openrouter.ai/api',
+						name: '',
+						apiKeyId: 'key-test',
+						hidden: true,
+						models: {}
+					}
+				],
 				remoteModelId: 'anthropic/claude-sonnet-4.5',
 				remoteBackendKind: 'openrouter'
 			}
@@ -798,7 +814,15 @@ describe('chatCompletion — OpenRouter', () => {
 				mode: 'remote',
 				remoteBaseUrl: 'https://openrouter.ai/api',
 				remoteApiKey: '',
-				remoteApiKeyId: 'key-test',
+				remoteServers: [
+					{
+						url: 'https://openrouter.ai/api',
+						name: '',
+						apiKeyId: 'key-test',
+						hidden: true,
+						models: {}
+					}
+				],
 				remoteModelId: 'openai/o3',
 				remoteBackendKind: 'openrouter'
 			}
@@ -836,7 +860,15 @@ describe('chatCompletion — OpenRouter', () => {
 				mode: 'remote',
 				remoteBaseUrl: 'https://openrouter.ai/api',
 				remoteApiKey: '',
-				remoteApiKeyId: 'key-test',
+				remoteServers: [
+					{
+						url: 'https://openrouter.ai/api',
+						name: '',
+						apiKeyId: 'key-test',
+						hidden: true,
+						models: {}
+					}
+				],
 				remoteModelId: 'openai/o3',
 				remoteBackendKind: 'openrouter'
 			}

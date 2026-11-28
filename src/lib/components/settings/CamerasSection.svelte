@@ -10,6 +10,7 @@
 	import CameraAlertsSection from '#lib/components/settings/CameraAlertsSection.svelte';
 	import { cameraWatchStatus } from '#lib/stores/cameraActivity.svelte.ts';
 	import { isTrustableServer, trustedServerKey } from '#lib/camera/trust.ts';
+	import { listServers } from '#lib/stores/savedServers.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
 	import type { CameraConfig } from '#lib/ipc/gen/CameraConfig.ts';
 	import { forgetCameraPassword } from '#lib/stores/cameraSecrets.ts';
@@ -37,7 +38,7 @@
 
 	/** Saved remote servers, as Settings → Inference lists them. */
 	const servers = [
-		...new Set(getSettings().inferenceBackend.remoteServerUrls.map(trustedServerKey))
+		...new Set(listServers(getSettings().inferenceBackend).map((s) => trustedServerKey(s.url)))
 	].filter(Boolean);
 	let trusted = $state<string[]>(getSettings().cameraTrustedServers.map(trustedServerKey));
 

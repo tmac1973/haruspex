@@ -19,6 +19,7 @@ import { isOpenRouterUrl, type OpenRouterModel } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { localServerKey } from '#lib/inference/localServerKey.ts';
+import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import {
 	getActiveLocalModelFilename,
 	getApiKeyProblem,
@@ -260,29 +261,27 @@ function apiKeyError(
 }
 
 /**
- * The context window the GLOBAL backend implies (`remoteContextSize` when the
- * mode is remote and a probed/manual value exists, else the local setting).
- * Also the fallback for overrides that don't carry their own size.
+ * The context window the GLOBAL backend implies: in remote mode the size
+ * saved for the active server and model (`remoteServers`), else the local
+ * setting. Also the fallback for overrides that don't carry their own size.
  */
 function globalContextSize(settings: AppSettings): number {
 	const inf = settings.inferenceBackend;
-	if (
-		inf.mode === 'remote' &&
-		typeof inf.remoteContextSize === 'number' &&
-		inf.remoteContextSize > 0
-	) {
-		return inf.remoteContextSize;
+	if (inf.mode === 'remote') {
+		const size = modelFacts(inf, inf.remoteBaseUrl, inf.remoteModelId)?.contextSize;
+		if (typeof size === 'number' && size > 0) return size;
 	}
 	return settings.contextSize;
 }
 
 /**
  * Vision capability of the GLOBAL backend: local llama-server always can;
- * a remote backend is assumed capable unless explicitly marked otherwise.
+ * a remote model is assumed capable unless its saved entry says otherwise.
  */
 function globalVision(settings: AppSettings): boolean {
 	const inf = settings.inferenceBackend;
-	return inf.mode === 'remote' ? inf.remoteVisionSupported !== false : true;
+	if (inf.mode !== 'remote') return true;
+	return modelFacts(inf, inf.remoteBaseUrl, inf.remoteModelId)?.vision !== false;
 }
 
 /**
@@ -438,8 +437,8 @@ function resolveRemoteDescriptor(
 	return {
 		kind: openrouter ? 'openrouter' : 'remote',
 		baseUrl: remoteBase,
-		apiKey: resolveApiKey(inf.remoteApiKeyId, inf.remoteApiKey),
-		apiKeyError: apiKeyError(inf.remoteApiKeyId, inf.remoteApiKey),
+		apiKey: resolveApiKey(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
+		apiKeyError: apiKeyError(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
 		modelId: inf.remoteModelId || 'default',
 		calibrationKey: `${remoteBase}|${inf.remoteModelId || 'default'}`,
 		contextSize: globalContextSize(settings),

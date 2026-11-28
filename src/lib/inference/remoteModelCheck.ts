@@ -7,6 +7,7 @@
 import { probeInferenceServer } from '#lib/inferenceProbe.ts';
 import { fetchOpenRouterCatalog, isOpenRouterUrl } from '#lib/openrouter.ts';
 import type { InferenceBackendConfig } from '#lib/stores/settings.ts';
+import { serverKeyId } from '#lib/stores/savedServers.ts';
 import { setRemoteProblem } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
@@ -21,7 +22,7 @@ export type RemoteModelCheck =
 
 type RemoteBackend = Pick<
 	InferenceBackendConfig,
-	'remoteBaseUrl' | 'remoteApiKeyId' | 'remoteApiKey' | 'remoteModelId'
+	'remoteBaseUrl' | 'remoteServers' | 'remoteApiKey' | 'remoteModelId'
 >;
 
 /**
@@ -39,7 +40,7 @@ export async function checkRemoteModel(backend: RemoteBackend): Promise<RemoteMo
 		} else {
 			const probe = await probeInferenceServer(
 				backend.remoteBaseUrl,
-				backend.remoteApiKeyId,
+				serverKeyId(backend, backend.remoteBaseUrl),
 				backend.remoteApiKey
 			);
 			ids = probe.models.map((m) => m.id);
