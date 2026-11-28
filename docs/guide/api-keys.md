@@ -13,6 +13,8 @@ The local model Haruspex runs for you needs no key.
 
 Type a **Name** (for example "OpenRouter") and paste the **Key value**, then press **Add key**. A key without a name is saved as "Untitled". Then choose it in the form that needs it.
 
+You can also add one without leaving a form: choose **New key…**, the last entry in any API key list, enter a name and the key, and press **Save**. The new key is added here and chosen in that form. **Manage in Settings → API keys**, under the list, opens this tab; it isn't shown inside a dialog such as a Code session's model.
+
 Paste only the key. If the value has a space in it, a warning says so, because no provider's key contains one.
 
 ## Rename a key
