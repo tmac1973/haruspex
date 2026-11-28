@@ -1,0 +1,31 @@
+[
+ {
+  "id": 6033716665,
+  "state": "COMMENTED",
+  "body": "<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nThe Swift ecosystem suppor…",
+  "html_url": "https://github.com/github/github-mcp-server/pull/3937#pullrequestreview-6033716665",
+  "user": {
+   "login": "copilot-pull-request-reviewer[bot]",
+   "id": 175728472,
+   "profile_url": "https://github.com/apps/copilot-pull-request-reviewer",
+   "avatar_url": "https://avatars.githubusercontent.com/in/946600?v=4"
+  },
+  "commit_id": "8ff10e32a58c7b231bdab3f8f3cff170fa6bc6c4",
+  "submitted_at": "2026-11-24T04:37:29Z",
+  "author_association": "CONTRIBUTOR"
+ },
+ {
+  "id": 6041847816,
+  "state": "APPROVED",
+  "html_url": "https://github.com/github/github-mcp-server/pull/3937#pullrequestreview-6041847816",
+  "user": {
+   "login": "SamMorrowDrums",
+   "id": 4811358,
+   "profile_url": "https://github.com/SamMorrowDrums",
+   "avatar_url": "https://avatars.githubusercontent.com/u/4811358?u=3426c7ad4dd47ba24220f2066f36c5326418bac6&v=4"
+  },
+  "commit_id": "8ff10e32a58c7b231bdab3f8f3cff170fa6bc6c4",
+  "submitted_at": "2026-11-24T15:09:24Z",
+  "author_association": "COLLABORATOR"
+ }
+]

@@ -9,7 +9,7 @@ use std::path::Path;
 /// `owner/name` from a GitHub remote URL, lowercased: `git@github.com:o/n.git`,
 /// `https://github.com/o/n(.git)` or `ssh://git@github.com/o/n`. None for a
 /// remote on another host.
-fn github_repo(url: &str) -> Option<String> {
+pub(crate) fn github_repo(url: &str) -> Option<String> {
     let url = url.trim();
     let path = url
         .strip_prefix("git@github.com:")

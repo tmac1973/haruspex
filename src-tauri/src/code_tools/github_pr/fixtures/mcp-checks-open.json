@@ -1,0 +1,139 @@
+{
+ "total_count": 14,
+ "check_runs": [
+  {
+   "id": 141119732057,
+   "name": "frontend",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119732057",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119732057",
+   "started_at": "2026-11-28T21:12:58Z",
+   "completed_at": "2026-11-28T21:13:01Z"
+  },
+  {
+   "id": 141119111851,
+   "name": "frontend-test (3/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111851",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111851",
+   "started_at": "2026-11-28T21:10:46Z",
+   "completed_at": "2026-11-28T21:12:34Z"
+  },
+  {
+   "id": 141119111787,
+   "name": "frontend-test (2/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111787",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111787",
+   "started_at": "2026-11-28T21:10:46Z",
+   "completed_at": "2026-11-28T21:12:36Z"
+  },
+  {
+   "id": 141119111783,
+   "name": "frontend-checks",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111783",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111783",
+   "started_at": "2026-11-28T21:10:46Z",
+   "completed_at": "2026-11-28T21:12:52Z"
+  },
+  {
+   "id": 141119111776,
+   "name": "e2e-ui",
+   "status": "in_progress",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111776",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111776",
+   "started_at": "2026-11-28T21:10:46Z"
+  },
+  {
+   "id": 141119111761,
+   "name": "frontend-test (1/3)",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111761",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111761",
+   "started_at": "2026-11-28T21:10:46Z",
+   "completed_at": "2026-11-28T21:12:57Z"
+  },
+  {
+   "id": 141119111751,
+   "name": "e2e-app",
+   "status": "in_progress",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111751",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111751",
+   "started_at": "2026-11-28T21:10:46Z"
+  },
+  {
+   "id": 141119111719,
+   "name": "backend",
+   "status": "in_progress",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111719",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111719",
+   "started_at": "2026-11-28T21:10:46Z"
+  },
+  {
+   "id": 141119069393,
+   "name": "changes",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119069393",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119069393",
+   "started_at": "2026-11-28T21:10:37Z",
+   "completed_at": "2026-11-28T21:10:44Z"
+  },
+  {
+   "id": 141119036561,
+   "name": "windows",
+   "status": "completed",
+   "conclusion": "skipped",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036561",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036561",
+   "started_at": "2026-11-28T21:10:29Z",
+   "completed_at": "2026-11-28T21:10:28Z"
+  },
+  {
+   "id": 141119036172,
+   "name": "macos",
+   "status": "completed",
+   "conclusion": "skipped",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036172",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036172",
+   "started_at": "2026-11-28T21:10:29Z",
+   "completed_at": "2026-11-28T21:10:28Z"
+  },
+  {
+   "id": 141119034368,
+   "name": "guide",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206500/job/141119034368",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206500/job/141119034368",
+   "started_at": "2026-11-28T21:10:30Z",
+   "completed_at": "2026-11-28T21:10:41Z"
+  },
+  {
+   "id": 141119034165,
+   "name": "conventional",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206534/job/141119034165",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190206534/job/141119034165",
+   "started_at": "2026-11-28T21:10:30Z",
+   "completed_at": "2026-11-28T21:10:33Z"
+  },
+  {
+   "id": 141119031374,
+   "name": "conventional",
+   "status": "completed",
+   "conclusion": "success",
+   "html_url": "https://github.com/tmac1973/haruspex/actions/runs/46190205306/job/141119031374",
+   "details_url": "https://github.com/tmac1973/haruspex/actions/runs/46190205306/job/141119031374",
+   "started_at": "2026-11-28T21:10:29Z",
+   "completed_at": "2026-11-28T21:10:35Z"
+  }
+ ]
+}

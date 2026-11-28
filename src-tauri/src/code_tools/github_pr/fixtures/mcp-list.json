@@ -1,0 +1,38 @@
+[
+ {
+  "number": 1402,
+  "title": "chore(main): release 0.2.27",
+  "body": ":robot: I have created a release *beep* *boop*\n---\n\n\n## [0.2.27](https://github.…",
+  "state": "open",
+  "draft": false,
+  "merged": false,
+  "html_url": "https://github.com/tmac1973/haruspex/pull/1402",
+  "user": {
+   "login": "haruspex-release[bot]",
+   "id": 341671444,
+   "profile_url": "https://github.com/apps/haruspex-release",
+   "avatar_url": "https://avatars.githubusercontent.com/u/12840553?v=4"
+  },
+  "labels": [
+   "autorelease: pending"
+  ],
+  "head": {
+   "ref": "release-please--branches--main--components--haruspex",
+   "sha": "be9b78c83b44bfc851c2e088f28b2a616e8d3cfe",
+   "repo": {
+    "full_name": "tmac1973/haruspex",
+    "description": "A privacy focused desktop research and coding agent."
+   }
+  },
+  "base": {
+   "ref": "main",
+   "sha": "5b57c0efebb6ce56058cac7fcedcdfce1f53d9c8",
+   "repo": {
+    "full_name": "tmac1973/haruspex",
+    "description": "A privacy focused desktop research and coding agent."
+   }
+  },
+  "created_at": "2026-11-28T08:05:54Z",
+  "updated_at": "2026-11-28T21:10:24Z"
+ }
+]
