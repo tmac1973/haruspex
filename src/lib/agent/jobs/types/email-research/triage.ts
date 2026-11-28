@@ -55,10 +55,3 @@ export function triageChecked(f: CheckedFacts): CheckedDecision {
 export function waitExpired(row: EmailRequestRow, now: number): boolean {
 	return row.state === 'waiting_sent' && now - row.firstSeenAt > SENT_WAIT_MS;
 }
-
-/** Local midnight before `now`, for the daily limit. */
-export function localMidnight(now: number): number {
-	const d = new Date(now);
-	d.setHours(0, 0, 0, 0);
-	return d.getTime();
-}

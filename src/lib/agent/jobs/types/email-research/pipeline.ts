@@ -45,11 +45,11 @@ import {
 	loadEmailResearchAccounts
 } from '#lib/agent/jobs/types/email-research/accountJobs.svelte.ts';
 import {
-	localMidnight,
 	triageChecked,
 	triageKnown,
 	waitExpired
 } from '#lib/agent/jobs/types/email-research/triage.ts';
+import { localMidnight } from '#lib/agent/jobs/triageTime.ts';
 import { requestQuestion, stripPhrase } from '#lib/agent/jobs/types/email-research/body.ts';
 import { failureNote, replyParts } from '#lib/agent/jobs/types/email-research/reply.ts';
 import { stepMarkers } from '#lib/agent/jobs/stepMarkers.ts';
