@@ -32,6 +32,7 @@
 	import InferenceBackendForm from '#lib/components/InferenceBackendForm.svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import OpenRouterForm from '#lib/components/settings/OpenRouterForm.svelte';
+	import SavedServersSection from '#lib/components/settings/SavedServersSection.svelte';
 	import { withRemoteOption } from '#lib/stores/remoteProfiles.ts';
 	import { OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
 	import ModelsSection from '#lib/components/settings/ModelsSection.svelte';
@@ -405,6 +406,10 @@
 		</div>
 	{/if}
 </section>
+
+{#if genericRemoteMode}
+	<SavedServersSection config={inferenceBackend} onConfigChange={onInferenceConfigChange} />
+{/if}
 
 {#if !remoteMode}
 	{#if pendingRestart}

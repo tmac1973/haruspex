@@ -46,7 +46,8 @@ export const ORDER = [
 	'email-home',
 	'cameras',
 	'remote',
-	'memory-skills'
+	'memory-skills',
+	'models'
 ];
 
 /**

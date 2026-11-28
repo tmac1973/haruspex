@@ -28,7 +28,7 @@ Games run worse while Haruspex uses the GPU.
 
 Settings → Inference → Models lists each model's size with a **Download**, **Use** or **Delete** button; the active one is marked **active**. Only one download runs at a time.
 
-**Legacy models** are older choices, not for new setups.
+**Legacy models** are older choices.
 
 To use a GGUF file you already have, run Settings → Inference → **Run Setup Wizard** and choose **Use existing GGUF file**.
 
@@ -67,7 +67,7 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Enter the **Server URL** and an optional **API Key**, then press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. Each server keeps its key and each model's size and image support; only **Probe connection** replaces them. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. Each server keeps its key and what it learned per model; see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
 
 A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 

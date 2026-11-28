@@ -26,8 +26,8 @@
 		listServers,
 		modelFacts,
 		serverKeyId,
+		serverLabel,
 		withFacts,
-		withoutServer,
 		withServer,
 		withServerKey
 	} from '#lib/stores/savedServers.ts';
@@ -49,10 +49,10 @@
 	let baseUrl = $state(untrack(() => config.remoteBaseUrl));
 	let apiKey = $state(untrack(() => config.remoteApiKey));
 	let modelId = $state(untrack(() => config.remoteModelId));
-	/** A key picked for a URL not saved yet; saved with it on Add or Probe. */
+	/** A key picked for a URL not saved yet; saved with it on Probe. */
 	let pendingKeyId = $state<string | null>(null);
 
-	const serverUrls = $derived(listServers(config).map((s) => s.url));
+	const servers = $derived(listServers(config).filter((s) => !isOpenRouterUrl(s.url)));
 	const savedServer = $derived(findServer(config, baseUrl));
 	const apiKeyId = $derived(savedServer ? savedServer.apiKeyId : pendingKeyId);
 	const facts = $derived(modelFacts(config, baseUrl, modelId));
@@ -71,19 +71,24 @@
 		probeResult?.models.some((m) => m.id === modelId && m.vision_supported !== null) ?? false
 	);
 
-	// Options shown in the Server URL dropdown. OpenRouter's entry is hidden
-	// (it has a dedicated backend option in InferenceSection). If the user
-	// has typed/edited a URL that isn't saved yet, surface it as the
-	// (selected) first option so the dropdown always reflects the active
-	// `baseUrl` — otherwise a `<select>` whose value matches no <option>
-	// renders blank.
-	let urlOptions = $derived(
-		baseUrl && !savedServer
-			? [baseUrl, ...serverUrls.filter((u) => !isOpenRouterUrl(u))]
-			: serverUrls.filter((u) => !isOpenRouterUrl(u))
-	);
-	/** The dropdown's value: the saved spelling of the URL being edited. */
-	const selectedUrl = $derived(savedServer?.url ?? baseUrl);
+	// The Server URL picker lists the saved servers (OpenRouter has its own
+	// backend option) and "Another server…", which shows a field for a URL
+	// not saved yet. A probe that reaches it saves it.
+	const OTHER = '__other__';
+	const selectedUrl = $derived(savedServer?.url ?? OTHER);
+
+	// Settings → Inference → Saved servers can remove the active server, so
+	// follow an active URL changed outside this form.
+	let seenUrl = untrack(() => config.remoteBaseUrl);
+	$effect(() => {
+		const url = config.remoteBaseUrl;
+		if (url === seenUrl) return;
+		seenUrl = url;
+		if (untrack(() => baseUrl) === url) return;
+		baseUrl = url;
+		probeResult = null;
+		probeError = null;
+	});
 
 	/** `cfg` with the server at `url` saved, carrying a key picked before it was. */
 	function saveServer(cfg: InferenceBackendConfig, url: string): InferenceBackendConfig {
@@ -147,30 +152,17 @@
 	}
 
 	function selectUrl(url: string) {
+		if (url === OTHER) {
+			baseUrl = '';
+			probeResult = null;
+			probeError = null;
+			return;
+		}
 		baseUrl = url;
 		// Switching servers invalidates the previous probe's result.
 		probeResult = null;
 		probeError = null;
 		commit({ remoteBaseUrl: url });
-	}
-
-	function addUrl() {
-		const url = baseUrl.trim();
-		if (!url || findServer(config, url)) return;
-		const next = saveServer(config, url);
-		baseUrl = findServer(next, url)?.url ?? url;
-		onConfigChange({ ...next, remoteBaseUrl: baseUrl });
-	}
-
-	function removeUrl() {
-		const next = withoutServer(config, baseUrl);
-		// Fall back to the first remaining saved URL (or blank) as the new
-		// active server.
-		const replacement = listServers(next).find((s) => !isOpenRouterUrl(s.url))?.url ?? '';
-		baseUrl = replacement;
-		probeResult = null;
-		probeError = null;
-		onConfigChange({ ...next, remoteBaseUrl: replacement });
 	}
 
 	async function testConnection() {
@@ -254,25 +246,22 @@
 
 <div class="inference-form">
 	<div class="field">
-		<label for="inf-base-url">Server URL</label>
-		{#if serverUrls.length > 0}
-			<div class="url-row">
-				<select
-					class="url-select"
-					aria-label="Saved server URLs"
-					value={selectedUrl}
-					onchange={(e) => selectUrl((e.target as HTMLSelectElement).value)}
-				>
-					{#each urlOptions as url (url)}
-						<option value={url}>{url}</option>
-					{/each}
-				</select>
-				<button class="btn" type="button" onclick={removeUrl} disabled={!savedServer}>
-					Remove
-				</button>
-			</div>
+		<label for={savedServer ? 'inf-server' : 'inf-base-url'}>Server URL</label>
+		{#if servers.length > 0}
+			<select
+				id="inf-server"
+				class="url-select"
+				aria-label="Saved server URLs"
+				value={selectedUrl}
+				onchange={(e) => selectUrl((e.target as HTMLSelectElement).value)}
+			>
+				{#each servers as s (s.url)}
+					<option value={s.url}>{s.name.trim() ? `${serverLabel(s)} — ${s.url}` : s.url}</option>
+				{/each}
+				<option value={OTHER}>Another server…</option>
+			</select>
 		{/if}
-		<div class="url-row">
+		{#if !savedServer}
 			<input
 				id="inf-base-url"
 				type="text"
@@ -280,15 +269,7 @@
 				bind:value={baseUrl}
 				onblur={() => commit({ remoteBaseUrl: baseUrl })}
 			/>
-			<button
-				class="btn"
-				type="button"
-				onclick={addUrl}
-				disabled={!baseUrl.trim() || !!savedServer}
-			>
-				Add
-			</button>
-		</div>
+		{/if}
 		<p class="hint">
 			The base URL of your inference server. Examples:
 			<code>http://localhost:11434</code> (Ollama),
@@ -480,16 +461,8 @@
 		margin-top: 10px;
 	}
 
-	.url-row {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-	}
-
-	.url-row input[type='text'],
-	.url-row .url-select {
-		flex: 1;
-		min-width: 0;
+	.url-select + input {
+		margin-top: 6px;
 	}
 
 	.test-row {
