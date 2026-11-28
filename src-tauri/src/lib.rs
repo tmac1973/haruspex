@@ -222,6 +222,8 @@ pub fn run() {
             // connection, so both managed states hit the same SQLite file.
             app.manage(StatSinkHandle(std::sync::Arc::new(database.clone())));
             app.manage(database);
+            // The PR watcher's GitHub client, for Code sessions (#1391).
+            app.manage(code_tools::github_pr::pr_api_factory(app.handle().clone()));
 
             // Initialize PDFium for high-quality PDF text extraction.
             // Falls back to pdf-extract if the bundled libpdfium is missing.
@@ -886,6 +888,10 @@ pub fn run() {
             code_tools::git::code_git_branches,
             code_tools::git::code_git_switch,
             code_tools::git::code_git_create_branch,
+            code_tools::github_pr::commands::code_pr_get,
+            code_tools::github_pr::commands::code_pr_link,
+            code_tools::github_pr::commands::code_pr_find,
+            code_tools::github_pr::commands::code_pr_unlink,
             code_tools::git::code_git_worktree_remove,
             code_tools::subtask_git::code_subtask_worktree_create,
             code_tools::subtask_git::code_subtask_worktree_diff,

@@ -4034,3 +4034,106 @@ fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
     );
     assert!(db.github_requests_list(job, 10).unwrap().is_empty());
 }
+
+// ── code_session_prs ────────────────────────────────────────────────────
+
+fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {
+    use crate::code_tools::github_pr::{Mergeable, PrRef, PrSnapshot, PrState, PrVia};
+    let snapshot = PrSnapshot {
+        pr: PrRef {
+            repo: "tmac1973/haruspex".into(),
+            number,
+        },
+        node_id: "PR_x".into(),
+        url: format!("https://github.com/tmac1973/haruspex/pull/{number}"),
+        title: "A change".into(),
+        state: PrState::Open,
+        head_branch: "feature".into(),
+        head_sha: "abc".into(),
+        base_branch: "main".into(),
+        mergeable: Mergeable::Clean,
+        checks: vec![],
+        comments: vec![],
+        auto_merge_enabled: false,
+        is_merge_queue: false,
+        merge_queue_base: false,
+        author: "tmac1973".into(),
+        fetched_at: "2026-11-28T00:00:00Z".into(),
+    };
+    CodeSessionPr::new(
+        session_id,
+        snapshot,
+        PrVia::Mcp,
+        Some("server-1".into()),
+        "tmac1973".into(),
+        true,
+        "2026-11-28T00:00:00Z".into(),
+    )
+}
+
+fn pr_session(db: &Database) -> String {
+    db.create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
+        .unwrap()
+        .id
+}
+
+#[test]
+fn code_session_pr_round_trips() {
+    let db = test_db();
+    let id = pr_session(&db);
+    assert_eq!(db.code_session_pr(&id).unwrap(), None);
+    let row = pr_row(&id, 7);
+    db.put_code_session_pr(&row).unwrap();
+    let back = db.code_session_pr(&id).unwrap().unwrap();
+    assert_eq!(back, row);
+    assert_eq!(back.via, crate::code_tools::github_pr::PrVia::Mcp);
+    assert!(back.is_open());
+}
+
+#[test]
+fn code_session_pr_one_per_session() {
+    let db = test_db();
+    let id = pr_session(&db);
+    db.put_code_session_pr(&pr_row(&id, 7)).unwrap();
+    db.put_code_session_pr(&pr_row(&id, 8)).unwrap();
+    assert_eq!(db.code_session_pr(&id).unwrap().unwrap().number, 8);
+    let count: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM code_session_prs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn code_session_pr_unlinks_and_cascades() {
+    let db = test_db();
+    let a = pr_session(&db);
+    let b = pr_session(&db);
+    db.put_code_session_pr(&pr_row(&a, 7)).unwrap();
+    db.put_code_session_pr(&pr_row(&b, 8)).unwrap();
+    db.delete_code_session_pr(&a).unwrap();
+    assert_eq!(db.code_session_pr(&a).unwrap(), None);
+    db.delete_code_session(&b).unwrap();
+    assert_eq!(
+        db.code_session_pr(&b).unwrap(),
+        None,
+        "deleting the session drops its PR"
+    );
+}
+
+#[test]
+fn code_session_pr_survives_bad_json() {
+    let db = test_db();
+    let id = pr_session(&db);
+    db.put_code_session_pr(&pr_row(&id, 7)).unwrap();
+    db.conn()
+        .execute(
+            "UPDATE code_session_prs SET snapshot = 'nope', pending = '[' WHERE session_id = ?1",
+            params![id],
+        )
+        .unwrap();
+    let row = db.code_session_pr(&id).unwrap().unwrap();
+    assert_eq!(row.snapshot, None);
+    assert_eq!(row.pending, serde_json::json!([]));
+    assert!(row.is_open(), "an unread PR counts as open");
+}
