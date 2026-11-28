@@ -67,7 +67,7 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you already run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade and others), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Enter the **Server URL** and an optional **API Key**, then press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; otherwise fill these in. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Enter the **Server URL** and an optional **API Key**, then press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; otherwise fill these in. llama-server, llama-toolchest and vLLM report the context size; many cloud APIs, such as MiniMax, do not. Turn on **Allow parallel inference** only if your server handles several requests at once.
 
 Switching to a remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
