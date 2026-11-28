@@ -224,6 +224,10 @@ pub fn run() {
             app.manage(database);
             // The PR watcher's GitHub client, for Code sessions (#1391).
             app.manage(code_tools::github_pr::pr_api_factory(app.handle().clone()));
+            app.manage(std::sync::Arc::new(
+                code_tools::github_pr::watch::PrWatcher::default(),
+            ));
+            code_tools::github_pr::watch::start(app.handle().clone());
 
             // Initialize PDFium for high-quality PDF text extraction.
             // Falls back to pdf-extract if the bundled libpdfium is missing.
@@ -892,6 +896,7 @@ pub fn run() {
             code_tools::github_pr::commands::code_pr_link,
             code_tools::github_pr::commands::code_pr_find,
             code_tools::github_pr::commands::code_pr_unlink,
+            code_tools::github_pr::watch::code_pr_poll_now,
             code_tools::git::code_git_worktree_remove,
             code_tools::subtask_git::code_subtask_worktree_create,
             code_tools::subtask_git::code_subtask_worktree_diff,

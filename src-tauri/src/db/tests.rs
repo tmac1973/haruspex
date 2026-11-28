@@ -4137,3 +4137,64 @@ fn code_session_pr_survives_bad_json() {
     assert_eq!(row.pending, serde_json::json!([]));
     assert!(row.is_open(), "an unread PR counts as open");
 }
+
+#[test]
+fn open_code_session_prs_skips_merged_and_closed() {
+    use crate::code_tools::github_pr::PrState;
+    let db = test_db();
+    let open = pr_session(&db);
+    let unread = pr_session(&db);
+    let merged = pr_session(&db);
+    db.put_code_session_pr(&pr_row(&open, 1)).unwrap();
+    let mut row = pr_row(&unread, 2);
+    row.snapshot = None;
+    db.put_code_session_pr(&row).unwrap();
+    let mut row = pr_row(&merged, 3);
+    row.snapshot.as_mut().unwrap().state = PrState::Merged;
+    db.put_code_session_pr(&row).unwrap();
+    let mut numbers: Vec<u64> = db
+        .open_code_session_prs()
+        .unwrap()
+        .iter()
+        .map(|r| r.number)
+        .collect();
+    numbers.sort();
+    assert_eq!(numbers, [1, 2]);
+}
+
+#[test]
+fn patch_code_session_pr_changes_only_what_it_names() {
+    use crate::code_tools::github_pr::PrVia;
+    let db = test_db();
+    let id = pr_session(&db);
+    let mut row = pr_row(&id, 7);
+    row.next_poll_at = Some("2026-11-28T12:00:00Z".into());
+    db.put_code_session_pr(&row).unwrap();
+
+    let patch = CodeSessionPrPatch {
+        via: Some(PrVia::Gh),
+        auto_fix: Some(true),
+        seen: Some(serde_json::json!({ "started": true })),
+        quiet_since: Some(Some("2026-11-28T11:00:00Z".into())),
+        next_poll_at: Some(None),
+        ..Default::default()
+    };
+    let back = db.patch_code_session_pr(&id, &patch).unwrap().unwrap();
+    assert_eq!(back.via, PrVia::Gh);
+    assert!(back.auto_fix && !back.auto_merge);
+    assert_eq!(back.seen, serde_json::json!({ "started": true }));
+    assert_eq!(back.quiet_since.as_deref(), Some("2026-11-28T11:00:00Z"));
+    assert_eq!(back.next_poll_at, None, "Some(None) clears it");
+    assert_eq!(back.snapshot, row.snapshot, "untouched");
+    assert_eq!(back.pending, row.pending);
+
+    let empty = db
+        .patch_code_session_pr(&id, &CodeSessionPrPatch::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(empty, back, "an empty patch changes nothing");
+    assert_eq!(
+        db.patch_code_session_pr("no-such-session", &patch).unwrap(),
+        None
+    );
+}

@@ -17,6 +17,7 @@
 pub mod commands;
 mod gh;
 mod mcp;
+pub mod watch;
 
 use super::git::Place;
 use crate::server_util::BoxFuture;
