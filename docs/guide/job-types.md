@@ -13,6 +13,8 @@ Pick a job's type in the job editor's **Job type** (see the `jobs` page for runn
 
 **Research by email.** Answers questions you email to yourself with a trigger phrase in the subject, using web tools only, and replies in the thread. It acts only on a request with a matching copy in your Sent folder. See the `email-research` page.
 
+**GitHub requests.** Investigates an issue when you comment `/haruspex investigate` on it in a listed repository, reading the code in a fresh worktree of your checkout, and posts what it finds on the issue. It acts only on comments by the GitHub token's owner. See the `github-requests` page.
+
 **Research.** A list of steps run in order, each a fresh conversation given the last step's output, with optional **Deep research**. Python runs without asking, in the run's own sandbox.
 
 **Audit.** Runs one prompt many times independently (1–20), groups the findings, checks each group against the source, and writes one report sorted into confirmed, refuted and uncertain. Options: runs, max turns per run, **Read-only runs**, your own instructions, an output file, and **Save findings to a notebook**. When a run finishes, **📓 Save to notebook** at the top of it adds a summary, a **Findings** table with a **Triage** column (Open, Fixing, Fixed, Won't fix, Not found) and a table of what wasn't verified to a notebook you pick. **Save findings to a notebook** makes successful runs do this by themselves (with the Notebooks tab on): _A new notebook each run_ names each after the job and the time; _One notebook, kept up to date_ is made by the first run and updated by later ones, which keep your Triage and columns, add new findings, and mark open ones they didn't find Not found. A renamed card is left alone and made again.

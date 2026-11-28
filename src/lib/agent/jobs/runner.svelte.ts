@@ -738,8 +738,11 @@ export function setOneRunAtATime(on: boolean): void {
  * is allowed to start, because the pipeline it reaches has been made
  * non-interactive for exactly this case.
  */
-/** 'email': Research by email's inbox watcher saw a request arrive. */
-export type RunTrigger = 'manual' | 'scheduled' | 'chained' | 'email';
+/**
+ * 'email': Research by email's inbox watcher saw a request arrive.
+ * 'github': GitHub requests' poll saw an issue change.
+ */
+export type RunTrigger = 'manual' | 'scheduled' | 'chained' | 'email' | 'github';
 
 export async function enqueue(
 	jobId: number,

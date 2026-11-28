@@ -106,6 +106,7 @@
 		startEmailWatch,
 		syncEmailWatch
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
+	import { syncGitHubRequestsWatch } from '#lib/agent/jobs/types/github-requests/watch.svelte.ts';
 	import { getJobs } from '#lib/stores/jobs.svelte.ts';
 	import { watchCameraWatchers } from '#lib/stores/cameraActivity.svelte.ts';
 	import { messageText, type ChatMessage } from '#lib/api.ts';
@@ -431,6 +432,13 @@
 		if (!detached) {
 			void syncEmailWatch(jobs, accounts).catch((e: unknown) => console.warn('Email watch:', e));
 		}
+	});
+
+	// GitHub requests: the main window polls each job's repos every few
+	// minutes, and keeps one timer per job as jobs are added or archived.
+	$effect(() => {
+		const jobs = getJobs();
+		if (!detached) syncGitHubRequestsWatch(jobs);
 	});
 
 	onMount(async () => {

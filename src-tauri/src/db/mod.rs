@@ -1357,6 +1357,7 @@ fn chrono_now() -> i64 {
     crate::time_util::now_ms()
 }
 
+mod api_key_refs;
 mod audio;
 mod camera_events;
 mod code_checkpoints;
@@ -1385,6 +1386,7 @@ mod runs;
 mod stats;
 mod tasks;
 
+pub use api_key_refs::ApiKeyReference;
 pub use audio::AudioRow;
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};

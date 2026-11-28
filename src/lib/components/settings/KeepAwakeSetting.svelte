@@ -15,7 +15,7 @@
 	<h2>Keep the computer awake</h2>
 	<p
 		class="hint lead"
-		title="Holds off sleep only while a run is in flight or queued. Not Home cards leaves out Email digest, News digest, Research by email and Camera digest jobs. A scheduled job never wakes a sleeping computer."
+		title="Holds off sleep only while a run is in flight or queued. Not Home cards leaves out Email digest, News digest, Research by email, GitHub requests and Camera digest jobs. A scheduled job never wakes a sleeping computer."
 	>
 		While a job runs.
 	</p>

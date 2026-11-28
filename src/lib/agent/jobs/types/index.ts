@@ -18,6 +18,7 @@ import { assetGenerationJobType } from '#lib/agent/jobs/types/asset-generation/d
 import { modelGenerationJobType } from '#lib/agent/jobs/types/model-generation/definition.ts';
 import { videoSequenceJobType } from '#lib/agent/jobs/types/video-sequence/definition.ts';
 import { emailResearchJobType } from '#lib/agent/jobs/types/email-research/definition.ts';
+import { gitHubRequestsJobType } from '#lib/agent/jobs/types/github-requests/definition.ts';
 
 registerJobType(researchJobType);
 registerJobType(emailDigestJobType);
@@ -31,6 +32,7 @@ registerJobType(assetGenerationJobType);
 registerJobType(videoSequenceJobType);
 registerJobType(modelGenerationJobType);
 registerJobType(emailResearchJobType);
+registerJobType(gitHubRequestsJobType);
 
 export { getJobType, listJobTypes } from '#lib/agent/jobs/types/registry.ts';
 export {

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -8,6 +8,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 
 import ApiKeysSection from './ApiKeysSection.svelte';
+import { updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
 
 function storeKind(kind: string) {
 	vi.mocked(invoke).mockImplementation(invokeRouter({ secret_store_kind: kind }, true));
@@ -43,5 +44,65 @@ describe('ApiKeysSection', () => {
 		storeKind('none');
 		render(ApiKeysSection);
 		await screen.findByText(/only until Haruspex closes/);
+	});
+
+	describe('where each key is used', () => {
+		beforeEach(() => {
+			vi.mocked(invoke).mockImplementation(
+				invokeRouter(
+					{
+						secret_store_kind: 'keychain',
+						api_key_references: [
+							{
+								kind: 'job',
+								id: '1',
+								name: 'Nightly',
+								baseUrl: 'http://box:3000',
+								apiKeyId: null
+							}
+						]
+					},
+					true
+				)
+			);
+			updateSettings({
+				apiKeys: [
+					{ id: 'k1', name: 'MiniMax', value: 'sk-1' },
+					{ id: 'k2', name: 'Spare', value: 'sk-2' }
+				],
+				musicToolchestApiKeyId: 'k1'
+			});
+			updateInferenceBackend({
+				mode: 'local',
+				remoteServers: [
+					{ url: 'http://box:3000', name: 'Box', apiKeyId: 'k1', hidden: false, models: {} }
+				]
+			});
+		});
+
+		it('says under each key what uses it', async () => {
+			render(ApiKeysSection);
+			await screen.findByText('Used by: Music generation, Server: Box, 1 job');
+			expect(screen.getByText('Not used')).toBeTruthy();
+		});
+
+		it('lists the uses before deleting a used key', async () => {
+			render(ApiKeysSection);
+			await screen.findByText(/^Used by:/);
+			await fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+			const dialog = await screen.findByRole('dialog');
+			expect(
+				within(dialog).getByText(/will stop working until another key is picked/)
+			).toBeTruthy();
+			expect(within(dialog).getByText('1 job')).toBeTruthy();
+		});
+
+		it('asks plainly before deleting an unused key', async () => {
+			render(ApiKeysSection);
+			await screen.findByText('Not used');
+			await fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1]);
+			const dialog = await screen.findByRole('dialog');
+			expect(within(dialog).getByText(/The Spare key will be removed/)).toBeTruthy();
+		});
 	});
 });

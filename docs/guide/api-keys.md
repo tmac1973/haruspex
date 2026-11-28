@@ -25,9 +25,13 @@ Edit the name in the key's row and click away. Forms that use the key show the n
 
 The value field shows "Saved — type to replace" and never shows the key itself. Type or paste the new value and click away. Leaving the field empty keeps the old value.
 
+## See where a key is used
+
+Under each key, a line lists what uses it, or says **Not used**: Settings sections (Image generation, Video generation, the upscalers, Music generation, Speech engine, the Search helper), saved servers (**Inference** for the server Settings → Inference uses, **Server:** and a name for the others, **OpenRouter**), and a count of jobs and Code sessions. A job or session counts when it chose the key, or chose none and runs on a saved server that has it. See the `saved-servers` page.
+
 ## Delete a key
 
-Press **Delete** and confirm. Adding it again later makes a new key, so each form that used it must choose it again.
+Press **Delete** and confirm. If something uses the key, the dialog lists it first: those stop working until another key is picked. Adding it again later makes a new key, so each form that used it must choose it again.
 
 ## A key marked missing
 

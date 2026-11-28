@@ -1,0 +1,102 @@
+<script lang="ts">
+	// GitHub requests' section of the job editor (see JobTypeEditorProps),
+	// also the body of Home's Add card form for GitHub requests.
+	import Tooltip from '#lib/components/Tooltip.svelte';
+	import { serverNotice } from '#lib/home/github.ts';
+	import RepoRows from '#lib/agent/jobs/types/github-requests/RepoRows.svelte';
+	import { SUPPORTED_VERBS } from '#lib/agent/jobs/types/github-requests/verbs.ts';
+	import {
+		DEFAULT_DAILY_LIMIT,
+		MAX_DAILY_LIMIT,
+		type GitHubRequestsConfig
+	} from '#lib/agent/jobs/types/github-requests/config.ts';
+
+	let { config = $bindable() }: { config: Record<string, unknown> } = $props();
+
+	const cfg = config as unknown as GitHubRequestsConfig;
+	const notice = serverNotice();
+	const verbs = SUPPORTED_VERBS.map((v) => `/haruspex ${v}`).join(' or ');
+
+	let unlimited = $state(cfg.dailyLimit === null);
+	let limit = $state(cfg.dailyLimit ?? DEFAULT_DAILY_LIMIT);
+	$effect(() => {
+		cfg.dailyLimit = unlimited ? null : limit;
+	});
+</script>
+
+<p class="lead">Comment <code>{verbs}</code> on an issue to start.</p>
+{#if notice}
+	<p class="warning">{notice}</p>
+{/if}
+
+<div class="field">
+	<span class="label">
+		Repositories
+		<Tooltip
+			label="About the repositories"
+			text="Only comments you write, on open issues in these repositories, are acted on. Each needs your local checkout; requests work in a fresh worktree of it."
+		/>
+	</span>
+	<RepoRows bind:repos={cfg.repos} />
+</div>
+
+<div class="field">
+	<span class="label">
+		Daily limit
+		<Tooltip
+			label="About the daily limit"
+			text="The most requests acted on each day, counted from midnight. Requests over it are ignored."
+		/>
+	</span>
+	<div class="limit">
+		<input
+			type="number"
+			min="1"
+			max={MAX_DAILY_LIMIT}
+			bind:value={limit}
+			disabled={unlimited}
+			aria-label="Requests a day"
+		/>
+		<label class="check">
+			<input type="checkbox" bind:checked={unlimited} />
+			No limit
+		</label>
+	</div>
+</div>
+
+<style>
+	.lead {
+		font-size: 0.88rem;
+		margin: 0;
+	}
+
+	.label {
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		font-size: 0.82rem;
+		color: var(--text-secondary);
+	}
+
+	.warning {
+		font-size: 0.8rem;
+		color: var(--warning, var(--text-secondary));
+	}
+
+	.limit {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+
+	.limit input[type='number'] {
+		width: 6rem;
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 0.88rem;
+	}
+</style>
