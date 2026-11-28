@@ -263,10 +263,11 @@ function hasLegacy(o: object | undefined): boolean {
 	return !!o && LEGACY_KEYS.some((k) => k in o);
 }
 
-/** Whether `cfg` still carries the fields `migrateLegacyRemote` moves. */
+/** Whether `cfg` still carries the fields `migrateLegacyRemote` moves or drops. */
 export function hasLegacyRemote(cfg: InferenceBackendConfig): boolean {
 	return (
 		hasLegacy(cfg) ||
+		'legacyRemote' in cfg ||
 		hasLegacy(cfg.remoteProfiles?.generic) ||
 		hasLegacy(cfg.remoteProfiles?.openrouter)
 	);
@@ -278,8 +279,8 @@ export function hasLegacyRemote(cfg: InferenceBackendConfig): boolean {
  * option's stashed profile bring their key and their model's context size and
  * vision. Moved sizes and vision count as typed by hand (the old settings
  * don't say which a probe filled), so automatic probes keep them. A value
- * already saved by hand wins. The removed values are kept once, untouched, in
- * `legacyRemote`, for a manual rollback. A no-op without legacy fields.
+ * already saved by hand wins. A `legacyRemote` copy an earlier build kept for
+ * a manual rollback is dropped. A no-op without legacy fields.
  */
 export function migrateLegacyRemote(input: InferenceBackendConfig): InferenceBackendConfig {
 	if (!hasLegacyRemote(input)) return input;
@@ -327,18 +328,10 @@ export function migrateLegacyRemote(input: InferenceBackendConfig): InferenceBac
 		}
 	}
 
-	if (!old.legacyRemote) {
-		cfg.legacyRemote = {
-			remoteServerUrls: old.remoteServerUrls ?? [],
-			remoteApiKeyId: old.remoteApiKeyId ?? null,
-			remoteContextSize: old.remoteContextSize ?? null,
-			remoteVisionSupported: old.remoteVisionSupported ?? null,
-			remoteProfiles: structuredClone(profiles)
-		};
-	}
 	const strip = <T extends object>(o: T): T => {
 		const next = { ...o } as Record<string, unknown>;
 		for (const k of LEGACY_KEYS) delete next[k];
+		delete next.legacyRemote;
 		return next as T;
 	};
 	cfg = strip(cfg);

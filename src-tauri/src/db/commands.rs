@@ -188,6 +188,16 @@ pub async fn db_create_job(
     on_pool(db, move |db| db.create_job(&input)).await
 }
 
+/// Jobs and Code sessions with their own remote server, and the key each
+/// names: Settings → API keys' "Used by".
+#[tauri::command]
+pub async fn api_key_references(
+    state: tauri::State<'_, Database>,
+) -> Result<Vec<ApiKeyReference>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.api_key_references()).await
+}
+
 #[tauri::command]
 pub async fn db_list_jobs(state: tauri::State<'_, Database>) -> Result<Vec<JobSummary>, String> {
     let db = state.inner().clone();

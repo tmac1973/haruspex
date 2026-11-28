@@ -55,7 +55,7 @@ describe('moving the old remote fields into saved servers', () => {
 		expect(inf.remoteServers[0]).toMatchObject({ apiKeyId: null, models: {} });
 	});
 
-	it('removes the four fields, and keeps them as they were in legacyRemote', async () => {
+	it('removes the four fields, keeping no rollback copy', async () => {
 		const inf = await loadInference(OLD);
 		for (const k of [
 			'remoteServerUrls',
@@ -65,13 +65,7 @@ describe('moving the old remote fields into saved servers', () => {
 		]) {
 			expect(inf).not.toHaveProperty(k);
 		}
-		expect(inf.legacyRemote).toEqual({
-			remoteServerUrls: OLD.remoteServerUrls,
-			remoteApiKeyId: 'k1',
-			remoteContextSize: 196608,
-			remoteVisionSupported: false,
-			remoteProfiles: {}
-		});
+		expect(inf).not.toHaveProperty('legacyRemote');
 	});
 
 	it("moves each remote option's stashed profile, OpenRouter's entry hidden", async () => {
@@ -95,7 +89,6 @@ describe('moving the old remote fields into saved servers', () => {
 		expect(inf.remoteProfiles.openrouter).not.toHaveProperty('remoteApiKeyId');
 		expect(inf.remoteProfiles.openrouter).not.toHaveProperty('remoteContextSize');
 		expect(inf.remoteProfiles.openrouter).toMatchObject({ remoteModelId: 'x/y' });
-		expect(inf.legacyRemote?.remoteProfiles.openrouter).toMatchObject({ remoteApiKeyId: 'k-or' });
 	});
 
 	it('moves an active OpenRouter backend into its hidden entry', async () => {
@@ -148,15 +141,14 @@ describe('moving the old remote fields into saved servers', () => {
 		expect(inf.remoteServers.map((s) => s.url)).toEqual(['http://box:3000', 'http://other:8080']);
 	});
 
-	it('keeps the first legacyRemote when old fields come back later', async () => {
+	it('drops the rollback copy an earlier build kept', async () => {
 		const first = await loadInference(OLD);
 		const inf = await loadInference({
 			...first,
-			remoteApiKeyId: 'k2',
-			remoteContextSize: 8192
+			legacyRemote: { remoteServerUrls: [], remoteApiKeyId: 'k1', remoteProfiles: {} }
 		});
-		expect(inf.legacyRemote?.remoteApiKeyId).toBe('k1');
-		expect(inf).not.toHaveProperty('remoteApiKeyId');
+		expect(inf).not.toHaveProperty('legacyRemote');
+		expect(inf.remoteServers).toEqual(first.remoteServers);
 	});
 
 	it('saves the active server even with no old list, and leaves a blank config alone', async () => {
