@@ -16,6 +16,7 @@ export const IPC = {
 	agent_feedback_list: 'agent_feedback_list',
 	agents_md_draft: 'agents_md_draft',
 	agents_md_save: 'agents_md_save',
+	api_key_references: 'api_key_references',
 	app_protected_targets: 'app_protected_targets',
 	app_window_open: 'app_window_open',
 	artifact_register: 'artifact_register',

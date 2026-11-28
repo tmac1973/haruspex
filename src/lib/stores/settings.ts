@@ -223,11 +223,6 @@ export interface InferenceBackendConfig {
 	 * server, key and model. See `stores/remoteProfiles.ts`.
 	 */
 	remoteProfiles: RemoteProfiles;
-	/**
-	 * The fields `remoteServers` replaced, as they were when first migrated.
-	 * Kept only so a reverted build can be restored by hand; nothing reads it.
-	 */
-	legacyRemote?: LegacyRemote;
 }
 
 /** What is known about one model on a saved server. */
@@ -261,10 +256,6 @@ export interface LegacyRemoteFields {
 	remoteApiKeyId: string | null;
 	remoteContextSize: number | null;
 	remoteVisionSupported: boolean | null;
-}
-
-export interface LegacyRemote extends LegacyRemoteFields {
-	remoteProfiles: RemoteProfiles;
 }
 
 /** The `remote*` fields that belong to one remote option rather than to both. */

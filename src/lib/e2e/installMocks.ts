@@ -180,6 +180,7 @@ const TABLE: Record<string, Handler> = {
 	print_run: none,
 	secret_available: () => true,
 	secret_store_kind: () => 'keychain',
+	api_key_references: () => [],
 	// No OAuth client in a test build, so Settings → Calendar offers no Google sign-in.
 	google_sign_in_available: () => false,
 	// No skills installed: chat turns list none, Settings → Skills shows an empty list.

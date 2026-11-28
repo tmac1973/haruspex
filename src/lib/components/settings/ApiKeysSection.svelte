@@ -17,6 +17,7 @@
 	import type { StoredApiKey } from '#lib/stores/settings.ts';
 	import { secretStoreHint, secretStoreKind, type SecretStoreKind } from '#lib/stores/secrets.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import { allKeyUsages } from '#lib/stores/apiKeyUsage.ts';
 
 	let keys = $state<StoredApiKey[]>(getApiKeys());
 	let newName = $state('');
@@ -32,12 +33,18 @@
 	// Key awaiting delete confirmation via ConfirmDialog.
 	let pendingDelete = $state<StoredApiKey | null>(null);
 
+	/** Where each key is used, by id; read on open and after each change. */
+	let usages = $state<Map<string, string[]>>(new Map());
+	const pendingUses = $derived(pendingDelete ? (usages.get(pendingDelete.id) ?? []) : []);
+
 	function refresh() {
 		keys = getApiKeys();
+		void allKeyUsages().then((u) => (usages = u));
 	}
 
 	// A key the store had no value for is only known once the stored keys are read.
 	onMount(() => {
+		refresh();
 		void apiKeysReady().then(refresh);
 	});
 
@@ -47,6 +54,12 @@
 		refresh();
 		newName = '';
 		newValue = '';
+	}
+
+	/** Re-read the uses first: a job may have been saved since the tab opened. */
+	async function askDelete(k: StoredApiKey) {
+		usages = await allKeyUsages();
+		pendingDelete = k;
 	}
 
 	async function confirmRemove() {
@@ -108,10 +121,10 @@
 								? 'Saved — type to replace'
 								: 'Key value'}
 					/>
-					<button class="btn btn-danger btn-small" onclick={() => (pendingDelete = k)}>
-						Delete
-					</button>
+					<button class="btn btn-danger btn-small" onclick={() => askDelete(k)}> Delete </button>
 				</div>
+				{@const uses = usages.get(k.id) ?? []}
+				<p class="key-uses">{uses.length ? `Used by: ${uses.join(', ')}` : 'Not used'}</p>
 				{@const warning = apiKeyValueWarning(drafts[k.id] ?? '')}
 				{#if warning}
 					<p class="key-warning" role="alert">{warning}</p>
@@ -146,13 +159,22 @@
 <ConfirmDialog
 	open={pendingDelete !== null}
 	title="Remove API key?"
-	message={pendingDelete
+	message={pendingDelete && pendingUses.length === 0
 		? `The ${pendingDelete.name} key will be removed. You can add it again later.`
-		: ''}
+		: undefined}
 	confirmLabel="Remove"
 	onconfirm={confirmRemove}
 	oncancel={() => (pendingDelete = null)}
-/>
+>
+	{#if pendingDelete && pendingUses.length > 0}
+		<p>
+			The {pendingDelete.name} key is used by these, which will stop working until another key is picked:
+		</p>
+		<ul class="uses-list">
+			{#each pendingUses as use (use)}<li>{use}</li>{/each}
+		</ul>
+	{/if}
+</ConfirmDialog>
 
 <style>
 	.store-note {
@@ -160,6 +182,18 @@
 		font-size: 0.8rem;
 		color: var(--text-secondary);
 	}
+	.key-uses {
+		margin: -2px 0 6px;
+		font-size: 0.78rem;
+		color: var(--text-secondary);
+	}
+
+	.uses-list {
+		margin: 0;
+		padding-left: 20px;
+		font-size: 0.85rem;
+	}
+
 	.key-warning {
 		margin: 2px 0 6px;
 		font-size: 0.8rem;

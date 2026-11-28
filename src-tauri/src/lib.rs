@@ -701,6 +701,7 @@ pub fn run() {
             db::db_replace_messages,
             db::db_truncate_messages,
             db::db_create_job,
+            db::api_key_references,
             db::db_list_jobs,
             db::db_get_job,
             db::db_update_job,

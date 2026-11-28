@@ -4198,3 +4198,56 @@ fn patch_code_session_pr_changes_only_what_it_names() {
         None
     );
 }
+
+#[test]
+fn api_key_references_list_remote_jobs_and_sessions() {
+    let db = test_db();
+    let dir = TempDir::new("keyrefs");
+    let root = dir.path();
+
+    let mut own_key = sample_job_input("Own key");
+    own_key.model_remote_base_url = Some("http://box:3000".into());
+    own_key.model_remote_api_key_id = Some("k1".into());
+    let own_key_id = db.create_job(&own_key).unwrap();
+    let mut follows = sample_job_input("Follows server");
+    follows.model_remote_base_url = Some("http://box:3000".into());
+    let follows_id = db.create_job(&follows).unwrap();
+    db.create_job(&sample_job_input("Settings model")).unwrap();
+
+    let session = db
+        .create_code_session(
+            root,
+            Some(r#"{"baseUrl":"http://rig:8080","apiKeyId":"k2"}"#),
+            None,
+        )
+        .unwrap();
+    db.create_code_session(root, None, None).unwrap();
+
+    let refs = db.api_key_references().unwrap();
+    assert_eq!(
+        refs,
+        vec![
+            ApiKeyReference {
+                kind: "job".into(),
+                id: own_key_id.to_string(),
+                name: "Own key".into(),
+                base_url: "http://box:3000".into(),
+                api_key_id: Some("k1".into()),
+            },
+            ApiKeyReference {
+                kind: "job".into(),
+                id: follows_id.to_string(),
+                name: "Follows server".into(),
+                base_url: "http://box:3000".into(),
+                api_key_id: None,
+            },
+            ApiKeyReference {
+                kind: "code_session".into(),
+                id: session.id.clone(),
+                name: session.title.clone(),
+                base_url: "http://rig:8080".into(),
+                api_key_id: Some("k2".into()),
+            },
+        ]
+    );
+}
