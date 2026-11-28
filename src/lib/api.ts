@@ -54,7 +54,7 @@ function clipErrorBody(text: string): string {
  * otherwise — notably the context-overflow 400 handled in the agent loop — is
  * a client error the same request will keep hitting, so never retried.
  */
-function isRetriableStatus(status: number): boolean {
+export function isRetriableStatus(status: number): boolean {
 	return status >= 500 || status === 408 || status === 429;
 }
 
@@ -63,7 +63,7 @@ function isRetriableStatus(status: number): boolean {
  * cancel during backoff is honored immediately instead of waiting out the
  * delay. Clears its timer/listener on either outcome.
  */
-function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+export function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		if (signal?.aborted) {
 			reject(new DOMException('Aborted', 'AbortError'));
@@ -384,8 +384,10 @@ export interface StreamChunk {
 	timings?: PromptTimings;
 	/** The OpenRouter provider streaming this response. */
 	served_by?: ServedBy;
-	/** OpenRouter mid-stream error object (top-level `error` on the chunk). */
+	/** Mid-stream error object (top-level `error` on the chunk; OpenRouter, MiniMax). */
 	error?: { code?: number; message?: string; metadata?: { error_type?: string } };
+	/** The whole `data:` payload that carried `error`, clipped, for the debug log. */
+	errorPayload?: string;
 }
 
 export interface ChatCompletionResponse {
@@ -699,7 +701,8 @@ function parseSSEData(data: string, model?: string): StreamChunk | null {
 			return {
 				delta: parsed.choices?.[0]?.delta ?? {},
 				finish_reason: parsed.choices?.[0]?.finish_reason ?? 'error',
-				error: parsed.error
+				error: parsed.error,
+				errorPayload: clipErrorBody(data)
 			};
 		}
 		const extras = chunkExtras(parsed, servedBy);

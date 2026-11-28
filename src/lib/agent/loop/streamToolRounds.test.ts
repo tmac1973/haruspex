@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ChatCompletionResponse, ChatMessage, StreamChunk, ToolDefinition } from '#lib/api.ts';
 import { runAgentLoop, type AgentLoopOptions } from '#lib/agent/loop.ts';
+import { logDebug } from '#lib/debugLog.ts';
 
 const api = vi.hoisted(() => {
 	class ApiError extends Error {
@@ -11,7 +12,13 @@ const api = vi.hoisted(() => {
 			super(message);
 		}
 	}
-	return { ApiError, chatCompletion: vi.fn(), chatCompletionStream: vi.fn() };
+	return {
+		ApiError,
+		chatCompletion: vi.fn(),
+		chatCompletionStream: vi.fn(),
+		// No real backoff in tests; a test that cares replaces it.
+		abortableDelay: vi.fn(async () => {})
+	};
 });
 
 const toolsMock = vi.hoisted(() => ({
@@ -23,11 +30,14 @@ const toolsMock = vi.hoisted(() => ({
 vi.mock('#lib/api.ts', async (importOriginal) => {
 	// The real error classes and messageText: pure, and a copy here could
 	// drift from what the loop really sees. Only the network calls are faked.
-	const { ResponseCutOffError, messageText } = await importOriginal<typeof import('#lib/api.ts')>();
+	const { ResponseCutOffError, messageText, isRetriableStatus } =
+		await importOriginal<typeof import('#lib/api.ts')>();
 	return {
 		ApiError: api.ApiError,
 		ResponseCutOffError,
 		messageText,
+		isRetriableStatus,
+		abortableDelay: api.abortableDelay,
 		chatCompletion: api.chatCompletion,
 		chatCompletionStream: api.chatCompletionStream
 	};
@@ -101,6 +111,11 @@ function toolRound(id: string, path: string): StreamChunk[] {
 			usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 }
 		}
 	];
+}
+
+/** A stream that ends in an in-band error, as `parseSSEData` hands one over. */
+function inBandError(error: NonNullable<StreamChunk['error']>): StreamChunk[] {
+	return [{ delta: {}, finish_reason: 'error', error, errorPayload: JSON.stringify({ error }) }];
 }
 
 function answerRound(text: string): StreamChunk[] {
@@ -272,12 +287,70 @@ describe('streamed tool rounds', () => {
 	});
 
 	it('surface an in-band stream error instead of an empty answer', async () => {
-		streams.push([
-			{ delta: {}, finish_reason: 'error', error: { code: 502, message: 'upstream died' } }
-		]);
+		const died = inBandError({ code: 502, message: 'upstream died' });
+		streams.push(died, died, died);
 		const opts = options();
 
 		await expect(runAgentLoop(opts)).rejects.toThrow('upstream died');
+		// The first try and two retries.
+		expect(api.chatCompletionStream).toHaveBeenCalledTimes(3);
+	});
+
+	it('retry a round that a transient in-band error ended, and log what it had begun', async () => {
+		// MiniMax's: no code, after the model began a call.
+		const minimax = { message: 'Internal server error. Please retry your request.' };
+		streams.push(
+			[
+				c({
+					tool_calls: [{ index: 0, id: 'x', type: 'function', function: { name: 'use_tool' } }]
+				}),
+				c({ tool_calls: [{ index: 0, function: { arguments: '{"na' } }] }),
+				...inBandError(minimax)
+			],
+			toolRound('a', 'src/a.ts'),
+			answerRound('Fixed.')
+		);
+		const onToolRoundStart = vi.fn();
+		const opts = options({ onToolRoundStart });
+
+		await runAgentLoop(opts);
+
+		expect(api.abortableDelay).toHaveBeenCalledTimes(1);
+		// The failed try, its retry, and the answer round each start a round,
+		// so the UI drops what it showed of the failed try.
+		expect(onToolRoundStart).toHaveBeenCalledTimes(3);
+		// Only the retried round's call ran.
+		expect(toolsMock.executeTool).toHaveBeenCalledTimes(1);
+		expect(opts.onToolStart).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
+		expect(opts.onComplete).toHaveBeenCalledTimes(1);
+		expect(vi.mocked(logDebug)).toHaveBeenCalledWith(
+			'agent',
+			'streamed tool round: in-band error',
+			expect.objectContaining({
+				attempt: 0,
+				chunks: 2,
+				error: minimax,
+				payload: JSON.stringify({ error: minimax }),
+				transient: true,
+				partialToolCalls: [{ name: 'use_tool', argsLen: 4, argsStart: '{"na' }]
+			})
+		);
+	});
+
+	it('not retry an in-band client error', async () => {
+		streams.push(inBandError({ code: 400, message: 'bad request' }));
+
+		await expect(runAgentLoop(options())).rejects.toThrow('bad request');
+		expect(api.chatCompletionStream).toHaveBeenCalledTimes(1);
+		expect(api.abortableDelay).not.toHaveBeenCalled();
+	});
+
+	it('stop when the turn is cancelled while waiting to retry', async () => {
+		api.abortableDelay.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+		streams.push(inBandError({ message: 'Internal server error.' }));
+
+		await expect(runAgentLoop(options())).rejects.toMatchObject({ name: 'AbortError' });
+		expect(api.chatCompletionStream).toHaveBeenCalledTimes(1);
 	});
 
 	it('stop on abort mid-round', async () => {

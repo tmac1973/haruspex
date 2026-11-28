@@ -2,7 +2,8 @@
  * Sending model calls: the guarded completion (context guard, token
  * calibration, overflow retry), the streamed tool round, the tool-check call
  * each iteration makes, and the streamed final synthesis. Every call reports
- * its timing and tokens through `reportCall`.
+ * its timing and tokens through `reportCall`. The streamed tool round itself
+ * is in `toolRoundStream.ts`.
  */
 
 import {
@@ -12,11 +13,9 @@ import {
 	type ChatMessage,
 	type ChatCompletionOptions,
 	type ChatCompletionResponse,
-	type StreamChunk,
 	type ToolDefinition,
 	type Usage
 } from '#lib/api.ts';
-import { StreamResponseAssembler } from '#lib/streamAssembly.ts';
 import { resolveToolCalls, type ResolvedToolCall } from '#lib/agent/parser.ts';
 import {
 	fitMessagesToBudget,
@@ -37,6 +36,7 @@ import { logDebug } from '#lib/debugLog.ts';
 import type { LoopContext } from '#lib/agent/loop/context.ts';
 import { fitForCall, noteResponseFinish } from '#lib/agent/loop/responseRoom.ts';
 import { isCodeContext } from '#lib/agent/loop/heuristics.ts';
+import { streamToolRound } from '#lib/agent/loop/toolRoundStream.ts';
 
 /** Headroom on a server's "at least N tokens" count before recalibrating to it. */
 const LOWER_BOUND_PADDING = 1.1;
@@ -385,57 +385,6 @@ async function streamSynthesisOnce(
 	});
 	noteResponseFinish(ctx, lastFinish);
 	return { lastFinish, totalChunks, totalContent };
-}
-
-/**
- * One tool round, streamed: forwards the reasoning and text to
- * `onStreamChunk` as provisional, each tool call's progress to
- * `onToolCallDelta`, and resolves to the response `chatCompletion` would have
- * returned (see `StreamResponseAssembler`). Usage is reported by the caller
- * from that response, once, as for a non-streaming call.
- */
-async function streamToolRound(
-	ctx: LoopContext,
-	options: ChatCompletionOptions,
-	signal: AbortSignal | undefined
-): Promise<ChatCompletionResponse> {
-	ctx.options.onToolRoundStart?.();
-	const assembler = new StreamResponseAssembler();
-	for await (const chunk of chatCompletionStream(options, signal)) {
-		// An in-band error (OpenRouter, after the 200) would otherwise assemble
-		// into an empty response and be handled as a model that said nothing.
-		if (chunk.error) {
-			throw new ApiError(chunk.error.message ?? 'The model stream failed.', chunk.error.code);
-		}
-		assembler.push(chunk);
-		forwardToolRoundChunk(ctx, chunk, assembler);
-	}
-	const response = assembler.finish();
-	logDebug('agent', 'streamed tool round assembled', {
-		finish_reason: response.finish_reason,
-		content_len: response.content?.length ?? 0,
-		tool_calls: response.tool_calls?.map((c) => ({
-			name: c.function.name,
-			argsLen: c.function.arguments.length
-		}))
-	});
-	return response;
-}
-
-function forwardToolRoundChunk(
-	ctx: LoopContext,
-	chunk: StreamChunk,
-	assembler: StreamResponseAssembler
-): void {
-	const { delta } = chunk;
-	if (delta.content || delta.reasoning_content || delta.reasoning) {
-		ctx.options.onStreamChunk(chunk, { provisional: true });
-	}
-	if (!ctx.options.onToolCallDelta) return;
-	for (const tc of delta.tool_calls ?? []) {
-		const call = assembler.partial(tc.index);
-		if (call) ctx.options.onToolCallDelta(tc.index, call);
-	}
 }
 
 /** How a model call that offers tools is sent: streamed when the caller opted in. */
