@@ -19,12 +19,14 @@ server. The hidden OpenRouter entry is not listed.
 - `src/lib/components/InferenceBackendForm.svelte` — remove its own add/remove
   URL controls (lines ~140–210 today); the Server URL field stays a picker plus
   "Another server…" free entry, which `upsertServer`s on a successful probe.
-- Guide: `docs/guide/models.md` — a "Keep several servers" section: saved
-  servers, what is remembered, editing and forgetting, and that it doesn't
-  cover image, video or music servers.
+- Guide: new page `docs/guide/saved-servers.md` — saved servers, what is
+  remembered, editing and forgetting, and that it doesn't cover image, video
+  or music servers. `docs/guide/models.md` is at the 6000-byte page limit, so
+  it gets only a pointer ("see the `saved-servers` page"), paid for by
+  trimming a sentence elsewhere on that page.
 - Showcase: a card under `docs/showcase/` for the models subject: "Switch
-  between your own servers without re-entering sizes"; `node
-scripts/build-showcase.mjs`.
+  between your own servers without re-entering sizes". Check it with
+  `node scripts/build-showcase.mjs`.
 
 ## Steps
 
@@ -43,7 +45,7 @@ scripts/build-showcase.mjs`.
    URL, as when a URL is removed today.
 3. Mount it in `InferenceSection.svelte` in remote mode, below the form.
 4. Strip the URL add/remove buttons from `InferenceBackendForm.svelte`.
-5. Guide and showcase.
+5. Guide page, the pointer in `models.md`, and the showcase card.
 
 ## Build gate
 
