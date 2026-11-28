@@ -29,12 +29,16 @@ function mustBeOpen(id: string): CodeSession {
 
 /**
  * A model as `session.model` takes it: a server and model, with its key
- * from Settings → API keys by id. Null follows Settings.
+ * from Settings → API keys by id. With no key id (or no context or vision)
+ * the session uses what this computer has saved for that server and model.
+ * Null follows Settings.
  */
 function backendOf(model: SessionModel | null): BackendOverride | null {
 	if (model === null) return null;
 	if ('apiKey' in (model as object)) {
-		throw new Error('a session takes its API key from Settings → API keys: send apiKeyId');
+		throw new Error(
+			'a session takes its API key from Settings → API keys: send apiKeyId, or none to use the saved server’s key'
+		);
 	}
 	const baseUrl = typeof model.baseUrl === 'string' ? model.baseUrl.trim().replace(/\/+$/, '') : '';
 	if (!/^https?:\/\//i.test(baseUrl))

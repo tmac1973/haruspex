@@ -31,6 +31,18 @@ describe('backendOverrideFor', () => {
 		});
 	});
 
+	it('passes stored blanks as absent, so the saved server fills them', () => {
+		const o = backendOverrideFor({
+			...remote,
+			model_remote_api_key: '  ',
+			model_remote_api_key_id: '',
+			model_remote_context_size: 0,
+			model_remote_vision_supported: null
+		});
+		expect(o).toMatchObject({ apiKey: undefined, apiKeyId: undefined, contextSize: undefined });
+		expect(o?.visionSupported).toBeUndefined();
+	});
+
 	it('is what a job with the same columns gets', () => {
 		const job = { ...remote, id: 7, name: 'Job' };
 		expect(jobBackendOverride(job)).toEqual(backendOverrideFor(remote));

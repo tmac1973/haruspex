@@ -24,10 +24,12 @@ export function backendOverrideFor(job: ModelColumns): BackendOverride | undefin
 	if (!url) return undefined;
 	return {
 		baseUrl: url,
+		// A stored blank (null, '' or 0) is passed as absent, so the
+		// descriptor fills it from the saved server, then Settings.
 		apiKey: job.model_remote_api_key?.trim() || undefined,
-		apiKeyId: job.model_remote_api_key_id ?? undefined,
+		apiKeyId: job.model_remote_api_key_id?.trim() || undefined,
 		modelId: job.model_remote_model_id?.trim() || undefined,
-		contextSize: job.model_remote_context_size ?? undefined,
+		contextSize: job.model_remote_context_size || undefined,
 		visionSupported: job.model_remote_vision_supported ?? undefined,
 		// What the editor's last probe of this server reported. Without it the
 		// descriptor can only guess the model's reasoning mechanism from its
