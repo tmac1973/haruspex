@@ -9,9 +9,9 @@ The Notebooks tab keeps notes and research you want to hold on to. A notebook is
 
 ## Make a notebook
 
-Click **+ New** in the list, type a title and press Enter. The list puts pinned notebooks first, then the rest by when they were last changed. Right-click a notebook in the list (or double-click to rename) to **Rename**, **Pin to top** or **Move to Trash**; 📌 next to an open notebook's title pins it too.
+Click **+ New** in the list, type a title and press Enter. The list puts pinned notebooks first, then the rest by last change. Right-click a notebook in the list (or double-click to rename) to **Rename**, **Pin to top** or **Move to Trash**; 📌 next to an open notebook's title pins it too.
 
-Tags go in the line under the title, separated by commas. The tag chips above the list show only the notebooks with that tag; click the chip again to show all of them.
+Tags go in the line under the title, separated by commas. Click a tag chip above the list to show only its notebooks, and again to show all. The most used tags come first; "+N more" finds the rest by name.
 
 ## Find something
 
@@ -59,7 +59,7 @@ A card an agent changed shows where the change came from, such as "From Chat: Bl
 
 ## If someone else changed a card
 
-If a card changed elsewhere while you were editing it, Haruspex reloads it and says so. What you typed stays in the editor to copy back in.
+If a card changed elsewhere while you edited it, Haruspex reloads it and says so. What you typed stays in the editor to copy back.
 
 ## Notebooks on your other computers
 

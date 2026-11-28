@@ -13,7 +13,6 @@ const store = vi.hoisted(() => ({
 	trashNotebook: vi.fn(async () => {})
 }));
 vi.mock('#lib/stores/notebooks.svelte.ts', () => ({
-	allTags: () => [],
 	getNotebookList: () => store.list,
 	getOpenNotebookId: () => null,
 	getTagFilter: () => null,
@@ -23,6 +22,7 @@ vi.mock('#lib/stores/notebooks.svelte.ts', () => ({
 	openNotebookOn: vi.fn(),
 	openTrash: vi.fn(),
 	setTagFilter: vi.fn(),
+	tagCounts: () => [],
 	patchNotebook: store.patchNotebook,
 	trashNotebook: store.trashNotebook
 }));
