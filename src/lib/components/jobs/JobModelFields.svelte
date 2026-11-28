@@ -21,8 +21,9 @@
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import Disclosure from '#lib/components/Disclosure.svelte';
-	import { getSettings } from '#lib/stores/settings.ts';
-	import { listServers } from '#lib/stores/savedServers.ts';
+	import { getLiveSettings, getSettings, recordFacts } from '#lib/stores/settings.ts';
+	import type { SavedModelFacts } from '#lib/stores/settings.ts';
+	import { findServer, listServers, modelFacts, serverLabel } from '#lib/stores/savedServers.ts';
 	import {
 		getOpenRouterCatalog,
 		refreshOpenRouterCatalog
@@ -62,6 +63,8 @@
 	let probing = $state(false);
 	let probeError = $state<string | null>(null);
 	let probeNote = $state<string | null>(null);
+	/** The one context size llama-server reports for all its models. */
+	let probedDefaultContext = $state<number | null>(null);
 	// Seeded from the Settings cache so the picker has data immediately when
 	// the user already loaded models there.
 	let orCatalog = $state<OpenRouterModel[] | null>(
@@ -102,20 +105,65 @@
 		if (next !== 'none') setSource(next);
 	}
 
-	// Servers saved in Settings, plus the active one even if it was never
-	// added to the list, plus this form's own URL, so a saved job shows it
-	// even after it was removed from Settings. OpenRouter has its own source.
-	const serverUrlOptions = $derived.by(() => {
-		const inf = getSettings().inferenceBackend;
-		const saved = listServers(inf).map((s) => s.url);
-		const all =
-			inf.remoteBaseUrl && !saved.includes(inf.remoteBaseUrl)
-				? [...saved, inf.remoteBaseUrl]
-				: saved;
-		return [...new Set([...all, ...(form.baseUrl ? [form.baseUrl] : [])])]
-			.filter(Boolean)
-			.filter((u) => !isOpenRouterUrl(u));
+	// The saved servers (Settings → Inference → Saved servers), plus this
+	// form's own URL when it isn't saved, so a job shows it even after it was
+	// removed. OpenRouter has its own source.
+	const inf = $derived(getLiveSettings().inferenceBackend);
+	const remote = $derived(form.source === 'remote');
+	const savedServer = $derived(remote ? findServer(inf, form.baseUrl) : undefined);
+	const serverOptions = $derived.by(() => {
+		const saved = listServers(inf)
+			.filter((s) => !isOpenRouterUrl(s.url))
+			.map((s) => ({
+				value: s.url,
+				label: s.name.trim() ? `${serverLabel(s)} · ${serverLabel({ ...s, name: '' })}` : s.url
+			}));
+		const own = form.baseUrl && !savedServer && !isOpenRouterUrl(form.baseUrl);
+		return own ? [...saved, { value: form.baseUrl, label: form.baseUrl }] : saved;
 	});
+	/** The option that shows a field for a URL not saved yet. */
+	const OTHER = '__other__';
+	let typingUrl = $state(false);
+
+	// What the saved server knows fills the fields the form leaves blank. The
+	// form itself stays blank (display only), so the job keeps following the
+	// server; a value typed here is moved onto the server on save
+	// (`writeBackModelForm`).
+	const saved = $derived(remote ? modelFacts(inf, form.baseUrl, form.modelId) : null);
+	const keyShown = $derived(
+		!remote || form.keyTouched || form.apiKey.trim()
+			? form.apiKeyId
+			: (form.apiKeyId ?? savedServer?.apiKeyId ?? null)
+	);
+	const showSavedSize = $derived(
+		remote && form.contextSize === '' && !form.contextTouched && saved?.contextSize != null
+	);
+	const contextShown = $derived(showSavedSize ? (saved?.contextSize ?? '') : form.contextSize);
+	const visionAutoLabel = $derived(
+		saved?.vision != null ? `Saved: ${saved.vision ? 'yes' : 'no'}` : 'Saved / Settings'
+	);
+
+	function savedTitle(f: SavedModelFacts): string {
+		const who = f.contextSource === 'manual' ? 'Typed by you' : 'Reported by the server';
+		return `${who} on ${new Date(f.updatedAt).toLocaleDateString()}. Settings → Inference → Saved servers.`;
+	}
+
+	function onKeySelect(id: string | null) {
+		form.apiKeyId = id;
+		if (remote) form.keyTouched = true;
+	}
+
+	function onContextInput(value: string) {
+		const n = parseInt(value, 10);
+		form.contextSize = !Number.isNaN(n) && n > 0 ? n : '';
+		if (remote) form.contextTouched = true;
+	}
+
+	function onVisionChange(value: JobModelForm['vision']) {
+		form.vision = value;
+		if (remote) form.visionTouched = true;
+	}
+
 	// The probed models, plus the selected id, so a saved model shows before a re-probe.
 	const modelIdOptions = $derived(
 		[
@@ -169,19 +217,41 @@
 	});
 
 	function onServerUrlChange(url: string) {
+		typingUrl = false;
+		if (url === form.baseUrl) return;
 		form.baseUrl = url;
+		// What belonged to the old server doesn't carry over.
+		form.apiKeyId = null;
+		form.apiKey = '';
+		form.contextSize = '';
+		form.vision = 'auto';
+		form.keyTouched = false;
+		form.contextTouched = false;
+		form.visionTouched = false;
 		probedModels = [];
 		probeError = null;
 		probeNote = null;
 	}
 
-	/** Adopt what the probe reported about the picked model. */
-	function onModelChange(id: string) {
-		form.modelId = id;
+	/**
+	 * Pick a model. Its context and vision come from the saved server, which
+	 * learns what the last probe reported about it; a value typed by hand there
+	 * is kept. A size typed for the old model doesn't carry over.
+	 */
+	function onModelChange(id: string, how: 'auto-probe' | 'pressed-probe' = 'auto-probe') {
+		if (id !== form.modelId) {
+			form.modelId = id;
+			form.contextSize = '';
+			form.vision = 'auto';
+			form.contextTouched = false;
+			form.visionTouched = false;
+		}
 		const picked = probedModels.find((x) => x.id === id);
 		const caps = probedModelCaps(picked);
-		if (caps.contextSize !== null) form.contextSize = caps.contextSize;
-		if (caps.vision !== null) form.vision = caps.vision ? 'yes' : 'no';
+		if (picked) {
+			const contextSize = caps.contextSize ?? probedDefaultContext;
+			recordFacts(form.baseUrl, id, { contextSize, vision: caps.vision }, how);
+		}
 		// Caps are per model: re-picking replaces them.
 		form.discovered = picked
 			? {
@@ -202,28 +272,26 @@
 		probeError = null;
 		probeNote = null;
 		try {
-			const result = await probeInferenceServer(
-				form.baseUrl.trim(),
-				form.apiKeyId,
-				form.apiKey.trim()
-			);
+			const result = await probeInferenceServer(form.baseUrl.trim(), keyShown, form.apiKey.trim());
+			// The probe's spelling of the same URL: not a server change.
 			form.baseUrl = result.base_url;
 			probedModels = result.models;
+			probedDefaultContext =
+				typeof result.default_context_size === 'number' && result.default_context_size > 0
+					? result.default_context_size
+					: null;
+			// A pressed Probe replaces a size typed by hand, as in Settings.
 			const pick = pickProbedModel(result.models, form.modelId);
-			if (pick) onModelChange(pick.id);
-			// llama-server reports one n_ctx for all its models.
-			if (
-				!(typeof form.contextSize === 'number' && form.contextSize > 0) &&
-				typeof result.default_context_size === 'number' &&
-				result.default_context_size > 0
-			) {
-				form.contextSize = result.default_context_size;
-			}
+			if (pick) onModelChange(pick.id, 'pressed-probe');
+			const size =
+				typeof form.contextSize === 'number'
+					? form.contextSize
+					: modelFacts(getSettings().inferenceBackend, form.baseUrl, form.modelId)?.contextSize;
 			const n = result.models.length;
 			probeNote =
 				`Found ${n} model${n === 1 ? '' : 's'}` +
-				(typeof form.contextSize === 'number'
-					? `, ${form.contextSize.toLocaleString()}-token context.`
+				(typeof size === 'number'
+					? `, ${size.toLocaleString()}-token context.`
 					: '. No context size reported — enter it manually.');
 		} catch (e) {
 			probeError = errMessage(e);
@@ -321,15 +389,19 @@
 			<div class="model-row">
 				<label class="model-field grow">
 					<span class="sublabel">Server URL</span>
-					<select value={form.baseUrl} onchange={(e) => onServerUrlChange(e.currentTarget.value)}>
-						{#if serverUrlOptions.length === 0}
-							<option value="" disabled selected>No servers saved — add one in Settings</option>
-						{:else}
-							<option value="" disabled>Select a server…</option>
-							{#each serverUrlOptions as url (url)}
-								<option value={url}>{url}</option>
-							{/each}
-						{/if}
+					<select
+						value={typingUrl ? OTHER : (savedServer?.url ?? form.baseUrl)}
+						onchange={(e) => {
+							const v = e.currentTarget.value;
+							if (v === OTHER) typingUrl = true;
+							else onServerUrlChange(v);
+						}}
+					>
+						<option value="" disabled>Select a server…</option>
+						{#each serverOptions as o (o.value)}
+							<option value={o.value}>{o.label}</option>
+						{/each}
+						<option value={OTHER}>Another server…</option>
 					</select>
 				</label>
 				<button
@@ -342,6 +414,20 @@
 					{probing ? 'Probing…' : 'Probe'}
 				</button>
 			</div>
+			{#if typingUrl}
+				<div class="model-row">
+					<label class="model-field grow">
+						<span class="sublabel">New server URL</span>
+						<!-- svelte-ignore a11y_autofocus -->
+						<input
+							type="text"
+							placeholder="http://localhost:8080"
+							autofocus
+							onchange={(e) => onServerUrlChange(e.currentTarget.value.trim())}
+						/>
+					</label>
+				</div>
+			{/if}
 			<div class="model-row">
 				<label class="model-field grow">
 					<span class="sublabel">Model</span>
@@ -361,7 +447,7 @@
 				</label>
 				<label class="model-field grow">
 					<span class="sublabel">API key <span class="optional">(optional)</span></span>
-					<ApiKeyPicker selectedId={form.apiKeyId} onSelect={(id) => (form.apiKeyId = id)} />
+					<ApiKeyPicker selectedId={keyShown} onSelect={onKeySelect} />
 				</label>
 			</div>
 			{#if probeError}
@@ -376,12 +462,18 @@
 				class="model-field grow"
 				title="Context window of the remote model, in tokens. Used for prompt-budget and compaction math. Blank uses the size saved for this server and model, then the Settings size. Probe auto-fills this."
 			>
-				<span class="sublabel">Context size (tokens)</span>
+				<span class="sublabel">
+					Context size (tokens)
+					{#if showSavedSize && saved}
+						<span class="saved-tag" title={savedTitle(saved)}>Saved</span>
+					{/if}
+				</span>
 				<input
 					type="number"
 					min="1"
 					step="1024"
-					bind:value={form.contextSize}
+					value={contextShown}
+					oninput={(e) => onContextInput(e.currentTarget.value)}
 					placeholder="e.g. 131072 — blank = saved size, then Settings"
 				/>
 			</label>
@@ -390,8 +482,11 @@
 				title="Whether this model accepts image input. 'Saved / Settings' uses what Settings → Inference saved for this server and model, then the Settings model's; override it if the probe can't tell."
 			>
 				<span class="sublabel">Vision</span>
-				<select bind:value={form.vision}>
-					<option value="auto">Saved / Settings</option>
+				<select
+					value={form.vision}
+					onchange={(e) => onVisionChange(e.currentTarget.value as JobModelForm['vision'])}
+				>
+					<option value="auto">{visionAutoLabel}</option>
 					<option value="yes">Supported</option>
 					<option value="no">Not supported</option>
 				</select>
@@ -512,6 +607,18 @@
 	.optional {
 		font-weight: normal;
 		opacity: 0.7;
+	}
+
+	.saved-tag {
+		margin-left: 4px;
+		padding: 0 5px;
+		font-size: 0.66rem;
+		font-weight: 500;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+		color: var(--text-secondary);
+		border: 1px solid var(--border);
+		border-radius: 4px;
 	}
 
 	.model-fields {

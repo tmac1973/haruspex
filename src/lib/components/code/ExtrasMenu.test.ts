@@ -6,11 +6,11 @@ const settings = vi.hoisted(() => ({
 	codeHelperConfig: {} as Record<string, unknown>
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
-	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, (real) => ({
 		overDefaults: true,
 		settings: () => settings,
-		getLiveSettings: () => settings
-	})
+		getLiveSettings: () => ({ ...real.getSettings(), ...settings })
+	}))
 );
 const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);

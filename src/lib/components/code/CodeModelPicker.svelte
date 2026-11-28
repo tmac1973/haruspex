@@ -12,7 +12,11 @@
 		modelFormFromBackend,
 		sessionModelLabel
 	} from '#lib/code/backends.ts';
-	import { emptyModelForm, type JobModelForm } from '#lib/agent/jobs/jobModelForm.ts';
+	import {
+		emptyModelForm,
+		writeBackModelForm,
+		type JobModelForm
+	} from '#lib/agent/jobs/jobModelForm.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
 	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -35,7 +39,9 @@
 		if (saving) return;
 		saving = true;
 		try {
-			await session.setBackend(backendFromModelForm($state.snapshot(form)));
+			// A typed key, size or vision is saved on the server; the session
+			// stores a blank and follows it.
+			await session.setBackend(backendFromModelForm(writeBackModelForm($state.snapshot(form))));
 			open = false;
 		} catch (e) {
 			showToast(`Couldn't change the model: ${errMessage(e)}`, { kind: 'error' });

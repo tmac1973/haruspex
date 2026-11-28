@@ -43,7 +43,9 @@ Every type but research and the digests needs a **Working directory**: the model
 
 Under **Model**, a job uses the Settings model by default. It can instead use a **Remote server** (any OpenAI-compatible server) or **OpenRouter (cloud)**, where prompts leave your device. While the job is selected, the status badge names its model.
 
-A context size, image support or API key the job leaves blank comes from what Settings → Inference has saved for that server and model, then from Settings. Change the saved size and the job uses it on its next run. A value the job sets itself wins.
+Pick a saved server and its API key is filled in. Pick a model and its saved context size shows, marked **Saved** (hover for who set it and when), and **Vision** reads **Saved: yes** or **Saved: no**. These come from Settings → Inference → Saved servers and aren't copied into the job.
+
+A key, context size or vision you change here is saved on the server when you save the job, for every job, chain stage and Code session that uses that server and model. The job keeps it blank and follows the server: change the saved size later and the job uses it on its next run. A blank with nothing saved falls back to Settings. A job saved before this keeps its own values until you change them or move it to another server or model. See the `saved-servers` page.
 
 Audit, guided planning and autonomous coding work much better with a bigger model (see the `models` page).
 

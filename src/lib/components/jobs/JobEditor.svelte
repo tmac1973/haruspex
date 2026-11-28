@@ -8,6 +8,8 @@
 		modelFormFromColumns,
 		modelFormSummary,
 		modelAdvancedOf,
+		writeBackModelForm,
+		writeBackModelForms,
 		type JobModelForm
 	} from '#lib/agent/jobs/jobModelForm.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -324,6 +326,10 @@
 		attempted = false;
 		saving = true;
 		try {
+			// A key, size or vision typed for a remote server is saved on that
+			// server, and the job (and each stage) stores a blank to follow it.
+			modelForm = writeBackModelForm($state.snapshot(modelForm));
+			typeConfig = writeBackModelForms($state.snapshot(typeConfig));
 			// `prevDue = null` on save means anchor the interval cadence on
 			// "now" rather than carrying over the previous due time. Editing
 			// a schedule is treated as a reset, which matches the user's

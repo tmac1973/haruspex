@@ -17,6 +17,7 @@ import {
 } from '#lib/agent/jobs/modelAdvanced.ts';
 import type { ModelColumns } from '#lib/agent/jobs/chainModel.ts';
 import { isOpenRouterUrl, OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
+import { recordFacts, setServerKey, upsertServer } from '#lib/stores/settings.ts';
 
 export { isOpenRouterUrl };
 
@@ -29,10 +30,19 @@ export interface JobModelForm {
 	apiKey: string;
 	apiKeyId: string | null;
 	modelId: string;
-	/** '' = use the Settings size. */
+	/** '' = the size saved for this server and model, then the Settings size. */
 	contextSize: number | '';
-	/** 'auto' inherits the global capability. */
+	/** 'auto' = what is saved for this server and model, then the Settings model's. */
 	vision: 'auto' | 'yes' | 'no';
+	/**
+	 * Whether the key, context or vision was changed by hand in this edit. On
+	 * save, `writeBackModelForm` moves a touched value onto the saved server
+	 * and leaves the form blank, so it follows the server from then on.
+	 * Absent (false) on a form just loaded from a job or session.
+	 */
+	keyTouched?: boolean;
+	contextTouched?: boolean;
+	visionTouched?: boolean;
 	// Advanced model behaviour, flattened for the form. These apply even on
 	// the Settings backend: a job still wants its own reasoning choice.
 	reasoning: ReasoningMode;
@@ -179,4 +189,62 @@ export function stageModelProblem(label: string, form: JobModelForm | null): str
 		return `Pick a server and a model for the ${label}, or set it back to "Same as this job".`;
 	}
 	return null;
+}
+
+/**
+ * Remember what was changed by hand on a remote form: a touched key becomes
+ * the saved server's key, a typed context size or vision is saved as typed
+ * for this server and model. Returns the form with those fields blank, so the
+ * job or session follows the saved server (see `resolveOverrideDescriptor`).
+ * A field not touched is left as it is: an older job's own context, vision
+ * and key survive a re-save on the same server. OpenRouter and Settings
+ * forms are returned unchanged.
+ */
+export function writeBackModelForm(form: JobModelForm): JobModelForm {
+	const url = form.baseUrl.trim();
+	if (form.source !== 'remote' || !url) return form;
+	const next: JobModelForm = {
+		...form,
+		keyTouched: false,
+		contextTouched: false,
+		visionTouched: false
+	};
+	upsertServer(url);
+	if (form.keyTouched) {
+		// One server has one key: "No API key" clears it.
+		setServerKey(url, form.apiKeyId);
+		next.apiKeyId = null;
+		next.apiKey = '';
+	}
+	const modelId = form.modelId.trim();
+	if (modelId && form.contextTouched && typeof form.contextSize === 'number') {
+		recordFacts(url, modelId, { contextSize: form.contextSize }, 'manual');
+		next.contextSize = '';
+	}
+	if (modelId && form.visionTouched && form.vision !== 'auto') {
+		recordFacts(url, modelId, { vision: form.vision === 'yes' }, 'manual');
+		next.vision = 'auto';
+	}
+	return next;
+}
+
+/** Whether `v` is a model form, as a job type's config holds one per stage. */
+function isModelForm(v: unknown): v is JobModelForm {
+	return (
+		!!v &&
+		typeof v === 'object' &&
+		'source' in v &&
+		'baseUrl' in v &&
+		'modelId' in v &&
+		'contextSize' in v
+	);
+}
+
+/** `writeBackModelForm` for every stage form in a job type's config. */
+export function writeBackModelForms<T extends Record<string, unknown>>(config: T): T {
+	const next: Record<string, unknown> = { ...config };
+	for (const [k, v] of Object.entries(config)) {
+		if (isModelForm(v)) next[k] = writeBackModelForm(v);
+	}
+	return next as T;
 }
