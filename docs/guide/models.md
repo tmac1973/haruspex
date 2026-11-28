@@ -20,9 +20,9 @@ The first-run wizard reads your GPU's memory (VRAM) and recommends a model and c
 | 24 GB | Qwen 3.6 35B-A3B or Qwen 3.8 27B | Everything, including coding. |
 | 32 GB and up | The same two, at higher quality | The best local quality. |
 
-From 24 GB up, Qwen 3.6 35B-A3B is the default and answers faster; Qwen 3.8 27B is dense, and some prefer it. Even an 8 GB M1 Mac should work.
+From 24 GB up, Qwen 3.6 35B-A3B is the default and answers faster; some prefer the dense Qwen 3.8 27B. Even an 8 GB M1 Mac should work.
 
-Haruspex uses your GPU heavily, so games run worse alongside it.
+Games run worse while Haruspex uses the GPU.
 
 ## Download, switch or delete a model
 
@@ -45,7 +45,7 @@ Haruspex summarises the older parts of long chats and Code sessions so they fit.
 
 ## Run a model bigger than your VRAM
 
-Turn on Settings → Inference → **Let models use system RAM**, or pick the larger model the setup wizard offers. Haruspex keeps what it can in VRAM and moves the rest to system RAM, so context can grow to what both hold. Replies get slower. Qwen 3.6 35B-A3B slows the least; dense models slow down a lot. It does not help on integrated graphics, which already use system RAM.
+Turn on Settings → Inference → **Let models use system RAM**, or pick the larger model the setup wizard offers. Haruspex keeps what it can in VRAM and the rest in system RAM, so context can grow to what both hold. Replies slow down, least with Qwen 3.6 35B-A3B; dense models slow a lot. It doesn't help integrated graphics, which already use system RAM.
 
 ## Response length
 
@@ -67,9 +67,9 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Enter the **Server URL** and an optional **API Key**, then press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support (many cloud APIs report neither); otherwise fill these in. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Enter the **Server URL** and an optional **API Key**, then press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. Each server keeps its key and each model's size and image support; only **Probe connection** replaces them. Turn on **Allow parallel inference** only if your server handles several requests at once.
 
-Switching to a remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
+A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
 At startup Haruspex checks that the server or OpenRouter still has your model. If not, the status badge reads **Model not found** (or **Unreachable**); click it to pick one in Settings → Inference. Haruspex never changes the model itself.
 
@@ -85,7 +85,7 @@ A reasoning model's conversation stays with the provider that wrote its reasonin
 
 ## Different models for different jobs
 
-Each job can use its own model or server, so a heavy job can go to a big remote model while your local model serves Chat and Shell. See the `jobs` page.
+Each job can use its own model or server, so a heavy job can go to a big remote model while Chat stays local. See the `jobs` page.
 
 ## Features that need a bigger model
 

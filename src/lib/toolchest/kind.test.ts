@@ -21,7 +21,7 @@ const toolchestInference = {
 	mode: 'remote',
 	remoteBackendKind: 'llama-toolchest',
 	remoteBaseUrl: 'http://box:3000',
-	remoteApiKeyId: 'k1'
+	remoteServers: [{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} }]
 };
 
 describe('withSavedModel', () => {

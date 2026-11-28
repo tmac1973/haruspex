@@ -23,7 +23,7 @@ const settings = vi.hoisted(() => ({
 		mode: 'remote',
 		remoteBaseUrl: 'http://box:3000',
 		remoteBackendKind: 'llama-toolchest',
-		remoteApiKeyId: 'k1' as string | null
+		remoteServers: [{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} }]
 	},
 	proxy: null
 }));

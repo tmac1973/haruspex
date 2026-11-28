@@ -9,10 +9,24 @@ export const SEEDED_SETTINGS = {
 	inferenceBackend: {
 		mode: 'remote',
 		remoteBaseUrl: FAKE_LLM,
-		remoteServerUrls: [FAKE_LLM],
+		remoteServers: [
+			{
+				url: FAKE_LLM,
+				name: '',
+				apiKeyId: null,
+				hidden: false,
+				models: {
+					'fake-model': {
+						contextSize: 32768,
+						contextSource: 'manual',
+						vision: false,
+						visionSource: 'manual',
+						updatedAt: 0
+					}
+				}
+			}
+		],
 		remoteModelId: 'fake-model',
-		remoteContextSize: 32768,
-		remoteVisionSupported: false,
 		remoteBackendKind: 'generic'
 	}
 };

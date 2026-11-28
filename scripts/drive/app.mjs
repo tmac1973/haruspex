@@ -362,7 +362,8 @@ export class App {
 			o.fake || o.record ? '' : o.apiKey,
 			model
 		);
-		this.log(`backend ${inference.remoteBackendKind}, context ${inference.remoteContextSize}`);
+		const facts = inference.remoteServers?.[0]?.models?.[inference.remoteModelId];
+		this.log(`backend ${inference.remoteBackendKind}, context ${facts?.contextSize ?? null}`);
 		const settings = {
 			dismissedStartupNotice: true,
 			inferenceBackend: inference,

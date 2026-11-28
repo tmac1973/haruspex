@@ -22,6 +22,7 @@
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import Disclosure from '#lib/components/Disclosure.svelte';
 	import { getSettings } from '#lib/stores/settings.ts';
+	import { listServers } from '#lib/stores/savedServers.ts';
 	import {
 		getOpenRouterCatalog,
 		refreshOpenRouterCatalog
@@ -106,7 +107,7 @@
 	// even after it was removed from Settings. OpenRouter has its own source.
 	const serverUrlOptions = $derived.by(() => {
 		const inf = getSettings().inferenceBackend;
-		const saved = inf.remoteServerUrls ?? [];
+		const saved = listServers(inf).map((s) => s.url);
 		const all =
 			inf.remoteBaseUrl && !saved.includes(inf.remoteBaseUrl)
 				? [...saved, inf.remoteBaseUrl]

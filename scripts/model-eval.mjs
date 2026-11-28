@@ -249,6 +249,13 @@ async function turn(kind, id, text) {
  * The model and the settings that change how a run goes, recorded with each
  * run: comparing models only means something when these match.
  */
+/** The context size Settings → Inference has saved for the active remote server and model. */
+function savedContextSize(b) {
+	const url = (b.remoteBaseUrl ?? '').trim().replace(/\/+$/, '').replace(/\/v1$/, '');
+	const server = (b.remoteServers ?? []).find((s) => s.url === url);
+	return server?.models?.[b.remoteModelId]?.contextSize ?? null;
+}
+
 async function conditions() {
 	const { settings } = await op({
 		type: 'settings.get',
@@ -266,7 +273,7 @@ async function conditions() {
 			b.mode === 'local'
 				? settings.activeLocalModelFilename
 				: (b.remoteModelId ?? b.openrouterModelId ?? b.mode),
-		contextSize: b.mode === 'local' ? settings.contextSize : b.remoteContextSize,
+		contextSize: b.mode === 'local' ? settings.contextSize : savedContextSize(b),
 		chatMaxSteps: settings.chatMaxIterations,
 		codeMaxSteps: settings.codeMaxIterations
 	};

@@ -41,6 +41,19 @@ import type { SandboxNetAccess } from '#lib/ipc/gen/SandboxNetAccess.ts';
 import { apiKeyProblem, rememberedApiKey, type ApiKeyProblem } from '#lib/stores/apiKeyMemory.ts';
 import { persistItem } from '#lib/persist.ts';
 import {
+	hasLegacyRemote,
+	migrateLegacyRemote,
+	serverKeyId,
+	withFacts,
+	withoutModel,
+	withoutServer,
+	withServer,
+	withServerKey,
+	withServerName,
+	type FactsHow,
+	type FactsUpdate
+} from '#lib/stores/savedServers.ts';
+import {
 	getOpenRouterCatalog,
 	setOpenRouterCatalog
 } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -143,27 +156,18 @@ export interface InferenceBackendConfig {
 	/** Normalized base URL of the remote server (no trailing slash, no /v1 suffix). */
 	remoteBaseUrl: string;
 	/**
-	 * Saved remote server URLs the user can switch between via the Server
-	 * URL dropdown. The currently active one is mirrored in `remoteBaseUrl`;
-	 * this list is just the menu of choices the user has added. Empty on a
-	 * fresh install — the form seeds it from `remoteBaseUrl` for upgrading
-	 * users who already had a single server configured.
+	 * Every remote server the user has used: its name, its API key, and each
+	 * model's context size and vision. The active server's entry is the one
+	 * whose `url` is `serverKey(remoteBaseUrl)`. See `stores/savedServers.ts`.
 	 */
-	remoteServerUrls: string[];
-	/** Optional Bearer token for servers that require auth. Blank for self-hosted. */
-	remoteApiKey: string;
+	remoteServers: SavedServer[];
 	/**
-	 * Reference to a key in the Settings API-key store (by id). When set,
-	 * `resolveBackendDescriptor` resolves the actual key value from the store
-	 * at request time, taking precedence over the legacy inline `remoteApiKey`.
+	 * Legacy inline Bearer token, from before the API key store. Read only as
+	 * a fallback when the active server has no key; blank once moved.
 	 */
-	remoteApiKeyId: string | null;
+	remoteApiKey: string;
 	/** Model ID to include in chat completion requests when in remote mode. */
 	remoteModelId: string;
-	/** Remote-mode context size — detected from the probe or set manually. Falls back to `contextSize` when null. */
-	remoteContextSize: number | null;
-	/** Remote-mode vision capability — detected from the probe or overridden manually. */
-	remoteVisionSupported: boolean | null;
 	/** Backend kind recorded from the last successful probe. */
 	remoteBackendKind: InferenceBackendKind;
 	/**
@@ -219,6 +223,48 @@ export interface InferenceBackendConfig {
 	 * server, key and model. See `stores/remoteProfiles.ts`.
 	 */
 	remoteProfiles: RemoteProfiles;
+	/**
+	 * The fields `remoteServers` replaced, as they were when first migrated.
+	 * Kept only so a reverted build can be restored by hand; nothing reads it.
+	 */
+	legacyRemote?: LegacyRemote;
+}
+
+/** What is known about one model on a saved server. */
+export interface SavedModelFacts {
+	contextSize: number | null;
+	/** `'manual'` when the user typed it; an automatic probe leaves it alone. */
+	contextSource: 'probe' | 'manual' | null;
+	vision: boolean | null;
+	visionSource: 'probe' | 'manual' | null;
+	/** Epoch ms of the last change. */
+	updatedAt: number;
+}
+
+/** A remote inference server the user has used. */
+export interface SavedServer {
+	/** Normalized base URL (`serverKey`); the entry's identity. */
+	url: string;
+	/** What lists call it; '' shows the host. */
+	name: string;
+	/** The key in Settings → API keys sent to this server, or none. */
+	apiKeyId: string | null;
+	/** True only for OpenRouter's entry, which has its own option and pickers. */
+	hidden: boolean;
+	/** By model id. */
+	models: Record<string, SavedModelFacts>;
+}
+
+/** The per-config remote fields `remoteServers` replaced. */
+export interface LegacyRemoteFields {
+	remoteServerUrls: string[];
+	remoteApiKeyId: string | null;
+	remoteContextSize: number | null;
+	remoteVisionSupported: boolean | null;
+}
+
+export interface LegacyRemote extends LegacyRemoteFields {
+	remoteProfiles: RemoteProfiles;
 }
 
 /** The `remote*` fields that belong to one remote option rather than to both. */
@@ -226,10 +272,7 @@ export type RemoteProfile = Pick<
 	InferenceBackendConfig,
 	| 'remoteBaseUrl'
 	| 'remoteApiKey'
-	| 'remoteApiKeyId'
 	| 'remoteModelId'
-	| 'remoteContextSize'
-	| 'remoteVisionSupported'
 	| 'remoteBackendKind'
 	| 'remoteEngine'
 	| 'remoteSampling'
@@ -1118,12 +1161,9 @@ export const SETTINGS_KEY = 'haruspex-settings';
 const defaultInferenceBackend: InferenceBackendConfig = {
 	mode: 'local',
 	remoteBaseUrl: '',
-	remoteServerUrls: [],
+	remoteServers: [],
 	remoteApiKey: '',
-	remoteApiKeyId: null,
 	remoteModelId: '',
-	remoteContextSize: null,
-	remoteVisionSupported: null,
 	remoteBackendKind: null,
 	remoteEngine: null,
 	remoteSampling: null,
@@ -1414,7 +1454,7 @@ function load(): AppSettings {
 				openrouterCatalog?: OpenRouterModel[] | null;
 				openrouterCatalogAt?: number | null;
 			};
-			const mergedInference: InferenceBackendConfig = {
+			let mergedInference: InferenceBackendConfig = {
 				...defaultInferenceBackend,
 				...storedInference
 			};
@@ -1424,36 +1464,29 @@ function load(): AppSettings {
 			if (Array.isArray(legacyCatalog) && getOpenRouterCatalog() === null) {
 				setOpenRouterCatalog(legacyCatalog, legacyCatalogAt ?? 0);
 			}
-			// Seed the multi-URL server list from the active remoteBaseUrl.
-			// Configs written before the list existed — or via typing a URL
-			// and probing without clicking "Add" — have a working server in
-			// remoteBaseUrl that consumers of the list (e.g. the Jobs tab
-			// override dropdown) can't see. OpenRouter is excluded: it has a
-			// dedicated backend option and is filtered out of the generic
-			// server dropdowns.
-			if (
-				mergedInference.remoteBaseUrl &&
-				mergedInference.remoteBackendKind !== 'openrouter' &&
-				!mergedInference.remoteServerUrls.includes(mergedInference.remoteBaseUrl)
-			) {
-				mergedInference.remoteServerUrls = [
-					...mergedInference.remoteServerUrls,
-					mergedInference.remoteBaseUrl
-				];
-			}
 			// Migrate a legacy inline remoteApiKey into the key store. If
-			// the user had a key saved before the key-store refactor and no
-			// key ID yet, create a "Migrated" entry and wire it up so the
-			// backend keeps working without re-entry.
+			// the user had a key saved before the key-store refactor and the
+			// active server has no key yet, create a "Migrated" entry and wire
+			// it up so the backend keeps working without re-entry.
 			const parsedApiKeys: StoredApiKey[] = parsed.apiKeys ?? [];
 			let apiKeys = parsedApiKeys;
-			if (mergedInference.remoteApiKey && !mergedInference.remoteApiKeyId) {
+			const legacyKeyId = (mergedInference as Partial<LegacyRemoteFields>).remoteApiKeyId;
+			const activeKeyId =
+				legacyKeyId ?? serverKeyId(mergedInference, mergedInference.remoteBaseUrl);
+			if (mergedInference.remoteApiKey && !activeKeyId && mergedInference.remoteBaseUrl) {
 				const migratedId = `key_migrated_${Date.now().toString(36)}`;
 				apiKeys = [
 					...parsedApiKeys,
 					{ id: migratedId, name: 'Migrated', value: mergedInference.remoteApiKey }
 				];
-				mergedInference.remoteApiKeyId = migratedId;
+				mergedInference = withServerKey(mergedInference, mergedInference.remoteBaseUrl, migratedId);
+			}
+			// The per-config URL list, key, context and vision move into the
+			// saved-server list; then the active server is always in it, so
+			// list readers (the Jobs tab's server menu) see it.
+			mergedInference = migrateLegacyRemote(mergedInference);
+			if (mergedInference.remoteBaseUrl) {
+				mergedInference = withServer(mergedInference, mergedInference.remoteBaseUrl);
 			}
 			// Deep-merge integrations so upgrading users keep their
 			// other settings when new integration types are added.
@@ -1668,6 +1701,11 @@ export function getLiveSettings(): AppSettings {
  * object is always plain data, whatever the caller passed in.
  */
 function commit(next: AppSettings): void {
+	// A patch (the Remote control API, an older script) may still write the
+	// old remote fields; they move into the saved-server list here too.
+	if (next.inferenceBackend && hasLegacyRemote(next.inferenceBackend)) {
+		next = { ...next, inferenceBackend: migrateLegacyRemote(next.inferenceBackend) };
+	}
 	settings = snapshot(next);
 	save(settings);
 	notifySettingsChanged();
@@ -1877,6 +1915,43 @@ export function updateInferenceBackend(partial: Partial<InferenceBackendConfig>)
 		...settings,
 		inferenceBackend: { ...current, ...partial }
 	});
+}
+
+// --- Saved servers ---------------------------------------------------------
+// Setters over `stores/savedServers.ts`, which holds the rules.
+
+function changeServers(edit: (cfg: InferenceBackendConfig) => InferenceBackendConfig): void {
+	const next = edit(settings.inferenceBackend);
+	if (next !== settings.inferenceBackend) updateInferenceBackend(next);
+}
+
+/** Save the server at `url` (added when new), with `patch` applied. */
+export function upsertServer(
+	url: string,
+	patch: Partial<Pick<SavedServer, 'name' | 'apiKeyId' | 'hidden'>> = {}
+): void {
+	changeServers((cfg) => withServer(cfg, url, patch));
+}
+
+export function removeServer(url: string): void {
+	changeServers((cfg) => withoutServer(cfg, url));
+}
+
+export function renameServer(url: string, name: string): void {
+	changeServers((cfg) => withServerName(cfg, url, name));
+}
+
+export function setServerKey(url: string, apiKeyId: string | null): void {
+	changeServers((cfg) => withServerKey(cfg, url, apiKeyId));
+}
+
+/** Record a model's context size or vision; see `withFacts` for which wins. */
+export function recordFacts(url: string, modelId: string, facts: FactsUpdate, how: FactsHow): void {
+	changeServers((cfg) => withFacts(cfg, url, modelId, facts, how));
+}
+
+export function forgetModel(url: string, modelId: string): void {
+	changeServers((cfg) => withoutModel(cfg, url, modelId));
 }
 
 // --- API key store -------------------------------------------------------

@@ -21,6 +21,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
 import { getSettings, hasBraveApiKey, startableMcpServers } from '#lib/stores/settings.ts';
+import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import { getDebugLogs } from '#lib/debugLog.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
 import { urlForReport } from '#lib/utils/http.ts';
@@ -167,6 +168,7 @@ function buildSystemBlock(d: Diagnostics): string {
 function buildSettingsSnapshot(): string {
 	const s = getSettings();
 	const inf = s.inferenceBackend;
+	const activeFacts = modelFacts(inf, inf.remoteBaseUrl, inf.remoteModelId);
 	const snapshot = {
 		responseFormat: s.responseFormat,
 		theme: s.theme,
@@ -184,10 +186,10 @@ function buildSettingsSnapshot(): string {
 			mode: inf.mode,
 			remoteBaseUrl: urlForReport(inf.remoteBaseUrl),
 			remoteModelId: inf.remoteModelId,
-			remoteContextSize: inf.remoteContextSize,
-			remoteVisionSupported: inf.remoteVisionSupported,
+			remoteContextSize: activeFacts?.contextSize ?? null,
+			remoteVisionSupported: activeFacts?.vision ?? null,
 			remoteBackendKind: inf.remoteBackendKind,
-			remoteApiKeyConfigured: inf.remoteApiKey.length > 0 || !!inf.remoteApiKeyId
+			remoteApiKeyConfigured: inf.remoteApiKey.length > 0 || !!serverKeyId(inf, inf.remoteBaseUrl)
 		},
 		searchProvider: s.searchProvider,
 		searxngUrl: urlForReport(s.searxngUrl),

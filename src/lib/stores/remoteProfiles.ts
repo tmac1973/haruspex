@@ -8,6 +8,7 @@
  */
 import { isOpenRouterUrl, OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
 import type { InferenceBackendConfig, RemoteProfile } from '#lib/stores/settings.ts';
+import { listServers } from '#lib/stores/savedServers.ts';
 
 export type RemoteOption = 'generic' | 'openrouter';
 
@@ -20,10 +21,7 @@ function profileOf(cfg: InferenceBackendConfig): RemoteProfile {
 	return {
 		remoteBaseUrl: cfg.remoteBaseUrl,
 		remoteApiKey: cfg.remoteApiKey,
-		remoteApiKeyId: cfg.remoteApiKeyId,
 		remoteModelId: cfg.remoteModelId,
-		remoteContextSize: cfg.remoteContextSize,
-		remoteVisionSupported: cfg.remoteVisionSupported,
 		remoteBackendKind: cfg.remoteBackendKind,
 		remoteEngine: cfg.remoteEngine ?? null,
 		remoteSampling: cfg.remoteSampling,
@@ -37,10 +35,7 @@ function profileOf(cfg: InferenceBackendConfig): RemoteProfile {
 function freshProfile(cfg: InferenceBackendConfig, option: RemoteOption): RemoteProfile {
 	const empty = {
 		remoteApiKey: '',
-		remoteApiKeyId: null,
 		remoteModelId: '',
-		remoteContextSize: null,
-		remoteVisionSupported: null,
 		remoteEngine: null,
 		remoteSampling: null,
 		remoteReasoning: null,
@@ -57,7 +52,7 @@ function freshProfile(cfg: InferenceBackendConfig, option: RemoteOption): Remote
 	return {
 		...empty,
 		// The first saved server, so the form opens on something the user added.
-		remoteBaseUrl: cfg.remoteServerUrls.find((u) => !isOpenRouterUrl(u)) ?? '',
+		remoteBaseUrl: listServers(cfg).find((s) => !isOpenRouterUrl(s.url))?.url ?? '',
 		remoteBackendKind: null,
 		allowParallelInference: false
 	};

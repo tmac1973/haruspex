@@ -17,13 +17,17 @@ vi.mock('#lib/stores/settingsNav.svelte.ts', () => ({ openSettings: vi.fn() }));
 
 const gpuBox = {
 	remoteBaseUrl: 'http://gpu-box:8080',
-	remoteApiKeyId: 'key-1',
+	remoteServers: [
+		{ url: 'http://gpu-box:8080', name: '', apiKeyId: 'key-1', hidden: false, models: {} }
+	],
 	remoteApiKey: '',
 	remoteModelId: 'qwen3.8-27b'
 };
 const openrouter = {
 	remoteBaseUrl: 'https://openrouter.ai/api',
-	remoteApiKeyId: 'or-key',
+	remoteServers: [
+		{ url: 'https://openrouter.ai/api', name: '', apiKeyId: 'or-key', hidden: true, models: {} }
+	],
 	remoteApiKey: '',
 	remoteModelId: 'anthropic/claude-x'
 };

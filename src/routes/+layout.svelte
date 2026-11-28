@@ -292,7 +292,7 @@
 		const s = getLiveSettings();
 		const { mode, remoteBaseUrl, remoteModelId } = s.inferenceBackend;
 		// The ceiling's inputs, read here so a change to either re-runs this.
-		void [s.inferenceBackend.remoteContextSize, s.contextSize];
+		void [s.inferenceBackend.remoteServers, s.contextSize];
 		untrack(() => {
 			syncBackendMode({ mode, remoteBaseUrl, remoteModelId });
 			setIndicatorContextSize(resolveBackendDescriptor().contextSize);

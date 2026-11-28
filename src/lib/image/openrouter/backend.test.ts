@@ -7,8 +7,13 @@ const settings = vi.hoisted(() => ({
 	imageModels: [] as ImageModelEntry[],
 	inferenceBackend: {
 		remoteBackendKind: 'llama-toolchest',
-		remoteApiKeyId: 'tc',
-		remoteProfiles: {} as Record<string, { remoteApiKeyId: string | null }>
+		remoteServers: [] as {
+			url: string;
+			name: string;
+			apiKeyId: string | null;
+			hidden: boolean;
+			models: Record<string, never>;
+		}[]
 	}
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
@@ -322,24 +327,20 @@ describe('probe and capabilities', () => {
 });
 
 describe('inferenceOpenRouterKeyId', () => {
-	it("is the inference key when OpenRouter is the remote option, else its saved profile's", () => {
+	it('is the key saved for OpenRouter, whichever remote option is chosen', () => {
+		const or = { url: 'https://openrouter.ai/api', name: '', hidden: true, models: {} };
+		const tc = { url: 'http://box:3000', name: '', apiKeyId: 'tc', hidden: false, models: {} };
 		settings.inferenceBackend = {
 			remoteBackendKind: 'openrouter',
-			remoteApiKeyId: 'or',
-			remoteProfiles: {}
+			remoteServers: [{ ...or, apiKeyId: 'or' }, tc]
 		};
 		expect(inferenceOpenRouterKeyId()).toBe('or');
 		settings.inferenceBackend = {
 			remoteBackendKind: 'llama-toolchest',
-			remoteApiKeyId: 'tc',
-			remoteProfiles: { openrouter: { remoteApiKeyId: 'saved' } }
+			remoteServers: [tc, { ...or, apiKeyId: 'saved' }]
 		};
 		expect(inferenceOpenRouterKeyId()).toBe('saved');
-		settings.inferenceBackend = {
-			remoteBackendKind: 'llama-toolchest',
-			remoteApiKeyId: 'tc',
-			remoteProfiles: {}
-		};
+		settings.inferenceBackend = { remoteBackendKind: 'llama-toolchest', remoteServers: [tc] };
 		expect(inferenceOpenRouterKeyId()).toBeNull();
 	});
 });

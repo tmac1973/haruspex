@@ -20,6 +20,7 @@
 		FREE_MODEL_NO_CREDITS_RPD,
 		FREE_MODEL_HAS_CREDITS_RPD,
 		isOpenRouterVisionCapable,
+		OPENROUTER_BASE_URL,
 		openRouterModelCaps,
 		pickOpenRouterModel,
 		type OpenRouterModel,
@@ -27,6 +28,7 @@
 	} from '#lib/openrouter.ts';
 	import OpenRouterModelPicker from '#lib/components/settings/OpenRouterModelPicker.svelte';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
+	import { modelFacts, serverKeyId, withFacts, withServerKey } from '#lib/stores/savedServers.ts';
 	import ToggleField from '#lib/components/ToggleField.svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 
@@ -37,8 +39,11 @@
 
 	let { config, onConfigChange }: Props = $props();
 
-	let apiKeyId = $state<string | null>(untrack(() => config.remoteApiKeyId ?? null));
+	// OpenRouter's key and each model's context and vision live in its hidden
+	// saved-server entry, like any other server's.
+	const apiKeyId = $derived(serverKeyId(config, OPENROUTER_BASE_URL));
 	let modelId = $state(untrack(() => config.remoteModelId));
+	const facts = $derived(modelFacts(config, OPENROUTER_BASE_URL, modelId));
 	const catalog = $derived(getOpenRouterCatalog());
 	let keyStatus = $state<OpenRouterKeyStatus | null>(untrack(() => config.openrouterKeyStatus));
 	let loading = $state(false);
@@ -59,9 +64,12 @@
 			const models = await refreshOpenRouterCatalog();
 			// Default to openrouter/auto on first load, or keep the last-used model.
 			modelId = pickOpenRouterModel(models, modelId);
-			commit({
-				remoteModelId: modelId,
-				...autoModelFields(models.find((m) => m.id === modelId))
+			onConfigChange({
+				...withModelFacts(
+					config,
+					models.find((m) => m.id === modelId)
+				),
+				remoteModelId: modelId
 			});
 		} catch (e) {
 			error = errMessage(e);
@@ -70,13 +78,17 @@
 		}
 	}
 
-	function autoModelFields(m: OpenRouterModel | undefined): Partial<InferenceBackendConfig> {
-		if (!m) return {};
+	/**
+	 * `cfg` with the model card's context and vision saved for `m`. They count
+	 * as an automatic probe, so a size typed by hand for this model is kept.
+	 */
+	function withModelFacts(
+		cfg: InferenceBackendConfig,
+		m: OpenRouterModel | undefined
+	): InferenceBackendConfig {
+		if (!m) return cfg;
 		const caps = openRouterModelCaps(m);
-		const partial: Partial<InferenceBackendConfig> = {
-			remoteContextSize: caps.contextSize,
-			remoteVisionSupported: caps.vision
-		};
+		const next = withFacts(cfg, OPENROUTER_BASE_URL, m.id, caps, 'auto-probe');
 		// Effort now lives in one shared setting rather than per backend, so a
 		// model switch can leave a level the new model doesn't publish. Clear it
 		// in that case — the model's own default applies, which is exactly what
@@ -87,7 +99,7 @@
 		if (current && !levels.includes(current)) {
 			updateSettings({ reasoningEffort: null });
 		}
-		return partial;
+		return next;
 	}
 
 	async function testKey() {
@@ -103,7 +115,6 @@
 			const status = await fetchOpenRouterKeyStatus(resolvedKey);
 			keyStatus = status;
 			commit({
-				remoteApiKeyId: apiKeyId,
 				openrouterKeyStatus: status,
 				openrouterKeyStatusAt: Date.now()
 			});
@@ -117,18 +128,20 @@
 	function onModelSelect(id: string) {
 		modelId = id;
 		const m = catalog?.find((x) => x.id === id);
-		commit({ remoteModelId: id, ...autoModelFields(m) });
+		onConfigChange({ ...withModelFacts(config, m), remoteModelId: id });
 	}
 
 	function onContextChange(val: string) {
 		const parsed = parseInt(val, 10);
 		if (!Number.isNaN(parsed) && parsed > 0) {
-			commit({ remoteContextSize: parsed });
+			onConfigChange(
+				withFacts(config, OPENROUTER_BASE_URL, modelId, { contextSize: parsed }, 'manual')
+			);
 		}
 	}
 
 	function onVisionToggle(val: boolean) {
-		commit({ remoteVisionSupported: val });
+		onConfigChange(withFacts(config, OPENROUTER_BASE_URL, modelId, { vision: val }, 'manual'));
 	}
 
 	function onEffortChange(effort: string) {
@@ -136,8 +149,7 @@
 	}
 
 	function onApiKeySelect(id: string | null) {
-		apiKeyId = id;
-		commit({ remoteApiKeyId: id });
+		onConfigChange(withServerKey(config, OPENROUTER_BASE_URL, id));
 	}
 
 	function onParallelToggle(val: boolean) {
@@ -241,7 +253,7 @@
 			min="512"
 			step="512"
 			placeholder="e.g. 128000"
-			value={config.remoteContextSize ?? selectedModel?.context_length ?? ''}
+			value={facts?.contextSize ?? selectedModel?.context_length ?? ''}
 			oninput={(e) => onContextChange((e.target as HTMLInputElement).value)}
 		/>
 		<p class="hint">
@@ -252,7 +264,7 @@
 
 	<div class="field">
 		<ToggleField
-			checked={config.remoteVisionSupported === true}
+			checked={facts?.vision === true}
 			onchange={onVisionToggle}
 			title="This model supports vision (image input)"
 			description={selectedModel && isOpenRouterVisionCapable(selectedModel)
