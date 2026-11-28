@@ -109,6 +109,11 @@ export class StreamResponseAssembler {
 		return call ? { ...call } : null;
 	}
 
+	/** Every tool call begun so far, in index order. */
+	partials(): PartialToolCall[] {
+		return [...this.calls.entries()].sort(([a], [b]) => a - b).map(([, c]) => ({ ...c }));
+	}
+
 	finish(): ChatCompletionResponse {
 		const toolCalls: ToolCall[] = [...this.calls.entries()]
 			.sort(([a], [b]) => a - b)
