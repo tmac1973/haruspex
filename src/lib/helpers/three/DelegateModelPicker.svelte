@@ -9,7 +9,11 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import ModalButton from '#lib/components/ModalButton.svelte';
 	import JobModelFields from '#lib/components/jobs/JobModelFields.svelte';
-	import { emptyModelForm, type JobModelForm } from '#lib/agent/jobs/jobModelForm.ts';
+	import {
+		emptyModelForm,
+		writeBackModelForm,
+		type JobModelForm
+	} from '#lib/agent/jobs/jobModelForm.ts';
 	import { backendFromModelForm, modelFormFromBackend } from '#lib/code/backends.ts';
 
 	/** What the picker opens on: a model, none, or following Settings. */
@@ -48,7 +52,8 @@
 	function save() {
 		if (none) onchoose(null);
 		else if (followsSettings) onusesettings?.();
-		else if (picked) onchoose(picked);
+		else if (picked)
+			onchoose(backendFromModelForm(writeBackModelForm($state.snapshot(form))) ?? picked);
 	}
 </script>
 

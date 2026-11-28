@@ -26,7 +26,7 @@ In Settings → Inference, pick the server from the **Server URL** list. Its key
 Each model row says where its size came from:
 
 - **Probed**: the server reported it.
-- **Typed**: you entered it, here or in the Context size field of Settings → Inference.
+- **Typed**: you entered it, here, in Settings → Inference, or in a job's, chain stage's or Code session's model.
 - **Not set**: neither. Haruspex uses the size in Settings → Inference.
 
 A typed size is kept when Haruspex checks the server on its own, for example when you pick another model. Only pressing **Probe connection** replaces it with what the server reports.

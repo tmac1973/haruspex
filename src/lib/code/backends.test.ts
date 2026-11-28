@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore()
+);
+
 import type { BackendOverride } from '#lib/api.ts';
-import { emptyModelForm } from '#lib/agent/jobs/jobModelForm.ts';
+import { emptyModelForm, writeBackModelForm } from '#lib/agent/jobs/jobModelForm.ts';
 import { getSettings, type AppSettings } from '#lib/stores/settings.ts';
+import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import {
 	backendFromModelForm,
 	localModelName,
@@ -111,6 +117,32 @@ describe('model form ↔ backend', () => {
 			baseUrl: 'http://gpu-box:8080',
 			contextSize: undefined,
 			visionSupported: undefined
+		});
+	});
+
+	it('stores no context, vision or key for a session model typed on a saved server', () => {
+		const backend = backendFromModelForm(
+			writeBackModelForm({
+				...emptyModelForm('remote'),
+				baseUrl: 'http://gpu-box:8080',
+				modelId: 'qwen3.8-27b',
+				apiKeyId: 'key_1',
+				contextSize: 131072,
+				vision: 'yes',
+				keyTouched: true,
+				contextTouched: true,
+				visionTouched: true
+			})
+		);
+		expect(backend).toMatchObject({ baseUrl: 'http://gpu-box:8080', modelId: 'qwen3.8-27b' });
+		expect(backend?.apiKeyId).toBeUndefined();
+		expect(backend?.contextSize).toBeUndefined();
+		expect(backend?.visionSupported).toBeUndefined();
+		const inf = getSettings().inferenceBackend;
+		expect(serverKeyId(inf, 'http://gpu-box:8080')).toBe('key_1');
+		expect(modelFacts(inf, 'http://gpu-box:8080', 'qwen3.8-27b')).toMatchObject({
+			contextSize: 131072,
+			vision: true
 		});
 	});
 });
