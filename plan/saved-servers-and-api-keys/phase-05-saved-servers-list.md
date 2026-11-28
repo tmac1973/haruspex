@@ -24,7 +24,7 @@ server. The hidden OpenRouter entry is not listed.
   cover image, video or music servers.
 - Showcase: a card under `docs/showcase/` for the models subject: "Switch
   between your own servers without re-entering sizes"; `node
-  scripts/build-showcase.mjs`.
+scripts/build-showcase.mjs`.
 
 ## Steps
 

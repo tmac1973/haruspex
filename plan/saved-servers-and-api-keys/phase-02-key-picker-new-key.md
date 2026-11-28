@@ -7,8 +7,7 @@ key-picker side of the overview.
 
 Every `ApiKeyPicker` gets a last option, "New key…", that opens a small dialog
 (name, key). Saving adds the key to the store and selects it in that picker. A
-"Manage in Settings → API keys" link under the picker opens the tab from phase
-01. All nine places that use the picker get this at once, because they share
+"Manage in Settings → API keys" link under the picker opens the tab from phase 01. All nine places that use the picker get this at once, because they share
 the component.
 
 ## Files touched

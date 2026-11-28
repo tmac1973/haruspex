@@ -40,7 +40,7 @@ it follows the saved server from then on (phase 04 resolves the blanks).
    and `visionTouched`, set only when the user changes that control. Loading a
    form from an existing job or session sets none of them.
    - Key: the picker's `selectedId` is `form.apiKeyId ?? server?.apiKeyId ??
-     null`; `form.apiKeyId` stays null until the user picks a key.
+null`; `form.apiKeyId` stays null until the user picks a key.
    - When the user changes the server, `form.apiKeyId`, the legacy inline
      `form.apiKey`, `form.contextSize` and `form.vision` reset to null / `''` /
      `''` / `'auto'` and all touched flags clear: values that belonged to the
@@ -72,11 +72,11 @@ it follows the saved server from then on (phase 04 resolves the blanks).
    - if `visionTouched` and vision is `'yes'`/`'no'`,
      `recordFacts(… { vision }, 'manual')`, and the form's `vision` becomes
      `'auto'`.
-   A field the user didn't touch is saved as the form holds it: the job's or
-   session's stored value, or blank if a server change in this edit reset it
-   (Step 2). So an old job re-saved on the same server keeps its own context,
-   vision and key, and a re-save never moves them onto the server; an old job
-   moved to another server stores blanks and follows the new server.
+     A field the user didn't touch is saved as the form holds it: the job's or
+     session's stored value, or blank if a server change in this edit reset it
+     (Step 2). So an old job re-saved on the same server keeps its own context,
+     vision and key, and a re-save never moves them onto the server; an old job
+     moved to another server stores blanks and follows the new server.
 6. `modelColumnsFromForm` / `backendFromModelForm` then store the form as
    `writeBackModelForm` returned it.
 7. Guide pages.

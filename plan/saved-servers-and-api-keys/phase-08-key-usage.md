@@ -20,7 +20,7 @@ that follow a server's key (06) change what "used" means.
 - `src-tauri/src/db/jobs.rs`, `src-tauri/src/db/code_sessions.rs`,
   `src-tauri/src/db/commands.rs` — new command `api_key_references` returning
   `Vec<ApiKeyReference { kind: "job" | "code_session", id, name, base_url,
-  api_key_id }>` (`#[ts(export)]`): jobs from `model_remote_base_url` /
+api_key_id }>` (`#[ts(export)]`): jobs from `model_remote_base_url` /
   `model_remote_api_key_id` (chain stages are jobs, so they are covered), Code
   sessions by parsing the `backend` JSON column's `baseUrl` / `apiKeyId`.
   Neither `JobSummary` nor `CodeSessionSummary` carries these today.

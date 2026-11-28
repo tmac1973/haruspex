@@ -61,7 +61,7 @@ the new helpers. Jobs and sessions are untouched (phase 04).
    ```
    `inferenceBackend.remoteServers: SavedServer[]`, default `[]`.
    `inferenceBackend.legacyRemote?: { remoteServerUrls, remoteApiKeyId,
-   remoteContextSize, remoteVisionSupported, remoteProfiles }`: the removed
+remoteContextSize, remoteVisionSupported, remoteProfiles }`: the removed
    values as they were on first migration, kept only for a manual rollback.
    Nothing reads it. Phase 08 removes it.
 2. `savedServers.ts`, all pure over a config plus setters that go through
@@ -86,9 +86,9 @@ the new helpers. Jobs and sessions are untouched (phase 04).
    - Each URL in `remoteServerUrls` (and `remoteBaseUrl` if missing) → a server.
    - The active server gets `apiKeyId = remoteApiKeyId` and, when
      `remoteModelId` is set, `models[remoteModelId] = { contextSize:
-     remoteContextSize, contextSource: remoteContextSize ? 'manual' : null,
-     vision: remoteVisionSupported, visionSource: typeof
-     remoteVisionSupported === 'boolean' ? 'manual' : null }`.
+remoteContextSize, contextSource: remoteContextSize ? 'manual' : null,
+vision: remoteVisionSupported, visionSource: typeof
+remoteVisionSupported === 'boolean' ? 'manual' : null }`.
    - Every migrated size and vision value is marked `'manual'`, even one a
      probe filled originally: the old settings don't record which, and
      `'manual'` keeps exactly the value the user had. A pressed Probe

@@ -27,8 +27,8 @@ any of that computer's saved models. A peer that predates this phase sends no
 
 1. In `dispatchModels('models.list')`, add
    `servers: listServers(inf).map(s => ({ url, name: serverLabel(s), apiKeyId,
-   models: Object.entries(s.models).map(([id, f]) => ({ id, contextSize:
-   f.contextSize, vision: f.vision })) }))`. Keep `settings`, `profiles` and
+models: Object.entries(s.models).map(([id, f]) => ({ id, contextSize:
+f.contextSize, vision: f.vision })) }))`. Keep `settings`, `profiles` and
    `apiKeys` as they are for older clients.
 2. `RemoteModelPicker`: if `list.servers` exists, options are "Its Settings
    model" then one per saved model (`label: modelId`, `detail: name · host`);
