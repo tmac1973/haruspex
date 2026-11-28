@@ -200,7 +200,12 @@ export interface SessionModel {
 
 /** The models a session can use. */
 export type ModelsOp =
-	/** What Settings → Inference has active, the saved remote options, and the API keys by name. */
+	/**
+	 * What Settings → Inference has active (`settings`), the saved remote
+	 * options (`profiles`), the saved servers (`servers`: `{ url, name,
+	 * apiKeyId, models: [{ id, contextSize, vision }] }`, OpenRouter left
+	 * out), and the API keys by name. Older apps send no `servers`.
+	 */
 	| { type: 'models.list' }
 	/** A server's models, as the model picker's Load models finds them. */
 	| { type: 'models.probe'; baseUrl: string; apiKeyId?: string };

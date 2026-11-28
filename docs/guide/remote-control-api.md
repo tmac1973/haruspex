@@ -23,7 +23,7 @@ Send the token as `Authorization: Bearer <token>`, and trust the certificate: sa
 
 A session's controls: `session.close` (stops its turn and processes; stays saved), `session.delete` (its worktree stays), `session.fork` (`index` of a message; `mode` `worktree` for its own worktree), `session.rewind` (`index`; cuts it back there in place, putting files back unless `restoreFiles` is false; `overwrite` names changed ones to restore too; `dryRun` lists them), `session.rename`, `session.effort` (`low` to `xhigh`, or null for Settings), `session.model` (`{baseUrl, modelId, apiKeyId}` or null) and `session.stopBackground` (`processId`). A chat's: `chat.delete`, `chat.rename`, `chat.memory` (`enabled`), `chat.folder` (`path` or null; `id`, else the open chat) and `chat.rewind` (`keep`: messages that stay; then `chat.send` or `chat.retry`).
 
-Models: `models.list` names Settings → Inference's model, the saved remote options and the API keys; `models.probe` (`baseUrl`, `apiKeyId`) lists a server's models. Keys go by id, never by value.
+Models: `models.list` names the Settings model, the saved remote options and `servers`, and the API keys; `models.probe` (`baseUrl`, `apiKeyId`) lists a server's models. Keys go by id, never by value.
 
 `session.send` and `chat.send` take `images`, a list of up to 8 hashes from `/api/v1/upload`; a message can be pictures alone. A message starting with `/name` runs as it does in the input box: a skill goes with the message, and a built-in such as `/new` answers `{"handled":true}` with its `note` or new `id`, sending nothing. Mid-turn, a send steers and a `/name` is just text.
 
