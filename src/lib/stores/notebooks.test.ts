@@ -498,12 +498,16 @@ describe('tags', () => {
 		expect(store.getTagFilter()).toBeNull();
 	});
 
-	it('lists every tag in use once, sorted', async () => {
-		addNotebook(summary('a', { tags: ['work', 'Books'] }));
+	it('counts every tag in use once, most used first, then A–Z', async () => {
+		addNotebook(summary('a', { tags: ['work', 'Books', 'work'] }));
 		addNotebook(summary('b', { tags: ['books', 'work'] }));
 		addNotebook(summary('c'));
 		await store.loadNotebookList();
-		expect(store.allTags()).toEqual(['books', 'Books', 'work']);
+		expect(store.tagCounts()).toEqual([
+			{ tag: 'work', count: 2 },
+			{ tag: 'books', count: 1 },
+			{ tag: 'Books', count: 1 }
+		]);
 	});
 });
 

@@ -21,6 +21,7 @@ import type {
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { forwardToMain, listenForNotebookChanges } from '#lib/notebooks/windowSync.ts';
 import { localBackend, onlyThere, type NotebookBackend } from '#lib/notebooks/backend.svelte.ts';
+import { countTags, type TagCount } from '#lib/notebooks/tags.ts';
 import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import {
 	checkLinks,
@@ -115,13 +116,8 @@ export function setTagFilter(tag: string | null): void {
 	tagFilter = tag;
 }
 
-/** Every tag in use, sorted. */
-export function allTags(): string[] {
-	return list
-		.flatMap((n) => n.tags)
-		.filter((t, i, all) => all.indexOf(t) === i)
-		.sort((a, b) => a.localeCompare(b));
-}
+/** Every tag in use once, with how many notebooks have it: most used first. */
+export const tagCounts = (): TagCount[] => countTags(list.map((n) => n.tags));
 
 function fail(what: string, e: unknown): void {
 	console.warn(`notebooks: ${what} failed`, e);

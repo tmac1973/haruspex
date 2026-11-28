@@ -9,8 +9,8 @@
 	import { focusOnMount } from '#lib/utils/focusOnMount.ts';
 	import { formatShortWhen } from '#lib/utils/format.ts';
 	import NotebookSearch from '#lib/components/notebooks/NotebookSearch.svelte';
+	import NotebookTags from '#lib/components/notebooks/NotebookTags.svelte';
 	import {
-		allTags,
 		getNotebookList,
 		getOpenNotebookId,
 		getTagFilter,
@@ -20,6 +20,7 @@
 		openTrash,
 		patchNotebook,
 		setTagFilter,
+		tagCounts,
 		trashNotebook
 	} from '#lib/stores/notebooks.svelte.ts';
 	import type { NotebookSummary } from '#lib/notebooks/api.ts';
@@ -42,6 +43,7 @@
 	let newTitle = $state('');
 
 	const filter = $derived(getTagFilter());
+	const tags = $derived(tagCounts());
 	const notebooks = $derived(
 		getNotebookList().filter((n) => filter === null || n.tags.includes(filter))
 	);
@@ -114,19 +116,8 @@
 	{/if}
 	{#if top}{@render top()}{/if}
 	<NotebookSearch bind:active={searching} />
-	{#if !searching && allTags().length > 0}
-		<div class="tags" role="group" aria-label="Filter by tag">
-			{#each allTags() as tag (tag)}
-				<button
-					class="chip"
-					class:on={filter === tag}
-					aria-pressed={filter === tag}
-					onclick={() => setTagFilter(filter === tag ? null : tag)}
-				>
-					{tag}
-				</button>
-			{/each}
-		</div>
+	{#if !searching && tags.length > 0}
+		<NotebookTags {tags} active={filter} onpick={setTagFilter} />
 	{/if}
 	<ul class:hidden={searching}>
 		{#each notebooks as nb (nb.id)}
@@ -235,29 +226,6 @@
 		border: 1px solid var(--border-strong);
 		border-radius: 6px;
 		background: var(--bg-input);
-		color: var(--text-primary);
-	}
-
-	.tags {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 4px;
-		padding: 0 12px 8px;
-	}
-
-	.chip {
-		border: 1px solid var(--border);
-		border-radius: 12px;
-		background: none;
-		color: var(--text-secondary);
-		cursor: pointer;
-		padding: 1px 8px;
-		font-size: 0.75rem;
-	}
-
-	.chip.on {
-		border-color: var(--accent);
-		background: var(--accent-soft);
 		color: var(--text-primary);
 	}
 
