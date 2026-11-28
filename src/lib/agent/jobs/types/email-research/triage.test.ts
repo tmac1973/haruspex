@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EmailRequestRow } from '#lib/stores/emailRequests.ts';
-import { localMidnight, SENT_WAIT_MS, triageChecked, triageKnown, waitExpired } from './triage';
+import { SENT_WAIT_MS, triageChecked, triageKnown, waitExpired } from './triage';
 
 function row(state: string, firstSeenAt = 0): EmailRequestRow {
 	return {
@@ -59,10 +59,5 @@ describe('email request triage', () => {
 		expect(triageChecked({ ...facts, dailyLimit: null, claimedToday: 999 })).toEqual({
 			kind: 'claim'
 		});
-	});
-
-	it('counts the day from local midnight', () => {
-		const t = new Date(2026, 10, 21, 15, 30).getTime();
-		expect(localMidnight(t)).toBe(new Date(2026, 10, 21).getTime());
 	});
 });

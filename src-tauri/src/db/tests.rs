@@ -3743,3 +3743,294 @@ fn a_code_session_keeps_its_step_images_through_forks_until_both_go() {
     db.delete_code_session(&fork.id).unwrap();
     assert_eq!(db.unreferenced_image_hashes().unwrap(), vec![sheet]);
 }
+
+fn github_request(job_id: i64, comment_id: i64, state: &str) -> NewGitHubRequest {
+    NewGitHubRequest {
+        job_id,
+        repo: "octo/widgets".into(),
+        issue_number: 12,
+        comment_id,
+        comment_url: format!("https://github.com/octo/widgets/issues/12#issuecomment-{comment_id}"),
+        verb: "investigate".into(),
+        notes: "look at the parser".into(),
+        state: state.into(),
+        reason: None,
+        run_id: Some(3),
+    }
+}
+
+fn set_github_request_times(db: &Database, id: i64, at: i64) {
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE github_requests SET created_at = ?2, updated_at = ?2 WHERE id = ?1",
+            params![id, at],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_github_request_is_recorded_once_per_comment() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let id = db
+        .github_request_insert(&github_request(job, 101, "queued"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        db.github_request_insert(&github_request(job, 101, "queued"))
+            .unwrap(),
+        None
+    );
+    let row = db.github_request_get(id).unwrap().unwrap();
+    assert_eq!(row.repo, "octo/widgets");
+    assert_eq!(row.comment_id, 101);
+    assert_eq!(row.state, "queued");
+    assert_eq!(row.attempts, 0);
+    assert_eq!(row.state_at, row.created_at);
+    assert_eq!(
+        db.github_request_by_comment(job, 101).unwrap().unwrap().id,
+        id
+    );
+    assert!(db.github_request_by_comment(job, 102).unwrap().is_none());
+
+    // Another job may record the same comment.
+    let other = db.create_job(&sample_job_input("Other")).unwrap();
+    assert!(db
+        .github_request_insert(&github_request(other, 101, "queued"))
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn a_github_request_with_a_bad_state_or_reason_is_refused() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    assert!(db
+        .github_request_insert(&github_request(job, 1, "answered"))
+        .is_err());
+    let mut bad = github_request(job, 2, "ignored");
+    bad.reason = Some("no_sent_copy".into());
+    assert!(db.github_request_insert(&bad).is_err());
+
+    let id = db
+        .github_request_insert(&github_request(job, 3, "queued"))
+        .unwrap()
+        .unwrap();
+    let state = GitHubRequestPatch {
+        state: Some("done".into()),
+        ..Default::default()
+    };
+    assert!(db.github_request_update(id, &state).is_err());
+    let reason = GitHubRequestPatch {
+        reason: Some("nope".into()),
+        ..Default::default()
+    };
+    assert!(db.github_request_update(id, &reason).is_err());
+}
+
+#[test]
+fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_state_at() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let id = db
+        .github_request_insert(&github_request(job, 1, "queued"))
+        .unwrap()
+        .unwrap();
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE github_requests SET state_at = 5 WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+
+    db.github_request_update(
+        id,
+        &GitHubRequestPatch {
+            state: Some("claiming".into()),
+            claim_nonce: Some("n-1".into()),
+            worktree: Some("/tmp/wt".into()),
+            reason: Some("post_failed".into()),
+            attempts: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let row = db.github_request_get(id).unwrap().unwrap();
+    assert_eq!(row.state, "claiming");
+    assert!(row.state_at > 5);
+    assert_eq!(row.claim_nonce.as_deref(), Some("n-1"));
+    assert_eq!(row.worktree.as_deref(), Some("/tmp/wt"));
+    assert_eq!(row.reason.as_deref(), Some("post_failed"));
+    assert_eq!(row.notes, "look at the parser");
+
+    // The same state again leaves state_at alone.
+    db.conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE github_requests SET state_at = 5 WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+    db.github_request_update(
+        id,
+        &GitHubRequestPatch {
+            state: Some("claiming".into()),
+            claim_nonce: Some(String::new()),
+            worktree: Some(String::new()),
+            reason: Some(String::new()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let row = db.github_request_get(id).unwrap().unwrap();
+    assert_eq!(row.state_at, 5);
+    assert_eq!(row.claim_nonce, None);
+    assert_eq!(row.worktree, None);
+    assert_eq!(row.reason, None);
+    assert_eq!(row.attempts, 1);
+}
+
+#[test]
+fn github_requests_count_queued_rows_and_skip_ignored_ones() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let old = db
+        .github_request_insert(&github_request(job, 1, "posted"))
+        .unwrap()
+        .unwrap();
+    set_github_request_times(&db, old, 1_000);
+    db.github_request_insert(&github_request(job, 2, "queued"))
+        .unwrap();
+    db.github_request_insert(&github_request(job, 3, "failed"))
+        .unwrap();
+    let mut ignored = github_request(job, 4, "ignored");
+    ignored.reason = Some("claimed_elsewhere".into());
+    db.github_request_insert(&ignored).unwrap();
+    assert_eq!(db.github_requests_count_since(job, 2_000).unwrap(), 2);
+    assert_eq!(db.github_requests_count_since(job, 0).unwrap(), 3);
+}
+
+#[test]
+fn a_github_request_keeps_its_issue_active_until_it_finishes() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    assert!(!db
+        .github_requests_active_for_issue(job, "octo/widgets", 12)
+        .unwrap());
+    let id = db
+        .github_request_insert(&github_request(job, 1, "queued"))
+        .unwrap()
+        .unwrap();
+    assert!(db
+        .github_requests_active_for_issue(job, "octo/widgets", 12)
+        .unwrap());
+    assert!(!db
+        .github_requests_active_for_issue(job, "octo/widgets", 13)
+        .unwrap());
+    assert_eq!(db.github_requests_open(job).unwrap().len(), 1);
+    db.github_request_update(
+        id,
+        &GitHubRequestPatch {
+            state: Some("posted".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(!db
+        .github_requests_active_for_issue(job, "octo/widgets", 12)
+        .unwrap());
+    assert!(db.github_requests_open(job).unwrap().is_empty());
+    assert_eq!(
+        db.github_requests_issue(job, "octo/widgets", 12)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let day = 24 * 60 * 60 * 1000_i64;
+    let now = 400 * day;
+    let add = |comment: i64, state: &str, age_days: i64, chained: Option<i64>, wt: Option<&str>| {
+        let mut new = github_request(job, comment, state);
+        if state == "ignored" {
+            new.reason = Some("not_owner".into());
+        }
+        let id = db.github_request_insert(&new).unwrap().unwrap();
+        db.github_request_update(
+            id,
+            &GitHubRequestPatch {
+                chained_job_id: chained,
+                worktree: wt.map(String::from),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        set_github_request_times(&db, id, now - age_days * day);
+        id
+    };
+    add(1, "ignored", 31, None, None); // pruned
+    let young_ignored = add(2, "ignored", 6, None, None);
+    add(3, "failed", 181, Some(77), Some("/wt/a")); // pruned
+    add(4, "pr_opened", 200, Some(78), None); // pruned
+    let recent_failed = add(5, "failed", 100, Some(79), Some("/wt/b"));
+    let open = add(6, "fixing", 300, Some(80), Some("/wt/c"));
+
+    let pruned = db.github_requests_prune_at(job, now).unwrap();
+    assert_eq!(
+        pruned,
+        GitHubRequestPruned {
+            chained_job_ids: vec![77, 78],
+            worktrees: vec!["/wt/a".into()],
+        }
+    );
+    let left: Vec<i64> = db
+        .github_requests_list(job, 100)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.id)
+        .collect();
+    assert_eq!(left.len(), 3);
+    for id in [young_ignored, recent_failed, open] {
+        assert!(left.contains(&id));
+    }
+}
+
+#[test]
+fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
+    let db = test_db();
+    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    assert_eq!(
+        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        None
+    );
+    db.github_request_cursor_set(job, "octo/widgets", 10)
+        .unwrap();
+    db.github_request_cursor_set(job, "octo/widgets", 20)
+        .unwrap();
+    db.github_request_cursor_set(job, "octo/other", 5).unwrap();
+    assert_eq!(
+        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        Some(20)
+    );
+    db.github_request_insert(&github_request(job, 1, "queued"))
+        .unwrap();
+    db.delete_job(job).unwrap();
+    assert_eq!(
+        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        None
+    );
+    assert_eq!(
+        db.github_request_cursor_get(job, "octo/other").unwrap(),
+        None
+    );
+    assert!(db.github_requests_list(job, 10).unwrap().is_empty());
+}

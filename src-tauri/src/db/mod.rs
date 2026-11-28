@@ -864,6 +864,54 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_email_requests_reply
                 ON email_requests(reply_message_id);
 
+            -- GitHub requests' record (github_requests::): one row per
+            -- /haruspex trigger comment a job has seen, ignored ones
+            -- included. comment_id is GitHub's numeric comment id; state_at
+            -- is when state last changed.
+            CREATE TABLE IF NOT EXISTS github_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                repo TEXT NOT NULL,
+                issue_number INTEGER NOT NULL,
+                comment_id INTEGER NOT NULL,
+                comment_url TEXT NOT NULL,
+                verb TEXT NOT NULL,
+                notes TEXT NOT NULL DEFAULT '',
+                state TEXT NOT NULL,
+                reason TEXT NULL,
+                claim_nonce TEXT NULL,
+                claim_comment_id INTEGER NULL,
+                post_nonce TEXT NULL,
+                result_text TEXT NULL,
+                result_comment_url TEXT NULL,
+                pr_number INTEGER NULL,
+                pr_url TEXT NULL,
+                branch TEXT NULL,
+                base_ref TEXT NULL,
+                worktree TEXT NULL,
+                run_id INTEGER NULL,
+                chained_job_id INTEGER NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                claimed_at INTEGER NULL,
+                state_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                UNIQUE(job_id, comment_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_github_requests_job
+                ON github_requests(job_id, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_github_requests_issue
+                ON github_requests(repo, issue_number);
+
+            -- Each GitHub requests job's last clean poll of each repo.
+            CREATE TABLE IF NOT EXISTS github_request_cursors (
+                job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                repo TEXT NOT NULL,
+                polled_at INTEGER NOT NULL,
+                PRIMARY KEY (job_id, repo)
+            );
+
             -- Full-text search over what was said and seen, kept in step with
             -- camera_events by the triggers below.
             CREATE VIRTUAL TABLE IF NOT EXISTS camera_events_fts USING fts5(
@@ -1290,6 +1338,7 @@ mod code_sessions;
 mod commands;
 mod conversations;
 mod email_requests;
+mod github_requests;
 mod home_cards;
 mod images;
 mod jobs;
@@ -1315,6 +1364,9 @@ pub use code_notices::StoredNotice;
 pub use code_sessions::{CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary};
 pub use commands::*;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
+pub use github_requests::{
+    GitHubRequestPatch, GitHubRequestPruned, GitHubRequestRow, NewGitHubRequest,
+};
 pub use home_cards::{HomeCard, RecentRun};
 pub use images::ImageRow;
 pub use memory_commands::*;

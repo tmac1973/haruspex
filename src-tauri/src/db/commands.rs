@@ -837,3 +837,139 @@ pub async fn db_email_requests_prune(
     let db = state.inner().clone();
     on_pool(db, move |db| db.email_requests_prune(job_id)).await
 }
+
+#[tauri::command]
+pub async fn db_github_requests_get(
+    state: tauri::State<'_, Database>,
+    id: i64,
+) -> Result<Option<GitHubRequestRow>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_request_get(id)).await
+}
+
+/// Record a trigger the job hasn't seen. Returns the new row's id, or null
+/// when it already had that comment.
+#[tauri::command]
+pub async fn db_github_requests_insert(
+    state: tauri::State<'_, Database>,
+    row: NewGitHubRequest,
+) -> Result<Option<i64>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_request_insert(&row)).await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_update(
+    state: tauri::State<'_, Database>,
+    id: i64,
+    patch: GitHubRequestPatch,
+) -> Result<(), String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_request_update(id, &patch)).await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_list(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    limit: i64,
+) -> Result<Vec<GitHubRequestRow>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_requests_list(job_id, limit)).await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_open(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+) -> Result<Vec<GitHubRequestRow>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_requests_open(job_id)).await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_issue(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    repo: String,
+    issue_number: i64,
+) -> Result<Vec<GitHubRequestRow>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| {
+        db.github_requests_issue(job_id, &repo, issue_number)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_by_comment(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    comment_id: i64,
+) -> Result<Option<GitHubRequestRow>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| {
+        db.github_request_by_comment(job_id, comment_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_count_since(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    since_ms: i64,
+) -> Result<i64, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| {
+        db.github_requests_count_since(job_id, since_ms)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_active_for_issue(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    repo: String,
+    issue_number: i64,
+) -> Result<bool, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| {
+        db.github_requests_active_for_issue(job_id, &repo, issue_number)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn db_github_requests_prune(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+) -> Result<GitHubRequestPruned, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_requests_prune(job_id)).await
+}
+
+#[tauri::command]
+pub async fn db_github_request_cursor_get(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    repo: String,
+) -> Result<Option<i64>, String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| db.github_request_cursor_get(job_id, &repo)).await
+}
+
+#[tauri::command]
+pub async fn db_github_request_cursor_set(
+    state: tauri::State<'_, Database>,
+    job_id: i64,
+    repo: String,
+    polled_at: i64,
+) -> Result<(), String> {
+    let db = state.inner().clone();
+    on_pool(db, move |db| {
+        db.github_request_cursor_set(job_id, &repo, polled_at)
+    })
+    .await
+}
