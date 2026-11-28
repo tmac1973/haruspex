@@ -188,7 +188,11 @@ describe('jobs runner — guards', () => {
 		};
 
 		/** A fresh runner whose research pipeline runs one turn with `turnOpts`. */
-		async function runnerWithTurn(turnOpts: { model?: ModelColumns; visionSupported?: boolean }) {
+		async function runnerWithTurn(turnOpts: {
+			model?: ModelColumns;
+			visionSupported?: boolean;
+			workingDir?: string;
+		}) {
 			const runner = await freshRunner();
 			const { getJobType, registerJobType } = await import('#lib/agent/jobs/types/registry.ts');
 			const research = getJobType('research')!;
@@ -263,6 +267,28 @@ describe('jobs runner — guards', () => {
 			const opts = mocks.runEphemeralTurn.mock.calls[0][0];
 			expect(opts.backend?.baseUrl).toBe('http://job-server:3000');
 			expect(opts.visionSupported).toBeUndefined();
+		});
+
+		it("runs a turn's tools in its own working folder", async () => {
+			mocks.getJob.mockResolvedValueOnce(makeJob({ working_dir: '/repo' }));
+			mocks.runEphemeralTurn.mockResolvedValueOnce({ finalText: 'ok' });
+
+			const { enqueue } = await runnerWithTurn({ workingDir: '/repo-worktrees/haruspex-x' });
+			await enqueue(1);
+			await tick();
+
+			expect(mocks.runEphemeralTurn.mock.calls[0][0].workingDir).toBe('/repo-worktrees/haruspex-x');
+		});
+
+		it("uses the job's folder for a turn without one", async () => {
+			mocks.getJob.mockResolvedValueOnce(makeJob({ working_dir: '/repo' }));
+			mocks.runEphemeralTurn.mockResolvedValueOnce({ finalText: 'ok' });
+
+			const { enqueue } = await runnerWithTurn({});
+			await enqueue(1);
+			await tick();
+
+			expect(mocks.runEphemeralTurn.mock.calls[0][0].workingDir).toBe('/repo');
 		});
 
 		it('describes a model by its picker summary, vision and context', async () => {

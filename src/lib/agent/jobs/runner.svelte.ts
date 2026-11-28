@@ -169,8 +169,8 @@ function runEnvironment(job: JobWithSteps): RunEnvironment {
  * Run one ephemeral agent turn for a job under the shared harness: flip
  * `waitingForSlot` on the active run while it queues for an inference slot,
  * auto-approve tool calls (jobs are unattended), and inject the per-job
- * defaults — workspace dir (empty string from the DB → null so fs_* tools drop
- * out), backend override, abort signal, and the job's settings for any
+ * defaults — workspace dir (the turn's own `workingDir` when it has one, else
+ * the job's; an empty string from the DB → null so fs_* tools drop out), backend override, abort signal, and the job's settings for any
  * subtasks a `delegate` call starts — on top of `opts`. Used by the
  * regular step, audit-sample, and cluster-verify turns.
  *
@@ -183,10 +183,12 @@ function runJobTurn(
 	abort: AbortController,
 	{
 		model,
+		workingDir,
 		...opts
 	}: Omit<EphemeralTurnOptions, 'workingDir' | 'backend' | 'signal' | 'jobSubtasks'> & {
 		turnKind?: string;
 		model?: ModelColumns;
+		workingDir?: string;
 	}
 ): Promise<EphemeralTurnResult> {
 	updateRun(runId, (r) => ({ ...r, waitingForSlot: true }));
@@ -222,7 +224,7 @@ function runJobTurn(
 						...observability,
 						...opts,
 						...policy,
-						workingDir: job.working_dir ? job.working_dir : null,
+						workingDir: workingDir || job.working_dir || null,
 						backend,
 						signal: abort.signal,
 						jobRunId: runId,

@@ -30,7 +30,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The ignored folders a worktree borrows from the folder it was made from.
-const DEPENDENCY_DIRS: [&str; 4] = ["node_modules", ".venv", "venv", "vendor"];
+pub(crate) const DEPENDENCY_DIRS: [&str; 4] = ["node_modules", ".venv", "venv", "vendor"];
 /// The folder under `<repo>-worktrees` that holds subtask worktrees.
 const SUBTASKS_DIR: &str = ".subtasks";
 /// The name the scratch worktrees of a three-way apply start with.
@@ -97,7 +97,7 @@ fn check_commit(base: &str) -> Result<(), String> {
     }
 }
 
-async fn require_git(place: &Place) -> Result<(), String> {
+pub(crate) async fn require_git(place: &Place) -> Result<(), String> {
     if place.available().await {
         Ok(())
     } else {
@@ -107,7 +107,10 @@ async fn require_git(place: &Place) -> Result<(), String> {
 
 /// `(top, common git dir, git dir)` for `dir`, or the sentence saying it
 /// isn't in a repository.
-async fn locate_repo(place: &Place, dir: &str) -> Result<(String, String, String), String> {
+pub(crate) async fn locate_repo(
+    place: &Place,
+    dir: &str,
+) -> Result<(String, String, String), String> {
     locate(place, dir)
         .await?
         .ok_or_else(|| format!("{dir} is not in a git repository."))
@@ -169,7 +172,7 @@ fn host_link(target: &str, link: &str) -> Result<(), String> {
 }
 
 /// Remove `path` if it is a link; the folder it points at is never entered.
-async fn remove_link(place: &Place, path: &str) {
+pub(crate) async fn remove_link(place: &Place, path: &str) {
     if !is_link(place, path).await {
         return;
     }
@@ -192,7 +195,11 @@ async fn remove_link(place: &Place, path: &str) {
 
 /// Link each ignored dependency folder at `source_top` into `worktree_top`.
 /// A link that can't be made is skipped: the child can still install.
-async fn link_dependencies(place: &Place, source_top: &str, worktree_top: &str) -> Vec<String> {
+pub(crate) async fn link_dependencies(
+    place: &Place,
+    source_top: &str,
+    worktree_top: &str,
+) -> Vec<String> {
     let mut linked = Vec::new();
     for name in DEPENDENCY_DIRS {
         let source = place.join(source_top, name);
