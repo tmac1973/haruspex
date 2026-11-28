@@ -15,6 +15,9 @@ pub mod checkpoints;
 pub mod claims;
 pub mod folders;
 pub mod git;
+// Nothing calls it until the PR watcher's next phase (#1391), which drops this.
+#[allow(dead_code)]
+pub mod github_pr;
 pub mod job;
 pub mod rank;
 pub mod search;

@@ -118,15 +118,28 @@ impl Place {
             env.push("GIT_OPTIONAL_LOCKS=0");
         }
         env.extend(extra_env.iter().map(String::as_str));
+        let mut argv = vec!["-C", dir];
+        argv.extend(args);
+        self.program("git", &argv, &env)
+    }
+
+    /// `program args…` here — the user's own copy (git, gh) — with `env`
+    /// (`KEY=value`) set and its output piped.
+    pub(crate) fn program(
+        &self,
+        program: &str,
+        args: &[&str],
+        env: &[&str],
+    ) -> tokio::process::Command {
         let mut cmd = match self {
             Place::Host => {
-                let mut c = tokio::process::Command::new("git");
-                for kv in &env {
+                let mut c = tokio::process::Command::new(program);
+                for kv in env {
                     let (k, v) = kv.split_once('=').expect("KEY=value");
                     c.env(k, v);
                 }
-                c.arg("-C").arg(dir).args(args);
-                // Hooks run the user's own tools.
+                c.args(args);
+                // Hooks and credential helpers run the user's own tools.
                 crate::env_util::sanitize_appimage_env(c.as_std_mut());
                 super::hide_window(&mut c);
                 c
@@ -134,8 +147,8 @@ impl Place {
             // `env` sets them inside the distro; the host's don't cross.
             Place::Wsl(distro) => {
                 let mut argv: Vec<&str> = vec!["env"];
-                argv.extend(&env);
-                argv.extend(["git", "-C", dir]);
+                argv.extend(env);
+                argv.push(program);
                 argv.extend(args);
                 super::wsl::wsl_exec(distro, &argv)
             }

@@ -1,0 +1,244 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_kwDORzR2oc8AAAABShmebQ",
+    "number": 1402,
+    "url": "https://github.com/tmac1973/haruspex/pull/1402",
+    "title": "chore(main): release 0.2.27",
+    "state": "OPEN",
+    "author": {
+     "login": "haruspex-release",
+     "__typename": "Bot"
+    },
+    "headRefName": "release-please--branches--main--components--haruspex",
+    "headRefOid": "be9b78c83b44bfc851c2e088f28b2a616e8d3cfe",
+    "baseRefName": "main",
+    "mergeable": "MERGEABLE",
+    "autoMergeRequest": null,
+    "isInMergeQueue": false,
+    "isMergeQueueEnabled": false,
+    "comments": {
+     "nodes": []
+    },
+    "reviews": {
+     "nodes": []
+    },
+    "reviewThreads": {
+     "nodes": []
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "be9b78c83b44bfc851c2e088f28b2a616e8d3cfe",
+        "statusCheckRollup": {
+         "contexts": {
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "windows",
+            "status": "COMPLETED",
+            "conclusion": "SKIPPED",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036561",
+            "databaseId": 141119036561,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206612
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "changes",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119069393",
+            "databaseId": 141119069393,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "guide",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206500/job/141119034368",
+            "databaseId": 141119034368,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206500
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "conventional",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190205306/job/141119031374",
+            "databaseId": 141119031374,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190205306
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "conventional",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206534/job/141119034165",
+            "databaseId": 141119034165,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206534
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "macos",
+            "status": "COMPLETED",
+            "conclusion": "SKIPPED",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206612/job/141119036172",
+            "databaseId": 141119036172,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206612
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "frontend-checks",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111783",
+            "databaseId": 141119111783,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "frontend-test (1/3)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111761",
+            "databaseId": 141119111761,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "frontend-test (2/3)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111787",
+            "databaseId": 141119111787,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "frontend-test (3/3)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111851",
+            "databaseId": 141119111851,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "e2e-ui",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111776",
+            "databaseId": 141119111776,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "backend",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111719",
+            "databaseId": 141119111719,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "e2e-app",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119111751",
+            "databaseId": 141119111751,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "frontend",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/tmac1973/haruspex/actions/runs/46190206529/job/141119732057",
+            "databaseId": 141119732057,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 46190206529
+             }
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

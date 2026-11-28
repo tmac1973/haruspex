@@ -1,0 +1,44 @@
+{
+ "number": 1380,
+ "title": "test(video-sequence): stage tests, and stop on cancel during waits",
+ "body": "The last piece of the test issue from the code audit. Closes #1371, together wit…",
+ "state": "closed",
+ "draft": false,
+ "merged": true,
+ "mergeable_state": "unknown",
+ "html_url": "https://github.com/tmac1973/haruspex/pull/1380",
+ "user": {
+  "login": "tmac1973",
+  "id": 12840553,
+  "profile_url": "https://github.com/tmac1973",
+  "avatar_url": "https://avatars.githubusercontent.com/u/12840553?v=4"
+ },
+ "labels": [
+  "no-docs"
+ ],
+ "merged_by": "tmac1973",
+ "head": {
+  "ref": "claude/audit-vseq-tests",
+  "sha": "f25088f4324f47a13770f3cd813f4a4c12bf837e",
+  "repo": {
+   "full_name": "tmac1973/haruspex",
+   "description": "A privacy focused desktop research and coding agent."
+  }
+ },
+ "base": {
+  "ref": "main",
+  "sha": "078b33f15f47ad295cbe4f539e097388412d6edc",
+  "repo": {
+   "full_name": "tmac1973/haruspex",
+   "description": "A privacy focused desktop research and coding agent."
+  }
+ },
+ "additions": 1544,
+ "deletions": 12,
+ "changed_files": 9,
+ "commits": 2,
+ "created_at": "2026-11-28T01:01:31Z",
+ "updated_at": "2026-11-28T01:13:49Z",
+ "closed_at": "2026-11-28T01:13:47Z",
+ "merged_at": "2026-11-28T01:13:47Z"
+}

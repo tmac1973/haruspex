@@ -1,0 +1,300 @@
+{
+ "data": {
+  "repository": {
+   "pullRequest": {
+    "id": "PR_kwDOODGMVM8AAAABRc714A",
+    "number": 3937,
+    "url": "https://github.com/github/github-mcp-server/pull/3937",
+    "title": "fix: accept the swift ecosystem in list_global_security_advisories",
+    "state": "MERGED",
+    "author": {
+     "login": "burrows99",
+     "__typename": "User"
+    },
+    "headRefName": "fix/advisory-ecosystem-swift",
+    "headRefOid": "8ff10e32a58c7b231bdab3f8f3cff170fa6bc6c4",
+    "baseRefName": "main",
+    "mergeable": "UNKNOWN",
+    "autoMergeRequest": null,
+    "isInMergeQueue": false,
+    "isMergeQueueEnabled": false,
+    "comments": {
+     "nodes": [
+      {
+       "id": "IC_kwDOODGMVM8AAAABqVBDSA",
+       "author": {
+        "login": "SamMorrowDrums",
+        "__typename": "User"
+       },
+       "body": "Thank you!",
+       "url": "https://github.com/github/github-mcp-server/pull/3937#issuecomment-7135576904",
+       "createdAt": "2026-11-24T15:10:20Z"
+      }
+     ]
+    },
+    "reviews": {
+     "nodes": [
+      {
+       "id": "PRR_kwDOODGMVM8AAAABZ6M1uQ",
+       "author": {
+        "login": "copilot-pull-request-reviewer",
+        "__typename": "Bot"
+       },
+       "body": "<!-- ccr-overview-v2 -->\n\n### 🟢 Approval recommended\n\nThe Swift ecosystem suppor…",
+       "url": "https://github.com/github/github-mcp-server/pull/3937#pullrequestreview-6033716665",
+       "createdAt": "2026-11-24T04:37:29Z"
+      },
+      {
+       "id": "PRR_kwDOODGMVM8AAAABaB9ICA",
+       "author": {
+        "login": "SamMorrowDrums",
+        "__typename": "User"
+       },
+       "body": "",
+       "url": "https://github.com/github/github-mcp-server/pull/3937#pullrequestreview-6041847816",
+       "createdAt": "2026-11-24T15:09:24Z"
+      }
+     ]
+    },
+    "reviewThreads": {
+     "nodes": [
+      {
+       "isResolved": true,
+       "comments": {
+        "nodes": [
+         {
+          "id": "PRRC_kwDOODGMVM8AAAABDCNKJw",
+          "author": {
+           "login": "obvioussean",
+           "__typename": "User"
+          },
+          "body": "Not new in this PR, but enabling this by default exposes a mismatch with the Gra…",
+          "url": "https://github.com/github/github-mcp-server/pull/3727#discussion_r4498606631",
+          "createdAt": "2026-11-06T23:12:34Z"
+         },
+         {
+          "id": "PRRC_kwDOODGMVM8AAAABDCSfGA",
+          "author": {
+           "login": "cagesellchen",
+           "__typename": "User"
+          },
+          "body": "Good catch. I confirmed the mutation's `resolution_reason` argument is the `Pull…",
+          "url": "https://github.com/github/github-mcp-server/pull/3727#discussion_r4498693912",
+          "createdAt": "2026-11-06T23:25:41Z"
+         }
+        ]
+       }
+      }
+     ]
+    },
+    "commits": {
+     "nodes": [
+      {
+       "commit": {
+        "oid": "8ff10e32a58c7b231bdab3f8f3cff170fa6bc6c4",
+        "statusCheckRollup": {
+         "contexts": {
+          "nodes": [
+           {
+            "__typename": "CheckRun",
+            "name": "build (ubuntu-latest)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532427/job/138544262956",
+            "databaseId": 138544262956,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532427
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "Analyze (actions)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532538/job/138544287100",
+            "databaseId": 138544287100,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532538
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "build",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532521/job/138544305153",
+            "databaseId": 138544305153,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532521
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "docs-check",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532543/job/138544305828",
+            "databaseId": 138544305828,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532543
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "license-check",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532516/job/138544296738",
+            "databaseId": 138544296738,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532516
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "mcp-diff",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532621/job/138544288915",
+            "databaseId": 138544288915,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532621
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "lint",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532494/job/138544295120",
+            "databaseId": 138544295120,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532494
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "build (windows-latest)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532427/job/138544263617",
+            "databaseId": 138544263617,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532427
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "Analyze (go)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532538/job/138544287152",
+            "databaseId": 138544287152,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532538
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "build (macos-latest)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532427/job/138544263797",
+            "databaseId": 138544263797,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532427
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "Analyze (javascript)",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532538/job/138544287222",
+            "databaseId": 138544287222,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532538
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "mcp-diff-http",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/actions/runs/45327532621/job/138544289545",
+            "databaseId": 138544289545,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": {
+              "databaseId": 45327532621
+             }
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "CodeQL",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://github.com/github/github-mcp-server/runs/138544779888",
+            "databaseId": 138544779888,
+            "isRequired": true,
+            "checkSuite": {
+             "workflowRun": null
+            }
+           },
+           {
+            "__typename": "CheckRun",
+            "name": "License compliance check",
+            "status": "COMPLETED",
+            "conclusion": "SUCCESS",
+            "detailsUrl": "https://docs.github.com/en/enterprise-cloud@latest/early-access/code-security/supply-chain-security/enforcing-license-policy-across-an-enterprise",
+            "databaseId": 138220599610,
+            "isRequired": false,
+            "checkSuite": {
+             "workflowRun": null
+            }
+           }
+          ]
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

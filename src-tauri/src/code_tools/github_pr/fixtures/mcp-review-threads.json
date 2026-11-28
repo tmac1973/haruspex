@@ -1,0 +1,40 @@
+{
+ "review_threads": [
+  {
+   "id": "PRRT_kwDOODGMVM60urN_",
+   "is_resolved": true,
+   "is_outdated": false,
+   "is_collapsed": true,
+   "comments": [
+    {
+     "body": "Not new in this PR, but enabling this by default exposes a mismatch with the Gra…",
+     "path": "pkg/github/pullrequests.go",
+     "line": 1988,
+     "original_line": 1987,
+     "author": "obvioussean",
+     "created_at": "2026-11-06T23:12:34Z",
+     "updated_at": "2026-11-06T23:12:34Z",
+     "html_url": "https://github.com/github/github-mcp-server/pull/3727#discussion_r4498606631"
+    },
+    {
+     "body": "Good catch. I confirmed the mutation's `resolution_reason` argument is the `Pull…",
+     "path": "pkg/github/pullrequests.go",
+     "line": 1988,
+     "original_line": 1987,
+     "author": "cagesellchen",
+     "created_at": "2026-11-06T23:25:41Z",
+     "updated_at": "2026-11-06T23:25:41Z",
+     "html_url": "https://github.com/github/github-mcp-server/pull/3727#discussion_r4498693912"
+    }
+   ],
+   "total_count": 2
+  }
+ ],
+ "totalCount": 1,
+ "pageInfo": {
+  "hasNextPage": false,
+  "hasPreviousPage": false,
+  "startCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wNlQyMzoxMjozNFrOtLqzfw==",
+  "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wNlQyMzoxMjozNFrOtLqzfw=="
+ }
+}
