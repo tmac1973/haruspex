@@ -88,6 +88,21 @@ impl CodeSessionPr {
     }
 }
 
+/// Fields to change in a row. `None` leaves a field as it is; for a
+/// nullable column, `Some(None)` clears it.
+#[derive(Clone, Debug, Default)]
+pub struct CodeSessionPrPatch {
+    pub via: Option<PrVia>,
+    pub auto_fix: Option<bool>,
+    pub auto_merge: Option<bool>,
+    pub snapshot: Option<PrSnapshot>,
+    pub seen: Option<serde_json::Value>,
+    pub pending: Option<serde_json::Value>,
+    pub tries: Option<serde_json::Value>,
+    pub quiet_since: Option<Option<String>>,
+    pub next_poll_at: Option<Option<String>>,
+}
+
 const COLUMNS: &str = "session_id, repo, number, url, head_branch, via, mcp_server_id, login, \
      can_push, auto_fix, auto_merge, snapshot, seen, pending, tries, quiet_since, next_poll_at, \
      bound_at";
@@ -181,6 +196,82 @@ impl Database {
             )
             .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
         Ok(())
+    }
+
+    /// Every bound PR that is open or not yet read: the ones to watch.
+    pub fn open_code_session_prs(&self) -> Result<Vec<CodeSessionPr>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM code_session_prs
+                 WHERE snapshot IS NULL OR json_extract(snapshot, '$.state') = 'open'
+                 ORDER BY bound_at"
+            ))
+            .map_err(|e| format!("Reading PRs failed: {e}"))?;
+        let rows = stmt
+            .query_map([], read_row)
+            .map_err(|e| format!("Reading PRs failed: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Reading PRs failed: {e}"))
+    }
+
+    /// Change some of a row's fields; returns the row, or None when the
+    /// session has no PR.
+    pub fn patch_code_session_pr(
+        &self,
+        session_id: &str,
+        patch: &CodeSessionPrPatch,
+    ) -> Result<Option<CodeSessionPr>, String> {
+        let mut sets: Vec<&str> = Vec::new();
+        let mut values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+        let mut set = |col: &'static str, v: Box<dyn rusqlite::ToSql>| {
+            sets.push(col);
+            values.push(v);
+        };
+        if let Some(via) = patch.via {
+            set("via", Box::new(via_text(via)));
+        }
+        if let Some(on) = patch.auto_fix {
+            set("auto_fix", Box::new(on));
+        }
+        if let Some(on) = patch.auto_merge {
+            set("auto_merge", Box::new(on));
+        }
+        if let Some(s) = &patch.snapshot {
+            set("snapshot", Box::new(json_text(s)?));
+        }
+        if let Some(v) = &patch.seen {
+            set("seen", Box::new(json_text(v)?));
+        }
+        if let Some(v) = &patch.pending {
+            set("pending", Box::new(json_text(v)?));
+        }
+        if let Some(v) = &patch.tries {
+            set("tries", Box::new(json_text(v)?));
+        }
+        if let Some(v) = &patch.quiet_since {
+            set("quiet_since", Box::new(v.clone()));
+        }
+        if let Some(v) = &patch.next_poll_at {
+            set("next_poll_at", Box::new(v.clone()));
+        }
+        if !sets.is_empty() {
+            let assignments: Vec<String> = sets
+                .iter()
+                .enumerate()
+                .map(|(i, col)| format!("{col} = ?{}", i + 2))
+                .collect();
+            let sql = format!(
+                "UPDATE code_session_prs SET {} WHERE session_id = ?1",
+                assignments.join(", ")
+            );
+            let mut params: Vec<&dyn rusqlite::ToSql> = vec![&session_id];
+            params.extend(values.iter().map(|v| v.as_ref()));
+            self.conn()
+                .execute(&sql, params.as_slice())
+                .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
+        }
+        self.code_session_pr(session_id)
     }
 
     pub fn delete_code_session_pr(&self, session_id: &str) -> Result<(), String> {

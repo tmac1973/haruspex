@@ -1389,7 +1389,7 @@ pub use audio::AudioRow;
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};
 pub use code_notices::StoredNotice;
-pub use code_session_prs::CodeSessionPr;
+pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
 pub use code_sessions::{CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary};
 pub use commands::*;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
