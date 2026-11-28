@@ -161,7 +161,8 @@ pub struct ProbeResult {
     pub models: Vec<NormalizedModel>,
     /// Backend-reported default context window size, when detectable.
     /// llama-server: `/props.n_ctx`. llama-toolchest: the context of the
-    /// first loaded model. OpenAI-compat / Ollama: `None`.
+    /// first loaded model. OpenAI-compat: the size its models report, when
+    /// they all report the same one. Ollama: `None`.
     pub default_context_size: Option<u32>,
     /// Short human-readable note for the UI — e.g. "llama-toolchest
     /// (2 models loaded)" or "OpenAI-compatible (4 models available)".
@@ -386,14 +387,16 @@ async fn try_llama_server(
     // the Settings UI surface a manual override checkbox.
     let models_url = format!("{}/v1/models", base);
     let models_json = fetch_json(client, &models_url, api_key).await?;
-    let model_ids = parse_openai_model_list(&models_json);
+    let listed = parse_openai_model_list(&models_json);
 
-    let models: Vec<NormalizedModel> = model_ids
+    // `n_ctx` is what the running server was started with, so it wins over
+    // anything the model list says.
+    let models: Vec<NormalizedModel> = listed
         .into_iter()
-        .map(|id| NormalizedModel {
-            display_name: id.clone(),
-            id,
-            context_size: n_ctx,
+        .map(|m| NormalizedModel {
+            display_name: m.id.clone(),
+            context_size: n_ctx.or(m.context_size),
+            id: m.id,
             vision_supported: None,
             loaded: None,
             parallel: None,
@@ -426,16 +429,17 @@ async fn try_openai_compat(
 ) -> Option<ProbeResult> {
     let url = format!("{}/v1/models", base);
     let json = fetch_json(client, &url, api_key).await?;
-    let ids = parse_openai_model_list(&json);
-    if ids.is_empty() {
+    let listed = parse_openai_model_list(&json);
+    if listed.is_empty() {
         return None;
     }
-    let models: Vec<NormalizedModel> = ids
+    let default_context_size = shared_context_size(&listed);
+    let models: Vec<NormalizedModel> = listed
         .into_iter()
-        .map(|id| NormalizedModel {
-            display_name: id.clone(),
-            id,
-            context_size: None,
+        .map(|m| NormalizedModel {
+            display_name: m.id.clone(),
+            context_size: m.context_size,
+            id: m.id,
             vision_supported: None,
             loaded: None,
             parallel: None,
@@ -453,7 +457,7 @@ async fn try_openai_compat(
         kind: BackendKind::OpenAiCompat,
         engine: None,
         models,
-        default_context_size: None,
+        default_context_size,
         notes,
     })
 }
@@ -669,10 +673,44 @@ fn parse_sampling_params(v: &serde_json::Value) -> SamplingParams {
     }
 }
 
-/// Parse a standard OpenAI `/v1/models` response into a flat list of
-/// model IDs. Expected shape: `{"data": [{"id": "..."}, ...]}`. Some
-/// servers return `{"models": [...]}` or a bare array; handle those too.
-fn parse_openai_model_list(v: &serde_json::Value) -> Vec<String> {
+/// One entry of an OpenAI-style `/v1/models` list.
+#[derive(Clone, Debug, PartialEq)]
+struct OpenAiModel {
+    id: String,
+    context_size: Option<u32>,
+}
+
+/// The context window an OpenAI-style model entry reports, if any. The
+/// OpenAI schema has no such field, so each server names its own: vLLM
+/// `max_model_len`, OpenRouter and Together `context_length`, others
+/// `context_window` or `max_context_length`.
+fn openai_model_context(item: &serde_json::Value) -> Option<u32> {
+    [
+        "max_model_len",
+        "context_length",
+        "context_window",
+        "max_context_length",
+    ]
+    .iter()
+    .find_map(|key| item.get(*key).and_then(|x| x.as_u64()))
+    .filter(|n| *n > 0)
+    .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+}
+
+/// The context size for the server as a whole: the one every model reports,
+/// or `None` when any model is silent or two disagree.
+fn shared_context_size(models: &[OpenAiModel]) -> Option<u32> {
+    let first = models.first()?.context_size?;
+    models
+        .iter()
+        .all(|m| m.context_size == Some(first))
+        .then_some(first)
+}
+
+/// Parse a standard OpenAI `/v1/models` response. Expected shape:
+/// `{"data": [{"id": "..."}, ...]}`. Some servers return `{"models": [...]}`
+/// or a bare array; handle those too.
+fn parse_openai_model_list(v: &serde_json::Value) -> Vec<OpenAiModel> {
     let arr = v
         .get("data")
         .and_then(|x| x.as_array())
@@ -682,10 +720,15 @@ fn parse_openai_model_list(v: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default();
     arr.into_iter()
         .filter_map(|item| {
-            item.get("id")
+            let id = item
+                .get("id")
                 .and_then(|x| x.as_str())
-                .or_else(|| item.get("name").and_then(|x| x.as_str()))
-                .map(|s| s.to_string())
+                .or_else(|| item.get("name").and_then(|x| x.as_str()))?
+                .to_string();
+            Some(OpenAiModel {
+                id,
+                context_size: openai_model_context(&item),
+            })
         })
         .collect()
 }
@@ -775,7 +818,10 @@ mod tests {
                 { "id": "gpt-3.5-turbo", "object": "model" }
             ]
         });
-        let ids = parse_openai_model_list(&json);
+        let ids: Vec<String> = parse_openai_model_list(&json)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids, vec!["gpt-4", "gpt-3.5-turbo"]);
     }
 
@@ -788,8 +834,74 @@ mod tests {
                 { "id": "Qwen3.5-9B-Q4_K_M.gguf", "object": "model" }
             ]
         });
-        let ids = parse_openai_model_list(&json);
+        let ids: Vec<String> = parse_openai_model_list(&json)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids, vec!["Qwen3.5-9B-Q4_K_M.gguf"]);
+    }
+
+    #[test]
+    fn parse_openai_model_list_reads_vllm_max_model_len() {
+        let json = serde_json::json!({
+            "object": "list",
+            "data": [{ "id": "Qwen/Qwen3-32B", "object": "model", "max_model_len": 40960 }]
+        });
+        let models = parse_openai_model_list(&json);
+        assert_eq!(models[0].context_size, Some(40960));
+        assert_eq!(shared_context_size(&models), Some(40960));
+    }
+
+    #[test]
+    fn parse_openai_model_list_reads_context_length() {
+        let json = serde_json::json!({
+            "data": [
+                { "id": "a", "context_length": 131072 },
+                { "id": "b", "context_window": 32768 },
+                { "id": "c", "max_context_length": 8192 }
+            ]
+        });
+        let sizes: Vec<Option<u32>> = parse_openai_model_list(&json)
+            .into_iter()
+            .map(|m| m.context_size)
+            .collect();
+        assert_eq!(sizes, vec![Some(131072), Some(32768), Some(8192)]);
+    }
+
+    #[test]
+    fn parse_openai_model_list_leaves_context_empty_when_unreported() {
+        // MiniMax's list: id, object, created, owned_by and nothing else.
+        let json = serde_json::json!({
+            "data": [
+                { "id": "MiniMax-M3", "object": "model", "created": 1, "owned_by": "minimax" },
+                { "id": "bad", "context_length": 0 }
+            ]
+        });
+        let models = parse_openai_model_list(&json);
+        assert_eq!(models[0].context_size, None);
+        assert_eq!(models[1].context_size, None);
+        assert_eq!(shared_context_size(&models), None);
+    }
+
+    #[test]
+    fn shared_context_size_needs_every_model_to_agree() {
+        let m = |id: &str, ctx: Option<u32>| OpenAiModel {
+            id: id.into(),
+            context_size: ctx,
+        };
+        assert_eq!(
+            shared_context_size(&[m("a", Some(8192)), m("b", Some(8192))]),
+            Some(8192)
+        );
+        assert_eq!(
+            shared_context_size(&[m("a", Some(8192)), m("b", Some(4096))]),
+            None
+        );
+        assert_eq!(
+            shared_context_size(&[m("a", Some(8192)), m("b", None)]),
+            None
+        );
+        assert_eq!(shared_context_size(&[]), None);
     }
 
     #[test]
@@ -798,7 +910,10 @@ mod tests {
             { "id": "model-a" },
             { "id": "model-b" }
         ]);
-        let ids = parse_openai_model_list(&json);
+        let ids: Vec<String> = parse_openai_model_list(&json)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
         assert_eq!(ids, vec!["model-a", "model-b"]);
     }
 
