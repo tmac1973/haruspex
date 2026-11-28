@@ -6,6 +6,8 @@
 	 */
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
+	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
+	import { liveNotebookFolder, setNotebookFolder } from '#lib/notebooks/chatFolder.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
 	import { persistItem } from '#lib/persist.ts';
 	import { fileDropTarget } from '#lib/utils/fileDrop.ts';
@@ -148,6 +150,15 @@
 	<header>
 		<h3 title="Ask about {title}">Ask about this notebook</h3>
 		<div class="tools">
+			{#if !peer}
+				<WorkingDirButton
+					compact
+					workingDir={liveNotebookFolder(notebookId)}
+					onPick={(dir) => setNotebookFolder(notebookId, dir)}
+					onClear={() => setNotebookFolder(notebookId, null)}
+					emptyTitle="Pick a folder for the agent to read and write in. Without one, files it makes are kept in this notebook."
+				/>
+			{/if}
 			{#if chat.messages.length > 0 && !chat.busy && !peer}
 				<button
 					class="mini"
@@ -261,6 +272,7 @@
 
 	.tools {
 		display: flex;
+		align-items: center;
 		gap: 4px;
 	}
 

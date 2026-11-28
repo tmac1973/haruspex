@@ -6,6 +6,7 @@
 pub mod backup;
 pub mod protocol;
 pub mod transfer;
+pub mod work;
 
 use crate::blob_cache;
 use crate::db::Database;

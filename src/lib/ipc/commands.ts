@@ -440,6 +440,7 @@ export const IPC = {
 	notebook_semantic_status: 'notebook_semantic_status',
 	notebook_trash_list: 'notebook_trash_list',
 	notebook_update: 'notebook_update',
+	notebook_work_dir: 'notebook_work_dir',
 	open_url: 'open_url',
 	owner_api_apply: 'owner_api_apply',
 	owner_api_status: 'owner_api_status',
