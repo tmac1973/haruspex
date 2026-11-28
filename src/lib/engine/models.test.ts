@@ -9,7 +9,22 @@ const settings = vi.hoisted(() => ({
 		remoteModelId: 'qwen3.8-flash',
 		remoteApiKey: 'inline-secret',
 		remoteServers: [
-			{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} },
+			{
+				url: 'http://box:3000',
+				name: '',
+				apiKeyId: 'k1',
+				hidden: false,
+				models: {
+					'MiniMax-M3.1-Flash': {
+						contextSize: 196608,
+						contextSource: 'manual',
+						vision: null,
+						visionSource: null,
+						updatedAt: 1
+					}
+				}
+			},
+			{ url: 'http://rig:8080', name: 'Rig', apiKeyId: null, hidden: false, models: {} },
 			{
 				url: 'https://openrouter.ai/api',
 				name: '',
@@ -52,7 +67,7 @@ import { dispatchModels } from './models.ts';
 beforeEach(() => mocks.probe.mockReset());
 
 describe('models', () => {
-	it('lists what Settings has, the saved options and the keys by name, never a key', async () => {
+	it('lists what Settings has, the saved options, servers and keys by name, never a key', async () => {
 		const out = await dispatchModels({ type: 'models.list' });
 		expect(out).toEqual({
 			settings: {
@@ -71,6 +86,15 @@ describe('models', () => {
 					contextSize: 200000
 				}
 			},
+			servers: [
+				{
+					url: 'http://box:3000',
+					name: 'box:3000',
+					apiKeyId: 'k1',
+					models: [{ id: 'MiniMax-M3.1-Flash', contextSize: 196608, vision: null }]
+				},
+				{ url: 'http://rig:8080', name: 'Rig', apiKeyId: null, models: [] }
+			],
 			apiKeys: [
 				{ id: 'k1', name: 'Box' },
 				{ id: 'k2', name: 'OpenRouter' }

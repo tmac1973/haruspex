@@ -1,9 +1,11 @@
 <script lang="ts">
 	/**
 	 * The model of a session running on another computer: one of that
-	 * computer's own (its Settings model or a saved remote option, from its
-	 * `models.list`), never this computer's. Keys stay there; a choice names
-	 * one by its id.
+	 * computer's own (its Settings model or a model on one of its saved
+	 * servers, from its `models.list`), never this computer's. Keys stay
+	 * there. A saved model is sent as its server and id alone: the other
+	 * computer takes its key, context and vision from its saved server. An
+	 * older app sends no `servers`; its saved remote options are offered then.
 	 */
 	import Modal from '#lib/components/Modal.svelte';
 	import ModalButton from '#lib/components/ModalButton.svelte';
@@ -20,9 +22,15 @@
 		apiKeyId: string | null;
 		contextSize: number | null;
 	}
+	interface SavedServer {
+		url: string;
+		name: string;
+		models: { id: string }[];
+	}
 	interface ModelsList {
 		settings: { model: string | null };
 		profiles: { generic: Profile | null; openrouter: Profile | null };
+		servers?: SavedServer[];
 	}
 	interface Option {
 		label: string;
@@ -48,22 +56,48 @@
 		};
 	}
 
+	function host(url: string): string {
+		try {
+			return new URL(url).host;
+		} catch {
+			return url;
+		}
+	}
+
+	/** One option per model on each saved server, then OpenRouter's saved one. */
+	function savedOptions(servers: SavedServer[], profiles: ModelsList['profiles']): Option[] {
+		const saved = servers.flatMap((s) =>
+			s.models.map((m) => ({
+				label: m.id,
+				detail: s.name === host(s.url) ? s.name : `${s.name} · ${host(s.url)}`,
+				model: { baseUrl: s.url, modelId: m.id }
+			}))
+		);
+		const or = profiles.openrouter;
+		return or?.baseUrl && or.modelId
+			? [...saved, { label: or.modelId, detail: or.baseUrl, model: asModel(or) }]
+			: saved;
+	}
+
+	function profileOptions(list: ModelsList): Option[] {
+		return [list.profiles.generic, list.profiles.openrouter]
+			.filter((p): p is Profile => !!p?.baseUrl && !!p.modelId)
+			.map((p) => ({ label: p.modelId, detail: p.baseUrl, model: asModel(p) }));
+	}
+
 	async function openPicker() {
 		open = true;
 		options = null;
 		error = null;
 		try {
 			const list = await session.view.client.op<ModelsList>({ type: 'models.list' });
-			const profiles = [list.profiles.generic, list.profiles.openrouter].filter(
-				(p): p is Profile => !!p?.baseUrl && !!p.modelId
-			);
 			options = [
 				{
 					label: 'Its Settings model',
 					detail: list.settings.model ?? '',
 					model: null
 				},
-				...profiles.map((p) => ({ label: p.modelId, detail: p.baseUrl, model: asModel(p) }))
+				...(list.servers ? savedOptions(list.servers, list.profiles) : profileOptions(list))
 			];
 		} catch (e) {
 			error = errMessage(e);
