@@ -763,6 +763,33 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_code_session_audio_hash
                 ON code_session_audio(audio_hash);
 
+            -- The pull request a Code session is bound to, and its watcher's
+            -- state (code_session_prs::, code_tools/github_pr). One per
+            -- session. seen, pending and tries are the watcher's and
+            -- Auto-fix's JSON, here from the start so later phases of #1391
+            -- need no migration.
+            CREATE TABLE IF NOT EXISTS code_session_prs (
+                session_id TEXT PRIMARY KEY
+                    REFERENCES code_sessions(id) ON DELETE CASCADE,
+                repo TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                url TEXT NOT NULL,
+                head_branch TEXT NOT NULL,
+                via TEXT NOT NULL,
+                mcp_server_id TEXT,
+                login TEXT NOT NULL,
+                can_push INTEGER NOT NULL,
+                auto_fix INTEGER NOT NULL DEFAULT 0,
+                auto_merge INTEGER NOT NULL DEFAULT 0,
+                snapshot TEXT,
+                seen TEXT NOT NULL DEFAULT '{}',
+                pending TEXT NOT NULL DEFAULT '[]',
+                tries TEXT NOT NULL DEFAULT '{}',
+                quiet_since TEXT,
+                next_poll_at TEXT,
+                bound_at TEXT NOT NULL
+            );
+
             -- Background work a chat or Code session started (tasks::). No
             -- foreign key: an owner is a conversation or a Code session, and
             -- deleting one removes its tasks through the registry.
@@ -1334,6 +1361,7 @@ mod audio;
 mod camera_events;
 mod code_checkpoints;
 mod code_notices;
+mod code_session_prs;
 mod code_sessions;
 mod commands;
 mod conversations;
@@ -1361,6 +1389,7 @@ pub use audio::AudioRow;
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};
 pub use code_notices::StoredNotice;
+pub use code_session_prs::CodeSessionPr;
 pub use code_sessions::{CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary};
 pub use commands::*;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};

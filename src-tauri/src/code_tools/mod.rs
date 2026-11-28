@@ -15,7 +15,8 @@ pub mod checkpoints;
 pub mod claims;
 pub mod folders;
 pub mod git;
-// Nothing calls it until the PR watcher's next phase (#1391), which drops this.
+// Auto-merge (phase 06 of #1391) and failed-job logs (phase 07) have no
+// callers yet; the last of those phases drops this.
 #[allow(dead_code)]
 pub mod github_pr;
 pub mod job;
