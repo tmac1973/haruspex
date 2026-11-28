@@ -21,7 +21,7 @@ A server you probe or **Add** is kept under **Saved servers**; the other generat
 
 ### Set up llama-toolchest
 
-If your chat model comes from a toolchest, its address and key are filled in; otherwise enter the **Server address** (`http://host:3000`) and an **API key** from Settings → Inference → API Keys. Press **Probe**, then choose a music instance as the **Model**. A stopped instance starts on first use. Models are added in llama-toolchest.
+If your chat model comes from a toolchest, its address and key are filled in; otherwise enter the **Server address** (`http://host:3000`) and an **API key** from Settings → API keys. Press **Probe**, then choose a music instance as the **Model**. A stopped instance starts on first use. Models are added in llama-toolchest.
 
 ### Set up ace-server
 

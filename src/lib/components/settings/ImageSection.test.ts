@@ -182,7 +182,7 @@ describe('an open Lemonade model', () => {
 });
 
 describe('an open llama-toolchest model', () => {
-	it('lists its instances after the probe, and names the key from API Keys', async () => {
+	it('lists its instances after the probe, and names the key from Settings → API keys', async () => {
 		settings.imageModels = [
 			entry({ name: 'qwen', backend: 'llama-toolchest', url: 'http://box:3000', keyId: 'k1' })
 		];

@@ -173,7 +173,7 @@ describe('settings.patch', () => {
 		expect(() => patchSettings({ ownerApiEnabled: false })).toThrow('Settings → Remote control');
 		expect(() => patchSettings({ remoteAccessEnabled: true })).toThrow('Settings → Guest chat');
 		expect(() => patchSettings({ integrations: {} })).toThrow('Settings → Integrations');
-		expect(() => patchSettings({ apiKeys: [] })).toThrow('Settings → Inference → API Keys');
+		expect(() => patchSettings({ apiKeys: [] })).toThrow('Settings → API keys');
 	});
 
 	it('refuses an unknown setting and a value of the wrong type', () => {

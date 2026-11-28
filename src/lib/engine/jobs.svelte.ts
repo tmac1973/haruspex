@@ -107,7 +107,7 @@ function pickFields(fields: Record<string, unknown> | undefined): JobFields {
 	for (const [k, v] of Object.entries(fields ?? {})) {
 		if (k === 'model_remote_api_key') {
 			throw new Error(
-				'a job takes its API key from Settings → Inference → API Keys: send model_remote_api_key_id'
+				'a job takes its API key from Settings → API keys: send model_remote_api_key_id'
 			);
 		}
 		if (!WRITABLE.includes(k as keyof JobFields)) throw new Error(`a job has no field ${k}`);

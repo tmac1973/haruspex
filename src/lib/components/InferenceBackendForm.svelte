@@ -312,7 +312,7 @@
 		/>
 		<p class="hint">
 			Only needed for servers that require authentication. Sent as
-			<code>Authorization: Bearer …</code>. Managed in the API Keys section below.
+			<code>Authorization: Bearer …</code>. Managed in Settings → API keys.
 		</p>
 	</div>
 

@@ -21,7 +21,7 @@ In Settings → Image generation, press **Add model**, then choose its **Backend
 
 The image tools use the first model in the list that can do the job. ↑ and ↓ change the order; clear a model's box to stop using it without removing it. A model that doesn't answer or won't fit in VRAM is skipped. To use a certain one, name it ("draw it with klein"). **Generate a test image** checks a model works.
 
-Every model's **API key** is a named key from Settings → Inference → API Keys. A server you probe is kept under **Saved servers**.
+Every model's **API key** is a named key from Settings → API keys. A server you probe is kept under **Saved servers**.
 
 ### Set up the bundled engine
 

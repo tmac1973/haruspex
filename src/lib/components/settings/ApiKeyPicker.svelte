@@ -2,8 +2,8 @@
 	/**
 	 * Reusable dropdown for selecting a named API key from the Settings key
 	 * store. Used by the generic remote form, the OpenRouter form, and the
-	 * per-job model override. Keys are managed in Settings → Inference →
-	 * API Keys; this component is selection-only.
+	 * per-job model override. Keys are managed in Settings → API keys; this
+	 * component is selection-only.
 	 */
 	import { getApiKeys, type StoredApiKey } from '#lib/stores/settings.ts';
 

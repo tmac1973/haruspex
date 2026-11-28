@@ -32,7 +32,6 @@
 	import InferenceBackendForm from '#lib/components/InferenceBackendForm.svelte';
 	import ModeSelector from '#lib/components/ModeSelector.svelte';
 	import OpenRouterForm from '#lib/components/settings/OpenRouterForm.svelte';
-	import ApiKeysSection from '#lib/components/settings/ApiKeysSection.svelte';
 	import { withRemoteOption } from '#lib/stores/remoteProfiles.ts';
 	import { OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
 	import ModelsSection from '#lib/components/settings/ModelsSection.svelte';
@@ -405,10 +404,6 @@
 			<OpenRouterForm config={inferenceBackend} onConfigChange={onOpenRouterConfigChange} />
 		</div>
 	{/if}
-
-	{#if remoteMode}
-		<ApiKeysSection />
-	{/if}
 </section>
 
 {#if !remoteMode}
@@ -577,8 +572,6 @@
 			{/if}
 		</div>
 	</section>
-
-	<ApiKeysSection />
 {:else}
 	<ModelDefaultsSection />
 {/if}

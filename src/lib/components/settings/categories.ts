@@ -2,6 +2,7 @@
 export type Category =
 	| 'general'
 	| 'inference'
+	| 'apiKeys'
 	| 'chat'
 	| 'memory'
 	| 'notebooks'

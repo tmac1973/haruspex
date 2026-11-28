@@ -112,6 +112,22 @@ describe('settings navigation', () => {
 		}
 	});
 
+	it('lists API keys right after Inference, and keeps the key list out of Inference', async () => {
+		render(SettingsPanel, { props: { onclose: () => {} } });
+
+		const labels = screen.getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(labels[labels.indexOf('Inference') + 1]).toBe('API keys');
+
+		rail('Inference').click();
+		await shows('Inference backend');
+		expect(document.body.textContent).not.toContain('Saved keys');
+
+		rail('API keys').click();
+		await shows('Saved keys');
+		expect(screen.getByRole('button', { name: 'Add key' })).toBeTruthy();
+		expect(screen.getByPlaceholderText('Name (e.g. OpenRouter)')).toBeTruthy();
+	});
+
 	it('keeps MCP servers out of Integrations', async () => {
 		render(SettingsPanel, { props: { onclose: () => {} } });
 

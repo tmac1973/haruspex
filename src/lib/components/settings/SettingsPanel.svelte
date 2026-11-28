@@ -3,6 +3,7 @@
 	import { persistItem } from '#lib/persist.ts';
 	import GeneralSection from '#lib/components/settings/GeneralSection.svelte';
 	import InferenceSection from '#lib/components/settings/InferenceSection.svelte';
+	import ApiKeysSection from '#lib/components/settings/ApiKeysSection.svelte';
 	import ChatSection from '#lib/components/settings/ChatSection.svelte';
 	import NotebooksSection from '#lib/components/settings/NotebooksSection.svelte';
 	import MemorySection from '#lib/components/settings/MemorySection.svelte';
@@ -65,6 +66,12 @@
 					label: 'Inference',
 					subtitle: 'Where inference runs, how big the context is, and model defaults.',
 					icon: '<rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line>'
+				},
+				{
+					id: 'apiKeys',
+					label: 'API keys',
+					subtitle: 'Keys for remote servers and cloud services; each section picks one by name.',
+					icon: '<path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>'
 				},
 				{
 					id: 'chat',
@@ -300,6 +307,8 @@
 				<GeneralSection />
 			{:else if activeCategory === 'inference'}
 				<InferenceSection />
+			{:else if activeCategory === 'apiKeys'}
+				<ApiKeysSection />
 			{:else if activeCategory === 'chat'}
 				<ChatSection />
 			{:else if activeCategory === 'memory'}

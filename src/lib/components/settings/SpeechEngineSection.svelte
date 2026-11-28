@@ -122,7 +122,7 @@
 				onPick={pickServer}
 			/>
 			<label for="speech-key">API key:</label>
-			<div id="speech-key" title="Keys are kept in Settings → Inference → API Keys.">
+			<div id="speech-key" title="Keys are kept in Settings → API keys.">
 				<ApiKeyPicker selectedId={apiKeyId} onSelect={chooseKey} />
 			</div>
 			<label for="speech-model">Model:</label>

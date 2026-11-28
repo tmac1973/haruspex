@@ -2,7 +2,7 @@
  * ComfyUI and Lemonade keys from before the image model list, one each: in
  * the secret store (`comfy:key`, `lemonade:key`), or inline in the old
  * settings fields where no secret store worked. Each is made a named key in
- * Settings → Inference → API Keys (or matched to one that already holds it),
+ * Settings → API keys (or matched to one that already holds it),
  * given to the keyless image models on the server it was for, and then
  * deleted, with the old fields. Every image model now picks a named key, as a
  * llama-toolchest one always has.

@@ -76,7 +76,7 @@ If you set Settings → Inference → **Extra llama-server arguments**, clear th
 
 ## A cloud model says an API key is missing
 
-Settings → Inference → API Keys marks a key the secret store has lost. Type it in again there. Until you do, requests that use it are refused.
+Settings → API keys marks a key the secret store has lost. Type it in again there. Until you do, requests that use it are refused.
 
 ## Find the logs
 

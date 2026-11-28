@@ -253,7 +253,7 @@ function apiKeyError(
 	if (resolveApiKey(apiKeyId, inlineKey)) return undefined;
 	const p = getApiKeyProblem(apiKeyId);
 	if (!p) return undefined;
-	const where = 'Enter it again in Settings → Inference → API Keys.';
+	const where = 'Enter it again in Settings → API keys.';
 	return p.problem === 'missing'
 		? `The API key "${p.name}" is missing from the secret store. ${where}`
 		: `Haruspex could not read the API key "${p.name}" from the secret store. ${where}`;
