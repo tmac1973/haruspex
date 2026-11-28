@@ -82,11 +82,7 @@ export async function refusal(res: Response, make: MakeError, what: string): Pro
 	const said = errorBody(body).message ?? `status ${res.status}`;
 	const opts = { status: res.status, body: body.slice(0, 200) };
 	if (res.status === 401) {
-		return make(
-			'unconfigured',
-			`OpenRouter refused the key: ${said} — Settings → Inference → API Keys.`,
-			opts
-		);
+		return make('unconfigured', `OpenRouter refused the key: ${said} — Settings → API keys.`, opts);
 	}
 	if (res.status === 402) {
 		return make('rejected', `OpenRouter: ${said} (the key is out of credit).`, opts);

@@ -39,6 +39,15 @@ Where the model runs, which model, and defaults.
 
 See the `models` page.
 
+## API keys
+
+Named keys for remote servers and cloud services; each section picks one by name.
+
+- **Saved keys**: rename a key, type a new value, or **Delete** it. A key the secret store lost is marked.
+- **Add key**: a name and a value.
+
+See the `api-keys` page.
+
 ## Chat
 
 What only the Chat tab uses.

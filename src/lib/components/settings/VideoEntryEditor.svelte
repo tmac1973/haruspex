@@ -224,7 +224,7 @@
 	{/if}
 
 	<label for="video-key-{entry.id}">API key:</label>
-	<div id="video-key-{entry.id}" title="Keys are kept in Settings → Inference → API Keys.">
+	<div id="video-key-{entry.id}" title="Keys are kept in Settings → API keys.">
 		<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
 	</div>
 

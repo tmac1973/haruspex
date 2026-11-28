@@ -139,7 +139,7 @@
 	/>
 
 	<label for="{idBase}-key">API key:</label>
-	<div id="{idBase}-key" title="Keys are kept in Settings → Inference → API Keys.">
+	<div id="{idBase}-key" title="Keys are kept in Settings → API keys.">
 		<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
 	</div>
 

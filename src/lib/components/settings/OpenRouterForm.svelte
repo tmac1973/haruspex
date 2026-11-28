@@ -163,7 +163,7 @@
 			<p class="hint">
 				Create a key at
 				<a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
-				Managed in the API Keys section below.
+				Managed in Settings → API keys.
 			</p>
 			<button class="btn btn-small" onclick={testKey} disabled={keyLoading || !apiKeyId}>
 				{keyLoading ? 'Checking…' : 'Test key'}

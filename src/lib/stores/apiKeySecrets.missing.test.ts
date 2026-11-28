@@ -53,7 +53,7 @@ describe('a stored key with no value', () => {
 		const d = resolveBackendDescriptor({ baseUrl: OPENROUTER_BASE_URL, apiKeyId: 'gone' });
 		expect(d.apiKey).toBeUndefined();
 		expect(d.apiKeyError).toBe(
-			'The API key "openrouter" is missing from the secret store. Enter it again in Settings → Inference → API Keys.'
+			'The API key "openrouter" is missing from the secret store. Enter it again in Settings → API keys.'
 		);
 		expect(
 			resolveBackendDescriptor({ baseUrl: OPENROUTER_BASE_URL, apiKeyId: 'present' }).apiKeyError

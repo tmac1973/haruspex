@@ -615,7 +615,7 @@
 		/>
 
 		<label for="image-key">API key:</label>
-		<div id="image-key" title="Keys are kept in Settings → Inference → API Keys.">
+		<div id="image-key" title="Keys are kept in Settings → API keys.">
 			<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
 		</div>
 
@@ -670,7 +670,7 @@
 	</p>
 	<div class="fields">
 		<label for="image-key">API key:</label>
-		<div id="image-key" title="Keys are kept in Settings → Inference → API Keys.">
+		<div id="image-key" title="Keys are kept in Settings → API keys.">
 			<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
 		</div>
 

@@ -407,8 +407,8 @@ export type GenerationServerKind =
 	'comfyui' | 'lemonade' | 'llama-toolchest' | 'ace-server' | 'llama-server';
 
 /**
- * A saved generation server. `keyId` is a named key from Settings → Inference
- * → API Keys; ComfyUI and Lemonade keep their own secret, so theirs is null.
+ * A saved generation server. `keyId` is a named key from Settings → API keys;
+ * ComfyUI and Lemonade keep their own secret, so theirs is null.
  */
 export interface GenerationServer {
 	kind: GenerationServerKind;

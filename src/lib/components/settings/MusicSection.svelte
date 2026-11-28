@@ -249,7 +249,7 @@
 			/>
 
 			<label for="music-key">API key:</label>
-			<div id="music-key" title="Keys are kept in Settings → Inference → API Keys.">
+			<div id="music-key" title="Keys are kept in Settings → API keys.">
 				<ApiKeyPicker selectedId={apiKeyId} onSelect={chooseKey} />
 			</div>
 

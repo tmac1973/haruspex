@@ -1,8 +1,9 @@
 <script lang="ts">
 	/**
-	 * Management UI for the shared API-key store. Shown inside the Inference
-	 * settings section. Lets the user add, rename, update, and delete named
-	 * keys that are referenced by inference backends and per-job overrides.
+	 * Management UI for the shared API-key store: the Settings → API keys tab.
+	 * Lets the user add, rename, update, and delete named keys that every
+	 * section with a key picker (inference, jobs, image, video, music,
+	 * upscaler, speech, search) refers to by id.
 	 */
 	import { onMount } from 'svelte';
 	import { getApiKeyProblem, getApiKeys, updateApiKey } from '#lib/stores/settings.ts';
@@ -74,12 +75,7 @@
 </script>
 
 <section class="settings-section">
-	<h2>API Keys</h2>
-	<p class="hint">
-		Named keys shared across inference backends and per-job model overrides. Selecting a key in the
-		OpenRouter or remote server form references it by name — updating a key here updates it
-		everywhere it's used.
-	</p>
+	<h2>Saved keys</h2>
 	{#if storeKind === 'file'}
 		<p class="store-note" title={secretStoreHint(storeKind)}>
 			No system keychain works here, so keys are kept in Haruspex's encrypted file.
@@ -134,9 +130,7 @@
 			{/each}
 		</div>
 	{:else}
-		<p class="empty">
-			No API keys saved yet. Add one below or use the "+ Add key" button in any inference form.
-		</p>
+		<p class="empty">No API keys saved yet. Add one below.</p>
 	{/if}
 
 	<div class="add-row">
@@ -161,9 +155,6 @@
 />
 
 <style>
-	.hint {
-		margin: 0 0 12px 0;
-	}
 	.store-note {
 		margin: -6px 0 12px;
 		font-size: 0.8rem;

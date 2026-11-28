@@ -15,7 +15,7 @@ export interface GenerationEntry<B extends string, C> {
 	backend: B;
 	/** The server's address; empty for the bundled engine. */
 	url: string;
-	/** A named key from Settings → Inference → API Keys, or none. */
+	/** A named key from Settings → API keys, or none. */
 	keyId: string | null;
 	/** What a request names: a checkpoint, an instance or a catalogue id. */
 	model: string;

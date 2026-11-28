@@ -89,7 +89,7 @@ const URL_WITH_CREDENTIAL = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*@|[^?#]*[?#])/i;
  * integrations hold secrets; the rest decide who can reach this computer.
  */
 const REFUSED = [
-	{ test: (k: string) => k === 'apiKeys', where: 'Settings → Inference → API Keys' },
+	{ test: (k: string) => k === 'apiKeys', where: 'Settings → API keys' },
 	{ test: (k: string) => k === 'integrations', where: 'Settings → Integrations' },
 	{ test: (k: string) => k.startsWith('ownerApi'), where: 'Settings → Remote control' },
 	{ test: (k: string) => k.startsWith('remoteAccess'), where: 'Settings → Guest chat' }
