@@ -201,6 +201,25 @@ The session works in `myapp-worktrees/session` on a new branch `session`, starti
 
 Read more: code-sessions, code
 
+## Keep an eye on the PR a session opened
+
+When a session opens a pull request, its header shows the PR's number with a dot for its checks. Haruspex keeps checking GitHub, so you see a failing check without leaving the app.
+
+Tab: Code
+Required settings: gh signed in to github.com, or GitHub started in Settings → MCP servers
+
+Prompt:
+
+> Make the change on a new branch, push it, and open a pull request.
+
+Example output:
+
+The agent creates `fix-date-parsing`, commits, pushes and runs `gh pr create`. When the turn ends, **#214** appears in the header after the branch name, with a grey dot while CI runs. A few minutes later the dot turns red. Clicking the badge lists `e2e-ui` under **Failing**, and clicking that opens its log on GitHub.
+
+<!-- media: the session header with the PR badge, and its menu listing a failing check -->
+
+Read more: code-prs, code-sessions
+
 ## Hand parts of a big question to subtasks
 
 List several asks and the agent can hand each to a subtask: a sub-agent that looks into one thing and reports back, so the session's context stays small. Each shows as a card with its steps and report.

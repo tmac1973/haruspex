@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { ioRoot } from '#lib/code/paths.ts';
 	/**
-	 * One session's header: its folder and git branch, whether it is
+	 * One session's header: its folder, git branch and pull request, whether it is
 	 * read-only, its model (see CodeModelPicker), reasoning effort, helpers
 	 * (ExtrasMenu), the repo's AGENTS.md, how full the context is, the
 	 * tokens and cost so far, and its background processes.
@@ -15,6 +15,7 @@
 	import { RemoteCodeSession } from '#lib/peers/remoteCodeSession.svelte.ts';
 	import { peerColor } from '#lib/peers/color.ts';
 	import CodeBranchControl from '#lib/components/code/CodeBranchControl.svelte';
+	import PrBadge from '#lib/components/code/PrBadge.svelte';
 	import ExtrasMenu from '#lib/components/code/ExtrasMenu.svelte';
 	import SessionUsageChip from '#lib/components/code/SessionUsageChip.svelte';
 	import { folderName } from '#lib/code/sessionList.ts';
@@ -87,6 +88,9 @@
 
 	{#if session.capabilities.git}
 		<CodeBranchControl {session} />
+		{#if session.capabilities.prs && session.pr && session.git}
+			<PrBadge pr={session.pr} />
+		{/if}
 	{/if}
 
 	{#if session.peer}

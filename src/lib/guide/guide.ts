@@ -30,6 +30,7 @@ const ORDER = [
 	'shell',
 	'code',
 	'code-sessions',
+	'code-prs',
 	'code-subtasks',
 	'code-windows',
 	'helpers',

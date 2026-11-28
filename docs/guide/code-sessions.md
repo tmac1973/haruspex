@@ -37,7 +37,7 @@ What the fork keeps:
 
 Background processes are not copied. You can't fork while the agent is working. In the list, a fork has a branch icon; point at it to see what it was forked from. Deleting the original leaves the fork.
 
-Merging back is ordinary git; there is no merge button.
+Merging back is ordinary git. PRs: see the `code-prs` page.
 
 ## Rewind a session to a message
 
