@@ -63,6 +63,12 @@ export interface JobRunContext {
 			 * vision. The job's reasoning and sampling policy still applies.
 			 */
 			model?: ModelColumns;
+			/**
+			 * Run this turn's tools in this folder instead of the job's (a
+			 * request's own worktree). The job's folder still decides which
+			 * runs may start together.
+			 */
+			workingDir?: string;
 		}
 	) => Promise<EphemeralTurnResult>;
 	patchStep: (stepIndex: number, patch: Partial<RunStepState>) => void;

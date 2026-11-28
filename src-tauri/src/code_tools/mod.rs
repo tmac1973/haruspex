@@ -20,6 +20,7 @@ pub mod git;
 #[allow(dead_code)]
 pub mod github_pr;
 pub mod job;
+pub mod job_worktree;
 pub mod rank;
 pub mod search;
 pub mod subtask_git;
