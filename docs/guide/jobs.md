@@ -43,6 +43,8 @@ Every type but research and the digests needs a **Working directory**: the model
 
 Under **Model**, a job uses the Settings model by default. It can instead use a **Remote server** (any OpenAI-compatible server) or **OpenRouter (cloud)**, where prompts leave your device. While the job is selected, the status badge names its model.
 
+A context size, image support or API key the job leaves blank comes from what Settings → Inference has saved for that server and model, then from Settings. Change the saved size and the job uses it on its next run. A value the job sets itself wins.
+
 Audit, guided planning and autonomous coding work much better with a bigger model (see the `models` page).
 
 ## See what a run spent

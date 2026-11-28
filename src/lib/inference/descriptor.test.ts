@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
 	getChatTemplateKwargs,
 	getSamplingParams,
@@ -13,6 +13,7 @@ import {
 	__resetOpenRouterCatalogForTests,
 	setOpenRouterCatalog
 } from '#lib/stores/openrouterCatalog.svelte.ts';
+import { forgetApiKey, markApiKeyProblem } from '#lib/stores/apiKeyMemory.ts';
 
 /** Reset the persisted settings store to a known local-mode baseline. */
 function resetToLocalDefaults(): void {
@@ -512,6 +513,82 @@ describe('resolveBackendDescriptor — per-job override', () => {
 		});
 		expect(d.kind).toBe('openrouter');
 		expect(d.reasoningMode).toEqual({ kind: 'none' });
+	});
+});
+
+describe('per-job override — the saved server fills what it leaves blank', () => {
+	const MM = 'https://api.minimax.io';
+	const M = 'MiniMax-M3.1-Flash';
+	const job = (over: Record<string, unknown> = {}) =>
+		resolveBackendDescriptor({ baseUrl: `${MM}/v1`, modelId: M, ...over });
+
+	beforeEach(() => {
+		updateSettings({
+			contextSize: 32768,
+			apiKeys: [
+				{ id: 'k_mm', name: 'MiniMax', value: 'sk-mm' },
+				{ id: 'k_job', name: 'Job', value: 'sk-job' }
+			]
+		});
+		updateInferenceBackend({ mode: 'local', remoteServers: [] });
+	});
+
+	afterEach(() => {
+		updateSettings({ apiKeys: [] });
+		updateInferenceBackend({ remoteServers: [] });
+	});
+
+	it("takes a blank context from the saved model's size", () => {
+		recordFacts(MM, M, { contextSize: 196608 }, 'manual');
+		expect(job().contextSize).toBe(196608);
+		expect(job({ contextSize: 0 }).contextSize).toBe(196608);
+	});
+
+	it("keeps the job's own context over the saved one", () => {
+		recordFacts(MM, M, { contextSize: 196608 }, 'manual');
+		expect(job({ contextSize: 65536 }).contextSize).toBe(65536);
+	});
+
+	it('falls back to the Settings size when nothing is saved for the model', () => {
+		recordFacts(MM, 'another-model', { contextSize: 196608 }, 'manual');
+		expect(job().contextSize).toBe(32768);
+	});
+
+	it("takes blank vision from the saved model, keeps the job's own, else Settings", () => {
+		expect(job().vision).toBe(true);
+		recordFacts(MM, M, { vision: false }, 'manual');
+		expect(job().vision).toBe(false);
+		expect(job({ visionSupported: true }).vision).toBe(true);
+	});
+
+	it("takes the saved server's key when the job names none", () => {
+		setServerKey(MM, 'k_mm');
+		expect(job().apiKey).toBe('sk-mm');
+	});
+
+	it("keeps the job's own key id, or its legacy inline key, over the server's", () => {
+		setServerKey(MM, 'k_mm');
+		expect(job({ apiKeyId: 'k_job' }).apiKey).toBe('sk-job');
+		expect(job({ apiKey: 'sk-inline' }).apiKey).toBe('sk-inline');
+	});
+
+	it("reports a server key the secret store has lost, as a job's own would", () => {
+		updateSettings({ apiKeys: [{ id: 'k_lost', name: 'MiniMax', value: '', stored: true }] });
+		setServerKey(MM, 'k_lost');
+		markApiKeyProblem('k_lost', 'missing');
+		const d = job();
+		expect(d.apiKey).toBeUndefined();
+		expect(d.apiKeyError).toBe(
+			'The API key "MiniMax" is missing from the secret store. Enter it again in Settings → API keys.'
+		);
+		forgetApiKey('k_lost');
+	});
+
+	it('gives no key, and no error, for a server whose key was deleted', () => {
+		setServerKey(MM, 'k_deleted');
+		const d = job();
+		expect(d.apiKey).toBeUndefined();
+		expect(d.apiKeyError).toBeUndefined();
 	});
 });
 

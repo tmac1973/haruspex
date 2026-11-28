@@ -374,7 +374,7 @@
 		<div class="model-row">
 			<label
 				class="model-field grow"
-				title="Context window of the remote model, in tokens. Used for prompt-budget and compaction math. Remote models are often far larger than the local default — Probe auto-fills this."
+				title="Context window of the remote model, in tokens. Used for prompt-budget and compaction math. Blank uses the size saved for this server and model, then the Settings size. Probe auto-fills this."
 			>
 				<span class="sublabel">Context size (tokens)</span>
 				<input
@@ -382,16 +382,16 @@
 					min="1"
 					step="1024"
 					bind:value={form.contextSize}
-					placeholder="e.g. 131072 — blank = use Settings size"
+					placeholder="e.g. 131072 — blank = saved size, then Settings"
 				/>
 			</label>
 			<label
 				class="model-field"
-				title="Whether this model accepts image input. 'From probe / Settings' inherits the global capability; override it if the probe can't tell."
+				title="Whether this model accepts image input. 'Saved / Settings' uses what Settings → Inference saved for this server and model, then the Settings model's; override it if the probe can't tell."
 			>
 				<span class="sublabel">Vision</span>
 				<select bind:value={form.vision}>
-					<option value="auto">From probe / Settings</option>
+					<option value="auto">Saved / Settings</option>
 					<option value="yes">Supported</option>
 					<option value="no">Not supported</option>
 				</select>

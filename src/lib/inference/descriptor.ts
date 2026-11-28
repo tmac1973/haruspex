@@ -28,6 +28,7 @@ import {
 	resolveEffort,
 	type AppSettings,
 	type InferenceBackendConfig,
+	type SavedModelFacts,
 	type QwenSamplingFamily,
 	type RemoteReasoningCaps,
 	type RemoteSamplingCaps
@@ -512,6 +513,30 @@ function overrideSlots(
 	};
 }
 
+/** An override's context size: its own, else its saved model's, else Settings'. */
+function overrideContextSize(
+	settings: AppSettings,
+	override: BackendOverride,
+	facts: SavedModelFacts | null
+): number {
+	if (typeof override.contextSize === 'number' && override.contextSize > 0) {
+		return override.contextSize;
+	}
+	if (typeof facts?.contextSize === 'number' && facts.contextSize > 0) return facts.contextSize;
+	return globalContextSize(settings);
+}
+
+/** An override's vision: its own, else its saved model's, else Settings'. */
+function overrideVision(
+	settings: AppSettings,
+	override: BackendOverride,
+	facts: SavedModelFacts | null
+): boolean {
+	if (typeof override.visionSupported === 'boolean') return override.visionSupported;
+	if (typeof facts?.vision === 'boolean') return facts.vision;
+	return globalVision(settings);
+}
+
 function resolveOverrideDescriptor(
 	settings: AppSettings,
 	override: BackendOverride
@@ -541,18 +566,23 @@ function resolveOverrideDescriptor(
 		? null
 		: effortFromCaps(override.discovered?.reasoning ?? null, traits);
 
+	// What the override leaves blank comes from the saved server: its key, and
+	// its model's context size and vision, then Settings as before. A value
+	// the override carries itself always wins.
+	const inf = settings.inferenceBackend;
+	const modelId = override.modelId?.trim() || '';
+	const facts = modelFacts(inf, base, modelId);
+	const keyId = override.apiKeyId || (override.apiKey?.trim() ? null : serverKeyId(inf, base));
+
 	return {
 		kind: openrouter ? 'openrouter' : 'remote',
 		baseUrl: base,
-		apiKey: resolveApiKey(override.apiKeyId, override.apiKey),
-		apiKeyError: apiKeyError(override.apiKeyId, override.apiKey),
-		modelId: override.modelId?.trim() || 'default',
-		calibrationKey: `${base}|${override.modelId?.trim() || 'default'}`,
-		contextSize:
-			typeof override.contextSize === 'number' && override.contextSize > 0
-				? override.contextSize
-				: globalContextSize(settings),
-		vision: override.visionSupported ?? globalVision(settings),
+		apiKey: resolveApiKey(keyId, override.apiKey),
+		apiKeyError: apiKeyError(keyId, override.apiKey),
+		modelId: modelId || 'default',
+		calibrationKey: `${base}|${modelId || 'default'}`,
+		contextSize: overrideContextSize(settings, override, facts),
+		vision: overrideVision(settings, override, facts),
 		qwenTuning: family !== null,
 		samplingFamily: family,
 		discoveredSampling: override.discovered?.sampling ?? null,
