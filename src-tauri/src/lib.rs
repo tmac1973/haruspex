@@ -321,6 +321,14 @@ pub fn run() {
                         }
                         Err(e) => log::warn!("notebook file dir unavailable: {}", e),
                     }
+                    match notebook_files::work::root(&handle) {
+                        Ok(root) => {
+                            if let Err(e) = notebook_files::work::sweep(&db, &root) {
+                                log::warn!("notebook work folder sweep failed: {}", e);
+                            }
+                        }
+                        Err(e) => log::warn!("notebook work folder unavailable: {}", e),
+                    }
                     match audio_cache::cache_dir(&handle) {
                         Ok(dir) => {
                             let now = time_util::now_ms();
@@ -741,6 +749,7 @@ pub fn run() {
             db::notebook_purge,
             db::notebook_card_get,
             db::notebook_conversation,
+            db::notebook_work_dir,
             db::notebook_card_add,
             db::notebook_card_update,
             db::notebook_card_move,

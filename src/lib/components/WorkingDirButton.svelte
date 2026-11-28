@@ -10,8 +10,18 @@
 		onPick?: (dir: string) => void;
 		/** Called when the user clears the directory. Omit to use the Chat store. */
 		onClear?: () => void;
+		/** A small button, for a panel header. */
+		compact?: boolean;
+		/** The tooltip while no directory is set. */
+		emptyTitle?: string;
 	}
-	let { workingDir: workingDirProp, onPick, onClear }: Props = $props();
+	let {
+		workingDir: workingDirProp,
+		onPick,
+		onClear,
+		compact = false,
+		emptyTitle = 'Select a working directory to enable file tools'
+	}: Props = $props();
 
 	// Default to the Chat store when no override props are supplied, so the
 	// existing `<WorkingDirButton />` usage in ChatView is unchanged.
@@ -81,15 +91,16 @@
 	<button
 		class="workingdir-btn"
 		class:active={workingDir !== null}
+		class:compact
 		onclick={pickDirectory}
 		oncontextmenu={openMenu}
 		title={workingDir
 			? `Working directory: ${workingDir}\nClick to change, right-click for more`
-			: 'Select a working directory to enable file tools'}
+			: emptyTitle}
 	>
 		<svg
-			width="18"
-			height="18"
+			width={compact ? 14 : 18}
+			height={compact ? 14 : 18}
 			viewBox="0 0 24 24"
 			fill="none"
 			stroke="currentColor"
@@ -153,6 +164,14 @@
 		font-size: 0.8rem;
 		transition: all 0.15s;
 		max-width: 180px;
+	}
+
+	.workingdir-btn.compact {
+		height: 24px;
+		padding: 0 8px;
+		gap: 4px;
+		font-size: 0.75rem;
+		max-width: 150px;
 	}
 
 	.workingdir-btn:hover {

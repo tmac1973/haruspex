@@ -62,6 +62,40 @@ A table card **Price list** with typed columns (the unit price as currency), and
 
 Read more: notebook-agents, notebook-files
 
+## Make a slide deck from a notebook
+
+Ask a notebook's chat for a file made from its cards. It lands in the notebook as a file card, ready to open or email.
+
+Tab: Notebooks
+Required settings: None
+
+Prompt:
+
+> Make a short PowerPoint from this notebook for Monday's team meeting: one slide per section, with the budget table on its own slide.
+
+Example output:
+
+A file card **Team update.pptx** at the end of the notebook. **Open** opens the deck in your slide app, and **Save a copy…** puts it somewhere else.
+
+Read more: notebook-agents, notebook-files
+
+## Make cards from a folder of files
+
+Pick a folder for a notebook's chat, and the agent can read what's in it and turn it into cards.
+
+Tab: Notebooks
+Required settings: None
+
+Prompt:
+
+> Click the folder button at the top of the chat and pick your Interviews folder, then ask: Read each interview transcript here and add a card per person with their main points, plus a table of who said what about pricing.
+
+Example output:
+
+One text card per interview (**Ana Ruiz**, **Ben Okafor**…) with a few bullet points each, and a **Pricing views** table with a row per person and a quote from each.
+
+Read more: notebook-agents
+
 ## Keep a list of bugs to work through
 
 In a Code session, keep what the agent found as a checklist, then come back to it later and tick items off as they're fixed.

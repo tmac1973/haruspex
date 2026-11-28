@@ -351,3 +351,25 @@ pub async fn notebook_semantic_status(
     .await
     .map_err(|e| format!("status task panicked: {e}"))?
 }
+
+/// The folder a notebook's agent chat works in when the user picked none;
+/// see `notebook_files::work`.
+#[tauri::command]
+pub async fn notebook_work_dir(
+    app: tauri::AppHandle,
+    state: Db<'_>,
+    notebook_id: String,
+) -> Result<String, String> {
+    use crate::notebook_files::work;
+    if !work::is_valid_id(&notebook_id) {
+        return Err(format!("{notebook_id} is not a notebook id."));
+    }
+    let db = state.inner().clone();
+    let id = notebook_id.clone();
+    let present = on_pool(db, move |db| db.notebook_ids_present(&[id])).await?;
+    if present.is_empty() {
+        return Err(format!("No notebook {notebook_id}."));
+    }
+    let dir = work::dir_for(&work::root(&app)?, &notebook_id)?;
+    Ok(dir.to_string_lossy().to_string())
+}

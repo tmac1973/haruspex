@@ -2,7 +2,8 @@
  * Each notebook's own agent chat (the Notebooks tab's side panel). Its
  * conversation is an ordinary row, `notebook-<id>`, kept out of Chat's list;
  * every turn has the notebook's outline in its prompt and the notebook tools
- * loaded, alongside Chat's other tools. Turns run like Remote chat's
+ * loaded, alongside Chat's other tools, and a working folder for the file
+ * tools (`chatFolder.ts`). Turns run like Remote chat's
  * (`runEphemeralTurn` in an inference slot, the history compacted to fit),
  * so a turn keeps going while you look at another tab.
  */
@@ -17,6 +18,7 @@ import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { prepareHistory } from '#lib/remote/conversation.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
 import * as api from '#lib/notebooks/api.ts';
+import { chatWorkingDir } from '#lib/notebooks/chatFolder.ts';
 import { emitNotebookChanged } from '#lib/stores/notebooks.svelte.ts';
 import { getSettings, notebookChatMaxIterations } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -90,8 +92,14 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 	}
 }
 
+/** What the turn is told about the folder its file tools work in. */
+const SCRATCH_NOTE =
+	"The working folder is this notebook's scratch folder; the user doesn't see it. When you make a file for the user (a deck, a document, a spreadsheet), write it there, then add it to the notebook with notebook_add_card (kind attachment, path set to the file).";
+const PICKED_NOTE =
+	"The working folder is one the user picked for this notebook's chat. Files you make stay there; add one to the notebook with notebook_add_card (kind attachment, path) when the user wants it kept with the notes.";
+
 /** The system text each turn adds: which notebook, what's in it, how to work in it. */
-export function notebookContext(detail: api.NotebookDetail): string {
+export function notebookContext(detail: api.NotebookDetail, scratch = true): string {
 	const nb = detail.notebook;
 	let outline = detail.cards.map(cardOutline).join('\n\n') || '(no cards yet)';
 	if (outline.length > OUTLINE_CHARS) {
@@ -101,7 +109,8 @@ export function notebookContext(detail: api.NotebookDetail): string {
 		`You are working in the user's notebook "${nb.title}" (id ${nb.id}) in the Notebooks tab. "This notebook", "my notes" and "here" mean it. Its cards as they are now:`,
 		outline,
 		NOTEBOOK_NOTES,
-		'When the user attaches a document, its text is in their message; when you use it, also keep the file in the notebook with notebook_add_card (kind attachment, file set to the hash shown).'
+		'When the user attaches a document, its text is in their message; when you use it, also keep the file in the notebook with notebook_add_card (kind attachment, file set to the hash shown).',
+		scratch ? SCRATCH_NOTE : PICKED_NOTE
 	].join('\n\n');
 }
 
@@ -125,6 +134,8 @@ export async function sendNotebookChat(notebookId: string, text: string): Promis
 		const history = await dbLoadMessages(conversationId);
 		await dbSaveMessage(conversationId, { role: 'user', content: text });
 		const detail = await api.getNotebook(notebookId);
+		const folder = await chatWorkingDir(notebookId);
+		const system = { role: 'system' as const, content: notebookContext(detail, folder.scratch) };
 		const descriptor = resolveBackendDescriptor();
 		const result = await withInferenceSlot(
 			{ consumer: 'chat', signal: abort.signal },
@@ -143,9 +154,9 @@ export async function sendNotebookChat(notebookId: string, text: string): Promis
 				}
 				return runEphemeralTurn({
 					// Merged into the system prompt (`mergeLeadingSystemMessages`).
-					history: [{ role: 'system', content: notebookContext(detail) }, ...prepared.messages],
+					history: [system, ...prepared.messages],
 					userMessage: text,
-					workingDir: null,
+					workingDir: folder.dir,
 					contextSize: descriptor.contextSize,
 					maxIterations: notebookChatMaxIterations(getSettings().notebooks?.chatMaxIterations),
 					interactive: true,

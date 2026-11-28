@@ -7,12 +7,14 @@ const m = vi.hoisted(() => ({
 	turn: vi.fn(),
 	prepare: vi.fn(),
 	changed: vi.fn(),
-	detail: null as unknown
+	detail: null as unknown,
+	settings: { notebooks: {} } as { notebooks: { folders?: Record<string, string> } }
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({
-		notebook_conversation: (a) => `notebook-${String(a?.notebookId)}`
+		notebook_conversation: (a) => `notebook-${String(a?.notebookId)}`,
+		notebook_work_dir: (a) => `/data/notebook_work/${String(a?.notebookId)}`
 	})
 );
 vi.mock('#lib/stores/db.ts', () => ({
@@ -38,10 +40,13 @@ vi.mock('#lib/agent/tools/_notebookFormat.ts', () => ({
 	cardOutline: (c: { title: string }) => `- ${c.title}`
 }));
 vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => ({ notebooks: {} }),
+	getSettings: () => m.settings,
+	getLiveSettings: () => m.settings,
+	updateSettings: (p: Partial<typeof m.settings>) => Object.assign(m.settings, p),
 	notebookChatMaxIterations: () => 10
 }));
 
+import { setNotebookFolder } from './chatFolder.ts';
 import {
 	clearNotebookChat,
 	getNotebookChat,
@@ -73,6 +78,7 @@ beforeEach(() => {
 	}));
 	m.changed.mockReset();
 	m.detail = detail(['Flights']);
+	m.settings = { notebooks: {} };
 });
 
 describe('visibleMessages', () => {
@@ -129,6 +135,27 @@ describe('sendNotebookChat', () => {
 			notebookChat: { notebookId: id, title: 'Trip' }
 		});
 		expect(m.changed).toHaveBeenCalledWith(id);
+	});
+
+	it("works in the notebook's scratch folder when none is picked", async () => {
+		const id = nextId();
+		await sendNotebookChat(id, 'Make a deck');
+		const opts = m.turn.mock.calls[0][0];
+		expect(opts.workingDir).toBe(`/data/notebook_work/${id}`);
+		expect(opts.history[0].content).toContain("this notebook's scratch folder");
+	});
+
+	it('works in the folder the user picked for this notebook', async () => {
+		const id = nextId();
+		setNotebookFolder(id, '/home/me/talks');
+		setNotebookFolder('other', '/elsewhere');
+		await sendNotebookChat(id, 'Read the drafts');
+		const opts = m.turn.mock.calls[0][0];
+		expect(opts.workingDir).toBe('/home/me/talks');
+		expect(opts.history[0].content).toContain('one the user picked');
+
+		setNotebookFolder(id, null);
+		expect(m.settings.notebooks.folders).toEqual({ other: '/elsewhere' });
 	});
 
 	it('ignores a blank message', async () => {

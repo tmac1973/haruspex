@@ -2297,6 +2297,11 @@ export interface NotebookSettings {
 	 * notebook turn often researches and then writes rows.
 	 */
 	chatMaxIterations: number;
+	/**
+	 * The folder each notebook's chat works in, by notebook id, when the user
+	 * picked one in the chat panel; see `notebooks/chatFolder.ts`.
+	 */
+	folders?: Record<string, string>;
 }
 
 /** Settings → General → Keep the computer awake; an unknown value reads as the default. */
