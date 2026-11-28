@@ -111,7 +111,8 @@ describe('InferenceBackendForm', () => {
 			})
 		);
 		const urls = screen.getByLabelText('Saved server URLs') as HTMLSelectElement;
-		expect([...urls.options].map((o) => o.value)).toEqual([BOX, 'http://other:8080']);
+		expect([...urls.options].map((o) => o.value)).toEqual([BOX, 'http://other:8080', '__other__']);
+		expect(screen.queryByPlaceholderText('http://localhost:8080')).toBeNull();
 		const key = screen.getAllByRole('combobox').find((s) => s !== urls) as HTMLSelectElement;
 		expect(key.value).toBe('k1');
 	});
@@ -193,5 +194,25 @@ describe('InferenceBackendForm', () => {
 			.find((s) => (s as HTMLSelectElement).value === 'k1')!;
 		await fireEvent.change(key, { target: { value: 'k2' } });
 		expect(serverKeyId(f.latest(), BOX)).toBe('k2');
+	});
+
+	it('shows a URL field for another server, and has no Add or Remove', async () => {
+		form(config({ remoteServers: [server(BOX)] }));
+		expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+		await fireEvent.change(screen.getByLabelText('Saved server URLs'), {
+			target: { value: '__other__' }
+		});
+		const field = screen.getByPlaceholderText('http://localhost:8080') as HTMLInputElement;
+		expect(field.value).toBe('');
+	});
+
+	it('follows the active URL when it is changed outside the form', async () => {
+		const props = { config: config({ remoteServers: [server(BOX)] }), onConfigChange: vi.fn() };
+		const view = render(InferenceBackendForm, { props });
+		await view.rerender({ ...props, config: config({ remoteBaseUrl: '', remoteServers: [] }) });
+		const field = screen.getByPlaceholderText('http://localhost:8080') as HTMLInputElement;
+		expect(field.value).toBe('');
+		expect(screen.queryByLabelText('Saved server URLs')).toBeNull();
 	});
 });

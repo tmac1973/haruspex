@@ -1,0 +1,265 @@
+<script lang="ts">
+	/**
+	 * Settings → Inference → Saved servers: each remote server Haruspex has
+	 * used, with its name and key, and under it each model's saved context
+	 * size and where that size came from. OpenRouter's hidden entry is not
+	 * listed. Like the backend form above it, this commits a whole config
+	 * through `onConfigChange`, so the two never overwrite each other's edits.
+	 */
+	import { getApiKeys, type InferenceBackendConfig } from '#lib/stores/settings.ts';
+	import type { SavedModelFacts, SavedServer } from '#lib/stores/settings.ts';
+	import {
+		listServers,
+		serverKey,
+		serverLabel,
+		withFacts,
+		withoutModel,
+		withoutServer,
+		withServerKey,
+		withServerName
+	} from '#lib/stores/savedServers.ts';
+	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+
+	interface Props {
+		config: InferenceBackendConfig;
+		onConfigChange: (next: InferenceBackendConfig) => void;
+	}
+
+	let { config, onConfigChange }: Props = $props();
+
+	const servers = $derived(listServers(config));
+	const activeKey = $derived(serverKey(config.remoteBaseUrl));
+
+	/** The server whose name and key are open for editing. */
+	let editing = $state<string | null>(null);
+	/** The server awaiting Remove confirmation. */
+	let pendingRemove = $state<SavedServer | null>(null);
+
+	function keyName(id: string | null): string {
+		if (!id) return 'No key';
+		return getApiKeys().find((k) => k.id === id)?.name ?? 'Deleted key';
+	}
+
+	function models(s: SavedServer): [string, SavedModelFacts][] {
+		return Object.entries(s.models).sort(([a], [b]) => a.localeCompare(b));
+	}
+
+	function sourceLabel(f: SavedModelFacts): string {
+		if (f.contextSize === null) return 'Not set';
+		return f.contextSource === 'manual' ? 'Typed' : 'Probed';
+	}
+
+	function onSize(s: SavedServer, modelId: string, input: HTMLInputElement) {
+		const parsed = parseInt(input.value, 10);
+		const size = !Number.isNaN(parsed) && parsed > 0 ? parsed : null;
+		onConfigChange(withFacts(config, s.url, modelId, { contextSize: size }, 'manual'));
+	}
+
+	function onName(s: SavedServer, name: string) {
+		if (name.trim() !== s.name) onConfigChange(withServerName(config, s.url, name));
+	}
+
+	function confirmRemove() {
+		const s = pendingRemove;
+		pendingRemove = null;
+		if (!s) return;
+		const next = withoutServer(config, s.url);
+		// The active server can go too; the form then shows an empty Server URL.
+		const active = serverKey(s.url) === activeKey;
+		onConfigChange(active ? { ...next, remoteBaseUrl: '' } : next);
+		if (editing === s.url) editing = null;
+	}
+</script>
+
+<section class="settings-section">
+	<h2>Saved servers</h2>
+	<p class="hint">Servers you have used, with what each model reported or you entered.</p>
+
+	{#if servers.length === 0}
+		<p class="empty">None yet. A server is saved when Probe connection reaches it.</p>
+	{/if}
+
+	{#each servers as s (s.url)}
+		{@const list = models(s)}
+		<div class="server" data-url={s.url}>
+			<div class="server-head">
+				<span class="label">{serverLabel(s)}</span>
+				{#if serverKey(s.url) === activeKey}<span class="tag">Active</span>{/if}
+				<code class="url">{s.url}</code>
+				<span class="key">{keyName(s.apiKeyId)}</span>
+				<button
+					class="btn btn-small"
+					aria-label="Edit {serverLabel(s)}"
+					aria-expanded={editing === s.url}
+					onclick={() => (editing = editing === s.url ? null : s.url)}
+				>
+					{editing === s.url ? 'Done' : 'Edit'}
+				</button>
+				<button
+					class="btn btn-danger btn-small"
+					aria-label="Remove {serverLabel(s)}"
+					onclick={() => (pendingRemove = s)}
+				>
+					Remove
+				</button>
+			</div>
+
+			{#if editing === s.url}
+				<div class="edit-row">
+					<input
+						type="text"
+						aria-label="Server name"
+						placeholder={serverLabel({ ...s, name: '' })}
+						value={s.name}
+						onchange={(e) => onName(s, e.currentTarget.value)}
+					/>
+					<ApiKeyPicker
+						selectedId={s.apiKeyId}
+						onSelect={(id) => onConfigChange(withServerKey(config, s.url, id))}
+					/>
+				</div>
+			{/if}
+
+			{#if list.length > 0}
+				<div class="models">
+					{#each list as [id, f] (id)}
+						<div class="model-row">
+							<span class="model-id" title={id}>{id}</span>
+							{#if f.vision === true}<span class="tag">Vision</span>{/if}
+							<input
+								type="number"
+								min="512"
+								step="512"
+								aria-label="Context size for {id}"
+								placeholder="Context size"
+								value={f.contextSize ?? ''}
+								onchange={(e) => onSize(s, id, e.currentTarget)}
+								onkeydown={(e) => {
+									if (e.key === 'Enter') e.currentTarget.blur();
+								}}
+							/>
+							<span
+								class="source"
+								title="Probed: the server reported it. Typed: you entered it, and only a pressed Probe connection replaces it."
+							>
+								{sourceLabel(f)}
+							</span>
+							<button
+								class="btn btn-small"
+								aria-label="Forget {id}"
+								onclick={() => onConfigChange(withoutModel(config, s.url, id))}
+							>
+								Forget
+							</button>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{/each}
+</section>
+
+<ConfirmDialog
+	open={pendingRemove !== null}
+	title="Remove saved server?"
+	message={pendingRemove
+		? `${serverLabel(pendingRemove)} and the sizes saved for its models will be removed. Jobs that name it keep their own settings.`
+		: ''}
+	confirmLabel="Remove"
+	onconfirm={confirmRemove}
+	oncancel={() => (pendingRemove = null)}
+/>
+
+<style>
+	.empty {
+		font-size: 0.82rem;
+		color: var(--text-secondary);
+		font-style: italic;
+		margin: 0;
+	}
+
+	.server {
+		border: 1px solid var(--border);
+		border-radius: 8px;
+		padding: 10px 12px;
+		margin-bottom: 10px;
+		background: var(--bg-raised);
+	}
+
+	.server-head,
+	.edit-row,
+	.model-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.label {
+		font-weight: 600;
+		font-size: 0.88rem;
+	}
+
+	.url {
+		font-size: 0.78rem;
+		color: var(--text-secondary);
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.key,
+	.source {
+		font-size: 0.78rem;
+		color: var(--text-secondary);
+	}
+
+	.source {
+		min-width: 4.5em;
+	}
+
+	.tag {
+		font-size: 0.68rem;
+		font-weight: 500;
+		text-transform: uppercase;
+		letter-spacing: 0.03em;
+		color: var(--text-secondary);
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		padding: 1px 6px;
+	}
+
+	.edit-row {
+		margin-top: 8px;
+	}
+
+	.edit-row input {
+		flex: 1;
+		min-width: 10em;
+	}
+
+	.models {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-top: 8px;
+		padding-top: 8px;
+		border-top: 1px solid var(--border);
+	}
+
+	.model-id {
+		flex: 1;
+		min-width: 0;
+		font-size: 0.82rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.model-row input {
+		width: 9em;
+	}
+</style>

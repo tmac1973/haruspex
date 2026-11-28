@@ -18,6 +18,7 @@ const PAGES = [
 	'getting-started',
 	'models',
 	'api-keys',
+	'saved-servers',
 	'lean-mode',
 	'tool-loading',
 	'context',

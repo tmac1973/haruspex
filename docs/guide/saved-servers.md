@@ -1,0 +1,54 @@
+---
+title: Saved servers
+description: The remote model servers Haruspex remembers, with each one's key and each model's context size, and how to rename, edit, forget or remove them.
+---
+
+# Saved servers
+
+Haruspex remembers every remote model server you connect to in Settings → Inference, so switching between them doesn't mean typing a URL, a key or a context size again. Settings → Inference → Saved servers lists them while **Remote server (advanced)** is the backend.
+
+## What is saved for a server
+
+A server is saved the first time **Probe connection** reaches it. For each server Haruspex keeps:
+
+- its URL, and a name if you give it one (unnamed servers show their host, such as `box:3000`);
+- the API key it uses, chosen by name from Settings → API keys;
+- for each model you have used on it, the context size and whether it takes images.
+
+The server in use is marked **Active**. A model that takes images is marked **Vision**.
+
+## Switch to another saved server
+
+In Settings → Inference, pick the server from the **Server URL** list. Its key and the model's saved context size come back with it. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
+
+## Where a context size came from
+
+Each model row says where its size came from:
+
+- **Probed**: the server reported it.
+- **Typed**: you entered it, here or in the Context size field of Settings → Inference.
+- **Not set**: neither. Haruspex uses the size in Settings → Inference.
+
+A typed size is kept when Haruspex checks the server on its own, for example when you pick another model. Only pressing **Probe connection** replaces it with what the server reports.
+
+## Edit a server
+
+Press **Edit** on a server to give it a name or choose another key. Press **Done** to close the row. A new key applies to every request to that server, including jobs that leave their key blank.
+
+## Change or forget a model's size
+
+Type a new size in a model's row and press Enter or click away. It is saved as typed. Empty the field to clear it.
+
+**Forget** removes everything saved for that model on that server. The next probe learns it again.
+
+## Remove a server
+
+Press **Remove** and confirm. The server and everything saved for its models go. Removing the active server leaves the Server URL empty until you pick or enter another.
+
+Jobs, chain stages and Code sessions that name the server keep their own settings. Where they left the context size, vision or key blank, they took it from the saved server; after it is removed they use Settings → Inference instead, and send no key. See the `jobs` page.
+
+## What it doesn't do
+
+- OpenRouter is not listed. Its key is chosen in Settings → Inference when **OpenRouter (cloud)** is the backend.
+- Image, video and music servers are not saved here. They keep their own settings in Settings → Image generation, Settings → Video generation and Settings → Music generation.
+- Saved servers stay on this computer and are not synced to your other computers.
