@@ -1,4 +1,5 @@
 // llama-server OpenAI-compatible API client wrapper
+import { isGeminiModel, wrapToolResultsForGemini } from '#lib/inference/geminiToolResults.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import type { RemoteReasoningCaps, RemoteSamplingCaps } from '#lib/stores/settings.ts';
 import { logDebug, isVerbosePayloads, previewPayload } from '#lib/debugLog.ts';
@@ -546,9 +547,13 @@ export function providerPin(messages: ChatMessage[], model: string): string | nu
 	return source && source.model === model ? source.provider : null;
 }
 
-/** The thread as sent: without `served_by`, which is ours, not the API's. */
-function wireMessages(messages: ChatMessage[]): ChatMessage[] {
-	return messages.map((m) => {
+/**
+ * The thread as sent: without `served_by`, which is ours, not the API's, and
+ * with tool results wrapped for Gemini (`geminiToolResults.ts`).
+ */
+function wireMessages(messages: ChatMessage[], model: string): ChatMessage[] {
+	const thread = isGeminiModel(model) ? wrapToolResultsForGemini(messages) : messages;
+	return thread.map((m) => {
 		if (!m.served_by) return m;
 		const wire = { ...m };
 		delete wire.served_by;
@@ -588,7 +593,7 @@ function buildRequestBody(
 	const isStream = options.stream ?? true;
 	const body: Record<string, unknown> = {
 		model: modelName,
-		messages: wireMessages(options.messages),
+		messages: wireMessages(options.messages, modelName),
 		stream: isStream
 	};
 	if (isOpenRouter && providerSlug) {
