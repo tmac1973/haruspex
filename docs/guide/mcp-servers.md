@@ -9,7 +9,7 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
 
@@ -29,7 +29,11 @@ A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, show
 
 Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
 
-GitHub's hosted server and Figma's remote server don't work this way yet. For GitHub, use the catalog's GitHub server with a token.
+## Use GitHub without a token
+
+**GitHub (sign in)** from the catalog reaches GitHub's hosted server: approve Haruspex on GitHub's page. It asks for access to your repositories (GitHub has no read-only choice for private ones), organisations and profile; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex before its repositories appear. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications. Home's GitHub card and filing issues from a notebook still use the catalog's **GitHub** server with a token.
+
+Figma's remote server doesn't work with Haruspex yet.
 
 ## Update an MCP server
 

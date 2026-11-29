@@ -90,6 +90,65 @@ pub enum ClientSource {
     Registered,
     /// The user registered it with the service and entered its ID.
     User,
+    /// Haruspex's own app with a service that lets no app register itself
+    /// ([`built_in_client`]). Only its ID is stored: the secret is the
+    /// build's, so a release that rotates it needs no new sign-in.
+    BuiltIn,
+}
+
+/// One of Haruspex's own OAuth apps, compiled in by `build.rs`.
+#[derive(Clone, Copy)]
+pub struct BuiltInClient {
+    /// The authorization server's `issuer`, which picks the app.
+    pub issuer: &'static str,
+    pub client_id: &'static str,
+    pub client_secret: &'static str,
+    /// What to ask for, instead of everything the server lists.
+    pub scopes: &'static [&'static str],
+}
+
+/// Haruspex's own apps in this build. A build without `github-oauth.json`
+/// has none, and GitHub's hosted server then asks for the user's own app.
+fn built_in_clients() -> Vec<BuiltInClient> {
+    let mut clients = Vec::new();
+    if let (Some(client_id), Some(client_secret)) = (
+        option_env!("HARUSPEX_GITHUB_CLIENT_ID"),
+        option_env!("HARUSPEX_GITHUB_CLIENT_SECRET"),
+    ) {
+        clients.push(BuiltInClient {
+            issuer: GITHUB_ISSUER,
+            client_id,
+            client_secret,
+            // The server lists ten, write:packages, gist and notifications
+            // among them. Reading repositories, issues and pull requests,
+            // the catalog entry's default tools, needs these three; `repo`
+            // is the only scope GitHub offers for private repositories.
+            scopes: &["repo", "read:org", "read:user"],
+        });
+    }
+    clients
+}
+
+/// The authorization server of GitHub's hosted MCP server
+/// (`api.githubcopilot.com/mcp`), from its published metadata.
+const GITHUB_ISSUER: &str = "https://github.com/login/oauth";
+
+/// Haruspex's own app for the authorization server with `issuer`, if any.
+pub fn built_in_client(issuer: Option<&str>) -> Option<BuiltInClient> {
+    let issuer = issuer?.trim_end_matches('/');
+    built_in_clients().into_iter().find(|c| c.issuer == issuer)
+}
+
+/// The secret a stored client signs in with: its own, or the build's for
+/// Haruspex's own app.
+fn secret_of(client: &ClientIdentity) -> Option<String> {
+    match client.source {
+        ClientSource::BuiltIn => built_in_clients()
+            .into_iter()
+            .find(|c| c.client_id == client.client_id)
+            .map(|c| c.client_secret.to_string()),
+        _ => client.client_secret.clone(),
+    }
 }
 
 /// By hand, so a `{:?}` never prints the secret.
@@ -271,19 +330,18 @@ pub async fn signed_in_manager(
     // rmcp restores only the client ID. A client with a secret needs it
     // back, or its refresh is refused and the user is asked to sign in again
     // after every restart.
-    let client = load_client(server_id).await?;
-    if let Some(ClientIdentity {
-        client_id,
-        client_secret: Some(secret),
-        ..
-    }) = client
-    {
-        manager
-            .configure_client(
-                OAuthClientConfig::new(client_id, format!("http://127.0.0.1{CALLBACK_PATH}"))
+    if let Some(client) = load_client(server_id).await? {
+        if let Some(secret) = secret_of(&client) {
+            manager
+                .configure_client(
+                    OAuthClientConfig::new(
+                        client.client_id,
+                        format!("http://127.0.0.1{CALLBACK_PATH}"),
+                    )
                     .with_client_secret(secret),
-            )
-            .map_err(|e| describe(&e))?;
+                )
+                .map_err(|e| describe(&e))?;
+        }
     }
     Ok(manager)
 }
@@ -379,7 +437,9 @@ pub async fn sign_in(
 /// back to.
 ///
 /// The client is, in the MCP spec's order: the user's own app when they
-/// entered one, on its fixed port; else Haruspex's client ID metadata
+/// entered one, on its fixed port; else Haruspex's own app for this
+/// authorization server when the build has one ([`built_in_client`], GitHub),
+/// asking only for its scopes; else Haruspex's client ID metadata
 /// document ([`CLIENT_METADATA_URL`]) when the server fetches those; else a
 /// registration for this sign-in's port, keeping whatever the service
 /// issues, secret included (rmcp would register too, but forgets the
@@ -409,11 +469,26 @@ async fn begin(
     }
     let can_register = resolution.metadata.registration_endpoint.is_some();
     let takes_document = supports_client_metadata_document(&resolution.metadata.additional_fields);
+    let built_in = built_in_client(resolution.metadata.issuer.as_deref());
     manager.set_metadata(resolution.metadata);
 
-    let client = match own {
-        Some(client) => client,
-        None if takes_document => {
+    let scopes: Vec<String> = match (&own, built_in) {
+        (None, Some(app)) => app.scopes.iter().map(|s| s.to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let client = match (own, built_in) {
+        (Some(client), _) => client,
+        (None, Some(app)) => {
+            let client = ClientIdentity {
+                client_id: app.client_id.to_string(),
+                client_secret: None,
+                port: None,
+                source: ClientSource::BuiltIn,
+            };
+            save_client(server_id, &client).await?;
+            client
+        }
+        (None, None) if takes_document => {
             // A client this server registered for an earlier sign-in would
             // be put back over the document's ID on the next restart.
             delete_client(server_id).await?;
@@ -425,7 +500,7 @@ async fn begin(
                 source: ClientSource::Registered,
             }
         }
-        None if can_register => {
+        (None, None) if can_register => {
             let config = manager
                 .register_client(CLIENT_NAME, &redirect_uri, &[])
                 .await
@@ -439,14 +514,18 @@ async fn begin(
             save_client(server_id, &client).await?;
             client
         }
-        None => return Err(needs_own_app(label)),
+        (None, None) => return Err(needs_own_app(label)),
     };
 
+    let secret = secret_of(&client);
     let mut request = AuthorizationRequest::new(&redirect_uri)
         .with_client_name(CLIENT_NAME)
         .with_preregistered_client(client.client_id);
-    if let Some(secret) = client.client_secret {
+    if let Some(secret) = secret {
         request = request.with_client_secret(secret);
+    }
+    if !scopes.is_empty() {
+        request = request.with_scopes(scopes);
     }
     let session = AuthorizationSession::new(manager, request)
         .await
@@ -510,15 +589,18 @@ pub async fn sign_out(
     cancel(server_id);
     let store = SecretCredentialStore::new(server_id);
     let client = load_client(server_id).await.ok().flatten();
-    let secret = client.as_ref().and_then(|c| c.client_secret.as_deref());
+    let secret = client.as_ref().and_then(secret_of);
     let revoked = match store.load().await {
-        Ok(Some(stored)) => revoke(url, server_id, &stored, secret, proxy, proxy_use).await,
+        Ok(Some(stored)) => {
+            revoke(url, server_id, &stored, secret.as_deref(), proxy, proxy_use).await
+        }
         _ => false,
     };
     store.clear().await.map_err(|e| describe(&e))?;
-    // A client Haruspex registered was for this sign-in's port only; the
-    // user's own app is theirs to keep for the next sign-in.
-    if client.is_some_and(|c| c.source == ClientSource::Registered) {
+    // A client Haruspex registered was for this sign-in's port only, and
+    // its own app is picked again at the next sign-in; the user's own app
+    // is theirs to keep.
+    if client.is_some_and(|c| c.source != ClientSource::User) {
         delete_client(server_id).await?;
     }
     Ok(revoked)
@@ -825,6 +907,37 @@ mod tests {
     }
 
     #[test]
+    fn a_built_in_app_is_picked_by_issuer_and_asks_only_for_its_scopes() {
+        assert!(built_in_client(None).is_none());
+        assert!(built_in_client(Some("https://auth.example.test")).is_none());
+        // Compiled in only when this checkout has github-oauth.json.
+        let github = built_in_client(Some("https://github.com/login/oauth/"));
+        assert_eq!(
+            github.is_some(),
+            option_env!("HARUSPEX_GITHUB_CLIENT_ID").is_some()
+        );
+        if let Some(app) = github {
+            assert_eq!(app.scopes, ["repo", "read:org", "read:user"]);
+        }
+    }
+
+    #[test]
+    fn a_built_in_client_s_secret_comes_from_the_build_not_the_store() {
+        let stored = ClientIdentity {
+            client_id: "not-one-of-ours".into(),
+            client_secret: Some("stale".into()),
+            port: None,
+            source: ClientSource::BuiltIn,
+        };
+        assert_eq!(secret_of(&stored), None);
+        let user = ClientIdentity {
+            source: ClientSource::User,
+            ..stored
+        };
+        assert_eq!(secret_of(&user).as_deref(), Some("stale"));
+    }
+
+    #[test]
     fn tokens_are_kept_under_the_server_s_own_key() {
         assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
         assert_eq!(client_key("abc"), "mcp:abc:oauthClient");
@@ -1011,6 +1124,22 @@ mod tests {
             }
             let names: Vec<_> = tools.iter().take(8).map(|t| t.name.as_str()).collect();
             eprintln!("{round}: {} tools, e.g. {names:?}", tools.len());
+            // For picking a catalog entry's tested defaults: every tool,
+            // marked when the server says it only reads.
+            if std::env::var_os("HARUSPEX_LIVE_MCP_ALL_TOOLS").is_some() {
+                for tool in &tools {
+                    let read_only = tool
+                        .annotations
+                        .as_ref()
+                        .and_then(|a| a.read_only_hint)
+                        .unwrap_or(false);
+                    eprintln!(
+                        "  {}{}",
+                        tool.name,
+                        if read_only { "  (read-only)" } else { "" }
+                    );
+                }
+            }
             Ok::<(), String>(())
         };
         connect_and_list("first connection").await?;

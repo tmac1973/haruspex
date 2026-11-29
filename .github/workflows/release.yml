@@ -319,6 +319,20 @@ jobs:
             echo "::warning::GOOGLE_OAUTH_JSON is not set; this release has no Google sign-in."
           fi
 
+      # GitHub's hosted MCP server lets no app register itself, so Haruspex
+      # signs in to it as its own OAuth app (docs/github-sign-in.md). Secret
+      # names can't start with GITHUB_, hence the HARUSPEX_ prefix.
+      - name: Write GitHub OAuth app
+        shell: bash
+        env:
+          GITHUB_OAUTH_JSON: ${{ secrets.HARUSPEX_GITHUB_OAUTH_JSON }}
+        run: |
+          if [ -n "$GITHUB_OAUTH_JSON" ]; then
+            printf '%s' "$GITHUB_OAUTH_JSON" > src-tauri/github-oauth.json
+          else
+            echo "::warning::HARUSPEX_GITHUB_OAUTH_JSON is not set; this release signs in to GitHub's hosted MCP server only with the user's own app."
+          fi
+
       # Every bundled Linux ELF's rpath must stay under $ORIGIN: an absolute
       # build directory or an empty entry lets a local user plant a library.
       - name: Check sidecar rpaths (Linux)

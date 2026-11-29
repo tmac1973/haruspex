@@ -170,6 +170,24 @@ The assistant searches your workspace with Notion's tools, reads the notes it fi
 
 Read more: mcp-servers
 
+## Read GitHub without a token
+
+Add GitHub from the catalog's sign-in servers and approve Haruspex on GitHub's page. The assistant can then search your repositories, issues and pull requests, with no personal access token to create or paste.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → GitHub (sign in) → Add, then Sign in
+
+Prompt:
+
+> Which of my open pull requests are waiting on review, and what is each one about?
+
+Example output:
+
+The assistant searches your pull requests with GitHub's tools, reads the ones waiting on review, and answers with a line each: the repository, the title and what it changes.
+<!-- media: Chat listing open pull requests awaiting review, beside the signed-in GitHub (sign in) server card -->
+
+Read more: mcp-servers
+
 ## Ask about what's on your screen
 
 Attach a screenshot of the screen, one window or a region with the camera button in the chat box, or let the assistant take one when you ask. It needs a model that reads images.
