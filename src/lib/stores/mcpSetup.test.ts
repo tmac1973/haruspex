@@ -192,9 +192,26 @@ describe('disclosing the cost before installing', () => {
 		// The forcing case: finding this out *after* a download is when someone
 		// abandons the integration half-configured.
 		const described = describeSetup([instruction, instruction, file, secret, secret, command]);
-		expect(described).toContain('2 credentials');
-		expect(described).toContain('a file from your computer');
-		expect(described).toContain('a one-time sign-in');
+		expect(described).toBe(
+			'Setup asks for 2 credentials, a file from your computer and runs: Sign in.'
+		);
+	});
+
+	it('names a command by its label, not as a sign-in', () => {
+		// Playwright's only step downloads a browser; calling it a sign-in told
+		// the user to expect something that never happens.
+		const download: SetupStep = { ...command, label: 'Download the browser' };
+		expect(describeSetup([download])).toBe('Setup runs: Download the browser.');
+	});
+
+	it('lists every command, after what it asks for', () => {
+		const addonInstall: SetupStep = { ...command, label: 'Install the Blender add-on' };
+		expect(describeSetup([instruction, addonInstall, secret, secret])).toBe(
+			'Setup asks for 2 credentials and runs: Install the Blender add-on.'
+		);
+		expect(describeSetup([command, { ...command, label: 'Fetch data' }])).toBe(
+			'Setup runs: Sign in and Fetch data.'
+		);
 	});
 
 	it('says a folder will be asked for when an addon is installed', () => {
