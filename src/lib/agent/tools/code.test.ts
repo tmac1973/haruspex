@@ -569,6 +569,50 @@ describe('run_command PTY driving', () => {
 	});
 });
 
+describe('run_command in a confined run', () => {
+	const sandboxed = { ...codeCtx, codeAutoApprove: true, shellSandbox: 'NoNetwork' as const };
+
+	it('passes the sandbox to run_command_capture', async () => {
+		await executeTool('run_command', { command: 'cargo test' }, sandboxed);
+		expect(invoke).toHaveBeenCalledWith(
+			'run_command_capture',
+			expect.objectContaining({ command: 'cargo test', sandbox: 'NoNetwork' })
+		);
+	});
+
+	it('passes none outside one', async () => {
+		await executeTool('run_command', { command: 'ls' }, codeCtx);
+		expect(invoke).toHaveBeenCalledWith(
+			'run_command_capture',
+			expect.objectContaining({ sandbox: null })
+		);
+	});
+
+	it('never drives the PTY, which runs outside the sandbox', async () => {
+		routeInvoke({ shell_platform_supported: true, run_command_capture: () => runResultDefaults() });
+		await executeTool(
+			'run_command',
+			{ command: 'ls' },
+			{ ...sandboxed, shellSessionId: 1, shellCwd: '/work' }
+		);
+		expect(invoke).not.toHaveBeenCalledWith('shell_write', expect.anything());
+		expect(invoke).toHaveBeenCalledWith(
+			'run_command_capture',
+			expect.objectContaining({ sandbox: 'NoNetwork' })
+		);
+	});
+
+	it('refuses a background command', async () => {
+		const out = await executeTool(
+			'run_command',
+			{ command: 'npm run dev', background: true },
+			sandboxed
+		);
+		expect(out.result).toContain('sandboxed');
+		expect(invoke).not.toHaveBeenCalledWith('run_command_capture', expect.anything());
+	});
+});
+
 describe('run_command background / watch', () => {
 	const ptyCtx = {
 		workingDir: null,

@@ -17,3 +17,14 @@ export const PROJECT_READ_TOOLS: readonly string[] = [
 	'code_glob',
 	RECALL_TOOL
 ];
+
+/**
+ * The tools that change a project: file writes and the shell, as the coding
+ * loop uses them. With `PROJECT_READ_TOOLS`, what a confined coding run's
+ * turns are limited to.
+ */
+export const PROJECT_WRITE_TOOLS: readonly string[] = [
+	'fs_write_text',
+	'fs_edit_text',
+	'run_command'
+];

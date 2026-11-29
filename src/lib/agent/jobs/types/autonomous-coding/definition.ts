@@ -24,6 +24,8 @@ export interface AutonomousCodingEditorState {
 	missing_assets: string[];
 	models_spec_path: string | null;
 	missing_models: string[];
+	/** Carried untouched, like the chain's fields: set by code, never by the editor. */
+	confined: boolean;
 }
 
 /**
@@ -100,7 +102,8 @@ export const autonomousCodingJobType: JobTypeDefinition = {
 		asset_spec_path: null,
 		missing_assets: [],
 		models_spec_path: null,
-		missing_models: []
+		missing_models: [],
+		confined: false
 	}),
 	configFromJob: (typeConfig) => {
 		const c = parseAutonomousCodingConfig(typeConfig);
@@ -116,7 +119,8 @@ export const autonomousCodingJobType: JobTypeDefinition = {
 			asset_spec_path: c.asset_spec_path,
 			missing_assets: c.missing_assets,
 			models_spec_path: c.models_spec_path,
-			missing_models: c.missing_models
+			missing_models: c.missing_models,
+			confined: c.confined ?? false
 		};
 	},
 	configToJson: (config) => {
@@ -135,7 +139,8 @@ export const autonomousCodingJobType: JobTypeDefinition = {
 			asset_spec_path: s.asset_spec_path ?? undefined,
 			missing_assets: s.missing_assets?.length ? s.missing_assets : undefined,
 			models_spec_path: s.models_spec_path ?? undefined,
-			missing_models: s.missing_models?.length ? s.missing_models : undefined
+			missing_models: s.missing_models?.length ? s.missing_models : undefined,
+			confined: s.confined || undefined
 		});
 	},
 	validate: ({ workingDir, config }) => {

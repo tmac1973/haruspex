@@ -84,6 +84,13 @@ export interface AutonomousCodingConfig {
 	 * adjustable at all. null = default (200); clamped to 50–600.
 	 */
 	max_turns: number | null;
+	/**
+	 * A confined run: its turns get the project tools and `haruspex_docs`
+	 * only, and every command it runs (the model's and the runner's git) goes
+	 * through the `NoNetwork` sandbox. Set by code (a GitHub request's fix),
+	 * never by the editor. null = default (false).
+	 */
+	confined: boolean | null;
 }
 
 /** Default agent-loop turns per coding turn. */
@@ -107,6 +114,7 @@ export function parseAutonomousCodingConfig(json: string | null): AutonomousCodi
 				? Math.min(MAX_MAX_TURNS, Math.max(MIN_MAX_TURNS, Math.round(raw.max_turns)))
 				: null,
 		use_git: parseOptionalBool(raw.use_git),
+		confined: parseOptionalBool(raw.confined),
 		open_findings: Array.isArray(raw.open_findings)
 			? raw.open_findings.filter((f): f is string => typeof f === 'string' && f.trim().length > 0)
 			: [],

@@ -81,6 +81,11 @@ import {
 	preflightPrompt
 } from '#lib/agent/jobs/types/autonomous-coding/prompts.ts';
 import { RECALL_TOOL } from '#lib/agent/recallArchive.ts';
+import {
+	commandSandboxFor,
+	confineTurns,
+	requireSandbox
+} from '#lib/agent/jobs/types/autonomous-coding/confine.ts';
 import { stepMarkers } from '#lib/agent/jobs/stepMarkers.ts';
 
 export const PREFLIGHT = 0;
@@ -297,9 +302,11 @@ export async function runAutonomousCodingPipeline(ctx: JobRunContext): Promise<v
 	}
 }
 
-async function runPipeline(ctx: JobRunContext, refusals: BoundaryRefusal[]): Promise<void> {
+async function runPipeline(base: JobRunContext, refusals: BoundaryRefusal[]): Promise<void> {
+	const cfg = parseAutonomousCodingConfig(base.job.type_config);
+	const confined = cfg.confined === true;
+	const ctx = confined ? confineTurns(base) : base;
 	const { job, runId, abort } = ctx;
-	const cfg = parseAutonomousCodingConfig(job.type_config);
 	// A chained run was started by a guided-planning run that has already
 	// finished — there is nobody to interview. `mute_preflight` is the same
 	// state, chosen deliberately: a re-run against a plan whose decisions are
@@ -327,12 +334,14 @@ async function runPipeline(ctx: JobRunContext, refusals: BoundaryRefusal[]): Pro
 		if (!cfg.plan_dir) {
 			throw new Error('No plan directory configured — edit the job and set one.');
 		}
+		if (confined) await requireSandbox();
 		const planDir = normalizePlanDir(cfg.plan_dir);
 		const decisionsPath = `${planDir}DECISIONS-coding.md`;
 		const todoPath = `${planDir}TODO-coding.md`;
 		const progressPath = `${planDir}PROGRESS-coding.md`;
 		const reportPath = `${planDir}REPORT-coding.md`;
-		const webResearch = cfg.web_research ?? true;
+		// A confined run has no web tools, so its prompts mustn't offer them.
+		const webResearch = !confined && (cfg.web_research ?? true);
 
 		// Stage 0 — Preflight: the last human checkpoint. Resolve every open
 		// decision via the question modal, record them, and get a structured
@@ -390,7 +399,9 @@ async function runPipeline(ctx: JobRunContext, refusals: BoundaryRefusal[]): Pro
 		// night. It also fails fast on broken git config before a decompose
 		// turn burns minutes of inference.
 		abortIfCancelled();
-		const signingFallback = cfg.signing_fallback ?? 'unsigned';
+		// The sandbox hides the signing agent's socket, so a confined run's
+		// commits are unsigned from the first.
+		const signingFallback = confined ? 'unsigned' : (cfg.signing_fallback ?? 'unsigned');
 		const git: GitPolicy = { enabled: cfg.use_git !== false, fallback: signingFallback };
 		// Skipped wholesale when git is off: ensureGitBaseline would otherwise
 		// `git init` a directory the user never asked to version.
@@ -1278,7 +1289,8 @@ function execInWorkdir(
 		// Route through the session's shell selection (WSL/PowerShell on
 		// Windows); null on Linux/macOS → host default shell.
 		shell: getSettings().shellSelection,
-		memoryLimitPercent: commandMemoryLimitPercent()
+		memoryLimitPercent: commandMemoryLimitPercent(),
+		sandbox: commandSandboxFor(ctx.job)
 	});
 }
 

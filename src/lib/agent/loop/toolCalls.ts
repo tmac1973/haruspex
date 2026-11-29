@@ -209,6 +209,7 @@ export async function executeToolCalls(
 				shellSessionId: ctx.shellSessionId,
 				codeSessionId: ctx.codeSessionId,
 				jobRunId: ctx.jobRunId,
+				shellSandbox: ctx.shellSandbox,
 				requester: ctx.requester,
 				codeReadOnly: ctx.codeReadOnly,
 				codeRemote: ctx.codeRemote,

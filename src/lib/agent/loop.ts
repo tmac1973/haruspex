@@ -13,6 +13,7 @@
  * `loop/nudges.ts`.
  */
 
+import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { FeedbackTurn } from '#lib/harnessFeedback/report.ts';
 import type { SubtaskState, SubtaskStops } from '#lib/code/subtask.ts';
 import type { TurnSkills } from '#lib/skills/turn.ts';
@@ -209,6 +210,8 @@ export interface AgentLoopOptions {
 	codeSessionId?: string;
 	/** The job run this turn belongs to; see ToolContext.jobRunId. */
 	jobRunId?: number;
+	/** The sandbox for this turn's commands; see ToolContext.shellSandbox. */
+	shellSandbox?: CommandSandbox;
 	/** Who is asking in an approval prompt; see ToolContext.requester. */
 	requester?: () => string;
 	/** A read-only Code session; see ToolContext.codeReadOnly. */

@@ -182,6 +182,7 @@ export interface LoopContext {
 	shellSessionId: number | null;
 	codeSessionId?: string;
 	jobRunId?: number;
+	shellSandbox?: ToolContext['shellSandbox'];
 	requester?: ToolContext['requester'];
 	codeReadOnly: boolean;
 	codeRemote: boolean;
@@ -369,6 +370,7 @@ export function buildLoopContext(options: AgentLoopOptions): LoopContext {
 		shellSessionId: options.shellSessionId ?? null,
 		codeSessionId: options.codeSessionId,
 		jobRunId: options.jobRunId,
+		shellSandbox: options.shellSandbox,
 		requester: options.requester,
 		codeReadOnly: options.codeReadOnly ?? false,
 		codeRemote: options.codeRemote ?? false,
