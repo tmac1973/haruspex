@@ -1,5 +1,6 @@
 fn main() {
     google_oauth_client();
+    github_oauth_client();
     shipped_skills();
     let commands = app_commands();
     let withheld = withheld_from_agentless_windows(commands);
@@ -183,17 +184,35 @@ fn shipped_skills() {
 /// missing path reruns this script on every build, so after adding the file
 /// for the first time, touch this one.
 fn google_oauth_client() {
-    let path = "google-oauth.json";
+    oauth_client(
+        "google-oauth.json",
+        "HARUSPEX_GOOGLE_CLIENT_ID",
+        "HARUSPEX_GOOGLE_CLIENT_SECRET",
+    );
+}
+
+/// Compile in Haruspex's GitHub OAuth app, for signing in to GitHub's hosted
+/// MCP server, which lets no app register itself (`github-oauth.json`,
+/// gitignored, same shape as Google's; see `docs/github-sign-in.md`).
+/// Without it, GitHub's hosted server asks the user for their own app.
+fn github_oauth_client() {
+    oauth_client(
+        "github-oauth.json",
+        "HARUSPEX_GITHUB_CLIENT_ID",
+        "HARUSPEX_GITHUB_CLIENT_SECRET",
+    );
+}
+
+/// Pass `{ "clientId", "clientSecret" }` from `path`, when it exists, to the
+/// crate as two compile-time environment variables.
+fn oauth_client(path: &str, id_var: &str, secret_var: &str) {
     let Ok(text) = std::fs::read_to_string(path) else {
         return;
     };
     println!("cargo:rerun-if-changed={path}");
     let json: serde_json::Value =
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path} is not valid JSON: {e}"));
-    for (field, var) in [
-        ("clientId", "HARUSPEX_GOOGLE_CLIENT_ID"),
-        ("clientSecret", "HARUSPEX_GOOGLE_CLIENT_SECRET"),
-    ] {
+    for (field, var) in [("clientId", id_var), ("clientSecret", secret_var)] {
         let value = json
             .get(field)
             .and_then(|v| v.as_str())

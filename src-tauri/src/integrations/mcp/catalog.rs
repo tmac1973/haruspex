@@ -1200,6 +1200,24 @@ mod tests {
     }
 
     #[test]
+    fn hosted_github_reads_what_the_token_server_reads() {
+        let catalog = load().unwrap();
+        let hosted = catalog.entry("github-hosted").unwrap();
+        assert_eq!(
+            hosted.acquisition,
+            Acquisition::Remote {
+                url: "https://api.githubcopilot.com/mcp/".into()
+            }
+        );
+        // All nine were among the 46 tools, each marked read-only, in the
+        // live sign-in of 2026-11-29 (#1452).
+        assert_eq!(
+            hosted.default_tools,
+            catalog.entry("github").unwrap().default_tools
+        );
+    }
+
+    #[test]
     fn every_entry_has_an_icon() {
         for entry in load().unwrap().entries {
             assert!(entry.icon.is_some(), "entry {} has no icon", entry.id);

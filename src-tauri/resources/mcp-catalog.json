@@ -66,6 +66,33 @@
       }
     },
     {
+      "id": "github-hosted",
+      "name": "GitHub (sign in)",
+      "description": "Search and read your repositories, issues and pull requests through GitHub's hosted server, signed in with your GitHub account. No token to create.",
+      "homepage": "https://github.com/github/github-mcp-server",
+      "icon": "code",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://api.githubcopilot.com/mcp/"
+      },
+      "defaultTools": [
+        "search_repositories",
+        "search_code",
+        "search_issues",
+        "get_file_contents",
+        "list_issues",
+        "issue_read",
+        "search_pull_requests",
+        "list_pull_requests",
+        "pull_request_read"
+      ],
+      "provenance": {
+        "maintainer": "GitHub",
+        "license": "Hosted service",
+        "firstParty": true
+      }
+    },
+    {
       "id": "google-workspace",
       "name": "Google Drive & Sheets",
       "description": "Search and read your Google Drive files, and read or update Google Sheets.",
