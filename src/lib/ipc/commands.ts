@@ -368,6 +368,7 @@ export const IPC = {
 	instance_identity: 'instance_identity',
 	job_worktree_branch: 'job_worktree_branch',
 	job_worktree_create: 'job_worktree_create',
+	job_worktree_push: 'job_worktree_push',
 	job_worktree_remove: 'job_worktree_remove',
 	lemonade_catalogue: 'lemonade_catalogue',
 	lemonade_json: 'lemonade_json',
