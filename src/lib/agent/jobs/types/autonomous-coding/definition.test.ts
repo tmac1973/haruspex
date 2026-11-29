@@ -25,6 +25,15 @@ describe('editor round trip', () => {
 		expect(saved.missing_models).toEqual(['tree']);
 	});
 
+	it('keeps a confined job confined, and writes nothing for one that is not', () => {
+		const confined = autonomousCodingJobType.configFromJob(
+			JSON.stringify({ plan_dir: 'plan/', confined: true })
+		);
+		expect(JSON.parse(autonomousCodingJobType.configToJson(confined)!).confined).toBe(true);
+		const plain = autonomousCodingJobType.configFromJob(JSON.stringify({ plan_dir: 'plan/' }));
+		expect(JSON.parse(autonomousCodingJobType.configToJson(plain)!)).not.toHaveProperty('confined');
+	});
+
 	it('writes none of them for a hand-made job', () => {
 		const state = autonomousCodingJobType.configFromJob(JSON.stringify({ plan_dir: 'plan/' }));
 		const saved = JSON.parse(autonomousCodingJobType.configToJson(state)!);

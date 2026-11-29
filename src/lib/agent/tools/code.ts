@@ -10,6 +10,7 @@ import {
 } from '#lib/agent/tools/_helpers.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { noteCommandRan, toolError, toolResult } from '#lib/agent/tools/types.ts';
+import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { ToolContext, ToolExecOutput } from '#lib/agent/tools/types.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { classifyShellRisk, type RiskMatch } from '#lib/shell/riskyCommands.ts';
@@ -139,6 +140,9 @@ async function ensureCommandApproved(
 /** Why this turn can't start a background command, or null when it can. */
 function backgroundRefusal(ctx: ToolContext): string | null {
 	if (ctx.subtask) return "Subtasks can't leave processes running; run it in the foreground.";
+	if (ctx.shellSandbox) {
+		return "This run's commands are sandboxed, and a background one can't be. Run it in the foreground.";
+	}
 	if (ctx.codeReadOnly) {
 		return 'Background commands are not available in a read-only session. Run it in the foreground, or describe what to run.';
 	}
@@ -205,7 +209,8 @@ async function runHostCommand(
 	cwd: string,
 	shell: ShellSelection | null,
 	timeoutSecs: number,
-	signal: AbortSignal | undefined
+	signal: AbortSignal | undefined,
+	sandbox: CommandSandbox | undefined
 ): Promise<RunCommandResult> {
 	const commandId = crypto.randomUUID();
 	if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -221,7 +226,8 @@ async function runHostCommand(
 			commandId,
 			// See `ctxShell`. Null → the host default shell.
 			shell,
-			memoryLimitPercent: commandMemoryLimitPercent()
+			memoryLimitPercent: commandMemoryLimitPercent(),
+			sandbox: sandbox ?? null
 		});
 	} finally {
 		signal?.removeEventListener('abort', onAbort);
@@ -318,10 +324,18 @@ registerTool({
 			}
 			// Drive the live PTY when in a shell session and integration is
 			// available; otherwise fall back to a one-shot capture.
-			if (ctx.shellSessionId != null && (await shouldUsePty(ctx))) {
+			// A sandboxed command never goes to the PTY, which runs outside it.
+			if (!ctx.shellSandbox && ctx.shellSessionId != null && (await shouldUsePty(ctx))) {
 				return toolResult(await runInPty(ctx.shellSessionId, command, timeoutSecs, ctx.signal));
 			}
-			const res = await runHostCommand(command, root, ctxShell(ctx), timeoutSecs, ctx.signal);
+			const res = await runHostCommand(
+				command,
+				root,
+				ctxShell(ctx),
+				timeoutSecs,
+				ctx.signal,
+				ctx.shellSandbox
+			);
 			noteCommandRan(ctx);
 			const out = await formatRunResult(res);
 			// The Code tab can hand the command to a Shell tab; elsewhere the user runs it.

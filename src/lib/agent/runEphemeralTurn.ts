@@ -15,6 +15,7 @@
  */
 
 import { mergeLeadingSystemMessages } from '#lib/api.ts';
+import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentLoopOptions, CallStats } from '#lib/agent/loop.ts';
 import type { ContextManagedInfo } from '#lib/agent/contextBudget.ts';
@@ -61,6 +62,8 @@ export interface EphemeralTurnOptions {
 	interactive?: boolean;
 	/** The job run this turn belongs to; see ToolContext.jobRunId. */
 	jobRunId?: number;
+	/** The sandbox for this turn's commands; see ToolContext.shellSandbox. */
+	shellSandbox?: CommandSandbox;
 	/** The conversation the turn is saved in; see ToolContext.conversationId. */
 	conversationId?: string;
 	/** Deferred families sent whole; see AgentLoopOptions.keepFamilies. */
@@ -273,6 +276,7 @@ export async function runEphemeralTurn(
 			slot: options.slot,
 			interactive: options.interactive,
 			jobRunId: options.jobRunId,
+			shellSandbox: options.shellSandbox,
 			conversationId: options.conversationId,
 			keepFamilies: options.keepFamilies,
 			notebookChat: options.notebookChat,

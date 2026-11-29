@@ -61,6 +61,19 @@ describe('planDirFromPicked', () => {
 	});
 });
 
+describe('parseAutonomousCodingConfig — confined', () => {
+	it('is unset for a job saved before it existed, which runs as it always did', () => {
+		expect(parseAutonomousCodingConfig(null).confined).toBeNull();
+		expect(parseAutonomousCodingConfig('{"plan_dir":"plan/x/"}').confined).toBeNull();
+		expect(parseAutonomousCodingConfig('{"confined":"yes"}').confined).toBeNull();
+	});
+
+	it('reads an explicit choice', () => {
+		expect(parseAutonomousCodingConfig('{"confined":true}').confined).toBe(true);
+		expect(parseAutonomousCodingConfig('{"confined":false}').confined).toBe(false);
+	});
+});
+
 describe('parseAutonomousCodingConfig — web_research', () => {
 	it('is unset when absent or not a boolean, so the default (on) applies', () => {
 		expect(parseAutonomousCodingConfig(null).web_research).toBeNull();

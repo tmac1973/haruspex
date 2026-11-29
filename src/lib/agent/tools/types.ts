@@ -1,3 +1,4 @@
+import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { RecallArchive } from '#lib/agent/recallArchive.ts';
 import type { BackendOverride, ChatMessage, ToolDefinition, Usage } from '#lib/api.ts';
 import type { SubtaskState, SubtaskStops } from '#lib/code/subtask.ts';
@@ -251,6 +252,12 @@ export interface ToolContext {
 	codeSessionId?: string;
 	/** The job run this turn belongs to, so its questions name it to a client elsewhere. */
 	jobRunId?: number;
+	/**
+	 * Run every `run_command` through this sandbox, and refuse what can't go
+	 * through it (a background command). Set by a confined coding run; absent
+	 * everywhere else.
+	 */
+	shellSandbox?: CommandSandbox;
 	/**
 	 * A notebook's own chat (the Notebooks tab): the notebook it works in.
 	 * Its changes are stamped "From notebook chat" (`#lib/notebooks/source.ts`).

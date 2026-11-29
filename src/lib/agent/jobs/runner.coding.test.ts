@@ -151,6 +151,45 @@ describe('jobs runner — autonomous coding', () => {
 		expect(writes).toContain('plan/x/PROGRESS-coding.md');
 	});
 
+	it("hands a confined job's turns the sandbox and the narrowed tools; an unconfined one neither", async () => {
+		const confined = JSON.stringify({ plan_dir: 'plan/x/', confined: true });
+		for (const [typeConfig, sandbox] of [
+			[confined, 'NoNetwork'],
+			[undefined, undefined]
+		] as const) {
+			mocks.runEphemeralTurn.mockClear();
+			mocks.getJob.mockResolvedValueOnce(
+				typeConfig ? codingJob({ type_config: typeConfig }) : codingJob()
+			);
+			wireGit();
+			const route = mocks.invoke.getMockImplementation()!;
+			mocks.invoke.mockImplementation(async (cmd: string, args?: Parameters<typeof route>[1]) =>
+				cmd === 'command_sandbox_probe' ? { available: true, reason: null } : route(cmd, args)
+			);
+			mocks.runEphemeralTurn.mockImplementation(codingTurns(() => 'done'));
+
+			const { enqueue, getCurrentRun } = await freshRunner();
+			await enqueue(1);
+			await settle(getCurrentRun);
+
+			expect(getCurrentRun()!.status).toBe('succeeded');
+			// eslint-disable-next-line @typescript-eslint/no-explicit-any
+			const turns = mocks.runEphemeralTurn.mock.calls.map(([o]: any[]) => o);
+			expect(turns.length).toBeGreaterThan(0);
+			for (const o of turns) {
+				expect(o.shellSandbox).toBe(sandbox);
+				const tools = [...(o.toolAllowlist ?? [])];
+				if (sandbox) {
+					expect(tools).not.toContain('web_search');
+					expect(tools.some((t: string) => t.startsWith('mcp__'))).toBe(false);
+				}
+			}
+			if (!sandbox) {
+				expect(turns.some((o) => [...(o.toolAllowlist ?? [])].includes('web_search'))).toBe(true);
+			}
+		}
+	});
+
 	it('falls back to unsigned commits when signing authorization is gone, and says so', async () => {
 		mocks.getJob.mockResolvedValueOnce(codingJob());
 		const commands = wireGit({ signFails: true });

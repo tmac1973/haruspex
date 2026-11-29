@@ -177,7 +177,8 @@ describe('registration barrel', () => {
 			asset_spec_path: null,
 			missing_assets: [],
 			models_spec_path: null,
-			missing_models: []
+			missing_models: [],
+			confined: false
 		});
 		expect(coding.configFromJob(null)).toEqual({
 			plan_dir: '',
@@ -191,7 +192,8 @@ describe('registration barrel', () => {
 			asset_spec_path: null,
 			missing_assets: [],
 			models_spec_path: null,
-			missing_models: []
+			missing_models: [],
+			confined: false
 		});
 		const json = coding.configToJson({
 			plan_dir: ' plan/x/ ',
