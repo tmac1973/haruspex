@@ -319,6 +319,13 @@ jobs:
             echo "::warning::GOOGLE_OAUTH_JSON is not set; this release has no Google sign-in."
           fi
 
+      # Every bundled Linux ELF's rpath must stay under $ORIGIN: an absolute
+      # build directory or an empty entry lets a local user plant a library.
+      - name: Check sidecar rpaths (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ./scripts/check-rpath.sh src-tauri/binaries
+
       - name: Build app
         shell: bash
         run: |
