@@ -52,9 +52,9 @@ export function leanOffers(name: string, fileWrites: boolean): boolean {
 /**
  * The most a lean Chat turn's schemas may add up to, in JSON characters.
  * `haruspex_docs` lists every guide page by name, so each new page adds about
- * ten: 9700 makes room for the `context` page and a few more.
+ * ten: 9800 makes room for the `mcp-servers` page (9711 with it) and a few more.
  */
-export const LEAN_SCHEMA_BUDGET_CHARS = 9700;
+export const LEAN_SCHEMA_BUDGET_CHARS = 9800;
 
 /** The same for Lean + files. */
 export const LEAN_WRITE_SCHEMA_BUDGET_CHARS = 12000;
