@@ -10,6 +10,7 @@ import { emailCall } from '#lib/agent/tools/email.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { draftStarted, draftFinished } from '#lib/home/draftsInFlight.svelte.ts';
 
 const SYSTEM_PROMPT =
 	'You write email replies for the user, in their voice. Write only the reply body: no subject line, no greeting placeholder like [Name], no signature block, and nothing before or after the reply.';
@@ -36,6 +37,15 @@ export interface DraftReplyOptions {
  * body the model writes. A Stop aborts the turn.
  */
 export async function draftReply(opts: DraftReplyOptions): Promise<EmailDraft> {
+	draftStarted();
+	try {
+		return await writeDraft(opts);
+	} finally {
+		draftFinished();
+	}
+}
+
+async function writeDraft(opts: DraftReplyOptions): Promise<EmailDraft> {
 	const reply = await emailCall<ReplyContext>(
 		'email_reply_context',
 		{ account: opts.account, messageId: opts.messageId },

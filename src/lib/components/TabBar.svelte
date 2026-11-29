@@ -7,6 +7,9 @@
 	} from '#lib/stores/activeTab.svelte.ts';
 	import { getOpenSessions } from '#lib/stores/code.svelte.ts';
 	import { isAnyChatBusy } from '#lib/stores/chat.svelte.ts';
+	import { anyShellTurnRunning } from '#lib/stores/shell.svelte.ts';
+	import { anyNotebookChatBusy } from '#lib/notebooks/notebookChat.svelte.ts';
+	import { anyDraftInFlight } from '#lib/home/draftsInFlight.svelte.ts';
 	import { getActiveRuns, getQueueDepth } from '#lib/agent/jobs/runner.svelte.ts';
 	import TasksChip from '#lib/components/tasks/TasksChip.svelte';
 
@@ -33,12 +36,21 @@
 	// A dot on Code while any session's turn runs or waits.
 	const codeBusy = $derived(getOpenSessions().some((s) => s.status !== 'idle'));
 
+	// A dot on Shell while any Shell assistant turn runs or waits.
+	const shellBusy = $derived(anyShellTurnRunning());
+
+	// A dot on Notebooks while any notebook's chat answers.
+	const notebooksBusy = $derived(anyNotebookChatBusy());
+
+	// A dot on Home while a Draft reply is being written.
+	const homeBusy = $derived(anyDraftInFlight());
+
 	const active = $derived(getActiveTab());
 
-	// Surface a small badge on the Jobs tab when work is in flight so
+	// A badge on Jobs while runs go, wait for you (needs input) or queue, so
 	// users in the Chat tab still see queue depth at a glance.
 	const jobsBadge = $derived.by(() => {
-		const running = getActiveRuns().filter((r) => r.status === 'running').length;
+		const running = getActiveRuns().length;
 		const queued = getQueueDepth();
 		if (running === 0 && queued === 0) return null;
 		if (running + queued > 1) return `${running + queued}`;
@@ -58,14 +70,23 @@
 			onclick={() => setActiveTab(tab.id)}
 		>
 			{tab.label}
+			{#if tab.id === 'home' && homeBusy}
+				<span class="badge" title="A reply is being drafted">●</span>
+			{/if}
 			{#if tab.id === 'chat' && chatBusy}
 				<span class="badge" title="A chat is working">●</span>
+			{/if}
+			{#if tab.id === 'notebooks' && notebooksBusy}
+				<span class="badge" title="A notebook chat is working">●</span>
 			{/if}
 			{#if tab.id === 'jobs' && jobsBadge !== null}
 				<span class="badge" title="Jobs running or queued">{jobsBadge}</span>
 			{/if}
 			{#if tab.id === 'code' && codeBusy}
 				<span class="badge" title="A Code session is working">●</span>
+			{/if}
+			{#if tab.id === 'shell' && shellBusy}
+				<span class="badge" title="A Shell turn is working">●</span>
 			{/if}
 		</button>
 	{/each}
