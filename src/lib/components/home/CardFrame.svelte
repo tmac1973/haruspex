@@ -4,7 +4,7 @@
 	 * "updated" time, and a menu to move, resize or remove it.
 	 */
 	import type { Snippet } from 'svelte';
-	import type { CardSize } from '#lib/home/cardTypes.ts';
+	import { cardSize, isTall, isWide, type CardSize } from '#lib/home/cardTypes.ts';
 
 	interface Props {
 		title: string;
@@ -56,6 +56,8 @@
 	}: Props = $props();
 
 	let menuOpen = $state(false);
+	const wide = $derived(isWide(size));
+	const tall = $derived(isTall(size));
 
 	function pick(action: () => void) {
 		menuOpen = false;
@@ -73,7 +75,7 @@
 	}}
 />
 
-<section class="card" class:wide={size === 'wide'} aria-label={title}>
+<section class="card" aria-label={title}>
 	<!-- The drag is for a pointer; the menu's Move up and Move down do it by keyboard. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<header class:grab={ongrab !== undefined} onpointerdown={ongrab}>
@@ -114,11 +116,11 @@
 						<button role="menuitem" onclick={() => pick(() => onmove?.(1))}>Move down</button>
 					{/if}
 					{#if arrangeable}
-						<button
-							role="menuitem"
-							onclick={() => pick(() => onresize?.(size === 'wide' ? 'normal' : 'wide'))}
-						>
-							{size === 'wide' ? 'Normal width' : 'Wide'}
+						<button role="menuitem" onclick={() => pick(() => onresize?.(cardSize(!wide, tall)))}>
+							{wide ? 'Normal width' : 'Wide'}
+						</button>
+						<button role="menuitem" onclick={() => pick(() => onresize?.(cardSize(wide, !tall)))}>
+							{tall ? 'Normal height' : 'Tall'}
 						</button>
 					{/if}
 					{#if arrangeable && notify !== null}

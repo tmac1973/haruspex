@@ -55,7 +55,7 @@ Each email, story, meeting and GitHub item has a **⋯** menu.
 
 ## Add, arrange and remove cards
 
-**Add card**, top right, adds a card at the end; drag a card by its title to move it. Cards are one height and scroll inside. One that needs an account or server first is greyed out; hover it to see what's missing. Each card's **⋯** menu has **Move up**, **Move down**, **Wide** (two columns) or **Normal width**, **Edit job** (its job's schedule and settings, in the Jobs tab) and **Remove**.
+**Add card**, top right, adds a card at the end; drag a card's title to move it. Cards scroll inside. One that needs an account or server first is greyed out; hover it to see why. Each card's **⋯** menu has **Move up**, **Move down**, **Wide** (two columns) or **Normal width**, **Tall** (two rows) or **Normal height**, **Edit job** (its job's schedule and settings, in Jobs) and **Remove**.
 
 The email and news cards make their own job, with a **Home** badge in the Jobs tab; **Use a job** in their form shows one of your jobs of that type instead, which stays yours. A card's job yields to chat and Code ("Waiting for model"), runs beside them on a spare parallel stream, and skips lean mode. **⋯ → Notify on new items** (off to start) sends a desktop notification naming what's new. Removing a card deletes a job it made unless you untick **Also delete the job**; a job of yours stays unless you tick it.
 
