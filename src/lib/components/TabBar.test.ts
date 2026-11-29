@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/svelte';
 
 const m = vi.hoisted(() => ({
@@ -6,7 +6,9 @@ const m = vi.hoisted(() => ({
 	code: false,
 	shell: false,
 	notebooks: false,
-	home: false
+	home: false,
+	runs: [] as { status: string }[],
+	queued: 0
 }));
 
 vi.mock('#lib/stores/activeTab.svelte.ts', () => ({
@@ -24,8 +26,8 @@ vi.mock('#lib/notebooks/notebookChat.svelte.ts', () => ({
 }));
 vi.mock('#lib/home/draftsInFlight.svelte.ts', () => ({ anyDraftInFlight: () => m.home }));
 vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
-	getActiveRuns: () => [],
-	getQueueDepth: () => 0
+	getActiveRuns: () => m.runs,
+	getQueueDepth: () => m.queued
 }));
 // A Svelte 5 component is a function; this one renders nothing.
 vi.mock('#lib/components/tasks/TasksChip.svelte', () => ({ default: () => {} }));
@@ -39,9 +41,20 @@ function dotted(): string[] {
 		.map((t) => t.textContent?.replace('●', '').trim() ?? '');
 }
 
+beforeEach(() => {
+	Object.assign(m, {
+		chat: false,
+		code: false,
+		shell: false,
+		notebooks: false,
+		home: false,
+		runs: [],
+		queued: 0
+	});
+});
+
 describe('TabBar', () => {
 	it('shows no dots when nothing runs', () => {
-		Object.assign(m, { chat: false, code: false, shell: false, notebooks: false, home: false });
 		render(TabBar);
 		expect(dotted()).toEqual([]);
 	});
@@ -50,5 +63,17 @@ describe('TabBar', () => {
 		Object.assign(m, { chat: true, code: true, shell: true, notebooks: true, home: true });
 		render(TabBar);
 		expect(dotted()).toEqual(['Home', 'Chat', 'Notebooks', 'Shell', 'Code']);
+	});
+
+	it('keeps the Jobs badge on while a run waits for you', () => {
+		Object.assign(m, { runs: [{ status: 'needs_input' }], queued: 0 });
+		render(TabBar);
+		expect(screen.getByTitle('Jobs running or queued').textContent).toBe('●');
+	});
+
+	it('counts running, waiting and queued runs together', () => {
+		Object.assign(m, { runs: [{ status: 'running' }, { status: 'needs_input' }], queued: 1 });
+		render(TabBar);
+		expect(screen.getByTitle('Jobs running or queued').textContent).toBe('3');
 	});
 });

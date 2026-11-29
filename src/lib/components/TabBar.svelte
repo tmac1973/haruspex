@@ -47,10 +47,10 @@
 
 	const active = $derived(getActiveTab());
 
-	// Surface a small badge on the Jobs tab when work is in flight so
+	// A badge on Jobs while runs go, wait for you (needs input) or queue, so
 	// users in the Chat tab still see queue depth at a glance.
 	const jobsBadge = $derived.by(() => {
-		const running = getActiveRuns().filter((r) => r.status === 'running').length;
+		const running = getActiveRuns().length;
 		const queued = getQueueDepth();
 		if (running === 0 && queued === 0) return null;
 		if (running + queued > 1) return `${running + queued}`;
