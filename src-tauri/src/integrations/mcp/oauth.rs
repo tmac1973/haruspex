@@ -750,6 +750,32 @@ mod tests {
         );
     }
 
+    /// The client ID metadata document the website serves. A server that
+    /// supports them fetches it by its URL, which is also the client ID, so a
+    /// document that names another URL, or a confidential client, is refused.
+    #[test]
+    fn the_client_metadata_document_names_itself_and_a_public_native_client() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../site/oauth/client.json")).unwrap();
+        assert_eq!(
+            doc["client_id"],
+            "https://haruspex.spronglehump.com/oauth/client.json"
+        );
+        assert_eq!(doc["client_name"], CLIENT_NAME);
+        assert_eq!(doc["token_endpoint_auth_method"], "none");
+        assert_eq!(doc["application_type"], "native");
+        // RFC 8252: a loopback redirect is registered without a port, and
+        // the port of each sign-in may vary.
+        assert_eq!(
+            doc["redirect_uris"],
+            serde_json::json!([format!("http://127.0.0.1{CALLBACK_PATH}")])
+        );
+        assert_eq!(
+            doc["grant_types"],
+            serde_json::json!(["authorization_code", "refresh_token"])
+        );
+    }
+
     #[test]
     fn tokens_are_kept_under_the_server_s_own_key() {
         assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
