@@ -12,6 +12,8 @@ import { formatTodayLong } from '#lib/utils/format.ts';
 import { GUIDE_PROMPT } from '#lib/guide/prompt.ts';
 import { feedbackPromptSection } from '#lib/harnessFeedback/prompt.ts';
 import { registeredMcpServerLabels } from '#lib/agent/tools/mcp.ts';
+import { sandboxOn } from '#lib/agent/tools/registry.ts';
+import { imageEntries } from '#lib/image/entries.ts';
 import { typedText } from '#lib/skills/content.ts';
 import { imageModelsPrompt } from '#lib/image/modelsPrompt.ts';
 import { toolIndexSection } from '#lib/agent/tools/_deferredLoaded.ts';
@@ -126,14 +128,34 @@ export interface SystemPromptOptions {
 	 * goes in their `load_tools` result (`familyNotes`).
 	 */
 	deferred?: DeferredFamily[];
+	/**
+	 * The names of every tool this turn is offered, deferred ones included
+	 * (`offeredToolNames`). With it, a section that teaches a tool is left out
+	 * unless the tool is here, so a job's allowlist or a remote guest's few
+	 * tools get no PYTHON SANDBOX or EMAIL section. Without it, each section
+	 * follows the setting that offers its tools.
+	 */
+	offered?: ReadonlySet<string>;
+}
+
+/** The tool names a turn is offered: those it sends and those it defers. */
+export function offeredToolNames(turn: {
+	tools: { function: { name: string } }[];
+	deferredTools?: DeferredFamily[];
+}): Set<string> {
+	const names = new Set(turn.tools.map((t) => t.function.name));
+	for (const family of turn.deferredTools ?? []) {
+		for (const schema of family.schemas) names.add(schema.function.name);
+	}
+	return names;
 }
 
 /** How to use the email tools: the EMAIL INTEGRATION rules. */
-export function emailNotes(): string {
+export function emailNotes(compose = hasSendableEmailAccount()): string {
 	return `- The user has connected email accounts. Only use email tools when explicitly asked about email.
 - Use email_list_recent first, then email_summarize_message on the 3-5 most important messages. Skip newsletters and automated notifications unless asked.
 - Use email_read_full only when the user needs verbatim text.${
-		hasSendableEmailAccount()
+		compose
 			? '\n- To write or reply to mail, use email_compose. It opens a draft the user reviews and sends themselves; say it was sent only when the result says so.'
 			: ''
 	}`;
@@ -150,7 +172,25 @@ const NO_PYTHON_DOCUMENTS =
 
 /** How to use the document tools: the rules the prompt gives when they are sent. */
 export function documentsNotes(): string {
-	return `- ${WRITE_FILE_RULE}\n- ${NO_PYTHON_DOCUMENTS}`;
+	return sandboxOn() ? `- ${WRITE_FILE_RULE}\n- ${NO_PYTHON_DOCUMENTS}` : `- ${WRITE_FILE_RULE}`;
+}
+
+/**
+ * What lean mode's prompt says needs it off: only what is set up, so a small
+ * model never sends the user to switch lean mode off for music that Settings
+ * has no backend for either.
+ */
+function leanNeedsOff(leanWrites: boolean): string {
+	return [
+		leanWrites ? 'spreadsheets, slides' : 'writing files',
+		...(sandboxOn() ? ['Python'] : []),
+		...(imageEntries().length > 0 ? ['pictures'] : []),
+		...(getSettings().musicBackendKind !== 'none' ? ['music'] : []),
+		'speech',
+		...(hasEnabledEmailAccount() ? ['email'] : []),
+		...(hasEnabledCalendarAccount() ? ['calendar'] : []),
+		'the Code or Shell tabs'
+	].join(', ');
 }
 
 /** The `haruspex_docs` line, for a turn offered the tool; empty otherwise. */
@@ -166,6 +206,9 @@ export function buildSystemPrompt(
 	const lean = opts.lean === true;
 	const leanWrites = lean && opts.leanFileWrites === true;
 	const deferred = new Set(opts.deferred?.map((f) => f.id));
+	const offered = opts.offered;
+	/** Whether the turn has this tool; true when the caller didn't say. */
+	const has = (name: string) => !offered || offered.has(name);
 	// The guide and the skills describe the whole app; a lean turn has a few
 	// of its tools, and a small model otherwise answers from the guide.
 	const leanSection = lean
@@ -174,11 +217,21 @@ export function buildSystemPrompt(
 LEAN MODE:
 - Lean mode is on (Settings → General → Lean mode). Your tools are the ones you were given: web search and pages, image search, reading ${leanWrites ? 'and writing text and document files' : 'files'} in the working folder, the Haruspex guide, memory and skills.
 - The guide describes the full app. When asked what you can do, answer from the tools you have, not from the guide.
-- If a request needs anything else (${leanWrites ? 'spreadsheets, slides' : 'writing files'}, Python, pictures, music, speech, email, calendar, the Code or Shell tabs), say that it needs lean mode turned off. Never say you tried a tool you don't have.`
+- If a request needs anything else (${leanNeedsOff(leanWrites)}), say that it needs lean mode turned off. Never say you tried a tool you don't have.`
 		: '';
-	const imagesSection = opts.includeImages ? getIncludeImagesPrompt({ lean }) : '';
+	// The image tools: offered, or set up when the caller didn't say.
+	const draws = offered
+		? ['generate_image', 'edit_image', 'upscale_image'].some((n) => offered.has(n))
+		: imageEntries().length > 0;
+	const imagesSection = opts.includeImages
+		? getIncludeImagesPrompt({ lean, drawn: draws && !lean })
+		: '';
 	const imageModelsSection =
-		opts.imageModels && !lean && !deferred.has('images') ? imageModelsPrompt() : '';
+		opts.imageModels && draws && !lean && !deferred.has('images') ? imageModelsPrompt() : '';
+	// The write rule names fs_write_document: a turn without it (a job's
+	// allowlist of reads) isn't told to write.
+	const writes = has('fs_write_document') || deferred.has('documents');
+	const sandbox = offered ? offered.has('run_python') : getSettings().sandboxEnabled;
 
 	const fsSection = workingDir
 		? `
@@ -190,21 +243,26 @@ FILESYSTEM ACCESS:
 					? 'Use fs_list_dir to see what files exist before reading specific files. When a request is about something a MORE TOOLS group covers, call load_tools first instead: those tools read their own files.'
 					: 'Use fs_list_dir first to see what files exist before reading specific files.'
 			}
-- Only use filesystem tools when the user explicitly asks to work with files.
+- Only use filesystem tools when the user explicitly asks to work with files.${
+				!lean && !writes
+					? ''
+					: `
 - ${
-				leanWrites
-					? LEAN_WRITE_FILE_RULE
-					: lean
-						? 'You can read files here but not create or change them. Put what the user asked for in your reply.'
-						: deferred.has('documents')
-							? 'When the user asks you to create a PDF, Word, OpenDocument, spreadsheet or slide file, load the documents tools, do your research and write the file with complete content IN THE SAME TURN. Do not dump the content as a chat message instead.'
-							: WRITE_FILE_RULE
+							leanWrites
+								? LEAN_WRITE_FILE_RULE
+								: lean
+									? 'You can read files here but not create or change them. Put what the user asked for in your reply.'
+									: deferred.has('documents')
+										? 'When the user asks you to create a PDF, Word, OpenDocument, spreadsheet or slide file, load the documents tools, do your research and write the file with complete content IN THE SAME TURN. Do not dump the content as a chat message instead.'
+										: WRITE_FILE_RULE
+						}`
 			}`
 		: '';
 
+	const readsEmail = hasEnabledEmailAccount() && has('email_list_recent');
 	const emailSection =
-		!lean && hasEnabledEmailAccount() && !deferred.has('email')
-			? `\n\nEMAIL INTEGRATION:\n${emailNotes()}`
+		!lean && readsEmail && !deferred.has('email')
+			? `\n\nEMAIL INTEGRATION:\n${emailNotes(hasSendableEmailAccount() && has('email_compose'))}`
 			: '';
 
 	// Named services beat a general instruction. "Prefer integrations" loses to
@@ -213,10 +271,10 @@ FILESYSTEM ACCESS:
 	// Email has its own section above with usage rules of its own, so it is
 	// named here only to put it in the same "prefer these" list.
 	const connected = [
-		...(hasEnabledEmailAccount() ? ['Email'] : []),
-		...(hasEnabledCalendarAccount() ? ['Calendar'] : []),
-		...(hasEnabledContactsAccount() ? ['Contacts'] : []),
-		...registeredMcpServerLabels()
+		...(readsEmail ? ['Email'] : []),
+		...(hasEnabledCalendarAccount() && has('calendar_list_events') ? ['Calendar'] : []),
+		...(hasEnabledContactsAccount() && has('contacts_search') ? ['Contacts'] : []),
+		...registeredMcpServerLabels(offered)
 	];
 	const integrationsSection =
 		!lean && connected.length > 0
@@ -228,7 +286,7 @@ CONNECTED INTEGRATIONS: ${connected.join(', ')}
 			: '';
 
 	const sandboxFsSection =
-		workingDir && getSettings().sandboxEnabled
+		workingDir && sandbox
 			? `
 - Working dir files: the user's working directory is mirrored into the sandbox before each run, and your writes are flushed back after. Natural Python file I/O — pd.read_csv('orders.csv'), open('notes.txt').read(), plt.savefig('plot.png'), pd.to_csv('out.csv'), etc. — just works. Both relative paths (resolved against the working dir) and absolute paths into the working dir resolve to the right bytes. Files larger than ~50 MB are not mirrored automatically; for those use fs_read_* / fs_write_* instead.`
 			: '';
@@ -237,7 +295,7 @@ CONNECTED INTEGRATIONS: ${connected.join(', ')}
 		role: 'system',
 		content: `You are Haruspex, a helpful, private AI assistant running on the user's computer.
 
-Today's date is ${today}. Your training data has a cutoff, so your memory of the world may be incomplete, wrong, or out of date.${guideSection(opts.guide)}${feedbackPromptSection(opts.feedback === true && !lean)}${leanSection}
+Today's date is ${today}. Your training data has a cutoff, so your memory of the world may be incomplete, wrong, or out of date.${guideSection(opts.guide && has('haruspex_docs'))}${feedbackPromptSection(opts.feedback === true && !lean && has('haruspex_feedback'))}${leanSection}
 
 SEARCH RULES:
 - Search before answering any question about the world — a person, place, animal, plant, organisation, product, event, or how something works. "Tell me about X" is one of these. Your recollection is not a source; a citation is.
@@ -255,7 +313,7 @@ INLINE CITATIONS:
 - Never invent a URL. Never cite a URL from an earlier turn.
 - The UI converts your [source](URL) links into numbered references [1], [2], [3] automatically — do NOT append a Sources or References section at the end.
 - Citations are mandatory for factual claims sourced from the web.${fsSection}${emailSection}${integrationsSection}${
-			!lean && getSettings().sandboxEnabled
+			!lean && sandbox
 				? `
 
 PYTHON SANDBOX:
@@ -351,9 +409,12 @@ export function injectMessageHints(
 				'synthesize the content, then write the file: fs_write_document for ' +
 				'.pdf/.docx/.odt, fs_write_spreadsheet for .xlsx/.ods, fs_write_slides ' +
 				'for .pptx/.odp. ' +
-				'Do NOT use run_python to generate the document — the dedicated ' +
-				'fs_write_* tools produce better output than fpdf2 / python-pptx ' +
-				'scripts. Do NOT paste the report as a chat message and expect the ' +
+				(sandboxOn()
+					? 'Do NOT use run_python to generate the document — the dedicated ' +
+						'fs_write_* tools produce better output than fpdf2 / python-pptx ' +
+						'scripts. '
+					: '') +
+				'Do NOT paste the report as a chat message and expect the ' +
 				'user to ask again in a follow-up — that wastes a round trip and ' +
 				'risks running out of context on the retry. After the write succeeds, ' +
 				'respond with a brief confirmation and the file path.'

@@ -263,6 +263,7 @@ fn set_metadata(metadata: &mut Mapping, req: &SkillWriteRequest) {
                 SkillNeed::Image => "image",
                 SkillNeed::Music => "music",
                 SkillNeed::Video => "video",
+                SkillNeed::VideoGen => "video-gen",
             })
             .collect();
         put_or_remove(metadata, "haruspex-needs", &words.join(" "));

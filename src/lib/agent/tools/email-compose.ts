@@ -24,7 +24,8 @@ import { ATTACH_FORMATS, composeAttachment } from '#lib/agent/tools/_emailAttach
 import type { ReplyContext } from '#lib/ipc/gen/ReplyContext.ts';
 import { toolInvokeError, waitOnUser } from '#lib/agent/tools/_helpers.ts';
 import { emailCall, resolveEmailAccounts } from '#lib/agent/tools/email.ts';
-import { registerTool } from '#lib/agent/tools/registry.ts';
+import { notebooksOn, registerTool } from '#lib/agent/tools/registry.ts';
+import type { ToolDefinition } from '#lib/api.ts';
 import { toolError, toolResult } from '#lib/agent/tools/types.ts';
 
 /** Addresses from an argument that may be a list or one comma-separated string. */
@@ -123,6 +124,34 @@ async function buildDraft(
 	};
 }
 
+const NOTEBOOK_SENTENCE = ' It can attach a notebook or a card from one.';
+const NOTEBOOK_PARAMS = ['attach_notebook', 'attach_card', 'notebook_format'];
+
+/** The schema without its notebook attachments, for a turn with no notebooks. */
+function withoutNotebooks(schema: ToolDefinition): ToolDefinition {
+	const params = schema.function.parameters as { properties: Record<string, unknown> };
+	const properties = { ...params.properties };
+	for (const name of NOTEBOOK_PARAMS) delete properties[name];
+	return {
+		...schema,
+		function: {
+			...schema.function,
+			description: schema.function.description.replace(NOTEBOOK_SENTENCE, ''),
+			parameters: { ...params, properties }
+		}
+	};
+}
+
+/** The notebook or card to attach; a string when it can't be. */
+function attachment(args: Record<string, unknown>): Promise<StagedFile | null | string> {
+	if (!notebooksOn() && (args.attach_notebook || args.attach_card)) {
+		return Promise.resolve(
+			'Notebooks are off (Settings → General → Notebooks tab), so none can be attached.'
+		);
+	}
+	return composeAttachment(args);
+}
+
 registerTool({
 	category: 'email',
 	schema: {
@@ -132,7 +161,8 @@ registerTool({
 			description:
 				'Open an email draft — a reply or a new message — for the user to review, edit and send. ' +
 				'It does not send anything itself: the user decides in a dialog, and the result says ' +
-				'whether they sent or discarded it. It can attach a notebook or a card from one.',
+				'whether they sent or discarded it.' +
+				NOTEBOOK_SENTENCE,
 			parameters: {
 				type: 'object',
 				properties: {
@@ -189,6 +219,8 @@ registerTool({
 			}
 		}
 	},
+	// A notebook to attach needs the Notebooks tab (Settings → General).
+	liveSchema: (schema) => (notebooksOn() ? schema : withoutNotebooks(schema)),
 	displayLabel: () => 'email draft',
 	async execute(args, ctx) {
 		// A person reviews every message. Nothing else is a substitute: not
@@ -210,7 +242,7 @@ registerTool({
 
 		let file: StagedFile | null | string;
 		try {
-			file = await composeAttachment(args);
+			file = await attachment(args);
 		} catch (e) {
 			if (ctx.signal?.aborted) throw e;
 			return toolResult(toolInvokeError('email_compose', e));

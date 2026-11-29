@@ -97,7 +97,8 @@ export function speechLine(readOnly: boolean | undefined): string {
 function mediaLines(opts: BuildCodePromptOpts): string {
 	const deferred = new Set(opts.deferred?.map((f) => f.id));
 	return [
-		deferred.has('assets') ? '' : assetLine(),
+		// make_asset writes into the project, so a read-only session has none.
+		deferred.has('assets') || opts.readOnly ? '' : assetLine(),
 		deferred.has('music') ? '' : musicLine(opts.readOnly),
 		deferred.has('speech') ? '' : speechLine(opts.readOnly)
 	].join('');

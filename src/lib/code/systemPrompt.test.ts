@@ -10,6 +10,9 @@ describe('Code tab prompt', () => {
 		expect(text).toContain('READ-ONLY');
 		expect(text).not.toContain('- fs_write_text');
 		expect(text).not.toContain('- fs_edit_text');
+		// make_asset writes into the project: a read-only session isn't offered it.
+		expect(text).not.toContain('make_asset');
+		expect(tab()).toContain('- make_asset');
 		expect(tab()).toContain('- fs_write_text');
 		expect(tab()).not.toContain('READ-ONLY');
 	});

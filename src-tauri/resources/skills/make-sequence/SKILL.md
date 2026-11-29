@@ -2,7 +2,7 @@
 name: make-sequence
 description: Turn an idea for a long generated video into a Video sequence job, asking the few questions its brief needs (length, look, sections, joins, music, narration, speakers) and opening the job in the Jobs tab for the user to run. Use when the user wants a generated video longer than one clip, a short film, an animated sequence, or a video made from a brief.
 metadata:
-  haruspex-needs: video
+  haruspex-needs: video video-gen
 ---
 
 # Making a video sequence

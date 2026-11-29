@@ -18,13 +18,15 @@ import type { ImageBackendKind } from '#lib/image/types.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { videoToolsOn } from '#lib/video/binaries.ts';
+import { videoEntries } from '#lib/videogen/entries.ts';
 import { leanOffers } from '#lib/agent/tools/_leanProfile.ts';
 
 /** Why each need is unmet, in the words Settings uses. */
 const UNMET: Record<SkillNeed, string> = {
 	image: 'Needs an image backend: Settings → Image generation.',
 	music: 'Needs a music backend: Settings → Music generation.',
-	video: 'Needs the video tools on and ffmpeg, ffprobe and melt found: Settings → Video editing.'
+	video: 'Needs the video tools on and ffmpeg, ffprobe and melt found: Settings → Video editing.',
+	'video-gen': 'Needs a video model: Settings → Video generation.'
 };
 
 /** The image backend as Settings → Image generation names it. */
@@ -41,6 +43,7 @@ function met(need: SkillNeed): boolean {
 	const s = getSettings();
 	if (need === 'image') return imageEntries().length > 0;
 	if (need === 'music') return s.musicBackendKind !== 'none';
+	if (need === 'video-gen') return videoEntries().length > 0;
 	return videoToolsOn();
 }
 

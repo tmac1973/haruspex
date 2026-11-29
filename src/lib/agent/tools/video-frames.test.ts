@@ -16,6 +16,8 @@ import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { parseFrames, parseStill } from './video-frames';
 import { _setVideoBinariesForTests } from '#lib/video/binaries.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
+import { updateSettings } from '#lib/stores/settings.ts';
+import { videoModel } from '#lib/testing/videoModels.ts';
 
 const found = { path: '/usr/bin/x', version: 'x', source: 'path' as const };
 
@@ -127,8 +129,17 @@ describe('video_still', () => {
 		expect(out.result).toContain(
 			'Saved the last frame as ep1/.haruspex/stills/a-last.png (1280×720).'
 		);
-		expect(out.result).toContain('start_image');
+		// No video model in Settings, so generate_video isn't named.
+		expect(out.result).not.toContain('generate_video');
 		expect(ctx.pendingImages).toHaveLength(1);
 		expect(out.artifacts?.[0]).toMatchObject({ kind: 'image', mime: 'image/jpeg' });
+
+		updateSettings({ videoModels: [videoModel('llama-toolchest', { model: 'ltx' })] });
+		try {
+			const again = await executeTool('video_still', { path: 'ep1/a.mp4', episode: 'ep1' }, ctx);
+			expect(again.result).toContain('start_image or end_image in generate_video');
+		} finally {
+			updateSettings({ videoModels: [] });
+		}
 	});
 });

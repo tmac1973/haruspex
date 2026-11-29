@@ -18,6 +18,7 @@ import type { FrameRequest } from '#lib/ipc/gen/FrameRequest.ts';
 import type { StillRequest } from '#lib/ipc/gen/StillRequest.ts';
 import type { StillWritten } from '#lib/ipc/gen/StillWritten.ts';
 import { videoHashFromUrl } from '#lib/videogen/url.ts';
+import { videoEntries } from '#lib/videogen/entries.ts';
 import { parsedFiniteOrNull, trimmedOrNull } from '#lib/utils/coerce.ts';
 
 const MAX_FRAMES = 16;
@@ -88,7 +89,10 @@ async function still(args: Record<string, unknown>, ctx: ToolContext) {
 		return {
 			result:
 				`Saved the ${which} frame as ${made.path} (${made.width}×${made.height}).` +
-				` Use it as start_image or end_image in generate_video.` +
+				// Only where generate_video is offered: a video model, someone there.
+				(ctx.interactive && videoEntries().length > 0
+					? ' Use it as start_image or end_image in generate_video.'
+					: '') +
 				(shows ? ' A preview follows.' : ''),
 			artifacts: [
 				{

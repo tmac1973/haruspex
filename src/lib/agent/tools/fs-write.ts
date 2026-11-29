@@ -9,7 +9,7 @@ import {
 	wslDistroArg
 } from '#lib/agent/tools/_helpers.ts';
 import { resolveShellPath } from '#lib/utils/shellPath.ts';
-import { registerTool, registerToolAlias } from '#lib/agent/tools/registry.ts';
+import { registerTool, registerToolAlias, sandboxOn } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult } from '#lib/agent/tools/types.ts';
 import type { ToolContext, ToolExecOutput } from '#lib/agent/tools/types.ts';
 import { IMAGE_EXT_RE } from '#lib/agent/tools/fs-read.ts';
@@ -662,7 +662,7 @@ function validateSheet(raw: unknown, sheetNum: number): string | null {
 				const headerName = String(header[col]).trim();
 				return (
 					`Sheet ${sheetNum} column "${headerName}" is entirely blank in every data row. ` +
-					`Compute the values for that column first (e.g. via run_python) and pass them as actual cell strings — the tool does not fill them in for you.`
+					`Compute the values for that column first and pass them as actual cell strings — the tool does not fill them in for you.`
 				);
 			}
 		}
@@ -712,8 +712,8 @@ function validateTextContent(args: Record<string, unknown>, label: string): stri
 	const content = args.content;
 	if (typeof content !== 'string' || content.trim().length === 0) {
 		return (
-			`${label} requires non-empty content. Compose the text (e.g. via run_python or directly) ` +
-			`and pass it as the content argument — the tool does not generate content for you.`
+			`${label} requires non-empty content. Compose the text and pass it ` +
+			`as the content argument — the tool does not generate content for you.`
 		);
 	}
 	return null;
@@ -1138,6 +1138,9 @@ function slidesWriteExecutor() {
 
 // --- Registration ---
 
+/** The spreadsheet description's pointer to the sandbox, left out without it. */
+const PYTHON_HINT = ' (e.g. with run_python)';
+
 registerTool({
 	category: 'fs',
 	schema: {
@@ -1223,8 +1226,7 @@ registerTool({
 		type: 'function',
 		function: {
 			name: 'fs_write_spreadsheet',
-			description:
-				'Create an Excel (.xlsx) or LibreOffice (.ods) spreadsheet. The path\'s extension picks the format; use .ods only when the user asks for it. Compute the data first (e.g. with run_python) and pass every row: the tool fills in nothing. Example: sheets=[{name:"Data",rows:[["N","F(N)"],["1","0"],["2","1"]]}].',
+			description: `Create an Excel (.xlsx) or LibreOffice (.ods) spreadsheet. The path's extension picks the format; use .ods only when the user asks for it. Compute the data first${PYTHON_HINT} and pass every row: the tool fills in nothing. Example: sheets=[{name:"Data",rows:[["N","F(N)"],["1","0"],["2","1"]]}].`,
 			parameters: {
 				type: 'object',
 				properties: {
@@ -1235,6 +1237,17 @@ registerTool({
 			}
 		}
 	},
+	// run_python is named only where the turn has it: Chat with the sandbox on.
+	liveSchema: (schema, opts) =>
+		sandboxOn() && !opts.codeMode && !opts.shellMode
+			? schema
+			: {
+					...schema,
+					function: {
+						...schema.function,
+						description: schema.function.description.replace(PYTHON_HINT, '')
+					}
+				},
 	displayLabel: labelArg('path'),
 	execute: spreadsheetWriteExecutor()
 });

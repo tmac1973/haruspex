@@ -168,7 +168,7 @@ describe('create_skill and update_skill', () => {
 		});
 		client.draftSkill.mockClear();
 		const out = await executeTool('create_skill', { ...createArgs, needs: ['lasers'] }, ctx());
-		expect(out.result).toContain('needs takes image, music, video; not \\"lasers');
+		expect(out.result).toContain('needs takes image, music, video, video-gen; not \\"lasers');
 		expect(client.draftSkill).not.toHaveBeenCalled();
 	});
 

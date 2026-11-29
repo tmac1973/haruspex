@@ -21,7 +21,6 @@ import {
 	type TurnTools,
 	type TurnToolsInput
 } from '#lib/agent/loop/turnTools.ts';
-import type { DeferredFamily } from '#lib/agent/tools/types.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { withoutRecalls } from '#lib/agent/recallArchive.ts';
 import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
@@ -41,7 +40,8 @@ import {
 import {
 	buildSystemPrompt,
 	looksLikeFileOutputRequest,
-	injectMessageHints
+	injectMessageHints,
+	offeredToolNames
 } from '#lib/agent/systemPrompt.ts';
 import { diagnoseEmptyResponse } from '#lib/agent/diagnostics.ts';
 import { beginTurn, logDebug, privateTextForLog } from '#lib/debugLog.ts';
@@ -1257,7 +1257,7 @@ function buildApiPrompt(
 	exhaustive: boolean,
 	memorySection: string,
 	skillsSection = '',
-	deferred?: DeferredFamily[]
+	turnTools?: TurnTools
 ): ChatMessage[] {
 	// From the latest summary on (`chatModelView`): what came before it is
 	// in the summary, and stays in the chat only for the reader.
@@ -1278,7 +1278,8 @@ function buildApiPrompt(
 			feedback: true,
 			lean: getSettings().leanMode,
 			leanFileWrites: getSettings().leanFileWrites,
-			deferred
+			deferred: turnTools?.deferredTools,
+			offered: turnTools && offeredToolNames(turnTools)
 		}),
 		...(unanswered ? withNotice(historyMessages, unanswered) : historyMessages)
 	];
@@ -1860,7 +1861,7 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 			exhaustive,
 			renderMemorySection(recalled),
 			skillsPromptSection(skills),
-			turnTools.deferredTools
+			turnTools
 		);
 
 		run.waitingForSlot = true;

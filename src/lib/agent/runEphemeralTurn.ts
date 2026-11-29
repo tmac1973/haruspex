@@ -23,7 +23,12 @@ import type { SamplingParams } from '#lib/stores/settings.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact, LintIssue, ToolContext } from '#lib/agent/tools/index.ts';
 import { runTurnCore } from '#lib/agent/runTurn.ts';
-import { buildSystemPrompt, looksLikeFileOutputRequest } from '#lib/agent/systemPrompt.ts';
+import {
+	buildSystemPrompt,
+	looksLikeFileOutputRequest,
+	offeredToolNames
+} from '#lib/agent/systemPrompt.ts';
+import { resolveTurnTools, type TurnTools } from '#lib/agent/loop/turnTools.ts';
 import { finalizeStreamText } from '#lib/markdown.ts';
 import { formatTodayLong } from '#lib/utils/format.ts';
 
@@ -226,6 +231,29 @@ export function ambientContextNote(opts: {
 	return lines.join('\n');
 }
 
+/**
+ * The turn's tools, decided before the prompt when the turn uses the default
+ * one: that prompt describes the tools the turn has, so a job's allowlist of
+ * reads, or a remote guest's web tools, is not told about Python or email it
+ * can't use. The loop gets the same list. Undefined with a prompt of its own.
+ */
+function defaultPromptTools(options: EphemeralTurnOptions): TurnTools | undefined {
+	if (options.systemPrompt != null) return undefined;
+	return resolveTurnTools({
+		messages: [...(options.history ?? []), { role: 'user', content: options.userMessage }],
+		workingDir: options.workingDir,
+		deepResearch: options.deepResearch ?? false,
+		visionSupported: options.visionSupported ?? true,
+		interactive: options.interactive,
+		toolAllowlist: options.toolAllowlist,
+		forceFinalTool: options.forceFinalTool,
+		feedback: options.feedback,
+		conversationId: options.conversationId,
+		keepFamilies: options.keepFamilies,
+		backend: options.backend
+	});
+}
+
 export async function runEphemeralTurn(
 	options: EphemeralTurnOptions
 ): Promise<EphemeralTurnResult> {
@@ -233,6 +261,7 @@ export async function runEphemeralTurn(
 	// compaction summary of its own, and two system messages in a row are
 	// rejected by strict chat templates (vLLM: "System message must be at the
 	// beginning.").
+	const turnTools = defaultPromptTools(options);
 	const messages: ChatMessage[] = mergeLeadingSystemMessages([
 		options.systemPrompt != null
 			? {
@@ -244,7 +273,11 @@ export async function runEphemeralTurn(
 							writeRoot: options.writeRoot
 						})
 				}
-			: buildSystemPrompt(options.workingDir, { guide: options.guidePrompt }),
+			: buildSystemPrompt(options.workingDir, {
+					guide: options.guidePrompt,
+					deferred: turnTools?.deferredTools,
+					offered: turnTools && offeredToolNames(turnTools)
+				}),
 		...(options.history ?? []),
 		{ role: 'user', content: options.userMessage }
 	]);
@@ -258,6 +291,7 @@ export async function runEphemeralTurn(
 	return runTurnCore(
 		{
 			messages,
+			turnTools,
 			workingDir: options.workingDir,
 			contextSize: options.contextSize,
 			// Left undefined unless the caller pinned one: `buildLoopContext`
