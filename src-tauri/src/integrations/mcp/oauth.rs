@@ -454,6 +454,95 @@ mod tests {
         assert!(params.contains_key("state"));
     }
 
+    /// The whole sign-in against a real server, by hand: opens your browser,
+    /// waits for you to approve Haruspex, trades the code, keeps the tokens,
+    /// connects through the signed-in transport and lists the tools, then
+    /// refreshes the token and connects again. Signs out at the end.
+    ///
+    /// Defaults to Linear; set `HARUSPEX_LIVE_MCP_URL` for another server.
+    /// The tokens go through the real secret store (the keychain when it
+    /// works) under a throwaway server id, and are deleted afterwards.
+    ///
+    /// `cargo test live_full_sign_in -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "opens a browser and needs a person to approve"]
+    async fn live_full_sign_in() {
+        let url = std::env::var("HARUSPEX_LIVE_MCP_URL")
+            .unwrap_or_else(|_| "https://mcp.linear.app/mcp".into());
+        let id = format!("live-sign-in-{}", uuid::Uuid::new_v4());
+        let data = tempfile::tempdir().unwrap();
+        crate::secrets::init(data.path().to_path_buf());
+
+        let outcome = live_sign_in_and_use(&url, &id).await;
+        sign_out(&id).await.unwrap();
+        assert!(
+            SecretCredentialStore::new(&id)
+                .load()
+                .await
+                .unwrap()
+                .is_none(),
+            "signing out left the tokens behind"
+        );
+        outcome.unwrap();
+    }
+
+    async fn live_sign_in_and_use(url: &str, id: &str) -> Result<(), String> {
+        let auto = ProxyUse::Auto;
+        if !needs_sign_in(url, None, None, auto).await {
+            return Err(format!("{url} did not ask for a sign-in"));
+        }
+        eprintln!("Approve Haruspex in the browser window that opens (5 minutes)…");
+        sign_in(id, url, "Live test", None, auto).await?;
+        let stored = SecretCredentialStore::new(id)
+            .load()
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("no tokens were saved")?;
+        eprintln!(
+            "signed in: client {}, scopes {:?}, refresh token: {}",
+            stored.client_id,
+            stored.granted_scopes,
+            // oauth2's accessor is on a trait rmcp does not re-export.
+            serde_json::to_value(&stored.token_response)
+                .ok()
+                .is_some_and(|v| v.get("refresh_token").is_some())
+        );
+
+        let connect_and_list = |round: &'static str| async move {
+            let supervisor = super::super::McpSupervisor::new(None);
+            let manager = signed_in_manager(url, id, "Live test", None, auto).await?;
+            let http = super::super::http::HttpConfig::bearer(url, None);
+            supervisor
+                .connect_remote(id, &http, Some(manager), None, auto)
+                .await?;
+            let tools = supervisor.list_tools(id).await?;
+            let _ = supervisor.stop(id).await;
+            if tools.is_empty() {
+                return Err(format!("{round}: the server listed no tools"));
+            }
+            let names: Vec<_> = tools.iter().take(8).map(|t| t.name.as_str()).collect();
+            eprintln!("{round}: {} tools, e.g. {names:?}", tools.len());
+            Ok::<(), String>(())
+        };
+        connect_and_list("first connection").await?;
+        if needs_sign_in(url, Some(id), None, auto).await {
+            return Err("still asked for a sign-in after signing in".into());
+        }
+
+        let manager = signed_in_manager(url, id, "Live test", None, auto).await?;
+        match manager.refresh_token().await {
+            Ok(_) => {
+                eprintln!("refreshed the token");
+                connect_and_list("after the refresh").await?;
+            }
+            Err(AuthError::AuthorizationRequired) => {
+                eprintln!("the server gave no refresh token, so there is nothing to refresh");
+            }
+            Err(e) => return Err(format!("refresh failed: {e}")),
+        }
+        Ok(())
+    }
+
     /// Hugging Face answers an anonymous `initialize`, so it is not offered a
     /// sign-in. `cargo test oauth::tests::live -- --ignored`.
     #[tokio::test]
