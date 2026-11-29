@@ -114,13 +114,42 @@ export function badRepo(repos: string[]): string | null {
 
 // ── The server ──────────────────────────────────────────────────────────
 
-/** The first configured MCP server from the catalog's GitHub entry, enabled or not. */
+/**
+ * The GitHub MCP server these features read through, enabled or not: the
+ * catalog's token-based GitHub entry, or else GitHub (sign in), the hosted
+ * server, which answers the same tools (#1452). The token-based one wins
+ * when both are set up, as it always has.
+ */
 export function githubServer(): McpServerConfig | null {
+	const servers = getSettings().integrations.mcp.servers;
 	return (
-		getSettings().integrations.mcp.servers.find(
-			(s) => s.source.kind === 'catalog' && s.source.entryId === 'github'
-		) ?? null
+		servers.find((s) => s.source.kind === 'catalog' && s.source.entryId === 'github') ??
+		servers.find((s) => s.source.kind === 'remote' && s.source.entryId === GITHUB_HOSTED_ENTRY) ??
+		null
 	);
+}
+
+/** The catalog id of GitHub (sign in), the hosted server. */
+export const GITHUB_HOSTED_ENTRY = 'github-hosted';
+
+/**
+ * `issue_read` `get`'s issue. The pinned github-mcp-server (v1.12.0) returns
+ * its fields at the top level; the hosted server, a newer one, wraps them as
+ * `{ issue, method }`. Both are read.
+ */
+export function issueOf<T>(reply: unknown): T {
+	const wrapped = (reply as { issue?: unknown } | null)?.issue;
+	return (wrapped && typeof wrapped === 'object' ? wrapped : reply) as T;
+}
+
+/**
+ * `issue_read` `get_comments`'s comments: a bare array from v1.12.0,
+ * `{ comments, method }` from the hosted server.
+ */
+export function commentsOf<T>(reply: unknown): T[] {
+	if (Array.isArray(reply)) return reply as T[];
+	const wrapped = (reply as { comments?: unknown } | null)?.comments;
+	return Array.isArray(wrapped) ? (wrapped as T[]) : [];
 }
 
 /** Why the card can't read GitHub now, or null when the server is running. */
@@ -192,7 +221,7 @@ interface ListIssuesReply {
 	}[];
 }
 
-/** `issue_read` `get_comments`: a bare array. */
+/** `issue_read` `get_comments`, once `commentsOf` unwraps it. */
 type CommentsReply = { user?: { login?: string } }[];
 
 /** `search_pull_requests`: the REST search response as GitHub sends it. */
@@ -326,13 +355,14 @@ async function fetchIssues(
 
 async function commentedOn(issue: GitHubItem, login: string): Promise<boolean> {
 	const [owner, repo] = issue.repo.split('/');
-	const comments = await callTool<CommentsReply>('issue_read', {
+	const reply = await callTool<unknown>('issue_read', {
 		method: 'get_comments',
 		owner,
 		repo,
 		issue_number: issue.number,
 		perPage: 100
 	});
+	const comments = commentsOf<CommentsReply[number]>(reply);
 	return comments.some((c) => same(c.user?.login ?? '', login));
 }
 
@@ -388,13 +418,13 @@ export async function fetchGitHub(
 /** An issue's body, for Work on this. */
 export async function readIssueBody(repo: string, number: number): Promise<string> {
 	const [owner, name] = repo.split('/');
-	const issue = await callTool<{ body?: string }>('issue_read', {
+	const reply = await callTool<unknown>('issue_read', {
 		method: 'get',
 		owner,
 		repo: name,
 		issue_number: number
 	});
-	return issue.body ?? '';
+	return issueOf<{ body?: string }>(reply).body ?? '';
 }
 
 export function _resetForTests(): void {

@@ -38,7 +38,10 @@ vi.mock('#lib/stores/mcpServers.svelte.ts', () => ({
 import {
 	DEFAULT_GITHUB_CONFIG,
 	_resetForTests,
+	commentsOf,
 	fetchGitHub,
+	githubServer,
+	issueOf,
 	issuesFrom,
 	parseOutcome,
 	prQuery,
@@ -259,6 +262,52 @@ describe('pull requests', () => {
 		expect(out.items.map((i) => i.id)).toEqual(['PR_kwDOabc']);
 		expect(m.calls.map((c) => c.name)).toEqual(['get_me', 'search_pull_requests']);
 		expect(m.calls[1].arguments).toMatchObject({ sort: 'updated', order: 'desc', perPage: 5 });
+	});
+});
+
+describe('GitHub (sign in), the hosted server', () => {
+	const hosted = {
+		id: 'gh-hosted',
+		enabled: true,
+		source: { kind: 'remote', url: 'https://api.githubcopilot.com/mcp/', entryId: 'github-hosted' }
+	};
+
+	it('is found when it is the only GitHub server, and the token-based one wins', () => {
+		m.servers = [hosted as Partial<McpServerConfig>];
+		expect(githubServer()?.id).toBe('gh-hosted');
+		m.servers = [hosted, github] as Partial<McpServerConfig>[];
+		expect(githubServer()?.id).toBe('gh');
+		// A remote server added by URL is not taken for GitHub.
+		m.servers = [
+			{ ...hosted, source: { kind: 'remote', url: 'https://x.test/mcp' } }
+		] as Partial<McpServerConfig>[];
+		expect(githubServer()).toBeNull();
+	});
+
+	// Its issue_read wraps what v1.12.0 returns bare (seen 2026-11-29, #1452).
+	it('reads an issue and its comments in either shape', () => {
+		expect(issueOf({ issue: { title: 'T' }, method: 'get' })).toEqual({ title: 'T' });
+		expect(issueOf({ title: 'T' })).toEqual({ title: 'T' });
+		expect(commentsOf({ comments: [{ id: 1 }], method: 'get_comments' })).toEqual([{ id: 1 }]);
+		expect(commentsOf([{ id: 1 }])).toEqual([{ id: 1 }]);
+		expect(commentsOf({})).toEqual([]);
+		expect(commentsOf(null)).toEqual([]);
+	});
+
+	it('reads an issue body the hosted way', async () => {
+		m.answer = answers({ issue_read: reply({ issue: ISSUE_GET, method: 'get' }) });
+		expect(await readIssueBody('octocat/app', 42)).toBe('It crashes when the config is empty.');
+	});
+
+	it('skips issues it has commented on, with the comments wrapped', async () => {
+		m.answer = answers({
+			issue_read: reply({ comments: ISSUE_COMMENTS, method: 'get_comments' })
+		});
+		const wrapped = (await fetchGitHub(config(), NOW)) as GitHubResult;
+		m.answer = answers();
+		_resetForTests();
+		const bare = (await fetchGitHub(config(), NOW)) as GitHubResult;
+		expect(wrapped.items.map((i) => i.number)).toEqual(bare.items.map((i) => i.number));
 	});
 });
 

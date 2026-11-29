@@ -166,6 +166,18 @@ describe('comments', () => {
 		expect(m.calls.map((c) => c.arguments.page ?? c.arguments.method)).toEqual(['get', 1, 2]);
 		expect(m.calls[1].arguments).toMatchObject({ issue_number: 42, perPage: 100 });
 	});
+
+	it('reads a thread from GitHub (sign in), which wraps the issue and the comments', async () => {
+		m.answer = (_n, args) =>
+			reply(
+				args.method === 'get'
+					? { issue: ISSUE_GET, method: 'get' }
+					: { comments: ISSUE_COMMENTS, method: 'get_comments' }
+			);
+		const thread = await issueThread('octocat/app', 42);
+		expect(thread.issue.title).toBe('Parser drops the last line');
+		expect(thread.comments.map((c) => c.id)).toEqual([3001, 3002, 3003]);
+	});
 });
 
 describe('postComment', () => {
@@ -255,6 +267,21 @@ describe('pull requests', () => {
 				perPage: 10
 			}
 		});
+	});
+
+	it('finds a PR it opened by branch when the reply has no link', async () => {
+		m.answer = (name) =>
+			name === 'create_pull_request'
+				? reply({ pull_request: { number: 57 } })
+				: reply(LIST_PULL_REQUESTS);
+		expect(await openDraftPr('octocat/app', pr)).toEqual({
+			number: 57,
+			url: 'https://github.com/octocat/app/pull/57'
+		});
+		expect(names()).toEqual(['create_pull_request', 'list_pull_requests']);
+
+		m.answer = (name) => (name === 'create_pull_request' ? reply({}) : reply([]));
+		await expect(openDraftPr('octocat/app', pr)).rejects.toThrow('did not say where it is');
 	});
 
 	it('throws other errors', async () => {
