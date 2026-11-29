@@ -171,12 +171,36 @@
 		}
 	}
 
+	/** Set when a sign-out could not end Haruspex's access at the service. */
+	let notRevoked = $state(false);
+
 	async function signOut(): Promise<void> {
 		signInError = null;
+		notRevoked = false;
 		try {
-			onchange(await signOutMcpServer(config));
+			const { next, revoked } = await signOutMcpServer(config);
+			onchange(next);
+			notRevoked = !revoked;
 		} catch (e) {
 			signInError = errMessage(e);
+		}
+	}
+
+	async function stop(): Promise<void> {
+		await stopMcpServer(config.id);
+	}
+
+	/**
+	 * The switch takes effect now, not at the next launch: off stops a
+	 * running server, on starts one that is ready to.
+	 */
+	async function toggleEnabled(): Promise<void> {
+		const next = { ...config, enabled: !config.enabled };
+		onchange(next);
+		if (!next.enabled) {
+			if (running || runtime.status.type === 'Starting') await stop();
+		} else if (next.setupComplete && blockedReason === null && !running) {
+			await start(next);
 		}
 	}
 
@@ -257,7 +281,7 @@
 	}
 
 	async function remove(): Promise<void> {
-		await removeMcpServer(config.id);
+		await removeMcpServer(config.id, config);
 		forgetUpdateNotice(config.id);
 		onremove();
 	}
@@ -273,7 +297,8 @@
 			<input
 				type="checkbox"
 				checked={config.enabled}
-				onchange={() => onchange({ ...config, enabled: !config.enabled })}
+				disabled={runtime.busy}
+				onchange={toggleEnabled}
 			/>
 			<span>Enabled</span>
 		</label>
@@ -334,6 +359,11 @@
 	{/if}
 	{#if signInError}
 		<p class="error">{signInError}</p>
+	{/if}
+	{#if notRevoked}
+		<p class="sign-out-note">
+			Signed out here. To end Haruspex's access, remove it in the service's settings.
+		</p>
 	{/if}
 
 	{#if runtime.error}
@@ -413,14 +443,18 @@
 	{/if}
 
 	<div class="actions">
-		<button
-			type="button"
-			disabled={runtime.busy || running || !config.setupComplete || blockedReason !== null}
-			title={blockedReason !== null ? 'Update to start it.' : undefined}
-			onclick={() => start()}
-		>
-			Start
-		</button>
+		{#if running}
+			<button type="button" disabled={runtime.busy} onclick={stop}>Stop</button>
+		{:else}
+			<button
+				type="button"
+				disabled={runtime.busy || !config.setupComplete || blockedReason !== null}
+				title={blockedReason !== null ? 'Update to start it.' : undefined}
+				onclick={() => start()}
+			>
+				Start
+			</button>
+		{/if}
 		{#if entry?.setup.length}
 			<button type="button" onclick={() => (showSetup = !showSetup)}>
 				{showSetup ? 'Close setup' : 'Setup'}
@@ -438,7 +472,7 @@
 			<button
 				type="button"
 				disabled={runtime.busy || signingIn}
-				title="Forgets the sign-in on this computer. To end Haruspex's access, remove it in the service's own settings."
+				title="Ends Haruspex's access at the service, when it allows that, and forgets the sign-in here."
 				onclick={signOut}
 			>
 				Sign out
@@ -585,6 +619,10 @@
 	.sign-in,
 	.error {
 		font-size: 0.9em;
+	}
+	.sign-out-note {
+		font-size: 0.9em;
+		color: var(--text-secondary, #a8a29e);
 	}
 	.sign-in {
 		display: flex;

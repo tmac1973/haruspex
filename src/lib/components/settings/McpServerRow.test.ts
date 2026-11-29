@@ -127,6 +127,65 @@ describe('signing in', () => {
 		await tick();
 		screen.getByRole('button', { name: 'Sign out' });
 	});
+
+	it('says so when the service would not end its access', async () => {
+		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_remote_sign_out: false }));
+		render(McpServerRow, {
+			props: {
+				config: remote({ id: 'row-remote-3', storedSecrets: ['oauth'] }),
+				entry: null,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByRole('button', { name: 'Sign out' }).click();
+		await screen.findByText(/remove it in the service's settings/);
+	});
+});
+
+describe('stopping and the Enabled switch', () => {
+	const running = () =>
+		invokeRouter({
+			mcp_list_tools: [],
+			mcp_probe_companion: { kind: 'unknown' }
+		});
+
+	it('swaps Start for Stop while running, and Stop disconnects', async () => {
+		vi.mocked(invoke).mockImplementation(running());
+		render(McpServerRow, {
+			props: {
+				config: config({ id: 'row-stop' }),
+				entry: ENTRY,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByRole('button', { name: 'Start' }).click();
+		const stop = await screen.findByRole('button', { name: 'Stop' });
+		expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+		stop.click();
+		await screen.findByRole('button', { name: 'Start' });
+		expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toContain('mcp_stop_server');
+	});
+
+	it('turning Enabled off stops a running server, and on starts it again', async () => {
+		vi.mocked(invoke).mockImplementation(running());
+		const onchange = vi.fn();
+		const { rerender } = render(McpServerRow, {
+			props: { config: config({ id: 'row-toggle' }), entry: ENTRY, onchange, onremove: () => {} }
+		});
+		screen.getByRole('button', { name: 'Start' }).click();
+		await screen.findByRole('button', { name: 'Stop' });
+
+		screen.getByRole('checkbox').click();
+		await screen.findByRole('button', { name: 'Start' });
+		expect(onchange.mock.calls.at(-1)?.[0].enabled).toBe(false);
+
+		await rerender({ config: config({ id: 'row-toggle', enabled: false }) });
+		screen.getByRole('checkbox').click();
+		await screen.findByRole('button', { name: 'Stop' });
+		expect(onchange.mock.calls.at(-1)?.[0].enabled).toBe(true);
+	});
 });
 
 describe('the Update button', () => {

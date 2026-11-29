@@ -113,11 +113,21 @@ export function cancelMcpSignIn(serverId: string): void {
 	);
 }
 
-/** Disconnect a server and forget its sign-in. Resolves with the config to save. */
-export async function signOutMcpServer(config: McpServerConfig): Promise<McpServerConfig> {
+/**
+ * Disconnect a server and end its sign-in: revoked at the service when it
+ * allows that, forgotten here either way. Resolves with the config to save
+ * and whether the service revoked it.
+ */
+export async function signOutMcpServer(
+	config: McpServerConfig
+): Promise<{ next: McpServerConfig; revoked: boolean }> {
 	await stopMcpServer(config.id);
-	await invoke('mcp_remote_sign_out', { id: config.id });
-	return { ...config, storedSecrets: (config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY) };
+	const revoked = await invoke<boolean>('mcp_remote_sign_out', {
+		config,
+		proxy: getSettings().proxy
+	});
+	const storedSecrets = (config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY);
+	return { next: { ...config, storedSecrets }, revoked };
 }
 
 const states = $state<Record<string, McpRuntimeState>>({});
@@ -402,15 +412,27 @@ export async function stopMcpServer(serverId: string): Promise<void> {
  * a different toolset, and inheriting "always allow" decisions the user made
  * about the old one would approve tools they never saw.
  */
-export async function removeMcpServer(serverId: string): Promise<void> {
+export async function removeMcpServer(
+	serverId: string,
+	saved: McpServerConfig | null = null
+): Promise<void> {
 	await stopMcpServer(serverId);
 	forgetServerApprovals(serverId);
-	const config = configs[serverId];
+	// The row hands its config over: one never started this session is not in
+	// `configs`, and its secrets would otherwise be left behind.
+	const config = saved ?? configs[serverId];
 	try {
 		await invoke('mcp_uninstall_server', { serverId });
 	} catch (e) {
 		patch(serverId, { error: errMessage(e) });
 		return;
+	}
+	// Ask the service to end the sign-in too, so Haruspex is not left listed
+	// in its settings with a grant nothing holds. Best effort.
+	if (config && isSignedIn(config)) {
+		await invoke('mcp_remote_sign_out', { config, proxy: getSettings().proxy }).catch(
+			(e: unknown) => console.warn('mcp: could not end a sign-in:', errMessage(e))
+		);
 	}
 	if (config) void forgetMcpSecrets(config);
 	delete configs[serverId];

@@ -552,12 +552,39 @@ describe('signing in to a remote server', () => {
 		expect(mcpState('remote-oauth').busy).toBe(false);
 	});
 
-	it('signing out forgets the tokens and drops the key', async () => {
+	it('signing out forgets the tokens, drops the key and says whether the service revoked', async () => {
+		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_remote_sign_out: true }));
+		const { next, revoked } = await signOutMcpServer(remote({ storedSecrets: [OAUTH_KEY] }));
+		const call = vi.mocked(invoke).mock.calls.find((c) => c[0] === IPC.mcp_remote_sign_out);
+		// The URL and proxy go with it, so Rust can reach the service to revoke.
+		expect(call?.[1]).toHaveProperty('config');
+		expect(call?.[1]).toHaveProperty('proxy');
+		expect(isSignedIn(next)).toBe(false);
+		expect(revoked).toBe(true);
+	});
+
+	it('removing a signed-in server ends the sign-in, even one never started', async () => {
 		vi.mocked(invoke).mockResolvedValue(null);
-		const after = await signOutMcpServer(remote({ storedSecrets: [OAUTH_KEY] }));
+		await removeMcpServer(
+			'never-started',
+			remote({ id: 'never-started', storedSecrets: [OAUTH_KEY] })
+		);
 		const called = vi.mocked(invoke).mock.calls.map((c) => c[0]);
 		expect(called).toContain(IPC.mcp_remote_sign_out);
-		expect(isSignedIn(after)).toBe(false);
+		// Its stored secrets go too: the key lives at mcp:<id>:oauth.
+		expect(called).toContain(IPC.secret_delete);
+	});
+
+	it('a failed revocation does not stop the removal', async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				mcp_remote_sign_out: () => {
+					throw 'offline';
+				}
+			})
+		);
+		await removeMcpServer('offline-1', remote({ id: 'offline-1', storedSecrets: [OAUTH_KEY] }));
+		expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toContain(IPC.secret_delete);
 	});
 });
 
