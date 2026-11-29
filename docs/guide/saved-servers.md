@@ -19,7 +19,9 @@ The server in use is marked **Active**. A model that takes images is marked **Vi
 
 ## Switch to another saved server
 
-In Settings → Inference, pick the server from the **Server URL** list. Its key and the model's saved context size come back with it. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
+In Settings → Inference → Saved servers, press **Use** on the server. You can also pick it from the **Server URL** list. Its key and the model's saved context size come back with it. If the server doesn't have your current model saved, the model you used there last is picked. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
+
+In a job's, chain stage's or Code session's model, choose **Remote server**. The **Server URL** list shows your saved servers under **Saved servers**. When you pick one, its saved models are listed without a probe.
 
 ## Where a context size came from
 

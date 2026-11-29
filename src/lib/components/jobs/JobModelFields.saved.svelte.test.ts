@@ -90,6 +90,23 @@ describe('JobModelFields and saved servers', () => {
 		const f = fields(emptyModelForm('remote'));
 		const labels = [...f.server().options].map((o) => o.textContent?.trim());
 		expect(labels).toEqual(['Select a server…', 'Box · box:3000', OTHER, 'Another server…']);
+		expect(f.server().querySelector('optgroup')?.label).toBe('Saved servers');
+	});
+
+	it('starts Remote server on the server Settings uses', async () => {
+		updateInferenceBackend({ mode: 'remote', remoteBaseUrl: BOX, remoteModelId: M });
+		const f = fields(emptyModelForm('settings'));
+		await fireEvent.click(screen.getByRole('radio', { name: /Remote server/ }));
+		expect(f.form).toMatchObject({ source: 'remote', baseUrl: BOX, modelId: M });
+		expect(f.server().value).toBe(BOX);
+	});
+
+	it('lists a saved server’s models and picks one, before any probe', async () => {
+		const f = fields(emptyModelForm('remote'));
+		await fireEvent.change(f.server(), { target: { value: BOX } });
+		expect([...f.model().options].map((o) => o.value)).toEqual([M]);
+		expect(f.form.modelId).toBe(M);
+		expect(probe).not.toHaveBeenCalled();
 	});
 
 	it('fills the saved key, size and vision without copying them into the form', async () => {

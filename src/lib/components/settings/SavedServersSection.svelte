@@ -9,6 +9,7 @@
 	import { getApiKeys, type InferenceBackendConfig } from '#lib/stores/settings.ts';
 	import type { SavedModelFacts, SavedServer } from '#lib/stores/settings.ts';
 	import {
+		lastUsedModel,
 		listServers,
 		serverKey,
 		serverLabel,
@@ -60,6 +61,18 @@
 		if (name.trim() !== s.name) onConfigChange(withServerName(config, s.url, name));
 	}
 
+	/**
+	 * Make `s` the active server. The current model stays when `s` has it
+	 * saved; otherwise the one used there last is picked.
+	 */
+	function use(s: SavedServer) {
+		const modelId =
+			config.remoteModelId && config.remoteModelId in s.models
+				? config.remoteModelId
+				: (lastUsedModel(s) ?? config.remoteModelId);
+		onConfigChange({ ...config, remoteBaseUrl: s.url, remoteModelId: modelId });
+	}
+
 	function confirmRemove() {
 		const s = pendingRemove;
 		pendingRemove = null;
@@ -88,6 +101,16 @@
 				{#if serverKey(s.url) === activeKey}<span class="tag">Active</span>{/if}
 				<code class="url">{s.url}</code>
 				<span class="key">{keyName(s.apiKeyId)}</span>
+				{#if serverKey(s.url) !== activeKey}
+					<button
+						class="btn btn-small"
+						aria-label="Use {serverLabel(s)}"
+						title="Make this the active server."
+						onclick={() => use(s)}
+					>
+						Use
+					</button>
+				{/if}
 				<button
 					class="btn btn-small"
 					aria-label="Edit {serverLabel(s)}"

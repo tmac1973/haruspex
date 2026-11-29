@@ -168,4 +168,39 @@ describe('SavedServersSection', () => {
 		expect(s.latest().remoteBaseUrl).toBe('');
 		expect(findServer(s.latest(), 'https://openrouter.ai/api')).toBeDefined();
 	});
+
+	it('offers Use on each server but the active one', () => {
+		section();
+		expect(screen.queryByRole('button', { name: 'Use Box' })).toBeNull();
+		expect(screen.getByRole('button', { name: `Use ${new URL(OTHER).host}` })).toBeTruthy();
+	});
+
+	it('makes a server active, picking the model used there last', async () => {
+		const later: SavedServer = {
+			...other,
+			models: {
+				old: { ...box.models.blank, updatedAt: 1 },
+				recent: { ...box.models.blank, updatedAt: 5 }
+			}
+		};
+		let next: InferenceBackendConfig | null = null;
+		render(SavedServersSection, {
+			props: {
+				config: { ...config(), remoteServers: [box, later] },
+				onConfigChange: (c: InferenceBackendConfig) => (next = c)
+			}
+		});
+		await fireEvent.click(screen.getByRole('button', { name: `Use ${new URL(OTHER).host}` }));
+		expect(next).toMatchObject({ remoteBaseUrl: OTHER, remoteModelId: 'recent' });
+	});
+
+	it('keeps the model when the server it switches to has it saved', async () => {
+		let next: InferenceBackendConfig | null = null;
+		const cfg = { ...config(), remoteBaseUrl: OTHER };
+		render(SavedServersSection, {
+			props: { config: cfg, onConfigChange: (c: InferenceBackendConfig) => (next = c) }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Use Box' }));
+		expect(next).toMatchObject({ remoteBaseUrl: BOX, remoteModelId: M });
+	});
 });
