@@ -418,6 +418,32 @@
         "license": "Hosted service",
         "firstParty": true
       }
+    },
+    {
+      "id": "sentry",
+      "name": "Sentry",
+      "description": "Find and read your Sentry issues, errors, stack traces and releases.",
+      "homepage": "https://docs.sentry.io/product/sentry-mcp/",
+      "icon": "alert",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://mcp.sentry.dev/mcp"
+      },
+      "defaultTools": [
+        "find_organizations",
+        "find_projects",
+        "search_issues",
+        "get_issue_details",
+        "get_event_stacktrace",
+        "get_issue_breadcrumbs",
+        "search_errors",
+        "find_releases"
+      ],
+      "provenance": {
+        "maintainer": "Sentry",
+        "license": "Hosted service",
+        "firstParty": true
+      }
     }
   ]
 }
