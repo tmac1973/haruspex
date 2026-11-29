@@ -12,12 +12,16 @@
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 	import {
+		cancelMcpSignIn,
 		companionWarning,
 		installedDefaultTools,
+		isSignedIn,
 		mcpServerLogs,
 		mcpState,
 		probeCompanion,
 		removeMcpServer,
+		signInMcpServer,
+		signOutMcpServer,
 		startMcpServer,
 		statusLabel,
 		stopMcpServer
@@ -146,6 +150,34 @@
 
 	async function start(next: McpServerConfig = config): Promise<void> {
 		await startMcpServer(next, entry);
+	}
+
+	const signedIn = $derived(isSignedIn(config));
+	let signingIn = $state(false);
+	let signInError = $state<string | null>(null);
+
+	/** Sign in in the browser, save the config that lists the sign-in, and connect. */
+	async function signIn(): Promise<void> {
+		signInError = null;
+		signingIn = true;
+		try {
+			const next = await signInMcpServer(config);
+			onchange(next);
+			await start(next);
+		} catch (e) {
+			signInError = errMessage(e);
+		} finally {
+			signingIn = false;
+		}
+	}
+
+	async function signOut(): Promise<void> {
+		signInError = null;
+		try {
+			onchange(await signOutMcpServer(config));
+		} catch (e) {
+			signInError = errMessage(e);
+		}
 	}
 
 	/**
@@ -280,6 +312,30 @@
 		<p class="error">Stopped for a security problem: {blockedReason}</p>
 	{/if}
 
+	{#if signingIn}
+		<p class="sign-in">
+			Finish signing in in your browser.
+			<button type="button" class="link-button" onclick={() => cancelMcpSignIn(config.id)}>
+				Cancel
+			</button>
+		</p>
+	{:else if runtime.signInNeeded}
+		<p class="sign-in">
+			{runtime.signInNeeded}
+			<button
+				type="button"
+				disabled={runtime.busy}
+				title="Opens the service's sign-in page in your browser."
+				onclick={signIn}
+			>
+				Sign in
+			</button>
+		</p>
+	{/if}
+	{#if signInError}
+		<p class="error">{signInError}</p>
+	{/if}
+
 	{#if runtime.error}
 		<p class="error">
 			{runtime.error}
@@ -378,6 +434,16 @@
 		<button type="button" onclick={() => (showTools = !showTools)}>
 			{showTools ? 'Hide tools' : 'Tools'}
 		</button>
+		{#if signedIn}
+			<button
+				type="button"
+				disabled={runtime.busy || signingIn}
+				title="Forgets the sign-in on this computer. To end Haruspex's access, remove it in the service's own settings."
+				onclick={signOut}
+			>
+				Sign out
+			</button>
+		{/if}
 		<button type="button" class="danger" onclick={remove}>Remove</button>
 	</div>
 
@@ -516,8 +582,15 @@
 	}
 	.needs-setup,
 	.companion,
+	.sign-in,
 	.error {
 		font-size: 0.9em;
+	}
+	.sign-in {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		flex-wrap: wrap;
 	}
 	.companion {
 		border-left: 3px solid var(--warning, #d97706);

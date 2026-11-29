@@ -14,6 +14,7 @@ use super::companion::{self, CompanionStatus};
 use super::http;
 use super::install::{self, McpInstaller};
 use super::manifest::{self, InstallManifest, McpUpdateStatus};
+use super::oauth;
 use super::process::{McpSupervisor, SpawnConfig};
 use super::server_config::McpServerConfig;
 use super::server_config::McpServerSource;
@@ -553,10 +554,73 @@ pub async fn mcp_connect_remote_server(
     let url = config
         .remote_url()
         .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    let proxy = proxy.as_ref();
+    let signed_in = config.signed_in();
+    let manager = if signed_in {
+        Some(
+            oauth::signed_in_manager(url, &config.id, &config.label, proxy, config.proxy_use)
+                .await?,
+        )
+    } else {
+        None
+    };
     let http = http::HttpConfig::bearer(url, config.remote_token());
-    supervisor
-        .connect_remote(&config.id, &http, proxy.as_ref(), config.proxy_use)
+    let result = supervisor
+        .connect_remote(&config.id, &http, manager, proxy, config.proxy_use)
+        .await;
+    // A pasted token is the user's choice of credential; a server that
+    // refuses one is reported as it is, not turned into a sign-in.
+    let may_sign_in = signed_in || http.auth_header.is_none();
+    if result.is_err()
+        && may_sign_in
+        && oauth::needs_sign_in(
+            url,
+            signed_in.then_some(config.id.as_str()),
+            proxy,
+            config.proxy_use,
+        )
         .await
+    {
+        return Err(oauth::sign_in_required(&config.label));
+    }
+    result
+}
+
+/// Sign in to a remote server in the browser and keep its tokens.
+///
+/// Returns once the browser came back and the tokens are saved; the frontend
+/// then lists the key (`mcpSecrets.ts`) and connects. A second call for the
+/// same server ends the first.
+#[tauri::command]
+pub async fn mcp_remote_sign_in(
+    config: McpServerConfig,
+    proxy: Option<ProxyConfig>,
+) -> Result<(), String> {
+    let url = config
+        .remote_url()
+        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    oauth::sign_in(
+        &config.id,
+        url,
+        &config.label,
+        proxy.as_ref(),
+        config.proxy_use,
+    )
+    .await
+}
+
+/// Stop a sign-in that is waiting for the browser.
+#[tauri::command]
+pub fn mcp_remote_sign_in_cancel(id: String) {
+    oauth::cancel(&id);
+}
+
+/// Forget a remote server's sign-in. The server itself is not told: few
+/// publish a revocation endpoint, and the user can revoke Haruspex from the
+/// service's own settings.
+#[tauri::command]
+pub async fn mcp_remote_sign_out(id: String) -> Result<(), String> {
+    oauth::sign_out(&id).await
 }
 
 #[cfg(test)]

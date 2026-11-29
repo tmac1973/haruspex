@@ -31,7 +31,9 @@ MCP servers give the assistant tools from other software. Haruspex runs them wit
 
 - **Add from the catalog** installs GitHub, Google Drive & Sheets, Browser (Playwright), Blender or Godot, then walks you through its setup.
 - **Add a server on this computer** runs an MCP program you already have.
-- **Add a server on your network** connects over HTTP, with an optional token. Browser sign-in is not supported yet.
+- **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
+
+A remote server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when you start it. Your browser opens the service's page; approve Haruspex there and the server connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** forgets it on this computer; to end access entirely, remove Haruspex in the service's own settings. Services that need you to register your own app first (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
 
 Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context. Pictures a tool returns reach models that read images.
 

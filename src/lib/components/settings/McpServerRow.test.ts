@@ -84,6 +84,51 @@ beforeEach(() => {
 	vi.mocked(invoke).mockResolvedValue(null);
 });
 
+describe('signing in', () => {
+	const remote = (over: Partial<McpServerConfig> = {}): McpServerConfig =>
+		config({
+			id: 'row-remote',
+			label: 'Linear',
+			source: { kind: 'remote', url: 'https://mcp.linear.app/mcp' },
+			...over
+		});
+
+	it('offers Sign in when the server asks for it, and connects after', async () => {
+		vi.mocked(invoke).mockRejectedValue('SIGN_IN_REQUIRED:Linear needs you to sign in.');
+		const onchange = vi.fn();
+		render(McpServerRow, {
+			props: { config: remote(), entry: null, onchange, onremove: () => {} }
+		});
+		screen.getByRole('button', { name: 'Start' }).click();
+		const signIn = await screen.findByRole('button', { name: 'Sign in' });
+		screen.getByText('Linear needs you to sign in.');
+		expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
+
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ mcp_list_tools: [], mcp_probe_companion: { kind: 'unknown' } })
+		);
+		signIn.click();
+		await vi.waitFor(() => expect(onchange).toHaveBeenCalled());
+		expect(onchange.mock.calls[0][0].storedSecrets).toEqual(['oauth']);
+		const called = vi.mocked(invoke).mock.calls.map((c) => c[0]);
+		expect(called).toContain('mcp_remote_sign_in');
+		await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull());
+	});
+
+	it('offers Sign out once signed in', async () => {
+		render(McpServerRow, {
+			props: {
+				config: remote({ id: 'row-remote-2', storedSecrets: ['oauth'] }),
+				entry: null,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		await tick();
+		screen.getByRole('button', { name: 'Sign out' });
+	});
+});
+
 describe('the Update button', () => {
 	it('shows only when the catalog pins a newer version', async () => {
 		await withStatus(false);

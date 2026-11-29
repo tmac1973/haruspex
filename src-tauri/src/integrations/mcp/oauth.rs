@@ -1,0 +1,464 @@
+//! Signing in to a remote MCP server in the browser.
+//!
+//! Most hosted MCP servers (Notion, Linear, Sentry, Stripe, Suno, …) take the
+//! OAuth flow from the MCP authorization spec instead of a key a user can
+//! paste. rmcp's `auth` feature does the protocol: metadata discovery, client
+//! registration, PKCE, the code exchange and refresh. This module supplies
+//! what rmcp leaves to the app: where tokens are kept, the loopback redirect,
+//! the browser, and the proxy.
+//!
+//! # One flow for every server
+//!
+//! Nothing here is per vendor. A server is offered a sign-in when it answers
+//! an anonymous `initialize` with `401` and a `Bearer` challenge, which is how
+//! the spec says to ask. Haruspex registers itself as a public native client
+//! called "Haruspex" by dynamic client registration; 23 of 30 servers probed
+//! for #1452 allow that. Servers that need a pre-registered client (GitHub,
+//! Asana, HubSpot, Box) and client ID metadata documents are later work there.
+//!
+//! # Bind, then register
+//!
+//! The redirect is `http://127.0.0.1:<port>/callback` on a port bound before
+//! anything is sent, and a fresh registration is made with that exact port at
+//! every sign-in. Suno rejects any port but the registered one, so a
+//! registration must never be reused with a different port. Refreshing a
+//! token does not involve the redirect, so this costs nothing afterwards.
+//!
+//! # Where tokens live
+//!
+//! In the secret store under `mcp:<id>:oauth`, as one JSON value: the client
+//! ID and rmcp's token response. Rust writes and reads it; the webview never
+//! sees it, and only lists the key in the server's `storedSecrets` so that
+//! removing the server deletes it like any other secret.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use tokio::net::TcpListener;
+
+use rmcp::transport::auth::{
+    AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
+    StoredCredentials,
+};
+use tokio::sync::oneshot;
+
+use crate::loopback::{self, Redirect};
+use crate::proxy::{apply_proxy_with, ProxyConfig, ProxyUse};
+use crate::sync_util::LockExt;
+
+/// The `secrets` key a signed-in server's tokens are kept under.
+pub const OAUTH_KEY: &str = "oauth";
+
+/// What a refused connection starts with when signing in would fix it. The
+/// frontend shows a Sign in button instead of the error (`mcpServers.svelte.ts`),
+/// as it does for `BLOCKED_VERSION:`.
+pub const SIGN_IN_REQUIRED: &str = "SIGN_IN_REQUIRED:";
+
+/// The name Haruspex registers under, and the one a server's consent page
+/// shows.
+const CLIENT_NAME: &str = "Haruspex";
+
+const CALLBACK_PATH: &str = "/callback";
+
+/// How long the browser consent may take before the sign-in gives up.
+const CONSENT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// For discovery, registration and token requests. Shorter than the MCP
+/// transport's, since none of these runs a tool.
+const OAUTH_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// One server's tokens in the secret store.
+struct SecretCredentialStore {
+    key: String,
+}
+
+impl SecretCredentialStore {
+    fn new(server_id: &str) -> Self {
+        Self {
+            key: super::server_config::secret_store_key(server_id, OAUTH_KEY),
+        }
+    }
+}
+
+fn store_error(e: impl std::fmt::Display) -> AuthError {
+    AuthError::CredentialStoreError(e.to_string())
+}
+
+#[async_trait::async_trait]
+impl CredentialStore for SecretCredentialStore {
+    async fn load(&self) -> Result<Option<StoredCredentials>, AuthError> {
+        let Some(json) = crate::secrets::get(&self.key).await.map_err(store_error)? else {
+            return Ok(None);
+        };
+        serde_json::from_str(&json).map(Some).map_err(store_error)
+    }
+
+    async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
+        let json = serde_json::to_string(&credentials).map_err(store_error)?;
+        crate::secrets::set(&self.key, &json)
+            .await
+            .map_err(store_error)
+    }
+
+    async fn clear(&self) -> Result<(), AuthError> {
+        crate::secrets::delete(&self.key).await.map_err(store_error)
+    }
+}
+
+/// The client every OAuth request goes through: the user's proxy, and no
+/// redirects followed, since a token endpoint that redirects is not one to
+/// send a code to.
+fn oauth_http(proxy: Option<&ProxyConfig>, proxy_use: ProxyUse) -> Result<reqwest::Client, String> {
+    apply_proxy_with(
+        reqwest::Client::builder()
+            .timeout(OAUTH_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none()),
+        proxy,
+        proxy_use,
+    )?
+    .build()
+    .map_err(|e| format!("could not create an HTTP client: {e}"))
+}
+
+/// An rmcp manager for `url` that keeps `server_id`'s tokens in the secret
+/// store.
+async fn manager(
+    url: &str,
+    server_id: &str,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<AuthorizationManager, String> {
+    super::http::validate_url(url)?;
+    let mut manager = AuthorizationManager::new(url.trim())
+        .await
+        .map_err(|e| describe(&e))?;
+    manager
+        .with_client(oauth_http(proxy, proxy_use)?)
+        .map_err(|e| describe(&e))?;
+    manager.set_credential_store(SecretCredentialStore::new(server_id));
+    Ok(manager)
+}
+
+/// A manager holding `server_id`'s saved sign-in, for the transport to take
+/// tokens from. An error starting [`SIGN_IN_REQUIRED`] when there is none, or
+/// it was made against an authorization server the MCP server no longer uses.
+pub async fn signed_in_manager(
+    url: &str,
+    server_id: &str,
+    label: &str,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<AuthorizationManager, String> {
+    let mut manager = manager(url, server_id, proxy, proxy_use).await?;
+    if manager
+        .initialize_from_store()
+        .await
+        .map_err(|e| describe(&e))?
+    {
+        Ok(manager)
+    } else {
+        Err(sign_in_required(label))
+    }
+}
+
+/// The refusal the frontend turns into a Sign in button.
+pub fn sign_in_required(label: &str) -> String {
+    format!("{SIGN_IN_REQUIRED}{label} needs you to sign in.")
+}
+
+/// Sign-ins waiting for the browser, by server id, so a second click or a
+/// Cancel ends the first instead of leaving it holding a port for five
+/// minutes.
+/// Each entry carries its attempt's number, so an attempt that ends only
+/// removes its own.
+type Pending = Mutex<HashMap<String, (u64, oneshot::Sender<()>)>>;
+
+fn pending() -> &'static Pending {
+    static PENDING: OnceLock<Pending> = OnceLock::new();
+    PENDING.get_or_init(Default::default)
+}
+
+static NEXT_ATTEMPT: AtomicU64 = AtomicU64::new(0);
+
+/// Drop a finished attempt's entry, only if it is still its own: a second
+/// click has already replaced it with one that must stay cancellable.
+fn finish_attempt(server_id: &str, attempt: u64) {
+    let mut waiting = pending().lock_or_recover();
+    if waiting.get(server_id).is_some_and(|(a, _)| *a == attempt) {
+        waiting.remove(server_id);
+    }
+}
+
+/// Stop a sign-in that is waiting for the browser. Nothing happens when none
+/// is.
+pub fn cancel(server_id: &str) {
+    if let Some((_, stop)) = pending().lock_or_recover().remove(server_id) {
+        let _ = stop.send(());
+    }
+}
+
+/// Run the browser sign-in for one server and keep its tokens.
+///
+/// Registers a fresh client for this sign-in's port, opens the consent page,
+/// waits for the redirect, and trades the code for tokens, which rmcp saves
+/// through [`SecretCredentialStore`].
+pub async fn sign_in(
+    server_id: &str,
+    url: &str,
+    label: &str,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<(), String> {
+    let manager = manager(url, server_id, proxy, proxy_use).await?;
+    let (session, listener) = begin(manager, label).await?;
+
+    let (stop, stopped) = oneshot::channel();
+    cancel(server_id);
+    let attempt = NEXT_ATTEMPT.fetch_add(1, Ordering::Relaxed);
+    pending()
+        .lock_or_recover()
+        .insert(server_id.to_string(), (attempt, stop));
+
+    let outcome = async {
+        crate::links::open_in_browser(session.get_authorization_url())?;
+        tokio::select! {
+            answer = tokio::time::timeout(
+                CONSENT_TIMEOUT,
+                loopback::receive(&listener, CALLBACK_PATH, None, label),
+            ) => answer.map_err(|_| "Sign-in timed out. Try again.".to_string())?,
+            _ = stopped => Err("Sign-in was cancelled.".to_string()),
+        }
+    }
+    .await;
+    finish_attempt(server_id, attempt);
+
+    let params = match outcome? {
+        Redirect::Answer(params) => params,
+        Redirect::Denied => return Err("Sign-in was cancelled.".into()),
+        Redirect::Failed(error) => return Err(format!("{label} refused the sign-in: {error}")),
+    };
+    let code = params.get("code").map(String::as_str).unwrap_or_default();
+    let state = params.get("state").map(String::as_str).unwrap_or_default();
+    session
+        .handle_callback_with_issuer(code, state, params.get("iss").map(String::as_str))
+        .await
+        .map_err(|e| describe(&e))?;
+    Ok(())
+}
+
+/// Everything before the browser: bind the redirect port, find the server's
+/// authorization server, and register a client for that exact port. Returns
+/// the session holding the consent URL, and the listener the browser will
+/// come back to.
+async fn begin(
+    mut manager: AuthorizationManager,
+    label: &str,
+) -> Result<(AuthorizationSession, TcpListener), String> {
+    let (listener, port) = loopback::bind(label).await?;
+    let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
+
+    let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
+    // rmcp falls back to guessing endpoints from the URL. A server that
+    // publishes no metadata is not one to send a user's browser to.
+    if !resolution.source.is_discovered() {
+        return Err(format!(
+            "{label} does not offer a sign-in Haruspex can use."
+        ));
+    }
+    manager.set_metadata(resolution.metadata);
+
+    let request = AuthorizationRequest::new(&redirect_uri).with_client_name(CLIENT_NAME);
+    let session = AuthorizationSession::new(manager, request)
+        .await
+        .map_err(|(_, e)| describe(&e))?;
+    Ok((session, listener))
+}
+
+/// Forget a server's sign-in.
+pub async fn sign_out(server_id: &str) -> Result<(), String> {
+    cancel(server_id);
+    SecretCredentialStore::new(server_id)
+        .clear()
+        .await
+        .map_err(|e| describe(&e))
+}
+
+/// Whether a refused connection would work after a sign-in.
+///
+/// Asked only after a connection failed, so the cost is one more request on a
+/// path that is already an error. Signed in, a sign-in that rmcp can no
+/// longer refresh is the answer. Otherwise the server is asked directly: an
+/// `initialize` carrying the current token, or none, answered `401` with a
+/// `Bearer` challenge, is the spec's way of saying "sign in".
+pub async fn needs_sign_in(
+    url: &str,
+    signed_in_as: Option<&str>,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> bool {
+    let token = match signed_in_as {
+        Some(server_id) => {
+            let Ok(manager) = manager(url, server_id, proxy, proxy_use).await else {
+                return false;
+            };
+            match manager.get_access_token().await {
+                Ok(token) => Some(token),
+                Err(AuthError::AuthorizationRequired) => return true,
+                Err(_) => return false,
+            }
+        }
+        None => None,
+    };
+    let Ok(client) = oauth_http(proxy, proxy_use) else {
+        return false;
+    };
+    let mut request = client
+        .post(url.trim())
+        .header("Accept", "application/json, text/event-stream")
+        .header("Content-Type", "application/json")
+        .body(INITIALIZE);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    match request.send().await {
+        Ok(response) => is_bearer_challenge(
+            response.status().as_u16(),
+            response
+                .headers()
+                .get(reqwest::header::WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok()),
+        ),
+        Err(_) => false,
+    }
+}
+
+/// The smallest `initialize` a server will judge.
+const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"Haruspex","version":"0"}}}"#;
+
+/// `401` with a `Bearer` challenge. A `401` with no challenge, or a `Basic`
+/// one, wants a key or a password, not a sign-in.
+fn is_bearer_challenge(status: u16, www_authenticate: Option<&str>) -> bool {
+    status == 401
+        && www_authenticate
+            .is_some_and(|h| h.trim_start().to_ascii_lowercase().starts_with("bearer"))
+}
+
+/// rmcp's error in words for the row. Its own messages are written for
+/// developers; the ones a user can act on are reworded.
+fn describe(e: &AuthError) -> String {
+    let text = match e {
+        AuthError::RegistrationFailed(detail) => {
+            format!("The server would not register Haruspex as an app: {detail}")
+        }
+        AuthError::NoAuthorizationSupport => "The server does not offer a sign-in.".into(),
+        AuthError::PkceUnsupported => {
+            "The server's sign-in does not support PKCE, which Haruspex requires.".into()
+        }
+        AuthError::TokenExchangeFailed(detail) => {
+            format!("The server did not accept the sign-in: {detail}")
+        }
+        other => other.to_string(),
+    };
+    crate::text_util::redact_secrets(&text, &[])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_bearer_401_asks_for_a_sign_in() {
+        assert!(is_bearer_challenge(
+            401,
+            Some(
+                r#"Bearer resource_metadata="https://x.test/.well-known/oauth-protected-resource""#
+            )
+        ));
+        assert!(is_bearer_challenge(401, Some("bearer realm=\"x\"")));
+        assert!(!is_bearer_challenge(401, None));
+        assert!(!is_bearer_challenge(401, Some("Basic realm=\"x\"")));
+        assert!(!is_bearer_challenge(
+            403,
+            Some("Bearer error=\"insufficient_scope\"")
+        ));
+        assert!(!is_bearer_challenge(500, Some("Bearer")));
+    }
+
+    #[test]
+    fn the_refusal_carries_the_marker_the_frontend_reads() {
+        let e = sign_in_required("Suno");
+        assert!(e.starts_with(SIGN_IN_REQUIRED), "{e}");
+        assert!(e.ends_with("Suno needs you to sign in."), "{e}");
+    }
+
+    #[tokio::test]
+    async fn tokens_round_trip_through_the_secret_store() {
+        let store = SecretCredentialStore::new("oauth-test-round-trip");
+        let credentials =
+            StoredCredentials::new("client-1".into(), None, vec!["read".into()], None);
+        crate::secrets::seed_for_test(&store.key, &serde_json::to_string(&credentials).unwrap());
+        let loaded = store.load().await.unwrap().unwrap();
+        assert_eq!(loaded.client_id, "client-1");
+        assert_eq!(loaded.granted_scopes, vec!["read".to_string()]);
+    }
+
+    #[test]
+    fn tokens_are_kept_under_the_server_s_own_key() {
+        assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
+    }
+
+    #[test]
+    fn a_finished_attempt_leaves_a_newer_one_cancellable() {
+        let (first, _) = oneshot::channel();
+        pending()
+            .lock_or_recover()
+            .insert("race".into(), (1, first));
+        // A second click replaces the entry; the first attempt then ends and
+        // must not take the second's with it.
+        let (second, mut second_stopped) = oneshot::channel();
+        pending()
+            .lock_or_recover()
+            .insert("race".into(), (2, second));
+        finish_attempt("race", 1);
+        cancel("race");
+        assert!(second_stopped.try_recv().is_ok());
+    }
+
+    /// Against Linear's real server: it asks for a sign-in, publishes its
+    /// metadata, registers Haruspex for this port, and hands back a consent
+    /// URL with PKCE that comes back to it. Registers one throwaway client and
+    /// opens no browser.
+    /// `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches mcp.linear.app"]
+    async fn live_linear_registers_and_builds_a_consent_url() {
+        const URL: &str = "https://mcp.linear.app/mcp";
+        assert!(needs_sign_in(URL, None, None, ProxyUse::Auto).await);
+
+        let manager = manager(URL, "live-linear", None, ProxyUse::Auto)
+            .await
+            .unwrap();
+        let (session, listener) = begin(manager, "Linear").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let consent = url::Url::parse(session.get_authorization_url()).unwrap();
+        let params: HashMap<_, _> = consent.query_pairs().into_owned().collect();
+        assert_eq!(
+            params["redirect_uri"],
+            format!("http://127.0.0.1:{port}/callback")
+        );
+        assert_eq!(params["code_challenge_method"], "S256");
+        assert_eq!(params["response_type"], "code");
+        assert!(!params["client_id"].is_empty());
+        assert!(params.contains_key("state"));
+    }
+
+    /// Hugging Face answers an anonymous `initialize`, so it is not offered a
+    /// sign-in. `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches huggingface.co"]
+    async fn live_a_server_that_answers_anonymously_is_not_offered_a_sign_in() {
+        assert!(!needs_sign_in("https://huggingface.co/mcp", None, None, ProxyUse::Auto).await);
+    }
+}

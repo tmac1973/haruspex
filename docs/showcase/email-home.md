@@ -152,6 +152,24 @@ The assistant calls the Blender server's tools to build the table, asking first 
 
 Read more: integrations
 
+## Connect a service you sign in to
+
+Add a hosted MCP server by its URL, sign in in your browser, and the assistant can use the service's tools. No key to copy, and the sign-in renews itself.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add a remote server → https://mcp.linear.app/mcp, then Start → Sign in
+
+Prompt:
+
+> What's assigned to me in Linear this week? Group it by project.
+
+Example output:
+
+The assistant calls Linear's tools to list your open issues, then answers with a short list per project and each issue's status.
+<!-- media: Chat listing Linear issues grouped by project, beside the signed-in Linear server card -->
+
+Read more: integrations
+
 ## Ask about what's on your screen
 
 Attach a screenshot of the screen, one window or a region with the camera button in the chat box, or let the assistant take one when you ask. It needs a model that reads images.
