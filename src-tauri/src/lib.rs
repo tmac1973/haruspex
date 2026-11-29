@@ -921,6 +921,7 @@ pub fn run() {
             code_tools::job_worktree::job_worktree_create,
             code_tools::job_worktree::job_worktree_branch,
             code_tools::job_worktree::job_worktree_remove,
+            code_tools::job_worktree::job_worktree_push,
             host_util::system_host_name,
             command_sandbox::command_sandbox_probe,
             skills::skills_list,

@@ -6,8 +6,13 @@
 //! Worktrees live beside the checkout's other worktrees, in
 //! `<repo>-worktrees/haruspex-<key>`, and borrow the checkout's ignored
 //! dependency folders as links (see `subtask_git`). Only a folder named that
-//! way is ever branched or removed here.
+//! way is ever branched, pushed or removed here.
+//!
+//! [`job_worktree_push`] is the app's only `git push`. It sends one request
+//! branch to origin, as the user with their own credentials, after checking
+//! the branch, the remote and the commits; the model never calls it.
 
+use super::checkout::github_repo;
 use super::git::{
     locate, remove_empty_worktrees_dir, run, run_ok, worktrees_dir, Place, GIT_TIMEOUT,
     WORKTREE_TIMEOUT,
@@ -25,6 +30,13 @@ const PREFIX: &str = "haruspex-";
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// Request branches: `haruspex/issue-<n>` or `haruspex/issue-<n>-<m>`.
 const BRANCH_PREFIX: &str = "haruspex/issue-";
+/// A push over a slow link, hooks included.
+const PUSH_TIMEOUT: Duration = Duration::from_secs(300);
+/// Where a request's notes live in its worktree; never pushed.
+const REQUEST_DIR: &str = ".haruspex-request";
+/// What a push's error starts with when origin refused it as not a
+/// fast-forward.
+pub const PUSH_REJECTED: &str = "push_rejected";
 
 /// A request's worktree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -46,6 +58,18 @@ pub struct JobWorktree {
     /// Why the fetch failed, when it did; the worktree then starts from the
     /// last fetched tip. Null otherwise.
     pub warning: Option<String>,
+}
+
+/// What [`job_worktree_push`] sent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct JobWorktreePush {
+    /// The commit origin's branch now points at.
+    pub pushed_commit: String,
+    /// The subjects of the commits from the base to it, oldest first. Empty
+    /// when origin's branch was already there (a resumed follow-up).
+    pub commit_subjects: Vec<String>,
 }
 
 /// A key names a folder: letters, digits, `.`, `-` and `_`, not leading with
@@ -75,6 +99,14 @@ fn is_request_branch(branch: &str) -> bool {
     let first = parts.next();
     let second = parts.next();
     digits(first) && (second.is_none() || digits(second)) && parts.next().is_none()
+}
+
+/// Is `branch` a request branch for `issue`: `haruspex/issue-<issue>` or
+/// `haruspex/issue-<issue>-<m>`?
+fn is_branch_for(branch: &str, issue: u64) -> bool {
+    let own = format!("{BRANCH_PREFIX}{issue}");
+    is_request_branch(branch)
+        && (branch == own || branch.strip_prefix(&format!("{own}-")).is_some())
 }
 
 /// `origin/<name>` with a plain branch name, so it can't be read as an option
@@ -372,6 +404,199 @@ pub async fn remove_in(place: &Place, path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Every URL a push to origin goes to, after the user's URL rewrites.
+async fn push_urls(place: &Place, top: &str) -> Result<Vec<String>, String> {
+    let out = run_ok(
+        place,
+        top,
+        &["remote", "get-url", "--push", "--all", "origin"],
+        GIT_TIMEOUT,
+        false,
+    )
+    .await
+    .map_err(|e| format!("The worktree has no origin to push to: {e}"))?;
+    Ok(out.lines().map(str::to_string).collect())
+}
+
+/// Does every one of `urls` name the GitHub repo `repo` (`owner/name`)?
+fn all_name(urls: &[String], repo: &str) -> bool {
+    let want = repo.trim().to_lowercase();
+    !urls.is_empty()
+        && urls
+            .iter()
+            .all(|u| github_repo(u).is_some_and(|have| have == want))
+}
+
+/// Git's stdout as lines, blank ones dropped.
+async fn lines(place: &Place, top: &str, args: &[&str]) -> Result<Vec<String>, String> {
+    let out = run_ok(place, top, args, GIT_TIMEOUT, false).await?;
+    Ok(out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// What a push of `branch` would send: the checks on its commits since
+/// `base_ref`, and their subjects. None when there is nothing new because
+/// origin's branch is already at HEAD.
+async fn commits_to_push(
+    place: &Place,
+    top: &str,
+    branch: &str,
+    base_ref: &str,
+) -> Result<Option<Vec<String>>, String> {
+    let base = format!("refs/remotes/{base_ref}");
+    if !has_ref(place, top, &base).await {
+        return Err(format!("{base_ref} does not exist."));
+    }
+    let ancestor = run(
+        place,
+        top,
+        &["merge-base", "--is-ancestor", &base, "HEAD"],
+        GIT_TIMEOUT,
+        false,
+    )
+    .await?;
+    if !ancestor.ok {
+        return Err(format!("{branch} doesn't start from {base_ref}."));
+    }
+    let range = format!("{base}..HEAD");
+    let commits = lines(place, top, &["rev-list", &range]).await?;
+    if commits.is_empty() {
+        // Pushing updates origin/<branch>, so a resumed follow-up finds
+        // nothing between the two: it is already there.
+        if base_ref.strip_prefix("origin/") == Some(branch) {
+            return Ok(None);
+        }
+        return Err(format!("{branch} has no commits since {base_ref}."));
+    }
+    if !lines(place, top, &["rev-list", "--merges", &range])
+        .await?
+        .is_empty()
+    {
+        return Err(format!("{branch} has a merge commit since {base_ref}."));
+    }
+    let touched = lines(
+        place,
+        top,
+        &[
+            "log",
+            "--no-renames",
+            "--format=",
+            "--name-only",
+            &range,
+            "--",
+            REQUEST_DIR,
+        ],
+    )
+    .await?;
+    if !touched.is_empty() {
+        return Err(format!(
+            "A commit on {branch} changes {REQUEST_DIR}/, which is never pushed."
+        ));
+    }
+    lines(place, top, &["log", "--reverse", "--format=%s", &range])
+        .await
+        .map(Some)
+}
+
+/// [`job_worktree_push`] in `place`.
+pub async fn push_in(
+    place: &Place,
+    path: &str,
+    branch: &str,
+    issue: u64,
+    base_ref: &str,
+    repo: &str,
+) -> Result<JobWorktreePush, String> {
+    let names_repo = |urls: &[String]| all_name(urls, repo);
+    push_checked(place, path, branch, issue, base_ref, repo, &names_repo).await
+}
+
+/// [`push_in`], with `origin_ok` deciding whether origin's push URLs are
+/// `repo`'s (a test's origin is a local folder).
+async fn push_checked(
+    place: &Place,
+    path: &str,
+    branch: &str,
+    issue: u64,
+    base_ref: &str,
+    repo: &str,
+    origin_ok: &(dyn Fn(&[String]) -> bool + Sync),
+) -> Result<JobWorktreePush, String> {
+    check_job_path(place, path)?;
+    if !is_branch_for(branch, issue) {
+        return Err(format!(
+            "\"{branch}\" is not a request branch for issue #{issue}."
+        ));
+    }
+    check_start(base_ref)?;
+    require_git(place).await?;
+    let (top, _) = worktree_and_main(place, path).await?;
+    let head = run_ok(
+        place,
+        &top,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        GIT_TIMEOUT,
+        false,
+    )
+    .await?;
+    if head.trim() != branch {
+        return Err(format!("The worktree is not on {branch}."));
+    }
+    if !origin_ok(&push_urls(place, &top).await?) {
+        return Err(format!("origin is not github.com/{repo}."));
+    }
+    let subjects = commits_to_push(place, &top, branch, base_ref).await?;
+    let pushed_commit = run_ok(place, &top, &["rev-parse", "HEAD"], GIT_TIMEOUT, false)
+        .await?
+        .trim()
+        .to_string();
+    let Some(commit_subjects) = subjects else {
+        return Ok(JobWorktreePush {
+            pushed_commit,
+            commit_subjects: Vec::new(),
+        });
+    };
+    // No `--force` and no `+`: origin takes a fast-forward or nothing. No
+    // tags, no submodules, and no signed push, whatever the user's config says.
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    let out = run(
+        place,
+        &top,
+        &[
+            "push",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            "--no-signed",
+            "origin",
+            &refspec,
+        ],
+        PUSH_TIMEOUT,
+        true,
+    )
+    .await?;
+    if !out.ok {
+        let why = out.stderr;
+        let rejected = ["[rejected]", "non-fast-forward", "fetch first"]
+            .iter()
+            .any(|m| why.contains(m));
+        return Err(if rejected {
+            format!("{PUSH_REJECTED}: {why}")
+        } else if why.is_empty() {
+            "git push failed.".to_string()
+        } else {
+            why
+        });
+    }
+    Ok(JobWorktreePush {
+        pushed_commit,
+        commit_subjects,
+    })
+}
+
 // --- commands ----------------------------------------------------------------
 
 /// A fresh detached worktree of `checkout` at origin's default branch (fetched
@@ -396,6 +621,31 @@ pub async fn job_worktree_branch(
     wsl_distro: Option<String>,
 ) -> Result<(), String> {
     branch_in(&Place::new(wsl_distro), &path, &branch, &from).await
+}
+
+/// Push the job worktree's `branch` (a request branch for `issue`, checked
+/// out there) to origin, which must be `repo` on GitHub. Only the commits
+/// since `base_ref` go, and only as a fast-forward; a commit touching
+/// `.haruspex-request/` stops it. A refused non-fast-forward errs with
+/// [`PUSH_REJECTED`].
+#[tauri::command]
+pub async fn job_worktree_push(
+    path: String,
+    branch: String,
+    issue: u64,
+    base_ref: String,
+    repo: String,
+    wsl_distro: Option<String>,
+) -> Result<JobWorktreePush, String> {
+    push_in(
+        &Place::new(wsl_distro),
+        &path,
+        &branch,
+        issue,
+        &base_ref,
+        &repo,
+    )
+    .await
 }
 
 /// Remove the job worktree at `path`, its links first.
@@ -688,5 +938,257 @@ mod tests {
                 "{key:?}"
             );
         }
+    }
+
+    // --- push ----------------------------------------------------------------
+
+    /// Accepts any origin: a test's origin is a folder, not GitHub.
+    fn any_origin(_: &[String]) -> bool {
+        true
+    }
+
+    /// A commit in `dir` that writes `file`.
+    fn commit(dir: &Path, file: &str, msg: &str) {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("{msg}\n")).unwrap();
+        git(dir, &["add", "--", file]);
+        git(dir, &["commit", "-q", "-m", msg]);
+    }
+
+    /// A worktree for `key` on `branch` from `from`.
+    async fn on_branch(r: &Repo, key: &str, branch: &str, from: &str) -> JobWorktree {
+        let wt = create(r, key).await;
+        branch_in(&Place::Host, &wt.path, branch, from)
+            .await
+            .unwrap();
+        wt
+    }
+
+    async fn push(
+        wt: &JobWorktree,
+        branch: &str,
+        issue: u64,
+        base: &str,
+    ) -> Result<JobWorktreePush, String> {
+        push_checked(
+            &Place::Host,
+            &wt.path,
+            branch,
+            issue,
+            base,
+            "t/proj",
+            &any_origin,
+        )
+        .await
+    }
+
+    fn origin_has(r: &Repo, branch: &str) -> Option<String> {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(r.base.join("origin.git"))
+            .args([
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ])
+            .output()
+            .unwrap();
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    #[tokio::test]
+    async fn push_sends_the_request_branch_and_its_subjects() {
+        let r = repo("jwt_push");
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        let top = PathBuf::from(&wt.path);
+        commit(&top, "src/fix.txt", "fix: the first part");
+        commit(&top, "src/more.txt", "fix: the second part");
+        let sent = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap();
+        assert_eq!(
+            sent.commit_subjects,
+            ["fix: the first part", "fix: the second part"]
+        );
+        assert_eq!(
+            origin_has(&r, "haruspex/issue-7"),
+            Some(sent.pushed_commit.clone())
+        );
+        // Again with nothing new: git has nothing to send, and says so calmly.
+        let again = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap();
+        assert_eq!(again.pushed_commit, sent.pushed_commit);
+    }
+
+    #[tokio::test]
+    async fn a_follow_up_adds_to_the_branch_and_a_resumed_one_is_already_there() {
+        let r = repo("jwt_push_follow");
+        let first = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        commit(Path::new(&first.path), "a.txt", "fix: one");
+        push(&first, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap();
+        // The first request is done, and its worktree with it.
+        remove_in(&Place::Host, &first.path).await.unwrap();
+
+        let next = on_branch(
+            &r,
+            "proj-7-2",
+            "haruspex/issue-7",
+            "origin/haruspex/issue-7",
+        )
+        .await;
+        commit(Path::new(&next.path), "b.txt", "fix: two");
+        let sent = push(&next, "haruspex/issue-7", 7, "origin/haruspex/issue-7")
+            .await
+            .unwrap();
+        assert_eq!(sent.commit_subjects, ["fix: two"]);
+        assert_eq!(
+            origin_has(&r, "haruspex/issue-7"),
+            Some(sent.pushed_commit.clone())
+        );
+
+        // The push moved origin/haruspex/issue-7 to HEAD, so a resumed push
+        // finds nothing between them, and that is not an error.
+        let resumed = push(&next, "haruspex/issue-7", 7, "origin/haruspex/issue-7")
+            .await
+            .unwrap();
+        assert_eq!(resumed.pushed_commit, sent.pushed_commit);
+        assert!(resumed.commit_subjects.is_empty());
+    }
+
+    #[tokio::test]
+    async fn push_refuses_branches_that_are_not_this_requests() {
+        let r = repo("jwt_push_names");
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        commit(Path::new(&wt.path), "a.txt", "fix");
+        for (branch, issue) in [
+            ("main", 7),
+            ("haruspex/issue-8", 7),
+            ("haruspex/issue-70", 7),
+            ("haruspex/issue-7-x", 7),
+            ("haruspex/issue-7", 8),
+        ] {
+            let e = push(&wt, branch, issue, "origin/main").await.unwrap_err();
+            assert!(e.contains("not a request branch"), "{branch} #{issue}: {e}");
+        }
+        // A request branch for the issue that isn't the one checked out.
+        let e = push(&wt, "haruspex/issue-7-2", 7, "origin/main")
+            .await
+            .unwrap_err();
+        assert!(e.contains("not on haruspex/issue-7-2"), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), None);
+    }
+
+    #[tokio::test]
+    async fn push_refuses_a_detached_head_and_a_users_checkout() {
+        let r = repo("jwt_push_detached");
+        let wt = create(&r, "proj-7-1").await;
+        let e = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap_err();
+        assert!(e.contains("not on haruspex/issue-7"), "{e}");
+
+        git(&r.proj, &["checkout", "-q", "-b", "haruspex/issue-7"]);
+        commit(&r.proj, "a.txt", "fix");
+        let e = push_checked(
+            &Place::Host,
+            &s(&r.proj),
+            "haruspex/issue-7",
+            7,
+            "origin/main",
+            "t/proj",
+            &any_origin,
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("is not a job worktree"), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), None);
+    }
+
+    #[tokio::test]
+    async fn push_refuses_an_origin_that_is_not_the_jobs_repo() {
+        let r = repo("jwt_push_origin");
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        commit(Path::new(&wt.path), "a.txt", "fix");
+        // The real check: a folder origin names no GitHub repo.
+        let e = push_in(
+            &Place::Host,
+            &wt.path,
+            "haruspex/issue-7",
+            7,
+            "origin/main",
+            "t/proj",
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("origin is not github.com/t/proj"), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), None);
+    }
+
+    #[test]
+    fn every_push_url_has_to_name_the_repo() {
+        let one = |u: &str| vec![u.to_string()];
+        assert!(all_name(&one("git@github.com:T/Proj.git"), "t/proj"));
+        assert!(all_name(&one("https://github.com/t/proj"), "T/Proj"));
+        assert!(!all_name(&one("git@github.com:t/other.git"), "t/proj"));
+        assert!(!all_name(&one("https://gitlab.com/t/proj.git"), "t/proj"));
+        assert!(!all_name(&[], "t/proj"));
+        let two = vec![
+            "git@github.com:t/proj.git".to_string(),
+            "git@github.com:someone/else.git".to_string(),
+        ];
+        assert!(!all_name(&two, "t/proj"));
+    }
+
+    #[tokio::test]
+    async fn push_refuses_a_branch_with_nothing_new() {
+        let r = repo("jwt_push_empty");
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        let e = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap_err();
+        assert!(e.contains("no commits since origin/main"), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), None);
+    }
+
+    #[tokio::test]
+    async fn push_refuses_a_commit_that_touches_the_request_notes() {
+        let r = repo("jwt_push_notes");
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        let top = PathBuf::from(&wt.path);
+        commit(&top, ".haruspex-request/plan.md", "notes");
+        // Deleting it again doesn't make the history clean.
+        git(&top, &["rm", "-q", "-r", ".haruspex-request"]);
+        git(&top, &["commit", "-q", "-m", "drop notes"]);
+        commit(&top, "a.txt", "fix");
+        let e = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap_err();
+        assert!(e.contains(".haruspex-request/"), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), None);
+    }
+
+    #[tokio::test]
+    async fn a_diverged_branch_on_origin_is_rejected_and_left_alone() {
+        let r = repo("jwt_push_diverged");
+        // Someone else's haruspex/issue-7 on origin, from main.
+        git(&r.seed, &["checkout", "-q", "-b", "haruspex/issue-7"]);
+        commit(&r.seed, "theirs.txt", "theirs");
+        git(&r.seed, &["push", "-q", "origin", "haruspex/issue-7"]);
+        let theirs = origin_has(&r, "haruspex/issue-7");
+
+        let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
+        commit(Path::new(&wt.path), "ours.txt", "ours");
+        let e = push(&wt, "haruspex/issue-7", 7, "origin/main")
+            .await
+            .unwrap_err();
+        assert!(e.starts_with(PUSH_REJECTED), "{e}");
+        assert_eq!(origin_has(&r, "haruspex/issue-7"), theirs);
     }
 }
