@@ -378,12 +378,13 @@ pub async fn sign_in(
 /// session holding the consent URL, and the listener the browser will come
 /// back to.
 ///
-/// The client is the user's own app when they entered one, on its fixed
-/// port. Otherwise Haruspex registers itself for this sign-in's port and
-/// keeps whatever the service issues, secret included: rmcp would register
-/// too, but forgets the secret, which leaves a service like Supabase unable
-/// to refresh after a restart. A service with neither gets a message that
-/// names the fix.
+/// The client is, in the MCP spec's order: the user's own app when they
+/// entered one, on its fixed port; else Haruspex's client ID metadata
+/// document ([`CLIENT_METADATA_URL`]) when the server fetches those; else a
+/// registration for this sign-in's port, keeping whatever the service
+/// issues, secret included (rmcp would register too, but forgets the
+/// secret, which leaves a service like Supabase unable to refresh after a
+/// restart). A service with none of them gets a message that names the fix.
 async fn begin(
     mut manager: AuthorizationManager,
     server_id: &str,
@@ -407,10 +408,23 @@ async fn begin(
         ));
     }
     let can_register = resolution.metadata.registration_endpoint.is_some();
+    let takes_document = supports_client_metadata_document(&resolution.metadata.additional_fields);
     manager.set_metadata(resolution.metadata);
 
     let client = match own {
         Some(client) => client,
+        None if takes_document => {
+            // A client this server registered for an earlier sign-in would
+            // be put back over the document's ID on the next restart.
+            delete_client(server_id).await?;
+            // Not stored: the document's ID needs no secret to restore.
+            ClientIdentity {
+                client_id: CLIENT_METADATA_URL.to_string(),
+                client_secret: None,
+                port: None,
+                source: ClientSource::Registered,
+            }
+        }
         None if can_register => {
             let config = manager
                 .register_client(CLIENT_NAME, &redirect_uri, &[])
@@ -438,6 +452,26 @@ async fn begin(
         .await
         .map_err(|(_, e)| describe(&e))?;
     Ok((session, listener))
+}
+
+/// Haruspex's client ID metadata document, served from the website
+/// (`site/oauth/client.json`). A server that supports these fetches it to
+/// learn who Haruspex is, so its URL is the client ID. Preferred over
+/// registering: one identity instead of a new "Haruspex" in the service's
+/// settings at every sign-in, and no fixed port (Suno pins a registered
+/// client to one, but takes any port with the document). Probed on #1452:
+/// Suno, Notion, Linear, Sentry, Hugging Face, Canva, Neon, Todoist and
+/// Granola take it with any loopback port and refuse a document that does
+/// not exist.
+pub const CLIENT_METADATA_URL: &str = "https://haruspex.spronglehump.com/oauth/client.json";
+
+/// Whether the authorization server says it fetches client ID metadata
+/// documents.
+fn supports_client_metadata_document(fields: &HashMap<String, serde_json::Value>) -> bool {
+    fields
+        .get("client_id_metadata_document_supported")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// The message for a service that lets no app register itself (Asana,
@@ -757,10 +791,7 @@ mod tests {
     fn the_client_metadata_document_names_itself_and_a_public_native_client() {
         let doc: serde_json::Value =
             serde_json::from_str(include_str!("../../../../site/oauth/client.json")).unwrap();
-        assert_eq!(
-            doc["client_id"],
-            "https://haruspex.spronglehump.com/oauth/client.json"
-        );
+        assert_eq!(doc["client_id"], CLIENT_METADATA_URL);
         assert_eq!(doc["client_name"], CLIENT_NAME);
         assert_eq!(doc["token_endpoint_auth_method"], "none");
         assert_eq!(doc["application_type"], "native");
@@ -774,6 +805,23 @@ mod tests {
             doc["grant_types"],
             serde_json::json!(["authorization_code", "refresh_token"])
         );
+    }
+
+    #[test]
+    fn only_an_explicit_true_means_a_server_takes_the_document() {
+        let fields = |v: serde_json::Value| {
+            HashMap::from([("client_id_metadata_document_supported".to_string(), v)])
+        };
+        assert!(supports_client_metadata_document(&fields(
+            serde_json::json!(true)
+        )));
+        assert!(!supports_client_metadata_document(&fields(
+            serde_json::json!(false)
+        )));
+        assert!(!supports_client_metadata_document(&fields(
+            serde_json::json!("true")
+        )));
+        assert!(!supports_client_metadata_document(&HashMap::new()));
     }
 
     #[test]
@@ -815,12 +863,12 @@ mod tests {
             .unwrap();
         let id = format!("live-linear-{}", uuid::Uuid::new_v4());
         let begun = begin(manager, &id, "Linear").await;
-        // Haruspex keeps the client it registered; this one was a test.
         let kept = load_client(&id).await;
         delete_client(&id).await.unwrap();
         let (session, listener) = begun.unwrap();
-        let kept = kept.unwrap().expect("the registered client was not kept");
-        assert_eq!(kept.source, ClientSource::Registered);
+        // Linear fetches client ID metadata documents, so nothing is
+        // registered and nothing kept.
+        assert!(kept.unwrap().is_none());
 
         let port = listener.local_addr().unwrap().port();
         let consent = url::Url::parse(session.get_authorization_url()).unwrap();
@@ -831,8 +879,29 @@ mod tests {
         );
         assert_eq!(params["code_challenge_method"], "S256");
         assert_eq!(params["response_type"], "code");
-        assert_eq!(params["client_id"], kept.client_id);
+        assert_eq!(params["client_id"], CLIENT_METADATA_URL);
         assert!(params.contains_key("state"));
+    }
+
+    /// A server that registers clients but fetches no metadata documents
+    /// (Stripe) gets a registration for this sign-in's port, which is kept.
+    /// Registers one throwaway client. `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches mcp.stripe.com"]
+    async fn live_stripe_registers_and_keeps_the_client() {
+        const URL: &str = "https://mcp.stripe.com";
+        let id = format!("live-stripe-{}", uuid::Uuid::new_v4());
+        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
+        let begun = begin(manager, &id, "Stripe").await;
+        let kept = load_client(&id).await;
+        delete_client(&id).await.unwrap();
+        let (session, _listener) = begun.unwrap();
+        let kept = kept.unwrap().expect("the registered client was not kept");
+        assert_eq!(kept.source, ClientSource::Registered);
+        assert_ne!(kept.client_id, CLIENT_METADATA_URL);
+        let consent = url::Url::parse(session.get_authorization_url()).unwrap();
+        let params: HashMap<_, _> = consent.query_pairs().into_owned().collect();
+        assert_eq!(params["client_id"], kept.client_id);
     }
 
     /// A service with no registration endpoint (Asana) is told the fix, not
