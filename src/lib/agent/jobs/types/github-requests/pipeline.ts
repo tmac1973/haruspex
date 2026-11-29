@@ -1,6 +1,6 @@
 /**
- * GitHub requests: act on `/haruspex <verb>` comments the token owner leaves
- * on issues in the listed repos.
+ * GitHub requests: act on `/haruspex investigate` and `/haruspex fix`
+ * comments the token owner leaves on issues in the listed repos.
  *
  * Two stages.
  * - Check (no model): pick up what an earlier run left open, then read each
@@ -8,8 +8,10 @@
  *   trigger with `decide`. Each trigger gets a row, ignored ones included,
  *   so none is looked at twice.
  * - Work: one request at a time. Claim it with a marked "picked up" comment
- *   (when two computers run the job, the older claim wins), investigate it
- *   in a fresh worktree with read-only tools, and post the findings.
+ *   (when two computers run the job, the older claim wins), then investigate
+ *   it in a fresh worktree with read-only tools and post the findings, or
+ *   fix it (`fix.ts`): a confined coding job, checks with the network off,
+ *   a guarded push and a draft pull request.
  *
  * Every state change is written to `github_requests` before the action it
  * guards, and every post carries a nonce stored first, so a run cut off
@@ -31,6 +33,8 @@ import {
 	type ThreadComment
 } from '#lib/github/requests.ts';
 import { removeJobWorktree } from '#lib/code/jobWorktree.ts';
+import { settleFixing, sweepKeptWorktrees } from '#lib/agent/jobs/types/github-requests/fix.ts';
+import { removeFixJob } from '#lib/agent/jobs/types/github-requests/fixJob.ts';
 import {
 	countGitHubRequestsSince,
 	getGitHubRequest,
@@ -55,6 +59,7 @@ import {
 	CHECK,
 	dropWorktree,
 	fail,
+	fixAvailable,
 	patch,
 	postFailure,
 	throwIfAborted,
@@ -89,13 +94,27 @@ export const resultSchema: ResultSchema = {
 const STATE_REASON: Partial<Record<string, GitHubRequestReason>> = {
 	claiming: 'post_failed',
 	investigating: 'run_failed',
+	planning_fix: 'run_failed',
+	fixing: 'run_failed',
+	verifying: 'verify_failed',
+	pushing: 'push_failed',
 	posting: 'post_failed'
+};
+
+/** What the issue is told when a claimed row in this state runs out of tries. */
+const GIVE_UP_NOTE: Partial<Record<string, string>> = {
+	investigating: 'the investigation was cut off',
+	planning_fix: 'the fix plan was cut off',
+	fixing: "the coding run couldn't be started",
+	verifying: 'the checks were cut off',
+	pushing: 'the push was cut off'
 };
 
 /**
  * Rows an earlier run left open, counted as a try each. Returns those to
  * work again; ones out of tries fail, with a note on the issue when it was
- * the investigation that kept failing.
+ * the work that kept failing. A fix whose coding run is still going is left
+ * alone and costs no try. A failed fix keeps its worktree.
  */
 async function resume(run: Run): Promise<GitHubRequestRow[]> {
 	const again: GitHubRequestRow[] = [];
@@ -105,6 +124,14 @@ async function resume(run: Run): Promise<GitHubRequestRow[]> {
 			again.push(row);
 			continue;
 		}
+		if (row.state === 'fixing') {
+			const settled = await settleFixing(run, row);
+			if (settled === 'wait' || settled === 'done') continue;
+			if (settled !== 'restart') {
+				again.push(settled);
+				continue;
+			}
+		}
 		const reason = STATE_REASON[row.state];
 		if (!reason) continue;
 		row = await patch(row, { attempts: row.attempts + 1 });
@@ -112,11 +139,10 @@ async function resume(run: Run): Promise<GitHubRequestRow[]> {
 			again.push(row);
 			continue;
 		}
-		row = await dropWorktree(row);
+		if (row.verb !== 'fix') row = await dropWorktree(row);
 		const why = (row.reason as GitHubRequestReason | null) ?? reason;
-		if (row.state === 'investigating' && row.claimedAt !== null) {
-			await postFailure(run, row, row.resultText ?? 'the investigation was cut off');
-		}
+		const note = GIVE_UP_NOTE[row.state];
+		if (note && row.claimedAt !== null) await postFailure(run, row, row.resultText ?? note);
 		await fail(run, row, why, `gave up after ${MAX_ATTEMPTS + 1} tries`);
 	}
 	return again;
@@ -142,7 +168,7 @@ async function decideComment(
 		isPullRequest: issue.isPullRequest,
 		verb: trigger.verb,
 		supportedVerbs: SUPPORTED_VERBS,
-		fixAvailable: false,
+		fixAvailable: trigger.verb === 'fix' && (await fixAvailable(run)),
 		issueBusy: await gitHubIssueBusy(job.id, repo, issue.number),
 		// Read fresh, so triggers queued earlier in this poll count.
 		claimedToday: await countGitHubRequestsSince(job.id, localMidnight(now)),
@@ -244,19 +270,21 @@ async function prepare(ctx: JobRunContext): Promise<Run> {
 		counts: { posted: 0, failed: 0, ignored: 0 },
 		items: [],
 		checkLog: [],
-		workLog: []
+		workLog: [],
+		sandbox: null
 	};
 }
 
-/** Drop old finished rows, and any worktree one of them still had. */
+/** Drop old finished rows, and any worktree or coding job one of them still had. */
 async function prune(jobId: number): Promise<void> {
 	try {
-		const { worktrees } = await pruneGitHubRequests(jobId);
+		const { worktrees, chainedJobIds } = await pruneGitHubRequests(jobId);
 		for (const path of worktrees) {
 			await removeJobWorktree(path).catch((e: unknown) =>
 				console.warn('github_requests: worktree removal failed', errMessage(e))
 			);
 		}
+		for (const id of chainedJobIds) await removeFixJob(id);
 	} catch (e) {
 		console.warn('github_requests: prune failed', errMessage(e));
 	}
@@ -276,6 +304,7 @@ export async function runGitHubRequestsPipeline(ctx: JobRunContext): Promise<voi
 		step = WORK;
 		start(WORK);
 		for (const row of toWork) await work(run, row);
+		await sweepKeptWorktrees(run);
 		await prune(ctx.job.id);
 		await ctx.setResult({ items: run.items, ...run.counts });
 		finish(WORK, 'succeeded', run.workLog.join('\n') || 'Nothing to do.', null);

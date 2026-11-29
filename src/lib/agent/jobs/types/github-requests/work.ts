@@ -1,13 +1,12 @@
 /**
- * GitHub requests' Work stage, one request at a time: claim it, investigate
- * it in a fresh worktree, and post the findings. See `pipeline.ts`.
+ * GitHub requests' Work stage, one request at a time: claim it, then
+ * investigate it in a fresh worktree or fix it (`fix.ts`), and post the
+ * result. See `pipeline.ts`.
  */
-import { invoke } from '@tauri-apps/api/core';
 import { errMessage, normalizeAbort } from '#lib/utils/error.ts';
 import { findPost, issueThread, postComment, type ThreadComment } from '#lib/github/requests.ts';
-import { createJobWorktree, jobWorktreeKey } from '#lib/code/jobWorktree.ts';
 import type { GitHubRequestRow } from '#lib/stores/githubRequests.ts';
-import { checkoutFor } from '#lib/agent/jobs/types/github-requests/config.ts';
+import { runFixStages } from '#lib/agent/jobs/types/github-requests/fix.ts';
 import { claimMarker, parseClaim } from '#lib/agent/jobs/types/github-requests/trigger.ts';
 import {
 	fitFindings,
@@ -17,11 +16,10 @@ import {
 } from '#lib/agent/jobs/types/github-requests/prompt.ts';
 import {
 	dropWorktree,
-	fail,
 	label,
+	makeWorktree,
 	nonce,
 	patch,
-	postFailure,
 	setState,
 	shortError,
 	throwIfAborted,
@@ -40,8 +38,8 @@ function winningClaim(owner: string, comments: ThreadComment[], commentId: numbe
 }
 
 /**
- * Claim a queued or claiming row. Returns the row in `investigating` when this
- * computer has it, or null when it stopped: claimed elsewhere, or waiting for
+ * Claim a queued or claiming row. Returns the row in `investigating` (or
+ * `planning_fix`) when this computer has it, or null when it stopped: claimed elsewhere, or waiting for
  * the next Check.
  */
 async function claim(run: Run, row: GitHubRequestRow): Promise<GitHubRequestRow | null> {
@@ -56,7 +54,8 @@ async function claim(run: Run, row: GitHubRequestRow): Promise<GitHubRequestRow 
 	if (!row.claimNonce) {
 		const n = nonce();
 		row = await patch(row, { claimNonce: n });
-		const body = `${claimMarker(row.commentId, n)}\nPicked up on \`${run.host}\`. Investigating.`;
+		const doing = row.verb === 'fix' ? 'Working on a fix.' : 'Investigating.';
+		const body = `${claimMarker(row.commentId, n)}\nPicked up on \`${run.host}\`. ${doing}`;
 		try {
 			const posted = await postComment(row.repo, row.issueNumber, body, n);
 			row = await patch(row, { claimCommentId: posted.id });
@@ -79,47 +78,16 @@ async function claim(run: Run, row: GitHubRequestRow): Promise<GitHubRequestRow 
 		run.workLog.push(`- ${label(row)}: another computer picked it up.`);
 		return null;
 	}
-	return setState(row, 'investigating', { claimedAt: Date.now(), reason: '' });
-}
-
-/** Make the row's worktree. Null (and the row failed) when it couldn't. */
-async function worktreeFor(run: Run, row: GitHubRequestRow): Promise<GitHubRequestRow | null> {
-	row = await dropWorktree(row);
-	const checkout = checkoutFor(run.config, row.repo);
-	let error: string | null = null;
-	if (!checkout) error = `${row.repo} is no longer listed in the job`;
-	else {
-		try {
-			const found = await invoke<string | null>('code_checkout_find', {
-				repo: row.repo,
-				roots: [checkout]
-			});
-			if (!found) error = `${checkout} is not a checkout of ${row.repo}`;
-		} catch (e) {
-			error = errMessage(e);
-		}
-	}
-	if (error === null) {
-		try {
-			const name = row.repo.split('/')[1] ?? row.repo;
-			const wt = await createJobWorktree(checkout!, jobWorktreeKey(name, row.issueNumber, row.id));
-			if (wt.warning) run.workLog.push(`- ${label(row)}: ${wt.warning}`);
-			return patch(row, { worktree: wt.path });
-		} catch (e) {
-			error = errMessage(e);
-		}
-	}
-	await postFailure(run, row, `couldn't make a worktree: ${error}`);
-	await fail(run, row, 'worktree_failed', error);
-	return null;
+	const next = row.verb === 'fix' ? 'planning_fix' : 'investigating';
+	return setState(row, next, { claimedAt: Date.now(), reason: '' });
 }
 
 /** Run the investigate turn. The row in `posting` with its findings, or null to retry. */
 async function investigate(run: Run, row: GitHubRequestRow): Promise<GitHubRequestRow | null> {
 	const { ctx } = run;
-	const made = await worktreeFor(run, row);
+	const made = await makeWorktree(run, row);
 	if (!made) return null;
-	row = made;
+	row = made.row;
 	try {
 		const thread = await issueThread(row.repo, row.issueNumber);
 		const result = await ctx.runJobTurn({
@@ -149,13 +117,17 @@ async function investigate(run: Run, row: GitHubRequestRow): Promise<GitHubReque
 	}
 }
 
-function footer(run: Run): string {
+function footer(run: Run, fix: boolean): string {
 	const model = run.ctx.describeModel(run.ctx.job).label;
-	return `\n\n---\n<sub>Investigated by ${model} on \`${run.host}\`, reading the code only.</sub>`;
+	const how = fix
+		? `Fixed by ${model} on \`${run.host}\`, with the network off.`
+		: `Investigated by ${model} on \`${run.host}\`, reading the code only.`;
+	return `\n\n---\n<sub>${how}</sub>`;
 }
 
-/** Post a posting row's findings, once. */
+/** Post a posting row's findings, or a fix's pull request link, once. */
 async function post(run: Run, row: GitHubRequestRow): Promise<void> {
+	const fix = row.prUrl !== null;
 	let url: string | null = null;
 	if (row.postNonce) {
 		// A resumed row: its post may have landed before the run was cut off.
@@ -165,18 +137,19 @@ async function post(run: Run, row: GitHubRequestRow): Promise<void> {
 	}
 	if (url === null) {
 		try {
-			const body = `${row.resultText ?? ''}${footer(run)}`;
+			const body = `${row.resultText ?? ''}${footer(run, fix)}`;
 			url = (await postComment(row.repo, row.issueNumber, body, row.postNonce!)).url;
 		} catch (e) {
 			await patch(row, { reason: 'post_failed' });
-			run.workLog.push(`- ${label(row)}: couldn't post the findings (${errMessage(e)}).`);
+			run.workLog.push(`- ${label(row)}: couldn't post the result (${errMessage(e)}).`);
 			return;
 		}
 	}
-	await setState(row, 'posted', { resultCommentUrl: url, reason: '' });
+	row = await setState(row, fix ? 'pr_opened' : 'posted', { resultCommentUrl: url, reason: '' });
+	if (fix) await dropWorktree(row);
 	run.counts.posted++;
-	run.items.push({ id: String(row.id), title: label(row), url });
-	run.workLog.push(`- ${label(row)}: posted the findings.`);
+	run.items.push({ id: String(row.id), title: label(row), url: fix ? row.prUrl! : url });
+	run.workLog.push(`- ${label(row)}: ${fix ? `posted ${row.prUrl}` : 'posted the findings'}.`);
 }
 
 /**
@@ -189,6 +162,7 @@ export async function work(run: Run, row: GitHubRequestRow): Promise<void> {
 		let next: GitHubRequestRow | null = row;
 		if (next.state === 'queued' || next.state === 'claiming') next = await claim(run, next);
 		if (next?.state === 'investigating') next = await investigate(run, next);
+		if (next) next = await runFixStages(run, next);
 		if (next?.state === 'posting') await post(run, next);
 	} catch (e) {
 		if (normalizeAbort(e).aborted) throw e;

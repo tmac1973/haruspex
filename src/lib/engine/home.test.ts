@@ -349,7 +349,7 @@ describe('home.cards', () => {
 		expect(m.ghLimit).toBe(20);
 		expect(view.payload).toMatchObject({
 			type: 'github_requests',
-			setup: 'Comment /haruspex investigate on an issue in o/r.',
+			setup: 'Comment /haruspex investigate or /haruspex fix on an issue in o/r.',
 			requests: [
 				{
 					id: 2,

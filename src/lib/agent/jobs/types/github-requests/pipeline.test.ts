@@ -1,10 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { invokeRouter } from '#lib/testing/invoke.ts';
-import type { JobRunContext } from '#lib/agent/jobs/types/types.ts';
-import type { JobWithSteps } from '#lib/stores/jobs.svelte.ts';
-import type { GitHubRequestRow, NewGitHubRequest } from '#lib/stores/githubRequests.ts';
-import type { IssueThread, ThreadComment } from '#lib/github/requests.ts';
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
@@ -32,272 +27,14 @@ vi.mock('#lib/github/requests.ts', () => ({
 import { MAX_ATTEMPTS, POLL_OVERLAP_MS, runGitHubRequestsPipeline } from './pipeline';
 import { claimMarker } from './trigger';
 import { INVESTIGATE_TOOLS } from './prompt';
+import { CREATED, harness, REPO, triggered, World, type HarnessOpts } from './pipeline.fixtures';
 
-const REPO = 'o/r';
-const CREATED = Date.now() - 60 * 60 * 1000;
-const CHECKOUT = '/home/me/r';
-
-interface Comment {
-	repo: string;
-	issue: number;
-	id: number;
-	author: string;
-	body: string;
-	createdAt: number;
-	updatedAt: number;
-}
-
-/** GitHub, the github_requests table and git, in memory. */
-class World {
-	issues: { repo: string; number: number; updatedAt: number }[] = [];
-	comments: Comment[] = [];
-	rows: GitHubRequestRow[] = [];
-	cursors = new Map<string, number>();
-	calls: Array<[string, Record<string, unknown>]> = [];
-	nextComment = 1000;
-	/** Posts that fail before landing. */
-	failPosts = 0;
-	failWorktree = false;
-	wrongCheckout = false;
-	sinceAsked: number[] = [];
-
-	issue(number: number, updatedAt = Date.now()): void {
-		this.issues.push({ repo: REPO, number, updatedAt });
-	}
-
-	comment(issue: number, author: string, body: string, at = CREATED + 1000): Comment {
-		const c = {
-			repo: REPO,
-			issue,
-			id: this.nextComment++,
-			author,
-			body,
-			createdAt: at,
-			updatedAt: at
-		};
-		this.comments.push(c);
-		return c;
-	}
-
-	changedIssues(repo: string, since: number) {
-		this.sinceAsked.push(since);
-		return this.issues
-			.filter((i) => i.repo === repo && i.updatedAt >= since)
-			.map((i) => ({
-				number: i.number,
-				title: `Issue ${i.number}`,
-				updatedAt: i.updatedAt,
-				isPullRequest: false
-			}));
-	}
-
-	thread(repo: string, n: number): IssueThread {
-		const comments: ThreadComment[] = this.comments
-			.filter((c) => c.repo === repo && c.issue === n)
-			.map((c) => ({
-				id: c.id,
-				author: c.author,
-				body: c.body,
-				createdAt: c.createdAt,
-				updatedAt: c.updatedAt,
-				url: `https://github.com/${repo}/issues/${n}#issuecomment-${c.id}`,
-				isHaruspex: c.body.includes('<!-- haruspex')
-			}));
-		return {
-			issue: {
-				number: n,
-				title: `Issue ${n}`,
-				body: 'It breaks.',
-				author: 'someone',
-				labels: [],
-				url: '',
-				state: 'open'
-			},
-			comments
-		};
-	}
-
-	post(repo: string, n: number, body: string, nonce: string) {
-		this.calls.push(['post', { body }]);
-		if (this.failPosts > 0) {
-			this.failPosts--;
-			throw new Error('GitHub is down');
-		}
-		const c = this.comment(
-			n,
-			'owner',
-			`<!-- haruspex -->\n<!-- haruspex post:${nonce} -->\n${body}`,
-			Date.now()
-		);
-		return { id: c.id, url: `https://github.com/${repo}/issues/${n}#issuecomment-${c.id}` };
-	}
-
-	posts(): string[] {
-		return this.calls.filter((c) => c[0] === 'post').map((c) => c[1].body as string);
-	}
-
-	row(commentId: number): GitHubRequestRow {
-		return this.rows.find((r) => r.commentId === commentId) as GitHubRequestRow;
-	}
-
-	add(r: Partial<GitHubRequestRow> & { commentId: number; state: string }): GitHubRequestRow {
-		const row: GitHubRequestRow = {
-			id: this.rows.length + 1,
-			jobId: 1,
-			repo: REPO,
-			issueNumber: 7,
-			commentUrl: '',
-			verb: 'investigate',
-			notes: '',
-			reason: null,
-			claimNonce: null,
-			claimCommentId: null,
-			postNonce: null,
-			resultText: null,
-			resultCommentUrl: null,
-			prNumber: null,
-			prUrl: null,
-			branch: null,
-			baseRef: null,
-			worktree: null,
-			runId: null,
-			chainedJobId: null,
-			attempts: 0,
-			createdAt: Date.now(),
-			claimedAt: null,
-			stateAt: Date.now(),
-			updatedAt: Date.now(),
-			...r
-		};
-		this.rows.push(row);
-		return row;
-	}
-
-	router() {
-		const finished = ['posted', 'pr_opened', 'failed', 'ignored'];
-		return invokeRouter({
-			system_host_name: 'desk',
-			code_checkout_find: (a) => (this.wrongCheckout ? null : (a?.roots as string[])[0]),
-			job_worktree_create: (a) => {
-				this.calls.push(['worktree_create', a ?? {}]);
-				if (this.failWorktree) throw new Error('git broke');
-				return {
-					path: `/home/me/r-worktrees/haruspex-${String(a?.key)}`,
-					baseCommit: 'abc',
-					defaultBranch: 'main',
-					linked: [],
-					remoteHaruspexBranches: [],
-					localHaruspexBranches: [],
-					warning: null
-				};
-			},
-			job_worktree_remove: (a) => {
-				this.calls.push(['worktree_remove', a ?? {}]);
-				return null;
-			},
-			db_github_requests_get: (a) => this.rows.find((r) => r.id === a?.id) ?? null,
-			db_github_requests_insert: (a) => {
-				const row = a?.row as NewGitHubRequest;
-				if (this.rows.some((r) => r.jobId === row.jobId && r.commentId === row.commentId))
-					return null;
-				return this.add({ ...row, reason: row.reason ?? null, runId: row.runId ?? null }).id;
-			},
-			db_github_requests_update: (a) => {
-				const row = this.rows.find((r) => r.id === a?.id) as GitHubRequestRow;
-				for (const [k, v] of Object.entries(a?.patch as Record<string, unknown>)) {
-					if (v === undefined) continue;
-					(row as unknown as Record<string, unknown>)[k] = v === '' ? null : v;
-				}
-				return null;
-			},
-			db_github_requests_open: (a) =>
-				this.rows
-					.filter((r) => r.jobId === a?.jobId && !finished.includes(r.state))
-					.map((r) => ({ ...r })),
-			db_github_requests_by_comment: (a) =>
-				this.rows.find((r) => r.jobId === a?.jobId && r.commentId === a?.commentId) ?? null,
-			db_github_requests_count_since: (a) =>
-				this.rows.filter((r) => r.createdAt >= (a?.sinceMs as number) && r.state !== 'ignored')
-					.length,
-			db_github_requests_active_for_issue: (a) =>
-				this.rows.some(
-					(r) =>
-						r.repo === a?.repo && r.issueNumber === a?.issueNumber && !finished.includes(r.state)
-				),
-			db_github_requests_prune: { chainedJobIds: [], worktrees: [] },
-			db_github_request_cursor_get: (a) => this.cursors.get(a?.repo as string) ?? null,
-			db_github_request_cursor_set: (a) => {
-				this.cursors.set(a?.repo as string, a?.polledAt as number);
-				return null;
-			}
-		});
-	}
-}
-
-function harness(world: World, opts: { answer?: string | Error; dailyLimit?: number | null } = {}) {
-	const h = {
-		turns: [] as Array<Record<string, unknown>>,
-		finished: null as { status: string; error: string | null } | null,
-		result: undefined as Record<string, unknown> | undefined
-	};
-	const job = {
-		id: 1,
-		name: 'GitHub requests',
-		working_dir: '',
-		created_at: CREATED,
-		type_config: JSON.stringify({
-			repos: [{ repo: REPO, checkout: CHECKOUT }],
-			dailyLimit: opts.dailyLimit === undefined ? 5 : opts.dailyLimit
-		})
-	} as unknown as JobWithSteps;
-	const ctx = {
-		job,
-		runId: 5,
-		abort: new AbortController(),
-		trigger: 'github',
-		runJobTurn: vi.fn(async (o: Record<string, unknown>) => {
-			h.turns.push(o);
-			world.calls.push(['turn', o]);
-			if (opts.answer instanceof Error) throw opts.answer;
-			const text = opts.answer ?? 'It happens in `src/save.ts:42`.';
-			return { finalText: text, rawText: text };
-		}),
-		patchStep: () => {},
-		buildStreamCallbacks: () => ({}),
-		setCurrentStepIndex: () => {},
-		liveStepIndex: () => 0,
-		stepAuthored: () => '',
-		isLive: () => true,
-		contextSize: () => 8192,
-		visionSupported: () => false,
-		describeModel: () => ({ label: 'Remote · test-model', vision: false, contextSize: 8192 }),
-		finalizeRun: (status: string, error: string | null) => (h.finished = { status, error }),
-		onSettled: () => {},
-		startChainedRun: async () => null,
-		setResult: async (v: unknown) => {
-			h.result = v as Record<string, unknown>;
-		}
-	} as unknown as JobRunContext;
-	return { h, ctx };
-}
-
-async function run(world: World, opts: Parameters<typeof harness>[1] = {}) {
+async function run(world: World, opts: HarnessOpts = {}) {
 	gh.world = world;
 	vi.mocked(invoke).mockImplementation(world.router());
 	const { h, ctx } = harness(world, opts);
 	await runGitHubRequestsPipeline(ctx);
 	return h;
-}
-
-/** An issue with one trigger from `author`. */
-function triggered(
-	w: World,
-	author = 'owner',
-	body = '/haruspex investigate look at save',
-	issue = 7
-) {
-	w.issue(issue);
-	return w.comment(issue, author, body);
 }
 
 beforeEach(() => {
@@ -500,11 +237,11 @@ describe('GitHub requests pipeline', () => {
 		expect(w.row(c.id).state).toBe('posted');
 	});
 
-	it('ignores fix as an unknown verb for now', async () => {
+	it("ignores fix where the network sandbox doesn't work", async () => {
 		const w = new World();
 		const c = triggered(w, 'owner', '/haruspex fix it');
 		await run(w);
-		expect(w.row(c.id)).toMatchObject({ state: 'ignored', reason: 'unknown_verb', verb: 'fix' });
+		expect(w.row(c.id)).toMatchObject({ state: 'ignored', reason: 'fix_unsupported', verb: 'fix' });
 	});
 
 	it('refuses to run with a working directory', async () => {

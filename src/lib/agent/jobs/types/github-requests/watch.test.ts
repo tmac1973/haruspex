@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
 	enqueue: vi.fn(async () => 9),
 	active: null as unknown,
+	codingActive: null as unknown,
 	pending: [] as { jobId: number }[],
 	open: [] as unknown[],
 	cursor: null as number | null,
@@ -13,7 +14,7 @@ const m = vi.hoisted(() => ({
 
 vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
 	enqueue: m.enqueue,
-	getActiveRunForJob: () => m.active,
+	getActiveRunForJob: (jobId: number) => (jobId === 1 ? m.active : m.codingActive),
 	getPendingQueue: () => m.pending
 }));
 vi.mock('#lib/stores/jobs.svelte.ts', () => ({ getJob: async () => m.job }));
@@ -33,6 +34,7 @@ const summary = (id: number, extra: object = {}) =>
 beforeEach(() => {
 	m.enqueue.mockClear();
 	m.active = null;
+	m.codingActive = null;
 	m.pending = [];
 	m.open = [];
 	m.cursor = 1000;
@@ -45,6 +47,17 @@ afterEach(() => {
 });
 
 describe('GitHub requests watch', () => {
+	it("doesn't run the job for a fix whose coding run is still going", async () => {
+		m.open = [{ state: 'fixing', chainedJobId: 30 }];
+		m.codingActive = { id: 99 };
+		await tick(1);
+		expect(m.enqueue).not.toHaveBeenCalled();
+
+		m.codingActive = null;
+		await tick(1);
+		expect(m.enqueue).toHaveBeenCalledWith(1, 'github');
+	});
+
 	it('runs the job when an issue changed since the last poll', async () => {
 		m.changed = [{ number: 7 }];
 		await tick(1);

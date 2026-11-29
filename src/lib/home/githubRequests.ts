@@ -76,7 +76,7 @@ function joinRepos(repos: string[]): string {
 	return `${repos.slice(0, -1).join(', ')} and ${repos[repos.length - 1]}`;
 }
 
-/** "Comment /haruspex investigate on an issue in o/r." */
+/** "Comment /haruspex investigate or /haruspex fix on an issue in o/r." */
 export function triggerHint(repos: string[]): string {
 	const verbs = SUPPORTED_VERBS.map((v) => `/haruspex ${v}`).join(' or ');
 	const where = repos.length > 0 ? ` in ${joinRepos(repos)}` : '';

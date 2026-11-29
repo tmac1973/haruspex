@@ -1081,6 +1081,12 @@ function buildRunContext(
 			if (pending.length > 0) queueMicrotask(drain);
 		},
 		startChainedRun: (jobId) => enqueue(jobId, 'chained'),
+		cancelRun: async (otherRunId, otherJobId) => {
+			if (isRunRunning(otherRunId)) cancel(otherRunId);
+			else if (removeQueuedRun(otherRunId)) {
+				await markRunFinished(otherRunId, otherJobId, 'cancelled', Date.now(), null);
+			}
+		},
 		setResult: async (value) => {
 			await setRunResult(runId, value);
 			outcome.result = value;

@@ -1,11 +1,18 @@
 /**
  * One GitHub requests run's state, and the small steps every stage shares:
- * writing a row, failing it, and dropping its worktree.
+ * writing a row, failing it, and making or dropping its worktree.
  */
+import { invoke } from '@tauri-apps/api/core';
 import type { JobRunContext } from '#lib/agent/jobs/types/types.ts';
+import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { postComment } from '#lib/github/requests.ts';
-import { removeJobWorktree } from '#lib/code/jobWorktree.ts';
+import {
+	createJobWorktree,
+	jobWorktreeKey,
+	removeJobWorktree,
+	type JobWorktree
+} from '#lib/code/jobWorktree.ts';
 import {
 	updateGitHubRequest,
 	type GitHubRequestPatch,
@@ -13,7 +20,10 @@ import {
 	type GitHubRequestRow,
 	type GitHubRequestState
 } from '#lib/stores/githubRequests.ts';
-import type { GitHubRequestsConfig } from '#lib/agent/jobs/types/github-requests/config.ts';
+import {
+	checkoutFor,
+	type GitHubRequestsConfig
+} from '#lib/agent/jobs/types/github-requests/config.ts';
 
 /** The run's steps. */
 export const CHECK = 0;
@@ -44,6 +54,17 @@ export interface Run {
 	items: PostedItem[];
 	checkLog: string[];
 	workLog: string[];
+	/** Whether this machine's network sandbox works, once asked; fix needs it. */
+	sandbox: Promise<boolean> | null;
+}
+
+/** Whether `/haruspex fix` can run here. Asked once a run, and only when a fix comes in. */
+export function fixAvailable(run: Run): Promise<boolean> {
+	run.sandbox ??= invoke<SandboxProbe | null>('command_sandbox_probe').then(
+		(p) => p?.available === true,
+		() => false
+	);
+	return run.sandbox;
 }
 
 export function throwIfAborted(run: Run): void {
@@ -106,16 +127,54 @@ export async function dropWorktree(row: GitHubRequestRow): Promise<GitHubRequest
 	return patch(row, { worktree: '' });
 }
 
-/** Tell the issue the request couldn't be finished. Best effort: the row fails either way. */
-export async function postFailure(run: Run, row: GitHubRequestRow, message: string): Promise<void> {
+/** Post a note on the request's issue. Best effort: the row fails either way. */
+export async function postNote(run: Run, row: GitHubRequestRow, body: string): Promise<void> {
 	try {
-		await postComment(
-			row.repo,
-			row.issueNumber,
-			`Couldn't finish: ${shortError(message)}`,
-			nonce()
-		);
+		await postComment(row.repo, row.issueNumber, body, nonce());
 	} catch (e) {
 		run.workLog.push(`- ${label(row)}: couldn't post the failure note (${errMessage(e)}).`);
 	}
+}
+
+/** Tell the issue the request couldn't be finished. */
+export function postFailure(run: Run, row: GitHubRequestRow, message: string): Promise<void> {
+	return postNote(run, row, `Couldn't finish: ${shortError(message)}`);
+}
+
+/**
+ * Make the row's worktree, replacing any it had. Null (and the row failed)
+ * when it couldn't.
+ */
+export async function makeWorktree(
+	run: Run,
+	row: GitHubRequestRow
+): Promise<{ row: GitHubRequestRow; wt: JobWorktree } | null> {
+	row = await dropWorktree(row);
+	const checkout = checkoutFor(run.config, row.repo);
+	let error: string | null = null;
+	if (!checkout) error = `${row.repo} is no longer listed in the job`;
+	else {
+		try {
+			const found = await invoke<string | null>('code_checkout_find', {
+				repo: row.repo,
+				roots: [checkout]
+			});
+			if (!found) error = `${checkout} is not a checkout of ${row.repo}`;
+		} catch (e) {
+			error = errMessage(e);
+		}
+	}
+	if (error === null) {
+		try {
+			const name = row.repo.split('/')[1] ?? row.repo;
+			const wt = await createJobWorktree(checkout!, jobWorktreeKey(name, row.issueNumber, row.id));
+			if (wt.warning) run.workLog.push(`- ${label(row)}: ${wt.warning}`);
+			return { row: await patch(row, { worktree: wt.path }), wt };
+		} catch (e) {
+			error = errMessage(e);
+		}
+	}
+	await postFailure(run, row, `couldn't make a worktree: ${error}`);
+	await fail(run, row, 'worktree_failed', error);
+	return null;
 }

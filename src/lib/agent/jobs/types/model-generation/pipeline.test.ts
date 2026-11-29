@@ -158,6 +158,7 @@ function harness(opts: { config?: Record<string, unknown>; turn?: Turn } = {}): 
 		finalizeRun: (status, error) => (h.finished = { status, error }),
 		onSettled: () => {},
 		startChainedRun: async () => null,
+		cancelRun: async () => {},
 		setResult: async () => {}
 	};
 	return h;

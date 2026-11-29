@@ -103,6 +103,12 @@ export interface JobRunContext {
 	 */
 	startChainedRun: (jobId: number) => Promise<number | null>;
 	/**
+	 * Stop another job's run: cancel it when it is running, or take it out of
+	 * the queue (marked cancelled) when it is queued. Provided by the runner
+	 * for the same reason as `startChainedRun`.
+	 */
+	cancelRun: (runId: number, jobId: number) => Promise<void>;
+	/**
 	 * Store the run's structured result (a Home card job's `{ items }`). Await
 	 * it before `finalizeRun`, so the finished run carries it.
 	 */

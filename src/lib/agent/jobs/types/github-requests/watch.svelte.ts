@@ -3,8 +3,8 @@
  * GitHub requests job and runs it when there may be something to do. The
  * job's schedule stays the backup check.
  *
- * A tick runs the job only when it has an unfinished request, a repo it has
- * never polled, or a repo with an issue updated since its last clean poll
+ * A tick runs the job only when it has an unfinished request (bar a fix
+ * whose coding run is still going), a repo it has never polled, or a repo with an issue updated since its last clean poll
  * (one `list_issues` call each), so a quiet hour doesn't fill the run
  * history. A tick is skipped while GitHub isn't running, or while the job
  * is already running or queued.
@@ -38,7 +38,11 @@ function busy(jobId: number): boolean {
 
 /** Whether the job may have something to do. Exported for the tests. */
 export async function worthRunning(jobId: number): Promise<boolean> {
-	if ((await openGitHubRequests(jobId)).length > 0) return true;
+	const open = await openGitHubRequests(jobId);
+	// A fix's coding run takes hours; its row is looked at once the run ends.
+	if (open.some((r) => !(r.state === 'fixing' && r.chainedJobId && busy(r.chainedJobId)))) {
+		return true;
+	}
 	const job = await getJob(jobId);
 	if (!job) return false;
 	for (const { repo } of listedRepos(parseGitHubRequestsConfig(job.type_config))) {

@@ -1,6 +1,8 @@
 <script lang="ts">
 	// GitHub requests' section of the job editor (see JobTypeEditorProps),
 	// also the body of Home's Add card form for GitHub requests.
+	import { invoke } from '@tauri-apps/api/core';
+	import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import { serverNotice } from '#lib/home/github.ts';
 	import RepoRows from '#lib/agent/jobs/types/github-requests/RepoRows.svelte';
@@ -17,6 +19,16 @@
 	const notice = serverNotice();
 	const verbs = SUPPORTED_VERBS.map((v) => `/haruspex ${v}`).join(' or ');
 
+	/** Why `/haruspex fix` can't run here, once asked; null while it can. */
+	let noFix = $state<string | null>(null);
+	$effect(() => {
+		void invoke<SandboxProbe | null>('command_sandbox_probe')
+			.then((p) => {
+				if (p && !p.available) noFix = p.reason ?? 'no reason given';
+			})
+			.catch(() => {});
+	});
+
 	let unlimited = $state(cfg.dailyLimit === null);
 	let limit = $state(cfg.dailyLimit ?? DEFAULT_DAILY_LIMIT);
 	$effect(() => {
@@ -27,6 +39,9 @@
 <p class="lead">Comment <code>{verbs}</code> on an issue to start.</p>
 {#if notice}
 	<p class="warning">{notice}</p>
+{/if}
+{#if noFix}
+	<p class="warning" title={noFix}>Fix needs a network sandbox, and this computer has none.</p>
 {/if}
 
 <div class="field">

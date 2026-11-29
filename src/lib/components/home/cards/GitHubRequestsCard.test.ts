@@ -116,7 +116,7 @@ describe('GitHubRequestsCard', () => {
 	it('says how to start a request, and that there are none yet', async () => {
 		serve([]);
 		render(GitHubRequestsCard, { card });
-		await screen.findByText('Comment /haruspex investigate on an issue in o/r.');
+		await screen.findByText('Comment /haruspex investigate or /haruspex fix on an issue in o/r.');
 		await screen.findByText('No requests yet.');
 	});
 
