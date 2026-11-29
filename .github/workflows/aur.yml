@@ -32,10 +32,25 @@ jobs:
     runs-on: ubuntu-24.04
     container: archlinux:base
     steps:
+      # Until the AUR account exists (#1459), a release must not fail here.
+      - name: Check for the AUR key
+        id: key
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::notice::AUR_SSH_KEY is not set; not publishing to the AUR."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install tools
+        if: steps.key.outputs.set == 'true'
         run: pacman -Syu --noconfirm --needed git openssh jq
       - uses: actions/checkout@v4
+        if: steps.key.outputs.set == 'true'
       - name: Publish
+        if: steps.key.outputs.set == 'true'
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
