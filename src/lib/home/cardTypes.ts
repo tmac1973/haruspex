@@ -11,6 +11,8 @@ import ImportantEmailsCard from '#lib/components/home/cards/ImportantEmailsCard.
 import ImportantEmailsForm from '#lib/components/home/forms/ImportantEmailsForm.svelte';
 import EmailRequestsCard from '#lib/components/home/cards/EmailRequestsCard.svelte';
 import EmailRequestsForm from '#lib/components/home/forms/EmailRequestsForm.svelte';
+import GitHubRequestsCard from '#lib/components/home/cards/GitHubRequestsCard.svelte';
+import GitHubRequestsForm from '#lib/components/home/forms/GitHubRequestsForm.svelte';
 import NewsCard from '#lib/components/home/cards/NewsCard.svelte';
 import NewsForm from '#lib/components/home/forms/NewsForm.svelte';
 import MeetingsCard from '#lib/components/home/cards/MeetingsCard.svelte';
@@ -19,7 +21,13 @@ import WeatherCard from '#lib/components/home/cards/WeatherCard.svelte';
 import WeatherForm from '#lib/components/home/forms/WeatherForm.svelte';
 import GitHubCard from '#lib/components/home/cards/GitHubCard.svelte';
 import GitHubForm from '#lib/components/home/forms/GitHubForm.svelte';
-import { GITHUB_PRESETS, fetchGitHub, githubConfigOf, githubServer } from '#lib/home/github.ts';
+import {
+	GITHUB_PRESETS,
+	fetchGitHub,
+	githubConfigOf,
+	githubServer,
+	serverNotice
+} from '#lib/home/github.ts';
 import { DEFAULT_MEETING_HOURS, fetchMeetings, type MeetingsConfig } from '#lib/home/meetings.ts';
 import { fetchWeather, type WeatherConfig } from '#lib/home/weather.ts';
 import { getJobs, type JobType, type Schedule } from '#lib/stores/jobs.svelte.ts';
@@ -149,6 +157,20 @@ const CARD_TYPES: CardType[] = [
 		notifies: true,
 		itemLabel: (item) => String(item.subject ?? ''),
 		// The backup check: the job picks up on arrival.
+		defaultSchedule: { kind: 'hourly' }
+	},
+	{
+		id: 'github_requests',
+		label: 'GitHub requests',
+		kind: 'judged',
+		component: GitHubRequestsCard,
+		form: GitHubRequestsForm,
+		defaultSize: 'normal',
+		unavailable: serverNotice,
+		jobType: 'github_requests',
+		notifies: true,
+		itemLabel: (item) => String(item.title ?? ''),
+		// The backup check: the main window looks every 5 minutes.
 		defaultSchedule: { kind: 'hourly' }
 	},
 	{

@@ -248,8 +248,8 @@ Read more: code-subtasks
 
 Comment on an issue in one of your repositories, from GitHub's app or anywhere else. Haruspex picks it up within a few minutes, reads the code in a fresh worktree of your checkout and posts what it finds on the issue.
 
-Tab: Jobs
-Required settings: Settings → MCP servers → GitHub, started; a GitHub requests job listing the repository and your checkout of it
+Tab: Home
+Required settings: Settings → MCP servers → GitHub, started; Home → Add card → GitHub requests… with the repository and your checkout of it
 
 Prompt:
 

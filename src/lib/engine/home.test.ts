@@ -11,7 +11,9 @@ const m = vi.hoisted(() => ({
 	recent: [] as unknown[],
 	current: null as Record<string, unknown> | null,
 	queue: [] as { jobId: number }[],
-	errors: {} as Record<string, string>
+	errors: {} as Record<string, string>,
+	ghRows: [] as unknown[],
+	ghLimit: 0
 }));
 
 vi.mock('#lib/stores/homeCards.svelte.ts', () => ({
@@ -25,7 +27,19 @@ vi.mock('#lib/stores/dbCall.ts', () => ({
 vi.mock('#lib/stores/jobRuns.svelte.ts', () => ({
 	getJobRun: async (id: number) => m.runWithSteps[id] ?? null
 }));
-vi.mock('#lib/stores/jobs.svelte.ts', () => ({ getJobs: () => m.jobs }));
+vi.mock('#lib/stores/jobs.svelte.ts', () => ({
+	getJobs: () => m.jobs,
+	getJob: async (id: number) =>
+		id === 9
+			? { id, type_config: JSON.stringify({ repos: [{ repo: 'o/r', checkout: '/c' }] }) }
+			: null
+}));
+vi.mock('#lib/stores/githubRequests.ts', () => ({
+	listGitHubRequests: async (_jobId: number, limit: number) => {
+		m.ghLimit = limit;
+		return m.ghRows;
+	}
+}));
 vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
 	getActiveRuns: () =>
 		m.current && ['running', 'needs_input'].includes(m.current.status as string) ? [m.current] : [],
@@ -52,7 +66,8 @@ vi.mock('#lib/home/cardTypes.ts', () => ({
 			important_emails: { label: 'Important emails' },
 			news: { label: 'News' },
 			upcoming_meetings: { label: 'Upcoming meetings' },
-			weather: { label: 'Weather' }
+			weather: { label: 'Weather' },
+			github_requests: { label: 'GitHub requests' }
 		})[id]
 }));
 
@@ -309,6 +324,44 @@ describe('home.cards', () => {
 			notice: 'Start GitHub in Settings → MCP servers.',
 			error: null,
 			updatedAt: 9
+		});
+	});
+
+	it('sends GitHub requests as the card shows them', async () => {
+		m.ghRows = [
+			{
+				id: 2,
+				repo: 'o/r',
+				issueNumber: 7,
+				commentUrl: 'https://github.com/o/r/issues/7#issuecomment-1',
+				verb: 'investigate',
+				state: 'ignored',
+				reason: 'not_owner',
+				resultCommentUrl: null,
+				prUrl: null,
+				worktree: null,
+				runId: 4,
+				chainedJobId: null,
+				stateAt: 50
+			}
+		];
+		const view = await only(card({ card_type: 'github_requests', job_id: 9 }));
+		expect(m.ghLimit).toBe(20);
+		expect(view.payload).toMatchObject({
+			type: 'github_requests',
+			setup: 'Comment /haruspex investigate on an issue in o/r.',
+			requests: [
+				{
+					id: 2,
+					repo: 'o/r',
+					issue: 7,
+					verb: 'investigate',
+					state: 'Ignored',
+					reason: 'Not from you',
+					at: 50,
+					runId: 4
+				}
+			]
 		});
 	});
 
