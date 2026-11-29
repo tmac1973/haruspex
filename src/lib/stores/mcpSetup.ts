@@ -155,19 +155,27 @@ export function describeSetup(steps: SetupStep[]): string | null {
 	if (steps.length === 0) return null;
 	const secrets = steps.filter((s) => s.kind === 'secret').length;
 	const files = steps.filter((s) => s.kind === 'file').length;
-	const commands = steps.filter((s) => s.kind === 'command').length;
 	const addons = steps.filter((s) => s.kind === 'addon').length;
-	const parts: string[] = [];
-	if (secrets) parts.push(secrets === 1 ? 'a credential' : `${secrets} credentials`);
-	if (files) parts.push(files === 1 ? 'a file from your computer' : `${files} files`);
-	if (commands) parts.push('a one-time sign-in');
-	if (addons) parts.push('a folder to add a plugin to');
-	if (parts.length === 0) return `${steps.length} setup steps to read through.`;
-	const list =
-		parts.length === 1
-			? parts[0]
-			: `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
-	return `Setup asks for ${list}.`;
+	// A command is whatever its label says (a sign-in, a download, an add-on
+	// install), so it is named by that rather than guessed at.
+	const commands = steps.flatMap((s) => (s.kind === 'command' ? [s.label] : []));
+	const asks: string[] = [];
+	if (secrets) asks.push(secrets === 1 ? 'a credential' : `${secrets} credentials`);
+	if (files) asks.push(files === 1 ? 'a file from your computer' : `${files} files`);
+	if (addons) asks.push('a folder to add a plugin to');
+	const runs = commands.length ? `runs: ${joinAnd(commands)}` : null;
+	if (asks.length === 0 && !runs) return `${steps.length} setup steps to read through.`;
+	if (asks.length === 0) return `Setup ${runs}.`;
+	return runs
+		? `Setup asks for ${asks.join(', ')} and ${runs}.`
+		: `Setup asks for ${joinAnd(asks)}.`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function joinAnd(items: string[]): string {
+	return items.length === 1
+		? items[0]
+		: `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
 /** The state a wizard reads out of a stored server config. */
