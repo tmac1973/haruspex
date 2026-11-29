@@ -1,0 +1,23 @@
+/*
+ * Applied while the @visual specs take a screenshot (visual.spec.ts). A mask
+ * hides text but keeps the room it takes, so a timing or token count with one
+ * more digit moved the header badge and the answer's buttons (#1415). Each
+ * volatile element gets a fixed width a little wider than its usual text, so
+ * the layout stays as the app draws it.
+ */
+.elapsed,
+.tok-rate,
+.context-indicator {
+	flex: none !important;
+	overflow: hidden !important;
+	white-space: nowrap !important;
+}
+.elapsed {
+	width: 20px !important;
+}
+.tok-rate {
+	width: 64px !important;
+}
+.context-indicator {
+	width: 112px !important;
+}
