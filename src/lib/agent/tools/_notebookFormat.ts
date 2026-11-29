@@ -186,6 +186,24 @@ function jsonUpdates(value: unknown): [string, Record<string, unknown>][] | null
 }
 
 /**
+ * A line holding several rows, `r1: Name=a; r2: Name=b`, split before each
+ * `; row_id:` that names a row of the card. Models join rows with ";" as often
+ * as with a newline, and kept whole the second row's text went into the first
+ * row's last cell.
+ */
+function rowsOnOneLine(line: string, current: Map<string, unknown>): string[] {
+	const parts: string[] = [];
+	let start = 0;
+	for (const m of line.matchAll(/;\s*([^;:=]+?)\s*:/g)) {
+		if (!current.has(m[1])) continue;
+		parts.push(line.slice(start, m.index));
+		start = m.index + m[0].indexOf(m[1]);
+	}
+	parts.push(line.slice(start));
+	return parts;
+}
+
+/**
  * `row_id: Price=79.99; In stock=yes` lines (or the same as JSON,
  * `{"row_id": {"Price": 79.99}}`) into update ops, values parsed by column
  * type and merged into the row's current cells.
@@ -208,7 +226,7 @@ export function parseUpdates(
 		}
 	} else {
 		const text = typeof update === 'string' ? update : '';
-		for (const line of text.split(/\r?\n/)) {
+		for (const line of text.split(/\r?\n/).flatMap((l) => rowsOnOneLine(l, current))) {
 			if (!line.trim()) continue;
 			const colon = line.indexOf(':');
 			if (colon < 0) throw new Error(`"${line.trim()}" isn't "row_id: Column=value".`);

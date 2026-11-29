@@ -156,7 +156,7 @@ async function resultText(
 		case 'stopped':
 			return `${head}: ${byUser ? 'the user stopped it; do not start it again' : 'stopped before it finished'}.${res.report ? `\n\nWhat it had so far:\n${res.report}` : ''}${changes}`;
 		case 'failed':
-			return `${head}: ${res.error ?? 'it failed.'}${changes}`;
+			return `${head}: ${res.error ?? 'it failed.'}${res.report ? `\n\nWhat it had so far:\n${res.report}` : ''}${changes}`;
 	}
 }
 

@@ -144,6 +144,30 @@ describe('delegate', () => {
 		expect(JSON.parse(failed.result).error).toContain('server went away');
 	});
 
+	it('passes on a failed subtask’s partial report', async () => {
+		mocks.runSubtask.mockResolvedValueOnce({
+			outcome: 'failed',
+			report: '1. phase-03 is out of order',
+			error: 'its report ran past the response limit',
+			steps: [{ id: 'c1' }],
+			stopReason: null
+		});
+		const out = await executeDelegate({ task: 't', mode: 'read', label: 'x' }, ctx());
+		const { error } = JSON.parse(out.result);
+		expect(error).toContain('response limit');
+		expect(error).toContain('What it had so far:\n1. phase-03 is out of order');
+	});
+
+	it('lets the turn rewrite a file it wrote once a subtask has reviewed it', async () => {
+		// Write, review, rewrite whole: the rewrite is a fix, not a second chunk.
+		const turn = ctx({
+			filesWrittenThisTurn: new Set(['plan/phase-01.md']),
+			filesRewritableThisTurn: new Set<string>()
+		});
+		await executeDelegate({ task: 'Review plan/', mode: 'read' }, turn);
+		expect(turn.filesRewritableThisTurn?.has('plan/phase-01.md')).toBe(true);
+	});
+
 	it('wants a task, and only read mode while writing is off', async () => {
 		expect((await executeDelegate({ mode: 'read' }, ctx())).result).toContain('requires a task');
 		const write = await executeDelegate({ task: 't', mode: 'write' }, ctx());

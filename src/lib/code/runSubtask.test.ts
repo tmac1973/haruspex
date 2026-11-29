@@ -41,9 +41,11 @@ import {
 	onOwnLane,
 	runSubtask,
 	stoppedShort,
+	SUBTASK_CUT_OFF,
 	SUBTASK_MAX_ROUNDS,
 	SUBTASK_NUDGE_ROUNDS
 } from '#lib/code/runSubtask.ts';
+import { ResponseCutOffError } from '#lib/api.ts';
 import type { SlotLender } from '#lib/agent/tools/types.ts';
 import type { SubtaskProfile } from '#lib/code/subtaskProfile.ts';
 import { SUBTASK_REPORT_CHARS } from '#lib/code/systemPrompt.ts';
@@ -200,6 +202,25 @@ describe('runSubtask', () => {
 		});
 		const res = await runSubtask(base);
 		expect(res).toMatchObject({ outcome: 'failed', error: 'server went away' });
+	});
+
+	it('passes on what a child wrote before its response limit cut it off', async () => {
+		mocks.runAgentLoop.mockImplementation(async (o: AgentLoopOptions) => {
+			o.onStreamChunk(chunk('1. phase-03 needs a file phase-05 makes'));
+			o.onError(new ResponseCutOffError('It hit the 8192-token response limit. Raise Settings…'));
+		});
+		const res = await runSubtask(base);
+		expect(res).toMatchObject({
+			outcome: 'failed',
+			report: '1. phase-03 needs a file phase-05 makes',
+			error: SUBTASK_CUT_OFF
+		});
+	});
+
+	it('gives a read child response room that scales with its window', async () => {
+		answers('foo is called from bar.ts:3');
+		await runSubtask(base);
+		expect(loopOptions().scaleResponseToContext).toBe(true);
 	});
 });
 

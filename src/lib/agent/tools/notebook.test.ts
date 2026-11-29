@@ -136,6 +136,22 @@ describe('notebook tool helpers', () => {
 		expect(cellsOfOp(eq[0]).name).toBe('Custom Model = X and Base URL = http://h:1/v1');
 	});
 
+	it('splits rows joined by ";" on one line', () => {
+		// The model sent two rows on one line; the second row's text went into
+		// the first row's Name.
+		const current = new Map([
+			['r1', {}],
+			['r2', {}]
+		]);
+		const ops = parseUpdates('r1: Name=a; b; r2: Name=c; Price=5', COLS, current);
+		expect(ops.map((o) => (o.op === 'update' ? o.row_id : null))).toEqual(['r1', 'r2']);
+		expect(cellsOfOp(ops[0])).toEqual({ name: 'a; b' });
+		expect(cellsOfOp(ops[1])).toEqual({ name: 'c', price: 5 });
+		// "x: y" inside a value isn't a row unless the card has a row x.
+		const kept = parseUpdates('r1: Name=note; time: 5pm', COLS, current);
+		expect(cellsOfOp(kept[0]).name).toBe('note; time: 5pm');
+	});
+
 	it('refuses an unknown column after ";" and points at the JSON form', () => {
 		expect(() => parseUpdates('r1: Name=x; Colour=red', COLS, new Map([['r1', {}]]))).toThrow(
 			/"Colour" after a ";" is no column.*JSON/

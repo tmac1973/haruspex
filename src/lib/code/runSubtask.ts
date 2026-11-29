@@ -15,7 +15,13 @@
  * Never throws: a stop or a failure comes back as the outcome.
  */
 
-import type { BackendOverride, ChatMessage, MessageContent, Usage } from '#lib/api.ts';
+import {
+	ResponseCutOffError,
+	type BackendOverride,
+	type ChatMessage,
+	type MessageContent,
+	type Usage
+} from '#lib/api.ts';
 import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import { runTurnCore, type TurnLoopOptions } from '#lib/agent/runTurn.ts';
@@ -179,6 +185,9 @@ function childLoop(
 		wslDistro: o.wslDistro ?? null,
 		contextSize: descriptor.contextSize,
 		maxIterations: SUBTASK_MAX_ROUNDS,
+		// Its report is written after many files are read, often with reasoning
+		// first: the global response cap (8K by default) cut it off.
+		scaleResponseToContext: true,
 		deepResearch: false,
 		codeMode: true,
 		shellMode: false,
@@ -307,9 +316,28 @@ export async function runSubtask(o: SubtaskOptions): Promise<SubtaskResult> {
 		};
 	} catch (e) {
 		if (o.signal?.aborted) return stopped(steps, streamed);
+		if (e instanceof ResponseCutOffError) return cutOff(steps, streamed);
 		return { outcome: 'failed', report: '', error: errMessage(e), steps, stopReason: null };
 	}
 }
+
+/**
+ * The child's answer ran past its response limit. Its reading is done, so
+ * what it wrote of the report is passed on, and the parent is told how to get
+ * the rest: the advice in the error names a setting only the user can change.
+ */
+function cutOff(steps: SearchStep[], streamed: string): SubtaskResult {
+	return {
+		outcome: 'failed',
+		report: capReport(finalizeStreamText(streamed).content),
+		error: SUBTASK_CUT_OFF,
+		steps,
+		stopReason: null
+	};
+}
+
+export const SUBTASK_CUT_OFF =
+	'its report ran past the response limit and was cut off. Split the task into narrower subtasks, or ask for a shorter report, to get the rest.';
 
 function stopped(steps: SearchStep[], streamed: string): SubtaskResult {
 	return {
@@ -497,6 +525,7 @@ async function runProfiled(o: SubtaskOptions, profile: SubtaskProfile): Promise<
 		};
 	} catch (e) {
 		if (o.signal?.aborted) return stopped(steps, streamed);
+		if (e instanceof ResponseCutOffError) return cutOff(steps, streamed);
 		return { outcome: 'failed', report: '', error: errMessage(e), steps, stopReason: null };
 	}
 }
