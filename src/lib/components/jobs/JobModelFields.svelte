@@ -23,7 +23,13 @@
 	import Disclosure from '#lib/components/Disclosure.svelte';
 	import { getLiveSettings, getSettings, recordFacts } from '#lib/stores/settings.ts';
 	import type { SavedModelFacts } from '#lib/stores/settings.ts';
-	import { findServer, listServers, modelFacts, serverLabel } from '#lib/stores/savedServers.ts';
+	import {
+		findServer,
+		lastUsedModel,
+		listServers,
+		modelFacts,
+		serverLabel
+	} from '#lib/stores/savedServers.ts';
 	import {
 		getOpenRouterCatalog,
 		refreshOpenRouterCatalog
@@ -86,7 +92,7 @@
 				{
 					value: 'remote',
 					title: 'Remote server',
-					description: 'A specific OpenAI-compatible server.'
+					description: 'One of your saved servers, or another OpenAI-compatible one.'
 				},
 				{
 					value: 'openrouter',
@@ -111,16 +117,18 @@
 	const inf = $derived(getLiveSettings().inferenceBackend);
 	const remote = $derived(form.source === 'remote');
 	const savedServer = $derived(remote ? findServer(inf, form.baseUrl) : undefined);
-	const serverOptions = $derived.by(() => {
-		const saved = listServers(inf)
+	const savedOptions = $derived(
+		listServers(inf)
 			.filter((s) => !isOpenRouterUrl(s.url))
 			.map((s) => ({
 				value: s.url,
 				label: s.name.trim() ? `${serverLabel(s)} · ${serverLabel({ ...s, name: '' })}` : s.url
-			}));
-		const own = form.baseUrl && !savedServer && !isOpenRouterUrl(form.baseUrl);
-		return own ? [...saved, { value: form.baseUrl, label: form.baseUrl }] : saved;
-	});
+			}))
+	);
+	/** This form's own URL, when it isn't a saved server. */
+	const unsavedUrl = $derived(
+		form.baseUrl && !savedServer && !isOpenRouterUrl(form.baseUrl) ? form.baseUrl : ''
+	);
 	/** The option that shows a field for a URL not saved yet. */
 	const OTHER = '__other__';
 	let typingUrl = $state(false);
@@ -164,10 +172,15 @@
 		if (remote) form.visionTouched = true;
 	}
 
-	// The probed models, plus the selected id, so a saved model shows before a re-probe.
+	// The probed models, the saved server's models and the selected id, so a
+	// saved server lists its models before a probe.
 	const modelIdOptions = $derived(
 		[
-			...new Set([...probedModels.map((m) => m.id), ...(form.modelId ? [form.modelId] : [])])
+			...new Set([
+				...probedModels.map((m) => m.id),
+				...Object.keys(savedServer?.models ?? {}).sort((a, b) => a.localeCompare(b)),
+				...(form.modelId ? [form.modelId] : [])
+			])
 		].filter(Boolean)
 	);
 
@@ -231,6 +244,13 @@
 		probedModels = [];
 		probeError = null;
 		probeNote = null;
+		// A saved server's model list is known before a probe: keep the model
+		// when the server has it, else take the one used there last.
+		const server = findServer(inf, url);
+		if (server && !(form.modelId in server.models)) {
+			form.modelId = lastUsedModel(server) ?? form.modelId;
+			form.discovered = null;
+		}
 	}
 
 	/**
@@ -315,6 +335,14 @@
 			orError = null;
 		}
 		form.source = next;
+		// Start a blank remote form on the server Settings → Inference uses.
+		if (next === 'remote' && !form.baseUrl.trim() && inf.mode === 'remote') {
+			const active = findServer(inf, inf.remoteBaseUrl);
+			if (active && !active.hidden) {
+				form.modelId = inf.remoteModelId;
+				onServerUrlChange(active.url);
+			}
+		}
 	}
 
 	async function loadOpenRouterModels() {
@@ -398,9 +426,16 @@
 						}}
 					>
 						<option value="" disabled>Select a server…</option>
-						{#each serverOptions as o (o.value)}
-							<option value={o.value}>{o.label}</option>
-						{/each}
+						{#if savedOptions.length > 0}
+							<optgroup label="Saved servers">
+								{#each savedOptions as o (o.value)}
+									<option value={o.value}>{o.label}</option>
+								{/each}
+							</optgroup>
+						{/if}
+						{#if unsavedUrl}
+							<option value={unsavedUrl}>{unsavedUrl}</option>
+						{/if}
 						<option value={OTHER}>Another server…</option>
 					</select>
 				</label>

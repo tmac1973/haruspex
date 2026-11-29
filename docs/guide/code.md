@@ -52,7 +52,7 @@ The header above the conversation holds:
 
 - the **folder** — click to open it in your file manager;
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
-- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (a saved server: **Probe**, pick a model; a typed size is saved for it) or **OpenRouter (cloud)** (**Load models**, then pick one), then **Save**. The local model is only reachable through **Settings model**; picking one never starts it;
+- the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. The local model is only reachable through **Settings model**; picking one never starts it;
 - **Effort** — how hard the model thinks, where it has levels;
 - **Extras** — the session's helpers; see the `helpers` page;
 - the **AGENTS.md** badge when the repo's instructions are in use (see the `skills` page), and how full the context is;

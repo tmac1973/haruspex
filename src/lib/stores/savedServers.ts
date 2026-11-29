@@ -85,6 +85,19 @@ export function modelFacts(
 	return findServer(cfg, url)?.models[modelId] ?? null;
 }
 
+/** The model on `s` whose saved facts changed last, or null when none is saved. */
+export function lastUsedModel(s: SavedServer): string | null {
+	let best: string | null = null;
+	let at = -Infinity;
+	for (const [id, f] of Object.entries(s.models)) {
+		if (f.updatedAt > at) {
+			best = id;
+			at = f.updatedAt;
+		}
+	}
+	return best;
+}
+
 /** The API key saved for the server at `url`, or null. */
 export function serverKeyId(
 	cfg: Pick<InferenceBackendConfig, 'remoteServers'>,

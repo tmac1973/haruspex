@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	findServer,
+	lastUsedModel,
 	listServers,
 	modelFacts,
 	serverKey,
@@ -142,5 +143,32 @@ describe('the server list', () => {
 		cfg = withoutServer(cfg, `${BOX}/v1`);
 		expect(findServer(cfg, BOX)).toBeUndefined();
 		expect(listServers(cfg, { includeHidden: true })).toHaveLength(1);
+	});
+});
+
+describe('lastUsedModel', () => {
+	const facts = (updatedAt: number) => ({
+		contextSize: null,
+		contextSource: null,
+		vision: null,
+		visionSource: null,
+		updatedAt
+	});
+
+	it('picks the model whose facts changed last', () => {
+		const s: SavedServer = {
+			url: BOX,
+			name: '',
+			apiKeyId: null,
+			hidden: false,
+			models: { a: facts(3), b: facts(9), c: facts(1) }
+		};
+		expect(lastUsedModel(s)).toBe('b');
+	});
+
+	it('is null for a server with no saved models', () => {
+		expect(lastUsedModel({ url: BOX, name: '', apiKeyId: null, hidden: false, models: {} })).toBe(
+			null
+		);
 	});
 });
