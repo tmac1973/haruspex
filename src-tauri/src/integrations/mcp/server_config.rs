@@ -215,13 +215,13 @@ impl McpServerConfig {
     /// webview.
     pub async fn resolved(&self) -> Result<McpServerConfig, String> {
         let mut out = self.clone();
-        // A sign-in's tokens are read and rewritten by its credential store
-        // (`oauth.rs`) at every refresh, so a copy here would only go stale.
+        // A sign-in's tokens and client are read and rewritten in `oauth.rs`
+        // (the tokens at every refresh), so a copy here would only go stale.
         for key in self
             .stored_secrets
             .iter()
             .flatten()
-            .filter(|k| *k != super::oauth::OAUTH_KEY)
+            .filter(|k| *k != super::oauth::OAUTH_KEY && *k != super::oauth::CLIENT_KEY)
         {
             let value = crate::secrets::require(
                 &secret_store_key(&self.id, key),

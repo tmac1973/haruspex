@@ -45,7 +45,7 @@ Before code runs you see **Allow code execution?** By default it asks once per c
 
 ## Get pictures in answers
 
-With Settings → Chat → Pictures in answers → **Include images in answers** on (the default), answers about visual things (a place, an animal) can include one to three pictures from Openverse, Wikimedia Commons and Wikipedia, with credit and licence. Haruspex fetches them itself, so those sites never see your computer. Coverage is thin for new products and news. They aren't added to a picture the assistant drew unless you ask. Turning the setting off stops the assistant offering pictures; asking for one still works.
+With Settings → Chat → Pictures in answers → **Include images in answers** on (the default), answers about visual things (a place, an animal) can include one to three pictures from Openverse, Wikimedia Commons and Wikipedia, with credit and licence. Haruspex fetches them itself, so those sites never see your computer. Coverage is thin for news and new products or software. They aren't added to a picture the assistant drew unless you ask. Turning the setting off stops the assistant offering pictures; asking for one still works.
 
 To have the assistant draw a picture instead, see the `images` page; for a song, the `music` page.
 

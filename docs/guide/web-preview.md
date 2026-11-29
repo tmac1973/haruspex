@@ -30,7 +30,7 @@ The window follows the app's zoom (see the `shortcuts` page), so the page is zoo
 
 ## Let the agent see the page
 
-`show_preview` gives the agent the page's address. With **Browser (Playwright)** installed from Settings → MCP servers → Add from the catalog (see the `integrations` page), the agent can open that address without asking you, take screenshots and read the page's console. Without it, the agent can't see the page; only you can.
+`show_preview` gives the agent the page's address. With **Browser (Playwright)** installed from Settings → MCP servers → Add from the catalog (see the `mcp-servers` page), the agent can open that address without asking you, take screenshots and read the page's console. Without it, the agent can't see the page; only you can.
 
 ## How the page is served
 

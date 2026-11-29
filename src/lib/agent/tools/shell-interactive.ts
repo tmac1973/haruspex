@@ -254,7 +254,7 @@ registerTool({
 		function: {
 			name: 'shell_snapshot',
 			description:
-				"Capture the current terminal SCREEN as an image and look at it with your vision capability — use this to check whether a full-screen / TUI / curses program (a game, editor, dashboard) is actually drawing correctly, which plain text output can't tell you. The image is added to the conversation; describe what you see in your next response.",
+				"Capture the current terminal SCREEN as an image and look at it with your vision capability — use this to check whether a full-screen / TUI / curses program (a game, editor, dashboard) is actually drawing correctly, which plain text output can't tell you. The picture follows the tool results.",
 			parameters: { type: 'object', properties: {} }
 		}
 	},
@@ -279,7 +279,7 @@ registerTool({
 			ctx.pendingImages.push({ path: 'terminal-snapshot.png', dataUrl });
 			return {
 				result:
-					'Captured the terminal screen as an image — you can see it in your next response. Check whether the program is rendering correctly (layout, alignment, missing/garbled output).',
+					'Captured the terminal screen as an image; it follows the tool results. Check whether the program is rendering correctly (layout, alignment, missing/garbled output).',
 				thumbDataUrl: dataUrl
 			};
 		} catch (e) {

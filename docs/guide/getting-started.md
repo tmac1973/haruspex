@@ -9,9 +9,9 @@ Haruspex is a desktop AI app for research and coding that runs on your own compu
 
 ## What Haruspex does
 
-- **Runs the model locally by default.** Haruspex downloads a model that fits your graphics card and runs it itself. No separate server such as Ollama is needed.
+- **Runs the model locally by default.** Haruspex downloads a model that fits your graphics card and runs it itself. No separate server is needed.
 - **Can use a bigger model elsewhere.** If your computer can't run the model you want, connect Haruspex to a server you already run (LM Studio, Ollama, vLLM, llama.cpp or any OpenAI-compatible server), or use hosted models through OpenRouter. See the `models` page.
-- **Keeps your data on your device.** Conversations and the model's answers are stored locally. Web searches do go out to the internet, and the optional cloud backend (OpenRouter) is off by default.
+- **Keeps your data on your device.** Conversations and answers are stored locally. Web searches go to the internet, and the optional cloud backend (OpenRouter) is off by default.
 - **Researches the web** for current information, and can read and write files in a folder you choose.
 - **Helps in a terminal**, and with Full access turned on, can edit files and run commands for you.
 
@@ -31,7 +31,7 @@ After a download, the wizard sends a short test question to the model. If it fai
 
 Model files are several gigabytes. On a slow connection, **Choose a different model** switches to a smaller one mid-download.
 
-To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Your models and settings stay unless you change them.
+To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Your models and settings stay.
 
 ## The main tabs
 
@@ -59,7 +59,7 @@ In Chat or the Shell assistant, ask things like "how do I add a calendar?" or "i
 
 ## Where to go next
 
-- `models` — choosing and downloading models, context size, using your own server or OpenRouter.
+- `models` — choosing and downloading models, context size, your own server or OpenRouter.
 - `lean-mode` — chat and research only, for small models.
 - `chat` — web research, files, Python, voice, images and pictures in answers.
 - `shell` — the terminal assistant, Read-only and Full access.
@@ -68,7 +68,8 @@ In Chat or the Shell assistant, ask things like "how do I add a calendar?" or "i
 - `jobs` — saved and scheduled tasks, and per-job models.
 - `memory` — what Haruspex remembers between chats, and how to edit or turn it off.
 - `images` — generating pictures and game art (off by default).
-- `integrations` — email, calendar and contacts, MCP servers, screen capture.
+- `integrations` — email, calendar and contacts, screen capture.
+- `mcp-servers` — tools from other apps, local or hosted.
 - `search-and-network` — search providers and proxies.
 - `guest-chat` — let people on your network chat with Haruspex from a browser.
 - `remote-control` — use your Code sessions from your other computers.

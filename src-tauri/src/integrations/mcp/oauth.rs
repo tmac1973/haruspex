@@ -40,8 +40,9 @@ use tokio::net::TcpListener;
 
 use rmcp::transport::auth::{
     AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
-    StoredCredentials,
+    OAuthClientConfig, StoredCredentials,
 };
+use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
 use crate::loopback::{self, Redirect};
@@ -55,6 +56,114 @@ pub const OAUTH_KEY: &str = "oauth";
 /// frontend shows a Sign in button instead of the error (`mcpServers.svelte.ts`),
 /// as it does for `BLOCKED_VERSION:`.
 pub const SIGN_IN_REQUIRED: &str = "SIGN_IN_REQUIRED:";
+
+/// The `secrets` key of the OAuth client a server signs in with.
+pub const CLIENT_KEY: &str = "oauthClient";
+
+/// The OAuth client a server's sign-in uses.
+///
+/// Kept apart from the tokens because it outlives them in one case and must
+/// not in the other: an app the user registered with the service keeps its
+/// ID through a sign-out, while one Haruspex registered itself is made fresh
+/// for each sign-in's port and goes with it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientIdentity {
+    pub client_id: String,
+    /// Issued by the service: by its registration endpoint for a client
+    /// Haruspex registered (Supabase issues one), or with the user's own app.
+    /// rmcp does not keep it, so it is kept here for refreshes and
+    /// revocation.
+    #[serde(default)]
+    pub client_secret: Option<String>,
+    /// The callback port an app the user registered expects. Services make a
+    /// user list the redirect URL exactly, so it cannot change per sign-in.
+    #[serde(default)]
+    pub port: Option<u16>,
+    pub source: ClientSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClientSource {
+    /// Haruspex registered it, by dynamic client registration.
+    Registered,
+    /// The user registered it with the service and entered its ID.
+    User,
+}
+
+/// By hand, so a `{:?}` never prints the secret.
+impl std::fmt::Debug for ClientIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientIdentity")
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self
+                    .client_secret
+                    .as_deref()
+                    .map(crate::text_util::redacted),
+            )
+            .field("port", &self.port)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+fn client_key(server_id: &str) -> String {
+    super::server_config::secret_store_key(server_id, CLIENT_KEY)
+}
+
+/// The client a server signs in with, when one is kept.
+pub async fn load_client(server_id: &str) -> Result<Option<ClientIdentity>, String> {
+    match crate::secrets::get(&client_key(server_id)).await? {
+        Some(json) => serde_json::from_str(&json)
+            .map(Some)
+            .map_err(|e| format!("The saved sign-in app is unreadable: {e}")),
+        None => Ok(None),
+    }
+}
+
+pub async fn save_client(server_id: &str, client: &ClientIdentity) -> Result<(), String> {
+    let json = serde_json::to_string(client).map_err(|e| e.to_string())?;
+    crate::secrets::set(&client_key(server_id), &json).await
+}
+
+pub async fn delete_client(server_id: &str) -> Result<(), String> {
+    crate::secrets::delete(&client_key(server_id)).await
+}
+
+/// The user's own app, from what they typed. A blank secret keeps the one
+/// already saved for their app, as the other secret fields do; a secret
+/// Haruspex's own registration was issued is never carried over.
+pub fn own_app(
+    existing: Option<ClientIdentity>,
+    client_id: &str,
+    client_secret: Option<&str>,
+    port: u16,
+) -> Result<ClientIdentity, String> {
+    let client_id = client_id.trim();
+    if client_id.is_empty() {
+        return Err("Enter the app's client ID.".into());
+    }
+    if port < 1024 {
+        return Err("Use a port from 1024 to 65535.".into());
+    }
+    let kept = existing
+        .filter(|c| c.source == ClientSource::User)
+        .and_then(|c| c.client_secret);
+    let client_secret = client_secret
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or(kept);
+    Ok(ClientIdentity {
+        client_id: client_id.to_string(),
+        client_secret,
+        port: Some(port),
+        source: ClientSource::User,
+    })
+}
 
 /// The name Haruspex registers under, and the one a server's consent page
 /// shows.
@@ -152,15 +261,31 @@ pub async fn signed_in_manager(
     proxy_use: ProxyUse,
 ) -> Result<AuthorizationManager, String> {
     let mut manager = manager(url, server_id, proxy, proxy_use).await?;
-    if manager
+    if !manager
         .initialize_from_store()
         .await
         .map_err(|e| describe(&e))?
     {
-        Ok(manager)
-    } else {
-        Err(sign_in_required(label))
+        return Err(sign_in_required(label));
     }
+    // rmcp restores only the client ID. A client with a secret needs it
+    // back, or its refresh is refused and the user is asked to sign in again
+    // after every restart.
+    let client = load_client(server_id).await?;
+    if let Some(ClientIdentity {
+        client_id,
+        client_secret: Some(secret),
+        ..
+    }) = client
+    {
+        manager
+            .configure_client(
+                OAuthClientConfig::new(client_id, format!("http://127.0.0.1{CALLBACK_PATH}"))
+                    .with_client_secret(secret),
+            )
+            .map_err(|e| describe(&e))?;
+    }
+    Ok(manager)
 }
 
 /// The refusal the frontend turns into a Sign in button.
@@ -212,7 +337,7 @@ pub async fn sign_in(
     proxy_use: ProxyUse,
 ) -> Result<(), String> {
     let manager = manager(url, server_id, proxy, proxy_use).await?;
-    let (session, listener) = begin(manager, label).await?;
+    let (session, listener) = begin(manager, server_id, label).await?;
 
     let (stop, stopped) = oneshot::channel();
     cancel(server_id);
@@ -249,14 +374,28 @@ pub async fn sign_in(
 }
 
 /// Everything before the browser: bind the redirect port, find the server's
-/// authorization server, and register a client for that exact port. Returns
-/// the session holding the consent URL, and the listener the browser will
-/// come back to.
+/// authorization server, and settle which client signs in. Returns the
+/// session holding the consent URL, and the listener the browser will come
+/// back to.
+///
+/// The client is the user's own app when they entered one, on its fixed
+/// port. Otherwise Haruspex registers itself for this sign-in's port and
+/// keeps whatever the service issues, secret included: rmcp would register
+/// too, but forgets the secret, which leaves a service like Supabase unable
+/// to refresh after a restart. A service with neither gets a message that
+/// names the fix.
 async fn begin(
     mut manager: AuthorizationManager,
+    server_id: &str,
     label: &str,
 ) -> Result<(AuthorizationSession, TcpListener), String> {
-    let (listener, port) = loopback::bind(label).await?;
+    let own = load_client(server_id)
+        .await?
+        .filter(|c| c.source == ClientSource::User);
+    let (listener, port) = match own.as_ref().and_then(|c| c.port) {
+        Some(port) => (bind_fixed(port, label).await?, port),
+        None => loopback::bind(label).await?,
+    };
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
 
     let resolution = manager.resolve_metadata().await.map_err(|e| describe(&e))?;
@@ -267,13 +406,57 @@ async fn begin(
             "{label} does not offer a sign-in Haruspex can use."
         ));
     }
+    let can_register = resolution.metadata.registration_endpoint.is_some();
     manager.set_metadata(resolution.metadata);
 
-    let request = AuthorizationRequest::new(&redirect_uri).with_client_name(CLIENT_NAME);
+    let client = match own {
+        Some(client) => client,
+        None if can_register => {
+            let config = manager
+                .register_client(CLIENT_NAME, &redirect_uri, &[])
+                .await
+                .map_err(|e| describe(&e))?;
+            let client = ClientIdentity {
+                client_id: config.client_id,
+                client_secret: config.client_secret,
+                port: None,
+                source: ClientSource::Registered,
+            };
+            save_client(server_id, &client).await?;
+            client
+        }
+        None => return Err(needs_own_app(label)),
+    };
+
+    let mut request = AuthorizationRequest::new(&redirect_uri)
+        .with_client_name(CLIENT_NAME)
+        .with_preregistered_client(client.client_id);
+    if let Some(secret) = client.client_secret {
+        request = request.with_client_secret(secret);
+    }
     let session = AuthorizationSession::new(manager, request)
         .await
         .map_err(|(_, e)| describe(&e))?;
     Ok((session, listener))
+}
+
+/// The message for a service that lets no app register itself (Asana,
+/// HubSpot, Box): the user registers Haruspex there and enters its ID.
+pub fn needs_own_app(label: &str) -> String {
+    format!(
+        "{label} doesn't let apps register themselves. Register Haruspex with it, then enter \
+         the app's details under Your own app."
+    )
+}
+
+/// A listener on the port the user's own app was registered with.
+async fn bind_fixed(port: u16, label: &str) -> Result<TcpListener, String> {
+    TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
+        format!(
+            "Could not listen for {label}'s answer on port {port}, the port your app is \
+             registered with: {e}. Close whatever is using it, or register a different port."
+        )
+    })
 }
 
 /// End a server's sign-in: ask the service to revoke Haruspex's tokens, then
@@ -292,11 +475,18 @@ pub async fn sign_out(
 ) -> Result<bool, String> {
     cancel(server_id);
     let store = SecretCredentialStore::new(server_id);
+    let client = load_client(server_id).await.ok().flatten();
+    let secret = client.as_ref().and_then(|c| c.client_secret.as_deref());
     let revoked = match store.load().await {
-        Ok(Some(stored)) => revoke(url, server_id, &stored, proxy, proxy_use).await,
+        Ok(Some(stored)) => revoke(url, server_id, &stored, secret, proxy, proxy_use).await,
         _ => false,
     };
     store.clear().await.map_err(|e| describe(&e))?;
+    // A client Haruspex registered was for this sign-in's port only; the
+    // user's own app is theirs to keep for the next sign-in.
+    if client.is_some_and(|c| c.source == ClientSource::Registered) {
+        delete_client(server_id).await?;
+    }
     Ok(revoked)
 }
 
@@ -308,6 +498,7 @@ async fn revoke(
     url: &str,
     server_id: &str,
     stored: &StoredCredentials,
+    client_secret: Option<&str>,
     proxy: Option<&ProxyConfig>,
     proxy_use: ProxyUse,
 ) -> bool {
@@ -332,11 +523,20 @@ async fn revoke(
         let Some(token) = tokens.get(hint).and_then(|v| v.as_str()) else {
             continue;
         };
-        let body = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("token", token)
-            .append_pair("token_type_hint", hint)
-            .append_pair("client_id", &stored.client_id)
-            .finish();
+        // In a block: the serializer is not `Send`, and must not live across
+        // the request below.
+        let body = {
+            let mut form = url::form_urlencoded::Serializer::new(String::new());
+            form.append_pair("token", token)
+                .append_pair("token_type_hint", hint)
+                .append_pair("client_id", &stored.client_id);
+            // A confidential client authenticates the revocation as it does a
+            // refresh (client_secret_post, which every such server here takes).
+            if let Some(secret) = client_secret {
+                form.append_pair("client_secret", secret);
+            }
+            form.finish()
+        };
         let accepted = client
             .post(endpoint.as_str())
             .header("Content-Type", "application/x-www-form-urlencoded")
@@ -499,9 +699,87 @@ mod tests {
         assert_eq!(revocation_endpoint(&HashMap::new()), None);
     }
 
+    fn registered(secret: Option<&str>) -> ClientIdentity {
+        ClientIdentity {
+            client_id: "dcr-1".into(),
+            client_secret: secret.map(str::to_string),
+            port: None,
+            source: ClientSource::Registered,
+        }
+    }
+
+    #[test]
+    fn the_user_s_own_app_needs_an_id_and_a_usable_port() {
+        let app = own_app(None, "  abc  ", Some(" s3cret "), 8765).unwrap();
+        assert_eq!(app.client_id, "abc");
+        assert_eq!(app.client_secret.as_deref(), Some("s3cret"));
+        assert_eq!(app.port, Some(8765));
+        assert_eq!(app.source, ClientSource::User);
+        assert!(own_app(None, " ", None, 8765)
+            .unwrap_err()
+            .contains("client ID"));
+        assert!(own_app(None, "abc", None, 80).unwrap_err().contains("1024"));
+    }
+
+    #[test]
+    fn a_blank_secret_keeps_the_user_s_but_never_a_registered_one() {
+        let mine = own_app(None, "abc", Some("kept"), 8765).unwrap();
+        let again = own_app(Some(mine), "abc", Some(""), 9000).unwrap();
+        assert_eq!(again.client_secret.as_deref(), Some("kept"));
+        assert_eq!(again.port, Some(9000));
+
+        let switched = own_app(Some(registered(Some("theirs"))), "abc", None, 8765).unwrap();
+        assert_eq!(switched.client_secret, None);
+    }
+
+    #[test]
+    fn a_client_s_debug_hides_its_secret() {
+        let shown = format!("{:?}", registered(Some("sb_secret_value")));
+        assert!(!shown.contains("sb_secret_value"), "{shown}");
+        assert!(shown.contains("dcr-1"), "{shown}");
+    }
+
+    #[test]
+    fn a_client_round_trips_as_stored() {
+        let client = registered(Some("x"));
+        let json = serde_json::to_string(&client).unwrap();
+        assert!(json.contains(r#""source":"registered""#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<ClientIdentity>(&json).unwrap(),
+            client
+        );
+    }
+
+    /// The client ID metadata document the website serves. A server that
+    /// supports them fetches it by its URL, which is also the client ID, so a
+    /// document that names another URL, or a confidential client, is refused.
+    #[test]
+    fn the_client_metadata_document_names_itself_and_a_public_native_client() {
+        let doc: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../site/oauth/client.json")).unwrap();
+        assert_eq!(
+            doc["client_id"],
+            "https://haruspex.spronglehump.com/oauth/client.json"
+        );
+        assert_eq!(doc["client_name"], CLIENT_NAME);
+        assert_eq!(doc["token_endpoint_auth_method"], "none");
+        assert_eq!(doc["application_type"], "native");
+        // RFC 8252: a loopback redirect is registered without a port, and
+        // the port of each sign-in may vary.
+        assert_eq!(
+            doc["redirect_uris"],
+            serde_json::json!([format!("http://127.0.0.1{CALLBACK_PATH}")])
+        );
+        assert_eq!(
+            doc["grant_types"],
+            serde_json::json!(["authorization_code", "refresh_token"])
+        );
+    }
+
     #[test]
     fn tokens_are_kept_under_the_server_s_own_key() {
         assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
+        assert_eq!(client_key("abc"), "mcp:abc:oauthClient");
     }
 
     #[test]
@@ -535,7 +813,15 @@ mod tests {
         let manager = manager(URL, "live-linear", None, ProxyUse::Auto)
             .await
             .unwrap();
-        let (session, listener) = begin(manager, "Linear").await.unwrap();
+        let id = format!("live-linear-{}", uuid::Uuid::new_v4());
+        let begun = begin(manager, &id, "Linear").await;
+        // Haruspex keeps the client it registered; this one was a test.
+        let kept = load_client(&id).await;
+        delete_client(&id).await.unwrap();
+        let (session, listener) = begun.unwrap();
+        let kept = kept.unwrap().expect("the registered client was not kept");
+        assert_eq!(kept.source, ClientSource::Registered);
+
         let port = listener.local_addr().unwrap().port();
         let consent = url::Url::parse(session.get_authorization_url()).unwrap();
         let params: HashMap<_, _> = consent.query_pairs().into_owned().collect();
@@ -545,8 +831,22 @@ mod tests {
         );
         assert_eq!(params["code_challenge_method"], "S256");
         assert_eq!(params["response_type"], "code");
-        assert!(!params["client_id"].is_empty());
+        assert_eq!(params["client_id"], kept.client_id);
         assert!(params.contains_key("state"));
+    }
+
+    /// A service with no registration endpoint (Asana) is told the fix, not
+    /// sent through a registration that cannot work.
+    /// `cargo test oauth::tests::live -- --ignored`.
+    #[tokio::test]
+    #[ignore = "reaches mcp.asana.com"]
+    async fn live_asana_asks_for_the_user_s_own_app() {
+        const URL: &str = "https://mcp.asana.com/v2/mcp";
+        let id = format!("live-asana-{}", uuid::Uuid::new_v4());
+        let manager = manager(URL, &id, None, ProxyUse::Auto).await.unwrap();
+        let err = begin(manager, &id, "Asana").await.err().unwrap();
+        assert_eq!(err, needs_own_app("Asana"));
+        assert!(load_client(&id).await.unwrap().is_none());
     }
 
     /// The whole sign-in against a real server, by hand: opens your browser,

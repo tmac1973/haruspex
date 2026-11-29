@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { ChatMessage } from '#lib/api.ts';
 import { isToolImageMessage } from '#lib/agent/toolImageMessage.ts';
 import { turnRunsSkill } from '#lib/skills/content.ts';
-import { appendToolImages, toolImagesMessage } from './toolImages';
+import { NOT_THE_USER, appendToolImages, toolImagesMessage } from './toolImages';
 import { isCodeContext } from './heuristics';
 
 const img = (n: number) => ({
@@ -32,7 +32,7 @@ describe('appendToolImages', () => {
 			content: [
 				{
 					type: 'text',
-					text: '[Images from your tool calls] In order:\n1. deck.pptx#sheet1\n2. deck.pptx#sheet2'
+					text: `[Images from your tool calls] ${NOT_THE_USER} In order:\n1. deck.pptx#sheet1\n2. deck.pptx#sheet2`
 				},
 				{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,1' } },
 				{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,2' } }

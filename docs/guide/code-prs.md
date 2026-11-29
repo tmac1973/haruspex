@@ -13,7 +13,7 @@ After each turn, Haruspex looks for an open PR on github.com whose branch is the
 
 It works however the PR was opened: by the agent, in a terminal or on github.com. A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
 
-Haruspex reads GitHub with your own `gh`, run where the session's git runs (inside the distro for a WSL session). If `gh` isn't installed or signed in, it uses the GitHub MCP server instead, when that is running (see the `integrations` page). With neither, no PR is found, and **Link PR…** says why.
+Haruspex reads GitHub with your own `gh`, run where the session's git runs (inside the distro for a WSL session). If `gh` isn't installed or signed in, it uses the GitHub MCP server instead, when that is running (see the `mcp-servers` page). With neither, no PR is found, and **Link PR…** says why.
 
 ## Link a PR by hand
 
