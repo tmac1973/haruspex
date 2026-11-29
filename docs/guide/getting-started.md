@@ -29,9 +29,9 @@ The first time you open Haruspex, a wizard asks how you want to run the model:
 
 After a download, the wizard sends a short test question to the model. If it fails, **Retry** or **Skip**; the model may still work. Last it asks for **Lean** or **Full** (see the `lean-mode` page), then **Start chatting**.
 
-Model files are several gigabytes. On a slow connection, **Choose a different model** lets you switch to a smaller one while the download runs.
+Model files are several gigabytes. On a slow connection, **Choose a different model** switches to a smaller one mid-download.
 
-To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Your models and settings are kept unless you change them there.
+To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Your models and settings stay unless you change them.
 
 ## The main tabs
 
@@ -43,9 +43,9 @@ To run the wizard again, use Settings → Inference → **Run Setup Wizard**. Yo
 | **Shell** | A real terminal with an assistant beside it. Read-only by default: it suggests commands for you to run. |
 | **Code** | A coding agent that works in one project folder: it edits files and runs commands, showing diffs and command output. On Windows, inside WSL. |
 
-Lean mode shows Chat and Jobs only (see the `lean-mode` page).
+A dot on a tab means it is working. Lean mode shows Chat and Jobs only (see the `lean-mode` page).
 
-Along the top of the window you also find the server status (click it to open Settings → Inference), a light/dark toggle, the log viewer, the help list of keyboard shortcuts (**?** or F1), and Settings.
+The top of the window also has the server status (click it to open Settings → Inference), a light/dark toggle, the log viewer, the help list of keyboard shortcuts (**?** or F1), and Settings.
 
 ## Check what the model tells you
 

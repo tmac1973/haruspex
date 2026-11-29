@@ -64,6 +64,11 @@ export function getNotebookChat(notebookId: string): ChatState {
 	return chats[notebookId] ?? blank();
 }
 
+/** Whether any notebook's chat turn is running. Drives the Notebooks tab's dot. */
+export function anyNotebookChatBusy(): boolean {
+	return Object.values(chats).some((c) => c.busy);
+}
+
 function state(notebookId: string): ChatState {
 	chats[notebookId] ??= blank();
 	return chats[notebookId];

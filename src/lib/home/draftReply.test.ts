@@ -24,6 +24,7 @@ vi.mock('#lib/inference/descriptor.ts', () => ({
 }));
 
 import { draftReply } from './draftReply';
+import { anyDraftInFlight } from '#lib/home/draftsInFlight.svelte.ts';
 
 const account = { id: 'w', label: 'Work', sendEnabled: true } as EmailAccount;
 const REPLY = {
@@ -92,5 +93,24 @@ describe('draftReply', () => {
 				signal: abort.signal
 			})
 		).rejects.toThrow('Aborted');
+	});
+
+	it('counts as in flight from start to finish, even when it fails', async () => {
+		const seen: boolean[] = [];
+		m.runEphemeralTurn.mockImplementation(async () => {
+			seen.push(anyDraftInFlight());
+			throw new Error('server went away');
+		});
+		await expect(
+			draftReply({
+				account,
+				messageId: '7:1',
+				instruction: '',
+				onDelta: () => {},
+				signal: new AbortController().signal
+			})
+		).rejects.toThrow('server went away');
+		expect(seen).toEqual([true]);
+		expect(anyDraftInFlight()).toBe(false);
 	});
 });

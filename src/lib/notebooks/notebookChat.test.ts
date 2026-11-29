@@ -48,6 +48,7 @@ vi.mock('#lib/stores/settings.ts', () => ({
 
 import { setNotebookFolder } from './chatFolder.ts';
 import {
+	anyNotebookChatBusy,
 	clearNotebookChat,
 	getNotebookChat,
 	notebookContext,
@@ -202,6 +203,18 @@ describe('sendNotebookChat', () => {
 		expect(chat.messages.at(-1)).toEqual({ role: 'assistant', content: 'Half an ans' });
 		expect(chat.error).toBeNull();
 		expect(chat.streaming).toBe('');
+	});
+
+	it('reports any notebook busy while a turn runs', async () => {
+		const id = nextId();
+		const seen: boolean[] = [];
+		m.turn.mockImplementationOnce(async () => {
+			seen.push(anyNotebookChatBusy());
+			return { finalText: 'Done.' };
+		});
+		await sendNotebookChat(id, 'go');
+		expect(seen).toEqual([true]);
+		expect(anyNotebookChatBusy()).toBe(false);
 	});
 
 	it('says why a turn failed', async () => {
