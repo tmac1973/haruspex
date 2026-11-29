@@ -103,7 +103,7 @@ describe('SavedServersSection', () => {
 		expect(document.querySelectorAll('[data-url]')).toHaveLength(2);
 		const b = within(card(BOX));
 		expect(b.getByText('Box')).toBeTruthy();
-		expect(b.getByText('Active')).toBeTruthy();
+		expect(b.getAllByText('Active')).toHaveLength(2);
 		expect(b.getByText('MiniMax')).toBeTruthy();
 		expect((b.getByLabelText(`Context size for ${M}`) as HTMLInputElement).value).toBe('196608');
 		expect(b.getByText('Typed')).toBeTruthy();
@@ -169,38 +169,23 @@ describe('SavedServersSection', () => {
 		expect(findServer(s.latest(), 'https://openrouter.ai/api')).toBeDefined();
 	});
 
-	it('offers Use on each server but the active one', () => {
+	it('offers Use on each model but the active one, and marks it Active', () => {
 		section();
+		expect(screen.queryByRole('button', { name: `Use ${M} on Box` })).toBeNull();
+		expect(within(card(BOX)).getAllByText('Active')).toHaveLength(2);
+		expect(screen.getByRole('button', { name: 'Use qwen3.8-27b on Box' })).toBeTruthy();
+	});
+
+	it('makes a model active, with its server', async () => {
+		const s = section();
+		await fireEvent.click(screen.getByRole('button', { name: 'Use qwen3.8-27b on Box' }));
+		expect(s.latest()).toMatchObject({ remoteBaseUrl: BOX, remoteModelId: 'qwen3.8-27b' });
+	});
+
+	it('offers Use on a server only while it has no saved models', async () => {
+		const s = section();
 		expect(screen.queryByRole('button', { name: 'Use Box' })).toBeNull();
-		expect(screen.getByRole('button', { name: `Use ${new URL(OTHER).host}` })).toBeTruthy();
-	});
-
-	it('makes a server active, picking the model used there last', async () => {
-		const later: SavedServer = {
-			...other,
-			models: {
-				old: { ...box.models.blank, updatedAt: 1 },
-				recent: { ...box.models.blank, updatedAt: 5 }
-			}
-		};
-		let next: InferenceBackendConfig | null = null;
-		render(SavedServersSection, {
-			props: {
-				config: { ...config(), remoteServers: [box, later] },
-				onConfigChange: (c: InferenceBackendConfig) => (next = c)
-			}
-		});
 		await fireEvent.click(screen.getByRole('button', { name: `Use ${new URL(OTHER).host}` }));
-		expect(next).toMatchObject({ remoteBaseUrl: OTHER, remoteModelId: 'recent' });
-	});
-
-	it('keeps the model when the server it switches to has it saved', async () => {
-		let next: InferenceBackendConfig | null = null;
-		const cfg = { ...config(), remoteBaseUrl: OTHER };
-		render(SavedServersSection, {
-			props: { config: cfg, onConfigChange: (c: InferenceBackendConfig) => (next = c) }
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Use Box' }));
-		expect(next).toMatchObject({ remoteBaseUrl: BOX, remoteModelId: M });
+		expect(s.latest()).toMatchObject({ remoteBaseUrl: OTHER, remoteModelId: '' });
 	});
 });

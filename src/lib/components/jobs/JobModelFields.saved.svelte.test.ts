@@ -101,6 +101,16 @@ describe('JobModelFields and saved servers', () => {
 		expect(f.server().value).toBe(BOX);
 	});
 
+	it('lists each saved model with Use, which sets its server and model', async () => {
+		const f = fields(emptyModelForm('remote'));
+		const list = screen.getByRole('list', { name: 'Saved servers' });
+		expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+		await fireEvent.click(within(list).getByRole('button', { name: `Use ${M} on Box` }));
+		expect(f.form).toMatchObject({ baseUrl: BOX, modelId: M });
+		expect(within(list).getByText('In use')).toBeTruthy();
+		expect(probe).not.toHaveBeenCalled();
+	});
+
 	it('lists a saved server’s models and picks one, before any probe', async () => {
 		const f = fields(emptyModelForm('remote'));
 		await fireEvent.change(f.server(), { target: { value: BOX } });

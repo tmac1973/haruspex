@@ -9,7 +9,6 @@
 	import { getApiKeys, type InferenceBackendConfig } from '#lib/stores/settings.ts';
 	import type { SavedModelFacts, SavedServer } from '#lib/stores/settings.ts';
 	import {
-		lastUsedModel,
 		listServers,
 		serverKey,
 		serverLabel,
@@ -61,15 +60,8 @@
 		if (name.trim() !== s.name) onConfigChange(withServerName(config, s.url, name));
 	}
 
-	/**
-	 * Make `s` the active server. The current model stays when `s` has it
-	 * saved; otherwise the one used there last is picked.
-	 */
-	function use(s: SavedServer) {
-		const modelId =
-			config.remoteModelId && config.remoteModelId in s.models
-				? config.remoteModelId
-				: (lastUsedModel(s) ?? config.remoteModelId);
+	/** Make `modelId` on `s` the active server and model. */
+	function use(s: SavedServer, modelId: string) {
 		onConfigChange({ ...config, remoteBaseUrl: s.url, remoteModelId: modelId });
 	}
 
@@ -101,12 +93,12 @@
 				{#if serverKey(s.url) === activeKey}<span class="tag">Active</span>{/if}
 				<code class="url">{s.url}</code>
 				<span class="key">{keyName(s.apiKeyId)}</span>
-				{#if serverKey(s.url) !== activeKey}
+				{#if serverKey(s.url) !== activeKey && list.length === 0}
 					<button
 						class="btn btn-small"
 						aria-label="Use {serverLabel(s)}"
-						title="Make this the active server."
-						onclick={() => use(s)}
+						title="Make this the active server. Probe connection then lists its models."
+						onclick={() => use(s, '')}
 					>
 						Use
 					</button>
@@ -147,8 +139,10 @@
 			{#if list.length > 0}
 				<div class="models">
 					{#each list as [id, f] (id)}
+						{@const active = serverKey(s.url) === activeKey && id === config.remoteModelId}
 						<div class="model-row">
 							<span class="model-id" title={id}>{id}</span>
+							{#if active}<span class="tag">Active</span>{/if}
 							{#if f.vision === true}<span class="tag">Vision</span>{/if}
 							<input
 								type="number"
@@ -168,6 +162,16 @@
 							>
 								{sourceLabel(f)}
 							</span>
+							<!-- Hidden, not dropped, on the active model so Forget lines up. -->
+							<button
+								class="btn btn-small"
+								style:visibility={active ? 'hidden' : null}
+								aria-label="Use {id} on {serverLabel(s)}"
+								title="Make this the active server and model."
+								onclick={() => use(s, id)}
+							>
+								Use
+							</button>
 							<button
 								class="btn btn-small"
 								aria-label="Forget {id}"

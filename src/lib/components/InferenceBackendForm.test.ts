@@ -215,4 +215,68 @@ describe('InferenceBackendForm', () => {
 		expect(field.value).toBe('');
 		expect(screen.queryByLabelText('Saved server URLs')).toBeNull();
 	});
+
+	it('lists a saved server’s models before a probe, and picks one without probing', async () => {
+		const saved = (contextSize: number) => ({
+			contextSize,
+			contextSource: 'probe' as const,
+			vision: null,
+			visionSource: null,
+			updatedAt: 1
+		});
+		const f = form(
+			config({
+				remoteServers: [server(BOX, { models: { [M]: saved(196608), qwen: saved(131072) } })]
+			})
+		);
+		const pick = screen.getByLabelText('Model') as HTMLSelectElement;
+		expect([...pick.options].map((o) => o.value)).toEqual([M, 'qwen']);
+		await fireEvent.change(pick, { target: { value: 'qwen' } });
+		expect(f.latest().remoteModelId).toBe('qwen');
+		expect(modelFacts(f.latest(), BOX, 'qwen')?.contextSize).toBe(131072);
+		expect((screen.getByLabelText('Context size (tokens)') as HTMLInputElement).value).toBe(
+			'131072'
+		);
+		expect(probe).not.toHaveBeenCalled();
+	});
+
+	it('follows the active model when it is changed outside the form', async () => {
+		const models = {
+			[M]: { contextSize: 1, contextSource: null, vision: null, visionSource: null, updatedAt: 1 },
+			qwen: { contextSize: 2, contextSource: null, vision: null, visionSource: null, updatedAt: 1 }
+		};
+		const props = {
+			config: config({ remoteServers: [server(BOX, { models })] }),
+			onConfigChange: vi.fn()
+		};
+		const view = render(InferenceBackendForm, { props });
+		await view.rerender({
+			...props,
+			config: config({ remoteServers: [server(BOX, { models })], remoteModelId: 'qwen' })
+		});
+		expect((screen.getByLabelText('Model') as HTMLSelectElement).value).toBe('qwen');
+	});
+
+	it('picks the model used last on a server it switches to', async () => {
+		const at = (updatedAt: number) => ({
+			contextSize: null,
+			contextSource: null,
+			vision: null,
+			visionSource: null,
+			updatedAt
+		});
+		const other = 'http://other:8080';
+		const f = form(
+			config({
+				remoteServers: [
+					server(BOX, { models: { [M]: at(1) } }),
+					server(other, { models: { old: at(1), recent: at(5) } })
+				]
+			})
+		);
+		await fireEvent.change(screen.getByLabelText('Saved server URLs'), {
+			target: { value: other }
+		});
+		expect(f.latest()).toMatchObject({ remoteBaseUrl: other, remoteModelId: 'recent' });
+	});
 });

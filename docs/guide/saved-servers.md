@@ -15,13 +15,15 @@ A server is saved the first time **Probe connection** reaches it. For each serve
 - the API key it uses, chosen by name from Settings → API keys;
 - for each model you have used on it, the context size and whether it takes images.
 
-The server in use is marked **Active**. A model that takes images is marked **Vision**.
+The server and model in use are marked **Active**. A model that takes images is marked **Vision**.
 
 ## Switch to another saved server
 
-In Settings → Inference → Saved servers, press **Use** on the server. You can also pick it from the **Server URL** list. Its key and the model's saved context size come back with it. If the server doesn't have your current model saved, the model you used there last is picked. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
+In Settings → Inference → Saved servers, press **Use** on a model's row. That server and model become active, marked **Active**, and the server's key and the model's saved context size come back with them. A server with no saved models has its own **Use**; press **Probe connection** afterwards to list its models.
 
-In a job's, chain stage's or Code session's model, choose **Remote server**. The **Server URL** list shows your saved servers under **Saved servers**. When you pick one, its saved models are listed without a probe.
+You can also pick the server from the **Server URL** list and its model from **Model**, which lists the models saved for it before you probe. If the server doesn't have your current model saved, the model you used there last is picked. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
+
+In a job's, chain stage's or Code session's model, choose **Remote server**. **Saved servers** lists every saved model with its server; press **Use** on one to pick both. The **Server URL** and **Model** lists below it offer the same servers and models, and **Another server…** for a new one.
 
 ## Where a context size came from
 

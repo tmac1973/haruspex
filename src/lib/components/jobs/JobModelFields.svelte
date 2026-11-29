@@ -125,6 +125,22 @@
 				label: s.name.trim() ? `${serverLabel(s)} · ${serverLabel({ ...s, name: '' })}` : s.url
 			}))
 	);
+	/** Every model saved on a listed server, for the one-click Use list. */
+	const savedModels = $derived(
+		listServers(inf)
+			.filter((s) => !isOpenRouterUrl(s.url))
+			.flatMap((s) =>
+				Object.entries(s.models)
+					.sort(([a], [b]) => a.localeCompare(b))
+					.map(([id, f]) => ({ server: s, id, contextSize: f.contextSize }))
+			)
+	);
+
+	function useSaved(url: string, id: string) {
+		onServerUrlChange(url);
+		onModelChange(id);
+	}
+
 	/** This form's own URL, when it isn't a saved server. */
 	const unsavedUrl = $derived(
 		form.baseUrl && !savedServer && !isOpenRouterUrl(form.baseUrl) ? form.baseUrl : ''
@@ -414,6 +430,32 @@
 				<span class="probe-status error-text">{orError}</span>
 			{/if}
 		{:else}
+			{#if savedModels.length > 0}
+				<div class="saved-list" role="list" aria-label="Saved servers">
+					<span class="sublabel">Saved servers</span>
+					{#each savedModels as m (m.server.url + m.id)}
+						{@const current = savedServer?.url === m.server.url && form.modelId === m.id}
+						<div class="saved-row" role="listitem">
+							<span class="saved-model" title={m.id}>{m.id}</span>
+							<span class="saved-detail">
+								{serverLabel(m.server)}{m.contextSize ? ` · ${m.contextSize}` : ''}
+							</span>
+							{#if current}
+								<span class="saved-tag">In use</span>
+							{:else}
+								<button
+									type="button"
+									class="btn btn-small"
+									aria-label="Use {m.id} on {serverLabel(m.server)}"
+									onclick={() => useSaved(m.server.url, m.id)}
+								>
+									Use
+								</button>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
 			<div class="model-row">
 				<label class="model-field grow">
 					<span class="sublabel">Server URL</span>
@@ -642,6 +684,37 @@
 	.optional {
 		font-weight: normal;
 		opacity: 0.7;
+	}
+
+	.saved-list {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		margin-bottom: 10px;
+		max-height: 12em;
+		overflow-y: auto;
+	}
+
+	.saved-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-height: 28px;
+	}
+
+	.saved-model {
+		flex: 1;
+		min-width: 0;
+		font-size: 0.82rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.saved-detail {
+		font-size: 0.76rem;
+		color: var(--text-secondary);
+		white-space: nowrap;
 	}
 
 	.saved-tag {

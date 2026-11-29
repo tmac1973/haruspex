@@ -16,7 +16,7 @@ Prompt:
 
 Example output:
 
-Press **Use** on another server in Settings → Inference → Saved servers and the same prompt runs there, with that model's saved context size. Settings → Inference → Saved servers shows each server's models, marked Probed or Typed, with **Use**, **Edit**, **Forget** and **Remove**.
+Press **Use** on a model under another server in Settings → Inference → Saved servers and the same prompt runs there, with that model's saved context size. Settings → Inference → Saved servers shows each server's models, marked Probed or Typed, with **Use**, **Edit**, **Forget** and **Remove**.
 <!-- media: Settings → Inference → Saved servers with two servers and their models -->
 
 Read more: saved-servers, models
