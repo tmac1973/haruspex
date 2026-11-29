@@ -26,6 +26,7 @@ pub mod search;
 pub mod subtask_git;
 pub mod wsl;
 
+use crate::command_sandbox::{self, CommandSandbox};
 use crate::command_scope;
 use crate::process_util::{kill_pid, Signal};
 use crate::shell::kind::ShellSelection;
@@ -253,6 +254,7 @@ pub async fn run_command_capture(
     command_id: String,
     shell: Option<ShellSelection>,
     memory_limit_percent: Option<u8>,
+    sandbox: Option<CommandSandbox>,
 ) -> Result<RunCommandResult, String> {
     // A WSL session runs inside the distro: its cwd is a Linux path the Windows
     // host can't stat, and the dir is set via `wsl --cd` rather than current_dir.
@@ -272,6 +274,14 @@ pub async fn run_command_capture(
     let start = Instant::now();
 
     let cmd = build_shell_command(&command, &cwd, shell.as_ref(), memory_limit_percent);
+    // Inside the memory scope: systemd-run needs the session bus it hides.
+    let cmd = match sandbox {
+        Some(_) if is_wsl => {
+            return Err("The network sandbox isn't available in WSL.".to_string());
+        }
+        Some(sandbox) => command_sandbox::sandboxed(cmd, &cwd, sandbox)?,
+        None => cmd,
+    };
     // The host's memory ceiling is a host-Linux scope; a WSL command's is set
     // inside the distro, by its wrapper.
     let limit = memory_limit_percent
@@ -713,6 +723,7 @@ mod tests {
                 id.to_string(),
                 Some(ShellSelection::Wsl { distro: distro() }),
                 Some(percent),
+                None,
             )
             .await
             .unwrap()
@@ -865,6 +876,7 @@ Linux
                 id.to_string(),
                 None,
                 percent,
+                None,
             )
             .await
             .unwrap()
@@ -993,6 +1005,7 @@ Linux
             "t-echo".to_string(),
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1008,6 +1021,7 @@ Linux
             std::env::temp_dir().to_string_lossy().into_owned(),
             Some(10),
             "t-exit".to_string(),
+            None,
             None,
             None,
         )
@@ -1027,6 +1041,7 @@ Linux
             "t-timeout".to_string(),
             None,
             None,
+            None,
         )
         .await
         .unwrap();
@@ -1042,6 +1057,7 @@ Linux
             "/no/such/dir/at/all".to_string(),
             Some(5),
             "t-badcwd".to_string(),
+            None,
             None,
             None,
         )
