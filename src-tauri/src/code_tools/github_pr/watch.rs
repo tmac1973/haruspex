@@ -11,7 +11,10 @@
 //!   reached a row, so a badge redraws even when nothing happened. `error` is
 //!   one sentence when GitHub couldn't be read.
 //! - `code-pr-event` `{ sessionId, event, row }` for each [`PrEvent`].
+//! - `code-pr-pending` `{ sessionId }` when Auto-fix holds a new event, so
+//!   the session takes it once it is idle.
 
+use super::autofix;
 use super::commands::session_place;
 use super::{
     CheckState, Mergeable, PrApiFactory, PrCheck, PrComment, PrError, PrSnapshot, PrState, PrTarget,
@@ -188,6 +191,8 @@ pub fn next_delay(snap: &PrSnapshot, quiet_since: DateTime<Utc>, now: DateTime<U
 pub trait PrSink: Send + Sync {
     fn changed(&self, row: &CodeSessionPr, error: Option<String>);
     fn event(&self, row: &CodeSessionPr, event: &PrEvent);
+    /// Auto-fix holds events for the session.
+    fn pending(&self, row: &CodeSessionPr);
 }
 
 #[derive(Clone, Serialize)]
@@ -206,7 +211,13 @@ struct EventPayload<'a> {
     row: &'a CodeSessionPr,
 }
 
-struct AppSink(tauri::AppHandle);
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingPayload<'a> {
+    session_id: &'a str,
+}
+
+pub(crate) struct AppSink(pub tauri::AppHandle);
 
 impl PrSink for AppSink {
     fn changed(&self, row: &CodeSessionPr, error: Option<String>) {
@@ -229,6 +240,16 @@ impl PrSink for AppSink {
                 session_id: &row.session_id,
                 event,
                 row,
+            },
+        );
+    }
+
+    fn pending(&self, row: &CodeSessionPr) {
+        use tauri::Emitter;
+        let _ = self.0.emit(
+            "code-pr-pending",
+            PendingPayload {
+                session_id: &row.session_id,
             },
         );
     }
@@ -318,14 +339,23 @@ pub async fn poll_one(
         parse_time(row.quiet_since.as_deref()).unwrap_or(now)
     };
     let next = later(now, next_delay(&snap, quiet_since, now));
-    let patch = CodeSessionPrPatch {
-        snapshot: Some(snap),
+    let base = CodeSessionPrPatch {
         seen: Some(serde_json::to_value(&memory).unwrap_or_default()),
         quiet_since: Some(Some(rfc3339(quiet_since))),
         next_poll_at: Some(Some(rfc3339(next))),
         ..Default::default()
     };
-    let saved = match db.patch_code_session_pr(&row.session_id, &patch) {
+    // Re-read inside the write: Auto-fix may have taken or added events
+    // since this poll started.
+    let edited = db.edit_code_session_pr(&row.session_id, |cur| {
+        let mut patch = CodeSessionPrPatch {
+            snapshot: Some(snap.clone()),
+            ..base
+        };
+        let held = auto_fix_after(cur, &events, &snap, &mut patch);
+        (patch, held)
+    });
+    let (saved, held) = match edited {
         Ok(Some(saved)) => saved,
         // Unlinked while we were reading it.
         Ok(None) => return next,
@@ -335,7 +365,51 @@ pub async fn poll_one(
     for event in &events {
         sink.event(&saved, event);
     }
+    if held && saved.auto_fix {
+        sink.pending(&saved);
+    }
     next
+}
+
+/// Auto-fix's part of a poll, onto `patch`: hold the new events while it
+/// is on, drop held ones that went away, and stop on a merged or closed PR.
+/// Returns whether an event was newly held.
+fn auto_fix_after(
+    cur: &CodeSessionPr,
+    events: &[PrEvent],
+    snap: &PrSnapshot,
+    patch: &mut CodeSessionPrPatch,
+) -> bool {
+    if snap.state != PrState::Open {
+        if cur.auto_fix || !cur.pending.is_empty() || !cur.tries.is_empty() {
+            patch.auto_fix = Some(false);
+            patch.pending = Some(Vec::new());
+            patch.tries = Some(Default::default());
+        }
+        return false;
+    }
+    let mut pending = cur.pending.clone();
+    let mut tries = cur.tries.clone();
+    let mut held = false;
+    if cur.auto_fix {
+        for e in events {
+            held |= autofix::hold(&mut pending, e);
+        }
+    }
+    autofix::settle(&mut pending, &mut tries, snap);
+    if events
+        .iter()
+        .any(|e| matches!(e, PrEvent::ChecksPassed { .. }))
+    {
+        tries.clear();
+    }
+    if pending != cur.pending {
+        patch.pending = Some(pending);
+    }
+    if tries != cur.tries {
+        patch.tries = Some(tries);
+    }
+    held
 }
 
 /// Poll every open PR that is due (all of them when `all`), at most
@@ -745,6 +819,7 @@ mod tests {
     struct Sink {
         changed: Mutex<Vec<(String, Option<String>)>>,
         events: Mutex<Vec<(String, PrEvent)>>,
+        pending: Mutex<Vec<String>>,
     }
 
     impl PrSink for Sink {
@@ -759,6 +834,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((row.session_id.clone(), event.clone()));
+        }
+        fn pending(&self, row: &CodeSessionPr) {
+            self.pending.lock().unwrap().push(row.session_id.clone());
         }
     }
 
@@ -949,6 +1027,97 @@ mod tests {
         poll_due(&db, &f, &sink_dyn, now, true).await;
         assert_eq!(calls.lock().unwrap().len(), 1, "not polled again");
         assert!(db.code_session_pr(&id).unwrap().is_some(), "the row stays");
+    }
+
+    fn auto_fix_on(db: &Database, id: &str) {
+        let patch = CodeSessionPrPatch {
+            auto_fix: Some(true),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(id, &patch).unwrap();
+    }
+
+    #[tokio::test]
+    async fn auto_fix_holds_failures_and_wakes_the_session() {
+        let db = Database::open_in_memory();
+        let id = bound(&db, 1, None);
+        auto_fix_on(&db, &id);
+        let (api, _) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
+        let sink = Arc::new(Sink::default());
+        let sink_dyn: Arc<dyn PrSink> = sink.clone();
+        let f = factory(api.clone());
+        poll_due(&db, &f, &sink_dyn, at("2026-11-28T12:00:00Z"), true).await;
+        let row = db.code_session_pr(&id).unwrap().unwrap();
+        assert_eq!(row.pending.len(), 1);
+        assert_eq!(*sink.pending.lock().unwrap(), [id.as_str()]);
+
+        // A second failure on the same head joins the held one.
+        *api.gh.lock().unwrap() = Ok(snap(
+            "a",
+            vec![
+                check("ci", CheckState::Failure),
+                check("e2e", CheckState::Failure),
+            ],
+        ));
+        poll_due(&db, &f, &sink_dyn, at("2026-11-28T12:01:00Z"), true).await;
+        let row = db.code_session_pr(&id).unwrap().unwrap();
+        let [PrEvent::ChecksFailed { checks, .. }] = row.pending.as_slice() else {
+            panic!("{:?}", row.pending)
+        };
+        assert_eq!(checks.len(), 2);
+        assert_eq!(sink.pending.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn without_auto_fix_nothing_is_held() {
+        let db = Database::open_in_memory();
+        let id = bound(&db, 1, None);
+        let (api, _) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
+        let sink = Arc::new(Sink::default());
+        let sink_dyn: Arc<dyn PrSink> = sink.clone();
+        poll_due(
+            &db,
+            &factory(api),
+            &sink_dyn,
+            at("2026-11-28T12:00:00Z"),
+            true,
+        )
+        .await;
+        assert!(db.code_session_pr(&id).unwrap().unwrap().pending.is_empty());
+        assert!(sink.pending.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_passing_check_clears_its_tries_and_merging_stops_auto_fix() {
+        let db = Database::open_in_memory();
+        let id = bound(&db, 1, None);
+        let patch = CodeSessionPrPatch {
+            auto_fix: Some(true),
+            tries: Some([("check:ci".to_string(), 2)].into()),
+            pending: Some(vec![PrEvent::Conflict {
+                head_sha: "a".into(),
+            }]),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(&id, &patch).unwrap();
+        let mut green = snap("a", vec![check("ci", CheckState::Success)]);
+        green.mergeable = Mergeable::Conflicting;
+        let (api, _) = fake(Ok(green));
+        let sink: Arc<dyn PrSink> = Arc::new(Sink::default());
+        let f = factory(api.clone());
+        poll_due(&db, &f, &sink, at("2026-11-28T12:00:00Z"), true).await;
+        let row = db.code_session_pr(&id).unwrap().unwrap();
+        assert!(row.tries.is_empty());
+        assert_eq!(row.pending.len(), 1, "still conflicting");
+        assert!(row.auto_fix);
+
+        let mut merged = snap("a", vec![]);
+        merged.state = PrState::Merged;
+        *api.gh.lock().unwrap() = Ok(merged);
+        poll_due(&db, &f, &sink, at("2026-11-28T12:01:00Z"), true).await;
+        let row = db.code_session_pr(&id).unwrap().unwrap();
+        assert!(!row.auto_fix);
+        assert!(row.pending.is_empty() && row.tries.is_empty());
     }
 
     #[tokio::test]

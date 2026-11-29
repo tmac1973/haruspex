@@ -130,7 +130,10 @@
 		setActiveTab,
 		visibleTabs
 	} from '#lib/stores/activeTab.svelte.ts';
-	import { getActiveSession as getActiveCodeSession } from '#lib/stores/code.svelte.ts';
+	import {
+		getActiveSession as getActiveCodeSession,
+		listenForPrPending
+	} from '#lib/stores/code.svelte.ts';
 	import { listenInMainWindow as listenForCodeWindows } from '#lib/code/windows.ts';
 	import { listenForJobDrafts } from '#lib/agent/jobs/openDraft.ts';
 	import { listenForOtherWindowsNotebookChanges } from '#lib/stores/notebooks.svelte.ts';
@@ -496,6 +499,9 @@
 		// A Code session's PR merged, failed a check, and so on (#1391). Main
 		// window only, so a detached Code window doesn't notify twice.
 		startPrNotifications();
+		// Auto-fix opens a session that is open nowhere; other windows only
+		// hand events to their own sessions.
+		listenForPrPending({ opensClosed: true });
 		// Research by email on arrival: runs a job when its inbox watcher sees
 		// a request. Main window only, like the scheduler.
 		startEmailWatch();

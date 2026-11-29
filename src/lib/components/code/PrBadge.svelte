@@ -2,20 +2,22 @@
 	/**
 	 * The session's pull request in its header (#1391): `#123` with a dot for
 	 * its checks, or **Link PR…** when none is bound. The menu opens it on
-	 * GitHub, switches GitHub's auto-merge, lists failing checks, and unlinks
-	 * it.
+	 * GitHub, switches GitHub's auto-merge and Auto-fix, lists failing checks
+	 * and what Auto-fix left waiting, and unlinks it.
 	 *
 	 * The row comes from the watcher in Rust; window focus asks it to look
 	 * again.
 	 */
 	import { onMount, tick } from 'svelte';
 	import {
+		autoFixBlocked,
 		autoMergeBlocked,
 		autoMergeOn,
 		badgeState,
 		badgeTitle,
 		failingChecks,
 		isOpen,
+		waitingItems,
 		type SessionPr
 	} from '#lib/code/pr.svelte.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
@@ -30,6 +32,9 @@
 	const merging = $derived(row ? autoMergeOn(row) : false);
 	const mergeBlocked = $derived(row ? autoMergeBlocked(row) : null);
 	const queue = $derived(!!row?.snapshot?.merge_queue_base);
+	const fixing = $derived(!!row?.auto_fix);
+	const fixBlocked = $derived(row ? autoFixBlocked(row) : null);
+	const waiting = $derived(row ? waitingItems(row) : []);
 
 	let open = $state(false);
 	let url = $state('');
@@ -77,6 +82,18 @@
 			await pr.setAutoMerge(!merging);
 		} catch (e) {
 			showToast(`Couldn't change auto-merge: ${errMessage(e)}`, { kind: 'error' });
+		} finally {
+			working = false;
+		}
+	}
+
+	async function toggleAutoFix() {
+		if (working || (!fixing && fixBlocked)) return;
+		working = true;
+		try {
+			await pr.setAutoFix(!fixing);
+		} catch (e) {
+			showToast(`Couldn't change Auto-fix: ${errMessage(e)}`, { kind: 'error' });
 		} finally {
 			working = false;
 		}
@@ -158,6 +175,18 @@
 							? 'Merge queue'
 							: 'Auto-merge'}
 					</button>
+					<button
+						role="menuitemcheckbox"
+						class="switch"
+						data-testid="pr-auto-fix"
+						aria-checked={fixing}
+						disabled={(!fixing && !!fixBlocked) || working}
+						title={(!fixing && fixBlocked) ||
+							'Wakes this session to fix failed checks, conflicts and comments.'}
+						onclick={toggleAutoFix}
+					>
+						<span class="tick" aria-hidden="true">{fixing ? '✓' : ''}</span>Auto-fix
+					</button>
 				{/if}
 				{#if failing.length > 0}
 					<div class="sep"></div>
@@ -171,6 +200,20 @@
 							onclick={() => visit(check.url)}
 						>
 							{check.name}
+						</button>
+					{/each}
+				{/if}
+				{#if waiting.length > 0}
+					<div class="sep"></div>
+					<p class="label" title="Auto-fix gave up on these. Turn it on again to retry.">Waiting</p>
+					{#each waiting as item, i (i)}
+						<button
+							role="menuitem"
+							title={item.url ?? item.label}
+							disabled={!item.url}
+							onclick={() => visit(item.url)}
+						>
+							{item.label}
 						</button>
 					{/each}
 				{/if}

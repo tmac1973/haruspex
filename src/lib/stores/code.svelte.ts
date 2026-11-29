@@ -83,7 +83,7 @@ import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { setShellWaitListener, type ShellWait } from '#lib/code/shellBridge.ts';
 import { registerCodeOpener } from '#lib/code/bridge.ts';
 import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
-import { updateSettings } from '#lib/stores/settings.ts';
+import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import { isUnsetTitle, sessionLabel } from '#lib/code/sessionList.ts';
 import { claimSession, raiseWindow, releaseSession } from '#lib/code/claims.ts';
 import { forkPoint, type Prefill } from '#lib/code/fork.ts';
@@ -116,6 +116,10 @@ import type { CodeWriteGuard } from '#lib/agent/tools/types.ts';
 import { isSlashCommand, nameSession, skillNamingText } from '#lib/code/sessionTitle.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { SessionPr, touchesPr } from '#lib/code/pr.svelte.ts';
+import { autoFixMessage, failingChecksOf, problemLabel } from '#lib/code/prFix.ts';
+import { notifyAutoFix } from '#lib/code/prNotify.ts';
+import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
+import { listen } from '@tauri-apps/api/event';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**
@@ -333,6 +337,7 @@ export class CodeSession implements CodeSessionView {
 	constructor(record: CodeSessionRecord) {
 		this.pr = new SessionPr(record.id);
 		void this.pr.load();
+		listenForPrPending({ opensClosed: false });
 		this.id = record.id;
 		this.root = record.root;
 		this.wslDistro = record.wsl_distro ?? null;
@@ -874,7 +879,8 @@ export class CodeSession implements CodeSessionView {
 					return;
 				}
 			}
-			await this.flushSubtaskNotifications();
+			if (await this.flushSubtaskNotifications()) return;
+			await this.flushPrEvents();
 			return;
 		}
 		this.flushing = true;
@@ -895,11 +901,59 @@ export class CodeSession implements CodeSessionView {
 	 * once idle; all that have finished go in one turn. Watched commands go
 	 * first, in theirs (`flushWatchNotifications`).
 	 */
-	private async flushSubtaskNotifications(): Promise<void> {
-		if (this.busy || this.closed || this.completedSubtasks.length === 0) return;
+	private async flushSubtaskNotifications(): Promise<boolean> {
+		if (this.busy || this.closed || this.completedSubtasks.length === 0) return false;
 		const done = this.completedSubtasks;
 		this.completedSubtasks = [];
 		await this.runTurn({ role: 'user', content: buildSubtaskNotification(done) });
+		return true;
+	}
+
+	/**
+	 * Auto-fix (#1391): hand what the PR watcher held (failed checks, a
+	 * conflict, comments) to a turn of its own, once idle and after the other
+	 * notices. Held, like them, after a stopped turn. When one problem has had
+	 * its tries, nothing runs and the user is told instead.
+	 */
+	flushPrEvents = async (): Promise<void> => {
+		if (this.busy || this.closed || this.flushing || this.folderMissing || this.noticesHeld) return;
+		await this.pr.loaded;
+		const row = this.pr.row;
+		if (!row?.auto_fix || row.pending.length === 0 || this.flushing) return;
+		this.flushing = true;
+		let content: string | null = null;
+		try {
+			content = await this.takeAutoFix(row);
+		} catch (e) {
+			logDebug('code', 'Auto-fix could not take its events', { id: this.id, error: errMessage(e) });
+		} finally {
+			this.flushing = false;
+		}
+		if (!content) return;
+		// A turn the user started meanwhile takes it as steering.
+		if (this.busy) this.steering = [...this.steering, { text: content, images: [] }];
+		else await this.runTurn({ role: 'user', content }, { autoFix: true });
+	};
+
+	/** Take what Auto-fix holds: the opening of its turn, or null (and maybe a notice). */
+	private async takeAutoFix(row: CodeSessionPr): Promise<string | null> {
+		const taken = await this.pr.takePending(getSettings().codePrFixTries);
+		if (taken.kind === 'gave_up') {
+			notifyAutoFix(
+				row,
+				`Auto-fix gave up on ${problemLabel(taken.key)} after ${taken.tries} tries.`
+			);
+			return null;
+		}
+		if (taken.kind !== 'run') return null;
+		const checks = failingChecksOf(taken.events);
+		const logs = checks.length
+			? await this.pr.failedLogs(checks).catch((e: unknown) => {
+					logDebug('code', 'Auto-fix could not read failed logs', { error: errMessage(e) });
+					return [];
+				})
+			: [];
+		return autoFixMessage(taken.events, taken.snapshot, logs);
 	}
 
 	/** The thread as `encodeCodeSession` takes it. */
@@ -1005,12 +1059,15 @@ export class CodeSession implements CodeSessionView {
 	 * that never starts (stopped while queued, or the folder gone) hands it
 	 * back. Resolves to whether the turn ran.
 	 */
-	private runTurn(opening: ChatMessage, opts: { typed?: boolean } = {}): Promise<boolean> {
+	private runTurn(
+		opening: ChatMessage,
+		opts: { typed?: boolean; autoFix?: boolean } = {}
+	): Promise<boolean> {
 		if (this.busy || this.closed) return Promise.resolve(false);
 		// The user carried on after a stop: what waited follows this turn.
 		if (opts.typed) this.noticesHeld = false;
 		this.status = 'running';
-		const done = this.turn(opening, opts.typed ?? false).finally(() => {
+		const done = this.turn(opening, opts.typed ?? false, opts.autoFix ?? false).finally(() => {
 			this.status = 'idle';
 			this.shellWait = null;
 			this.turnDone = null;
@@ -1039,7 +1096,7 @@ export class CodeSession implements CodeSessionView {
 		return this.forkSource;
 	}
 
-	private async turn(opening: ChatMessage, typed: boolean): Promise<boolean> {
+	private async turn(opening: ChatMessage, typed: boolean, autoFix = false): Promise<boolean> {
 		this.lastError = null;
 		this.contextNotice = null;
 		this.clearLive();
@@ -1071,6 +1128,8 @@ export class CodeSession implements CodeSessionView {
 		let started = true;
 		/** The turn ran a `git push` or `gh pr`: its PR is worth a look now. */
 		let pushed = false;
+		/** An Auto-fix turn told the user it waits on them; once is enough. */
+		let toldWaiting = false;
 
 		try {
 			if (!(await folderExists(this.root, this.wslDistro))) {
@@ -1137,6 +1196,11 @@ export class CodeSession implements CodeSessionView {
 					this.checkpoint([]);
 				},
 				onCheckpoint: (added) => this.checkpoint(added),
+				onApprovalWait: (waiting) => {
+					if (!autoFix || !waiting || toldWaiting || !this.pr.row) return;
+					toldWaiting = true;
+					notifyAutoFix(this.pr.row, 'Auto-fix is waiting for your approval.');
+				},
 				onRequeue: (t) => {
 					this.ticket = t;
 					this.status = t ? 'queued' : 'running';
@@ -1555,22 +1619,32 @@ export function setActiveSession(id: string): void {
  *
  * A session is open in one window at a time: when another window has it,
  * that window is brought to the front instead and this returns null.
+ *
+ * `background`: open it as a sub-tab without showing it or raising another
+ * window, as Auto-fix does for a session that isn't open.
  */
-export async function openSession(id: string): Promise<CodeSession | null> {
+export async function openSession(
+	id: string,
+	opts: { background?: boolean } = {}
+): Promise<CodeSession | null> {
+	const show = !opts.background;
+	const focus = () => {
+		if (show) setActiveSession(id);
+	};
 	const open = sessions.find((s) => s.id === id);
 	if (open) {
-		setActiveSession(id);
+		focus();
 		return open;
 	}
 	const claim = await claimSession(id);
 	if (claim.owner) {
-		await raiseWindow(claim.owner);
+		if (show) await raiseWindow(claim.owner);
 		return null;
 	}
 	// Opened twice at once: the first load wins.
 	const raced = sessions.find((s) => s.id === id);
 	if (raced) {
-		activeId = id;
+		focus();
 		return raced;
 	}
 	let record: CodeSessionRecord;
@@ -1583,7 +1657,7 @@ export async function openSession(id: string): Promise<CodeSession | null> {
 	}
 	const again = sessions.find((s) => s.id === id);
 	if (again) {
-		activeId = id;
+		focus();
 		return again;
 	}
 	// Watches the last window followed come here, and anything that finished
@@ -1591,7 +1665,7 @@ export async function openSession(id: string): Promise<CodeSession | null> {
 	if (claim.handoff) adoptCodeWatches(claim.handoff.watches);
 	// "Allow for this session" moves with the session (9b).
 	if (claim.handoff?.approved) approveSession(codeApprovalKey(id));
-	const session = adopt(new CodeSession(record));
+	const session = adopt(new CodeSession(record), { activate: show });
 	// What was typed in the last window and not sent comes along.
 	if (claim.handoff?.draft) session.prefill = claim.handoff.draft;
 	if (claim.handoff?.watches.length) void session.flushWatchNotifications();
@@ -1732,9 +1806,9 @@ export async function deleteSession(
 	}
 }
 
-function adopt(session: CodeSession): CodeSession {
+function adopt(session: CodeSession, opts: { activate?: boolean } = {}): CodeSession {
 	sessions.push(session);
-	activeId = session.id;
+	if (opts.activate ?? true) activeId = session.id;
 	void session.refreshBackground();
 	void session.refreshGit();
 	void session.checkFolder();
@@ -1759,3 +1833,48 @@ export async function openCodeSessionAt(
 registerCodeOpener(async (root, wslDistro) => {
 	await openCodeSessionAt(root, wslDistro ?? null);
 });
+
+// ── Auto-fix ────────────────────────────────────────────────────────────
+
+let prPendingListening = false;
+let prPendingOpensClosed = false;
+
+/**
+ * Auto-fix's `code-pr-pending` (#1391): the PR watcher held events for a
+ * session. The window that has the session open hands them to it. Only the
+ * main window (`opensClosed`) opens a session that is open nowhere, in the
+ * background; one another window has is left to that window.
+ */
+export function listenForPrPending(opts: { opensClosed: boolean }): void {
+	if (opts.opensClosed) prPendingOpensClosed = true;
+	if (prPendingListening) return;
+	prPendingListening = true;
+	void listen<{ sessionId: string }>('code-pr-pending', (e) => {
+		void onPrPending(e.payload.sessionId);
+	}).catch((e: unknown) => {
+		prPendingListening = false;
+		console.warn('code: could not listen for Auto-fix events:', e);
+	});
+}
+
+/** Forget the listener, for tests. */
+export function resetPrPendingListener(): void {
+	prPendingListening = false;
+	prPendingOpensClosed = false;
+}
+
+async function onPrPending(id: string): Promise<void> {
+	const open = sessions.find((s) => s.id === id);
+	if (open) {
+		await open.pr.load();
+		await open.flushPrEvents();
+		return;
+	}
+	if (!prPendingOpensClosed) return;
+	try {
+		// Its load delivers what is held.
+		await openSession(id, { background: true });
+	} catch (e) {
+		logDebug('code', 'Auto-fix could not open its session', { id, error: errMessage(e) });
+	}
+}

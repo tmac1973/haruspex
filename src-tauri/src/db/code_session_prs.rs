@@ -3,8 +3,10 @@
 //! `code_tools/github_pr`'s; this only reads and writes the row.
 
 use super::*;
+use crate::code_tools::github_pr::watch::PrEvent;
 use crate::code_tools::github_pr::{PrSnapshot, PrVia};
 use rusqlite::{params, OptionalExtension};
+use std::collections::BTreeMap;
 
 /// A session's bound PR, and what the watcher keeps about it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
@@ -34,12 +36,10 @@ pub struct CodeSessionPr {
     /// The watcher's memory of what it has already reported.
     #[ts(type = "unknown")]
     pub seen: serde_json::Value,
-    /// Events held for Auto-fix.
-    #[ts(type = "unknown")]
-    pub pending: serde_json::Value,
-    /// Auto-fix tries per problem.
-    #[ts(type = "unknown")]
-    pub tries: serde_json::Value,
+    /// Events held for Auto-fix: at most one per kind.
+    pub pending: Vec<PrEvent>,
+    /// Auto-fix turns per problem (`check:<name>`, `conflict`).
+    pub tries: BTreeMap<String, u32>,
     /// RFC 3339 times.
     pub quiet_since: Option<String>,
     pub next_poll_at: Option<String>,
@@ -72,8 +72,8 @@ impl CodeSessionPr {
             auto_merge: false,
             snapshot: Some(snapshot),
             seen: serde_json::json!({}),
-            pending: serde_json::json!([]),
-            tries: serde_json::json!({}),
+            pending: Vec::new(),
+            tries: BTreeMap::new(),
             quiet_since: None,
             next_poll_at: None,
             bound_at,
@@ -97,8 +97,8 @@ pub struct CodeSessionPrPatch {
     pub auto_merge: Option<bool>,
     pub snapshot: Option<PrSnapshot>,
     pub seen: Option<serde_json::Value>,
-    pub pending: Option<serde_json::Value>,
-    pub tries: Option<serde_json::Value>,
+    pub pending: Option<Vec<PrEvent>>,
+    pub tries: Option<BTreeMap<String, u32>>,
     pub quiet_since: Option<Option<String>>,
     pub next_poll_at: Option<Option<String>>,
 }
@@ -125,6 +125,11 @@ fn json_or(text: Option<String>, empty: serde_json::Value) -> serde_json::Value 
         .unwrap_or(empty)
 }
 
+fn parsed_or_default<T: serde::de::DeserializeOwned + Default>(text: Option<String>) -> T {
+    text.and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionPr> {
     let via: String = row.get(5)?;
     let number: i64 = row.get(2)?;
@@ -143,24 +148,83 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionPr> {
         auto_merge: row.get(10)?,
         snapshot: snapshot.and_then(|s| serde_json::from_str(&s).ok()),
         seen: json_or(row.get(12)?, serde_json::json!({})),
-        pending: json_or(row.get(13)?, serde_json::json!([])),
-        tries: json_or(row.get(14)?, serde_json::json!({})),
+        pending: parsed_or_default(row.get(13)?),
+        tries: parsed_or_default(row.get(14)?),
         quiet_since: row.get(15)?,
         next_poll_at: row.get(16)?,
         bound_at: row.get(17)?,
     })
 }
 
+fn read_on(conn: &rusqlite::Connection, session_id: &str) -> Result<Option<CodeSessionPr>, String> {
+    conn.query_row(
+        &format!("SELECT {COLUMNS} FROM code_session_prs WHERE session_id = ?1"),
+        params![session_id],
+        read_row,
+    )
+    .optional()
+    .map_err(|e| format!("Reading a session's PR failed: {e}"))
+}
+
+fn patch_on(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    patch: &CodeSessionPrPatch,
+) -> Result<(), String> {
+    let mut sets: Vec<&str> = Vec::new();
+    let mut values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
+    let mut set = |col: &'static str, v: Box<dyn rusqlite::ToSql>| {
+        sets.push(col);
+        values.push(v);
+    };
+    if let Some(via) = patch.via {
+        set("via", Box::new(via_text(via)));
+    }
+    if let Some(on) = patch.auto_fix {
+        set("auto_fix", Box::new(on));
+    }
+    if let Some(on) = patch.auto_merge {
+        set("auto_merge", Box::new(on));
+    }
+    if let Some(s) = &patch.snapshot {
+        set("snapshot", Box::new(json_text(s)?));
+    }
+    if let Some(v) = &patch.seen {
+        set("seen", Box::new(json_text(v)?));
+    }
+    if let Some(v) = &patch.pending {
+        set("pending", Box::new(json_text(v)?));
+    }
+    if let Some(v) = &patch.tries {
+        set("tries", Box::new(json_text(v)?));
+    }
+    if let Some(v) = &patch.quiet_since {
+        set("quiet_since", Box::new(v.clone()));
+    }
+    if let Some(v) = &patch.next_poll_at {
+        set("next_poll_at", Box::new(v.clone()));
+    }
+    if !sets.is_empty() {
+        let assignments: Vec<String> = sets
+            .iter()
+            .enumerate()
+            .map(|(i, col)| format!("{col} = ?{}", i + 2))
+            .collect();
+        let sql = format!(
+            "UPDATE code_session_prs SET {} WHERE session_id = ?1",
+            assignments.join(", ")
+        );
+        let mut params: Vec<&dyn rusqlite::ToSql> = vec![&session_id];
+        params.extend(values.iter().map(|v| v.as_ref()));
+        conn.execute(&sql, params.as_slice())
+            .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
+    }
+    Ok(())
+}
+
 impl Database {
     pub fn code_session_pr(&self, session_id: &str) -> Result<Option<CodeSessionPr>, String> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {COLUMNS} FROM code_session_prs WHERE session_id = ?1"),
-                params![session_id],
-                read_row,
-            )
-            .optional()
-            .map_err(|e| format!("Reading a session's PR failed: {e}"))
+        read_on(&self.conn(), session_id)
     }
 
     /// Bind `row`'s PR to its session, replacing any PR bound before.
@@ -222,56 +286,34 @@ impl Database {
         session_id: &str,
         patch: &CodeSessionPrPatch,
     ) -> Result<Option<CodeSessionPr>, String> {
-        let mut sets: Vec<&str> = Vec::new();
-        let mut values: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
-        let mut set = |col: &'static str, v: Box<dyn rusqlite::ToSql>| {
-            sets.push(col);
-            values.push(v);
+        let conn = self.conn();
+        patch_on(&conn, session_id, patch)?;
+        read_on(&conn, session_id)
+    }
+
+    /// Read the row, work out a patch from it, and save that, with no other
+    /// write in between: the watcher and Auto-fix both change `pending` and
+    /// `tries`. `edit` runs with the database locked, so it must not wait on
+    /// anything. Returns the saved row and what `edit` returned, or None
+    /// when the session has no PR.
+    pub fn edit_code_session_pr<T>(
+        &self,
+        session_id: &str,
+        edit: impl FnOnce(&CodeSessionPr) -> (CodeSessionPrPatch, T),
+    ) -> Result<Option<(CodeSessionPr, T)>, String> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
+        let Some(row) = read_on(&tx, session_id)? else {
+            return Ok(None);
         };
-        if let Some(via) = patch.via {
-            set("via", Box::new(via_text(via)));
-        }
-        if let Some(on) = patch.auto_fix {
-            set("auto_fix", Box::new(on));
-        }
-        if let Some(on) = patch.auto_merge {
-            set("auto_merge", Box::new(on));
-        }
-        if let Some(s) = &patch.snapshot {
-            set("snapshot", Box::new(json_text(s)?));
-        }
-        if let Some(v) = &patch.seen {
-            set("seen", Box::new(json_text(v)?));
-        }
-        if let Some(v) = &patch.pending {
-            set("pending", Box::new(json_text(v)?));
-        }
-        if let Some(v) = &patch.tries {
-            set("tries", Box::new(json_text(v)?));
-        }
-        if let Some(v) = &patch.quiet_since {
-            set("quiet_since", Box::new(v.clone()));
-        }
-        if let Some(v) = &patch.next_poll_at {
-            set("next_poll_at", Box::new(v.clone()));
-        }
-        if !sets.is_empty() {
-            let assignments: Vec<String> = sets
-                .iter()
-                .enumerate()
-                .map(|(i, col)| format!("{col} = ?{}", i + 2))
-                .collect();
-            let sql = format!(
-                "UPDATE code_session_prs SET {} WHERE session_id = ?1",
-                assignments.join(", ")
-            );
-            let mut params: Vec<&dyn rusqlite::ToSql> = vec![&session_id];
-            params.extend(values.iter().map(|v| v.as_ref()));
-            self.conn()
-                .execute(&sql, params.as_slice())
-                .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
-        }
-        self.code_session_pr(session_id)
+        let (patch, out) = edit(&row);
+        patch_on(&tx, session_id, &patch)?;
+        let saved = read_on(&tx, session_id)?;
+        tx.commit()
+            .map_err(|e| format!("Saving a session's PR failed: {e}"))?;
+        Ok(saved.map(|row| (row, out)))
     }
 
     pub fn delete_code_session_pr(&self, session_id: &str) -> Result<(), String> {

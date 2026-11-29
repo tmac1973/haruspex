@@ -5,14 +5,16 @@
 //! what its `origin` is, then calls a core function that takes the database
 //! and a [`PrApi`], so the tests run the rules with a fake.
 
-use super::watch::PrWatcher;
+use super::autofix::{self, TakeResult};
+use super::watch::{AppSink, PrSink, PrWatcher};
 use super::{
-    now_rfc3339, parse_pr_url, PrApi, PrApiFactory, PrError, PrRef, PrResult, PrState, PrTarget,
-    PrVia,
+    now_rfc3339, parse_pr_url, PrApi, PrApiFactory, PrCheck, PrError, PrRef, PrResult, PrState,
+    PrTarget, PrVia,
 };
 use crate::code_tools::checkout::github_repo;
 use crate::code_tools::git::{self, Place};
 use crate::db::{CodeSessionPr, CodeSessionPrPatch, Database};
+use serde::{Deserialize, Serialize};
 
 /// Where a session's git runs, and its folder there.
 pub(crate) fn session_place(db: &Database, session_id: &str) -> Result<(Place, String), String> {
@@ -172,6 +174,131 @@ pub(crate) async fn set_auto_merge(
         .ok_or(PrError::NotFound)
 }
 
+/// Failed logs read for an Auto-fix message, at most.
+pub const MAX_LOGS: usize = 3;
+
+/// The Auto-fix switch. Turning it on needs push access, clears the try
+/// counts, and holds the PR's current failures and conflict, so a PR that is
+/// already red gets fixed. Returns the row, and whether there are events for
+/// the session to take now.
+pub(crate) fn set_auto_fix(
+    db: &Database,
+    session_id: &str,
+    enabled: bool,
+) -> PrResult<(CodeSessionPr, bool)> {
+    let row = db
+        .code_session_pr(session_id)
+        .map_err(PrError::Io)?
+        .ok_or_else(|| PrError::Github("This session has no PR.".into()))?;
+    if enabled && !row.can_push {
+        return Err(PrError::Github(
+            "Auto-fix needs push access to this PR.".into(),
+        ));
+    }
+    db.edit_code_session_pr(session_id, |cur| {
+        let mut patch = CodeSessionPrPatch {
+            auto_fix: Some(enabled),
+            ..Default::default()
+        };
+        if !enabled {
+            return (patch, false);
+        }
+        let mut pending = cur.pending.clone();
+        if let Some(snap) = &cur.snapshot {
+            for e in autofix::current_problems(snap) {
+                autofix::hold(&mut pending, &e);
+            }
+        }
+        let ready = !pending.is_empty();
+        patch.pending = Some(pending);
+        patch.tries = Some(Default::default());
+        (patch, ready)
+    })
+    .map_err(PrError::Io)?
+    .ok_or(PrError::NotFound)
+}
+
+/// Hand the session what Auto-fix holds, re-checked against GitHub now.
+/// The read runs before the write, so no network call holds the database;
+/// the write re-reads the row, so events the watcher held meanwhile are
+/// included. Returns the result and, when the row changed, the saved row.
+pub(crate) async fn take_pending(
+    db: &Database,
+    api: &dyn PrApi,
+    session_id: &str,
+    max_tries: u32,
+) -> PrResult<(TakeResult, Option<CodeSessionPr>)> {
+    let Some(row) = db.code_session_pr(session_id).map_err(PrError::Io)? else {
+        return Ok((TakeResult::Nothing, None));
+    };
+    if !row.auto_fix || row.pending.is_empty() {
+        return Ok((TakeResult::Nothing, None));
+    }
+    let pr = PrRef {
+        repo: row.repo.clone(),
+        number: row.number,
+    };
+    let snap = api.snapshot(row.via, pr).await?;
+    let max_tries = max_tries.clamp(1, 10);
+    let edited = db
+        .edit_code_session_pr(session_id, |cur| {
+            if !cur.auto_fix {
+                return (CodeSessionPrPatch::default(), TakeResult::Nothing);
+            }
+            let taken = autofix::take(&cur.pending, &cur.tries, &snap, max_tries);
+            let patch = CodeSessionPrPatch {
+                pending: Some(taken.pending),
+                tries: Some(taken.tries),
+                auto_fix: taken.turn_off.then_some(false),
+                ..Default::default()
+            };
+            (patch, taken.result)
+        })
+        .map_err(PrError::Io)?;
+    Ok(match edited {
+        Some((row, result)) => (result, Some(row)),
+        None => (TakeResult::Nothing, None),
+    })
+}
+
+/// A failed check's log, for the Auto-fix message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+pub struct CheckLog {
+    pub name: String,
+    /// Its last lines, cut to 8 KB.
+    pub log: String,
+}
+
+/// The logs of up to [`MAX_LOGS`] of `checks` that ran as Actions jobs. A
+/// log that can't be read is left out; the message still links the check.
+pub(crate) async fn failed_logs(
+    api: &dyn PrApi,
+    via: PrVia,
+    repo: &str,
+    checks: Vec<PrCheck>,
+) -> Vec<CheckLog> {
+    let mut logs = Vec::new();
+    for check in checks
+        .into_iter()
+        .filter(|c| c.job_id.is_some())
+        .take(MAX_LOGS)
+    {
+        let Some(job) = check.job_id else { continue };
+        match api
+            .failed_log(via, repo.to_string(), check.run_id, job)
+            .await
+        {
+            Ok(log) => logs.push(CheckLog {
+                name: check.name,
+                log,
+            }),
+            Err(e) => log::warn!("Auto-fix: couldn't read {}'s log: {e}", check.name),
+        }
+    }
+    logs
+}
+
 // ── Commands ────────────────────────────────────────────────────────────
 
 fn api_for(
@@ -265,6 +392,65 @@ pub async fn code_pr_set_auto_merge(
     Ok(row)
 }
 
+/// The badge's Auto-fix switch.
+#[tauri::command]
+pub async fn code_pr_set_auto_fix(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Database>,
+    session_id: String,
+    enabled: bool,
+) -> Result<CodeSessionPr, String> {
+    let (row, ready) = set_auto_fix(&db, &session_id, enabled)?;
+    // Every window's badge, and then the window that has the session.
+    let sink = AppSink(app);
+    sink.changed(&row, None);
+    if ready {
+        sink.pending(&row);
+    }
+    Ok(row)
+}
+
+/// Take what Auto-fix holds for the session. `max_tries`: Settings → Code →
+/// Auto-fix tries.
+#[tauri::command]
+pub async fn code_pr_take_pending(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, Database>,
+    factory: tauri::State<'_, PrApiFactory>,
+    session_id: String,
+    max_tries: u32,
+) -> Result<TakeResult, String> {
+    let Some(row) = db.code_session_pr(&session_id)? else {
+        return Ok(TakeResult::Nothing);
+    };
+    if !row.auto_fix || row.pending.is_empty() {
+        return Ok(TakeResult::Nothing);
+    }
+    let (place, _) = session_place(&db, &session_id)?;
+    let api = api_for(&factory, place, &row.mcp_server_id);
+    let (result, saved) = take_pending(&db, &*api, &session_id, max_tries).await?;
+    if let Some(saved) = saved {
+        AppSink(app).changed(&saved, None);
+    }
+    Ok(result)
+}
+
+/// The failed logs of a session's PR's checks, for the Auto-fix message.
+#[tauri::command]
+pub async fn code_pr_failed_logs(
+    db: tauri::State<'_, Database>,
+    factory: tauri::State<'_, PrApiFactory>,
+    session_id: String,
+    checks: Vec<PrCheck>,
+) -> Result<Vec<CheckLog>, String> {
+    let row = db
+        .code_session_pr(&session_id)?
+        .ok_or_else(|| "This session has no PR.".to_string())?;
+    let (place, _) = session_place(&db, &session_id)?;
+    let api = api_for(&factory, place, &row.mcp_server_id);
+    Ok(failed_logs(&*api, row.via, &row.repo, checks).await)
+}
+
 /// Stop watching the session's PR and forget it.
 #[tauri::command]
 pub async fn code_pr_unlink(
@@ -289,6 +475,9 @@ mod tests {
         found: Option<FoundPr>,
         merge_queue_base: bool,
         merge: PrResult<()>,
+        checks: Vec<crate::code_tools::github_pr::PrCheck>,
+        /// Runs during `snapshot`, as another writer would.
+        on_snapshot: Option<Box<dyn Fn() + Send + Sync>>,
         calls: Mutex<Vec<String>>,
     }
 
@@ -301,6 +490,8 @@ mod tests {
                 found: None,
                 merge_queue_base: false,
                 merge: Ok(()),
+                checks: vec![],
+                on_snapshot: None,
                 calls: Mutex::default(),
             }
         }
@@ -373,6 +564,10 @@ mod tests {
             self.note("snapshot");
             let mut s = snap(pr, self.state, &self.author);
             s.merge_queue_base = self.merge_queue_base;
+            s.checks = self.checks.clone();
+            if let Some(hook) = &self.on_snapshot {
+                hook();
+            }
             Box::pin(async move { Ok(s) })
         }
 
@@ -381,9 +576,15 @@ mod tests {
             _via: PrVia,
             _repo: String,
             _run_id: Option<u64>,
-            _job_id: u64,
+            job_id: u64,
         ) -> BoxFuture<PrResult<String>> {
-            unreachable!()
+            self.note(&format!("log {job_id}"));
+            let r = if job_id == 0 {
+                Err(PrError::NotFound)
+            } else {
+                Ok(format!("log of job {job_id}"))
+            };
+            Box::pin(async move { r })
         }
 
         fn set_auto_merge(
@@ -715,5 +916,211 @@ mod tests {
         );
         let row = db.code_session_pr(&id).unwrap().unwrap();
         assert!(!row.auto_merge, "nothing saved when GitHub refuses");
+    }
+
+    // ── Auto-fix ────────────────────────────────────────────────────────
+
+    use crate::code_tools::github_pr::watch::PrEvent;
+    use crate::code_tools::github_pr::{CheckState, PrCheck};
+
+    fn check(name: &str, state: CheckState, job: Option<u64>) -> PrCheck {
+        PrCheck {
+            name: name.into(),
+            state,
+            required: false,
+            run_id: job.map(|_| 1),
+            job_id: job,
+            url: None,
+        }
+    }
+
+    fn failed(sha: &str, names: &[&str]) -> PrEvent {
+        PrEvent::ChecksFailed {
+            head_sha: sha.into(),
+            checks: names
+                .iter()
+                .map(|n| check(n, CheckState::Failure, Some(2)))
+                .collect(),
+        }
+    }
+
+    async fn linked(api: &FakeApi) -> (Database, String) {
+        let (db, id) = db_with_session();
+        link(&db, api, &id, URL, None, origin()).await.unwrap();
+        (db, id)
+    }
+
+    #[tokio::test]
+    async fn auto_fix_needs_push_access() {
+        let api = FakeApi {
+            author: "someone-else".into(),
+            ..FakeApi::open()
+        };
+        let (db, id) = linked(&api).await;
+        assert_eq!(
+            set_auto_fix(&db, &id, true).map(|_| ()),
+            Err(PrError::Github(
+                "Auto-fix needs push access to this PR.".into()
+            ))
+        );
+        // Off is always allowed.
+        assert!(set_auto_fix(&db, &id, false).is_ok());
+    }
+
+    #[tokio::test]
+    async fn turning_auto_fix_on_clears_tries_and_holds_current_failures() {
+        let api = FakeApi {
+            checks: vec![check("ci", CheckState::Failure, Some(2))],
+            ..FakeApi::open()
+        };
+        let (db, id) = linked(&api).await;
+        let patch = CodeSessionPrPatch {
+            tries: Some([("check:ci".to_string(), 3)].into()),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(&id, &patch).unwrap();
+        let (row, ready) = set_auto_fix(&db, &id, true).unwrap();
+        assert!(row.auto_fix && ready);
+        assert!(row.tries.is_empty());
+        assert_eq!(row.pending, [failed("abc", &["ci"])]);
+
+        // A green PR has nothing to hand over.
+        let (db, id) = linked(&FakeApi::open()).await;
+        let (_, ready) = set_auto_fix(&db, &id, true).unwrap();
+        assert!(!ready);
+    }
+
+    #[tokio::test]
+    async fn take_runs_what_still_fails_and_counts_it() {
+        let api = FakeApi {
+            checks: vec![
+                check("ci", CheckState::Failure, Some(2)),
+                check("e2e", CheckState::Success, Some(3)),
+            ],
+            ..FakeApi::open()
+        };
+        let (db, id) = linked(&api).await;
+        set_auto_fix(&db, &id, true).unwrap();
+        let patch = CodeSessionPrPatch {
+            pending: Some(vec![failed("abc", &["ci", "e2e"])]),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(&id, &patch).unwrap();
+        let (result, row) = take_pending(&db, &api, &id, 3).await.unwrap();
+        let TakeResult::Run { events, .. } = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(events, [failed("abc", &["ci"])]);
+        let row = row.unwrap();
+        assert!(row.pending.is_empty());
+        assert_eq!(row.tries.get("check:ci"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn take_gives_up_after_max_tries_and_turns_auto_fix_off() {
+        let api = FakeApi {
+            checks: vec![check("ci", CheckState::Failure, Some(2))],
+            ..FakeApi::open()
+        };
+        let (db, id) = linked(&api).await;
+        set_auto_fix(&db, &id, true).unwrap();
+        let patch = CodeSessionPrPatch {
+            tries: Some([("check:ci".to_string(), 3)].into()),
+            ..Default::default()
+        };
+        db.patch_code_session_pr(&id, &patch).unwrap();
+        let (result, row) = take_pending(&db, &api, &id, 3).await.unwrap();
+        assert!(
+            matches!(result, TakeResult::GaveUp { tries: 3, .. }),
+            "{result:?}"
+        );
+        let row = row.unwrap();
+        assert!(!row.auto_fix);
+        assert_eq!(row.pending, [failed("abc", &["ci"])], "kept for the menu");
+
+        // Off, nothing is taken and GitHub isn't asked.
+        let before = api.calls().len();
+        let (result, _) = take_pending(&db, &api, &id, 3).await.unwrap();
+        assert_eq!(result, TakeResult::Nothing);
+        assert_eq!(api.calls().len(), before);
+    }
+
+    #[tokio::test]
+    async fn take_includes_what_the_watcher_held_during_its_read() {
+        let (db, id) = linked(&FakeApi::open()).await;
+        set_auto_fix(&db, &id, true).unwrap();
+        let comment = crate::code_tools::github_pr::PrComment {
+            id: "c1".into(),
+            author: "reviewer".into(),
+            is_bot: false,
+            body: "Rename it".into(),
+            url: "c1".into(),
+            created_at: "2026-11-28T00:00:00Z".into(),
+            kind: crate::code_tools::github_pr::CommentKind::Conversation,
+        };
+        let held = vec![PrEvent::Comments {
+            comments: vec![comment.clone()],
+        }];
+        db.patch_code_session_pr(
+            &id,
+            &CodeSessionPrPatch {
+                pending: Some(held),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // While the take reads GitHub, the watcher holds a failure on the
+        // head the take sees, and one on an older head.
+        let writer = db.clone();
+        let sid = id.clone();
+        let api = FakeApi {
+            checks: vec![check("ci", CheckState::Failure, Some(2))],
+            on_snapshot: Some(Box::new(move || {
+                writer
+                    .edit_code_session_pr(&sid, |cur| {
+                        let mut pending = cur.pending.clone();
+                        autofix::hold(&mut pending, &failed("abc", &["ci"]));
+                        let patch = CodeSessionPrPatch {
+                            pending: Some(pending),
+                            ..Default::default()
+                        };
+                        (patch, ())
+                    })
+                    .unwrap();
+            })),
+            ..FakeApi::open()
+        };
+        let (result, _) = take_pending(&db, &api, &id, 3).await.unwrap();
+        let TakeResult::Run { events, .. } = result else {
+            panic!("{result:?}")
+        };
+        assert_eq!(
+            events,
+            [
+                PrEvent::Comments {
+                    comments: vec![comment]
+                },
+                failed("abc", &["ci"])
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_logs_reads_up_to_three_jobs() {
+        let api = FakeApi::open();
+        let checks = vec![
+            check("status", CheckState::Failure, None),
+            check("a", CheckState::Failure, Some(1)),
+            check("broken", CheckState::Failure, Some(0)),
+            check("b", CheckState::Failure, Some(2)),
+            check("c", CheckState::Failure, Some(3)),
+        ];
+        let logs = failed_logs(&api, PrVia::Gh, REPO, checks).await;
+        assert_eq!(
+            logs.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(),
+            ["a", "b"],
+            "a commit status has no log; an unreadable one is left out"
+        );
+        assert_eq!(api.calls(), ["log 1", "log 0", "log 2"]);
     }
 }

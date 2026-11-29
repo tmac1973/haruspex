@@ -151,6 +151,8 @@ export interface CodeTurnOptions {
 	 * closed mid-turn keeps what the turn did.
 	 */
 	onCheckpoint?: (added: ChatMessage[]) => void;
+	/** A command waits for (true) or got (false) the user's approval. */
+	onApprovalWait?: (waiting: boolean) => void;
 	onContextManaged?: (info: ContextManagedInfo) => void;
 	/**
 	 * A tool starts. `lead` is the text the model wrote alongside the calls,
@@ -344,6 +346,7 @@ export async function runCodeTurn(o: CodeTurnOptions): Promise<CodeTurnResult> {
 					onUsageUpdate: (usage) => o.onUsage?.(usage, contextSize),
 					onCallStats: (stats) => o.onCallStats?.(stats),
 					onContextManaged: (info) => o.onContextManaged?.(info),
+					onApprovalWait: (waiting) => o.onApprovalWait?.(waiting),
 					onToolProgress: (call, status) => o.onToolProgress?.(call, status),
 					onToolEnd: (call, res, thumb, artifacts, _lint, _hero, fileDiff) =>
 						o.onToolEnd?.(call, res, thumb, artifacts, fileDiff)
