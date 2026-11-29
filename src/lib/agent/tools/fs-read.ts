@@ -270,7 +270,7 @@ registerTool({
 				});
 			}
 			return toolResult(
-				`Rendered ${pages.length} page${pages.length === 1 ? '' : 's'} of ${args.path} as images. You can now see the pages in your next response — read form fields, labels, values, and layout directly.`
+				`Rendered ${pages.length} page${pages.length === 1 ? '' : 's'} of ${args.path} as images. They follow the tool results — read form fields, labels, values, and layout directly.`
 			);
 		} catch (e) {
 			return toolResult(toolInvokeError('fs_read_pdf_pages', e));
@@ -350,7 +350,7 @@ registerTool({
 		function: {
 			name: 'fs_read_image',
 			description:
-				'Look at an image file (png, jpg, webp, gif) in the working directory. You see it in your next response.',
+				'Look at an image file (png, jpg, webp, gif) in the working directory. You see it after the tool results.',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -379,7 +379,7 @@ registerTool({
 			});
 			ctx.pendingImages.push({ path: args.path as string, dataUrl });
 			return {
-				result: `Image loaded: ${args.path}. You can now see it — describe or analyze it in your next response.`,
+				result: `Image loaded: ${args.path}. The picture follows the tool results.`,
 				thumbDataUrl: dataUrl
 			};
 		} catch (e) {

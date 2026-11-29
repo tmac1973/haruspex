@@ -381,7 +381,7 @@ async function withImages(
 		}
 		ctx.pendingImages.push({ path: `${toolName} image`, dataUrl });
 		thumb ??= dataUrl;
-		return '[image attached: you can see it in your next response]';
+		return '[image attached: it follows the tool results]';
 	};
 	const result = formatContent(outcome, toolName, describe);
 	// The server's own error text is left whole: it is short, and every word

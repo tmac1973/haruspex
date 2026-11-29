@@ -283,7 +283,7 @@ registerTool({
 		function: {
 			name: 'image_search',
 			description:
-				'Find real, freely-licensed photos on Openverse, Wikimedia Commons and Wikipedia, with url, dimensions, license and credit. Use it when the user asks for a photo or the answer is about something visual — a place, an animal, an object, a person, a plant, a building. Not for a picture the user wants made.',
+				'Find free-to-use photos on Openverse, Wikimedia Commons and Wikipedia, with url, size, license and credit. Use it when the user asks for a photo or the answer is about something visual: a place, an animal, an object, a person, a building. Not for a picture the user wants made, nor software screenshots or logos. Titles can be wrong.',
 			parameters: {
 				type: 'object',
 				properties: {

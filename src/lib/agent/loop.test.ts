@@ -8,6 +8,7 @@ import type {
 	Usage
 } from '#lib/api.ts';
 import { runAgentLoop, type AgentLoopOptions } from '#lib/agent/loop.ts';
+import { NOT_THE_USER } from './loop/toolImages';
 
 // ---------------------------------------------------------------------------
 // Mock seams. iteration.ts talks to the model via chatCompletion (the
@@ -786,7 +787,10 @@ describe('runAgentLoop: tool-call round trip', () => {
 		expect(second.find((m) => m.role === 'user')!.content).toBe('hi');
 		expect(second.slice(-2).map((m) => m.role)).toEqual(['tool', 'user']);
 		expect(second[second.length - 1].content).toEqual([
-			{ type: 'text', text: '[Images from your tool calls] In order:\n1. cat.png' },
+			{
+				type: 'text',
+				text: `[Images from your tool calls] ${NOT_THE_USER} In order:\n1. cat.png`
+			},
 			{ type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } }
 		]);
 		// Not reported to the caller, so it is never saved with the thread.
