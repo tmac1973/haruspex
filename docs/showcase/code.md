@@ -214,7 +214,7 @@ Prompt:
 
 Example output:
 
-The agent creates `fix-date-parsing`, commits, pushes and runs `gh pr create`. When the turn ends, **#214** appears in the header after the branch name, with a grey dot while CI runs. A few minutes later the dot turns red. Clicking the badge lists `e2e-ui` under **Failing**, and clicking that opens its log on GitHub.
+The agent creates `fix-date-parsing`, commits, pushes and runs `gh pr create`. When the turn ends, **#214** appears in the header after the branch name, with a grey dot while CI runs. A few minutes later the dot turns red. A desktop notification says "#214 Fix date parsing: Failed: e2e-ui". Clicking the badge lists `e2e-ui` under **Failing**, and clicking that opens its log on GitHub.
 
 <!-- media: the session header with the PR badge, and its menu listing a failing check -->
 

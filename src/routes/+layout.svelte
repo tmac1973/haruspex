@@ -55,6 +55,7 @@
 	import { recoverOrphanRuns } from '#lib/stores/jobRuns.svelte.ts';
 	import { startScheduler } from '#lib/agent/jobs/scheduler.svelte.ts';
 	import { startCardWatch } from '#lib/home/cardWatch.svelte.ts';
+	import { startPrNotifications } from '#lib/code/prNotify.ts';
 	import { startNotebookIndexer } from '#lib/notebooks/indexer.svelte.ts';
 	import NotebookPickerHost from '#lib/components/notebooks/NotebookPickerHost.svelte';
 	import RowMenuHost from '#lib/components/RowMenuHost.svelte';
@@ -492,6 +493,9 @@
 		// Home cards' Notify on new items. Main window only, like the scheduler
 		// whose runs it watches.
 		startCardWatch();
+		// A Code session's PR merged, failed a check, and so on (#1391). Main
+		// window only, so a detached Code window doesn't notify twice.
+		startPrNotifications();
 		// Research by email on arrival: runs a job when its inbox watcher sees
 		// a request. Main window only, like the scheduler.
 		startEmailWatch();
