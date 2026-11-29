@@ -9,7 +9,9 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }));
 
 import {
 	THROTTLE_MS,
+	needsYouHandled,
 	notification,
+	notifyAutoFix,
 	notifyPrEvent,
 	resetPrNotifications,
 	startPrNotifications
@@ -120,6 +122,31 @@ describe('notification', () => {
 	it('skips empty lists', () => {
 		expect(notification(row(), { kind: 'checks_failed', head_sha: 'a', checks: [] })).toBe(null);
 		expect(notification(row(), { kind: 'comments', comments: [] })).toBe(null);
+	});
+});
+
+describe('with Auto-fix on', () => {
+	const fixing = { ...row(), auto_fix: true };
+	const failed: PrEvent = { kind: 'checks_failed', head_sha: 'a', checks: [check('ci')] };
+
+	it('leaves what it fixes to the session', () => {
+		expect(needsYouHandled(fixing, failed)).toBe(true);
+		expect(needsYouHandled(fixing, { kind: 'conflict', head_sha: 'a' })).toBe(true);
+		expect(notification(fixing, failed)).toBe(null);
+		expect(notification(fixing, { kind: 'merged' })?.body).toBe('Merged.');
+	});
+
+	it('notifies as before when it can’t push or is off', () => {
+		expect(needsYouHandled({ ...fixing, can_push: false }, failed)).toBe(false);
+		expect(needsYouHandled(row(), failed)).toBe(false);
+	});
+
+	it('says what Auto-fix has to say under the PR', () => {
+		notifyAutoFix(row(), 'Auto-fix gave up on ci after 3 tries.');
+		expect(mocks.notify).toHaveBeenCalledWith(
+			'#214 Fix date parsing',
+			'Auto-fix gave up on ci after 3 tries.'
+		);
 	});
 });
 

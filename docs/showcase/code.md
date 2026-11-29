@@ -203,7 +203,7 @@ Read more: code-sessions, code
 
 ## Keep an eye on the PR a session opened
 
-When a session opens a pull request, its header shows the PR's number with a dot for its checks. Haruspex keeps checking GitHub, so you see a failing check without leaving the app.
+When a session opens a pull request, its header shows the PR's number with a dot for its checks. Haruspex keeps checking GitHub, so you see a failing check without leaving the app, and Auto-fix can hand it back to the session.
 
 Tab: Code
 Required settings: gh signed in to github.com, or GitHub started in Settings → MCP servers
@@ -215,6 +215,8 @@ Prompt:
 Example output:
 
 The agent creates `fix-date-parsing`, commits, pushes and runs `gh pr create`. When the turn ends, **#214** appears in the header after the branch name, with a grey dot while CI runs. A few minutes later the dot turns red. A desktop notification says "#214 Fix date parsing: Failed: e2e-ui". Clicking the badge lists `e2e-ui` under **Failing**, and clicking that opens its log on GitHub.
+
+Tick **Auto-fix** in that menu and you don't have to read the log yourself. The session wakes with an `[Auto-fix]` message holding the failed part of the `e2e-ui` log, fixes the test, commits and pushes. The dot goes grey, then green.
 
 <!-- media: the session header with the PR badge, and its menu listing a failing check -->
 

@@ -15,9 +15,6 @@ pub mod checkpoints;
 pub mod claims;
 pub mod folders;
 pub mod git;
-// The failed-job logs (phase 07 of #1391) have no caller yet; that phase
-// drops this.
-#[allow(dead_code)]
 pub mod github_pr;
 pub mod job;
 pub mod job_worktree;

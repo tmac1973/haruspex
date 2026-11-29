@@ -956,6 +956,11 @@ export interface AppSettings {
 	 */
 	codeAutoApprove: boolean;
 	/**
+	 * Code: Auto-fix turns for one problem on a session's PR (a failing
+	 * check, a conflict) before Auto-fix gives up. 1–10 (#1391).
+	 */
+	codePrFixTries: number;
+	/**
 	 * Code mode: default wall-clock timeout (seconds) for a single
 	 * `run_command` call. The model can override per call; this is the
 	 * fallback. Clamped 5–1800 in the UI.
@@ -1342,6 +1347,7 @@ const defaults: AppSettings = {
 	shellSidebarWidth: 480,
 	shellFullAccessDefault: false,
 	codeAutoApprove: false,
+	codePrFixTries: 3,
 	codeRunCommandTimeoutSecs: 30,
 	codeCommandExec: 'auto',
 	commandMemoryLimitPercent: 50,

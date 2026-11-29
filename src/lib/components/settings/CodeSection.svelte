@@ -14,6 +14,7 @@
 	let codeRunCommandTimeoutSecs = $state(getSettings().codeRunCommandTimeoutSecs);
 	let codeMaxIterations = $state(getSettings().codeMaxIterations);
 	let codeAutoApprove = $state(getSettings().codeAutoApprove);
+	let codePrFixTries = $state(getSettings().codePrFixTries);
 	let codeBgLogCapMb = $state(getSettings().codeBgLogCapMb);
 	let codeSubtasks = $state(getSettings().codeSubtasks);
 	let codeStorePowershell = $state(getSettings().codeStorePowershell);
@@ -32,6 +33,10 @@
 	function persistMaxIterations() {
 		codeMaxIterations = clampInt(codeMaxIterations, 5, 200);
 		updateSettings({ codeMaxIterations });
+	}
+	function persistFixTries() {
+		codePrFixTries = clampInt(codePrFixTries, 1, 10);
+		updateSettings({ codePrFixTries });
 	}
 	function persistAutoApprove() {
 		updateSettings({ codeAutoApprove });
@@ -91,6 +96,25 @@
 		<span>steps</span>
 	</label>
 	<p class="help">How many steps the agent takes before it has to stop and report.</p>
+</section>
+
+<section class="settings-section">
+	<h2>Auto-fix tries</h2>
+	<label
+		class="row"
+		title="With Auto-fix on for a session's pull request, a failed check or a merge conflict wakes the session to fix it. After this many turns at one problem, Auto-fix turns itself off and tells you. Comments don't count. 1–10."
+	>
+		<input
+			type="number"
+			min="1"
+			max="10"
+			bind:value={codePrFixTries}
+			onblur={persistFixTries}
+			onkeydown={(e) => e.key === 'Enter' && persistFixTries()}
+		/>
+		<span>turns</span>
+	</label>
+	<p class="help">How many times Auto-fix tries one problem before it stops.</p>
 </section>
 
 <section class="settings-section">

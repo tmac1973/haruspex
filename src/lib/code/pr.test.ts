@@ -19,7 +19,9 @@ import {
 	isOpen,
 	mcpServerId,
 	resetPrListener,
-	touchesPr
+	touchesPr,
+	autoFixBlocked,
+	waitingItems
 } from './pr.svelte.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { GitStatus } from '#lib/ipc/gen/GitStatus.ts';
@@ -178,6 +180,57 @@ describe('auto-merge', () => {
 			enabled: true
 		});
 		expect(pr.row && autoMergeOn(pr.row)).toBe(true);
+	});
+});
+
+describe('Auto-fix', () => {
+	it('needs push access', () => {
+		expect(autoFixBlocked(row())).toBe(null);
+		expect(autoFixBlocked({ ...row(), can_push: false })).toBe(
+			'Auto-fix needs push access to this PR.'
+		);
+	});
+
+	it('lists what it left waiting once it is off', () => {
+		const held: CodeSessionPr = {
+			...row(),
+			pending: [
+				{
+					kind: 'checks_failed',
+					head_sha: 'a',
+					checks: [
+						{ name: 'ci', state: 'failure', required: true, run_id: 1, job_id: 2, url: 'u-ci' }
+					]
+				},
+				{ kind: 'conflict', head_sha: 'a' }
+			]
+		};
+		expect(waitingItems(held)).toEqual([
+			{ label: 'ci', url: 'u-ci' },
+			{ label: 'Merge conflict', url: held.url }
+		]);
+		expect(waitingItems({ ...held, auto_fix: true })).toEqual([]);
+	});
+
+	it('switches, takes and reads logs through Rust', async () => {
+		route({
+			code_pr_set_auto_fix: { ...row(), auto_fix: true },
+			code_pr_take_pending: { kind: 'nothing' },
+			code_pr_failed_logs: []
+		});
+		const pr = new SessionPr('s1');
+		await pr.setAutoFix(true);
+		expect(pr.row?.auto_fix).toBe(true);
+		expect(await pr.takePending(4)).toEqual({ kind: 'nothing' });
+		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_take_pending', {
+			sessionId: 's1',
+			maxTries: 4
+		});
+		await pr.failedLogs([]);
+		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_failed_logs', {
+			sessionId: 's1',
+			checks: []
+		});
 	});
 });
 

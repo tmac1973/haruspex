@@ -23,6 +23,9 @@ const db = vi.hoisted(() => {
 	};
 	/** Commands that never answer, as a request the webview dropped. */
 	const hung = new Set<string>();
+	/** Sessions' PR rows, and what each `code_pr_take_pending` answers. */
+	const prs = new Map<string, unknown>();
+	const takes: unknown[] = [];
 	let n = 0;
 	const emptyThread = JSON.stringify({
 		version: 1,
@@ -40,8 +43,12 @@ const db = vi.hoisted(() => {
 		alive,
 		folders,
 		hung,
+		prs,
+		takes,
 		reset() {
 			hung.clear();
+			prs.clear();
+			takes.length = 0;
 			folders.holder = null;
 			folders.notices = [];
 			folders.git.clear();
@@ -99,6 +106,12 @@ const db = vi.hoisted(() => {
 				}
 				case 'code_bg_status':
 					return [];
+				case 'code_pr_get':
+					return prs.get(args.sessionId as string) ?? null;
+				case 'code_pr_take_pending':
+					return takes.shift() ?? { kind: 'nothing' };
+				case 'code_pr_failed_logs':
+					return [{ name: 'ci', log: 'error: expected 2, got 3' }];
 				default:
 					return this.windows(cmd, args);
 			}
@@ -202,7 +215,10 @@ const mocks = vi.hoisted(() => ({
 	raised: [] as string[],
 	consumeWatches: vi.fn(),
 	clearCodeWatches: vi.fn(),
-	runSubtaskSpec: vi.fn()
+	runSubtaskSpec: vi.fn(),
+	notify: vi.fn(async () => {}),
+	/** Tauri event handlers by name, as `listen` registered them. */
+	events: new Map<string, (e: { payload: unknown }) => void>()
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -220,6 +236,16 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 			}
 		})
 	}
+}));
+vi.mock('@tauri-apps/api/event', () => ({
+	listen: async (name: string, fn: (e: { payload: unknown }) => void) => {
+		mocks.events.set(name, fn);
+		return () => {};
+	}
+}));
+vi.mock('#lib/notify.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/notify.ts')>()),
+	notify: mocks.notify
 }));
 vi.mock('#lib/agent/loop.ts', () => ({ runAgentLoop: mocks.runAgentLoop }));
 vi.mock('#lib/agent/loop/turnTools.ts', () => ({ resolveTurnTools: () => ({ tools: [] }) }));
@@ -252,6 +278,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		settings: {
 			codeMaxIterations: 40,
 			codeAutoApprove: false,
+			codePrFixTries: 3,
 			maxResponseTokensFileWrite: 8192,
 			codeRunCommandTimeoutSecs: 30,
 			imageModels: [],
@@ -290,10 +317,15 @@ import {
 	getActiveSession,
 	getOpenSessions,
 	handOffSession,
+	listenForPrPending,
 	newSession,
 	openSession,
+	resetPrPendingListener,
 	setActiveSession
 } from '#lib/stores/code.svelte.ts';
+import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
+import type { PrEvent } from '#lib/ipc/gen/PrEvent.ts';
+import type { PrSnapshot } from '#lib/ipc/gen/PrSnapshot.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeCalls, invokeHandler } from '#lib/testing/invoke.ts';
 import { decodeCodeSession } from '#lib/code/session.ts';
@@ -371,6 +403,8 @@ beforeEach(async () => {
 	mocks.takeCodeWatches.mockReset().mockReturnValue([]);
 	mocks.adoptCodeWatches.mockReset();
 	mocks.raised = [];
+	mocks.notify.mockReset();
+	resetPrPendingListener();
 });
 
 describe('a Code session', () => {
@@ -952,6 +986,188 @@ describe('background watch completions', () => {
 		mocks.watchHandlers.get(s.id)!();
 		await Promise.resolve();
 		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+	});
+});
+
+describe('Auto-fix', () => {
+	const snapshot: PrSnapshot = {
+		pr: { repo: 'o/n', number: 7 },
+		node_id: 'PR_x',
+		url: 'https://github.com/o/n/pull/7',
+		title: 'Fix parsing',
+		state: 'open',
+		head_branch: 'fix',
+		head_sha: 'abc',
+		base_branch: 'main',
+		mergeable: 'clean',
+		checks: [],
+		comments: [],
+		auto_merge_enabled: false,
+		is_merge_queue: false,
+		merge_queue_base: false,
+		author: 'me',
+		fetched_at: '2026-11-28T12:00:00Z'
+	};
+	const failed: PrEvent = {
+		kind: 'checks_failed',
+		head_sha: 'abc',
+		checks: [{ name: 'ci', state: 'failure', required: true, run_id: 1, job_id: 2, url: null }]
+	};
+	const comments: PrEvent = {
+		kind: 'comments',
+		comments: [
+			{
+				id: 'c1',
+				author: 'reviewer',
+				is_bot: false,
+				body: 'Rename it',
+				url: 'https://github.com/o/n/pull/7#c1',
+				created_at: '2026-11-28T12:00:00Z',
+				kind: 'conversation'
+			}
+		]
+	};
+
+	/** Bind a PR with Auto-fix on and `pending` held to session `id`. */
+	function bindPr(id: string, pending: PrEvent[]): void {
+		const row: CodeSessionPr = {
+			session_id: id,
+			repo: 'o/n',
+			number: 7,
+			url: snapshot.url,
+			head_branch: 'fix',
+			via: 'gh',
+			mcp_server_id: null,
+			login: 'me',
+			can_push: true,
+			auto_fix: true,
+			auto_merge: false,
+			snapshot,
+			seen: {},
+			pending,
+			tries: {},
+			quiet_since: null,
+			next_poll_at: null,
+			bound_at: '2026-11-28T12:00:00Z'
+		};
+		db.prs.set(id, row);
+	}
+
+	function pending(sessionId: string): void {
+		mocks.events.get('code-pr-pending')!({ payload: { sessionId } });
+	}
+
+	it('waits for a running turn, then starts one turn with everything held', async () => {
+		const s = await newSession('/proj');
+		const turn = held();
+		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const sending = s.send('build it');
+		await turn.running;
+		bindPr(s.id, [failed, comments]);
+		db.takes.push({ kind: 'run', events: [failed, comments], snapshot });
+		pending(s.id);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
+
+		turn.release();
+		await sending;
+		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(s.status).toBe('idle'));
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')[0]).toEqual({
+			sessionId: s.id,
+			maxTries: 3
+		});
+		// The next take finds nothing: still the one Auto-fix turn.
+		await new Promise((r) => setTimeout(r, 0));
+		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2);
+		const opening = String(s.messages.filter((m) => m.role === 'user')[1].content);
+		expect(opening).toMatch(/^\[Auto-fix\] PR #7 needs attention:/);
+		expect(opening).toContain('- ci');
+		expect(opening).toContain('expected 2, got 3');
+		expect(opening).toContain('> Rename it');
+		expect(mocks.notify).not.toHaveBeenCalled();
+	});
+
+	it('starts no turn when it gives up, and says so', async () => {
+		const s = await newSession('/proj');
+		bindPr(s.id, [failed]);
+		await s.pr.load();
+		db.takes.push({ kind: 'gave_up', key: 'check:ci', tries: 3, events: [failed] });
+		pending(s.id);
+		await vi.waitFor(() => expect(mocks.notify).toHaveBeenCalled());
+		expect(mocks.notify).toHaveBeenCalledWith(
+			'#7 Fix parsing',
+			'Auto-fix gave up on ci after 3 tries.'
+		);
+		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+	});
+
+	it('waits after a stopped turn until the user carries on', async () => {
+		const s = await newSession('/proj');
+		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) =>
+			o.onComplete({ stopReason: 'max_iterations' })
+		);
+		await s.send('go');
+		bindPr(s.id, [failed]);
+		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		pending(s.id);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
+
+		await s.send('carry on');
+		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(3));
+		await vi.waitFor(() => expect(s.status).toBe('idle'));
+	});
+
+	it('tells the user once when its turn waits for an approval', async () => {
+		const s = await newSession('/proj');
+		bindPr(s.id, [failed]);
+		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
+			o.onApprovalWait?.(true);
+			o.onApprovalWait?.(false);
+			o.onApprovalWait?.(true);
+			o.onComplete();
+		});
+		pending(s.id);
+		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(s.status).toBe('idle'));
+		expect(mocks.notify).toHaveBeenCalledTimes(1);
+		expect(mocks.notify).toHaveBeenCalledWith(
+			'#7 Fix parsing',
+			'Auto-fix is waiting for your approval.'
+		);
+	});
+
+	it('opens a session in the background without changing the shown one', async () => {
+		const shown = await newSession('/proj');
+		const closed = await newSession('/other');
+		await closeSession(closed.id);
+		setActiveSession(shown.id);
+		await openSession(closed.id, { background: true });
+		expect(getOpenSessions().map((s) => s.id)).toContain(closed.id);
+		expect(getActiveSession()?.id).toBe(shown.id);
+		await openSession(closed.id);
+		expect(getActiveSession()?.id).toBe(closed.id);
+	});
+
+	it('only the main window opens a session that is open nowhere', async () => {
+		const shown = await newSession('/proj');
+		const closed = await newSession('/other');
+		await closeSession(closed.id);
+		bindPr(closed.id, [failed]);
+		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		pending(closed.id);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(getOpenSessions().map((s) => s.id)).not.toContain(closed.id);
+
+		listenForPrPending({ opensClosed: true });
+		pending(closed.id);
+		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
+		const opened = getOpenSessions().find((s) => s.id === closed.id)!;
+		await vi.waitFor(() => expect(opened.status).toBe('idle'));
+		expect(getActiveSession()?.id).toBe(shown.id);
+		expect(String(opened.messages[0].content)).toContain('[Auto-fix]');
 	});
 });
 

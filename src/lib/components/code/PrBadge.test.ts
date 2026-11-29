@@ -65,8 +65,10 @@ function pr(r: CodeSessionPr | null, error: string | null = null) {
 		link: vi.fn(async () => {}),
 		unlink: vi.fn(async () => {}),
 		setAutoMerge: vi.fn(async () => {}),
+		setAutoFix: vi.fn(async () => {}),
 		pollNow: vi.fn(async () => {})
 	} as unknown as SessionPr & {
+		setAutoFix: ReturnType<typeof vi.fn>;
 		link: ReturnType<typeof vi.fn>;
 		unlink: ReturnType<typeof vi.fn>;
 		setAutoMerge: ReturnType<typeof vi.fn>;
@@ -245,5 +247,37 @@ describe('PrBadge', () => {
 		render(PrBadge, { pr: merged });
 		window.dispatchEvent(new Event('focus'));
 		expect(merged.pollNow).not.toHaveBeenCalled();
+	});
+
+	it('switches Auto-fix, and blocks it without push access', async () => {
+		const p = pr(row());
+		render(PrBadge, { pr: p });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		const sw = screen.getByTestId('pr-auto-fix');
+		expect(sw.getAttribute('aria-checked')).toBe('false');
+		expect(sw.title).toBe('Wakes this session to fix failed checks, conflicts and comments.');
+		await fireEvent.click(sw);
+		expect(p.setAutoFix).toHaveBeenCalledWith(true);
+	});
+
+	it('greys Auto-fix out when it can’t push', async () => {
+		render(PrBadge, { pr: pr({ ...row(), can_push: false }) });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		const sw = screen.getByTestId('pr-auto-fix') as HTMLButtonElement;
+		expect(sw.disabled).toBe(true);
+		expect(sw.title).toBe('Auto-fix needs push access to this PR.');
+	});
+
+	it('lists what Auto-fix left waiting', async () => {
+		const held: CodeSessionPr = {
+			...row(),
+			pending: [{ kind: 'conflict', head_sha: 'abc' }]
+		};
+		render(PrBadge, { pr: pr(held) });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		expect(screen.getByText('Waiting')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Merge conflict'));
+		expect(mocks.openInBrowser).toHaveBeenCalledWith(held.url);
+		await tick();
 	});
 });

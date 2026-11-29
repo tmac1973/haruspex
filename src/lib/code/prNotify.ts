@@ -1,7 +1,8 @@
 /**
  * Desktop notifications for a Code session's pull request (#1391): merged,
  * closed, all checks passed, and what needs the user (a failed check, a
- * conflict, a comment).
+ * conflict, a comment), unless Auto-fix is handling it; and what Auto-fix
+ * itself has to tell the user.
  *
  * The watcher in Rust emits `code-pr-event` once per change. Only the main
  * window listens, so a detached Code window doesn't notify a second time.
@@ -32,12 +33,28 @@ function andMore(first: string, count: number): string {
 	return count > 1 ? `${first} and ${count - 1} more` : first;
 }
 
+/** `#123 Its title`, as every PR notification is headed. */
+export function prTitle(row: CodeSessionPr): string {
+	return `#${row.number} ${cut(row.snapshot?.title ?? '', TITLE_CHARS)}`.trim();
+}
+
+/**
+ * Auto-fix wakes the session for it instead, so it doesn't notify: a failed
+ * check, a conflict or a comment while Auto-fix is on and can push.
+ */
+export function needsYouHandled(row: CodeSessionPr, event: PrEvent): boolean {
+	const needsYou =
+		event.kind === 'checks_failed' || event.kind === 'conflict' || event.kind === 'comments';
+	return needsYou && row.auto_fix && row.can_push;
+}
+
 /** The notification for an event, or null when it shouldn't notify. */
 export function notification(
 	row: CodeSessionPr,
 	event: PrEvent
 ): { title: string; body: string } | null {
-	const title = `#${row.number} ${cut(row.snapshot?.title ?? '', TITLE_CHARS)}`.trim();
+	if (needsYouHandled(row, event)) return null;
+	const title = prTitle(row);
 	switch (event.kind) {
 		case 'merged':
 			return { title, body: 'Merged.' };
@@ -70,6 +87,11 @@ export function notifyPrEvent(payload: EventPayload, now = Date.now()): void {
 	if (last !== undefined && now - last < THROTTLE_MS) return;
 	lastSent.set(key, now);
 	void notify(n.title, n.body);
+}
+
+/** Something Auto-fix has to tell the user about the session's PR. */
+export function notifyAutoFix(row: CodeSessionPr, body: string): void {
+	void notify(prTitle(row), body);
 }
 
 /** Forget what was sent, for tests. */

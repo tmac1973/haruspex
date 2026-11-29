@@ -4134,7 +4134,7 @@ fn code_session_pr_survives_bad_json() {
         .unwrap();
     let row = db.code_session_pr(&id).unwrap().unwrap();
     assert_eq!(row.snapshot, None);
-    assert_eq!(row.pending, serde_json::json!([]));
+    assert!(row.pending.is_empty());
     assert!(row.is_open(), "an unread PR counts as open");
 }
 

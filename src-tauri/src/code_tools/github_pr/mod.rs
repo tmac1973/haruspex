@@ -14,6 +14,7 @@
 //! [`PrError::SignedOut`] or [`PrError::Unavailable`]; then the caller asks
 //! [`PrApi::via`] again.
 
+pub mod autofix;
 pub mod commands;
 mod gh;
 mod mcp;

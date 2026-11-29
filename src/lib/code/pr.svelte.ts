@@ -10,9 +10,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { logDebug } from '#lib/debugLog.ts';
 import { githubServer } from '#lib/home/github.ts';
+import type { CheckLog } from '#lib/ipc/gen/CheckLog.ts';
 import type { CodeSessionPr } from '#lib/ipc/gen/CodeSessionPr.ts';
 import type { GitStatus } from '#lib/ipc/gen/GitStatus.ts';
 import type { PrCheck } from '#lib/ipc/gen/PrCheck.ts';
+import type { TakeResult } from '#lib/ipc/gen/TakeResult.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /** What the badge's dot says. */
@@ -70,6 +72,37 @@ export function autoMergeOn(row: CodeSessionPr): boolean {
 /** Why the Auto-merge switch can't be used, or null. */
 export function autoMergeBlocked(row: CodeSessionPr): string | null {
 	return row.via === 'gh' ? null : 'Auto-merge needs gh signed in.';
+}
+
+/** Why the Auto-fix switch can't be turned on, or null. */
+export function autoFixBlocked(row: CodeSessionPr): string | null {
+	return row.can_push ? null : 'Auto-fix needs push access to this PR.';
+}
+
+/** One held problem, as the badge's menu lists it under **Waiting**. */
+export interface WaitingItem {
+	label: string;
+	url: string | null;
+}
+
+/**
+ * What Auto-fix held and didn't hand over, after it gave up: listed in the
+ * menu until it is fixed or Auto-fix is turned back on. Empty while it is on.
+ */
+export function waitingItems(row: CodeSessionPr): WaitingItem[] {
+	if (row.auto_fix) return [];
+	return row.pending.flatMap((e): WaitingItem[] => {
+		switch (e.kind) {
+			case 'checks_failed':
+				return e.checks.map((c) => ({ label: c.name, url: c.url }));
+			case 'conflict':
+				return [{ label: 'Merge conflict', url: row.url }];
+			case 'comments':
+				return e.comments.map((c) => ({ label: `Comment from ${c.author}`, url: c.url }));
+			default:
+				return [];
+		}
+	});
 }
 
 const STATE_WORDS: Record<PrBadgeState, string> = {
@@ -134,6 +167,8 @@ export class SessionPr {
 	error = $state<string | null>(null);
 
 	readonly sessionId: string;
+	/** Settles once the first `load` has. */
+	loaded: Promise<void> = Promise.resolve();
 
 	constructor(sessionId: string) {
 		this.sessionId = sessionId;
@@ -144,12 +179,14 @@ export class SessionPr {
 		startListening();
 	}
 
-	async load(): Promise<void> {
-		try {
-			this.row = await invoke<CodeSessionPr | null>('code_pr_get', { sessionId: this.sessionId });
-		} catch (e) {
-			logDebug('code', 'could not read the session PR', { error: errMessage(e) });
-		}
+	load(): Promise<void> {
+		this.loaded = invoke<CodeSessionPr | null>('code_pr_get', { sessionId: this.sessionId }).then(
+			(row) => {
+				this.row = row;
+			},
+			(e: unknown) => logDebug('code', 'could not read the session PR', { error: errMessage(e) })
+		);
+		return this.loaded;
 	}
 
 	/**
@@ -190,6 +227,24 @@ export class SessionPr {
 			sessionId: this.sessionId,
 			enabled
 		});
+	}
+
+	/** The Auto-fix switch. Throws the reason it can't, in one sentence. */
+	async setAutoFix(enabled: boolean): Promise<void> {
+		this.row = await invoke<CodeSessionPr>('code_pr_set_auto_fix', {
+			sessionId: this.sessionId,
+			enabled
+		});
+	}
+
+	/** Take what Auto-fix holds, re-checked against GitHub now. */
+	takePending(maxTries: number): Promise<TakeResult> {
+		return invoke<TakeResult>('code_pr_take_pending', { sessionId: this.sessionId, maxTries });
+	}
+
+	/** The failed logs of up to three of `checks`. */
+	failedLogs(checks: PrCheck[]): Promise<CheckLog[]> {
+		return invoke<CheckLog[]>('code_pr_failed_logs', { sessionId: this.sessionId, checks });
 	}
 
 	async unlink(): Promise<void> {
