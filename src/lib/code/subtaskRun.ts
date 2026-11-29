@@ -11,7 +11,7 @@ import type { SamplingParams } from '#lib/stores/settings.ts';
 import type { CodeWriteGuard, SlotLender } from '#lib/agent/tools/types.ts';
 import type { HeldSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { spillIfLarge } from '#lib/agent/tools/_ptyExec.ts';
-import { runSubtask, type SubtaskResult } from '#lib/code/runSubtask.ts';
+import { reportWithRecall, runSubtask, type SubtaskResult } from '#lib/code/runSubtask.ts';
 import {
 	awaitingApproval,
 	finishedSubtask,
@@ -84,6 +84,12 @@ export interface SubtaskEnv {
 	stoppedByUser: () => boolean;
 	/** The card changed. */
 	onState: (state: SubtaskState) => void;
+	/**
+	 * Keep a cut report's whole text where the parent can read it back, and
+	 * return the id to name in its note (`recall_result`); null when there is
+	 * nowhere to keep it.
+	 */
+	keepWhole?: (whole: string) => string | null;
 	/** Each model call the subtask makes. */
 	/** Each model call the subtask makes; `ownModel` when it ran on a profile's model. */
 	onUsage?: (usage: Usage, ownModel?: boolean) => void;
@@ -216,7 +222,7 @@ async function runSpec(
 	// A profile works in the folder itself; only a plain writer has a copy.
 	const wt = profile ? null : spec.wt;
 	const callBackend = profile ? profile.backend : env.backend;
-	const res = await runSubtask({
+	const ranRes = runSubtask({
 		sessionId: env.sessionId,
 		root: wt ? wt.root : env.folder,
 		wslDistro: env.wslDistro,
@@ -241,6 +247,7 @@ async function runSpec(
 			env.onUsage?.(usage, profile !== undefined);
 		}
 	});
+	const res = withWholeKept(await ranRes, env);
 	const applied = wt ? await bringBack(wt, res, env) : null;
 	if (applied) state = withApply(state, applied.state);
 	const finished = profile?.finish
@@ -264,6 +271,13 @@ async function runSpec(
 		state,
 		...(finished.png ? { png: finished.png } : {})
 	};
+}
+
+/** `res`, its cut report's note naming where the whole of it is kept, if it is. */
+function withWholeKept(res: SubtaskResult, env: SubtaskEnv): SubtaskResult {
+	if (!res.whole) return res;
+	const id = env.keepWhole?.(res.whole) ?? null;
+	return id ? { ...res, report: reportWithRecall(res, id) } : res;
 }
 
 /** What a profile's `finish` makes of the run; its failure is the parent's to read. */

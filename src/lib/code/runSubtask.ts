@@ -150,6 +150,8 @@ export interface SubtaskResult {
 	outcome: 'done' | 'stopped' | 'failed';
 	/** The report, cut to `SUBTASK_REPORT_CHARS`; what there was of it when stopped. */
 	report: string;
+	/** The whole report, when `report` had to be cut. */
+	whole?: string;
 	/** Set when `outcome` is 'failed'. */
 	error?: string;
 	/** The child's tool steps, in the order they started. */
@@ -157,14 +159,38 @@ export interface SubtaskResult {
 	stopReason: AgentStopReason | null;
 }
 
-const CUT_NOTE = `\n\n[Report cut at ${SUBTASK_REPORT_CHARS.toLocaleString('en-US')} characters.]`;
+/**
+ * The note on a cut report. `recallId` names where the whole of it is kept
+ * (the parent turn's `recall_result`); without one the rest is gone, and the
+ * parent has to know that rather than take the cut report for all of it.
+ */
+export function cutNote(whole: string, recallId: string | null): string {
+	const cap = SUBTASK_REPORT_CHARS.toLocaleString('en-US');
+	const of = whole.length.toLocaleString('en-US');
+	return recallId
+		? `\n\n[Report cut at ${cap} of ${of} characters. recall_result with id "${recallId}" reads the whole report.]`
+		: `\n\n[Report cut at ${cap} of ${of} characters. The rest is not kept: ask a narrower subtask for it.]`;
+}
 
-/** `report` within the cap, with a note when it was cut. */
-export function capReport(report: string): string {
+/** `report` within the cap, with a note and the whole text when it was cut. */
+export function capReport(report: string): Pick<SubtaskResult, 'report' | 'whole'> {
 	const text = report.trim();
-	return text.length > SUBTASK_REPORT_CHARS
-		? text.slice(0, SUBTASK_REPORT_CHARS).trimEnd() + CUT_NOTE
-		: text;
+	if (text.length <= SUBTASK_REPORT_CHARS) return { report: text };
+	const cut = text.slice(0, SUBTASK_REPORT_CHARS).trimEnd();
+	return { report: cut + cutNote(text, null), whole: text };
+}
+
+/**
+ * The cut report again, its note naming `recallId`, once the whole text is
+ * kept there. `res.report` ends with the note `capReport` gave it.
+ */
+export function reportWithRecall(
+	res: Pick<SubtaskResult, 'report' | 'whole'>,
+	recallId: string
+): string {
+	if (!res.whole) return res.report;
+	const body = res.report.slice(0, res.report.length - cutNote(res.whole, null).length);
+	return body + cutNote(res.whole, recallId);
 }
 
 /** The child's loop: a Code-tab turn in its folder, marked as a subtask's. */
@@ -310,7 +336,7 @@ export async function runSubtask(o: SubtaskOptions): Promise<SubtaskResult> {
 		if (o.signal?.aborted) return stopped(steps, streamed);
 		return {
 			outcome: 'done',
-			report: capReport(out.finalText),
+			...capReport(out.finalText),
 			steps,
 			stopReason: out.stopReason
 		};
@@ -329,7 +355,7 @@ export async function runSubtask(o: SubtaskOptions): Promise<SubtaskResult> {
 function cutOff(steps: SearchStep[], streamed: string): SubtaskResult {
 	return {
 		outcome: 'failed',
-		report: capReport(finalizeStreamText(streamed).content),
+		...capReport(finalizeStreamText(streamed).content),
 		error: SUBTASK_CUT_OFF,
 		steps,
 		stopReason: null
@@ -342,7 +368,7 @@ export const SUBTASK_CUT_OFF =
 function stopped(steps: SearchStep[], streamed: string): SubtaskResult {
 	return {
 		outcome: 'stopped',
-		report: capReport(finalizeStreamText(streamed).content),
+		...capReport(finalizeStreamText(streamed).content),
 		steps,
 		stopReason: null
 	};
@@ -519,7 +545,7 @@ async function runProfiled(o: SubtaskOptions, profile: SubtaskProfile): Promise<
 		if (o.signal?.aborted) return stopped(steps, streamed);
 		return {
 			outcome: 'done',
-			report: capReport(out.finalText),
+			...capReport(out.finalText),
 			steps,
 			stopReason: out.stopReason
 		};
