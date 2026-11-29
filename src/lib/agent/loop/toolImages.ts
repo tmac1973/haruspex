@@ -12,11 +12,22 @@
  * those tools' output. Appending also leaves the earlier prompt unchanged,
  * where rewriting an old message made the server reprocess everything after
  * it.
+ *
+ * The line after the label says the pictures are not the user's and the task
+ * goes on. Without it a model read this message as the user taking a turn,
+ * answered it, and ended the turn mid-task: three times in one session after
+ * a browser screenshot, once with a commit not yet pushed (#1466). The tool
+ * results used to add to it by asking the model to describe a picture "in your
+ * next response", which is an invitation to stop.
  */
 
 import type { ChatMessage } from '#lib/api.ts';
 import { TOOL_IMAGES_LABEL } from '#lib/agent/toolImageMessage.ts';
 import type { PendingImage } from '#lib/agent/tools/index.ts';
+
+/** Said right after the label, before the list. */
+export const NOT_THE_USER =
+	'These are what your tools returned, not a message from the user. Use them and carry on with the task.';
 
 /** The message carrying `pending`, labelled with where each picture came from. */
 export function toolImagesMessage(pending: PendingImage[]): ChatMessage {
@@ -24,7 +35,7 @@ export function toolImagesMessage(pending: PendingImage[]): ChatMessage {
 	return {
 		role: 'user',
 		content: [
-			{ type: 'text', text: `${TOOL_IMAGES_LABEL} In order:\n${names}` },
+			{ type: 'text', text: `${TOOL_IMAGES_LABEL} ${NOT_THE_USER} In order:\n${names}` },
 			...pending.map((p) => ({ type: 'image_url' as const, image_url: { url: p.dataUrl } }))
 		]
 	};
