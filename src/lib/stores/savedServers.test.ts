@@ -73,6 +73,17 @@ describe('withFacts', () => {
 		expect(modelFacts(sized(1000, 'manual'), BOX, M)?.contextSource).toBe('manual');
 	});
 
+	it('saves a model used for the first time even when nothing is known about it', () => {
+		const cfg = withFacts(
+			{ remoteServers: [{ url: BOX, name: '', apiKeyId: null, hidden: false, models: {} }] },
+			BOX,
+			M,
+			{ contextSize: null, vision: null },
+			'pressed-probe'
+		);
+		expect(modelFacts(cfg, BOX, M)).toMatchObject({ contextSize: null, vision: null });
+	});
+
 	it('never lets a probe that learned nothing clear a value', () => {
 		for (const how of ['auto-probe', 'pressed-probe'] as const) {
 			const cfg = withFacts(

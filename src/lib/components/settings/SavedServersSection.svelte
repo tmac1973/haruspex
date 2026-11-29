@@ -93,16 +93,6 @@
 				{#if serverKey(s.url) === activeKey}<span class="tag">Active</span>{/if}
 				<code class="url">{s.url}</code>
 				<span class="key">{keyName(s.apiKeyId)}</span>
-				{#if serverKey(s.url) !== activeKey && list.length === 0}
-					<button
-						class="btn btn-small"
-						aria-label="Use {serverLabel(s)}"
-						title="Make this the active server. Probe connection then lists its models."
-						onclick={() => use(s, '')}
-					>
-						Use
-					</button>
-				{/if}
 				<button
 					class="btn btn-small"
 					aria-label="Edit {serverLabel(s)}"
@@ -136,7 +126,9 @@
 				</div>
 			{/if}
 
-			{#if list.length > 0}
+			{#if list.length === 0}
+				<p class="empty">No models yet. Pick this server above and press Probe connection.</p>
+			{:else}
 				<div class="models">
 					{#each list as [id, f] (id)}
 						{@const active = serverKey(s.url) === activeKey && id === config.remoteModelId}
@@ -204,6 +196,10 @@
 		color: var(--text-secondary);
 		font-style: italic;
 		margin: 0;
+	}
+
+	.server .empty {
+		margin-top: 8px;
 	}
 
 	.server {

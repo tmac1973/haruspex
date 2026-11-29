@@ -231,7 +231,9 @@ export function withFacts<C extends Pick<InferenceBackendConfig, 'remoteServers'
 	if (context) [after.contextSize, after.contextSource] = context;
 	const vision = nextField(facts.vision, before.vision, before.visionSource, how);
 	if (vision) [after.vision, after.visionSource] = vision;
-	if (sameFacts(after, before) && (saved || (!context && !vision))) return cfg;
+	// A model used for the first time is saved even when nothing is known
+	// about it, so the server lists it (some APIs report no size or vision).
+	if (saved && sameFacts(after, before)) return cfg;
 	after.updatedAt = Date.now();
 	return {
 		...cfg,

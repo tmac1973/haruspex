@@ -13,13 +13,13 @@ A server is saved the first time **Probe connection** reaches it. For each serve
 
 - its URL, and a name if you give it one (unnamed servers show their host, such as `box:3000`);
 - the API key it uses, chosen by name from Settings → API keys;
-- for each model you have used on it, the context size and whether it takes images.
+- each model you have used on it, with its context size and whether it takes images when known.
 
 The server and model in use are marked **Active**. A model that takes images is marked **Vision**.
 
 ## Switch to another saved server
 
-In Settings → Inference → Saved servers, press **Use** on a model's row. That server and model become active, marked **Active**, and the server's key and the model's saved context size come back with them. A server with no saved models has its own **Use**; press **Probe connection** afterwards to list its models.
+In Settings → Inference → Saved servers, press **Use** on a model's row. That server and model become active, marked **Active**, and the server's key and the model's saved context size come back with them. A server with no saved models yet has no **Use**: pick it from **Server URL** and press **Probe connection** to save its model.
 
 You can also pick the server from the **Server URL** list and its model from **Model**, which lists the models saved for it before you probe. If the server doesn't have your current model saved, the model you used there last is picked. To add a server, pick **Another server…**, type its URL and press **Probe connection**.
 

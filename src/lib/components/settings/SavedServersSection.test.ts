@@ -182,10 +182,9 @@ describe('SavedServersSection', () => {
 		expect(s.latest()).toMatchObject({ remoteBaseUrl: BOX, remoteModelId: 'qwen3.8-27b' });
 	});
 
-	it('offers Use on a server only while it has no saved models', async () => {
-		const s = section();
-		expect(screen.queryByRole('button', { name: 'Use Box' })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: `Use ${new URL(OTHER).host}` }));
-		expect(s.latest()).toMatchObject({ remoteBaseUrl: OTHER, remoteModelId: '' });
+	it('has no server-level Use, and says how to list a server’s models', () => {
+		section();
+		expect(screen.queryByRole('button', { name: `Use ${new URL(OTHER).host}` })).toBeNull();
+		expect(within(card(OTHER)).getByText(/press Probe connection/)).toBeTruthy();
 	});
 });
