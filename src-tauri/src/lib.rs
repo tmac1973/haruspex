@@ -14,6 +14,7 @@ mod clipboard;
 mod code_tools;
 mod comfy;
 mod comfy_models;
+mod command_sandbox;
 mod command_scope;
 mod db;
 mod desktop;
@@ -95,6 +96,17 @@ use shell::ShellManager;
 use tauri::{Manager, RunEvent, WindowEvent};
 use tts::TtsEngine;
 use whisper::WhisperServer;
+
+/// The app's first argument when it starts as the command sandbox's helper
+/// (`command_sandbox.rs`); `main` checks for it before anything else.
+pub const COMMAND_SANDBOX_FLAG: &str = command_sandbox::HELPER_FLAG;
+
+/// Run as the command sandbox's helper: enter the sandbox and exec the
+/// command given after the flag. Never returns.
+#[cfg(target_os = "linux")]
+pub fn command_sandbox_helper() -> ! {
+    command_sandbox::helper_main(std::env::args_os().skip(2).collect())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -909,6 +921,7 @@ pub fn run() {
             code_tools::job_worktree::job_worktree_branch,
             code_tools::job_worktree::job_worktree_remove,
             host_util::system_host_name,
+            command_sandbox::command_sandbox_probe,
             skills::skills_list,
             skills::skill_read,
             skills::skill_read_file,

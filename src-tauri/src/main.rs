@@ -2,6 +2,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // Started by the app itself to run one sandboxed command: nothing else
+    // may start first (a new user namespace needs a single thread).
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(app_lib::COMMAND_SANDBOX_FLAG))
+    {
+        app_lib::command_sandbox_helper();
+    }
+
     // Work around WebKitGTK DMA-BUF rendering bugs (blank/corrupted window)
     // on certain GPU/driver combinations. Safe to set unconditionally on Linux.
     #[cfg(target_os = "linux")]

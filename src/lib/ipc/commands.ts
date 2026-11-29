@@ -142,6 +142,7 @@ export const IPC = {
 	comfy_model_catalogue: 'comfy_model_catalogue',
 	comfy_subscribe: 'comfy_subscribe',
 	comfy_upload: 'comfy_upload',
+	command_sandbox_probe: 'command_sandbox_probe',
 	context_fit_ceiling: 'context_fit_ceiling',
 	conversation_adopt_working_dir: 'conversation_adopt_working_dir',
 	conversation_memory_cursor: 'conversation_memory_cursor',
