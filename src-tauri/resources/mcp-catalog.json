@@ -5,6 +5,7 @@
       "name": "GitHub",
       "description": "Search and read your repositories, issues and pull requests.",
       "homepage": "https://github.com/github/github-mcp-server",
+      "icon": "code",
       "acquisition": {
         "kind": "binary",
         "repo": "github/github-mcp-server",
@@ -69,6 +70,7 @@
       "name": "Google Drive & Sheets",
       "description": "Search and read your Google Drive files, and read or update Google Sheets.",
       "homepage": "https://github.com/isaacphi/mcp-gdrive",
+      "icon": "table",
       "acquisition": {
         "kind": "npm",
         "package": "@isaacphi/mcp-gdrive",
@@ -142,6 +144,7 @@
       "name": "Browser (Playwright)",
       "description": "Open web pages in a headless browser, use them, and read their console and network requests.",
       "homepage": "https://github.com/microsoft/playwright-mcp",
+      "icon": "globe",
       "acquisition": {
         "kind": "npm",
         "package": "@playwright/mcp",
@@ -206,6 +209,7 @@
       "name": "Blender",
       "description": "Inspect and edit the scene in a running copy of Blender.",
       "homepage": "https://github.com/ahujasid/blender-mcp",
+      "icon": "cube",
       "provenance": {
         "maintainer": "ahujasid/blender-mcp",
         "license": "MIT",
@@ -284,6 +288,7 @@
       "name": "Godot",
       "description": "Build and inspect scenes in a running Godot editor.",
       "homepage": "https://github.com/hybridindie/godot-mcp",
+      "icon": "layers",
       "provenance": {
         "maintainer": "hybridindie/godot-mcp",
         "license": "MIT",
@@ -340,6 +345,26 @@
           "link": null
         }
       ]
+    },
+    {
+      "id": "notion",
+      "name": "Notion",
+      "description": "Search, read and write the pages and databases in your Notion workspace.",
+      "homepage": "https://developers.notion.com/docs/mcp",
+      "icon": "document",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://mcp.notion.com/mcp"
+      },
+      "defaultTools": [
+        "notion-search",
+        "notion-fetch"
+      ],
+      "provenance": {
+        "maintainer": "Notion",
+        "license": "Hosted service",
+        "firstParty": true
+      }
     }
   ]
 }

@@ -3,4 +3,10 @@
 /**
  * How a configured server came to exist.
  */
-export type McpServerSource = { "kind": "catalog", entryId: string, } | { "kind": "custom", program: string, args: Array<string>, } | { "kind": "remote", url: string, };
+export type McpServerSource = { "kind": "catalog", entryId: string, } | { "kind": "custom", program: string, args: Array<string>, } | { "kind": "remote", url: string, 
+/**
+ * The catalog entry it was added from, when it was: its icon and
+ * tested `defaultTools` come from there. Absent for one the user
+ * added by URL.
+ */
+entryId?: string, };

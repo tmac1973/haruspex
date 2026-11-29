@@ -24,7 +24,13 @@
 		customServerLabel,
 		type CustomServerForm
 	} from '#lib/components/settings/McpCustomServerForm.svelte';
-	import { loadInstalledManifests, probeCompanion } from '#lib/stores/mcpServers.svelte.ts';
+	import {
+		catalogEntryId,
+		loadInstalledManifests,
+		probeCompanion,
+		startMcpServer
+	} from '#lib/stores/mcpServers.svelte.ts';
+	import Modal from '#lib/components/Modal.svelte';
 	import { refreshUpdateStatuses } from '#lib/stores/mcpUpdate.svelte.ts';
 	import { newId } from '#lib/utils/id.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -56,9 +62,7 @@
 	let unlisten: UnlistenFn | null = null;
 	let companionPoll: ReturnType<typeof setInterval> | null = null;
 
-	const installedEntryIds = $derived(
-		servers.flatMap((s) => (s.source.kind === 'catalog' ? [s.source.entryId] : []))
-	);
+	const installedEntryIds = $derived(servers.flatMap((s) => catalogEntryId(s) ?? []));
 
 	/**
 	 * Missing runtimes are a broken install of Haruspex, not of a server, so
@@ -82,6 +86,10 @@
 	async function install(entry: CatalogEntry): Promise<void> {
 		error = null;
 		const id = newId('mcp');
+		if (entry.acquisition.kind === 'remote') {
+			addHosted(entry, entry.acquisition.url, id);
+			return;
+		}
 		installingId = entry.id;
 		progress = null;
 		try {
@@ -114,6 +122,28 @@
 			installingId = null;
 			progress = null;
 		}
+	}
+
+	/**
+	 * A hosted entry installs nothing: it becomes a remote server that keeps
+	 * its entry id, for its icon and tested default tools. It is started at
+	 * once, so the card shows Sign in straight away.
+	 */
+	function addHosted(entry: CatalogEntry, url: string, id: string): void {
+		const server: McpServerConfig = {
+			id,
+			label: entry.name,
+			enabled: true,
+			addonProjects: [],
+			source: { kind: 'remote', url, entryId: entry.id },
+			secrets: {},
+			toolEnabled: {},
+			proxyUse: 'auto',
+			setupComplete: true
+		};
+		persist([...servers, server]);
+		showCatalog = false;
+		void startMcpServer(server, entry);
 	}
 
 	async function cancelInstall(): Promise<void> {
@@ -173,9 +203,8 @@
 	}
 
 	function entryFor(config: McpServerConfig): CatalogEntry | null {
-		if (config.source.kind !== 'catalog') return null;
-		const entryId = config.source.entryId;
-		return catalog.find((e) => e.id === entryId) ?? null;
+		const entryId = catalogEntryId(config);
+		return entryId ? (catalog.find((e) => e.id === entryId) ?? null) : null;
 	}
 
 	onMount(async () => {
@@ -228,10 +257,10 @@
 	<div class="actions">
 		<button
 			type="button"
-			title="Servers Haruspex installs and sets up for you."
-			onclick={() => (showCatalog = !showCatalog)}
+			title="Servers Haruspex knows how to set up for you."
+			onclick={() => (showCatalog = true)}
 		>
-			{showCatalog ? 'Close' : 'Add from the catalog'}
+			Add from the catalog
 		</button>
 		<button
 			type="button"
@@ -251,7 +280,15 @@
 		</button>
 	</div>
 
-	{#if showCatalog}
+	<Modal
+		open={showCatalog}
+		title="Add from the catalog"
+		labelledBy="mcp-catalog-title"
+		maxWidth={640}
+		dismissable
+		onclose={() => (showCatalog = false)}
+	>
+		{#if error}<p class="error">{error}</p>{/if}
 		<McpCatalogBrowser
 			entries={catalog}
 			{installedEntryIds}
@@ -261,7 +298,7 @@
 			oninstall={install}
 			oncancel={cancelInstall}
 		/>
-	{/if}
+	</Modal>
 
 	{#if showRemote}
 		<div class="custom-form">

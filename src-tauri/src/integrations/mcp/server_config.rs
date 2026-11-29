@@ -47,7 +47,15 @@ pub enum McpServerSource {
     /// credential, when there is one, lives in `secrets` under
     /// [`REMOTE_TOKEN_KEY`] like every other MCP secret.
     #[serde(rename_all = "camelCase")]
-    Remote { url: String },
+    Remote {
+        url: String,
+        /// The catalog entry it was added from, when it was: its icon and
+        /// tested `defaultTools` come from there. Absent for one the user
+        /// added by URL.
+        #[serde(default)]
+        #[ts(optional)]
+        entry_id: Option<String>,
+    },
 }
 
 /// A custom command's arguments and a remote URL's path and query can carry
@@ -65,9 +73,10 @@ impl std::fmt::Debug for McpServerSource {
                 .field("program", program)
                 .field("args", &format_args!("<{} args>", args.len()))
                 .finish(),
-            Self::Remote { url } => f
+            Self::Remote { url, entry_id } => f
                 .debug_struct("Remote")
                 .field("url", &crate::text_util::url_for_log(url))
+                .field("entry_id", entry_id)
                 .finish(),
         }
     }
@@ -235,7 +244,7 @@ impl McpServerConfig {
     /// The URL for a remote server, if this is one.
     pub fn remote_url(&self) -> Option<&str> {
         match &self.source {
-            McpServerSource::Remote { url } => Some(url),
+            McpServerSource::Remote { url, .. } => Some(url),
             _ => None,
         }
     }
@@ -283,6 +292,7 @@ mod tests {
         };
         let remote = McpServerSource::Remote {
             url: "https://mcp.example.com/v1?token=sk-SECRET".into(),
+            entry_id: None,
         };
         let shown = format!("{custom:?} {remote:?}");
         assert!(!shown.contains("sk-SECRET"), "{shown}");
@@ -334,6 +344,7 @@ mod tests {
             id: id.into(),
             source: McpServerSource::Remote {
                 url: "https://mcp.example.test/mcp".into(),
+                entry_id: None,
             },
             secrets: BTreeMap::from([(REMOTE_TOKEN_KEY.to_string(), String::new())]),
             stored_secrets: Some(vec![REMOTE_TOKEN_KEY.into()]),
@@ -428,6 +439,7 @@ mod tests {
         let remote = McpServerConfig {
             source: McpServerSource::Remote {
                 url: "https://mcp.example.test/mcp".into(),
+                entry_id: None,
             },
             secrets: BTreeMap::from([(REMOTE_TOKEN_KEY.to_string(), "abc".to_string())]),
             ..catalog_server()
@@ -453,5 +465,25 @@ mod tests {
             serde_json::from_value::<McpServerConfig>(json).unwrap(),
             server
         );
+    }
+
+    #[test]
+    fn a_remote_server_from_before_the_catalog_had_any_still_loads() {
+        let source: McpServerSource =
+            serde_json::from_str(r#"{"kind":"remote","url":"https://mcp.example.test/mcp"}"#)
+                .unwrap();
+        assert_eq!(
+            source,
+            McpServerSource::Remote {
+                url: "https://mcp.example.test/mcp".into(),
+                entry_id: None
+            }
+        );
+        let from_catalog = McpServerSource::Remote {
+            url: "https://mcp.notion.com/mcp".into(),
+            entry_id: Some("notion".into()),
+        };
+        let json = serde_json::to_value(&from_catalog).unwrap();
+        assert_eq!(json["entryId"], "notion");
     }
 }

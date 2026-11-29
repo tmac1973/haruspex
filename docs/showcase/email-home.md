@@ -154,19 +154,19 @@ Read more: integrations
 
 ## Connect a service you sign in to
 
-Add a hosted MCP server by its URL, sign in in your browser, and the assistant can use the service's tools. No key to copy, and the sign-in renews itself.
+Add Notion from the catalog, sign in in your browser, and the assistant can search and read your pages. Nothing is installed, there is no key to copy, and the sign-in renews itself. Any other hosted MCP server that signs you in works the same way, added by its URL.
 
 Tab: Chat
-Required settings: Settings → MCP servers → Add a remote server → https://mcp.linear.app/mcp, then Start → Sign in
+Required settings: Settings → MCP servers → Add from the catalog → Notion → Add, then Sign in
 
 Prompt:
 
-> What's assigned to me in Linear this week? Group it by project.
+> Find my meeting notes from last week in Notion and list the action items.
 
 Example output:
 
-The assistant calls Linear's tools to list your open issues, then answers with a short list per project and each issue's status.
-<!-- media: Chat listing Linear issues grouped by project, beside the signed-in Linear server card -->
+The assistant searches your workspace with Notion's tools, reads the notes it finds, and answers with the action items under each meeting's title.
+<!-- media: Chat listing action items from Notion meeting notes, beside the signed-in Notion server card -->
 
 Read more: integrations
 

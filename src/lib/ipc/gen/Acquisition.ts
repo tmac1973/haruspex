@@ -3,10 +3,11 @@
 /**
  * How a server's code gets onto the machine.
  *
- * Three kinds, and the third is not optional: GitHub's official MCP server
- * ships as a hosted endpoint, a Docker image, or a native Go binary — never as
- * an npm package. Docker is not bundled and is not a supported kind, so
- * without `binary` the flagship catalog entry could not exist.
+ * Three installed kinds, and the third is not optional: GitHub's official MCP
+ * server ships as a hosted endpoint, a Docker image, or a native Go binary —
+ * never as an npm package. Docker is not bundled and is not a supported kind,
+ * so without `binary` the flagship catalog entry could not exist. The fourth,
+ * `remote`, installs nothing: the service hosts the server.
  */
 export type Acquisition = { "kind": "npm", package: string, 
 /**
@@ -40,4 +41,8 @@ sha256: { [key in string]: string },
 /**
  * Name of the executable inside the asset (and on disk after install).
  */
-executable: string, };
+executable: string, } | { "kind": "remote", 
+/**
+ * The server's MCP endpoint. https only.
+ */
+url: string, };

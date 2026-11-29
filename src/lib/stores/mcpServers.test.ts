@@ -5,6 +5,7 @@ import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
 import { IPC } from '#lib/ipc/commands.ts';
 import {
+	catalogEntryId,
 	companionWarning,
 	installedDefaultTools,
 	isSignedIn,
@@ -608,6 +609,43 @@ describe('starting everything on launch', () => {
 		expect(mcpState('b').status.type).toBe('Ready');
 		await stopMcpServer('a');
 		await stopMcpServer('b');
+	});
+
+	it("gives a hosted server added from the catalog its entry's default tools", async () => {
+		// Otherwise a restart would turn every Notion tool off.
+		const notion = entry({
+			id: 'notion',
+			acquisition: { kind: 'remote', url: 'https://mcp.notion.com/mcp' },
+			defaultTools: ['search']
+		});
+		const hosted = config({
+			id: 'hosted-1',
+			source: { kind: 'remote', url: 'https://mcp.notion.com/mcp', entryId: 'notion' }
+		});
+		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_list_tools: TOOLS }));
+
+		await startEnabledMcpServers([hosted], [notion]);
+
+		expect(installedDefaultTools('hosted-1', notion)).toEqual(['search']);
+		expect(mcpDefaultTools('hosted-1')).toEqual(['search']);
+		await stopMcpServer('hosted-1');
+	});
+});
+
+describe('which catalog entry a server came from', () => {
+	it('is the entry for an installed or a hosted server, and none for a hand-added one', () => {
+		expect(catalogEntryId(config())).toBe('github');
+		expect(
+			catalogEntryId(
+				config({ source: { kind: 'remote', url: 'https://x.test/mcp', entryId: 'notion' } })
+			)
+		).toBe('notion');
+		expect(catalogEntryId(config({ source: { kind: 'remote', url: 'https://x.test/mcp' } }))).toBe(
+			null
+		);
+		expect(catalogEntryId(config({ source: { kind: 'custom', program: 'p', args: [] } }))).toBe(
+			null
+		);
 	});
 });
 
