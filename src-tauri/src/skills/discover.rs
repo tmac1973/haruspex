@@ -206,7 +206,7 @@ pub fn read_file(dir: &Path, rel: &str) -> Result<String, String> {
     let path = base
         .join(rel_path)
         .canonicalize()
-        .map_err(|_| format!("the skill has no file \"{rel}\""))?;
+        .map_err(|_| missing_file(&base, rel))?;
     if !path.starts_with(&base) {
         return Err(format!("\"{rel}\" leads outside the skill's folder"));
     }
@@ -223,6 +223,24 @@ pub fn read_file(dir: &Path, rel: &str) -> Result<String, String> {
     }
     let bytes = fs::read(&path).map_err(|e| e.to_string())?;
     String::from_utf8(bytes).map_err(|_| format!("\"{rel}\" is not a text file"))
+}
+
+/// The miss, naming the files the skill does have: a SKILL.md that points at
+/// a file its folder never got (a skill copied in without its `references/`)
+/// otherwise sends the model guessing at other spellings.
+fn missing_file(base: &Path, rel: &str) -> String {
+    let (files, truncated) = list_files(base);
+    if files.is_empty() {
+        return format!(
+            "the skill has no file \"{rel}\": its folder holds only SKILL.md, so follow \
+             SKILL.md without it"
+        );
+    }
+    let more = if truncated { ", and more" } else { "" };
+    format!(
+        "the skill has no file \"{rel}\". Its files: {}{more}",
+        files.join(", ")
+    )
 }
 
 #[cfg(test)]
@@ -445,5 +463,17 @@ mod tests {
             .unwrap_err()
             .contains("not a text file"));
         assert!(read_file(&dir, "big.txt").unwrap_err().contains("limit"));
+    }
+
+    #[test]
+    fn a_missing_file_names_the_files_there_are() {
+        let base = temp_dir("missing-file");
+        let dir = write_skill(&base, "planner", "Plans things.");
+        let err = read_file(&dir, "references/templates.md").unwrap_err();
+        assert!(err.contains("only SKILL.md"), "{err}");
+        fs::create_dir_all(dir.join("refs")).unwrap();
+        fs::write(dir.join("refs/layout.md"), "x").unwrap();
+        let err = read_file(&dir, "references/templates.md").unwrap_err();
+        assert!(err.contains("Its files: refs/layout.md"), "{err}");
     }
 }

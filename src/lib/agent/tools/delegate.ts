@@ -16,7 +16,7 @@
  * read mode only and never in the background.
  */
 import { registerTool } from '#lib/agent/tools/registry.ts';
-import { toolError, toolResult } from '#lib/agent/tools/types.ts';
+import { noteCommandRan, toolError, toolResult } from '#lib/agent/tools/types.ts';
 import type { ToolContext, ToolExecOutput } from '#lib/agent/tools/types.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 // A cycle (the runner reaches the agent loop, which imports every tool
@@ -141,6 +141,8 @@ export async function executeDelegate(
 	if (background) return startInBackground(ctx, spec, initial);
 
 	const res = await runInForeground(ctx, spec, initial, folder);
+	// A review of the files this turn wrote: rewriting one whole is now a fix.
+	if (!res.failed) noteCommandRan(ctx);
 	return toolResult(res.failed ? toolError(res.text) : res.text);
 }
 

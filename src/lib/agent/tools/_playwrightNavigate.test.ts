@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isLocalNavigation } from './_playwrightNavigate';
+import { fileNavigationRefusal, isLocalNavigation } from './_playwrightNavigate';
 
 const navigate = {
 	name: 'browser_navigate',
@@ -42,5 +42,18 @@ describe('isLocalNavigation', () => {
 		const url = { url: 'http://localhost/' };
 		expect(isLocalNavigation({ ...navigate, name: 'browser_click' }, url)).toBe(false);
 		expect(isLocalNavigation({ name: 'browser_navigate', inputSchema: {} }, url)).toBe(false);
+	});
+});
+
+describe('fileNavigationRefusal', () => {
+	it('refuses a file: address and points at show_preview', () => {
+		const msg = fileNavigationRefusal(navigate, { url: 'file:///home/me/site/index.html' });
+		expect(msg).toContain('show_preview');
+		expect(fileNavigationRefusal(navigate, { url: ' FILE:///x' })).not.toBeNull();
+	});
+
+	it('leaves every other address, and other tools, to the server', () => {
+		expect(fileNavigationRefusal(navigate, { url: 'http://localhost:8123/' })).toBeNull();
+		expect(fileNavigationRefusal({ name: 'browser_click' }, { url: 'file:///x' })).toBeNull();
 	});
 });

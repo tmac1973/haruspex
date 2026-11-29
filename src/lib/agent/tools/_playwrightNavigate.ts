@@ -35,3 +35,20 @@ export function isLocalNavigation(
 	if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
 	return isLoopbackHost(url.hostname);
 }
+
+/**
+ * The refusal for a `file:` address, or null. Playwright blocks the scheme
+ * with "Access to "file:" protocol is blocked", which leaves a model with no
+ * next step; `show_preview` serves the same page over http on this computer.
+ */
+export function fileNavigationRefusal(
+	descriptor: Pick<McpToolDescriptor, 'name'>,
+	args: Record<string, unknown>
+): string | null {
+	if (descriptor.name !== NAVIGATE_TOOL || typeof args.url !== 'string') return null;
+	if (!/^\s*file:/i.test(args.url)) return null;
+	return (
+		'browser_navigate cannot open file: addresses; the browser blocks them. To look at a ' +
+		"page from the project, open it with show_preview and navigate to the http://localhost address it returns. Behaviour that differs only when a page is opened from disk can't be checked in this browser."
+	);
+}

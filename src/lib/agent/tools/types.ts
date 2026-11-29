@@ -468,9 +468,10 @@ export function toolError(msg: string): string {
 }
 
 /**
- * A command ran: in a Code session, every file written so far this turn may
- * now be written whole again (`ToolContext.filesRewritableThisTurn`) — the
- * agent tested it and is fixing it, not writing it in pieces.
+ * A command ran, or a subtask finished: in a Code session, every file written
+ * so far this turn may now be written whole again
+ * (`ToolContext.filesRewritableThisTurn`) — the agent tested or reviewed it
+ * and is fixing it, not writing it in pieces.
  */
 export function noteCommandRan(ctx: ToolContext): void {
 	if (!ctx.codeSessionId || !ctx.filesRewritableThisTurn) return;
