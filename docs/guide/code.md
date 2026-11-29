@@ -17,7 +17,7 @@ The camera button attaches the screen, a window or a region to your next message
 
 ## Look things up on the web
 
-The agent can search the web and read pages, with Chat's search and proxy; see the `search-and-network` page. To test your web app in a browser, see the `integrations` page.
+The agent can search the web and read pages, with Chat's search and proxy; see the `search-and-network` page. To test your web app in a browser, see the `mcp-servers` page.
 
 ## Read what the agent did
 

@@ -630,6 +630,51 @@ pub async fn mcp_remote_sign_out(
     oauth::sign_out(&config.id, url, proxy.as_ref(), config.proxy_use).await
 }
 
+/// The app a user registered with a service themselves, as the row shows
+/// it. The secret never comes back to the webview, only whether there is one.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnApp {
+    pub client_id: String,
+    pub has_secret: bool,
+    pub port: u16,
+}
+
+/// The user's own app for a remote server, if they entered one.
+#[tauri::command]
+pub async fn mcp_remote_own_app(id: String) -> Result<Option<OwnApp>, String> {
+    Ok(oauth::load_client(&id).await?.and_then(|c| {
+        (c.source == oauth::ClientSource::User).then(|| OwnApp {
+            client_id: c.client_id,
+            has_secret: c.client_secret.is_some(),
+            port: c.port.unwrap_or_default(),
+        })
+    }))
+}
+
+/// Sign in to a remote server with an app the user registered with the
+/// service: for one that lets no app register itself (Asana, HubSpot, Box).
+/// A blank secret keeps the one already saved, as the other secret fields do.
+#[tauri::command]
+pub async fn mcp_remote_set_own_app(
+    id: String,
+    client_id: String,
+    client_secret: Option<String>,
+    port: u16,
+) -> Result<(), String> {
+    let kept = oauth::load_client(&id).await?;
+    let client = oauth::own_app(kept, &client_id, client_secret.as_deref(), port)?;
+    oauth::save_client(&id, &client).await
+}
+
+/// Stop using the user's own app; the next sign-in registers Haruspex
+/// itself where the service allows that.
+#[tauri::command]
+pub async fn mcp_remote_clear_own_app(id: String) -> Result<(), String> {
+    oauth::delete_client(&id).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

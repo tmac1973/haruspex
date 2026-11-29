@@ -27,31 +27,7 @@ To find the link:
 
 ## Add an MCP server
 
-MCP servers give the assistant tools from other software. Haruspex runs them with its own Node and Python. In Settings → MCP servers:
-
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
-- **Add a server on this computer** runs an MCP program you already have.
-- **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
-
-A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there and it connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do); if it doesn't, the card says so, and you remove Haruspex in the service's own settings. Services that need your own registered app (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
-
-**Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
-
-Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context. Pictures a tool returns reach models that read images.
-
-**Edit** changes a local server's program, arguments and secrets; a blank secret is kept. Home's GitHub card uses the GitHub server and its token's access (`home` page).
-
-**Blender and Godot** need the app running with its MCP addon. The card says when it is "not connected"; **Check again** retries.
-
-## Update an MCP server
-
-When a release brings a newer version of a catalog server, its card shows **Update**. The old version works until you click it. It keeps setup files, sign-ins and tool switches, and resets **Always allow**. Playwright downloads its browser again (about 200 MB); Godot's addon is replaced in each project. If the new version won't start, the old one comes back. It waits for a running tool. A version Haruspex knows is unsafe won't start; its card says why, and Update fixes it.
-
-## Test a web app in a browser
-
-**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. A screenshot it names is saved in the working folder. The browser closes after 5 idle minutes. Setup downloads its own Chromium (400 MB). It never uses your own browser or logins.
-
-Its tools are on by default. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, and **Always allow** stops asking for that tool.
+MCP servers give the assistant tools from other software, from a catalog, from this computer, or hosted by a service you sign in to. See the `mcp-servers` page.
 
 ## Let the assistant see your screen
 

@@ -128,9 +128,9 @@ See the `integrations` page.
 
 ## MCP servers
 
-Add a server (catalog, local or network), pick its tools, or **Update** it. A count on its rail entry means one needs you.
+Add a server (catalog, local or remote), pick its tools, sign in, or **Update** it. A count on its rail entry means one needs you.
 
-See the `integrations` page.
+See the `mcp-servers` page.
 
 ## Screen
 

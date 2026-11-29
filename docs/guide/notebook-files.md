@@ -25,7 +25,7 @@ What a notebook can hold besides text, tables and checklists, and how to get not
 
 ## File a notebook on GitHub
 
-With the GitHub server running (Settings → MCP servers, see the `integrations` page), a notebook's **⋯ → File as GitHub issue…** opens **File on GitHub** with the notebook as the issue's text. **⋯ → Add to a GitHub issue…** posts it as a comment instead: give the issue's number or paste its link. A card's menu has the same two for that card alone.
+With the GitHub server running (Settings → MCP servers, see the `mcp-servers` page), a notebook's **⋯ → File as GitHub issue…** opens **File on GitHub** with the notebook as the issue's text. **⋯ → Add to a GitHub issue…** posts it as a comment instead: give the issue's number or paste its link. A card's menu has the same two for that card alone.
 
 Pick the repository (the one you used last comes first), edit the title and text, tick any of the repository's labels, and click **Create issue** or **Add comment**. A notice links to it on GitHub. Tables, checklists and code show on GitHub as they do here. Pictures and files are named in the text but not uploaded, since GitHub's API can't take them. The token you gave the GitHub server needs permission to write issues in that repository.
 

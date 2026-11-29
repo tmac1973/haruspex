@@ -40,7 +40,7 @@ Both keep their last result, shown at start-up with the time it was read. **↻*
 
 ## Keep up with GitHub
 
-**Add card → GitHub…** needs the GitHub MCP server (see the `integrations` page) and reads through it every 15 minutes, with no model. Pick **Issues from others** (open issues someone else filed), **Reviews requested** or **Pull requests from others**. Leave Owners and Repos empty for your own repos. It skips ones you've commented on and bots unless you untick those; labels, days and a maximum narrow it. If the server is stopped, the card says so above its last result.
+**Add card → GitHub…** needs the GitHub MCP server (see the `mcp-servers` page) and reads through it every 15 minutes, with no model. Pick **Issues from others** (open issues someone else filed), **Reviews requested** or **Pull requests from others**. Leave Owners and Repos empty for your own repos. It skips ones you've commented on and bots unless you untick those; labels, days and a maximum narrow it. If the server is stopped, the card says so above its last result.
 
 An issue's **⋯** also has **Open code session**, which puts the issue in a new Code session's box unsent, and **Plan this issue**, a guided-planning job filled in from it (unsaved). Both need a Code session you've opened in a checkout of that repo.
 

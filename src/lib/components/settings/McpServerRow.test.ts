@@ -128,6 +128,42 @@ describe('signing in', () => {
 		screen.getByRole('button', { name: 'Sign out' });
 	});
 
+	it('opens Your own app when the service lets no app register itself', async () => {
+		vi.mocked(invoke).mockRejectedValue('SIGN_IN_REQUIRED:Asana needs you to sign in.');
+		render(McpServerRow, {
+			props: {
+				config: remote({ id: 'row-remote-own', label: 'Asana' }),
+				entry: null,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByRole('button', { name: 'Start' }).click();
+		const signIn = await screen.findByRole('button', { name: 'Sign in' });
+		expect(screen.queryByLabelText('Client ID')).toBeNull();
+
+		vi.mocked(invoke).mockRejectedValue(
+			"Asana doesn't let apps register themselves. Register Haruspex with it, then enter the app's details under Your own app."
+		);
+		signIn.click();
+		await screen.findByLabelText('Client ID');
+		screen.getByText('http://127.0.0.1:53682/callback');
+	});
+
+	it('says when it signs in as the user’s own app', async () => {
+		render(McpServerRow, {
+			props: {
+				config: remote({ id: 'row-remote-own-2', storedSecrets: ['oauthClient'] }),
+				entry: null,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		await tick();
+		screen.getByText('Signs in as your own app.');
+		screen.getByRole('button', { name: 'Your own app' });
+	});
+
 	it('says so when the service would not end its access', async () => {
 		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_remote_sign_out: false }));
 		render(McpServerRow, {
