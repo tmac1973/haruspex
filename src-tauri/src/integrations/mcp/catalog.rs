@@ -1200,6 +1200,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_sentry_entry_is_hosted_and_reads_only() {
+        let catalog = load().unwrap();
+        let sentry = catalog.entry("sentry").unwrap();
+        assert_eq!(
+            sentry.acquisition,
+            Acquisition::Remote {
+                url: "https://mcp.sentry.dev/mcp".into()
+            }
+        );
+        // All eight seen, each marked read-only, among the 77 tools of the
+        // live sign-in of 2026-11-29 (#1452). Its writers and
+        // analyze_issue_with_seer (Sentry's paid AI) stay off.
+        assert_eq!(
+            sentry.default_tools,
+            [
+                "find_organizations",
+                "find_projects",
+                "search_issues",
+                "get_issue_details",
+                "get_event_stacktrace",
+                "get_issue_breadcrumbs",
+                "search_errors",
+                "find_releases"
+            ]
+        );
+    }
+
+    #[test]
     fn the_bundled_linear_entry_is_hosted_and_reads_only() {
         let catalog = load().unwrap();
         let linear = catalog.entry("linear").unwrap();

@@ -188,6 +188,24 @@ The assistant lists your issues with Linear's tools, groups them by project with
 
 Read more: mcp-servers
 
+## Find out what's breaking in Sentry
+
+Add Sentry from the catalog's sign-in servers and approve Haruspex on Sentry's page. The assistant can then search your issues and errors and read their stack traces and breadcrumbs. Tools that change anything stay off until you turn them on.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → Sentry → Add, then Sign in
+
+Prompt:
+
+> What are the newest unresolved errors in my main project, and where in the code does each one start?
+
+Example output:
+
+The assistant searches your Sentry issues, reads each one's stack trace, and answers with a line per error: its message, how often it happened, and the file and function it starts in.
+<!-- media: Chat listing recent Sentry errors with the file each starts in, beside the signed-in Sentry server card -->
+
+Read more: mcp-servers
+
 ## Read GitHub without a token
 
 Add GitHub from the catalog's sign-in servers and approve Haruspex on GitHub's page. The assistant can then search your repositories, issues and pull requests, with no personal access token to create or paste.
