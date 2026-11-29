@@ -23,6 +23,10 @@ import {
 import { draftFromProposal, type ProposalArgs } from '#lib/agent/jobs/proposal.ts';
 import { openJobDraft } from '#lib/agent/jobs/openDraft.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import type { ToolDefinition } from '#lib/api.ts';
+import { imageEntries } from '#lib/image/entries.ts';
+import { videoEntries } from '#lib/videogen/entries.ts';
+import { videoToolsOn } from '#lib/video/binaries.ts';
 
 export const PROPOSE_JOB_TOOL = 'propose_job';
 
@@ -37,6 +41,74 @@ export const PROPOSABLE_TYPES = [
 	'autonomous_coding',
 	'github_requests'
 ] as const;
+
+type ProposableType = (typeof PROPOSABLE_TYPES)[number];
+
+/** What each type is for, in the description's list. */
+const TYPE_USES: Record<ProposableType, string> = {
+	research: 'research with several steps (research)',
+	guided_planning: 'planning a project (guided_planning)',
+	audit: 'auditing code (audit)',
+	asset_generation: 'game art (asset_generation)',
+	model_generation: '3D models (model_generation)',
+	video_sequence: 'a long generated video (video_sequence)',
+	autonomous_coding: 'building from plan files (autonomous_coding)',
+	github_requests:
+		'acting on /haruspex comments on the GitHub issues of a repository (github_requests)'
+};
+
+/** The order the description lists them in. */
+const LISTED: ProposableType[] = [
+	'research',
+	'guided_planning',
+	'audit',
+	'asset_generation',
+	'model_generation',
+	'video_sequence',
+	'autonomous_coding',
+	'github_requests'
+];
+
+/**
+ * The types whose backend Settings has to have, by the same checks as their
+ * `available` gates, less the async probes: a type whose backend is off is
+ * not named to the model. The job checks the rest when the tool runs.
+ */
+const NEEDS: Partial<Record<ProposableType, () => boolean>> = {
+	asset_generation: () => imageEntries().length > 0,
+	video_sequence: () => videoEntries().length > 0 && videoToolsOn()
+};
+
+/** The types this turn may draft. */
+export function offeredTypes(): ProposableType[] {
+	return LISTED.filter((t) => NEEDS[t]?.() ?? true);
+}
+
+function describe(types: readonly ProposableType[]): string {
+	const uses = types.map((t) => TYPE_USES[t]);
+	const list = uses.length > 1 ? `${uses.slice(0, -1).join(', ')}, or ${uses.at(-1)}` : uses[0];
+	return `Draft a job from this conversation and open it in the Jobs tab for the user to review. The user saves and runs it; nothing runs, and there is no schedule, until they do. Use it when the user asks for a job, or agrees to one, for work too long for this chat: ${list}. A wrong setting or a draft the job type rejects comes back with what to fix.`;
+}
+
+/** The schema naming only the types `offeredTypes` gives. */
+function liveProposeSchema(schema: ToolDefinition): ToolDefinition {
+	const types = offeredTypes();
+	if (types.length === LISTED.length) return schema;
+	const params = schema.function.parameters as {
+		properties: Record<string, Record<string, unknown>>;
+	};
+	return {
+		...schema,
+		function: {
+			...schema.function,
+			description: describe(types),
+			parameters: {
+				...params,
+				properties: { ...params.properties, job_type: { type: 'string', enum: [...types] } }
+			}
+		}
+	};
+}
 
 function stringList(v: unknown): string[] {
 	if (Array.isArray(v)) return v.filter((s): s is string => typeof s === 'string');
@@ -124,8 +196,7 @@ registerTool({
 		type: 'function',
 		function: {
 			name: PROPOSE_JOB_TOOL,
-			description:
-				'Draft a job from this conversation and open it in the Jobs tab for the user to review. The user saves and runs it; nothing runs, and there is no schedule, until they do. Use it when the user asks for a job, or agrees to one, for work too long for this chat: research with several steps (research), planning a project (guided_planning), auditing code (audit), game art (asset_generation), 3D models (model_generation), a long generated video (video_sequence), building from plan files (autonomous_coding), or acting on /haruspex comments on the GitHub issues of a repository (github_requests). A wrong setting or a draft the job type rejects comes back with what to fix.',
+			description: describe(LISTED),
 			parameters: {
 				type: 'object',
 				properties: {
@@ -162,6 +233,7 @@ registerTool({
 			}
 		}
 	},
+	liveSchema: liveProposeSchema,
 	displayLabel: (args) => String(args.name ?? ''),
 	execute: proposeJob
 });

@@ -2,18 +2,24 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { AgentLoopOptions } from '#lib/agent/loop.ts';
 
 const mocks = vi.hoisted(() => ({
-	runAgentLoop: vi.fn()
+	runAgentLoop: vi.fn(),
+	promptOpts: [] as { offered?: ReadonlySet<string> }[]
 }));
 
 vi.mock('#lib/agent/loop.ts', () => ({
 	runAgentLoop: mocks.runAgentLoop
 }));
 
-vi.mock('#lib/agent/systemPrompt.ts', () => ({
-	buildSystemPrompt: (workingDir: string | null) => ({
-		role: 'system' as const,
-		content: workingDir ? `sys prompt for ${workingDir}` : 'sys prompt'
-	}),
+vi.mock('#lib/agent/systemPrompt.ts', async (importOriginal) => ({
+	offeredToolNames: (await importOriginal<typeof import('#lib/agent/systemPrompt.ts')>())
+		.offeredToolNames,
+	buildSystemPrompt: (workingDir: string | null, opts: { offered?: ReadonlySet<string> }) => {
+		mocks.promptOpts.push(opts);
+		return {
+			role: 'system' as const,
+			content: workingDir ? `sys prompt for ${workingDir}` : 'sys prompt'
+		};
+	},
 	looksLikeFileOutputRequest: (s: string) => /pdf/i.test(s)
 }));
 
@@ -27,6 +33,7 @@ import { runEphemeralTurn, ambientContextNote } from '#lib/agent/runEphemeralTur
 
 beforeEach(() => {
 	mocks.runAgentLoop.mockReset();
+	mocks.promptOpts = [];
 });
 
 function captureOptions(): AgentLoopOptions {
@@ -34,6 +41,38 @@ function captureOptions(): AgentLoopOptions {
 }
 
 describe('runEphemeralTurn', () => {
+	// The default prompt describes the tools the turn has: a job's allowlist
+	// of web tools is not told about Python, email or file writing.
+	it('builds the default prompt from the tools the loop is given', async () => {
+		mocks.runAgentLoop.mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			opts.onComplete();
+		});
+		await runEphemeralTurn({
+			userMessage: 'look it up',
+			workingDir: null,
+			contextSize: 8192,
+			toolAllowlist: ['web_search', 'fetch_url', 'run_python_not_registered']
+		});
+		const offered = mocks.promptOpts[0].offered;
+		expect(offered && [...offered].sort()).toEqual(['fetch_url', 'web_search']);
+		const sent = captureOptions().turnTools?.tools.map((t) => t.function.name);
+		expect(sent?.sort()).toEqual(['fetch_url', 'web_search']);
+	});
+
+	it('leaves the tools to the loop for a turn with its own prompt', async () => {
+		mocks.runAgentLoop.mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			opts.onComplete();
+		});
+		await runEphemeralTurn({
+			userMessage: 'x',
+			workingDir: null,
+			contextSize: 8192,
+			systemPrompt: 'own prompt'
+		});
+		expect(mocks.promptOpts).toHaveLength(0);
+		expect(captureOptions().turnTools).toBeUndefined();
+	});
+
 	it('builds messages with system prompt + user message', async () => {
 		mocks.runAgentLoop.mockImplementationOnce(async (opts: AgentLoopOptions) => {
 			opts.onComplete();

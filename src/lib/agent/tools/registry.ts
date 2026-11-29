@@ -91,6 +91,23 @@ export function unregisterTool(name: string): void {
 	tools.delete(name);
 }
 
+/**
+ * Settings → Chat has the Python sandbox on and its runtime is there: the
+ * terms `run_python` is offered on, for any text that names it.
+ */
+export function sandboxOn(): boolean {
+	return getSettings().sandboxEnabled && !pythonRuntimeMissing();
+}
+
+/**
+ * Settings → General → Notebooks tab is on, and lean mode (which hides the
+ * tab) is off: the terms the notebook tools, and anything that names a
+ * notebook, are offered on.
+ */
+export function notebooksOn(): boolean {
+	return getSettings().notebooksTab && !getSettings().leanMode;
+}
+
 /** The tools that make a picture in Chat, offered and saved alike. */
 const IMAGE_TOOLS = new Set(['generate_image', 'edit_image', 'upscale_image']);
 
@@ -573,14 +590,14 @@ export function offeredSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 		videoGeneration: interactive && videoEntries().length > 0,
 		videoTools: interactive && opts.hasWorkingDir && videoToolsOn(),
 		sendableEmail: interactive && hasSendableEmailAccount(),
-		sandboxEnabled: getSettings().sandboxEnabled && !pythonRuntimeMissing(),
+		sandboxEnabled: sandboxOn(),
 		memoryWritable: memoryActive(),
 		taskOwner: opts.taskOwner,
 		lean: getSettings().leanMode,
 		// Lean mode hides the Notebooks tab, so no turn gets them there: its
 		// Chat turns have their own fixed set (`_leanProfile.ts`), and a job's
 		// would write to notebooks the person can't see.
-		notebooks: getSettings().notebooksTab && !getSettings().leanMode,
+		notebooks: notebooksOn(),
 		leanFileWrites: getSettings().leanFileWrites
 	};
 	const schemas: ToolDefinition[] = [];

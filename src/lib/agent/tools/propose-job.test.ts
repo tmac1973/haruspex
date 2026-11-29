@@ -9,6 +9,8 @@ import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { PROPOSABLE_TYPES } from './propose-job';
 import type { ToolContext } from './types';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
+import { updateSettings } from '#lib/stores/settings.ts';
+import { imageModel } from '#lib/testing/imageModels.ts';
 
 beforeAll(async () => {
 	await import('#lib/agent/jobs/types/index.ts');
@@ -56,6 +58,29 @@ describe('propose_job', () => {
 				.map((t) => t.id)
 				.sort()
 		);
+	});
+
+	// A type whose backend Settings doesn't have is not named to the model.
+	it('names only the job types whose backend is set up', () => {
+		const schema = () =>
+			getToolSchemas({ hasWorkingDir: false, interactive: true }).find(
+				(s) => s.function.name === 'propose_job'
+			)!;
+		const types = () =>
+			(schema().function.parameters as { properties: { job_type: { enum: string[] } } }).properties
+				.job_type.enum;
+		updateSettings({ imageModels: [], videoModels: [] });
+		expect(types()).not.toContain('asset_generation');
+		expect(types()).not.toContain('video_sequence');
+		expect(schema().function.description).not.toMatch(/game art|generated video/);
+		expect(schema().function.description).toContain('auditing code (audit)');
+		try {
+			updateSettings({ imageModels: [imageModel('comfyui')] });
+			expect(types()).toContain('asset_generation');
+			expect(schema().function.description).toContain('game art (asset_generation)');
+		} finally {
+			updateSettings({ imageModels: [] });
+		}
 	});
 
 	it("opens the draft in the Code tab's project, unsaved", async () => {

@@ -39,7 +39,7 @@ export const WRITE_AGENTS_MD_TOOL = 'write_agents_md';
 const BODY_DESCRIPTION =
 	'The instructions, in Markdown: the steps to follow and anything to watch for, written so they work without this conversation. With builds_on, only the changes to that skill.';
 
-const NEEDS: SkillNeed[] = ['image', 'music', 'video'];
+const NEEDS: SkillNeed[] = ['image', 'music', 'video', 'video-gen'];
 
 /** The `needs` and `builds_on` properties both tools take. */
 function metadataProperties(update: boolean) {
@@ -49,7 +49,7 @@ function metadataProperties(update: boolean) {
 		needs: {
 			type: 'array',
 			items: { type: 'string', enum: NEEDS },
-			description: `What must be on for the skill to run: an image backend, a music backend or the video tools. The skill is hidden while one is off. Give it when the skill uses those tools.${keep}`
+			description: `What must be on for the skill to run: an image backend, a music backend, the video tools (video) or a video model (video-gen). The skill is hidden while one is off. Give it when the skill uses those tools.${keep}`
 		},
 		builds_on: {
 			type: 'string',

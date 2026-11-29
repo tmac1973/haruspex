@@ -54,8 +54,8 @@ pub enum SkillSource {
 }
 
 /// Something a skill needs set up before it can do its work, named in
-/// `metadata.haruspex-needs` (`image`, `music`, `video`, separated by commas
-/// or spaces). The frontend hides a skill whose need is off, so a turn never
+/// `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`,
+/// separated by commas or spaces). The frontend hides a skill whose need is off, so a turn never
 /// carries one it can't run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +67,9 @@ pub enum SkillNeed {
     Music,
     /// The video editing tools (Settings → Video editing).
     Video,
+    /// A video model (Settings → Video generation).
+    #[serde(rename = "video-gen")]
+    VideoGen,
 }
 
 /// The needs a skill names, and a warning for each word that isn't one.
@@ -86,10 +89,11 @@ fn needs_of(
             "image" => SkillNeed::Image,
             "music" => SkillNeed::Music,
             "video" => SkillNeed::Video,
+            "video-gen" => SkillNeed::VideoGen,
             _ => {
                 warnings.push(format!(
-                    "metadata \"haruspex-needs\" names \"{word}\", which is not image, music \
-                     or video; ignored"
+                    "metadata \"haruspex-needs\" names \"{word}\", which is not image, music, \
+                     video or video-gen; ignored"
                 ));
                 continue;
             }
@@ -686,10 +690,15 @@ mod tests {
             std::collections::BTreeMap::from([("haruspex-needs".to_string(), v.to_string())])
         };
         assert_eq!(needs_of(&Default::default()), (vec![], vec![]));
-        let (needs, warnings) = needs_of(&meta("image, Music video image"));
+        let (needs, warnings) = needs_of(&meta("image, Music video image video-gen"));
         assert_eq!(
             needs,
-            vec![SkillNeed::Image, SkillNeed::Music, SkillNeed::Video]
+            vec![
+                SkillNeed::Image,
+                SkillNeed::Music,
+                SkillNeed::Video,
+                SkillNeed::VideoGen
+            ]
         );
         assert!(warnings.is_empty());
         let (needs, warnings) = needs_of(&meta("image,lasers"));

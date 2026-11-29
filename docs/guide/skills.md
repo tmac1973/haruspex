@@ -22,7 +22,7 @@ When two skills share a name, a trusted repo's wins, then your Haruspex folder, 
 
 Settings → Skills lists every skill with where it came from. Switch each on or off, **View** its instructions, open its **Folder**, or **Delete** one from your own folder. A broken skill is greyed out with the reason. **Refresh** rereads the folders.
 
-A skill can need an image or music backend or the video tools (`haruspex-needs: image`, `music` or `video` under `metadata:`). While that is off, it is greyed out and not offered. An image skill is told what the backend can do when it loads. With `haruspex-tools: edit_image`, a call to that tool first loads the skill.
+A skill can need something set up (`haruspex-needs: image`, `music`, `video` or `video-gen` under `metadata:`). While it is off, the skill is greyed out and not offered. An image skill is told what the backend can do when it loads. With `haruspex-tools: edit_image`, a call to that tool first loads the skill.
 
 ## Run a skill
 

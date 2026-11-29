@@ -2,8 +2,8 @@
 
 /**
  * Something a skill needs set up before it can do its work, named in
- * `metadata.haruspex-needs` (`image`, `music`, `video`, separated by commas
- * or spaces). The frontend hides a skill whose need is off, so a turn never
+ * `metadata.haruspex-needs` (`image`, `music`, `video`, `video-gen`,
+ * separated by commas or spaces). The frontend hides a skill whose need is off, so a turn never
  * carries one it can't run.
  */
-export type SkillNeed = "image" | "music" | "video";
+export type SkillNeed = "image" | "music" | "video" | "video-gen";

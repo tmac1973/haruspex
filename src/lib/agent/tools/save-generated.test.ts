@@ -28,6 +28,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { invokeCalls } from '#lib/testing/invoke.ts';
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
+import { updateSettings } from '#lib/stores/settings.ts';
+import { imageModel } from '#lib/testing/imageModels.ts';
 
 const SONG = `haruspex-audio://localhost/${'a'.repeat(64)}`;
 const PICTURE = `haruspex-img://localhost/${'b'.repeat(64)}`;
@@ -44,6 +46,32 @@ beforeEach(() => {
 	state.existing = new Set();
 	state.ask.mockReset();
 	vi.mocked(invoke).mockReset();
+});
+
+describe('save_generated names what can be made here', () => {
+	const schema = () =>
+		getToolSchemas({ hasWorkingDir: true, interactive: true }).find(
+			(s) => s.function.name === 'save_generated'
+		)!;
+
+	it('names neither pictures nor videos, nor songs, with none set up', () => {
+		updateSettings({ imageModels: [], videoModels: [], musicBackendKind: 'none' });
+		const text = JSON.stringify(schema());
+		expect(schema().function.description).toBe(
+			'Save a recording you made earlier into the working folder, by the URL in its markdown.'
+		);
+		expect(text).not.toMatch(/picture|video|song|haruspex-img|haruspex-video/);
+	});
+
+	it('names a picture once an image model is set up', () => {
+		updateSettings({ imageModels: [imageModel('comfyui')], musicBackendKind: 'none' });
+		try {
+			expect(schema().function.description).toContain('Save a picture or recording');
+			expect(JSON.stringify(schema())).toContain('haruspex-img://');
+		} finally {
+			updateSettings({ imageModels: [] });
+		}
+	});
 });
 
 describe('save_generated is offered', () => {

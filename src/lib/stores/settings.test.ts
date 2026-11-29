@@ -25,7 +25,6 @@ import {
 } from '#lib/stores/settings.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
-import { imageModel } from '#lib/testing/imageModels.ts';
 import {
 	__resetOpenRouterCatalogForTests,
 	getOpenRouterCatalog,
@@ -981,14 +980,14 @@ describe('include images setting', () => {
 
 	// A drawn picture of an animal is still "about something visual", so
 	// without this line the model goes looking for photos to add to it.
-	it('says a drawn picture is the image only when it can draw', () => {
-		updateSettings({ includeImages: true, imageModels: [] });
+	it('says a drawn picture is the image only when the turn can draw', () => {
+		updateSettings({ includeImages: true });
 		expect(getIncludeImagesPrompt()).not.toContain('you drew');
-		updateSettings({ imageModels: [imageModel('comfyui')] });
-		expect(getIncludeImagesPrompt()).toContain(
+		expect(getIncludeImagesPrompt({ drawn: false })).not.toContain('you drew');
+		expect(getIncludeImagesPrompt({ drawn: true, lean: true })).not.toContain('you drew');
+		expect(getIncludeImagesPrompt({ drawn: true })).toContain(
 			'A picture you drew, edited or upscaled is the image'
 		);
-		updateSettings({ imageModels: [] });
 	});
 });
 

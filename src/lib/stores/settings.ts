@@ -2544,10 +2544,14 @@ export function getSamplingParams(
  * when there is no backend, because then there is no drawing tool to confuse.
  */
 /** The IMAGES block. A lean turn draws nothing, so it gets no line about drawn pictures. */
-export function getIncludeImagesPrompt(opts: { lean?: boolean } = {}): string {
+/**
+ * The IMAGES block. `drawn`: the turn has the image tools, so it is told a
+ * picture it made is the answer's image.
+ */
+export function getIncludeImagesPrompt(opts: { lean?: boolean; drawn?: boolean } = {}): string {
 	if (!settings.includeImages) return '';
 	const drawn =
-		settings.imageModels.length > 0 && !opts.lean
+		opts.drawn && !opts.lean
 			? '\n- A picture you drew, edited or upscaled is the image. Add no found ones unless the user asks.'
 			: '';
 	return `

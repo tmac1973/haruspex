@@ -13,7 +13,7 @@ Ask, for example, "save what we just did as a skill called deploy-check", or ask
 
 The model can only change skills in your own folder or a trusted repo. To change a shipped skill or one from another folder, it saves your own copy under the same name, which takes its place. Skills it wrote are labelled **Written by the model** in Settings → Skills.
 
-When a skill uses the picture, music or video tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
+When a skill uses the picture, music, video or video generation tools, the model can record that it needs them, so the skill is hidden while they are off. Check for `haruspex-needs` in the review editor, and add it yourself if it's missing.
 
 ## Make your own version of a skill
 
@@ -37,6 +37,6 @@ These go under `metadata:` in the frontmatter. Other tools ignore them.
 
 | Key | What it does |
 |---|---|
-| `haruspex-needs` | `image`, `music` or `video`, separated by spaces. While one is off, the skill is greyed out and not offered. |
+| `haruspex-needs` | `image`, `music`, `video` (the video tools) or `video-gen` (a video model), separated by spaces. While one is off, the skill is greyed out and not offered. |
 | `haruspex-builds-on` | Another skill's name. Its instructions load ahead of this one's. |
 | `haruspex-tools` | Tool names. The first call to one of them loads this skill first. |

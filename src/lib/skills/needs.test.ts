@@ -14,6 +14,7 @@ vi.mock('#lib/image/index.ts', () => ({
 import { LEAN_UNMET, MODELS_NOTE, needsNotes, unmetFor, unmetNeed } from './needs';
 import { updateSettings } from '#lib/stores/settings.ts';
 import { imageModelsFor } from '#lib/testing/imageModels.ts';
+import { videoModel } from '#lib/testing/videoModels.ts';
 
 const CAPS = {
 	transparency: true,
@@ -52,6 +53,13 @@ describe('unmetNeed', () => {
 		expect(unmetNeed(['image', 'music', 'video'])).toContain('Settings → Video editing');
 		video.on = true;
 		expect(unmetNeed(['image', 'music', 'video'])).toBeNull();
+		// The video tools edit; making clips needs a video model too.
+		expect(unmetNeed(['video', 'video-gen'])).toBe(
+			'Needs a video model: Settings → Video generation.'
+		);
+		updateSettings({ videoModels: [videoModel('llama-toolchest', { model: 'ltx' })] });
+		expect(unmetNeed(['video', 'video-gen'])).toBeNull();
+		updateSettings({ videoModels: [] });
 	});
 });
 

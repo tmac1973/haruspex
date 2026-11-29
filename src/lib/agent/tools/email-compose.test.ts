@@ -25,7 +25,7 @@ vi.mock('#lib/agent/tools/_emailAttach.ts', () => ({
 
 import '#lib/agent/tools/email-compose.ts';
 import { executeTool, getToolSchemas } from '#lib/agent/tools/registry.ts';
-import { setEmailAccounts, type EmailAccount } from '#lib/stores/settings.ts';
+import { setEmailAccounts, updateSettings, type EmailAccount } from '#lib/stores/settings.ts';
 import type { ToolContext } from '#lib/agent/tools/types.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 
@@ -73,6 +73,35 @@ describe('email_compose', () => {
 	const attended = { ...ctx, interactive: true };
 	const offered = (o: Parameters<typeof getToolSchemas>[0]) =>
 		getToolSchemas(o).some((t) => t.function.name === 'email_compose');
+
+	// Settings → General → Notebooks tab off: no notebook to attach is named.
+	it('offers notebook attachments only while the Notebooks tab is on', async () => {
+		setEmailAccounts([sender()]);
+		const schema = () =>
+			getToolSchemas({ hasWorkingDir: false, interactive: true }).find(
+				(t) => t.function.name === 'email_compose'
+			)!;
+		const props = () =>
+			Object.keys((schema().function.parameters as { properties: object }).properties);
+		expect(props()).toContain('attach_notebook');
+		expect(schema().function.description).toContain('attach a notebook');
+		updateSettings({ notebooksTab: false });
+		try {
+			expect(props()).not.toContain('attach_notebook');
+			expect(props()).not.toContain('attach_card');
+			expect(props()).not.toContain('notebook_format');
+			expect(schema().function.description).not.toContain('notebook');
+			const out = await executeTool(
+				'email_compose',
+				{ body: 'hi', to: ['a@example.com'], subject: 'S', attach_notebook: 'Plans' },
+				attended
+			);
+			expect(out.result).toContain('Notebooks are off');
+			expect(mocks.askEmailReview).not.toHaveBeenCalled();
+		} finally {
+			updateSettings({ notebooksTab: true });
+		}
+	});
 	const replyContext = {
 		to: ['alice@example.com'],
 		ccAll: ['bob@example.com'],
