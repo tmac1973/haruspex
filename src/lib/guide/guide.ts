@@ -65,6 +65,7 @@ const ORDER = [
 	'video-speech',
 	'textures',
 	'integrations',
+	'mcp-servers',
 	'email',
 	'cameras',
 	'camera-chat',

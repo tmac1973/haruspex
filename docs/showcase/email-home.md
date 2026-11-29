@@ -150,7 +150,7 @@ Example output:
 The assistant calls the Blender server's tools to build the table, asking first for any tool marked "asks first", then says what it added to the scene.
 <!-- media: Chat calling Blender MCP tools beside Blender showing the new table -->
 
-Read more: integrations
+Read more: mcp-servers
 
 ## Connect a service you sign in to
 
@@ -168,7 +168,7 @@ Example output:
 The assistant searches your workspace with Notion's tools, reads the notes it finds, and answers with the action items under each meeting's title.
 <!-- media: Chat listing action items from Notion meeting notes, beside the signed-in Notion server card -->
 
-Read more: integrations
+Read more: mcp-servers
 
 ## Ask about what's on your screen
 

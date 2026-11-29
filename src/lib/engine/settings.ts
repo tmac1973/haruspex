@@ -48,7 +48,9 @@ export const NOT_SECRETS = new Set([
 	'secrets',
 	'storedSecrets',
 	// How a peer or a mail was authenticated, not with what.
-	'auth'
+	'auth',
+	// Whether a remote server's own app has a secret (`OwnApp`), not the secret.
+	'hasSecret'
 ]);
 
 /**

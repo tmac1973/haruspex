@@ -39,6 +39,8 @@
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
 	import { addonStepIndex, pickAndInstallAddon } from '#lib/stores/mcpAddon.ts';
 	import McpToolList from '#lib/components/settings/McpToolList.svelte';
+	import McpOwnAppForm from '#lib/components/settings/McpOwnAppForm.svelte';
+	import { hasOwnApp } from '#lib/stores/mcpOwnApp.ts';
 	import McpSetupWizard from '#lib/components/settings/McpSetupWizard.svelte';
 	import McpCustomServerForm, {
 		customServerLabel,
@@ -155,6 +157,8 @@
 	const signedIn = $derived(isSignedIn(config));
 	let signingIn = $state(false);
 	let signInError = $state<string | null>(null);
+	let showOwnApp = $state(false);
+	const usesOwnApp = $derived(hasOwnApp(config));
 
 	/** Sign in in the browser, save the config that lists the sign-in, and connect. */
 	async function signIn(): Promise<void> {
@@ -166,6 +170,8 @@
 			await start(next);
 		} catch (e) {
 			signInError = errMessage(e);
+			// `needs_own_app` in oauth.rs: the service lets no app register itself.
+			if (signInError.includes('Your own app')) showOwnApp = true;
 		} finally {
 			signingIn = false;
 		}
@@ -468,6 +474,15 @@
 		<button type="button" onclick={() => (showTools = !showTools)}>
 			{showTools ? 'Hide tools' : 'Tools'}
 		</button>
+		{#if config.source.kind === 'remote'}
+			<button
+				type="button"
+				title="Sign in as an app you registered with the service, for one that lets no app register itself."
+				onclick={() => (showOwnApp = !showOwnApp)}
+			>
+				{showOwnApp ? 'Close' : 'Your own app'}
+			</button>
+		{/if}
 		{#if signedIn}
 			<button
 				type="button"
@@ -495,6 +510,13 @@
 			{#if addonAdded}<p class="hint">Added to {addonAdded}</p>{/if}
 			{#if addonError}<p class="error">{addonError}</p>{/if}
 		</div>
+	{/if}
+
+	{#if usesOwnApp && !showOwnApp}
+		<p class="sign-out-note">Signs in as your own app.</p>
+	{/if}
+	{#if showOwnApp && config.source.kind === 'remote'}
+		<McpOwnAppForm {config} {onchange} ondone={() => (showOwnApp = false)} />
 	{/if}
 
 	{#if showEdit && config.source.kind === 'custom'}
