@@ -38,7 +38,8 @@ export const PROPOSABLE_TYPES = [
 	'asset_generation',
 	'model_generation',
 	'video_sequence',
-	'autonomous_coding'
+	'autonomous_coding',
+	'github_requests'
 ] as const;
 
 type ProposableType = (typeof PROPOSABLE_TYPES)[number];
@@ -51,7 +52,9 @@ const TYPE_USES: Record<ProposableType, string> = {
 	asset_generation: 'game art (asset_generation)',
 	model_generation: '3D models (model_generation)',
 	video_sequence: 'a long generated video (video_sequence)',
-	autonomous_coding: 'building from plan files (autonomous_coding)'
+	autonomous_coding: 'building from plan files (autonomous_coding)',
+	github_requests:
+		'acting on /haruspex comments on the GitHub issues of a repository (github_requests)'
 };
 
 /** The order the description lists them in. */
@@ -62,7 +65,8 @@ const LISTED: ProposableType[] = [
 	'asset_generation',
 	'model_generation',
 	'video_sequence',
-	'autonomous_coding'
+	'autonomous_coding',
+	'github_requests'
 ];
 
 /**
@@ -141,7 +145,12 @@ async function proposeJob(
 	await types.ensureTypeAvailabilityLoaded();
 	const def = types.getJobType(jobType);
 	if (!def?.propose) {
-		return toolResult(toolError(`job_type takes ${PROPOSABLE_TYPES.join(', ')}.`));
+		// A real type made only by hand reads as a typo when the list is all
+		// the model gets, so say which it is.
+		const byHand = def
+			? ` ${def.label} jobs can't be drafted from a chat: the user makes them in the Jobs tab with + New.`
+			: '';
+		return toolResult(toolError(`job_type takes ${PROPOSABLE_TYPES.join(', ')}.${byHand}`));
 	}
 	if (!types.isJobTypeAvailable(def.id)) {
 		return toolResult(

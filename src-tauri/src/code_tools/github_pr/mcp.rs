@@ -10,7 +10,7 @@
 use super::{
     cut_log, newest_per_name, now_rfc3339, plain_login, run_and_job, CheckState, CommentKind,
     FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef, PrResult, PrSnapshot,
-    PrState, PrVia, LOG_LINES,
+    PrState, PrVia, LOG_FETCH_LINES,
 };
 use crate::integrations::mcp::types::McpCallOutcome;
 use crate::integrations::mcp::McpSupervisor;
@@ -192,7 +192,7 @@ pub(super) async fn failed_log(
         "repo": name,
         "job_id": job_id,
         "return_content": true,
-        "tail_lines": LOG_LINES
+        "tail_lines": LOG_FETCH_LINES
     });
     if let Some(run) = run_id {
         args["run_id"] = json!(run);

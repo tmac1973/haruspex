@@ -9,6 +9,8 @@ A GitHub requests job lets you ask Haruspex about an issue from anywhere you can
 
 ## Set it up
 
+In Chat or the Code tab, ask "watch this repo for /haruspex comments": the model drafts the job with your checkout filled in, and you set the schedule and save it. To make it by hand:
+
 1. Add GitHub in Settings → MCP servers and start it (see the `integrations` page). Haruspex acts as the account its token belongs to.
 2. In the Jobs tab, make a job of type **GitHub requests** (see the `jobs` page).
 3. Under **Repositories**, type each repository as `owner/name` and choose your local checkout of it. A clone a Code session has used fills itself in.

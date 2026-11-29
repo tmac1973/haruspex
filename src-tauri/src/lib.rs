@@ -38,6 +38,7 @@ mod ipc_util;
 mod lemonade;
 mod links;
 mod lint;
+mod loopback;
 mod media_env;
 mod media_http;
 mod memory;
@@ -1065,6 +1066,9 @@ pub fn run() {
             integrations::mcp::commands::mcp_uninstall_server,
             integrations::mcp::commands::mcp_server_dir,
             integrations::mcp::commands::mcp_connect_remote_server,
+            integrations::mcp::commands::mcp_remote_sign_in,
+            integrations::mcp::commands::mcp_remote_sign_in_cancel,
+            integrations::mcp::commands::mcp_remote_sign_out,
             integrations::mcp::commands::mcp_probe_companion,
             integrations::mcp::commands::mcp_companion_status,
             integrations::mcp::commands::mcp_place_setup_file,

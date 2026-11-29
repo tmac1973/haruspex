@@ -851,6 +851,45 @@ fn cut_log_keeps_the_end() {
 }
 
 #[test]
+fn cut_log_keeps_failures_above_a_long_passing_tail() {
+    // #1453: node:test prints each failure where it happens and only a count
+    // at the end, so the end alone was 4 KB of "ok" and "# fail 4".
+    let mut log = String::new();
+    for i in 1..=60 {
+        log.push_str(&format!("ok {i} - passes {i}\n"));
+    }
+    log.push_str("not ok 61 - a miss is not a revealed letter\n");
+    log.push_str("  ---\n  error: 'Expected values to be strictly equal'\n  expected: 'playing'\n  actual: 'won'\n  ...\n");
+    for i in 62..=400 {
+        log.push_str(&format!(
+            "ok {i} - passes {i} with a longer name to fill the log\n"
+        ));
+    }
+    log.push_str("# pass 399\n# fail 1\n##[error]Process completed with exit code 1.\n");
+    let cut = cut_log(&log);
+    assert!(cut.len() <= LOG_BYTES, "{}", cut.len());
+    assert!(
+        cut.contains("not ok 61 - a miss is not a revealed letter"),
+        "{cut}"
+    );
+    assert!(cut.contains("actual: 'won'"), "{cut}");
+    assert!(cut.contains("lines left out"), "{cut}");
+    assert!(
+        cut.ends_with("##[error]Process completed with exit code 1."),
+        "{cut}"
+    );
+    assert!(!cut.contains("ok 1 - passes 1\n"), "{cut}");
+}
+
+#[test]
+fn cut_log_with_no_failure_lines_keeps_the_end() {
+    let long: String = (1..=300).map(|i| format!("step {i}\n")).collect();
+    let cut = cut_log(&long);
+    assert_eq!(cut.lines().count(), LOG_LINES);
+    assert!(cut.ends_with("step 300"));
+}
+
+#[test]
 fn run_and_job_from_urls() {
     assert_eq!(
         run_and_job("https://github.com/o/n/actions/runs/46090987055/job/140811560931"),

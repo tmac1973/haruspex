@@ -209,13 +209,26 @@ impl McpSession {
     /// legacy server gets the `initialize` handshake and its `Mcp-Session-Id`;
     /// a modern one gets per-request `_meta` and the `MCP-Protocol-Version`
     /// header. rmcp sends whichever the negotiation settled on.
+    ///
+    /// `signed_in` carries a browser sign-in's tokens (`oauth.rs`) when the
+    /// server uses one.
     pub async fn connect_http(
         config: &super::http::HttpConfig,
+        signed_in: Option<rmcp::transport::auth::AuthorizationManager>,
         proxy: Option<&crate::proxy::ProxyConfig>,
         proxy_use: crate::proxy::ProxyUse,
         client: HaruspexClient,
     ) -> Result<Self, String> {
-        Self::negotiate(super::http::transport(config, proxy, proxy_use)?, client).await
+        match signed_in {
+            Some(manager) => {
+                let transport =
+                    super::http::signed_in_transport(config, manager, proxy, proxy_use)?;
+                Self::negotiate(transport, client).await
+            }
+            None => {
+                Self::negotiate(super::http::transport(config, proxy, proxy_use)?, client).await
+            }
+        }
     }
 
     async fn negotiate<T, E, A>(transport: T, client: HaruspexClient) -> Result<Self, String>

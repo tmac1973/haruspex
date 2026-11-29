@@ -355,6 +355,7 @@ mod tests {
             "save-my-voice",
             "clean-up-talk",
             "make-sequence",
+            "watch-github-issues",
         ] {
             assert!(skills.contains_key(name), "{name} isn't shipped");
         }

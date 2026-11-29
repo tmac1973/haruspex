@@ -11,7 +11,7 @@ A Code session can follow the GitHub pull request for its branch. Its header sho
 
 After each turn, Haruspex looks for an open PR on github.com whose branch is the session's branch. When it finds one, the badge **#123** appears after the branch name. Nothing happens on the repository's default branch, or in a folder whose `origin` isn't on github.com.
 
-It works however the PR was opened: by the agent with `gh pr create`, by you in a terminal, or on github.com. A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
+It works however the PR was opened: by the agent, in a terminal or on github.com. A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
 
 Haruspex reads GitHub with your own `gh`, run where the session's git runs (inside the distro for a WSL session). If `gh` isn't installed or signed in, it uses the GitHub MCP server instead, when that is running (see the `integrations` page). With neither, no PR is found, and **Link PR…** says why.
 
@@ -44,7 +44,7 @@ It needs `gh` signed in: over the GitHub MCP server the item is greyed out. On G
 
 ## Let the session fix it
 
-Tick **Auto-fix** in the badge's menu and the session fixes its own PR. When a check fails, the PR gets a merge conflict, or someone comments, the session starts a turn of its own once it is idle. That turn opens with a message marked `[Auto-fix]` that lists what went wrong, with the failed part of each check's log (up to three) and each new comment. The agent then fixes it, commits and pushes. It also takes on the failures the PR already has.
+Tick **Auto-fix** in the badge's menu and the session fixes its own PR. When a check fails, the PR gets a merge conflict, or someone comments, the session starts a turn of its own once it is idle. That turn opens with a message marked `[Auto-fix]` that lists what went wrong, with the failing lines and end of each failed check's log (up to three), and each new comment. The agent then fixes it, commits and pushes. It also takes on the failures the PR already has.
 
 The turn follows the session's usual rules: Settings → Code → **Max steps per task**, and the approval prompt for risky commands. When an Auto-fix turn waits for your approval, a notification says so. A turn you stopped holds Auto-fix back until you send the session something. If the session's sub-tab is closed, Haruspex opens it in the background without switching to it.
 
@@ -54,7 +54,7 @@ Auto-fix needs push access to the PR's branch, so the item is greyed out on some
 
 ## How often it checks
 
-Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window comes back into focus, and after a turn that ran `git push` or `gh pr`. It keeps checking while the window is hidden to the tray.
+Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window comes back into focus, and after a turn that ran `git push` or `gh pr`. It keeps checking while hidden to the tray.
 
 ## Get told when it changes
 
@@ -66,7 +66,7 @@ Haruspex sends a desktop notification when a PR:
 - gets a merge conflict;
 - gets a comment from anyone but you, bots included.
 
-With Auto-fix on, the last three don't notify; the session wakes instead.
+With Auto-fix on, the last three don't notify; the session wakes instead. A merge or close wakes no turn; the session's next turn is told of it.
 
 Each comes once: a check that keeps failing on the same push doesn't notify again, and the comments already on a PR when it is bound don't notify at all. They arrive while the window is hidden to the tray too. To turn them off, use your desktop's notification settings for Haruspex.
 

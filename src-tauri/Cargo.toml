@@ -50,6 +50,9 @@ uuid = { version = "1.28", features = ["v4"] }
 sysinfo = "0.40.1"
 tauri-plugin-dialog = "2.6.0"
 futures-util = "0.3.32"
+# rmcp's OAuth `CredentialStore` is an `#[async_trait]` trait; already in the
+# tree through rmcp.
+async-trait = "0.1.92"
 # Browser-assisted search speaks CDP, which is JSON-RPC over one WebSocket.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 scraper = "0.27.0"
@@ -122,7 +125,7 @@ keepawake = { version = "0.6.1", default-features = false }
 # `onig` is the tokenizer's regex engine, which 7.8 moved into the default
 # features this turns off: without one, `tokenizers` doesn't compile.
 fastembed = { version = "7.8", default-features = false, features = ["hf-hub", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls", "onig"] }
-rmcp = { version = "3.5.1", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.5.1", features = ["auth", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 tar = "0.4.46"
 flate2 = "1.1.10"
 quick-xml = "0.42.0"

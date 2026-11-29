@@ -110,6 +110,43 @@ describe('propose_job', () => {
 		expect(opened.openJobDraft).not.toHaveBeenCalled();
 	});
 
+	it('drafts a GitHub requests job from the repos it names', async () => {
+		const out = await executeTool(
+			'propose_job',
+			{
+				job_type: 'github_requests',
+				name: 'GitHub requests: hangman',
+				settings: {
+					repos: [{ repo: 'me/hangman', checkout: '/code/hangman' }, 'junk'],
+					dailyLimit: 3
+				}
+			},
+			ctx({ codeMode: true, workingDir: '/code/hangman' })
+		);
+		expect(out.result).toMatch(/Opened a new GitHub requests job/);
+		expect(opened.openJobDraft.mock.calls[0][0]).toMatchObject({
+			jobType: 'github_requests',
+			config: { repos: [{ repo: 'me/hangman', checkout: '/code/hangman' }], dailyLimit: 3 }
+		});
+	});
+
+	it('says what is missing from a GitHub requests draft with no repos', async () => {
+		const out = await executeTool(
+			'propose_job',
+			{ job_type: 'github_requests', name: 'Watch' },
+			ctx({ codeMode: true, workingDir: '/code/hangman' })
+		);
+		expect(JSON.parse(out.result).error).toMatch(/Nothing was opened|isn't ready/);
+		expect(opened.openJobDraft).not.toHaveBeenCalled();
+	});
+
+	it('says a real type that has no draft is made by hand', async () => {
+		const out = await executeTool('propose_job', { job_type: 'email_digest', name: 'Mail' }, ctx());
+		expect(JSON.parse(out.result).error).toMatch(/can't be drafted from a chat.*Jobs tab/);
+		const typo = await executeTool('propose_job', { job_type: 'reserch', name: 'x' }, ctx());
+		expect(JSON.parse(typo.result).error).not.toMatch(/drafted/);
+	});
+
 	it('refuses a spec where one already exists', async () => {
 		tauri.invoke.mockImplementation(async (cmd: string) => cmd === 'fs_path_exists');
 		const spec = '{"style":"s","entries":[{"id":"rock","title":"Rock","height_m":1}]}';

@@ -246,6 +246,25 @@ Three subtask cards run, then fold away behind **Show N steps** with a **Report*
 
 Read more: code-subtasks
 
+## Have the agent set up a GitHub requests job for this repo
+
+In a Code session on your checkout, ask for the job that acts on `/haruspex` comments. The agent reads the repository's name from its `origin`, asks about the daily limit, and opens the job in the Jobs tab with the repository and checkout filled in. You set a schedule and save it.
+
+Tab: Code
+Required settings: Settings → MCP servers → GitHub, started
+
+Prompt:
+
+> Watch this repo for /haruspex comments on its issues.
+
+Example output:
+
+The agent asks one question, "How many requests a day?", then answers:
+
+> The GitHub requests job is open in the Jobs tab, watching `you/notes` from `/home/you/src/notes`, up to 5 requests a day. Set **Schedule** to **Every hour** and save it. Then comment `/haruspex investigate` or `/haruspex fix` on an open issue.
+
+Read more: github-requests, jobs
+
 ## Ask Haruspex to look into an issue from your phone
 
 Comment on an issue in one of your repositories, from GitHub's app or anywhere else. Haruspex picks it up within a few minutes, reads the code in a fresh worktree of your checkout and posts what it finds on the issue.

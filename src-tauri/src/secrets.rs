@@ -731,18 +731,31 @@ pub async fn secret_store_kind() -> &'static str {
 #[tauri::command]
 pub async fn secret_set(key: String, value: String) -> Result<(), String> {
     check_key(&key)?;
-    remember(&value);
-    cache().lock_or_recover().remove(&key);
-    tokio::task::spawn_blocking(move || store().set(&key, &value))
-        .await
-        .map_err(|e| e.to_string())?
+    set(&key, &value).await
 }
 
 /// Delete a secret. One that is not there is already deleted.
 #[tauri::command]
 pub async fn secret_delete(key: String) -> Result<(), String> {
     check_key(&key)?;
-    cache().lock_or_recover().remove(&key);
+    delete(&key).await
+}
+
+/// Store a secret Rust itself obtained, such as a sign-in's tokens.
+pub async fn set(key: &str, value: &str) -> Result<(), String> {
+    remember(value);
+    cache().lock_or_recover().remove(key);
+    let (key, value) = (key.to_string(), value.to_string());
+    tokio::task::spawn_blocking(move || store().set(&key, &value))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Delete a secret Rust itself stored. One that is not there is already
+/// deleted.
+pub async fn delete(key: &str) -> Result<(), String> {
+    cache().lock_or_recover().remove(key);
+    let key = key.to_string();
     tokio::task::spawn_blocking(move || store().delete(&key))
         .await
         .map_err(|e| e.to_string())?

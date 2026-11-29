@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::REQUEST_TIMEOUT;
 use crate::proxy::{apply_proxy, ProxyConfig};
@@ -112,13 +111,7 @@ pub async fn sign_in(proxy: Option<&ProxyConfig>) -> Result<Grant, String> {
 /// The consent flow for `scopes`, with no opinion on what was granted.
 pub async fn consent(scopes: &str, proxy: Option<&ProxyConfig>) -> Result<Consent, String> {
     let client = client().ok_or("This build of Haruspex has no Google sign-in.")?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| format!("Could not listen for Google's answer: {e}"))?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("Could not listen for Google's answer: {e}"))?
-        .port();
+    let (listener, port) = crate::loopback::bind("Google").await?;
     let redirect_uri = format!("http://127.0.0.1:{port}");
 
     let verifier = random_token(48)?;
@@ -238,62 +231,21 @@ fn consent_url(
 }
 
 /// Wait for the browser to come back with `?code=…&state=…`.
-///
-/// Anything else that reaches the port — a favicon request, a stray probe —
-/// is answered and ignored, so it cannot end the sign-in.
 async fn receive_code(listener: &tokio::net::TcpListener, state: &str) -> Result<String, String> {
-    loop {
-        let (mut socket, _) = listener
-            .accept()
-            .await
-            .map_err(|e| format!("Lost Google's answer: {e}"))?;
-        let mut buf = vec![0u8; 8192];
-        let n = socket.read(&mut buf).await.unwrap_or(0);
-        let request = String::from_utf8_lossy(&buf[..n]);
-        let target = request
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .unwrap_or("/");
-        let outcome = parse_redirect(target, state);
-        let page = match &outcome {
-            Some(Ok(_)) => "Signed in. You can close this tab and go back to Haruspex.",
-            Some(Err(_)) => {
-                "Sign-in did not finish. You can close this tab and try again in Haruspex."
-            }
-            None => "",
-        };
-        let body = format!(
-            "<!doctype html><meta charset=utf-8><title>Haruspex</title>\
-             <p style=\"font:16px system-ui;margin:3em\">{page}</p>"
-        );
-        let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        let _ = socket.write_all(reply.as_bytes()).await;
-        if let Some(result) = outcome {
-            return result;
-        }
-    }
+    redirect_code(crate::loopback::receive(listener, "/", Some(state), "Google").await?)
 }
 
-/// The code from a redirect target, `None` when it is not the redirect at all.
-fn parse_redirect(target: &str, state: &str) -> Option<Result<String, String>> {
-    let url = url::Url::parse(&format!("http://127.0.0.1{target}")).ok()?;
-    let params: HashMap<_, _> = url.query_pairs().into_owned().collect();
-    if params.get("state").map(String::as_str) != Some(state) {
-        return None;
+/// The code in Google's answer, or why there is none.
+fn redirect_code(redirect: crate::loopback::Redirect) -> Result<String, String> {
+    use crate::loopback::Redirect;
+    match redirect {
+        Redirect::Answer(params) => params
+            .get("code")
+            .cloned()
+            .ok_or_else(|| "Google sent no code.".to_string()),
+        Redirect::Denied => Err("Google sign-in was cancelled.".into()),
+        Redirect::Failed(error) => Err(format!("Google sign-in failed: {error}")),
     }
-    if let Some(error) = params.get("error") {
-        return Some(Err(if error == "access_denied" {
-            "Google sign-in was cancelled.".into()
-        } else {
-            format!("Google sign-in failed: {error}")
-        }));
-    }
-    params.get("code").cloned().map(Ok)
 }
 
 async fn read_tokens(response: reqwest::Response) -> Result<TokenResponse, String> {
@@ -537,15 +489,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_redirect_with_our_state_ends_the_wait() {
-        assert_eq!(parse_redirect("/favicon.ico", "st"), None);
-        assert_eq!(parse_redirect("/?code=abc&state=other", "st"), None);
+    fn a_refusal_at_the_consent_page_reads_as_cancelled() {
+        use crate::loopback::{parse, Redirect};
         assert_eq!(
-            parse_redirect("/?code=abc&state=st&scope=x", "st"),
-            Some(Ok("abc".into()))
+            redirect_code(parse("/?code=abc&state=st", "/", Some("st")).unwrap()),
+            Ok("abc".into())
         );
-        assert!(parse_redirect("/?error=access_denied&state=st", "st")
-            .unwrap()
+        assert!(redirect_code(Redirect::Denied)
             .unwrap_err()
             .contains("cancelled"));
     }

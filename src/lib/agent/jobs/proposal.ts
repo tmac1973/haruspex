@@ -135,13 +135,14 @@ export function draftFromProposal(def: JobTypeDefinition, args: ProposalArgs): P
 	const missing = missingBasics(def, args);
 	if (missing) return { error: missing };
 	const name = args.name.trim();
-	const workingDir = args.workingDir.trim();
+	const workingDir = propose.workingDir === false ? '' : args.workingDir.trim();
 	const applied = applySettings(def, propose, args.settings);
 	if ('error' in applied) return applied;
 	const read = readSpec(def, propose, args.spec);
 	if ('error' in read) return read;
 
-	const { config, steps } = briefed(propose, applied.config, args, read.spec !== null);
+	const settled = propose.normalize ? propose.normalize(applied.config) : applied.config;
+	const { config, steps } = briefed(propose, settled, args, read.spec !== null);
 	const description = propose.brief ? '' : args.brief.trim();
 
 	const invalid = def.validate?.({ name, workingDir, steps, config }) ?? null;

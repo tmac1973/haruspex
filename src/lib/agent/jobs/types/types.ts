@@ -173,6 +173,14 @@ export interface JobProposal {
 	 * own interview. Absent = the brief becomes the job's description.
 	 */
 	brief?: (draft: ProposedFields, brief: string) => ProposedFields;
+	/**
+	 * The config as the type keeps it, after the chat's settings are laid over
+	 * the defaults: for a setting that is a list, whose shape the per-setting
+	 * check can't see.
+	 */
+	normalize?: (config: Record<string, unknown>) => Record<string, unknown>;
+	/** False for a type that works in no folder of its own: the draft gets none, whatever the chat's. */
+	workingDir?: false;
 	/** For a type that reads a spec file: where it goes, and what is wrong with one. */
 	spec?: {
 		/** The path, relative to the working folder, for this config. */

@@ -32,6 +32,15 @@ pub use mcp::McpCall;
 /// last bytes, so the model sees where it broke.
 pub const LOG_LINES: usize = 200;
 pub const LOG_BYTES: usize = 8 * 1024;
+/// How much of a job's log to ask the GitHub MCP server for: enough to reach
+/// the failures above a long run's tail, which [`cut_log`] then picks out.
+pub const LOG_FETCH_LINES: usize = 5_000;
+/// The tail kept beside the failures picked out of a long log.
+const FAIL_TAIL_LINES: usize = 40;
+/// Lines kept around each failure line: the test's name above, the
+/// assertion and its diff below.
+const FAIL_BEFORE: usize = 2;
+const FAIL_AFTER: usize = 15;
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -263,7 +272,7 @@ pub trait PrApi: Send + Sync {
         branch: String,
     ) -> BoxFuture<PrResult<Option<FoundPr>>>;
     fn snapshot(&self, via: PrVia, pr: PrRef) -> BoxFuture<PrResult<PrSnapshot>>;
-    /// The end of a failed job's log, cut with [`cut_log`].
+    /// A failed job's log, cut with [`cut_log`].
     fn failed_log(
         &self,
         via: PrVia,
@@ -448,20 +457,108 @@ pub fn parse_pr_url(url: &str) -> Option<PrRef> {
     })
 }
 
-/// The last [`LOG_LINES`] lines of `log`, then its last [`LOG_BYTES`] bytes
-/// (on a character boundary).
+/// A failed job's log, cut to [`LOG_BYTES`]. A short log comes whole. A
+/// long one keeps the lines that say what failed, from wherever they are,
+/// then its end: a test runner prints each failure where it happens and only
+/// a count at the end, so the end alone showed an Auto-fix turn a page of
+/// passing tests and "# fail 4" (#1453). With no failure lines to find, the
+/// last [`LOG_LINES`] lines and then the last bytes, as before.
 pub fn cut_log(log: &str) -> String {
     let lines: Vec<&str> = log.trim_end().lines().collect();
-    let start = lines.len().saturating_sub(LOG_LINES);
+    let tail_start = lines.len().saturating_sub(FAIL_TAIL_LINES);
+    let failures = failure_blocks(&lines[..tail_start]);
+    if failures.is_empty() || lines.join("\n").len() <= LOG_BYTES {
+        return last_of(&lines, LOG_LINES, LOG_BYTES);
+    }
+    let tail = last_of(&lines[tail_start..], FAIL_TAIL_LINES, LOG_BYTES / 3);
+    let mut room = LOG_BYTES.saturating_sub(tail.len());
+    let mut out: Vec<String> = Vec::new();
+    let mut next = 0;
+    for (from, to) in failures {
+        let block = lines[from..to].join("\n");
+        let gap = gap_note(from - next);
+        if block.len() + gap.len() + 1 > room {
+            break;
+        }
+        room -= block.len() + gap.len() + 1;
+        if !gap.is_empty() {
+            out.push(gap);
+        }
+        out.push(block);
+        next = to;
+    }
+    if out.is_empty() {
+        return last_of(&lines, LOG_LINES, LOG_BYTES);
+    }
+    let gap = gap_note(tail_start - next);
+    if !gap.is_empty() {
+        out.push(gap);
+    }
+    out.push(tail);
+    out.join("\n")
+}
+
+/// The last `max_lines` of `lines`, then their last `max_bytes` bytes (on a
+/// character boundary).
+fn last_of(lines: &[&str], max_lines: usize, max_bytes: usize) -> String {
+    let start = lines.len().saturating_sub(max_lines);
     let tail = lines[start..].join("\n");
-    if tail.len() <= LOG_BYTES {
+    if tail.len() <= max_bytes {
         return tail;
     }
-    let mut from = tail.len() - LOG_BYTES;
+    let mut from = tail.len() - max_bytes;
     while !tail.is_char_boundary(from) {
         from += 1;
     }
     tail[from..].to_string()
+}
+
+fn gap_note(skipped: usize) -> String {
+    match skipped {
+        0 => String::new(),
+        1 => "[… 1 line left out …]".into(),
+        n => format!("[… {n} lines left out …]"),
+    }
+}
+
+/// Whether a log line reports a failure, in the words the common test
+/// runners and compilers use. A false hit costs only room.
+fn is_failure_line(line: &str) -> bool {
+    const MARKS: &[&str] = &[
+        "not ok ",
+        "✖",
+        "✗",
+        "×",
+        "FAIL ",
+        "FAILED",
+        "--- FAIL",
+        "error:",
+        "error[",
+        "Error:",
+        "AssertionError",
+        "panicked at",
+        "Traceback (most recent call last)",
+        "##[error]",
+    ];
+    MARKS.iter().any(|m| line.contains(m))
+}
+
+/// The ranges (`from..to`) around each failure line in `lines`, merged where
+/// they touch, in order.
+fn failure_blocks(lines: &[&str]) -> Vec<(usize, usize)> {
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !is_failure_line(line) {
+            continue;
+        }
+        let from = i.saturating_sub(FAIL_BEFORE);
+        let to = (i + FAIL_AFTER + 1).min(lines.len());
+        match blocks.last_mut() {
+            Some(last) if from <= last.1 => last.1 = last.1.max(to),
+            _ => blocks.push((from, to)),
+        }
+    }
+    blocks
 }
 
 /// One check per name, the newest: the highest id wins, and among checks
