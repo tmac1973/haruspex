@@ -5,7 +5,7 @@
  * consent, so the server's tool switches (which govern the model) don't
  * apply. Tool names and arguments are github-mcp-server v1.12.0's.
  */
-import { callGitHubTool, serverNotice } from '#lib/home/github.ts';
+import { callGitHubTool, issueOf, serverNotice } from '#lib/home/github.ts';
 import { persistItem } from '#lib/persist.ts';
 
 /** GitHub refuses an issue or comment body longer than this. */
@@ -102,9 +102,9 @@ export async function repoLabels(repo: RepoRef): Promise<string[]> {
 
 /** An issue's title, to show which one a comment goes on. */
 export async function issueTitle(repo: RepoRef, number: number): Promise<string> {
-	const issue = JSON.parse(
-		await callGitHubTool('issue_read', { method: 'get', ...repo, issue_number: number })
-	) as { title?: string };
+	const issue = issueOf<{ title?: string }>(
+		JSON.parse(await callGitHubTool('issue_read', { method: 'get', ...repo, issue_number: number }))
+	);
 	return issue.title ?? '';
 }
 

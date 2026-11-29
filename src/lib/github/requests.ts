@@ -9,7 +9,7 @@
  * Every function throws on a tool error. Callers map errors to request
  * reasons.
  */
-import { callGitHubTool, githubServer } from '#lib/home/github.ts';
+import { callGitHubTool, commentsOf, githubServer, issueOf } from '#lib/home/github.ts';
 import { MAX_BODY_CHARS } from '#lib/github/issues.ts';
 import { mcpState } from '#lib/stores/mcpServers.svelte.ts';
 import {
@@ -42,7 +42,7 @@ interface IssueReply {
 	labels?: string[];
 }
 
-/** `issue_read` `get_comments`: a bare array, oldest first. */
+/** `issue_read` `get_comments`, oldest first, once `commentsOf` unwraps it. */
 type CommentsReply = {
 	id?: number;
 	body?: string;
@@ -200,13 +200,15 @@ const COMMENT_PAGES = 30;
 async function allComments(repo: string, number: number): Promise<ThreadComment[]> {
 	const raw: CommentsReply = [];
 	for (let page = 1; page <= COMMENT_PAGES; page++) {
-		const reply = await call<CommentsReply>('issue_read', {
-			method: 'get_comments',
-			...split(repo),
-			issue_number: number,
-			page,
-			perPage: COMMENT_PAGE
-		});
+		const reply = commentsOf<CommentsReply[number]>(
+			await call<unknown>('issue_read', {
+				method: 'get_comments',
+				...split(repo),
+				issue_number: number,
+				page,
+				perPage: COMMENT_PAGE
+			})
+		);
 		raw.push(...reply);
 		if (reply.length < COMMENT_PAGE) break;
 	}
@@ -215,11 +217,13 @@ async function allComments(repo: string, number: number): Promise<ThreadComment[
 
 /** An issue and every comment on it. */
 export async function issueThread(repo: string, number: number): Promise<IssueThread> {
-	const issue = await call<IssueReply>('issue_read', {
-		method: 'get',
-		...split(repo),
-		issue_number: number
-	});
+	const issue = issueOf<IssueReply>(
+		await call<unknown>('issue_read', {
+			method: 'get',
+			...split(repo),
+			issue_number: number
+		})
+	);
 	return {
 		issue: {
 			number: issue.number,
@@ -317,6 +321,10 @@ export async function openDraftPr(
 	}
 	const number = pullNumberOf(reply.url ?? '');
 	if (number === null || !reply.url) {
+		// A server whose reply is shaped differently (GitHub's hosted one is
+		// newer than the pinned v1.12.0) still opened it: find it by branch.
+		const opened = await findPrForBranch(repo, pr.head);
+		if (opened) return opened;
 		throw new Error('GitHub opened the pull request but did not say where it is.');
 	}
 	return { number, url: reply.url };

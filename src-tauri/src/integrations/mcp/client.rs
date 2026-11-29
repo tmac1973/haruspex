@@ -282,12 +282,24 @@ impl McpSession {
         params.input_responses = input_responses;
         params.request_state = request_state;
 
-        match self
-            .service
-            .call_tool_once(params)
-            .await
-            .map_err(|e| format!("tools/call failed: {e}"))?
-        {
+        let reply = match self.service.call_tool_once(params.clone()).await {
+            // rmcp sends a tool's `x-mcp-header` arguments as `Mcp-Param-*`
+            // headers from a cache it fills from `tools/list` replies, but a
+            // streamed reply that the stream's end overtakes skips that cache
+            // (`drain_queued_stream_messages`, rmcp 3.5–3.12). The server
+            // then refuses the call before running it, so listing the tools
+            // again, which refills the cache, and retrying once is safe even
+            // for a tool that writes. Seen with GitHub's hosted server (#1452);
+            // reported as modelcontextprotocol/rust-sdk#1520. Drop this once
+            // an rmcp release caches tools in the drain path too.
+            Err(e) if is_param_header_mismatch(&e) => {
+                log::warn!("mcp: {name} was refused for missing parameter headers; retrying");
+                let _ = self.service.list_all_tools().await;
+                self.service.call_tool_once(params).await
+            }
+            other => other,
+        };
+        match reply.map_err(|e| format!("tools/call failed: {e}"))? {
             CallToolResponse::Complete(result) => Ok(McpCallOutcome::Complete {
                 content: serde_json::to_value(&result.content).unwrap_or(Value::Null),
                 structured_content: result.structured_content.clone(),
@@ -321,6 +333,12 @@ impl McpSession {
             log::warn!("mcp: session shutdown was not clean: {e}");
         }
     }
+}
+
+/// A call the server refused, before running it, because the `Mcp-Param-*`
+/// headers its arguments call for were missing (`-32020`).
+fn is_param_header_mismatch(e: &rmcp::ServiceError) -> bool {
+    matches!(e, rmcp::ServiceError::McpError(d) if d.code == rmcp::model::ErrorCode::HEADER_MISMATCH)
 }
 
 /// Read back what the negotiation settled on.
@@ -394,6 +412,25 @@ fn describe_input_request(key: String, request: InputRequest) -> McpInputRequest
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_header_mismatch_is_retried() {
+        let refused = rmcp::ServiceError::McpError(McpError::new(
+            rmcp::model::ErrorCode::HEADER_MISMATCH,
+            "header mismatch: missing Mcp-Param-owner header for parameter \"owner\"",
+            None,
+        ));
+        assert!(is_param_header_mismatch(&refused));
+        let other = rmcp::ServiceError::McpError(McpError::new(
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "unknown tool",
+            None,
+        ));
+        assert!(!is_param_header_mismatch(&other));
+        assert!(!is_param_header_mismatch(
+            &rmcp::ServiceError::TransportClosed
+        ));
+    }
 
     /// `ProtocolVersion` has no public constructor for an arbitrary string —
     /// it only deserializes into one — which is how a revision rmcp has never

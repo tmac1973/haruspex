@@ -31,7 +31,7 @@ Some services don't let apps register themselves: Asana, HubSpot and Box. For th
 
 ## Use GitHub without a token
 
-**GitHub (sign in)** from the catalog reaches GitHub's hosted server: approve Haruspex on GitHub's page. It asks for access to your repositories (GitHub has no read-only choice for private ones), organisations and profile; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex before its repositories appear. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications. Home's GitHub card and filing issues from a notebook still use the catalog's **GitHub** server with a token.
+**GitHub (sign in)** from the catalog reaches GitHub's hosted server: approve Haruspex on GitHub's page. It asks for access to your repositories (GitHub has no read-only choice for private ones), organisations and profile; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex before its repositories appear. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications. Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Code session's pull request work with either GitHub server; with both added, they use the token one. With GitHub (sign in), a new issue's label list is empty: the hosted server can't list a repository's labels.
 
 Figma's remote server doesn't work with Haruspex yet.
 
