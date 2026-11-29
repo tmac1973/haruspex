@@ -37,7 +37,21 @@ import {
 	hasSendableEmailAccount
 } from '#lib/stores/settings.ts';
 
-export type CardSize = 'normal' | 'wide';
+/** A card spans two columns when wide, two rows when tall; `large` is both. */
+export type CardSize = 'normal' | 'wide' | 'tall' | 'large';
+
+export function isWide(size: string): boolean {
+	return size === 'wide' || size === 'large';
+}
+
+export function isTall(size: string): boolean {
+	return size === 'tall' || size === 'large';
+}
+
+export function cardSize(wide: boolean, tall: boolean): CardSize {
+	if (wide) return tall ? 'large' : 'wide';
+	return tall ? 'tall' : 'normal';
+}
 
 /**
  * - `live`: app state, no schedule and no model.

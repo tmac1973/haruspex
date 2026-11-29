@@ -4,7 +4,7 @@
 	import CardFrame from '#lib/components/home/CardFrame.svelte';
 	import SummaryBand from '#lib/components/home/SummaryBand.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
-	import { getCardType, type CardType } from '#lib/home/cardTypes.ts';
+	import { cardSize, getCardType, isTall, isWide, type CardType } from '#lib/home/cardTypes.ts';
 	import {
 		getHomeCards,
 		isHomeCardsLoaded,
@@ -137,14 +137,15 @@
 			{@const arrangeable = type !== undefined && !orphan}
 			<div
 				class="cell"
-				class:wide={card.size === 'wide'}
+				class:wide={isWide(card.size)}
+				class:tall={isTall(card.size)}
 				class:lifted={drag?.started && drag.id === card.id}
 				class:target={drag?.over === card.id}
 				data-card-id={card.id}
 			>
 				<CardFrame
 					title={type ? (type.title?.(card) ?? type.label) : 'Unknown card'}
-					size={card.size === 'wide' ? 'wide' : 'normal'}
+					size={cardSize(isWide(card.size), isTall(card.size))}
 					canMoveUp={i > 0}
 					canMoveDown={i < cards.length - 1}
 					{arrangeable}
@@ -204,8 +205,8 @@
 		margin-bottom: 12px;
 	}
 
-	/* Every card is one row tall and scrolls inside, so rows line up and the
-	   cards sit in their stored order, where a drag puts them. */
+	/* Every card is one or two rows tall and scrolls inside, so rows line up
+	   and the cards sit in their stored order, where a drag puts them. */
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
@@ -225,6 +226,10 @@
 
 	.cell.wide {
 		grid-column: span 2;
+	}
+
+	.cell.tall {
+		grid-row: span 2;
 	}
 
 	.cell.lifted {
