@@ -276,13 +276,96 @@ async fn begin(
     Ok((session, listener))
 }
 
-/// Forget a server's sign-in.
-pub async fn sign_out(server_id: &str) -> Result<(), String> {
+/// End a server's sign-in: ask the service to revoke Haruspex's tokens, then
+/// forget them here. Returns whether the service took the revocation.
+///
+/// The local copy goes whatever the service says. Revoking is best effort:
+/// a service that publishes no revocation endpoint, or cannot be reached,
+/// leaves Haruspex listed in its own settings until the user removes it
+/// there. Removing it from a service's web page is not always enough on its
+/// own; Notion's kept the grant working in the #1452 tests.
+pub async fn sign_out(
+    server_id: &str,
+    url: &str,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<bool, String> {
     cancel(server_id);
-    SecretCredentialStore::new(server_id)
-        .clear()
-        .await
-        .map_err(|e| describe(&e))
+    let store = SecretCredentialStore::new(server_id);
+    let revoked = match store.load().await {
+        Ok(Some(stored)) => revoke(url, server_id, &stored, proxy, proxy_use).await,
+        _ => false,
+    };
+    store.clear().await.map_err(|e| describe(&e))?;
+    Ok(revoked)
+}
+
+/// RFC 7009 revocation of a sign-in's tokens, refresh token first, since
+/// revoking it ends the whole grant on most servers. `true` when the server
+/// published an endpoint and accepted the refresh token's revocation (or,
+/// with none, the access token's).
+async fn revoke(
+    url: &str,
+    server_id: &str,
+    stored: &StoredCredentials,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> bool {
+    let Ok(manager) = manager(url, server_id, proxy, proxy_use).await else {
+        return false;
+    };
+    let Ok(resolution) = manager.resolve_metadata().await else {
+        return false;
+    };
+    if !resolution.source.is_discovered() {
+        return false;
+    }
+    let Some(endpoint) = revocation_endpoint(&resolution.metadata.additional_fields) else {
+        return false;
+    };
+    let Ok(client) = oauth_http(proxy, proxy_use) else {
+        return false;
+    };
+    let tokens = serde_json::to_value(&stored.token_response).unwrap_or_default();
+    let mut revoked = false;
+    for hint in ["refresh_token", "access_token"] {
+        let Some(token) = tokens.get(hint).and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("token", token)
+            .append_pair("token_type_hint", hint)
+            .append_pair("client_id", &stored.client_id)
+            .finish();
+        let accepted = client
+            .post(endpoint.as_str())
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        if !accepted {
+            log::warn!(
+                "mcp: {} did not accept revoking the {hint}",
+                crate::text_util::url_for_log(&endpoint)
+            );
+        }
+        revoked |= accepted;
+        // The refresh token's revocation ends the grant; the access token is
+        // only sent on its own when there was no refresh token.
+        if accepted {
+            break;
+        }
+    }
+    revoked
+}
+
+/// The `revocation_endpoint` from authorization-server metadata, when it is
+/// an https URL. A plain-http one would send tokens in the clear.
+fn revocation_endpoint(fields: &HashMap<String, serde_json::Value>) -> Option<String> {
+    let endpoint = fields.get("revocation_endpoint")?.as_str()?;
+    let parsed = url::Url::parse(endpoint).ok()?;
+    (parsed.scheme() == "https").then(|| endpoint.to_string())
 }
 
 /// Whether a refused connection would work after a sign-in.
@@ -405,6 +488,18 @@ mod tests {
     }
 
     #[test]
+    fn only_an_https_revocation_endpoint_is_used() {
+        let fields = |v: &str| HashMap::from([("revocation_endpoint".into(), v.into())]);
+        assert_eq!(
+            revocation_endpoint(&fields("https://mcp.notion.com/token")).as_deref(),
+            Some("https://mcp.notion.com/token")
+        );
+        assert_eq!(revocation_endpoint(&fields("http://x.test/revoke")), None);
+        assert_eq!(revocation_endpoint(&fields("not a url")), None);
+        assert_eq!(revocation_endpoint(&HashMap::new()), None);
+    }
+
+    #[test]
     fn tokens_are_kept_under_the_server_s_own_key() {
         assert_eq!(SecretCredentialStore::new("abc").key, "mcp:abc:oauth");
     }
@@ -474,16 +569,41 @@ mod tests {
         crate::secrets::init(data.path().to_path_buf());
 
         let outcome = live_sign_in_and_use(&url, &id).await;
-        sign_out(&id).await.unwrap();
+        let store = SecretCredentialStore::new(&id);
+        let before = store.load().await.unwrap();
+        // Revoking leaves no "Haruspex" behind in the service's own settings.
+        let revoked = sign_out(&id, &url, None, ProxyUse::Auto).await.unwrap();
+        eprintln!("signed out; the service accepted the revocation: {revoked}");
         assert!(
-            SecretCredentialStore::new(&id)
-                .load()
-                .await
-                .unwrap()
-                .is_none(),
+            store.load().await.unwrap().is_none(),
             "signing out left the tokens behind"
         );
+        let refused = match (revoked, before) {
+            (true, Some(old)) => refresh_is_refused(&url, &id, old).await,
+            _ => Ok(()),
+        };
         outcome.unwrap();
+        refused.unwrap();
+    }
+
+    /// Put revoked tokens back for a moment and check the service refuses to
+    /// refresh them: proof the revocation took, not only that it answered OK.
+    async fn refresh_is_refused(url: &str, id: &str, old: StoredCredentials) -> Result<(), String> {
+        let store = SecretCredentialStore::new(id);
+        store.save(old).await.map_err(|e| e.to_string())?;
+        let result = async {
+            let manager = signed_in_manager(url, id, "Live test", None, ProxyUse::Auto).await?;
+            Ok::<_, String>(manager.refresh_token().await)
+        }
+        .await;
+        store.clear().await.map_err(|e| e.to_string())?;
+        match result? {
+            Ok(_) => Err("the service still refreshed a revoked sign-in".into()),
+            Err(e) => {
+                eprintln!("the revoked refresh token is refused: {e}");
+                Ok(())
+            }
+        }
     }
 
     async fn live_sign_in_and_use(url: &str, id: &str) -> Result<(), String> {

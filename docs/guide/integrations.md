@@ -33,7 +33,9 @@ MCP servers give the assistant tools from other software. Haruspex runs them wit
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
 
-A remote server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when you start it. Your browser opens the service's page; approve Haruspex there and the server connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** forgets it on this computer; to end access entirely, remove Haruspex in the service's own settings. Services that need you to register your own app first (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
+A remote server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when you start it. Your browser opens the service's page; approve Haruspex there and the server connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do); if it doesn't, the card says so, and you remove Haruspex in the service's own settings. Services that need you to register your own app first (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
+
+**Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
 
 Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context. Pictures a tool returns reach models that read images.
 

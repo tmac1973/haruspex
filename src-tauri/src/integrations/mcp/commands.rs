@@ -615,12 +615,19 @@ pub fn mcp_remote_sign_in_cancel(id: String) {
     oauth::cancel(&id);
 }
 
-/// Forget a remote server's sign-in. The server itself is not told: few
-/// publish a revocation endpoint, and the user can revoke Haruspex from the
-/// service's own settings.
+/// End a remote server's sign-in: revoke it at the service when the service
+/// allows that, and forget it here either way. Returns whether the service
+/// revoked it, so the row can say when the user has to remove Haruspex in
+/// the service's own settings.
 #[tauri::command]
-pub async fn mcp_remote_sign_out(id: String) -> Result<(), String> {
-    oauth::sign_out(&id).await
+pub async fn mcp_remote_sign_out(
+    config: McpServerConfig,
+    proxy: Option<ProxyConfig>,
+) -> Result<bool, String> {
+    let url = config
+        .remote_url()
+        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
+    oauth::sign_out(&config.id, url, proxy.as_ref(), config.proxy_use).await
 }
 
 #[cfg(test)]
