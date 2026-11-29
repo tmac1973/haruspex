@@ -317,7 +317,10 @@ async function swapIn(a: Attempt): Promise<void> {
 		const toolsAfter = await checkItStarts(a);
 		await invoke('mcp_update_commit', { serverId: a.id });
 		forgetServerApprovals(a.id);
-		results[a.id] = updatedText(a.entry.acquisition.version, a.toolsBefore, toolsAfter);
+		// Only an installed entry is ever updated; a hosted one has no version.
+		const acq = a.entry.acquisition;
+		const version = acq.kind === 'remote' ? '' : acq.version;
+		results[a.id] = updatedText(version, a.toolsBefore, toolsAfter);
 	} catch (e) {
 		results[a.id] = failed(a, e);
 		await putBack(a, e);

@@ -35,10 +35,11 @@ pub struct Catalog {
 
 /// How a server's code gets onto the machine.
 ///
-/// Three kinds, and the third is not optional: GitHub's official MCP server
-/// ships as a hosted endpoint, a Docker image, or a native Go binary — never as
-/// an npm package. Docker is not bundled and is not a supported kind, so
-/// without `binary` the flagship catalog entry could not exist.
+/// Three installed kinds, and the third is not optional: GitHub's official MCP
+/// server ships as a hosted endpoint, a Docker image, or a native Go binary —
+/// never as an npm package. Docker is not bundled and is not a supported kind,
+/// so without `binary` the flagship catalog entry could not exist. The fourth,
+/// `remote`, installs nothing: the service hosts the server.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -76,6 +77,15 @@ pub enum Acquisition {
         sha256: BTreeMap<String, String>,
         /// Name of the executable inside the asset (and on disk after install).
         executable: String,
+    },
+    /// A server hosted by the service itself, reached over HTTP. Nothing is
+    /// installed: adding one creates a remote server
+    /// (`McpServerSource::Remote`) that signs in in the browser (`oauth.rs`),
+    /// so `command`, `setup` and blocked versions do not apply.
+    #[serde(rename_all = "camelCase")]
+    Remote {
+        /// The server's MCP endpoint. https only.
+        url: String,
     },
 }
 
@@ -288,6 +298,8 @@ impl Acquisition {
             Acquisition::Npm { version, .. }
             | Acquisition::Pypi { version, .. }
             | Acquisition::Binary { version, .. } => version,
+            // The service runs whatever version it runs.
+            Acquisition::Remote { .. } => "",
         }
     }
 }
@@ -301,6 +313,11 @@ pub struct CatalogEntry {
     pub name: String,
     pub description: String,
     pub homepage: String,
+    /// A generic icon's name from the frontend's set (`mcpIcons.ts`), never
+    /// a service's logo. Unknown or absent draws a plug.
+    #[serde(default)]
+    #[ts(optional)]
+    pub icon: Option<String>,
     pub acquisition: Acquisition,
     #[serde(default)]
     pub command: CommandSpec,
@@ -438,6 +455,9 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
                 }
             }
         }
+        if let Acquisition::Remote { url } = &entry.acquisition {
+            validate_remote(entry, url)?;
+        }
         // A companion entry drives an application holding the user's unsaved
         // work. Saying who wrote it is not optional for those.
         if entry.companion.is_some() && entry.provenance.is_none() {
@@ -514,6 +534,36 @@ pub fn validate_probe_tool(
             "entry {}: probe tool '{tool}' is not one of the server's tools",
             entry.id
         )),
+    }
+}
+
+/// A hosted entry is a URL and nothing else: anything that only means
+/// something for an installed server would be silently ignored, which is a
+/// catalog mistake, not a choice.
+fn validate_remote(entry: &CatalogEntry, url: &str) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|e| format!("entry {}: '{url}' is not a URL: {e}", entry.id))?;
+    if parsed.scheme() != "https" {
+        return Err(format!(
+            "entry {}: a hosted server's url must be https",
+            entry.id
+        ));
+    }
+    let installed_only = [
+        (!entry.command.args.is_empty(), "command args"),
+        (!entry.command.env.is_empty(), "command env"),
+        (!entry.command.files.is_empty(), "command files"),
+        (entry.command.pass_display, "passDisplay"),
+        (!entry.setup.is_empty(), "setup steps"),
+        (entry.companion.is_some(), "a companion"),
+        (!entry.blocked_versions.is_empty(), "blocked versions"),
+    ];
+    match installed_only.iter().find(|(set, _)| *set) {
+        Some((_, what)) => Err(format!(
+            "entry {}: a hosted server has nothing installed, so it cannot have {what}",
+            entry.id
+        )),
+        None => Ok(()),
     }
 }
 
@@ -1103,6 +1153,59 @@ mod tests {
         assert!(err.contains("sha256"), "got {err}");
     }
 
+    fn hosted(url: &str) -> CatalogEntry {
+        CatalogEntry {
+            acquisition: Acquisition::Remote { url: url.into() },
+            default_tools: vec!["search".into()],
+            ..entry_with(BTreeMap::new(), Vec::new())
+        }
+    }
+
+    fn validate_one(entry: CatalogEntry) -> Result<(), String> {
+        validate(&Catalog {
+            entries: vec![entry],
+        })
+    }
+
+    #[test]
+    fn a_hosted_entry_is_an_https_url_and_nothing_else() {
+        assert!(validate_one(hosted("https://mcp.example.test/mcp")).is_ok());
+        let err = validate_one(hosted("http://mcp.example.test/mcp")).unwrap_err();
+        assert!(err.contains("must be https"), "{err}");
+
+        let mut with_setup = hosted("https://mcp.example.test/mcp");
+        with_setup.setup = vec![required_secret("token")];
+        let err = validate_one(with_setup).unwrap_err();
+        assert!(err.contains("cannot have setup steps"), "{err}");
+
+        let mut with_args = hosted("https://mcp.example.test/mcp");
+        with_args.command.args = vec!["--x".into()];
+        assert!(validate_one(with_args)
+            .unwrap_err()
+            .contains("command args"));
+    }
+
+    #[test]
+    fn the_bundled_notion_entry_is_hosted_and_has_tested_defaults() {
+        let catalog = load().unwrap();
+        let notion = catalog.entry("notion").unwrap();
+        assert_eq!(
+            notion.acquisition,
+            Acquisition::Remote {
+                url: "https://mcp.notion.com/mcp".into()
+            }
+        );
+        // Both seen in the live sign-in of 2026-11-29 (#1452), out of 77.
+        assert_eq!(notion.default_tools, ["notion-search", "notion-fetch"]);
+    }
+
+    #[test]
+    fn every_entry_has_an_icon() {
+        for entry in load().unwrap().entries {
+            assert!(entry.icon.is_some(), "entry {} has no icon", entry.id);
+        }
+    }
+
     #[test]
     fn duplicate_entry_ids_are_rejected() {
         let one = r#"{"id":"x","name":"X","description":"d","homepage":"h",
@@ -1118,6 +1221,7 @@ mod tests {
             name: "X".into(),
             description: "d".into(),
             homepage: "h".into(),
+            icon: None,
             acquisition: Acquisition::Pypi {
                 package: "p".into(),
                 version: "1".into(),

@@ -93,6 +93,7 @@ impl McpInstaller {
         server_id: &str,
         proxy: Option<&ProxyConfig>,
     ) -> Result<PathBuf, String> {
+        not_hosted(entry)?;
         self.reset_cancel().await;
         let final_dir = server_dir(app, server_id)?;
         let staging = staging_dir(&final_dir);
@@ -221,6 +222,7 @@ impl McpInstaller {
                 ]);
                 run_to_completion(install, "uv pip install").await
             }
+            Acquisition::Remote { .. } => not_hosted(entry),
             Acquisition::Binary {
                 repo,
                 version,
@@ -843,6 +845,12 @@ pub fn catalog_spawn_config(
             Vec::new(),
         ),
         Acquisition::Binary { executable, .. } => (dir.join(exe_name(executable)), Vec::new()),
+        Acquisition::Remote { .. } => {
+            return Err(format!(
+                "{} is hosted by its service and is not spawned",
+                entry.name
+            ))
+        }
     };
     args.extend(entry.command.args.iter().cloned());
 
@@ -983,6 +991,19 @@ fn make_executable(path: &Path) -> Result<(), String> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+/// Refuse a hosted entry: it is added as a remote server, with nothing to
+/// install or spawn. Reaching here means a frontend bug, so the message
+/// says what to do instead.
+fn not_hosted(entry: &CatalogEntry) -> Result<(), String> {
+    match entry.acquisition {
+        Acquisition::Remote { .. } => Err(format!(
+            "{} is hosted by its service: add it as a remote server, there is nothing to install",
+            entry.name
+        )),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]

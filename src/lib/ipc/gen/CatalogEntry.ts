@@ -9,7 +9,12 @@ import type { SetupStep } from "./SetupStep";
 /**
  * One vetted server.
  */
-export type CatalogEntry = { id: string, name: string, description: string, homepage: string, acquisition: Acquisition, command: CommandSpec, 
+export type CatalogEntry = { id: string, name: string, description: string, homepage: string, 
+/**
+ * A generic icon's name from the frontend's set (`mcpIcons.ts`), never
+ * a service's logo. Unknown or absent draws a plug.
+ */
+icon?: string, acquisition: Acquisition, command: CommandSpec, 
 /**
  * The subset of tools enabled on install. Not a nicety: a 30-tool server
  * wrecks tool selection on the 9B tier, and this is the tested answer to

@@ -212,6 +212,7 @@ mod tests {
             name: "Browser".into(),
             description: String::new(),
             homepage: String::new(),
+            icon: None,
             acquisition: Acquisition::Npm {
                 package: "@playwright/mcp".into(),
                 version: version.into(),

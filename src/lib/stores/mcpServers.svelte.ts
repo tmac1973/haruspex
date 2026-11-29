@@ -171,6 +171,17 @@ export function installedDefaultTools(
 	return manifests[serverId]?.entry.defaultTools ?? catalogEntry?.defaultTools ?? [];
 }
 
+/**
+ * The catalog entry a server came from: an installed one, or a hosted one
+ * added from the catalog (a remote server that kept its entry id). Null for
+ * one the user added by hand.
+ */
+export function catalogEntryId(config: McpServerConfig): string | null {
+	if (config.source.kind === 'catalog') return config.source.entryId;
+	if (config.source.kind === 'remote') return config.source.entryId ?? null;
+	return null;
+}
+
 /** Current state for a server, never null — an unknown server reads as stopped. */
 export function mcpState(serverId: string): McpRuntimeState {
 	return states[serverId] ?? blank();
@@ -462,7 +473,7 @@ export async function startEnabledMcpServers(
 	catalog: CatalogEntry[]
 ): Promise<void> {
 	for (const config of configs) {
-		const entryId = config.source.kind === 'catalog' ? config.source.entryId : null;
+		const entryId = catalogEntryId(config);
 		const entry = entryId ? (catalog.find((e) => e.id === entryId) ?? null) : null;
 		await startMcpServer(config, entry);
 	}

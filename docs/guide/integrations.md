@@ -29,11 +29,11 @@ To find the link:
 
 MCP servers give the assistant tools from other software. Haruspex runs them with its own Node and Python. In Settings → MCP servers:
 
-- **Add from the catalog** installs GitHub, Google Drive & Sheets, Browser (Playwright), Blender or Godot, then walks you through its setup.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
 
-A remote server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when you start it. Your browser opens the service's page; approve Haruspex there and the server connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do); if it doesn't, the card says so, and you remove Haruspex in the service's own settings. Services that need you to register your own app first (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
+A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there and it connects. Haruspex keeps the sign-in in its secret store and renews it on its own. **Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do); if it doesn't, the card says so, and you remove Haruspex in the service's own settings. Services that need your own registered app (GitHub, Asana, HubSpot, Box) and Figma's remote server don't work this way yet.
 
 **Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
 
