@@ -954,6 +954,16 @@ function shellAwareWriteText() {
 	};
 }
 
+/**
+ * An edit to a file this turn wrote: the agent changed it from what is on
+ * disk, so replacing it whole next is a revision, not a second chunk of the
+ * first write. Code sessions only, as for a command run (`noteCommandRan`).
+ */
+function noteFileEdited(ctx: ToolContext, path: string): void {
+	if (!ctx.codeSessionId || !ctx.filesWrittenThisTurn.has(path)) return;
+	ctx.filesRewritableThisTurn?.add(path);
+}
+
 function shellAwareEditText() {
 	return async (args: Record<string, unknown>, ctx: ToolContext): Promise<ToolExecOutput> => {
 		// Same confinement fs_write_text gets. Missing here until guided planning
@@ -989,6 +999,7 @@ function shellAwareEditText() {
 					newStr: args.new_str as string
 				})
 			);
+			noteFileEdited(ctx, path);
 			const diag = await lintPythonIfApplicable(fsWorkdir(ctx), path);
 			return toolResult(`${formatEditResult(path, r)}${diag}`);
 		} catch (e) {

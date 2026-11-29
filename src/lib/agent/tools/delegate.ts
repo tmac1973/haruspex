@@ -177,7 +177,12 @@ export async function runInForeground(
 				// The subtask's own stop button, not the turn's Stop.
 				stoppedByUser: () => stop.controller.signal.aborted && !ctx.signal?.aborted,
 				onState: (state) => ctx.onSubtask?.(state),
-				onUsage: ctx.onSubtaskUsage
+				onUsage: ctx.onSubtaskUsage,
+				// Under the call's own id: a later trim of this result keeps the
+				// same id, and the whole report, rather than the cut one.
+				keepWhole: ctx.recallArchive
+					? (whole) => ctx.recallArchive!.keep(spec.id, `delegate(${spec.label})`, whole)
+					: undefined
 			},
 			initial
 		);

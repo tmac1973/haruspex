@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
 	settings: { codeSubtasks: 'read' as 'off' | 'read' | 'write' }
 }));
 
-vi.mock('#lib/code/runSubtask.ts', () => ({ runSubtask: mocks.runSubtask }));
+vi.mock('#lib/code/runSubtask.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/code/runSubtask.ts')>()),
+	runSubtask: mocks.runSubtask
+}));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		overDefaults: true,
@@ -18,6 +21,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 import { getToolSchemas } from '#lib/agent/tools/index.ts';
 import { executeDelegate, subtaskLabel, SUBTASKS_PER_TURN } from '#lib/agent/tools/delegate.ts';
 import { SubtaskStops } from '#lib/code/subtask.ts';
+import { RecallArchive } from '#lib/agent/recallArchive.ts';
 
 const ctx = (over = {}) =>
 	makeToolContext({
@@ -142,6 +146,34 @@ describe('delegate', () => {
 		});
 		const failed = await executeDelegate({ task: 't', mode: 'read', label: 'x' }, ctx());
 		expect(JSON.parse(failed.result).error).toContain('server went away');
+	});
+
+	it('keeps a cut report whole for recall_result, and names its id', async () => {
+		const { capReport } = await import('#lib/code/runSubtask.ts');
+		const whole = Array.from({ length: 500 }, (_, i) => `finding ${i}`).join('\n');
+		mocks.runSubtask.mockResolvedValueOnce({
+			outcome: 'done',
+			...capReport(whole),
+			steps: [],
+			stopReason: 'complete'
+		});
+		const recallArchive = new RecallArchive();
+		const out = await executeDelegate(
+			{ task: 't', mode: 'read', label: 'review' },
+			ctx({ recallArchive, toolCallId: 'call_9' })
+		);
+		expect(out.result).toContain('recall_result with id "r1" reads the whole report');
+		expect(out.result).not.toContain('not kept');
+		expect(recallArchive.get('r1')?.text).toBe(whole);
+		// Nowhere to keep it: the parent is told the rest is gone.
+		mocks.runSubtask.mockResolvedValueOnce({
+			outcome: 'done',
+			...capReport(whole),
+			steps: [],
+			stopReason: 'complete'
+		});
+		const bare = await executeDelegate({ task: 't', mode: 'read' }, ctx());
+		expect(bare.result).toContain('The rest is not kept');
 	});
 
 	it('passes on a failed subtask’s partial report', async () => {

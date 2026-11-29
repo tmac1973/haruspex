@@ -38,6 +38,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 
 import {
 	capReport,
+	reportWithRecall,
 	onOwnLane,
 	runSubtask,
 	stoppedShort,
@@ -162,8 +163,15 @@ describe('runSubtask', () => {
 		answers('x'.repeat(SUBTASK_REPORT_CHARS + 500));
 		const res = await runSubtask(base);
 		expect(res.report.startsWith('x'.repeat(SUBTASK_REPORT_CHARS))).toBe(true);
-		expect(res.report).toContain('[Report cut at 4,000 characters.]');
-		expect(capReport('  short  ')).toBe('short');
+		expect(res.report).toContain('[Report cut at 4,000 of 4,500 characters. The rest is not kept');
+		expect(res.whole).toBe('x'.repeat(SUBTASK_REPORT_CHARS + 500));
+		expect(capReport('  short  ')).toEqual({ report: 'short' });
+		const recalled = reportWithRecall(res, 'r7');
+		expect(recalled.startsWith('x'.repeat(SUBTASK_REPORT_CHARS))).toBe(true);
+		expect(recalled).toContain(
+			'of 4,500 characters. recall_result with id "r7" reads the whole report.]'
+		);
+		expect(recalled).not.toContain('not kept');
 	});
 
 	it('keeps its tool steps', async () => {

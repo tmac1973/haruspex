@@ -27,6 +27,11 @@ beforeEach(() => {
 				mocks.disk.set(path(a), String(a?.content));
 				return null;
 			},
+			fs_edit_text: (a) => {
+				const text = mocks.disk.get(path(a)) ?? '';
+				mocks.disk.set(path(a), text.replace(String(a?.oldStr), String(a?.newStr)));
+				return { line: 1, replacements: 1 };
+			},
 			run_command_capture: {
 				stdout: 'FAIL\n',
 				stderr: '',
@@ -79,6 +84,18 @@ describe('writing a file twice in one Code turn', () => {
 		const third = await write(ctx, 'c\n');
 		expect(third.result).toContain('already written in this turn');
 		expect(mocks.disk.get('app.py')).toBe('b\n');
+	});
+
+	it('is allowed after the turn has edited the file', async () => {
+		// #1449: write, edit it in place, then replace it whole.
+		const ctx = turn('s1');
+		await write(ctx, 'print(1)\n');
+		await executeTool('fs_edit_text', { path: 'app.py', old_str: '1', new_str: '2' }, ctx);
+		const again = await write(ctx, 'print(3)\n');
+		expect(again.result).toContain('Wrote: app.py');
+		expect(mocks.disk.get('app.py')).toBe('print(3)\n');
+		// Another edit earns another; a bare repeat still doesn't.
+		expect((await write(ctx, 'print(4)\n')).result).toContain('already written in this turn');
 	});
 
 	it('does not cover a file first written after the command', async () => {
