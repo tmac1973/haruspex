@@ -5,6 +5,9 @@ name: pages
 # and Things you can do, from docs/showcase/ into site/showcase/.
 # Google's OAuth consent screen links to these, so they must stay reachable
 # at https://haruspex.spronglehump.com/. See docs/google-sign-in.md.
+# site/oauth/client.json is Haruspex's OAuth client ID metadata document for
+# MCP sign-ins: its URL *is* the client ID servers know Haruspex by, so it
+# must never move or be renamed.
 
 on:
   push:
