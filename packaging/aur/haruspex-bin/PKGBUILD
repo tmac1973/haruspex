@@ -1,0 +1,56 @@
+# Maintainer: Tim MacDonald
+#
+# The source of truth for the AUR's haruspex-bin. .github/workflows/aur.yml
+# sets pkgver and the checksum from each published release and pushes this
+# file, with a fresh .SRCINFO, to ssh://aur@aur.archlinux.org/haruspex-bin.git.
+# Edit it here, not in the AUR repo.
+
+pkgname=haruspex-bin
+pkgver=0.2.26
+pkgrel=1
+pkgdesc='Private local AI desktop app'
+arch=('x86_64')
+url='https://haruspex.spronglehump.com/'
+license=('GPL-3.0-or-later')
+# The libraries the bundled binaries link against and the package doesn't
+# carry itself (llama.cpp, ffmpeg, MLT, Qt and the rest ship inside it).
+# namcap calls libayatana-appindicator unneeded: the tray dlopens it.
+depends=(
+	'alsa-lib'
+	'cairo'
+	'dbus'
+	'fontconfig'
+	'freetype2'
+	'gdk-pixbuf2'
+	'glib2'
+	'glibc'
+	'gnutls'
+	'gtk3'
+	'hicolor-icon-theme'
+	'libayatana-appindicator'
+	'libgcc'
+	'libgomp'
+	'libpulse'
+	'libsoup3'
+	'libstdc++'
+	'libwebp'
+	'libxcb'
+	'vulkan-icd-loader'
+	'webkit2gtk-4.1'
+	'zlib'
+)
+optdepends=(
+	'gst-plugins-good: play audio and video in chats'
+	'gst-libav: play more audio and video formats'
+)
+provides=('haruspex')
+conflicts=('haruspex')
+# Prebuilt: ship the release's binaries as they are, not ~850 MB re-stripped
+# into a -debug split package with nothing useful in it.
+options=('!strip' '!debug')
+source=("haruspex-$pkgver.deb::https://github.com/tmac1973/haruspex/releases/download/v$pkgver/Haruspex_${pkgver}_amd64.deb")
+sha256sums=('9d2168365d3673ad86a7fb4ee9b02cfb24c0da876b11e8e4a8dde9ca17721c80')
+
+package() {
+	bsdtar -xf data.tar.gz -C "$pkgdir"
+}

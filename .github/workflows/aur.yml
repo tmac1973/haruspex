@@ -1,0 +1,58 @@
+name: AUR
+
+# Pushes haruspex-bin to the AUR when a release is published, from
+# packaging/aur/haruspex-bin/PKGBUILD (see scripts/aur-publish.sh). A draft
+# doesn't trigger it, and neither does a media-* pre-release. The
+# workflow_dispatch input republishes a tag by hand, e.g. after a PKGBUILD fix.
+#
+# Needs the AUR_SSH_KEY secret: the private half of the SSH key on the AUR
+# account that maintains haruspex-bin.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.2.26)'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'v') && !github.event.release.prerelease)
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    steps:
+      # Until the AUR account exists (#1459), a release must not fail here.
+      - name: Check for the AUR key
+        id: key
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::notice::AUR_SSH_KEY is not set; not publishing to the AUR."
+            echo "set=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "set=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install tools
+        if: steps.key.outputs.set == 'true'
+        run: pacman -Syu --noconfirm --needed git openssh jq
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.set == 'true'
+      - name: Publish
+        if: steps.key.outputs.set == 'true'
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: ./scripts/aur-publish.sh "$TAG"
