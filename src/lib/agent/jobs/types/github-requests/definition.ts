@@ -25,7 +25,7 @@ export const gitHubRequestsJobType: JobTypeDefinition = {
 	id: 'github_requests',
 	label: 'GitHub requests',
 	description:
-		'Investigates GitHub issues when you comment /haruspex investigate on them, and posts what it finds.',
+		'Investigates or fixes GitHub issues when you comment /haruspex investigate or /haruspex fix on them.',
 	badgeLabel: 'github',
 	hasPlannedSteps: false,
 	supportsSchedule: true,

@@ -4,13 +4,15 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 const m = vi.hoisted(() => ({
 	notice: null as string | null,
 	found: '/home/me/r' as string | null,
-	origin: true
+	origin: true,
+	probe: { available: true, reason: null } as { available: boolean; reason: string | null }
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
-	invoke: vi.fn(async (cmd: string, a: { roots: string[] }) =>
-		cmd === 'code_checkout_find' && m.origin ? a.roots[0] : null
-	)
+	invoke: vi.fn(async (cmd: string, a: { roots: string[] }) => {
+		if (cmd === 'command_sandbox_probe') return m.probe;
+		return cmd === 'code_checkout_find' && m.origin ? a.roots[0] : null;
+	})
 }));
 vi.mock('#lib/home/github.ts', async (orig) => ({
 	...(await orig<object>()),
@@ -25,6 +27,7 @@ beforeEach(() => {
 	m.notice = null;
 	m.found = '/home/me/r';
 	m.origin = true;
+	m.probe = { available: true, reason: null };
 });
 
 function setup(config: GitHubRequestsConfig = gitHubRequestsDefaults()) {
@@ -36,7 +39,20 @@ function setup(config: GitHubRequestsConfig = gitHubRequestsDefaults()) {
 describe('GitHub requests editor', () => {
 	it('says how to start a request', () => {
 		setup();
-		expect(screen.getByText('/haruspex investigate')).toBeTruthy();
+		expect(screen.getByText('/haruspex investigate or /haruspex fix')).toBeTruthy();
+	});
+
+	it("says when fix can't run on this computer, and why", async () => {
+		m.probe = { available: false, reason: 'user namespaces are blocked' };
+		setup();
+		const line = await screen.findByText(/Fix needs a network sandbox/);
+		expect(line.getAttribute('title')).toBe('user namespaces are blocked');
+	});
+
+	it('says nothing about fix where the sandbox works', async () => {
+		setup();
+		await Promise.resolve();
+		expect(screen.queryByText(/Fix needs a network sandbox/)).toBeNull();
 	});
 
 	it("says what to do while GitHub isn't running", () => {

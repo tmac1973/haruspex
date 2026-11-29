@@ -220,6 +220,7 @@ function harness(opts: {
 			h.chained.push(jobId);
 			return opts.startChainedRun ? opts.startChainedRun(jobId) : 501;
 		},
+		cancelRun: async () => {},
 		setResult: async () => {}
 	};
 	return h;

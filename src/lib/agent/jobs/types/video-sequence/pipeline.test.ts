@@ -256,6 +256,7 @@ function harness(
 		finalizeRun: (status, error) => (h.finished = { status, error }),
 		onSettled: () => {},
 		startChainedRun: async () => null,
+		cancelRun: async () => {},
 		setResult: async () => {}
 	};
 	return h;

@@ -63,11 +63,13 @@ describe('GitHub requests labels', () => {
 	});
 
 	it('says how to start a request', () => {
-		expect(triggerHint(['o/r'])).toBe('Comment /haruspex investigate on an issue in o/r.');
-		expect(triggerHint(['a/b', 'c/d', 'e/f'])).toBe(
-			'Comment /haruspex investigate on an issue in a/b, c/d and e/f.'
+		expect(triggerHint(['o/r'])).toBe(
+			'Comment /haruspex investigate or /haruspex fix on an issue in o/r.'
 		);
-		expect(triggerHint([])).toBe('Comment /haruspex investigate on an issue.');
+		expect(triggerHint(['a/b', 'c/d', 'e/f'])).toBe(
+			'Comment /haruspex investigate or /haruspex fix on an issue in a/b, c/d and e/f.'
+		);
+		expect(triggerHint([])).toBe('Comment /haruspex investigate or /haruspex fix on an issue.');
 	});
 
 	it('links a row to its pull request, else its result, else the trigger', () => {

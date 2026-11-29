@@ -270,3 +270,24 @@ A comment appears on the issue: **Haruspex** · Picked up on `desk`. Investigati
 > **Suggested fix**: check `'showSaveFilePicker' in window` first, and use the `<a download>` path otherwise.
 
 Read more: github-requests, job-types
+
+## Ask Haruspex for a draft PR that fixes an issue
+
+Comment `/haruspex fix` on an issue. Haruspex plans the change, has a coding job make it in a worktree with the network off, runs the project's tests itself, and opens a draft pull request when they pass.
+
+Tab: Home
+Required settings: Settings → MCP servers → GitHub, started; Home → Add card → GitHub requests… with the repository and your checkout of it; Linux or macOS
+
+Prompt:
+
+> /haruspex fix add a test for the empty-file case too
+
+Example output:
+
+**Haruspex** · Picked up on `desk`. Working on a fix. Later, when the coding job and the tests have finished, a second comment:
+
+> Opened https://github.com/you/notes/pull/42.
+
+The draft pull request is titled "Fix #17: Export crashes on an empty file", says `Fixes #17`, and lists the commits on `haruspex/issue-17`.
+
+Read more: github-requests, job-types

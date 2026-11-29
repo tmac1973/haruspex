@@ -330,6 +330,7 @@ export function fakeRun(invoke: Mock, opts: FakeRunOptions = {}): FakeRun {
 			},
 			onSettled: vi.fn(),
 			startChainedRun: vi.fn(async () => null),
+			cancelRun: vi.fn(async () => {}),
 			setResult: vi.fn(async () => {})
 		}
 	};
