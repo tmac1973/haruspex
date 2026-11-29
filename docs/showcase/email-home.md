@@ -170,6 +170,24 @@ The assistant searches your workspace with Notion's tools, reads the notes it fi
 
 Read more: mcp-servers
 
+## See what's on your plate in Linear
+
+Add Linear from the catalog's sign-in servers and approve Haruspex on Linear's page. The assistant can then read your issues, projects, cycles and documents. Tools that change anything stay off until you turn them on.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → Linear → Add, then Sign in
+
+Prompt:
+
+> What's assigned to me in Linear this cycle? Group it by project and say which are blocked.
+
+Example output:
+
+The assistant lists your issues with Linear's tools, groups them by project with each one's status, and calls out the blocked ones.
+<!-- media: Chat grouping Linear issues by project, beside the signed-in Linear server card -->
+
+Read more: mcp-servers
+
 ## Read GitHub without a token
 
 Add GitHub from the catalog's sign-in servers and approve Haruspex on GitHub's page. The assistant can then search your repositories, issues and pull requests, with no personal access token to create or paste.

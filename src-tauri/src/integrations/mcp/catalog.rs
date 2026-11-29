@@ -1200,6 +1200,34 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_linear_entry_is_hosted_and_reads_only() {
+        let catalog = load().unwrap();
+        let linear = catalog.entry("linear").unwrap();
+        assert_eq!(
+            linear.acquisition,
+            Acquisition::Remote {
+                url: "https://mcp.linear.app/mcp".into()
+            }
+        );
+        // All eight seen, each marked read-only, among the 70 tools of the
+        // live sign-in of 2026-11-29 (#1452). Its writers (save_issue,
+        // save_comment, …) stay off until the user turns them on.
+        assert_eq!(
+            linear.default_tools,
+            [
+                "list_issues",
+                "get_issue",
+                "list_comments",
+                "list_projects",
+                "get_project",
+                "list_cycles",
+                "list_teams",
+                "get_document"
+            ]
+        );
+    }
+
+    #[test]
     fn hosted_github_reads_what_the_token_server_reads() {
         let catalog = load().unwrap();
         let hosted = catalog.entry("github-hosted").unwrap();
