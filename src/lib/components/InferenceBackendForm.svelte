@@ -23,6 +23,7 @@
 	import { isOpenRouterUrl } from '#lib/openrouter.ts';
 	import {
 		findServer,
+		lastUsedModel,
 		listServers,
 		modelFacts,
 		serverKeyId,
@@ -67,6 +68,17 @@
 	let contextDetected = $derived(
 		probeResult?.default_context_size !== null && probeResult?.default_context_size !== undefined
 	);
+	/** The probed models, else the models saved for this server. */
+	const modelChoices = $derived(
+		probeResult && probeResult.models.length > 0
+			? probeResult.models.map((m) => ({
+					id: m.id,
+					label: `${m.display_name}${m.loaded === false ? ' (not loaded)' : ''}`
+				}))
+			: Object.keys(savedServer?.models ?? {})
+					.sort((a, b) => a.localeCompare(b))
+					.map((id) => ({ id, label: id }))
+	);
 	let visionDetected = $derived(
 		probeResult?.models.some((m) => m.id === modelId && m.vision_supported !== null) ?? false
 	);
@@ -80,6 +92,11 @@
 	// Settings → Inference → Saved servers can remove the active server, so
 	// follow an active URL changed outside this form.
 	let seenUrl = untrack(() => config.remoteBaseUrl);
+	// Saved servers' Use changes the model too.
+	$effect(() => {
+		const id = config.remoteModelId;
+		if (untrack(() => modelId) !== id) modelId = id;
+	});
 	$effect(() => {
 		const url = config.remoteBaseUrl;
 		if (url === seenUrl) return;
@@ -162,7 +179,12 @@
 		// Switching servers invalidates the previous probe's result.
 		probeResult = null;
 		probeError = null;
-		commit({ remoteBaseUrl: url });
+		// Keep the model when the server has it saved, else take its last used one.
+		const server = findServer(config, url);
+		const keep = !server || modelId in server.models;
+		const nextModel = keep ? modelId : (lastUsedModel(server) ?? modelId);
+		modelId = nextModel;
+		commit({ remoteBaseUrl: url, remoteModelId: nextModel });
 	}
 
 	async function testConnection() {
@@ -220,6 +242,11 @@
 		// The newly selected model's own context and vision, when the probe
 		// reported them, are saved; a value typed by hand for it is kept.
 		const m = probeResult?.models.find((x) => x.id === newId);
+		// A saved model picked before a probe: its saved facts stand.
+		if (!m) {
+			commit({ remoteModelId: newId });
+			return;
+		}
 		const caps = probedModelCaps(m);
 		onConfigChange({
 			...withFacts(config, baseUrl, newId, caps, 'auto-probe'),
@@ -301,7 +328,7 @@
 		{/if}
 	</div>
 
-	{#if probeResult && probeResult.models.length > 0}
+	{#if modelChoices.length > 0}
 		<div class="field">
 			<label for="inf-model">Model</label>
 			<select
@@ -309,10 +336,8 @@
 				value={modelId}
 				onchange={(e) => onModelChange((e.target as HTMLSelectElement).value)}
 			>
-				{#each probeResult.models as m (m.id)}
-					<option value={m.id}>
-						{m.display_name}{m.loaded === false ? ' (not loaded)' : ''}
-					</option>
+				{#each modelChoices as m (m.id)}
+					<option value={m.id}>{m.label}</option>
 				{/each}
 			</select>
 		</div>
