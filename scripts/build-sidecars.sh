@@ -555,6 +555,35 @@ else
 fi
 echo
 
+# ---- Linux rpaths ----
+# CMake leaves its build directory in llama.cpp's and whisper.cpp's RUNPATH
+# (/tmp/haruspex-sidecar-build/llama/bin:, trailing ':' and all), and the
+# loader reads that before LD_LIBRARY_PATH: anyone who creates the directory
+# could plant a libggml, and the empty entry means the current directory. Point
+# every rpath at $ORIGIN instead, as build-media.sh does: binaries find libs/
+# beside them (dev: src-tauri/binaries/) or in the installed resources
+# (deb/rpm/AppImage: /usr/bin next to /usr/lib/Haruspex). Runs on every build,
+# so a cached sidecar is fixed too. Only files that have an rpath are touched.
+# shellcheck disable=SC2016 # $ORIGIN is for the dynamic linker, not the shell
+case "$TARGET" in
+    *-linux-*)
+        if ! command -v patchelf >/dev/null 2>&1; then
+            echo "ERROR: patchelf is required to fix the sidecars' rpaths (install it from your distro)"
+            exit 1
+        fi
+        for f in "$LLAMA_BIN" "$WHISPER_BIN" "$KOKO_BIN"; do
+            [ -f "$f" ] && [ -n "$(patchelf --print-rpath "$f" 2>/dev/null)" ] || continue
+            patchelf --set-rpath '$ORIGIN/libs:$ORIGIN/../lib/Haruspex/binaries/libs' "$f"
+        done
+        for f in "$BINARIES_DIR"/libs/*.so*; do
+            [ -f "$f" ] && [ -n "$(patchelf --print-rpath "$f" 2>/dev/null)" ] || continue
+            patchelf --set-rpath '$ORIGIN' "$f"
+        done
+        "$SCRIPT_DIR/check-rpath.sh" "$LLAMA_BIN" "$WHISPER_BIN" "$KOKO_BIN" "$BINARIES_DIR/libs"
+        ;;
+esac
+echo
+
 # ---- Bundle MSVC runtime DLLs on Windows ----
 case "$TARGET" in
     *-windows-msvc)
