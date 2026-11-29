@@ -7,6 +7,7 @@
  */
 import type { RowOp } from '#lib/ipc/gen/RowOp.ts';
 import type { HomeEmailRequest } from '#lib/home/emailRequests.ts';
+import type { HomeGitHubRequest } from '#lib/home/githubRequests.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { SearchStep } from '#lib/agent/loop.ts';
 import type { FileDiff } from '#lib/code/diff.ts';
@@ -589,6 +590,13 @@ export type HomeCardPayload =
 			setup: string | null;
 			/** Newest first; null when they couldn't be read. */
 			requests: HomeEmailRequest[] | null;
+	  })
+	| (HomeJobState & {
+			type: 'github_requests';
+			/** "Comment /haruspex investigate on an issue in o/r."; null until the job is read. */
+			setup: string | null;
+			/** Newest first; null when they couldn't be read. */
+			requests: HomeGitHubRequest[] | null;
 	  })
 	| {
 			type: 'upcoming_meetings';

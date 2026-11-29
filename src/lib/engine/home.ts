@@ -11,6 +11,12 @@ import type { NewsItem } from '#lib/agent/jobs/types/news-digest/pipeline.ts';
 import { emailCardAccountsOf } from '#lib/home/emailCard.ts';
 import { authLine, reasonLabel, stateLabel } from '#lib/home/emailRequests.ts';
 import { listEmailRequests } from '#lib/stores/emailRequests.ts';
+import { homeGitHubRequest, triggerHint } from '#lib/home/githubRequests.ts';
+import { listGitHubRequests } from '#lib/stores/githubRequests.ts';
+import {
+	listedRepos,
+	parseGitHubRequestsConfig
+} from '#lib/agent/jobs/types/github-requests/config.ts';
 import { parseEmailResearchConfig } from '#lib/agent/jobs/types/email-research/config.ts';
 import { stripPhrase } from '#lib/agent/jobs/types/email-research/body.ts';
 import { getActiveRunForJob, getActiveRuns, getQueueDepth } from '#lib/agent/jobs/runner.svelte.ts';
@@ -198,6 +204,31 @@ async function emailRequestsPayload(card: HomeCard): Promise<HomeCardPayload> {
 	return { type: 'email_requests', ...state, setup, requests };
 }
 
+/** Rows the GitHub requests card lists. */
+const GITHUB_REQUEST_ROWS = 20;
+
+async function githubRequestsPayload(card: HomeCard): Promise<HomeCardPayload> {
+	const jobId = card.job_id;
+	if (jobId === null) return { type: 'github_requests', ...IDLE, setup: null, requests: null };
+	const [{ state }, job, rows] = await Promise.all([
+		jobState(jobId),
+		getJob(jobId),
+		listGitHubRequests(jobId, GITHUB_REQUEST_ROWS).catch((e: unknown) => {
+			console.warn('GitHub requests: reading the requests failed', e);
+			return null;
+		})
+	]);
+	const setup = job
+		? triggerHint(listedRepos(parseGitHubRequestsConfig(job.type_config)).map((r) => r.repo))
+		: null;
+	return {
+		type: 'github_requests',
+		...state,
+		setup,
+		requests: rows?.map(homeGitHubRequest) ?? null
+	};
+}
+
 const MEETING_ORDER: MeetingGroup[] = ['Now', 'Later today', 'Tomorrow', 'Later'];
 
 function meetingsPayload(card: HomeCard, now: Date): HomeCardPayload {
@@ -301,6 +332,8 @@ async function payloadOf(card: HomeCard, now: Date): Promise<HomeCardPayload> {
 			return judgedPayload(card, card.card_type);
 		case 'email_requests':
 			return emailRequestsPayload(card);
+		case 'github_requests':
+			return githubRequestsPayload(card);
 		case 'upcoming_meetings':
 			return meetingsPayload(card, now);
 		case 'weather':

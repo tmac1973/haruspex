@@ -8,6 +8,7 @@
 	import EmailsCard from './EmailsCard.svelte';
 	import EmailRequestsCard from './EmailRequestsCard.svelte';
 	import GitHubCard from './GitHubCard.svelte';
+	import GitHubRequestsCard from './GitHubRequestsCard.svelte';
 	import JobsCard from './JobsCard.svelte';
 	import MeetingsCard from './MeetingsCard.svelte';
 	import NewsCard from './NewsCard.svelte';
@@ -40,6 +41,8 @@
 					<EmailsCard payload={p} />
 				{:else if p.type === 'email_requests'}
 					<EmailRequestsCard payload={p} />
+				{:else if p.type === 'github_requests'}
+					<GitHubRequestsCard payload={p} />
 				{:else if p.type === 'news'}
 					<NewsCard payload={p} />
 				{:else if p.type === 'upcoming_meetings'}

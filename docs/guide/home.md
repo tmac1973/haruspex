@@ -10,21 +10,21 @@ The Home tab is the first tab: cards that show what Haruspex is doing and what n
 ## The cards you start with
 
 - **Jobs** — the jobs running now with their step and progress ("Step 2 of 4 · 3/7"), how many runs are queued, and the five latest runs. Click a run to open it.
-- **Code sessions** — sessions that are running, queued, waiting on a shell command, or waiting on you (**Needs attention**). Click one to open it. Idle sessions and ones in a detached Code window aren't listed.
+- **Code sessions** — sessions that are running, queued, waiting on a shell command, or waiting on you (**Needs attention**). Click one to open it. Idle ones and ones in a detached Code window aren't listed.
 
 ## Pin a job
 
-**Add card → Pinned job…** shows a job's latest result: the last step's output of its newest successful run, and the newest run's error above it if it failed. **Run now** starts a run; **Open** shows it in the Jobs tab. If the job is deleted, the card says so and can only be removed.
+**Add card → Pinned job…** shows a job's latest result: the last step's output of its newest successful run, and the newest run's error above it if it failed. **Run now** starts a run; **Open** shows it in the Jobs tab. A deleted job's card can only be removed.
 
 ## See the email that matters
 
 **Add card → Important emails…** needs an email account (see the `email` page). Pick the accounts (named at the top of the card), say what counts as important ("from my manager, or about invoices"), how far back to look, how many to show and how often to check (every 30 minutes to start).
 
-Each check lists your unread inbox mail and the model picks the ones that fit your rule, reading only sender, subject and first lines. Subject, sender and age come straight from your mail; the model's short reason sits under each and can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now.
+Each check, the model picks the unread inbox mail that fits your rule, reading only sender, subject and first lines. Subject, sender and age come straight from your mail; the model's short reason sits under each and can't change what a message says it is. Read mail drops off at the next check; checking marks nothing as read. **↻** checks now.
 
-## Answer questions you email yourself
+## Ask by email or on a GitHub issue
 
-**Add card → Email requests…** sets up research by email and lists its requests (see the `email-research` page).
+**Add card → Email requests…** and **GitHub requests…** each make a job that acts on emails or your `/haruspex` issue comments, and list its requests (see the `email-research` and `github-requests` pages).
 
 ## Follow the news you care about
 
@@ -36,7 +36,7 @@ Each check lists your unread inbox mail and the model picks the ones that fit yo
 
 **Add card → Weather…** looks up a town or city, in °C or °F. The forecast comes from Open-Meteo (no account) through Settings → Network → Network Proxy, which is sent only the place's coordinates. Now, today and tomorrow; every 30 minutes.
 
-Both keep their last result, shown at start-up with the time it was read. **↻** reads again now. A failed read keeps the last result and says what went wrong.
+Both keep their last result, shown at start-up with the time it was read. **↻** reads again now. A failed read keeps it and says what went wrong.
 
 ## Keep up with GitHub
 
@@ -48,10 +48,10 @@ An issue's **⋯** also has **Open code session**, which puts the issue in a new
 
 Each email, story, meeting and GitHub item has a **⋯** menu.
 
-- **Ask about this** opens a new chat with the item quoted in the box, for you to add a question and send. For an email it quotes what the card shows.
+- **Ask about this** opens a new chat with the item quoted in the box; add a question and send. For an email it quotes what the card shows.
 - **Open**, or clicking the email, shows all of it. Clicking a headline opens the story; **Join** a meeting.
 - **Delete** moves an email to its account's Trash, after asking.
-- **Draft reply** writes a reply to an email. Say how to reply ("decline politely") if you like, then edit the draft. **Review & send** opens the Review email window, and only its **Send** sends. It needs **Allow sending** on the account (Settings → Integrations → Email).
+- **Draft reply** writes a reply to an email; say how ("decline politely") if you like, then edit it. **Review & send** opens the Review email window, and only its **Send** sends. It needs **Allow sending** on the account (Settings → Integrations → Email).
 
 ## Add, arrange and remove cards
 
@@ -59,6 +59,6 @@ Each email, story, meeting and GitHub item has a **⋯** menu.
 
 The email and news cards make their own job, with a **Home** badge in the Jobs tab; **Use a job** in their form shows one of your jobs of that type instead, which stays yours. A card's job yields to chat and Code ("Waiting for model"), runs beside them on a spare parallel stream, and skips lean mode. **⋯ → Notify on new items** (off to start) sends a desktop notification naming what's new. Removing a card deletes a job it made unless you untick **Also delete the job**; a job of yours stays unless you tick it.
 
-Cards and their order are kept across restarts and stack on a narrow window. A card from a newer Haruspex shows as **Unknown card**.
+Cards and their order survive restarts and stack on a narrow window. A card from a newer Haruspex shows as **Unknown card**.
 
 Remote control's page shows Home too, read-only (see the `remote-control` page).
