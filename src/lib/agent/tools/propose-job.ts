@@ -34,7 +34,8 @@ export const PROPOSABLE_TYPES = [
 	'asset_generation',
 	'model_generation',
 	'video_sequence',
-	'autonomous_coding'
+	'autonomous_coding',
+	'github_requests'
 ] as const;
 
 function stringList(v: unknown): string[] {
@@ -72,7 +73,12 @@ async function proposeJob(
 	await types.ensureTypeAvailabilityLoaded();
 	const def = types.getJobType(jobType);
 	if (!def?.propose) {
-		return toolResult(toolError(`job_type takes ${PROPOSABLE_TYPES.join(', ')}.`));
+		// A real type made only by hand reads as a typo when the list is all
+		// the model gets, so say which it is.
+		const byHand = def
+			? ` ${def.label} jobs can't be drafted from a chat: the user makes them in the Jobs tab with + New.`
+			: '';
+		return toolResult(toolError(`job_type takes ${PROPOSABLE_TYPES.join(', ')}.${byHand}`));
 	}
 	if (!types.isJobTypeAvailable(def.id)) {
 		return toolResult(
@@ -119,7 +125,7 @@ registerTool({
 		function: {
 			name: PROPOSE_JOB_TOOL,
 			description:
-				'Draft a job from this conversation and open it in the Jobs tab for the user to review. The user saves and runs it; nothing runs, and there is no schedule, until they do. Use it when the user asks for a job, or agrees to one, for work too long for this chat: research with several steps (research), planning a project (guided_planning), auditing code (audit), game art (asset_generation), 3D models (model_generation), a long generated video (video_sequence), or building from plan files (autonomous_coding). A wrong setting or a draft the job type rejects comes back with what to fix.',
+				'Draft a job from this conversation and open it in the Jobs tab for the user to review. The user saves and runs it; nothing runs, and there is no schedule, until they do. Use it when the user asks for a job, or agrees to one, for work too long for this chat: research with several steps (research), planning a project (guided_planning), auditing code (audit), game art (asset_generation), 3D models (model_generation), a long generated video (video_sequence), building from plan files (autonomous_coding), or acting on /haruspex comments on the GitHub issues of a repository (github_requests). A wrong setting or a draft the job type rejects comes back with what to fix.',
 			parameters: {
 				type: 'object',
 				properties: {

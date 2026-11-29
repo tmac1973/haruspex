@@ -71,6 +71,7 @@ import {
 	type CodeSessionState
 } from '#lib/code/session.ts';
 import { runCodeTurn, type CodeTurnResult } from '#lib/code/runCodeTurn.ts';
+import { prEndedNotice } from '#lib/code/prNotice.ts';
 import type { PendingToolCall } from '#lib/code/pendingCall.ts';
 import { LiveTurn } from '#lib/code/liveTurn.svelte.ts';
 import {
@@ -294,6 +295,8 @@ export class CodeSession implements CodeSessionView {
 	private noticesSince: number;
 	/** The branch the agent was last told or saw; undefined until it's been told. */
 	private branchSeenByAgent: string | null | undefined = undefined;
+	/** The PR end the agent was last told of (`prEndedNotice`). */
+	private prEndTold: string | null = null;
 	private abortController: AbortController | null = null;
 	/** Stop handles for the session's subtasks (`delegate`), its turn's and background ones. */
 	private readonly subtaskStops = new SubtaskStops();
@@ -1353,10 +1356,14 @@ export class CodeSession implements CodeSessionView {
 		// the user reading the transcript too.
 		const shown = this.branchSeenByAgent === undefined ? null : branch;
 		this.branchSeenByAgent = now;
-		const display = [shown, files].filter(Boolean).join('\n');
+		// A merge or close wakes no turn, so the next one says so (#1453).
+		await this.pr.loaded;
+		const ended = prEndedNotice(this.pr.row, this.prEndTold);
+		this.prEndTold = ended.told;
+		const display = [shown, ended.text, files].filter(Boolean).join('\n');
 		if (display)
 			this.fileNotes = [...this.fileNotes, { text: display, at: this.messages.length - 1 }];
-		return [branch, files].filter(Boolean).join('\n') || null;
+		return [branch, ended.text, files].filter(Boolean).join('\n') || null;
 	}
 
 	/** Forget everything shown only while a turn runs. */

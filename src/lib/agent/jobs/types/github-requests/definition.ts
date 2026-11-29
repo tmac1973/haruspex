@@ -1,6 +1,8 @@
 import type { JobTypeDefinition, JobValidateInput } from '#lib/agent/jobs/types/types.ts';
 import Editor from '#lib/agent/jobs/types/github-requests/Editor.svelte';
 import {
+	DEFAULT_DAILY_LIMIT,
+	MAX_DAILY_LIMIT,
 	gitHubRequestsConfigJson,
 	gitHubRequestsDefaults,
 	gitHubRequestsProblem,
@@ -40,6 +42,21 @@ export const gitHubRequestsJobType: JobTypeDefinition = {
 			workingDir: input.workingDir
 		}),
 	missingRequired: missing,
+	propose: {
+		settings: {
+			repos: {
+				help: 'The repositories to watch, each with the absolute path of a local clone whose origin is that repository: [{"repo": "owner/name", "checkout": "/home/me/src/name"}]. Required.'
+			},
+			dailyLimit: {
+				help: `Most requests acted on a day, 1 to ${MAX_DAILY_LIMIT}. Default ${DEFAULT_DAILY_LIMIT}.`
+			}
+		},
+		// It works in worktrees of each checkout, not in the Code tab's folder.
+		workingDir: false,
+		// A list of rows: anything not a {repo, checkout} pair is dropped here,
+		// and validate says what is still missing.
+		normalize: (config) => ({ ...parseGitHubRequestsConfig(JSON.stringify(config)) })
+	},
 	persistSteps: () => [],
 	planSteps: planGitHubRequestsSteps,
 	runPipeline: runGitHubRequestsPipeline
