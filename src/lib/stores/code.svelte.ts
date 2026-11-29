@@ -115,6 +115,7 @@ import {
 import type { CodeWriteGuard } from '#lib/agent/tools/types.ts';
 import { isSlashCommand, nameSession, skillNamingText } from '#lib/code/sessionTitle.ts';
 import { logDebug } from '#lib/debugLog.ts';
+import { SessionPr, touchesPr } from '#lib/code/pr.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**
@@ -278,6 +279,8 @@ export class CodeSession implements CodeSessionView {
 	projectRoot = $state<string | null>(null);
 	/** The folder's git state (`refreshGit`); null without git or outside a repo. */
 	git = $state.raw<GitStatus | null>(null);
+	/** The pull request bound to this session, kept current by the watcher (#1391). */
+	readonly pr: SessionPr;
 	/**
 	 * What other sessions changed in the folder, as told to the model at the
 	 * start of a turn. Shown before the message it came with; not saved.
@@ -328,6 +331,8 @@ export class CodeSession implements CodeSessionView {
 	private readonly unwatchTasks: () => void;
 
 	constructor(record: CodeSessionRecord) {
+		this.pr = new SessionPr(record.id);
+		void this.pr.load();
 		this.id = record.id;
 		this.root = record.root;
 		this.wslDistro = record.wsl_distro ?? null;
@@ -982,6 +987,7 @@ export class CodeSession implements CodeSessionView {
 		this.unwatch();
 		this.unwatchShell();
 		this.unwatchTasks();
+		this.pr.dispose();
 		clearCodeWatches(this.id);
 		resetSessionApproval(codeApprovalKey(this.id));
 		if (this.bgTimer !== null) clearTimeout(this.bgTimer);
@@ -1063,6 +1069,8 @@ export class CodeSession implements CodeSessionView {
 		};
 		let admitted = false;
 		let started = true;
+		/** The turn ran a `git push` or `gh pr`: its PR is worth a look now. */
+		let pushed = false;
 
 		try {
 			if (!(await folderExists(this.root, this.wslDistro))) {
@@ -1168,6 +1176,7 @@ export class CodeSession implements CodeSessionView {
 						);
 					}
 					if (BG_TOOLS.has(call.name)) void this.refreshBackground();
+					if (touchesPr(call.name, call.arguments)) pushed = true;
 					if (thumb) this.keepStepImage(thumb);
 				}
 			});
@@ -1202,6 +1211,7 @@ export class CodeSession implements CodeSessionView {
 				// is what it saw, so only later changes get a note.
 				await step('git status', this.refreshGit());
 				this.branchSeenByAgent = branchSeen(this.git);
+				void this.pr.afterTurn(this.git, pushed);
 				if (!(await step('save', this.persist()))) {
 					this.saveError = 'The session has not saved yet.';
 					// Later saves would queue behind one that may never end.

@@ -1,0 +1,47 @@
+---
+title: Pull requests in Code sessions
+description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, and what it doesn't do.
+---
+
+# Pull requests in Code sessions
+
+A Code session can follow the GitHub pull request for its branch. Its header shows the PR's number and whether its checks pass. For sessions in general, see the `code-sessions` page.
+
+## See the PR a session opened
+
+After each turn, Haruspex looks for an open PR on github.com whose branch is the session's branch. When it finds one, the badge **#123** appears after the branch name. Nothing happens on the repository's default branch, or in a folder whose `origin` isn't on github.com.
+
+It works however the PR was opened: by the agent with `gh pr create`, by you in a terminal, or on github.com. A session follows one PR. It keeps that PR until the PR is merged or closed, or until you pick **Unlink**, even when you switch branch.
+
+Haruspex reads GitHub with your own `gh`, run where the session's git runs (inside the distro for a WSL session). If `gh` isn't installed or signed in, it uses the GitHub MCP server instead, when that is running (see the `integrations` page). With neither, no PR is found, and **Link PR…** says why.
+
+## Link a PR by hand
+
+When the header shows **Link PR…**, click it, paste the PR's address (`https://github.com/owner/repo/pull/123`) and press **Link**. The PR must be in the session folder's own repository and still open; otherwise one line says why not.
+
+## What the badge shows
+
+The dot is the PR's state, worst first:
+
+- purple: merged;
+- grey, number struck through: closed;
+- amber: it conflicts with its base branch;
+- red: a check failed;
+- grey: checks are running, or there are none yet;
+- green: every check passed.
+
+Point at the badge for the PR's title, its state, whether it was read through `gh` or the MCP server, and when it was last checked. A faded dot means the last check couldn't reach GitHub, and the tooltip says why.
+
+Click the badge for **Open on GitHub**, the failing checks (click one to open its log on GitHub), and **Unlink**.
+
+## How often it checks
+
+Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window comes back into focus, and after a turn that ran `git push` or `gh pr`. It keeps checking while the window is hidden to the tray.
+
+## What it doesn't do
+
+- It doesn't fix failures, answer comments or merge the PR. Ask the agent, or merge on GitHub.
+- It doesn't send notifications yet.
+- It only knows github.com, not GitHub Enterprise, GitLab or other forges.
+- It doesn't check while Haruspex is closed or the computer sleeps. It catches up when the app starts again.
+- A session on another computer shows no badge here. That computer's Haruspex follows its PR.

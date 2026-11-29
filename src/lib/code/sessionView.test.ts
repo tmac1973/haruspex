@@ -21,7 +21,8 @@ const NONE: CodeSessionCapabilities = {
 	openInShell: false,
 	openInEditor: false,
 	previewWindow: false,
-	localFiles: false
+	localFiles: false,
+	prs: false
 };
 
 /**

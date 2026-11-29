@@ -28,6 +28,8 @@ export interface CodeSessionCapabilities {
 	previewWindow: boolean;
 	/** Its folder is on this computer: folder pickers, file actions, dropped paths. */
 	localFiles: boolean;
+	/** The pull request badge: watched by the computer it runs on. */
+	prs: boolean;
 }
 
 /** A local session's: everything. */
@@ -38,7 +40,8 @@ export const ALL_CAPABILITIES: Readonly<CodeSessionCapabilities> = Object.freeze
 	openInShell: true,
 	openInEditor: true,
 	previewWindow: true,
-	localFiles: true
+	localFiles: true,
+	prs: true
 });
 
 export interface CodeSessionView {
@@ -99,6 +102,7 @@ export interface CodeSessionView {
 
 	// Only some capabilities need these.
 	readonly git?: S['git'];
+	readonly pr?: S['pr'];
 	refreshGit?: S['refreshGit'];
 	readonly helpers?: S['helpers'];
 	setSessionHelpers?: S['setSessionHelpers'];
