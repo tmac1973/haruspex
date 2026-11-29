@@ -7,7 +7,11 @@ import { IPC } from '#lib/ipc/commands.ts';
 import {
 	companionWarning,
 	installedDefaultTools,
+	isSignedIn,
 	loadInstalledManifests,
+	OAUTH_KEY,
+	signInMcpServer,
+	signOutMcpServer,
 	startConfiguredMcpServers,
 	mcpState,
 	probeCompanion,
@@ -504,6 +508,59 @@ describe('remote servers', () => {
 	});
 });
 
+describe('signing in to a remote server', () => {
+	const remote = (over: Partial<McpServerConfig> = {}): McpServerConfig =>
+		config({
+			id: 'remote-oauth',
+			label: 'Linear',
+			source: { kind: 'remote', url: 'https://mcp.linear.app/mcp' },
+			...over
+		});
+
+	it('stops with a sign-in prompt, not a failure, when the server asks for one', async () => {
+		vi.mocked(invoke).mockRejectedValue('SIGN_IN_REQUIRED:Linear needs you to sign in.');
+		await startMcpServer(remote(), null);
+
+		const state = mcpState('remote-oauth');
+		expect(state.signInNeeded).toBe('Linear needs you to sign in.');
+		expect(state.error).toBeNull();
+		expect(statusLabel(state)).toBe('Stopped');
+
+		// The next start clears it, so a sign-in that worked leaves no trace.
+		vi.mocked(invoke).mockImplementation(invokeRouter({ mcp_list_tools: [] }));
+		await startMcpServer(remote(), null);
+		expect(mcpState('remote-oauth').signInNeeded).toBeNull();
+		await stopMcpServer('remote-oauth');
+	});
+
+	it('lists the sign-in key once the browser sign-in finished', async () => {
+		vi.mocked(invoke).mockResolvedValue(null);
+		const before = remote({ storedSecrets: ['remoteToken'] });
+		const after = await signInMcpServer(before);
+
+		expect(vi.mocked(invoke).mock.calls.map((c) => c[0])).toContain(IPC.mcp_remote_sign_in);
+		expect(after.storedSecrets).toEqual(['remoteToken', OAUTH_KEY]);
+		expect(isSignedIn(after)).toBe(true);
+		expect(isSignedIn(before)).toBe(false);
+		// Signing in twice lists it once.
+		expect((await signInMcpServer(after)).storedSecrets).toEqual(['remoteToken', OAUTH_KEY]);
+	});
+
+	it('saves nothing when the sign-in fails', async () => {
+		vi.mocked(invoke).mockRejectedValue('Sign-in was cancelled.');
+		await expect(signInMcpServer(remote())).rejects.toBe('Sign-in was cancelled.');
+		expect(mcpState('remote-oauth').busy).toBe(false);
+	});
+
+	it('signing out forgets the tokens and drops the key', async () => {
+		vi.mocked(invoke).mockResolvedValue(null);
+		const after = await signOutMcpServer(remote({ storedSecrets: [OAUTH_KEY] }));
+		const called = vi.mocked(invoke).mock.calls.map((c) => c[0]);
+		expect(called).toContain(IPC.mcp_remote_sign_out);
+		expect(isSignedIn(after)).toBe(false);
+	});
+});
+
 describe('starting everything on launch', () => {
 	it('carries on past a failure so one broken server does not hide the rest', async () => {
 		const first = config({ id: 'a', label: 'A' });
@@ -587,6 +644,7 @@ describe('status labels', () => {
 		companion: { kind: 'unknown' },
 		error: null,
 		blockedReason: null,
+		signInNeeded: null,
 		busy: false,
 		...over
 	});
@@ -612,6 +670,7 @@ describe('companion applications', () => {
 		companion: { kind: 'unknown' },
 		error: null,
 		blockedReason: null,
+		signInNeeded: null,
 		busy: false,
 		...over
 	});

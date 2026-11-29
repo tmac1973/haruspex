@@ -26,11 +26,11 @@
 //!
 //! # Auth
 //!
-//! A bearer token or API key the user pastes, stored like every other MCP
-//! secret. A full OAuth authorization-code flow is **out of scope**: a partial
-//! flow that strands someone mid-redirect is worse than an honest "not yet", and
-//! the plan's non-goals rule out OAuth as shared infrastructure.
+//! Either a bearer token or API key the user pastes, stored like every other
+//! MCP secret, or a browser sign-in (`oauth.rs`), whose tokens rmcp's
+//! `AuthClient` adds and refreshes. A server is one or the other, never both.
 
+use rmcp::transport::auth::{AuthClient, AuthorizationManager};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::transport::StreamableHttpClientTransport;
 use std::time::Duration;
@@ -123,24 +123,51 @@ pub fn transport(
     proxy_use: ProxyUse,
 ) -> Result<StreamableHttpClientTransport<reqwest::Client>, String> {
     validate_url(&config.url)?;
-    let client = apply_proxy_with(
+    Ok(StreamableHttpClientTransport::with_client(
+        http_client(proxy, proxy_use)?,
+        transport_config(config),
+    ))
+}
+
+/// [`transport`] for a server the user signed in to (`oauth.rs`). rmcp's
+/// `AuthClient` adds the access token to every request, refreshes it when it
+/// is about to lapse, and retries once with a fresh one when the server
+/// rejects it. A pasted token is not sent alongside.
+pub fn signed_in_transport(
+    config: &HttpConfig,
+    manager: AuthorizationManager,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<StreamableHttpClientTransport<AuthClient<reqwest::Client>>, String> {
+    validate_url(&config.url)?;
+    let mut transport_config = transport_config(config);
+    transport_config.auth_header = None;
+    Ok(StreamableHttpClientTransport::with_client(
+        AuthClient::new(http_client(proxy, proxy_use)?, manager),
+        transport_config,
+    ))
+}
+
+fn http_client(
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> Result<reqwest::Client, String> {
+    apply_proxy_with(
         reqwest::Client::builder().timeout(HTTP_TIMEOUT),
         proxy,
         proxy_use,
     )?
     .build()
-    .map_err(|e| format!("could not create an HTTP client: {e}"))?;
+    .map_err(|e| format!("could not create an HTTP client: {e}"))
+}
 
+fn transport_config(config: &HttpConfig) -> StreamableHttpClientTransportConfig {
     let mut transport_config = StreamableHttpClientTransportConfig::with_uri(config.url.trim());
     transport_config.auth_header = config.auth_header.clone();
     // The 2026-07-28 revision has no session at all, so a modern server will
     // never mint one. Requiring a session would fail every stateless server.
     transport_config.allow_stateless = true;
-
-    Ok(StreamableHttpClientTransport::with_client(
-        client,
-        transport_config,
-    ))
+    transport_config
 }
 
 #[cfg(test)]

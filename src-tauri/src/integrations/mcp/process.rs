@@ -370,6 +370,7 @@ impl McpSupervisor {
         &self,
         id: &str,
         config: &super::http::HttpConfig,
+        signed_in: Option<rmcp::transport::auth::AuthorizationManager>,
         proxy: Option<&crate::proxy::ProxyConfig>,
         proxy_use: crate::proxy::ProxyUse,
     ) -> Result<(), String> {
@@ -400,7 +401,7 @@ impl McpSupervisor {
 
         match tokio::time::timeout(
             timing::NEGOTIATION_DEADLINE,
-            McpSession::connect_http(config, proxy, proxy_use, self.client_for(id)),
+            McpSession::connect_http(config, signed_in, proxy, proxy_use, self.client_for(id)),
         )
         .await
         {

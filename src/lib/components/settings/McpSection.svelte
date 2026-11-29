@@ -247,7 +247,7 @@
 			title="Connect to an MCP server running elsewhere. Nothing is installed."
 			onclick={() => (showRemote = !showRemote)}
 		>
-			{showRemote ? 'Close' : 'Add a server on your network'}
+			{showRemote ? 'Close' : 'Add a remote server'}
 		</button>
 	</div>
 
@@ -280,7 +280,7 @@
 				Token or API key (optional)
 				<input type="password" bind:value={remoteToken} placeholder="Leave blank if none" />
 			</label>
-			<p class="section-help">Servers that sign in through a browser are not supported yet.</p>
+			<p class="section-help">Leave the token blank for a server you sign in to in the browser.</p>
 			<button type="button" disabled={!remoteUrl.trim()} onclick={addRemote}>Add</button>
 		</div>
 	{/if}

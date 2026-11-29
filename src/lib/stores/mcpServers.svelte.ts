@@ -48,6 +48,12 @@ export interface McpRuntimeState {
 	 * report: the fix is to update.
 	 */
 	blockedReason: string | null;
+	/**
+	 * Why the server refused the connection when signing in would fix it.
+	 * Kept apart from `error` like `blockedReason`: the row shows a Sign in
+	 * button, not a failure.
+	 */
+	signInNeeded: string | null;
 	/** True while a start or stop is in flight, so the row can disable itself. */
 	busy: boolean;
 }
@@ -62,12 +68,57 @@ function blank(): McpRuntimeState {
 		companion: { kind: 'unknown' },
 		error: null,
 		blockedReason: null,
+		signInNeeded: null,
 		busy: false
 	};
 }
 
 /** What Rust starts the refusal of a blocked version with (`install.rs`). */
 const BLOCKED_VERSION_PREFIX = 'BLOCKED_VERSION:';
+
+/** What Rust starts a refusal with when signing in would fix it (`oauth.rs`). */
+const SIGN_IN_REQUIRED_PREFIX = 'SIGN_IN_REQUIRED:';
+
+/** The `storedSecrets` key a browser sign-in's tokens are kept under
+ *  (`OAUTH_KEY` in Rust). Rust writes the value; this side only lists it. */
+export const OAUTH_KEY = 'oauth';
+
+/** Whether the user signed in to this remote server in the browser. */
+export function isSignedIn(config: McpServerConfig): boolean {
+	return !!config.storedSecrets?.includes(OAUTH_KEY);
+}
+
+/**
+ * Sign in to a remote server in the browser, then connect.
+ *
+ * Resolves with the config to save, which lists the sign-in's key so that
+ * removing the server deletes its tokens. Rejects when the sign-in failed or
+ * was cancelled; the row shows why.
+ */
+export async function signInMcpServer(config: McpServerConfig): Promise<McpServerConfig> {
+	patch(config.id, { busy: true });
+	try {
+		await invoke('mcp_remote_sign_in', { config, proxy: getSettings().proxy });
+	} finally {
+		patch(config.id, { busy: false });
+	}
+	const storedSecrets = [...(config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY), OAUTH_KEY];
+	return { ...config, storedSecrets };
+}
+
+/** Stop a sign-in that is waiting for the browser. */
+export function cancelMcpSignIn(serverId: string): void {
+	void invoke('mcp_remote_sign_in_cancel', { id: serverId }).catch((e: unknown) =>
+		console.warn('mcp: could not cancel a sign-in:', errMessage(e))
+	);
+}
+
+/** Disconnect a server and forget its sign-in. Resolves with the config to save. */
+export async function signOutMcpServer(config: McpServerConfig): Promise<McpServerConfig> {
+	await stopMcpServer(config.id);
+	await invoke('mcp_remote_sign_out', { id: config.id });
+	return { ...config, storedSecrets: (config.storedSecrets ?? []).filter((k) => k !== OAUTH_KEY) };
+}
 
 const states = $state<Record<string, McpRuntimeState>>({});
 
@@ -140,6 +191,7 @@ export async function startMcpServer(
 		busy: true,
 		error: null,
 		blockedReason: null,
+		signInNeeded: null,
 		status: { type: 'Starting' }
 	});
 	try {
@@ -200,30 +252,41 @@ export async function startMcpServer(
 		// should watch it come up and *then* be told what is still missing.
 		await probeCompanion(config);
 	} catch (e) {
-		const message = errMessage(e);
-		// Withdraw anything a previous run left registered: a half-started
-		// server must not leave callable tools behind.
-		unregisterMcpServer(config.id);
-		if (message.startsWith(BLOCKED_VERSION_PREFIX)) {
-			patch(config.id, {
-				status: STOPPED,
-				connection: null,
-				tools: [],
-				companion: { kind: 'unknown' },
-				error: null,
-				blockedReason: message.slice(BLOCKED_VERSION_PREFIX.length),
-				busy: false
-			});
-			return;
-		}
-		patch(config.id, {
-			status: { type: 'Error', message },
-			connection: null,
-			tools: [],
-			companion: { kind: 'unknown' },
-			error: message,
-			busy: false
+		settleFailedStart(config.id, errMessage(e));
+	}
+}
+
+/**
+ * Land a server whose start failed. A blocked version and a needed sign-in
+ * stop it with the reason the row shows instead of a failure, since each has
+ * a fix of its own (Update, Sign in); anything else is a failure.
+ */
+function settleFailedStart(serverId: string, message: string): void {
+	// Withdraw anything a previous run left registered: a half-started
+	// server must not leave callable tools behind.
+	unregisterMcpServer(serverId);
+	const stopped = {
+		connection: null,
+		tools: [],
+		companion: { kind: 'unknown' } as CompanionStatus,
+		busy: false
+	};
+	if (message.startsWith(BLOCKED_VERSION_PREFIX)) {
+		patch(serverId, {
+			...stopped,
+			status: STOPPED,
+			error: null,
+			blockedReason: message.slice(BLOCKED_VERSION_PREFIX.length)
 		});
+	} else if (message.startsWith(SIGN_IN_REQUIRED_PREFIX)) {
+		patch(serverId, {
+			...stopped,
+			status: STOPPED,
+			error: null,
+			signInNeeded: message.slice(SIGN_IN_REQUIRED_PREFIX.length)
+		});
+	} else {
+		patch(serverId, { ...stopped, status: { type: 'Error', message }, error: message });
 	}
 }
 

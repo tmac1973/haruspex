@@ -206,7 +206,14 @@ impl McpServerConfig {
     /// webview.
     pub async fn resolved(&self) -> Result<McpServerConfig, String> {
         let mut out = self.clone();
-        for key in self.stored_secrets.iter().flatten() {
+        // A sign-in's tokens are read and rewritten by its credential store
+        // (`oauth.rs`) at every refresh, so a copy here would only go stale.
+        for key in self
+            .stored_secrets
+            .iter()
+            .flatten()
+            .filter(|k| *k != super::oauth::OAUTH_KEY)
+        {
             let value = crate::secrets::require(
                 &secret_store_key(&self.id, key),
                 &format!("'{key}' value for {}", self.label),
@@ -252,6 +259,16 @@ impl McpServerConfig {
     /// when it is kept in the secret store.
     pub fn remote_token(&self) -> Option<&str> {
         self.secrets.get(REMOTE_TOKEN_KEY).map(String::as_str)
+    }
+
+    /// Whether the user signed in to this server in the browser. The tokens
+    /// themselves never reach the config; the frontend lists their key once
+    /// the sign-in finished.
+    pub fn signed_in(&self) -> bool {
+        self.stored_secrets
+            .iter()
+            .flatten()
+            .any(|k| k == super::oauth::OAUTH_KEY)
     }
 }
 

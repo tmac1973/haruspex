@@ -25,6 +25,7 @@ pub mod companion;
 pub mod http;
 pub mod install;
 pub mod manifest;
+pub mod oauth;
 pub(crate) use crate::orphans;
 pub mod process;
 pub mod server_config;
