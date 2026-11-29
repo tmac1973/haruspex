@@ -65,6 +65,34 @@ function show(oninstall = vi.fn(), installedEntryIds: string[] = []) {
 const names = () => screen.queryAllByText(/^(GitHub|Notion|Blender)$/).map((el) => el.textContent);
 
 describe('the catalog browser', () => {
+	it("shows a service's terms with a link to them", () => {
+		render(McpCatalogBrowser, {
+			props: {
+				entries: [
+					entry({
+						id: 'suno',
+						name: 'Suno',
+						acquisition: { kind: 'remote', url: 'https://api.suno.com/mcp' },
+						terms: {
+							text: 'Songs from the free plan are for non-commercial use only.',
+							url: 'https://suno.com/terms'
+						}
+					})
+				],
+				installedEntryIds: [],
+				runtimes: null,
+				progress: null,
+				installingId: null,
+				oninstall: () => {},
+				oncancel: () => {}
+			}
+		});
+		screen.getByText(/Songs from the free plan are for non-commercial use only\./);
+		expect(screen.getByRole('link', { name: 'Terms' }).getAttribute('href')).toBe(
+			'https://suno.com/terms'
+		);
+	});
+
 	it('lists every entry with what adding it takes', () => {
 		show();
 		expect(names()).toEqual(['GitHub', 'Notion', 'Blender']);

@@ -191,6 +191,12 @@
 					</p>
 				{/if}
 				{#if setup}<p class="meta">{setup}</p>{/if}
+				{#if entry.terms}
+					<p class="meta">
+						{entry.terms.text}
+						<a href={entry.terms.url} target="_blank" rel="noreferrer">Terms</a>
+					</p>
+				{/if}
 				{#if entry.provenance && !entry.provenance.firstParty}
 					<p class="meta">
 						Community · {entry.provenance.maintainer} · {entry.provenance.license}

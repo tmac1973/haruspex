@@ -444,6 +444,34 @@
         "license": "Hosted service",
         "firstParty": true
       }
+    },
+    {
+      "id": "suno",
+      "name": "Suno",
+      "description": "Make songs from a description, and find the ones in your Suno library. Each song uses your Suno credits.",
+      "homepage": "https://suno.com/mcp",
+      "icon": "music",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://api.suno.com/mcp"
+      },
+      "defaultTools": [
+        "account-usage",
+        "audio-create",
+        "audio-wait",
+        "audio-retrieve",
+        "library-list",
+        "library-search"
+      ],
+      "provenance": {
+        "maintainer": "Suno",
+        "license": "Hosted service",
+        "firstParty": true
+      },
+      "terms": {
+        "text": "Songs from the free plan are for non-commercial use only.",
+        "url": "https://suno.com/terms"
+      }
     }
   ]
 }

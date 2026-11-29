@@ -224,6 +224,7 @@ mod tests {
             companion: None,
             provenance: None,
             blocked_versions: Vec::new(),
+            terms: None,
         }
     }
 

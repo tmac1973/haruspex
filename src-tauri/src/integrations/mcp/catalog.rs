@@ -341,6 +341,22 @@ pub struct CatalogEntry {
     /// old install that is still on disk.
     #[serde(default)]
     pub blocked_versions: Vec<BlockedVersion>,
+    /// Conditions on what the service makes, shown on the catalog card: a
+    /// song from Suno's free plan is for non-commercial use only. Shown,
+    /// not acted on, since the limit depends on the user's plan.
+    #[serde(default)]
+    #[ts(optional)]
+    pub terms: Option<Terms>,
+}
+
+/// A one-sentence summary of a service's terms, and where to read them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct Terms {
+    pub text: String,
+    /// https only, checked at load.
+    pub url: String,
 }
 
 impl CatalogEntry {
@@ -457,6 +473,14 @@ fn validate(catalog: &Catalog) -> Result<(), String> {
         }
         if let Acquisition::Remote { url } = &entry.acquisition {
             validate_remote(entry, url)?;
+        }
+        if let Some(terms) = &entry.terms {
+            if terms.text.trim().is_empty() || !terms.url.starts_with("https://") {
+                return Err(format!(
+                    "entry {}: terms need a summary and an https link",
+                    entry.id
+                ));
+            }
         }
         // A companion entry drives an application holding the user's unsaved
         // work. Saying who wrote it is not optional for those.
@@ -1200,6 +1224,54 @@ mod tests {
     }
 
     #[test]
+    fn the_bundled_suno_entry_makes_songs_only_when_asked() {
+        let catalog = load().unwrap();
+        let suno = catalog.entry("suno").unwrap();
+        assert_eq!(
+            suno.acquisition,
+            Acquisition::Remote {
+                url: "https://api.suno.com/mcp".into()
+            }
+        );
+        // All six among the 61 tools of the live sign-in of 2026-11-29
+        // (#1452). audio-create is the one that writes: it spends credits,
+        // and as it isn't read-only it asks before every run.
+        assert_eq!(
+            suno.default_tools,
+            [
+                "account-usage",
+                "audio-create",
+                "audio-wait",
+                "audio-retrieve",
+                "library-list",
+                "library-search"
+            ]
+        );
+        let terms = suno.terms.as_ref().unwrap();
+        assert!(terms.text.contains("non-commercial"), "{}", terms.text);
+    }
+
+    #[test]
+    fn terms_need_a_summary_and_an_https_link() {
+        let mut entry = hosted("https://mcp.example.test/mcp");
+        entry.terms = Some(Terms {
+            text: "Personal use only.".into(),
+            url: "http://example.test/terms".into(),
+        });
+        assert!(validate_one(entry.clone()).unwrap_err().contains("terms"));
+        entry.terms = Some(Terms {
+            text: " ".into(),
+            url: "https://example.test/terms".into(),
+        });
+        assert!(validate_one(entry.clone()).is_err());
+        entry.terms = Some(Terms {
+            text: "Personal use only.".into(),
+            url: "https://example.test/terms".into(),
+        });
+        assert!(validate_one(entry).is_ok());
+    }
+
+    #[test]
     fn the_bundled_sentry_entry_is_hosted_and_reads_only() {
         let catalog = load().unwrap();
         let sentry = catalog.entry("sentry").unwrap();
@@ -1312,6 +1384,7 @@ mod tests {
             companion: None,
             provenance: None,
             blocked_versions: Vec::new(),
+            terms: None,
         }
     }
 
