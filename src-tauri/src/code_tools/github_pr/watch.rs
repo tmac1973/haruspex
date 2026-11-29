@@ -450,7 +450,7 @@ pub async fn code_pr_poll_now(
 mod tests {
     use super::*;
     use crate::code_tools::github_pr::{
-        AllowedMethods, CommentKind, FoundPr, PrAccess, PrApi, PrRef, PrResult, PrVia,
+        CommentKind, FoundPr, PrAccess, PrApi, PrRef, PrResult, PrVia,
     };
     use crate::server_util::BoxFuture;
     use std::sync::Mutex;
@@ -734,9 +734,6 @@ mod tests {
             _: Option<u64>,
             _: u64,
         ) -> BoxFuture<PrResult<String>> {
-            unreachable!()
-        }
-        fn allowed_methods(&self, _: PrVia, _: String) -> BoxFuture<PrResult<AllowedMethods>> {
             unreachable!()
         }
         fn set_auto_merge(&self, _: PrVia, _: PrSnapshot, _: bool) -> BoxFuture<PrResult<()>> {

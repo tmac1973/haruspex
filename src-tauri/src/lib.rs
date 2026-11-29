@@ -898,6 +898,7 @@ pub fn run() {
             code_tools::github_pr::commands::code_pr_link,
             code_tools::github_pr::commands::code_pr_find,
             code_tools::github_pr::commands::code_pr_unlink,
+            code_tools::github_pr::commands::code_pr_set_auto_merge,
             code_tools::github_pr::watch::code_pr_poll_now,
             code_tools::git::code_git_worktree_remove,
             code_tools::subtask_git::code_subtask_worktree_create,

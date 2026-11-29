@@ -780,11 +780,6 @@ async fn mcp_cannot_auto_merge() {
         c.set_auto_merge(PrVia::Mcp, snap, true).await,
         Err(PrError::NeedsGh)
     );
-    assert_eq!(
-        c.allowed_methods(PrVia::Mcp, "tmac1973/haruspex".into())
-            .await,
-        Err(PrError::NeedsGh)
-    );
 }
 
 #[tokio::test]

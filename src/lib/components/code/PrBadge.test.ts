@@ -64,10 +64,12 @@ function pr(r: CodeSessionPr | null, error: string | null = null) {
 		error,
 		link: vi.fn(async () => {}),
 		unlink: vi.fn(async () => {}),
+		setAutoMerge: vi.fn(async () => {}),
 		pollNow: vi.fn(async () => {})
 	} as unknown as SessionPr & {
 		link: ReturnType<typeof vi.fn>;
 		unlink: ReturnType<typeof vi.fn>;
+		setAutoMerge: ReturnType<typeof vi.fn>;
 		pollNow: ReturnType<typeof vi.fn>;
 	};
 }
@@ -177,6 +179,59 @@ describe('PrBadge', () => {
 		await fireEvent.click(screen.getByTestId('pr-badge'));
 		await fireEvent.click(screen.getByRole('menuitem', { name: 'Unlink' }));
 		expect(p.unlink).toHaveBeenCalled();
+	});
+
+	it('switches auto-merge, and marks the badge while it is on', async () => {
+		const off = pr(row());
+		const { unmount } = render(PrBadge, { pr: off });
+		expect(screen.queryByTestId('pr-auto-merge-mark')).toBeNull();
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		const item = screen.getByRole('menuitemcheckbox', { name: /Auto-merge/ });
+		expect(item.getAttribute('aria-checked')).toBe('false');
+		await fireEvent.click(item);
+		expect(off.setAutoMerge).toHaveBeenCalledWith(true);
+		unmount();
+
+		const on = pr(row({ auto_merge_enabled: true }));
+		render(PrBadge, { pr: on });
+		expect(screen.getByTestId('pr-auto-merge-mark')).not.toBeNull();
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Auto-merge/ }));
+		expect(on.setAutoMerge).toHaveBeenCalledWith(false);
+	});
+
+	it('greys auto-merge out over MCP, names a merge queue, and hides it once merged', async () => {
+		const viaMcp = pr({ ...row(), via: 'mcp' });
+		const first = render(PrBadge, { pr: viaMcp });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		const item = screen.getByRole('menuitemcheckbox', { name: /Auto-merge/ }) as HTMLButtonElement;
+		expect(item.disabled).toBe(true);
+		expect(item.title).toBe('Auto-merge needs gh signed in.');
+		first.unmount();
+
+		const queued = render(PrBadge, { pr: pr(row({ merge_queue_base: true })) });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		expect(screen.getByRole('menuitemcheckbox', { name: /Merge queue/ })).not.toBeNull();
+		queued.unmount();
+
+		render(PrBadge, { pr: pr(row({ state: 'merged' })) });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		expect(screen.queryByRole('menuitemcheckbox')).toBeNull();
+	});
+
+	it('says why GitHub refused', async () => {
+		const p = pr(row());
+		p.setAutoMerge.mockRejectedValue(
+			'It can be merged now, so there is nothing to wait for: merge it on GitHub.'
+		);
+		render(PrBadge, { pr: p });
+		await fireEvent.click(screen.getByTestId('pr-badge'));
+		await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Auto-merge/ }));
+		await tick();
+		expect(mocks.showToast).toHaveBeenCalledWith(
+			"Couldn't change auto-merge: It can be merged now, so there is nothing to wait for: merge it on GitHub.",
+			{ kind: 'error' }
+		);
 	});
 
 	it('asks for a fresh look on window focus, while the PR is open', async () => {

@@ -5,12 +5,14 @@
 //! what its `origin` is, then calls a core function that takes the database
 //! and a [`PrApi`], so the tests run the rules with a fake.
 
+use super::watch::PrWatcher;
 use super::{
     now_rfc3339, parse_pr_url, PrApi, PrApiFactory, PrError, PrRef, PrResult, PrState, PrTarget,
+    PrVia,
 };
 use crate::code_tools::checkout::github_repo;
 use crate::code_tools::git::{self, Place};
-use crate::db::{CodeSessionPr, Database};
+use crate::db::{CodeSessionPr, CodeSessionPrPatch, Database};
 
 /// Where a session's git runs, and its folder there.
 pub(crate) fn session_place(db: &Database, session_id: &str) -> Result<(Place, String), String> {
@@ -117,6 +119,59 @@ pub(crate) async fn find(
         .map(Some)
 }
 
+/// The Auto-merge switch: turn GitHub's auto-merge on or off for the
+/// session's PR (on a merge-queue base, queue it or take it out). Needs gh:
+/// the MCP server has no tool for it. Saves the switch and what GitHub now
+/// says, and returns the row.
+pub(crate) async fn set_auto_merge(
+    db: &Database,
+    api: &dyn PrApi,
+    session_id: &str,
+    enabled: bool,
+) -> PrResult<CodeSessionPr> {
+    let row = db
+        .code_session_pr(session_id)
+        .map_err(PrError::Io)?
+        .ok_or_else(|| PrError::Github("This session has no PR.".into()))?;
+    let pr = PrRef {
+        repo: row.repo.clone(),
+        number: row.number,
+    };
+    // A PR read over MCP may have gh signed in since.
+    let via = match row.via {
+        PrVia::Gh => PrVia::Gh,
+        PrVia::Mcp => api.via(pr.repo.clone()).await?,
+    };
+    if via != PrVia::Gh {
+        return Err(PrError::NeedsGh);
+    }
+    let mut snap = api.snapshot(via, pr).await?;
+    api.set_auto_merge(via, snap.clone(), enabled)
+        .await
+        .map_err(|e| match e {
+            PrError::Github(m) if m.contains("clean status") => PrError::Github(
+                "It can be merged now, so there is nothing to wait for: merge it on GitHub.".into(),
+            ),
+            other => other,
+        })?;
+    // What GitHub now says, until the next poll reads it back.
+    if snap.merge_queue_base {
+        snap.is_merge_queue = enabled;
+    } else {
+        snap.auto_merge_enabled = enabled;
+    }
+    let patch = CodeSessionPrPatch {
+        via: Some(via),
+        auto_merge: Some(enabled),
+        snapshot: Some(snap),
+        next_poll_at: Some(None),
+        ..Default::default()
+    };
+    db.patch_code_session_pr(session_id, &patch)
+        .map_err(PrError::Io)?
+        .ok_or(PrError::NotFound)
+}
+
 // ── Commands ────────────────────────────────────────────────────────────
 
 fn api_for(
@@ -191,6 +246,25 @@ pub async fn code_pr_find(
     .await?)
 }
 
+/// The badge's Auto-merge switch.
+#[tauri::command]
+pub async fn code_pr_set_auto_merge(
+    db: tauri::State<'_, Database>,
+    factory: tauri::State<'_, PrApiFactory>,
+    watcher: tauri::State<'_, std::sync::Arc<PrWatcher>>,
+    session_id: String,
+    enabled: bool,
+) -> Result<CodeSessionPr, String> {
+    let (place, _) = session_place(&db, &session_id)?;
+    let mcp = db
+        .code_session_pr(&session_id)?
+        .and_then(|row| row.mcp_server_id);
+    let api = api_for(&factory, place, &mcp);
+    let row = set_auto_merge(&db, &*api, &session_id, enabled).await?;
+    watcher.nudge();
+    Ok(row)
+}
+
 /// Stop watching the session's PR and forget it.
 #[tauri::command]
 pub async fn code_pr_unlink(
@@ -203,9 +277,7 @@ pub async fn code_pr_unlink(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::code_tools::github_pr::{
-        AllowedMethods, FoundPr, Mergeable, PrAccess, PrSnapshot, PrVia,
-    };
+    use crate::code_tools::github_pr::{FoundPr, Mergeable, PrAccess, PrSnapshot};
     use crate::server_util::BoxFuture;
     use std::sync::Mutex;
 
@@ -215,6 +287,8 @@ mod tests {
         state: PrState,
         author: String,
         found: Option<FoundPr>,
+        merge_queue_base: bool,
+        merge: PrResult<()>,
         calls: Mutex<Vec<String>>,
     }
 
@@ -225,6 +299,8 @@ mod tests {
                 state: PrState::Open,
                 author: "tmac1973".into(),
                 found: None,
+                merge_queue_base: false,
+                merge: Ok(()),
                 calls: Mutex::default(),
             }
         }
@@ -295,7 +371,8 @@ mod tests {
 
         fn snapshot(&self, _via: PrVia, pr: PrRef) -> BoxFuture<PrResult<PrSnapshot>> {
             self.note("snapshot");
-            let s = snap(pr, self.state, &self.author);
+            let mut s = snap(pr, self.state, &self.author);
+            s.merge_queue_base = self.merge_queue_base;
             Box::pin(async move { Ok(s) })
         }
 
@@ -309,21 +386,15 @@ mod tests {
             unreachable!()
         }
 
-        fn allowed_methods(
-            &self,
-            _via: PrVia,
-            _repo: String,
-        ) -> BoxFuture<PrResult<AllowedMethods>> {
-            unreachable!()
-        }
-
         fn set_auto_merge(
             &self,
-            _via: PrVia,
+            via: PrVia,
             _snap: PrSnapshot,
-            _on: bool,
+            on: bool,
         ) -> BoxFuture<PrResult<()>> {
-            unreachable!()
+            self.note(&format!("auto-merge {via:?} {on}"));
+            let r = self.merge.clone();
+            Box::pin(async move { r })
         }
     }
 
@@ -549,5 +620,100 @@ mod tests {
         .unwrap()
         .expect("found by branch");
         assert_eq!(found.number, row.number);
+    }
+
+    // ── Auto-merge ──────────────────────────────────────────────────────
+
+    async fn bound(db: &Database, id: &str, via: PrVia) {
+        link(db, &FakeApi::open(), id, URL, None, origin())
+            .await
+            .unwrap();
+        db.patch_code_session_pr(
+            id,
+            &CodeSessionPrPatch {
+                via: Some(via),
+                next_poll_at: Some(Some("2026-11-28T12:05:00Z".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn auto_merge_on_and_off_over_gh() {
+        let (db, id) = db_with_session();
+        bound(&db, &id, PrVia::Gh).await;
+        let api = FakeApi::open();
+        let row = set_auto_merge(&db, &api, &id, true).await.unwrap();
+        assert!(row.auto_merge);
+        assert!(row.snapshot.as_ref().unwrap().auto_merge_enabled);
+        assert_eq!(row.next_poll_at, None, "polled again at once");
+        assert_eq!(api.calls(), ["snapshot", "auto-merge Gh true"]);
+
+        let row = set_auto_merge(&db, &api, &id, false).await.unwrap();
+        assert!(!row.auto_merge);
+        assert!(!row.snapshot.unwrap().auto_merge_enabled);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_on_a_queue_base_queues_it() {
+        let (db, id) = db_with_session();
+        bound(&db, &id, PrVia::Gh).await;
+        let api = FakeApi {
+            merge_queue_base: true,
+            ..FakeApi::open()
+        };
+        let snap = set_auto_merge(&db, &api, &id, true)
+            .await
+            .unwrap()
+            .snapshot
+            .unwrap();
+        assert!(snap.is_merge_queue && !snap.auto_merge_enabled);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_needs_gh() {
+        let (db, id) = db_with_session();
+        bound(&db, &id, PrVia::Mcp).await;
+        let still_mcp = FakeApi {
+            via: Ok(PrVia::Mcp),
+            ..FakeApi::open()
+        };
+        assert_eq!(
+            set_auto_merge(&db, &still_mcp, &id, true).await,
+            Err(PrError::NeedsGh)
+        );
+        assert!(!db.code_session_pr(&id).unwrap().unwrap().auto_merge);
+
+        // Signed in to gh since: it switches over and turns it on.
+        let gh_now = FakeApi::open();
+        let row = set_auto_merge(&db, &gh_now, &id, true).await.unwrap();
+        assert_eq!(row.via, PrVia::Gh);
+        assert!(row.auto_merge);
+        assert_eq!(gh_now.calls(), ["via", "snapshot", "auto-merge Gh true"]);
+    }
+
+    #[tokio::test]
+    async fn auto_merge_refusals_say_why() {
+        let (db, id) = db_with_session();
+        assert!(matches!(
+            set_auto_merge(&db, &FakeApi::open(), &id, true).await,
+            Err(PrError::Github(_))
+        ));
+        bound(&db, &id, PrVia::Gh).await;
+        let clean = FakeApi {
+            merge: Err(PrError::Github(
+                "Pull request Pull request is in clean status (enablePullRequestAutoMerge)".into(),
+            )),
+            ..FakeApi::open()
+        };
+        assert_eq!(
+            set_auto_merge(&db, &clean, &id, true).await,
+            Err(PrError::Github(
+                "It can be merged now, so there is nothing to wait for: merge it on GitHub.".into()
+            ))
+        );
+        let row = db.code_session_pr(&id).unwrap().unwrap();
+        assert!(!row.auto_merge, "nothing saved when GitHub refuses");
     }
 }
