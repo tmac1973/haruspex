@@ -1,6 +1,6 @@
 ---
 title: Pull requests in Code sessions
-description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, its notifications, and what it doesn't do.
+description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, auto-merge, its notifications, and what it doesn't do.
 ---
 
 # Pull requests in Code sessions
@@ -32,7 +32,15 @@ The dot is the PR's state, worst first:
 
 Point at the badge for the PR's title, its state, whether it was read through `gh` or the MCP server, and when it was last checked. A faded dot means the last check couldn't reach GitHub, and the tooltip says why.
 
-Click the badge for **Open on GitHub**, the failing checks (click one to open its log on GitHub), and **Unlink**.
+Click the badge for **Open on GitHub**, **Auto-merge**, the failing checks (click one to open its log on GitHub), and **Unlink**.
+
+## Merge it when the checks pass
+
+Tick **Auto-merge** in the badge's menu and GitHub merges the PR once its required checks pass, using the first method the repository allows: squash, then a merge commit, then rebase. A **⇣** after the number shows it is on. Untick it to turn it off. It is GitHub's own auto-merge, so turning it on or off on github.com shows here too, and it keeps working while Haruspex is closed.
+
+When the base branch merges through a merge queue, the item reads **Merge queue** and adds the PR to the queue or takes it out.
+
+It needs `gh` signed in: over the GitHub MCP server the item is greyed out. On GitHub, the repository must allow it: its Settings → General → **Allow auto-merge**. A PR that can already be merged has nothing to wait for, so the item says to merge it on GitHub.
 
 ## How often it checks
 
@@ -52,7 +60,7 @@ Each comes once: a check that keeps failing on the same push doesn't notify agai
 
 ## What it doesn't do
 
-- It doesn't fix failures, answer comments or merge the PR. Ask the agent, or merge on GitHub.
+- It doesn't fix failures or answer comments. Ask the agent.
 - It only knows github.com, not GitHub Enterprise, GitLab or other forges.
 - It doesn't check while Haruspex is closed or the computer sleeps. It catches up when the app starts again.
 - A session on another computer shows no badge here. That computer's Haruspex follows its PR.

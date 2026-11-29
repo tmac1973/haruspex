@@ -55,6 +55,23 @@ export function failingChecks(row: CodeSessionPr): PrCheck[] {
 	return row.snapshot?.checks.filter((c) => c.state === 'failure') ?? [];
 }
 
+/**
+ * GitHub's auto-merge is on (on a merge-queue base: the PR is queued, or
+ * will be). Read from what GitHub says, so a change made on github.com shows.
+ */
+export function autoMergeOn(row: CodeSessionPr): boolean {
+	const snap = row.snapshot;
+	if (!snap) return row.auto_merge;
+	return snap.merge_queue_base
+		? snap.is_merge_queue || snap.auto_merge_enabled
+		: snap.auto_merge_enabled;
+}
+
+/** Why the Auto-merge switch can't be used, or null. */
+export function autoMergeBlocked(row: CodeSessionPr): string | null {
+	return row.via === 'gh' ? null : 'Auto-merge needs gh signed in.';
+}
+
 const STATE_WORDS: Record<PrBadgeState, string> = {
 	pending: 'Checks running',
 	passed: 'All checks passed',
@@ -165,6 +182,14 @@ export class SessionPr {
 			mcpServerId: mcpServerId()
 		});
 		this.error = null;
+	}
+
+	/** The Auto-merge switch. Throws GitHub's reason in one sentence. */
+	async setAutoMerge(enabled: boolean): Promise<void> {
+		this.row = await invoke<CodeSessionPr>('code_pr_set_auto_merge', {
+			sessionId: this.sessionId,
+			enabled
+		});
 	}
 
 	async unlink(): Promise<void> {

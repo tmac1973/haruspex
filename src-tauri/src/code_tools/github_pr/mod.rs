@@ -270,7 +270,6 @@ pub trait PrApi: Send + Sync {
         run_id: Option<u64>,
         job_id: u64,
     ) -> BoxFuture<PrResult<String>>;
-    fn allowed_methods(&self, via: PrVia, repo: String) -> BoxFuture<PrResult<AllowedMethods>>;
     /// Turn GitHub's auto-merge on or off, from a snapshot read just before:
     /// on a queue base, on queues the PR, and off takes a queued PR out.
     fn set_auto_merge(&self, via: PrVia, snap: PrSnapshot, on: bool) -> BoxFuture<PrResult<()>>;
@@ -387,16 +386,6 @@ impl PrApi for PrClient {
             match via {
                 PrVia::Gh => gh::failed_log(&*gh, &repo, job_id).await,
                 PrVia::Mcp => mcp::failed_log(&*mcp?, &repo, run_id, job_id).await,
-            }
-        })
-    }
-
-    fn allowed_methods(&self, via: PrVia, repo: String) -> BoxFuture<PrResult<AllowedMethods>> {
-        let gh = self.gh.clone();
-        Box::pin(async move {
-            match via {
-                PrVia::Gh => gh::allowed_methods(&*gh, &repo).await,
-                PrVia::Mcp => Err(PrError::NeedsGh),
             }
         })
     }

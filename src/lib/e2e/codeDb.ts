@@ -262,6 +262,13 @@ export const CODE_DB: Record<string, Handler> = {
 		return null;
 	},
 	code_pr_poll_now: () => null,
+	code_pr_set_auto_merge: (a) => {
+		const pr = prs.get(String(a?.sessionId));
+		if (!pr) throw new Error('This session has no PR.');
+		pr.auto_merge = Boolean(a?.enabled);
+		pr.snapshot.auto_merge_enabled = pr.auto_merge;
+		return pr;
+	},
 	code_git_switch: (a) => {
 		if (git.changed > 0)
 			throw new Error('error: Your local changes would be overwritten by checkout');

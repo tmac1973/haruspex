@@ -111,6 +111,7 @@ export const IPC = {
 	code_pr_get: 'code_pr_get',
 	code_pr_link: 'code_pr_link',
 	code_pr_poll_now: 'code_pr_poll_now',
+	code_pr_set_auto_merge: 'code_pr_set_auto_merge',
 	code_pr_unlink: 'code_pr_unlink',
 	code_resolve_folder: 'code_resolve_folder',
 	code_search_candidates: 'code_search_candidates',

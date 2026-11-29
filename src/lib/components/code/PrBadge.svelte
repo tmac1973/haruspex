@@ -2,13 +2,16 @@
 	/**
 	 * The session's pull request in its header (#1391): `#123` with a dot for
 	 * its checks, or **Link PR…** when none is bound. The menu opens it on
-	 * GitHub, lists failing checks, and unlinks it.
+	 * GitHub, switches GitHub's auto-merge, lists failing checks, and unlinks
+	 * it.
 	 *
 	 * The row comes from the watcher in Rust; window focus asks it to look
 	 * again.
 	 */
 	import { onMount, tick } from 'svelte';
 	import {
+		autoMergeBlocked,
+		autoMergeOn,
 		badgeState,
 		badgeTitle,
 		failingChecks,
@@ -24,6 +27,9 @@
 	const row = $derived(pr.row);
 	const dot = $derived(row ? badgeState(row) : null);
 	const failing = $derived(row ? failingChecks(row) : []);
+	const merging = $derived(row ? autoMergeOn(row) : false);
+	const mergeBlocked = $derived(row ? autoMergeBlocked(row) : null);
+	const queue = $derived(!!row?.snapshot?.merge_queue_base);
 
 	let open = $state(false);
 	let url = $state('');
@@ -59,6 +65,18 @@
 			open = false;
 		} catch (e) {
 			linkError = errMessage(e);
+		} finally {
+			working = false;
+		}
+	}
+
+	async function toggleAutoMerge() {
+		if (mergeBlocked || working) return;
+		working = true;
+		try {
+			await pr.setAutoMerge(!merging);
+		} catch (e) {
+			showToast(`Couldn't change auto-merge: ${errMessage(e)}`, { kind: 'error' });
 		} finally {
 			working = false;
 		}
@@ -103,6 +121,9 @@
 		>
 			<span class="dot {dot}" class:stale={!!pr.error} aria-hidden="true"></span>
 			<span class="num">#{row.number}</span>
+			{#if merging && isOpen(row)}
+				<span class="auto" data-testid="pr-auto-merge-mark" aria-label="auto-merge on">⇣</span>
+			{/if}
 		</button>
 	{:else}
 		<button
@@ -121,6 +142,23 @@
 		<div class="menu" role="menu" data-testid="pr-menu">
 			{#if row}
 				<button role="menuitem" onclick={() => visit(row.url)}>Open on GitHub</button>
+				{#if isOpen(row)}
+					<button
+						role="menuitemcheckbox"
+						class="switch"
+						aria-checked={merging}
+						disabled={!!mergeBlocked || working}
+						title={mergeBlocked ??
+							(queue
+								? 'Add this PR to its base branch’s merge queue.'
+								: 'GitHub merges this PR once its required checks pass.')}
+						onclick={toggleAutoMerge}
+					>
+						<span class="tick" aria-hidden="true">{merging ? '✓' : ''}</span>{queue
+							? 'Merge queue'
+							: 'Auto-merge'}
+					</button>
+				{/if}
 				{#if failing.length > 0}
 					<div class="sep"></div>
 					<p class="label">Failing</p>
@@ -191,6 +229,11 @@
 		font-weight: 500;
 	}
 
+	.auto {
+		font-size: 0.7rem;
+		color: #8250df;
+	}
+
 	.pr.closed .num {
 		text-decoration: line-through;
 	}
@@ -236,7 +279,8 @@
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 	}
 
-	.menu button[role='menuitem'] {
+	.menu button[role='menuitem'],
+	.menu button[role='menuitemcheckbox'] {
 		display: block;
 		width: 100%;
 		padding: 5px 8px;
@@ -252,7 +296,8 @@
 		white-space: nowrap;
 	}
 
-	.menu button[role='menuitem']:hover:not(:disabled) {
+	.menu button[role='menuitem']:hover:not(:disabled),
+	.menu button[role='menuitemcheckbox']:hover:not(:disabled) {
 		background: var(--bg-secondary);
 	}
 
@@ -263,6 +308,12 @@
 
 	.check {
 		font-family: var(--font-mono, monospace);
+	}
+
+	.tick {
+		display: inline-block;
+		width: 16px;
+		color: var(--accent);
 	}
 
 	.label {

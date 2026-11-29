@@ -15,8 +15,8 @@ pub mod checkpoints;
 pub mod claims;
 pub mod folders;
 pub mod git;
-// Auto-merge (phase 06 of #1391) and failed-job logs (phase 07) have no
-// callers yet; the last of those phases drops this.
+// The failed-job logs (phase 07 of #1391) have no caller yet; that phase
+// drops this.
 #[allow(dead_code)]
 pub mod github_pr;
 pub mod job;

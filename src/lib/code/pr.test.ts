@@ -11,6 +11,8 @@ vi.mock('#lib/home/github.ts', () => ({ githubServer: () => mocks.server }));
 
 import {
 	SessionPr,
+	autoMergeBlocked,
+	autoMergeOn,
 	badgeState,
 	badgeTitle,
 	failingChecks,
@@ -150,6 +152,32 @@ describe('badgeTitle', () => {
 		expect(lines[4]).toBe('gh took too long.');
 		const viaMcp = { ...row(), via: 'mcp' as const };
 		expect(badgeTitle(viaMcp, null)).toContain('Checked via the GitHub MCP server');
+	});
+});
+
+describe('auto-merge', () => {
+	it('reads what GitHub says', () => {
+		expect(autoMergeOn(row({ auto_merge_enabled: true }))).toBe(true);
+		expect(autoMergeOn(row())).toBe(false);
+		expect(autoMergeOn({ ...row(null), auto_merge: true })).toBe(true);
+		expect(autoMergeOn(row({ merge_queue_base: true, is_merge_queue: true }))).toBe(true);
+		expect(autoMergeOn(row({ merge_queue_base: true }))).toBe(false);
+	});
+
+	it('needs gh', () => {
+		expect(autoMergeBlocked(row())).toBe(null);
+		expect(autoMergeBlocked({ ...row(), via: 'mcp' })).toBe('Auto-merge needs gh signed in.');
+	});
+
+	it('switches through Rust', async () => {
+		route({ code_pr_set_auto_merge: row({ auto_merge_enabled: true }) });
+		const pr = new SessionPr('s1');
+		await pr.setAutoMerge(true);
+		expect(mocks.invoke).toHaveBeenCalledWith('code_pr_set_auto_merge', {
+			sessionId: 's1',
+			enabled: true
+		});
+		expect(pr.row && autoMergeOn(pr.row)).toBe(true);
 	});
 });
 
