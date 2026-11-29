@@ -1,6 +1,6 @@
 ---
 title: Pull requests in Code sessions
-description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, and what it doesn't do.
+description: The PR badge in a Code session's header — how a session finds the pull request it opened, linking one by hand, what the badge shows, its notifications, and what it doesn't do.
 ---
 
 # Pull requests in Code sessions
@@ -38,10 +38,21 @@ Click the badge for **Open on GitHub**, the failing checks (click one to open it
 
 Haruspex checks a PR every minute while its checks run, and for half an hour after anything changes. After that it checks every five minutes. It also checks when the window comes back into focus, and after a turn that ran `git push` or `gh pr`. It keeps checking while the window is hidden to the tray.
 
+## Get told when it changes
+
+Haruspex sends a desktop notification when a PR:
+
+- is merged, or closed without merging;
+- passes every check;
+- fails a check (it names the first one);
+- gets a merge conflict;
+- gets a comment from anyone but you, bots included.
+
+Each comes once: a check that keeps failing on the same push doesn't notify again, and the comments already on a PR when it is bound don't notify at all. They arrive while the window is hidden to the tray too. To turn them off, use your desktop's notification settings for Haruspex.
+
 ## What it doesn't do
 
 - It doesn't fix failures, answer comments or merge the PR. Ask the agent, or merge on GitHub.
-- It doesn't send notifications yet.
 - It only knows github.com, not GitHub Enterprise, GitLab or other forges.
 - It doesn't check while Haruspex is closed or the computer sleeps. It catches up when the app starts again.
 - A session on another computer shows no badge here. That computer's Haruspex follows its PR.
