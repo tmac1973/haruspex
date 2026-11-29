@@ -5,6 +5,7 @@ import type { CommandSpec } from "./CommandSpec";
 import type { Companion } from "./Companion";
 import type { Provenance } from "./Provenance";
 import type { SetupStep } from "./SetupStep";
+import type { Terms } from "./Terms";
 
 /**
  * One vetted server.
@@ -36,4 +37,10 @@ provenance: Provenance | null,
  * problem. Checked against what is installed, so a release can stop an
  * old install that is still on disk.
  */
-blockedVersions: Array<BlockedVersion>, };
+blockedVersions: Array<BlockedVersion>, 
+/**
+ * Conditions on what the service makes, shown on the catalog card: a
+ * song from Suno's free plan is for non-commercial use only. Shown,
+ * not acted on, since the limit depends on the user's plan.
+ */
+terms?: Terms, };

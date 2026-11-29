@@ -173,3 +173,21 @@ The box fills a phrase at a time: "delete that" removes the phrase about tomatoe
 <!-- media: chat box filling during constant listening, with the glowing microphone ring -->
 
 Read more: voice
+
+## Make a song with Suno
+
+Add Suno from the catalog's sign-in servers and approve Haruspex on Suno's page. The assistant can then write a song description, make the song with Suno, and find songs in your Suno library. It asks before each song, since each one uses your Suno credits.
+
+Tab: Chat
+Required settings: Settings → MCP servers → Add from the catalog → Suno → Add, then Sign in
+
+Prompt:
+
+> Make a 90-second upbeat synth-pop song about a cat who runs a bakery, and tell me how many credits I have left.
+
+Example output:
+
+The assistant asks before calling Suno's song tool, waits for the song, and answers with its title and a link to it in your Suno library, then your remaining credits.
+<!-- media: Chat with the Suno approval prompt and the finished song's link, beside the signed-in Suno server card -->
+
+Read more: mcp-servers

@@ -9,7 +9,7 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
 
@@ -25,7 +25,7 @@ Each server has **Tools**, a switch per tool. Catalog servers start with a recom
 
 A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there and it connects. Haruspex keeps the sign-in in its secret store and renews it on its own.
 
-**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). If it doesn't, the card says so, and you remove Haruspex in the service's own settings.
+**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). If it doesn't, the card says so, and you remove Haruspex in the service's own settings. Suno answers as if it ended access but kept it in a test, so remove Haruspex in your Suno account too.
 
 Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
 
