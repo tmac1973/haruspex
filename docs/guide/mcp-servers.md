@@ -9,7 +9,7 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
 - **Add a server on this computer** runs an MCP program you already have.
 - **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
 

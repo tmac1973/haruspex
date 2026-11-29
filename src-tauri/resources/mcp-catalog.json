@@ -392,6 +392,32 @@
         "license": "Hosted service",
         "firstParty": true
       }
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "description": "Find and read the issues, projects, cycles and documents in your Linear workspace.",
+      "homepage": "https://linear.app/docs/mcp",
+      "icon": "checklist",
+      "acquisition": {
+        "kind": "remote",
+        "url": "https://mcp.linear.app/mcp"
+      },
+      "defaultTools": [
+        "list_issues",
+        "get_issue",
+        "list_comments",
+        "list_projects",
+        "get_project",
+        "list_cycles",
+        "list_teams",
+        "get_document"
+      ],
+      "provenance": {
+        "maintainer": "Linear",
+        "license": "Hosted service",
+        "firstParty": true
+      }
     }
   ]
 }
