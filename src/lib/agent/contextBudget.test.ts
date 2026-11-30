@@ -913,3 +913,82 @@ describe('trimming with a recall archive', () => {
 		expect(archive.size).toBe(1);
 	});
 });
+
+describe('dropping a long turn keeps what the user read and chose', () => {
+	const round = (i: number, text: string, name = 'fetch_url'): ChatMessage => ({
+		role: 'assistant',
+		content: text,
+		tool_calls: [{ id: `c${i}`, type: 'function', function: { name, arguments: '{}' } }]
+	});
+	const answer = 'No, I have not run out of turns. I stopped to check in.';
+
+	/** A turn that answers its question, asks the user, then does a lot of tool work. */
+	function longTurn(): ChatMessage[] {
+		const msgs: ChatMessage[] = [
+			sys('system prompt'),
+			user('Plan the library.'),
+			asst('Earlier answer ' + 'e'.repeat(3000)),
+			user('are you saying you ran out of turns?'),
+			round(0, answer, 'ask_user_question'),
+			tool('The user chose: keep going and automerge.', 'c0'),
+			round(1, 'Understood. I will keep going.')
+		];
+		// Small results, which a stub would not shrink: only a drop makes room.
+		msgs.push(tool('ok ' + 'c'.repeat(100), 'c1'));
+		for (let i = 2; i < 300; i++) {
+			msgs.push(round(i, ''));
+			msgs.push(tool('ok ' + 'c'.repeat(100), `c${i}`));
+		}
+		return msgs;
+	}
+
+	it('keeps the text of a dropped round as a plain assistant message', () => {
+		const msgs = longTurn();
+		const info = fitMessagesToBudget(msgs, 32768, { reserveOutput: 16384 });
+		expect(info!.droppedTurns).toBeGreaterThan(0);
+		expect(info!.forced).toBe(false);
+		const kept = msgs.find((m) => m.content === 'Understood. I will keep going.');
+		expect(kept).toEqual({ role: 'assistant', content: 'Understood. I will keep going.' });
+		// Its result went with the call.
+		expect(msgs.some((m) => m.tool_call_id === 'c1')).toBe(false);
+	});
+
+	it("keeps an ask_user_question round and the user's answer whole", () => {
+		const msgs = longTurn();
+		fitMessagesToBudget(msgs, 32768, { reserveOutput: 16384 });
+		const ask = msgs.findIndex((m) => m.tool_calls?.[0]?.id === 'c0');
+		expect(msgs[ask].content).toBe(answer);
+		expect(msgs[ask + 1]).toEqual(tool('The user chose: keep going and automerge.', 'c0'));
+	});
+
+	it('still drops older turns, which ended on their own answer', () => {
+		const msgs = longTurn();
+		fitMessagesToBudget(msgs, 32768, { reserveOutput: 16384 });
+		expect(msgs.some((m) => String(m.content).startsWith('Earlier answer'))).toBe(false);
+	});
+
+	it("never stubs the user's answer to a question", () => {
+		const msgs = longTurn();
+		msgs[7] = tool('page ' + 'c'.repeat(3000), 'c1');
+		trimOldToolMessages(msgs);
+		expect(msgs.find((m) => m.tool_call_id === 'c0')!.content).toBe(
+			'The user chose: keep going and automerge.'
+		);
+		expect(String(msgs.find((m) => m.tool_call_id === 'c1')!.content)).toMatch(/^\[Trimmed/);
+	});
+
+	it('drops the kept texts too, oldest first, when they alone keep it over', () => {
+		const msgs: ChatMessage[] = [sys('system prompt'), user('Write the report.')];
+		for (let i = 0; i < 20; i++) {
+			msgs.push(round(i, `t${i} ` + 'b'.repeat(3000)));
+			msgs.push(tool('page ' + 'c'.repeat(300), `c${i}`));
+		}
+		const info = fitMessagesToBudget(msgs, 32768, { reserveOutput: 16384 });
+		expect(info!.droppedTurns).toBeGreaterThan(0);
+		expect(info!.forced).toBe(false);
+		const texts = msgs.filter((m) => m.role === 'assistant').map((m) => String(m.content));
+		// The oldest went first.
+		expect(texts.some((t) => t.startsWith('t0 '))).toBe(false);
+		expect(texts.some((t) => t.startsWith('t19 '))).toBe(true);
+	});
+});

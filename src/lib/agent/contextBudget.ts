@@ -83,6 +83,9 @@ const DROP_TARGET_FRACTION = 0.8;
 // Fixed text, without a count: it sits in the system message, so a count
 // that changed with each drop changed the very start of the prompt.
 export const DROPPED_TURNS_NOTE = '[Older messages were dropped to fit the context window.]';
+// The tool whose round holds a question to the user and their answer. That
+// answer is a decision the rest of the turn follows, so no cut takes it.
+const ASK_USER_TOOL = 'ask_user_question';
 
 /**
  * With an archive (a turn that offers `recall_result`), the stub keeps the result's
@@ -139,7 +142,10 @@ function trimCandidates(messages: ChatMessage[]): TrimCandidate[] {
 		// A loaded skill is instructions the turn is still following. Stubbing
 		// it would leave the model working without them and nothing to show it.
 		if (holdsSkillContent(text)) continue;
-		const recalled = callFor(messages, idx)?.function.name === RECALL_TOOL;
+		const name = callFor(messages, idx)?.function.name;
+		// The user's answer to a question: a decision, not a result to fetch again.
+		if (name === ASK_USER_TOOL) continue;
+		const recalled = name === RECALL_TOOL;
 		out.push({ idx, text, tokens: messageTokens(messages[idx]), recalled });
 	}
 	return out;
@@ -521,11 +527,15 @@ function dropOldestTurns(
 	);
 	const keep = new Set(nonSystemIdx.slice(nonSystemIdx.length - protectedCount));
 	if (latestUser >= 0) keep.add(latestUser);
-	const toRemove = pickDrops(messages, nonSystemIdx, keep, target, tools);
+	const { toRemove, texts } = pickDrops(messages, nonSystemIdx, keep, latestUser, target, tools);
 	const dropped = toRemove.size;
 	if (dropped === 0) return 0;
 
-	const kept = messages.filter((_, i) => !toRemove.has(i));
+	const kept = messages.flatMap((m, i) => {
+		if (!toRemove.has(i)) return [m];
+		const text = texts.get(i);
+		return text ? [text] : [];
+	});
 	sanitizeOrphanToolResults(kept);
 
 	// Note the drop in the prompt. Crucially we must NOT introduce a second
@@ -553,15 +563,26 @@ function dropOldestTurns(
  * round of tool calls goes whole, and never with any of it in `keep`: dropping
  * a parallel round's calls message orphaned every result, protected ones too,
  * and the model read them all again (#1022).
+ *
+ * Two things a drop must not take from the turn in progress (after
+ * `latestUser`), or the model answers the question again and forgets what
+ * the user chose:
+ *  - the text a round's calls message carries, which the user has read and
+ *    which may be the whole answer to the question. The round goes, and
+ *    `texts` holds that text as a plain assistant message to put in its place.
+ *    If the prompt is still over `target`, those texts go too, oldest first.
+ *  - an `ask_user_question` round, whose result is the user's decision.
  */
 function pickDrops(
 	messages: ChatMessage[],
 	order: number[],
 	keep: Set<number>,
+	latestUser: number,
 	target: number,
 	tools?: ToolDefinition[]
-): Set<number> {
+): { toRemove: Set<number>; texts: Map<number, ChatMessage> } {
 	const toRemove = new Set<number>();
+	const texts = new Map<number, ChatMessage>();
 	// A running subtotal: re-estimating the survivors each pass was O(n²).
 	let running = estimateMessagesTokens(messages, tools);
 	for (const idx of order) {
@@ -569,10 +590,33 @@ function pickDrops(
 		if (toRemove.has(idx)) continue;
 		const unit = droppingUnit(messages, idx);
 		if (unit.some((i) => keep.has(i))) continue;
+		if (latestUser >= 0 && idx > latestUser && unit.some((i) => asksUser(messages[i]))) continue;
 		for (const i of unit) {
 			toRemove.add(i);
 			running -= messageTokens(messages[i]);
+			const text = i > latestUser ? readText(messages[i]) : null;
+			if (text) {
+				texts.set(i, text);
+				running += messageTokens(text);
+			}
 		}
 	}
-	return toRemove;
+	for (const [i, text] of texts) {
+		if (running <= target) break;
+		texts.delete(i);
+		running -= messageTokens(text);
+	}
+	return { toRemove, texts };
+}
+
+/** Whether `m` calls `ask_user_question`. */
+function asksUser(m: ChatMessage): boolean {
+	return !!m.tool_calls?.some((c) => c.function.name === ASK_USER_TOOL);
+}
+
+/** A calls message's text as a plain assistant message, or null when it has none. */
+function readText(m: ChatMessage): ChatMessage | null {
+	if (m.role !== 'assistant' || !m.tool_calls?.length) return null;
+	const text = messageText(m.content).trim();
+	return text ? { role: 'assistant', content: text } : null;
 }
