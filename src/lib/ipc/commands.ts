@@ -603,6 +603,7 @@ export const IPC = {
 	tts_synthesize_and_play: 'tts_synthesize_and_play',
 	tts_synthesize_to_cache: 'tts_synthesize_to_cache',
 	video_binaries_status: 'video_binaries_status',
+	video_cache_webm: 'video_cache_webm',
 	video_encoders_test: 'video_encoders_test',
 	video_episode_ensure: 'video_episode_ensure',
 	video_frames: 'video_frames',

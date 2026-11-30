@@ -115,6 +115,10 @@ function depsFor(
 			});
 			return { name: basename(rel) || 'speech.wav', hash: stored.hash };
 		},
+		release: async (handle) => {
+			const backend = videoBackendForEntry(videoEntryForHandle(handle));
+			await backend?.release?.(handle);
+		},
 		resume: (handle, req, opts) => {
 			const entry = videoEntryForHandle(handle);
 			const backend = videoBackendForEntry(entry);

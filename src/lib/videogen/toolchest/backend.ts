@@ -13,6 +13,9 @@
  * since toolchest's meta doesn't say which sets make one.
  */
 
+import { invoke } from '@tauri-apps/api/core';
+import type { StoredAudio } from '#lib/ipc/gen/StoredAudio.ts';
+import { videoOverrides } from '#lib/video/binaries.ts';
 import type { ToolchestInstance } from '#lib/toolchest/models.ts';
 import {
 	ToolchestError,
@@ -66,6 +69,11 @@ export interface VideoJob extends JobLike {
 	height: number;
 	frames: number;
 	fps: number;
+	/** A continuation's new part alone: `/v1/videos/jobs/<id>/segment`. */
+	segmentUrl: string | null;
+	segmentFrames: number;
+	/** The server kept the latent, so the job can be continued. */
+	kept: boolean;
 	error: string | null;
 }
 
@@ -81,6 +89,7 @@ export function readVideoJob(v: unknown): VideoJob | null {
 	const progress = obj(j.progress);
 	const video = obj(j.video);
 	const url = text(video.url);
+	const segment = text(video.segment_url);
 	const error = obj(j.error);
 	return {
 		id: j.id,
@@ -98,6 +107,9 @@ export function readVideoJob(v: unknown): VideoJob | null {
 		height: int(video.height),
 		frames: int(video.frames),
 		fps: int(video.fps),
+		segmentUrl: segment.startsWith('/') ? segment : null,
+		segmentFrames: int(video.segment_frames),
+		kept: video.kept === true,
 		error: text(j.error) || text(error.message) || null
 	};
 }
@@ -126,16 +138,27 @@ export function videoProgressOf(job: VideoJob): VideoProgress {
 	};
 }
 
-/** The job request: JSON, or a form's text fields when a picture goes with it. */
+/**
+ * The job request: JSON, or a form's text fields when a picture goes with it.
+ * A kept clip and a continuation come only as AVI: DGL writes sound into
+ * nothing else.
+ */
 export function buildVideoBody(req: VideoRequest, model: string): Json {
+	const chained = !!(req.keep || req.continueFrom);
 	const body: Json = {
 		model,
 		prompt: req.prompt.trim(),
 		size: `${req.width}x${req.height}`,
 		fps: req.fps,
 		seed: req.seed,
-		output_format: 'webm'
+		output_format: chained ? 'avi' : 'webm'
 	};
+	if (req.continueFrom) {
+		body.continue_from = req.continueFrom.jobId;
+		body.overlap_frames = req.continueFrom.overlapFrames;
+	} else if (req.keep) {
+		body.keep_latent = true;
+	}
 	// With speech and no length asked for, the server follows the speech.
 	if (!(req.audio && req.followAudio)) body.frames = req.frames;
 	if (req.negativePrompt?.trim()) body.negative_prompt = req.negativePrompt.trim();
@@ -145,10 +168,14 @@ export function buildVideoBody(req: VideoRequest, model: string): Json {
 /** The pictures (from the image cache) and speech (from the audio cache) a request sends as form parts. */
 export function videoFiles(req: VideoRequest) {
 	const files = [];
-	for (const [field, image] of [
-		['start_image', req.startImage],
-		['end_image', req.endImage]
-	] as const) {
+	// A continuation starts from its source's last second, and takes no picture.
+	const pictures = req.continueFrom
+		? []
+		: ([
+				['start_image', req.startImage],
+				['end_image', req.endImage]
+			] as const);
+	for (const [field, image] of pictures) {
 		if (image) {
 			files.push({
 				field,
@@ -185,19 +212,24 @@ async function finish(
 			onJob: (j) => opts.onProgress?.(videoProgressOf(j))
 		})
 	);
-	if (!job.videoUrl) throw new ToolchestError('rejected', 'llama-toolchest gave no video.');
+	// A continuation's `video.url` is the whole video so far; its new part is the segment.
+	const path = req.continueFrom ? job.segmentUrl : job.videoUrl;
+	if (!path) throw new ToolchestError('rejected', 'llama-toolchest gave no video.');
 	opts.onProgress?.({ phase: 'saving' });
-	const stored = await storeJobFile(cfg, job.videoUrl, job.mime, {
+	const keep = {
 		title: req.title,
 		conversationId: opts.conversationId,
 		codeSessionId: opts.codeSessionId
-	});
-	removeJob(cfg, ROUTES.job(job.id));
+	};
+	let stored = await storeJobFile(cfg, path, job.mime, keep);
+	if (stored.mime === AVI) stored = await asWebm(stored.hash, keep);
+	// A kept clip stays on the server until the clip that continues it is made.
+	if (!req.keep) removeJob(cfg, ROUTES.job(job.id));
 	// A clip that follows speech is as long as the speech, not `req.frames` (#1317).
 	const made = await whatWasMade(stored.hash, {
 		width: job.width || req.width,
 		height: job.height || req.height,
-		frames: job.frames || req.frames,
+		frames: (req.continueFrom ? job.segmentFrames : job.frames) || req.frames,
 		fps: job.fps || req.fps
 	});
 	return {
@@ -206,8 +238,26 @@ async function finish(
 		mime: stored.mime,
 		...made,
 		seed: req.seed,
-		model
+		model,
+		...(req.keep && job.kept ? { kept: true } : {}),
+		...(req.continueFrom ? { continued: true } : {})
 	};
+}
+
+const AVI = 'video/x-msvideo';
+
+/** An AVI from the cache as WebM, which the webview plays. */
+function asWebm(
+	hash: string,
+	keep: { title?: string; conversationId?: string; codeSessionId?: string }
+): Promise<StoredAudio> {
+	return invoke<StoredAudio>('video_cache_webm', {
+		hash,
+		title: keep.title || null,
+		conversationId: keep.conversationId ?? null,
+		codeSessionId: keep.codeSessionId ?? null,
+		overrides: videoOverrides()
+	});
 }
 
 /** The upscale job's text fields. */
@@ -316,7 +366,7 @@ async function upscaleOn(
 /** Toolchest's error as a video backend's, so routing knows which ones to pass over. */
 function asVideoError(e: unknown): unknown {
 	if (!(e instanceof ToolchestError)) return e;
-	return new VideoBackendError(e.kind, e.message, { status: e.status });
+	return new VideoBackendError(e.kind, e.message, { status: e.status, code: e.code });
 }
 
 async function mapped<T>(run: () => Promise<T>): Promise<T> {
@@ -379,6 +429,14 @@ export function toolchestVideoFor(entry: VideoModelEntry): VideoBackend {
 				});
 				return finish(cfg, created, entry.name, req, opts);
 			}),
+		release: async (handle) => {
+			try {
+				const cfg = await server.configFor(handle.baseUrl, handle.keyId);
+				removeJob(cfg, ROUTES.job(handle.id));
+			} catch (e) {
+				console.warn('kept clip not released', e);
+			}
+		},
 		resume: (handle, req, opts = {}) =>
 			mapped(async () => {
 				const cfg = await server.configFor(handle.baseUrl, handle.keyId);

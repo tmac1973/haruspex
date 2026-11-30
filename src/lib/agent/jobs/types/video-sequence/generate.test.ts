@@ -1,8 +1,14 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { clipPath, makeOrder, runGenerate, type GenerateDeps, type GenerateRun } from './generate';
-import { planClips } from '#lib/sequence/spec/plan.ts';
+import { fallbackFrames, planClips, type GenerateItem } from '#lib/sequence/spec/plan.ts';
 import { itemKeys, type ClipProgress } from '#lib/sequence/spec/progress.ts';
-import { LTX_MODEL, S2V_10S, foxSpec, presenterSpec } from '#lib/testing/sequenceSpecs.ts';
+import {
+	LTX_CONTINUE_MODEL,
+	LTX_MODEL,
+	S2V_10S,
+	foxSpec,
+	presenterSpec
+} from '#lib/testing/sequenceSpecs.ts';
 import type { VideoRequest, VideoResult } from '#lib/videogen/types.ts';
 import type { SequenceSpec } from '#lib/sequence/spec/types.ts';
 
@@ -389,5 +395,114 @@ describe('runGenerate', () => {
 		).rejects.toThrow(/could not start the model for clip snow-01 after 4 tries/);
 		expect(paused).toHaveLength(3);
 		expect(run.clips['snow-01'].status).toBe('pending');
+	});
+});
+
+describe('runGenerate on a model that continues clips', () => {
+	/** Ten seconds of snow, no re-anchors: three clips on LTX-2.5. */
+	function snowRun(clips: Record<string, ClipProgress> = {}): GenerateRun {
+		const spec = foxSpec();
+		spec.sections = [{ ...spec.sections[0], seconds: 10 } as SequenceSpec['sections'][number]];
+		spec.joins = [];
+		spec.reanchor_every = 0;
+		const plan = planClips(spec, LTX_CONTINUE_MODEL, true);
+		return { plan, keys: itemKeys(spec, plan), clips, stills: { snow: 'keyframes/snow.png' } };
+	}
+
+	/** A server that keeps and continues clips, and refuses with `refuse` when it returns a code. */
+	function continuing(
+		released: string[],
+		refuse: (req: VideoRequest) => string | null = () => null
+	) {
+		return deps({
+			generate: async (req, opts) => {
+				opts.onHandle?.({
+					backend: 'llama-toolchest',
+					baseUrl: 'b',
+					id: `job-${req.title}`,
+					model: 'ltx',
+					keyId: ''
+				});
+				const code = refuse(req);
+				if (code) throw Object.assign(new Error(`refused: ${code}`), { code });
+				requests.push(req);
+				return {
+					...result(req),
+					...(req.keep ? { kept: true } : {}),
+					...(req.continueFrom ? { continued: true } : {})
+				};
+			},
+			release: async (h) => void released.push(h.id)
+		});
+	}
+
+	it('keeps each clip and continues the next from it, then lets go of it', async () => {
+		const released: string[] = [];
+		const run = snowRun();
+		const items = run.plan.items as GenerateItem[];
+		expect(items.map((i) => i.id)).toEqual(['snow-01', 'snow-02', 'snow-03']);
+		await runGenerate(run, continuing(released));
+		expect(requests[0]).toMatchObject({
+			keep: true,
+			startImage: { hash: 'hash:keyframes/snow.png' }
+		});
+		expect(requests[0].continueFrom).toBeUndefined();
+		expect(requests[1]).toMatchObject({
+			keep: true,
+			frames: items[1].frames,
+			continueFrom: { jobId: 'job-snow-01', overlapFrames: 25 }
+		});
+		expect(requests[1].startImage).toBeUndefined();
+		expect(requests[1].prompt.startsWith('The shot carries on without a cut.')).toBe(true);
+		expect(requests[2].keep).toBeUndefined();
+		expect(requests[2].continueFrom?.jobId).toBe('job-snow-02');
+		expect(released).toEqual(['job-snow-01', 'job-snow-02']);
+		expect(run.clips['snow-02']).toMatchObject({ status: 'done', continued: true });
+		expect(run.clips['snow-01'].kept).toBeUndefined();
+	});
+
+	it('starts from the last frame when the server will not continue', async () => {
+		const run = snowRun();
+		const items = run.plan.items as GenerateItem[];
+		await runGenerate(
+			run,
+			continuing([], (req) => (req.continueFrom ? 'source_not_found' : null))
+		);
+		const second = requests.find((r) => r.title === 'snow-02')!;
+		expect(second.continueFrom).toBeUndefined();
+		expect(second.startImage?.hash).toBe('hash:.haruspex/stills/snow-01-last.png');
+		expect(second.frames).toBe(fallbackFrames(items[1]));
+		expect(second.prompt).toBe(items[1].prompt);
+		expect(run.clips['snow-02'].continued).toBeUndefined();
+	});
+
+	it('stops keeping clips when the build cannot, and chains by last frame', async () => {
+		const run = snowRun();
+		await runGenerate(
+			run,
+			continuing([], (req) => (req.keep ? 'backend_unavailable' : null))
+		);
+		expect(requests.map((r) => r.title)).toEqual(['snow-01', 'snow-02', 'snow-03']);
+		expect(requests.some((r) => r.keep || r.continueFrom)).toBe(false);
+		expect(requests[1].startImage?.hash).toBe('hash:.haruspex/stills/snow-01-last.png');
+	});
+
+	it('goes by last frame from a clip an earlier run made without keeping it', async () => {
+		const first = snowRun();
+		disk.add('generated/snow-01.webm');
+		const run = snowRun({
+			'snow-01': {
+				key: first.keys['snow-01'],
+				status: 'done',
+				file: 'generated/snow-01.webm',
+				hasAudio: true
+			}
+		});
+		await runGenerate(run, continuing([]));
+		expect(requests[0].title).toBe('snow-02');
+		expect(requests[0].continueFrom).toBeUndefined();
+		// Kept itself, so the clip after it continues.
+		expect(requests[0].keep).toBe(true);
+		expect(requests[1].continueFrom?.jobId).toBe('job-snow-02');
 	});
 });

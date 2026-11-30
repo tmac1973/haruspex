@@ -108,9 +108,11 @@ function instanceText(model: PickedModel): string {
 	const { limits, frameStep } = model.caps;
 	const longest = fitClip(limits, model.entry.name, { seconds: 1e6, portrait: false }, frameStep);
 	const can = (c: string) => capabilityWords(model.caps).includes(c);
+	const secs = longest.frames / longest.fps;
 	const lines = [
 		`Video model: ${model.entry.name}, ${longest.width}×${longest.height} at ${longest.fps} fps.`,
-		`Its longest clip is ${(longest.frames / longest.fps).toFixed(1)} s; longer sections are made of several clips, each continuing from the last.`,
+		`Its longest clip is ${secs.toFixed(1)} s; longer sections are made of several clips, each continuing from the last.`,
+		...continueLines(model.caps, secs, longest.fps),
 		can('start_image') ? 'It can start a clip from a picture.' : 'It cannot start from a picture.',
 		can('end_image')
 			? 'It can end a clip on a picture, so transitions between sections work.'
@@ -118,6 +120,26 @@ function instanceText(model: PickedModel): string {
 		can('text') ? 'It can make a clip from a prompt alone.' : 'It needs a picture to start from.'
 	];
 	return lines.join('\n');
+}
+
+/**
+ * On a model that continues clips with their sound, how to write words into
+ * a generated section: its prompt goes to each of its clips, so quoted words
+ * are said in the first one only, and that clip should end in silence for
+ * the next to carry on cleanly.
+ */
+function continueLines(caps: PickedModel['caps'], secs: number, fps: number): string[] {
+	if (!caps.continue) return [];
+	const lines = [
+		'Each clip after the first carries on from the last second of the one before, picture and sound, so motion carries across the joins.'
+	];
+	if (caps.sound) {
+		const room = Math.max(1, Math.floor(secs - caps.continue.overlapFrames / fps));
+		lines.push(
+			`A generated section's prompt is used for each of its clips. Words someone says go in double quotes, and are said in its first clip only: keep them under ${room} s, so that clip ends in silence.`
+		);
+	}
+	return lines;
 }
 
 /** What the model is told about speaking sections. */

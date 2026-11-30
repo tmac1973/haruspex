@@ -8,7 +8,7 @@
  * resets it and every clip chained after it, and nothing else. A keyframe's
  * key covers the style and its section's prompt.
  */
-import type { VideoJobHandle } from '#lib/videogen/types.ts';
+import type { HeldSpeech, VideoJobHandle } from '#lib/videogen/types.ts';
 import type { ClipPlan, PlanItem, StartRef, EndRef } from '#lib/sequence/spec/plan.ts';
 import type { SequenceSpec } from '#lib/sequence/spec/types.ts';
 
@@ -26,6 +26,12 @@ export interface ClipProgress {
 	/** How long it took to make, in seconds. */
 	secs?: number;
 	check?: { ok: boolean; problem?: string };
+	/** It continued the clip before it: the file is its new part alone. */
+	continued?: boolean;
+	/** The server keeps its latent for the clip that continues it. */
+	kept?: VideoJobHandle;
+	/** What its last second says, when the server reported it. */
+	held?: HeldSpeech;
 }
 
 export interface FileProgress {

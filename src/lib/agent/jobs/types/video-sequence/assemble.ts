@@ -14,7 +14,12 @@ import type { CutItemSpec } from '#lib/ipc/gen/CutItemSpec.ts';
 import type { CutSpec } from '#lib/ipc/gen/CutSpec.ts';
 import type { Fit } from '#lib/ipc/gen/Fit.ts';
 import type { Format } from '#lib/ipc/gen/Format.ts';
-import type { ClipPlan, GenerateItem, PlanItem } from '#lib/sequence/spec/plan.ts';
+import {
+	newFrames,
+	type ClipPlan,
+	type GenerateItem,
+	type PlanItem
+} from '#lib/sequence/spec/plan.ts';
 import type { SoundMade } from '#lib/agent/jobs/types/video-sequence/sound.ts';
 import type { SequenceSpec } from '#lib/sequence/spec/types.ts';
 
@@ -25,6 +30,8 @@ export interface ClipOnDisk {
 	/** Relative to the episode folder. */
 	file: string;
 	hasAudio?: boolean;
+	/** It continued the clip before it: the file is its new part alone. */
+	continued?: boolean;
 }
 
 /** An existing clip, as the episode probe saw it. */
@@ -55,7 +62,7 @@ export const WINDOW_CROSSFADE = 0.3;
 
 function lengthOf(item: PlanItem, fps: number, existing: Record<string, ExistingClip>): number {
 	if (item.kind === 'generate' && item.audio) return speechSecs(item);
-	if (item.kind === 'generate') return (item.frames - (item.trimFirstFrame ? 1 : 0)) / fps;
+	if (item.kind === 'generate') return newFrames(item) / fps;
 	const end = item.out_secs ?? existing[item.path]?.secs ?? 0;
 	return Math.max(0, end - (item.in_secs ?? 0));
 }
@@ -190,7 +197,8 @@ function generatedItem(
 	return {
 		...blankItem(),
 		path: clip.file,
-		inFrame: item.trimFirstFrame ? 1 : null,
+		// A continuation's file holds only its new frames; by last frame it repeats one.
+		inFrame: item.trimFirstFrame && !clip.continued ? 1 : null,
 		crossfadeSecs: crossfade || null,
 		fit: fitFor(input.plan.width, input.plan.height, input.format),
 		gainRanges: mute ? [{ fromSecs: 0, toSecs: secs, gainDb: -70 }] : null

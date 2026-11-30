@@ -21,12 +21,19 @@ export type VideoBackendErrorKind =
 export class VideoBackendError extends Error {
 	readonly kind: VideoBackendErrorKind;
 	readonly status?: number;
+	/** The server's own error code, when it gave one (llama-toolchest's `error.code`). */
+	readonly code?: string;
 
-	constructor(kind: VideoBackendErrorKind, message: string, opts: { status?: number } = {}) {
+	constructor(
+		kind: VideoBackendErrorKind,
+		message: string,
+		opts: { status?: number; code?: string } = {}
+	) {
 		super(message);
 		this.name = 'VideoBackendError';
 		this.kind = kind;
 		this.status = opts.status;
+		this.code = opts.code;
 	}
 }
 
@@ -43,6 +50,11 @@ export interface VideoBackend {
 		req: VideoRequest,
 		opts?: VideoGenerateOptions
 	): Promise<VideoResult>;
+	/**
+	 * Let go of a kept clip the server holds for a continuation, once
+	 * nothing will continue it. Never throws.
+	 */
+	release?(handle: VideoJobHandle): Promise<void>;
 	/** The models the server offers, for Settings' dropdown. */
 	models?(signal?: AbortSignal): Promise<ModelOption[]>;
 	/**

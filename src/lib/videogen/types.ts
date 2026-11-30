@@ -6,7 +6,7 @@
  */
 
 import type { GenerationEntry } from '#lib/generation/entry.ts';
-import type { VideoLimits, VupscaleLimits } from '#lib/toolchest/models.ts';
+import type { VideoContinue, VideoLimits, VupscaleLimits } from '#lib/toolchest/models.ts';
 
 /** A server kind that can make clips. */
 export type VideoBackendKind = 'llama-toolchest' | 'comfyui' | 'openrouter';
@@ -32,6 +32,11 @@ export interface VideoCaps {
 	 */
 	references?: boolean;
 	limits: VideoLimits;
+	/**
+	 * It continues a kept clip from its last second, picture and sound
+	 * (llama-toolchest's `continue`). Absent when it can't.
+	 */
+	continue?: VideoContinue;
 	/** Frame counts are `frameStep × n + 1`: 4 for Wan, 8 for LTX. */
 	frameStep: number;
 	/** Empty when the backend doesn't say. */
@@ -72,6 +77,14 @@ export interface VideoRequest {
 	audio?: { name: string; hash: string };
 	/** Send no length: the server makes the clip as long as `audio`. */
 	followAudio?: boolean;
+	/** Keep the clip's latent on the server, so a later clip can continue it. */
+	keep?: boolean;
+	/**
+	 * Continue a kept clip: the server job that made it, and how many of its
+	 * last frames the new clip holds. It takes no start or end picture, and
+	 * the result is the new part alone.
+	 */
+	continueFrom?: { jobId: string; overlapFrames: number };
 }
 
 /** A video upscaler on a server, and what it takes. */
@@ -127,7 +140,22 @@ export interface VideoResult {
 	hasAudio: boolean;
 	/** What it cost in US dollars, from a backend that charges and said so (OpenRouter). */
 	costUsd?: number;
+	/** The server kept the clip's latent, so a later clip can continue it. */
+	kept?: boolean;
+	/** A continuation: the result is its new part alone, the held frames left out. */
+	continued?: boolean;
+	/**
+	 * What its last second says, from a server that reports it, for the
+	 * prompt of the clip that continues it. Absent when unknown.
+	 */
+	held?: HeldSpeech;
 }
+
+/**
+ * The speech in a kept clip's last second, which a continuation holds:
+ * `words` is exactly what is said there.
+ */
+export type HeldSpeech = { kind: 'silent' } | { kind: 'words'; text: string } | { kind: 'unknown' };
 
 /**
  * A job a server holds, as `onHandle` reports it: enough to follow it to its

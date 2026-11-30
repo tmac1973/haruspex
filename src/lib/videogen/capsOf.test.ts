@@ -59,6 +59,23 @@ describe('capsFromInstance', () => {
 		).toMatchObject({ speech: true, needsSpeech: true, text: false });
 	});
 
+	it('continues clips only where the capability and its block are both listed', () => {
+		const block = { overlapFrames: 25, overlapStep: 8 };
+		const withBlock = { ...limits, continue: block };
+		expect(
+			capsFromInstance(
+				instance({ id: 'ltx25', capabilities: ['text', 'continue'], video: withBlock })
+			)?.continue
+		).toEqual(block);
+		expect(
+			capsFromInstance(instance({ id: 'ltx25', capabilities: ['text'], video: withBlock }))
+				?.continue
+		).toBeUndefined();
+		expect(
+			capsFromInstance(instance({ id: 'ltx25', capabilities: ['continue'] }))?.continue
+		).toBeUndefined();
+	});
+
 	it('is null for an instance that makes no video', () => {
 		expect(capsFromInstance(instance({ video: null }))).toBeNull();
 	});
