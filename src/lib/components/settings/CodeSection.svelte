@@ -4,7 +4,13 @@
 	 * in the Shell's Full access. The keys predate the Code tab and kept their
 	 * names when they moved here from Settings → Shell.
 	 */
-	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
+	import {
+		clampStepLimit,
+		getSettings,
+		MAX_MAX_ITERATIONS,
+		MIN_MAX_ITERATIONS,
+		updateSettings
+	} from '#lib/stores/settings.ts';
 	import { clampInt } from '#lib/utils/clampInt.ts';
 	import { agentPowershell } from '#lib/code/powershell.ts';
 	import type { AgentPowershell } from '#lib/ipc/gen/AgentPowershell.ts';
@@ -13,6 +19,7 @@
 
 	let codeRunCommandTimeoutSecs = $state(getSettings().codeRunCommandTimeoutSecs);
 	let codeMaxIterations = $state(getSettings().codeMaxIterations);
+	let codeMaxIterationsEnabled = $state(getSettings().codeMaxIterationsEnabled);
 	let codeAutoApprove = $state(getSettings().codeAutoApprove);
 	let codePrFixTries = $state(getSettings().codePrFixTries);
 	let codeBgLogCapMb = $state(getSettings().codeBgLogCapMb);
@@ -32,8 +39,11 @@
 		updateSettings({ codeRunCommandTimeoutSecs });
 	}
 	function persistMaxIterations() {
-		codeMaxIterations = clampInt(codeMaxIterations, 5, 200);
+		codeMaxIterations = clampStepLimit(codeMaxIterations, 40);
 		updateSettings({ codeMaxIterations });
+	}
+	function persistMaxIterationsEnabled() {
+		updateSettings({ codeMaxIterationsEnabled });
 	}
 	function persistFixTries() {
 		codePrFixTries = clampInt(codePrFixTries, 1, 10);
@@ -85,22 +95,34 @@
 
 <section class="settings-section">
 	<h2>Max steps per task</h2>
+	<label class="toggle-row">
+		<input
+			type="checkbox"
+			bind:checked={codeMaxIterationsEnabled}
+			onchange={persistMaxIterationsEnabled}
+		/>
+		<span>Limit steps per task</span>
+	</label>
 	<label
 		class="row"
-		title="Each tool call or model reply is a step. Raise it if the agent is told to wrap up before it finishes. 5–200."
+		title="Each tool call or model reply is a step. {MIN_MAX_ITERATIONS}–{MAX_MAX_ITERATIONS}."
 	>
 		<input
 			type="number"
-			min="5"
-			max="200"
-			step="5"
+			min={MIN_MAX_ITERATIONS}
+			max={MAX_MAX_ITERATIONS}
+			step="1"
+			disabled={!codeMaxIterationsEnabled}
 			bind:value={codeMaxIterations}
 			onblur={persistMaxIterations}
 			onkeydown={(e) => e.key === 'Enter' && persistMaxIterations()}
 		/>
 		<span>steps</span>
 	</label>
-	<p class="help">How many steps the agent takes before it has to stop and report.</p>
+	<p class="help">
+		When off, the agent runs until finished (pausing only if stuck). When on, it pauses at this step
+		count to ask whether to continue or wrap up.
+	</p>
 </section>
 
 <section class="settings-section">
@@ -253,6 +275,15 @@
 
 	input[type='number']:focus {
 		border-color: var(--accent);
+	}
+
+	input[type='number']:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.toggle-row + .row {
+		margin-top: 10px;
 	}
 
 	textarea {

@@ -34,11 +34,18 @@ import {
 } from '#lib/api.ts';
 import type { ShellContextResponse } from '#lib/ipc/gen/ShellContextResponse.ts';
 import type { InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
-import type { SearchStep, AgentStopReason } from '#lib/agent/loop.ts';
+import type {
+	AgentStopReason,
+	CheckpointDecision,
+	CheckpointEvent,
+	SearchStep,
+	SteeringMessage
+} from '#lib/agent/loop.ts';
+import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
 import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
 import { describeContextManaged } from '#lib/agent/contextBudget.ts';
 import { logDebug } from '#lib/debugLog.ts';
-import { getSettings } from '#lib/stores/settings.ts';
+import { getSettings, shellTurnMaxIterations } from '#lib/stores/settings.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { remapIndexedRecords } from '#lib/agent/compaction.ts';
@@ -211,6 +218,13 @@ export class ShellSession {
 	// Transient notice when the pre-send guard reduced history to fit the
 	// model's context window. Cleared at the start of each turn.
 	contextNotice = $state<string | null>(null);
+	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
+	checkpoint = $state<CheckpointEvent | null>(null);
+	/** Checkpoint steering delivered during the active turn (shown live until commit). */
+	liveSteering = $state<SteeringMessage[]>([]);
+	private checkpointGate = new CheckpointGate((e) => {
+		this.checkpoint = e;
+	});
 	/**
 	 * The summary standing in for the thread's older turns
 	 * (`shell/compaction.ts`). The thread itself keeps every message.
@@ -498,7 +512,13 @@ export class ShellSession {
 	};
 
 	cancelTurn = (): void => {
+		this.checkpointGate.cancel();
 		this.abortController?.abort();
+	};
+
+	/** Resolve an active mid-turn step-limit or stuckness checkpoint. */
+	resolveCheckpoint = (decision: CheckpointDecision): void => {
+		this.checkpointGate.resolve(decision);
 	};
 
 	/**
@@ -749,10 +769,11 @@ export class ShellSession {
 		added: ChatMessage[],
 		result: { finalText: string; rawText: string; stopReason: AgentStopReason },
 		lastCallStats: { durationMs: number; completionTokens: number } | null,
-		turnStartedAt: number
+		turnStartedAt: number,
+		steered?: ReadonlySet<ChatMessage>
 	): void {
 		const toolPairs = added.filter(
-			(m) => m.role === 'tool' || (m.role === 'assistant' && m.tool_calls)
+			(m) => m.role === 'tool' || (m.role === 'assistant' && m.tool_calls) || steered?.has(m)
 		);
 		const wroteAgentsMd = toolPairs.some((m) =>
 			m.tool_calls?.some((c) => c.function?.name === 'write_agents_md')
@@ -959,6 +980,8 @@ export class ShellSession {
 		// What the loop appends to `turnMessages`. Not a slice of it from its
 		// pre-turn length: the context fit drops old turns from its front.
 		const added: ChatMessage[] = [];
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const steered = new Set<ChatMessage>();
 
 		this.abortController = new AbortController();
 		const signal = this.abortController.signal;
@@ -987,7 +1010,7 @@ export class ShellSession {
 				// shellMode): the same tools Code mode had.
 				codeMode: this.fullAccess,
 				skills,
-				maxIterations: getSettings().shellMaxIterations,
+				maxIterations: shellTurnMaxIterations(getSettings()),
 				codeAutoApprove: getSettings().codeAutoApprove,
 				thinkingEnabled: this.thinkingEnabled,
 				// Full access is the "write me a whole file" path, so it gets the
@@ -1015,6 +1038,11 @@ export class ShellSession {
 					if (info.kind === 'fit') this.contextNotice = describeContextManaged(info);
 				},
 				onMessageAdded: (m) => added.push(m),
+				onCheckpoint: (event) => this.checkpointGate.prompt(event, signal),
+				onSteering: (steers) => {
+					for (const m of added.slice(-steers.length)) steered.add(m);
+					this.liveSteering = [...this.liveSteering, ...steers];
+				},
 				onToolStart: (call) => {
 					this.searchSteps = [...this.searchSteps, newRunningStep(call)];
 				},
@@ -1025,7 +1053,7 @@ export class ShellSession {
 					this.searchSteps = markStepDone(this.searchSteps, call, result, thumbDataUrl, artifacts);
 				}
 			});
-			this.recordAssistantTurn(added, result, lastCallStats, turnStartedAt);
+			this.recordAssistantTurn(added, result, lastCallStats, turnStartedAt, steered);
 		} catch (e) {
 			const msg = errMessage(e);
 			if (msg.includes('Aborted')) {
@@ -1035,6 +1063,8 @@ export class ShellSession {
 				logDebug('shell', 'submit failed', { error: msg });
 			}
 		} finally {
+			this.checkpointGate.cancel();
+			this.liveSteering = [];
 			this.streamingContent = '';
 			this.searchSteps = [];
 			this.isSubmitting = false;

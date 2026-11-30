@@ -193,17 +193,20 @@ async function writeFileBeforeWrapUp(ctx: LoopContext, nudges: NudgeState): Prom
 	if (calls.length > 0) await executeToolCalls(ctx, nudges, calls, response);
 }
 
-/**
- * Final synthesis when the iteration cap was hit — push a "now answer
- * from what you have" nudge if any tool ran, then stream the answer
- * without offering tools. Called from runAgentLoop after the for-loop
- * exits without an iteration returning 'complete'.
- */
+function wrapUpPrompt(ctx: LoopContext): string {
+	if (ctx.shellMode) {
+		return 'Wrap up now using what you have found so far. If your investigation is incomplete, briefly say so and suggest the next command or file the user could share with you to continue.';
+	}
+	if (ctx.codeMode) {
+		return 'Tools are switched off for this wrap-up. Summarize the changes you actually made so far, any checks or tests you ran, and what remains to be done. Claim only changes made by your earlier tool calls.';
+	}
+	return 'The research budget for this turn is spent and tools are switched off: a tool call now is discarded and the user sees nothing. Write your answer to the user as plain text now, from what you have found, and say what you could not confirm. Nothing more gets saved or changed this turn: claim only the changes your earlier tool calls made, and name what is still to do.';
+}
 export async function runMaxIterationsFinalSynthesis(
 	ctx: LoopContext,
 	state: LoopState,
 	nudges: NudgeState,
-	stopReason: 'max_iterations' | 'forced_stop'
+	stopReason: 'max_iterations' | 'forced_stop' | 'complete'
 ): Promise<void> {
 	logDebug('agent', `branch=max-iterations reached`, {
 		maxIterations: ctx.maxIterations,
@@ -232,10 +235,7 @@ export async function runMaxIterationsFinalSynthesis(
 		// It also says nothing more gets saved: a notebook chat that ran out
 		// of steps between finding item links and writing them listed the
 		// links and said it had added them to the table.
-		const finalPrompt = ctx.shellMode
-			? 'Wrap up now using what you have found so far. If your investigation is incomplete, briefly say so and suggest the next command or file the user could share with you to continue.'
-			: 'The research budget for this turn is spent and tools are switched off: a tool call now is discarded and the user sees nothing. Write your answer to the user as plain text now, from what you have found, and say what you could not confirm. Nothing more gets saved or changed this turn: claim only the changes your earlier tool calls made, and name what is still to do.';
-		appendMessage(ctx, { role: 'user', content: automaticCheck(finalPrompt) });
+		appendMessage(ctx, { role: 'user', content: automaticCheck(wrapUpPrompt(ctx)) });
 	}
 	// Reasoning off: the thinking happened over the whole turn, and this call
 	// writes it up. With it on, a model at the end of a long research turn

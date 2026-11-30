@@ -84,6 +84,21 @@ export function deliverSteering(ctx: LoopContext, iteration: number): void {
 }
 
 /**
+ * Deliver an explicit steering message (e.g. from a mid-turn checkpoint).
+ * Returns true if the message was non-empty and delivered, false otherwise.
+ */
+export function deliverExplicitSteering(
+	ctx: LoopContext,
+	steering: SteeringMessage,
+	iteration: number
+): boolean {
+	const valid = queuedSteering(() => [steering]);
+	if (valid.length === 0) return false;
+	appendSteering(ctx, valid, iteration);
+	return true;
+}
+
+/**
  * Steering must never be held past the turn. When some is queued at the point
  * the model would finish, show the
  * answer it gave (through the stream callback, without a finish reason),

@@ -18,6 +18,7 @@ import { coveredTools } from '#lib/skills/turn.ts';
 import type { AgentLoopOptions } from '#lib/agent/loop.ts';
 import type { HeldSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { splitAttachedAudio } from '#lib/audio/attached.ts';
+import { StucknessState, type StuckEvent } from '#lib/agent/loop/stuckness.ts';
 
 // Trim older tool results when the prompt about to be sent crosses this
 // fraction of the window. Lower than the conversation-level compaction
@@ -124,6 +125,10 @@ export class LoopState {
 	 * to the budget.
 	 */
 	steeringContinue = false;
+	/** Per-turn cross-tool stuckness / doom-loop detector. */
+	stuckness = new StucknessState();
+	/** Set when an iteration broke due to stuckness (read by the driver). */
+	stuckEvent: StuckEvent | null = null;
 }
 
 /**
@@ -206,7 +211,8 @@ export interface LoopContext {
 	userAudio: string[];
 	filesWrittenThisTurn: Set<string>;
 	filesRewritableThisTurn: Set<string>;
-	maxIterations: number;
+	/** Iteration budget for this turn; null = unlimited. */
+	maxIterations: number | null;
 	/** Tool the turn must finish with; forced via tool_choice. null = none. */
 	forceFinalTool: string | null;
 	/** Remote backend override for every model call this turn; null = Settings. */
@@ -386,7 +392,7 @@ export function buildLoopContext(options: AgentLoopOptions): LoopContext {
 		userAudio: latestUserAudio(options.messages),
 		filesWrittenThisTurn: new Set(),
 		filesRewritableThisTurn: new Set(),
-		maxIterations: options.maxIterations ?? 8,
+		maxIterations: options.maxIterations === undefined ? 8 : options.maxIterations,
 		forceFinalTool: options.forceFinalTool ?? null,
 		backend: options.backend ?? null,
 		descriptor,

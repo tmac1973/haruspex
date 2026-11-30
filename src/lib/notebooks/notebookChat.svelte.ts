@@ -10,6 +10,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { ChatMessage } from '#lib/api.ts';
 import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop.ts';
+import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { getDisplayLabel } from '#lib/agent/tools/registry.ts';
 import { NOTEBOOK_NOTES } from '#lib/agent/tools/_familyNotes.ts';
@@ -20,7 +22,7 @@ import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db
 import * as api from '#lib/notebooks/api.ts';
 import { chatWorkingDir } from '#lib/notebooks/chatFolder.ts';
 import { emitNotebookChanged } from '#lib/stores/notebooks.svelte.ts';
-import { getSettings, notebookChatMaxIterations } from '#lib/stores/settings.ts';
+import { clampStepLimit, getSettings, notebookChatMaxIterations } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /** How much of the notebook's outline goes in each turn's prompt. */
@@ -42,9 +44,24 @@ interface ChatState {
 	step: string | null;
 	error: string | null;
 	abort: AbortController | null;
+	checkpoint: CheckpointEvent | null;
 }
 
 const chats = $state<Record<string, ChatState>>({});
+// Non-reactive per-notebook checkpoint gates (kept outside `$state` proxy).
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const gates = new Map<string, CheckpointGate>();
+
+function gateFor(notebookId: string): CheckpointGate {
+	let g = gates.get(notebookId);
+	if (!g) {
+		g = new CheckpointGate((event) => {
+			if (chats[notebookId]) chats[notebookId].checkpoint = event;
+		});
+		gates.set(notebookId, g);
+	}
+	return g;
+}
 
 function blank(): ChatState {
 	return {
@@ -55,7 +72,8 @@ function blank(): ChatState {
 		streaming: '',
 		step: null,
 		error: null,
-		abort: null
+		abort: null,
+		checkpoint: null
 	};
 }
 
@@ -119,8 +137,30 @@ export function notebookContext(detail: api.NotebookDetail, scratch = true): str
 	].join('\n\n');
 }
 
+function notebookStepLimit(remote?: boolean): number | null {
+	const nb = getSettings().notebooks;
+	const limit = notebookChatMaxIterations(nb?.chatMaxIterations, nb?.chatMaxIterationsEnabled);
+	return remote ? (limit ?? clampStepLimit(nb?.chatMaxIterations, 25)) : limit;
+}
+
+function appendNotebookSteering(
+	s: ChatState,
+	conversationId: string,
+	steers: { text: string }[]
+): void {
+	for (const m of steers) {
+		if (!m.text.trim()) continue;
+		s.messages = [...s.messages, { role: 'user', content: m.text }];
+		void dbSaveMessage(conversationId, { role: 'user', content: m.text });
+	}
+}
+
 /** Send a message in a notebook's chat and run the turn. */
-export async function sendNotebookChat(notebookId: string, text: string): Promise<void> {
+export async function sendNotebookChat(
+	notebookId: string,
+	text: string,
+	opts?: { remote?: boolean }
+): Promise<void> {
 	const s = state(notebookId);
 	if (s.busy || !text.trim()) return;
 	if (!s.loaded) await loadNotebookChat(notebookId);
@@ -163,13 +203,17 @@ export async function sendNotebookChat(notebookId: string, text: string): Promis
 					userMessage: text,
 					workingDir: folder.dir,
 					contextSize: descriptor.contextSize,
-					maxIterations: notebookChatMaxIterations(getSettings().notebooks?.chatMaxIterations),
+					maxIterations: notebookStepLimit(opts?.remote),
 					interactive: true,
 					conversationId,
 					keepFamilies: ['notebooks'],
 					notebookChat: { notebookId, title: detail.notebook.title },
 					signal: abort.signal,
 					slot,
+					onCheckpoint: opts?.remote
+						? undefined
+						: (event) => gateFor(notebookId).prompt(event, abort.signal),
+					onSteering: (steers) => appendNotebookSteering(s, conversationId, steers),
 					onToolStart: (call) => {
 						s.step = getDisplayLabel(call.name, call.arguments);
 					},
@@ -195,6 +239,8 @@ export async function sendNotebookChat(notebookId: string, text: string): Promis
 		}
 		s.error = aborted ? null : errMessage(e);
 	} finally {
+		gates.get(notebookId)?.cancel();
+		s.checkpoint = null;
 		s.busy = false;
 		s.streaming = '';
 		s.step = null;
@@ -203,7 +249,13 @@ export async function sendNotebookChat(notebookId: string, text: string): Promis
 	}
 }
 
+/** Resolve an active mid-turn checkpoint on a notebook's chat turn. */
+export function resolveNotebookCheckpoint(notebookId: string, decision: CheckpointDecision): void {
+	gates.get(notebookId)?.resolve(decision);
+}
+
 export function stopNotebookChat(notebookId: string): void {
+	gates.get(notebookId)?.cancel();
 	chats[notebookId]?.abort?.abort();
 }
 

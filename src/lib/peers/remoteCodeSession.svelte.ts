@@ -112,6 +112,8 @@ export class RemoteCodeSession implements CodeSessionView {
 	get busy(): boolean {
 		return this.state?.busy ?? false;
 	}
+	readonly pauseCheckpoint: S['pauseCheckpoint'] = null;
+	resolveCheckpoint: S['resolveCheckpoint'] = () => {};
 	get messages(): ChatMessage[] {
 		return (this.state?.messages ?? []).map((m) => this.withImages(m));
 	}

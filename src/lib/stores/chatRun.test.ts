@@ -70,4 +70,30 @@ describe('ChatRun', () => {
 		expect(signal.aborted).toBe(true);
 		expect(run.generating).toBe(false);
 	});
+
+	it('manages mid-turn checkpoint pause, resolve, cancel, and end cleanup', async () => {
+		const run = new ChatRun();
+		const signal = run.begin(1);
+		const ev = { kind: 'step_limit' as const, stepsTaken: 15, stepBudget: 15, stepIncrement: 15 };
+
+		const pending = run.awaitCheckpoint(ev, signal);
+		expect(run.checkpoint).toEqual(ev);
+		expect(run.resolveCheckpoint({ action: 'continue' })).toBe(true);
+		expect(await pending).toEqual({ action: 'continue' });
+		expect(run.checkpoint).toBeNull();
+
+		// cancel() rejects active checkpoint and clears it.
+		const pending2 = run.awaitCheckpoint(ev, signal);
+		expect(run.checkpoint).toEqual(ev);
+		run.cancel();
+		await expect(pending2).rejects.toMatchObject({ name: 'AbortError' });
+		expect(run.checkpoint).toBeNull();
+
+		// end() clears any dangling checkpoint.
+		const signal2 = run.begin(2);
+		const pending3 = run.awaitCheckpoint(ev, signal2);
+		run.end(signal2);
+		await expect(pending3).rejects.toMatchObject({ name: 'AbortError' });
+		expect(run.checkpoint).toBeNull();
+	});
 });

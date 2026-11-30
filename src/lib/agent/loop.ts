@@ -32,14 +32,25 @@ import { isAbortError } from '#lib/utils/error.ts';
 import { NudgeState } from '#lib/agent/loop/nudges.ts';
 import { queuedSteering, type SteeringMessage } from '#lib/agent/loop/steeringQueue.ts';
 import {
+	handleStepLimitCheckpoint,
+	handleStuckCheckpoint,
+	UNLIMITED_MAX_FREE_RETRIES,
+	type BudgetState,
+	type CheckpointDecision,
+	type CheckpointEvent
+} from '#lib/agent/loop/checkpoint.ts';
+import {
 	buildLoopContext,
 	LoopState,
 	runIteration,
-	runMaxIterationsFinalSynthesis
+	runMaxIterationsFinalSynthesis,
+	type LoopContext
 } from '#lib/agent/loop/iteration.ts';
 
 export { isCodeContext } from '#lib/agent/loop/iteration.ts';
 export type { SteeringMessage } from '#lib/agent/loop/steeringQueue.ts';
+export type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+export type { StuckReason } from '#lib/agent/loop/stuckness.ts';
 export type { PartialToolCall } from '#lib/streamAssembly.ts';
 
 /** How `onStreamChunk` labels a chunk. */
@@ -327,7 +338,18 @@ export interface AgentLoopOptions {
 	 * omitted, it never does.
 	 */
 	slot?: HeldSlot;
-	maxIterations?: number;
+	/**
+	 * Max productive iterations before pausing/wrapping up. `undefined`
+	 * defaults to 8; explicit `null` means unlimited.
+	 */
+	maxIterations?: number | null;
+	/**
+	 * Interactive mid-turn checkpoint handler. When provided, hitting a step
+	 * limit or stuckness threshold pauses the loop (releasing `slot` while
+	 * waiting) and lets the user continue, lift the cap, steer, or wrap up.
+	 * Omitted on non-interactive/remote turns, which fall back to hard wrap-up.
+	 */
+	onCheckpoint?: (event: CheckpointEvent) => Promise<CheckpointDecision>;
 	/**
 	 * Configured server context size. Used for in-loop trimming of older
 	 * tool results when a single research turn would otherwise blow context.
@@ -542,6 +564,64 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
 	}
 }
 
+function chargeContinueStep(
+	state: LoopState,
+	budgets: BudgetState,
+	freeRetries: number,
+	iteration: number
+): number {
+	const maxFreeRetries = budgets.budget ?? UNLIMITED_MAX_FREE_RETRIES;
+	if (state.allWebReadsBlocked && freeRetries < maxFreeRetries) {
+		const next = freeRetries + 1;
+		logDebug('agent', 'free retry: turn spent only on blocked web reads', {
+			iteration,
+			freeRetries: next,
+			maxFreeRetries
+		});
+		return next;
+	}
+	if (state.steeringContinue) {
+		logDebug('agent', 'steering: extra iteration for queued input', { iteration });
+		return freeRetries;
+	}
+	budgets.consumed++;
+	return freeRetries;
+}
+
+/**
+ * Check if `budgets` reached its cap before the next round. Returns:
+ *  - `null` to keep looping, or
+ *  - the terminal `stopReason` to exit to final synthesis.
+ */
+async function checkStepBudget(
+	ctx: LoopContext,
+	budgets: BudgetState,
+	iteration: number
+): Promise<'max_iterations' | 'complete' | null> {
+	if (budgets.budget === null || budgets.consumed < budgets.budget) return null;
+	if (!ctx.options.onCheckpoint) return 'max_iterations';
+	return (await handleStepLimitCheckpoint(ctx, budgets, iteration)) === 'wrap_up'
+		? 'complete'
+		: null;
+}
+
+/**
+ * Handle an iteration `'break'` outcome. Returns:
+ *  - `null` to resume the loop (user chose Continue/Unlimited on stuckness), or
+ *  - the terminal `stopReason` to exit to final synthesis.
+ */
+async function checkBreakOutcome(
+	ctx: LoopContext,
+	state: LoopState,
+	budgets: BudgetState,
+	iteration: number
+): Promise<'forced_stop' | 'complete' | null> {
+	if (!state.stuckEvent || !ctx.options.onCheckpoint) return 'forced_stop';
+	return (await handleStuckCheckpoint(ctx, state, budgets, iteration)) === 'wrap_up'
+		? 'complete'
+		: null;
+}
+
 async function runLoop(options: AgentLoopOptions): Promise<void> {
 	const ctx = buildLoopContext(options);
 	const state = new LoopState();
@@ -559,57 +639,39 @@ async function runLoop(options: AgentLoopOptions): Promise<void> {
 		messages: ctx.messages
 	});
 
-	// 'break' means the loop bailed early on degraded output; exhausting the
-	// iteration budget means we ran out of productive turns. Both fall through
-	// to the forced final synthesis but are reported as distinct stop reasons.
-	//
-	// The budget is consumed by *productive* turns, not raw loop passes. A turn
-	// whose only work was web reads that were all externally blocked (403, bot
-	// detection, paywall, rate limit) grants a "free" retry instead of spending
-	// the budget — so the agent can try another page rather than being forced
-	// to wrap up with an incomplete answer. A separate cap (`maxFreeRetries`)
-	// keeps a persistently-failing site from looping forever.
-	const maxFreeRetries = ctx.maxIterations;
-	let forcedBreak = false;
-	let consumed = 0;
+	const budgets: BudgetState = {
+		budget: ctx.maxIterations,
+		initialBudget: ctx.maxIterations,
+		consumed: 0
+	};
+	let stopReason: 'max_iterations' | 'forced_stop' | 'complete';
 	let freeRetries = 0;
 	let iteration = 0;
-	while (consumed < ctx.maxIterations) {
+	for (;;) {
 		if (ctx.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 		if (iteration > 0 && options.stopBeforeRound?.()) {
 			logDebug('agent', 'branch=capped stop', { iteration });
 			options.onComplete({ stopReason: 'capped' });
 			return;
 		}
+		const budgetStop = await checkStepBudget(ctx, budgets, iteration);
+		if (budgetStop) {
+			stopReason = budgetStop;
+			break;
+		}
 		iteration++;
 		const outcome = await runIteration(ctx, state, nudges, iteration);
 		if (outcome === 'complete') return;
 		if (outcome === 'break') {
-			forcedBreak = true;
-			break;
+			const breakStop = await checkBreakOutcome(ctx, state, budgets, iteration);
+			if (breakStop) {
+				stopReason = breakStop;
+				break;
+			}
+			continue;
 		}
-		// outcome === 'continue': a turn spent entirely on blocked web reads is
-		// a free retry (up to the cap); anything else consumes the budget.
-		if (state.allWebReadsBlocked && freeRetries < maxFreeRetries) {
-			freeRetries++;
-			logDebug('agent', 'free retry: turn spent only on blocked web reads', {
-				iteration,
-				freeRetries,
-				maxFreeRetries
-			});
-		} else if (state.steeringContinue) {
-			// The model had finished, but the user had more to say: answering it
-			// is the user's turn continuing, not the model spending its budget.
-			logDebug('agent', 'steering: extra iteration for queued input', { iteration });
-		} else {
-			consumed++;
-		}
+		freeRetries = chargeContinueStep(state, budgets, freeRetries, iteration);
 	}
 
-	await runMaxIterationsFinalSynthesis(
-		ctx,
-		state,
-		nudges,
-		forcedBreak ? 'forced_stop' : 'max_iterations'
-	);
+	await runMaxIterationsFinalSynthesis(ctx, state, nudges, stopReason);
 }

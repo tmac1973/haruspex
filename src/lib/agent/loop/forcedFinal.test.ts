@@ -1,12 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ChatCompletionResponse, ToolDefinition } from '#lib/api.ts';
-import type { LoopContext } from './context';
+import { LoopState, type LoopContext } from './context';
 import { NudgeState } from './nudges';
-import { forceFinalToolAlreadyCalled, forceFinalToolCall } from './forcedFinal';
+import {
+	forceFinalToolAlreadyCalled,
+	forceFinalToolCall,
+	runMaxIterationsFinalSynthesis
+} from './forcedFinal';
 
 const send = vi.hoisted(() => vi.fn());
 const executeToolCalls = vi.hoisted(() => vi.fn());
 const reportCall = vi.hoisted(() => vi.fn());
+const streamFinalSynthesis = vi.hoisted(() =>
+	vi.fn(async () => ({ lastFinish: 'stop', totalChunks: 1, totalContent: 4 }))
+);
 
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
@@ -23,7 +30,7 @@ vi.mock('#lib/agent/loop/modelCall.ts', () => ({
 	completionSender: () => send,
 	reportCall,
 	samplingOptionsFor: () => ({}),
-	streamFinalSynthesis: vi.fn()
+	streamFinalSynthesis
 }));
 
 vi.mock('#lib/agent/loop/responseRoom.ts', () => ({ fitForCall: () => 1000 }));
@@ -175,5 +182,25 @@ describe('forceFinalToolCall', () => {
 		expect(opts.tool_choice).toEqual({ type: 'function', function: { name: 'submit_findings' } });
 		expect(executeToolCalls).not.toHaveBeenCalled();
 		expect(options.onComplete).toHaveBeenCalledOnce();
+	});
+});
+
+describe('runMaxIterationsFinalSynthesis wrap-up prompts', () => {
+	it('uses the Code-specific wrap-up prompt in codeMode instead of research budget wording', async () => {
+		const { ctx, options } = ctxWith({
+			forceFinalTool: null,
+			codeMode: true,
+			shellMode: false,
+			expectsFileOutput: false
+		});
+		const state = new LoopState();
+		state.usedTools = true;
+
+		await runMaxIterationsFinalSynthesis(ctx, state, new NudgeState(), 'max_iterations');
+
+		const lastUser = ctx.messages.at(-1)?.content as string;
+		expect(lastUser).toContain('Summarize the changes you actually made so far');
+		expect(lastUser).not.toContain('research budget');
+		expect(options.onComplete).toHaveBeenCalledWith({ stopReason: 'max_iterations' });
 	});
 });

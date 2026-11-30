@@ -65,24 +65,10 @@ export const MAX_TRUNCATION_RETRIES = 2;
  * otherwise burn the whole iteration budget before the user sees anything.
  */
 export const MAX_LENGTH_CONTINUE_RETRIES = 2;
-export const RUN_PYTHON_FAILURE_NUDGE_THRESHOLD = 3;
-/** Consecutive identical run_command calls before we hint, then hard-stop. */
-export const RUN_COMMAND_REPEAT_NUDGE_THRESHOLD = 2;
-export const RUN_COMMAND_REPEAT_STOP_THRESHOLD = 3;
-
-/**
- * True if a `run_python` tool result represents a failure that should
- * count toward the consecutive-failure streak. Covers both shapes the
- * tool can return: a runtime/usage error (`formatResult` / `toolError`
- * prefix it with "Error:") and a pre-run ruff lint rejection
- * (`formatLintFailure` prefixes it with "Lint failed before running").
- * The lint shape was added after the streak counter and must be matched
- * explicitly — otherwise a model stuck resubmitting code that keeps
- * failing lint never trips the "step back" hint and loops forever.
- */
-function isRunPythonFailure(result: string): boolean {
-	return result.startsWith('Error:') || result.startsWith('Lint failed before running');
-}
+/** Consecutive malformed `<tool_call>` retries before breaking to wrap-up. */
+export const MAX_MALFORMED_TOOL_CALL_RETRIES = 3;
+/** Consecutive mid-answer `finish_reason: 'length'` continuations before completing. */
+export const MAX_MID_ANSWER_LENGTH_CONTINUES = 5;
 
 export class NudgeState {
 	/** Set to true the first time any fs_write_* tool returns success. */
@@ -93,6 +79,10 @@ export class NudgeState {
 	private truncationRetries = 0;
 	/** Bounded retry counter for pre-tool max_tokens truncation. */
 	private lengthContinueRetries = 0;
+	/** Consecutive malformed `<tool_call>` retries (reset on valid call/clean text). */
+	private malformedToolCallRetries = 0;
+	/** Consecutive mid-answer `finish_reason: 'length'` continuations (reset on normal finish/tool call). */
+	private midAnswerLengthContinues = 0;
 	/** Set to true on the first web_search tool call this turn. */
 	private webSearchUsed = false;
 	private imageSearchUsed = false;
@@ -104,13 +94,6 @@ export class NudgeState {
 	private fetchedUrls: Set<string> = new Set();
 	/** Have we already pushed the diversity nudge this turn? */
 	private diversityNudged = false;
-	/** Consecutive `run_python` results that began with "Error:". */
-	private consecutiveRunPythonFailures = 0;
-	/** The last `run_command` command string, and how many times in a row it
-	 *  has been run with no other tool in between (a no-progress loop — e.g.
-	 *  re-running a GUI/no-output program assuming it failed). */
-	private lastRunCommand: string | null = null;
-	private consecutiveSameRunCommand = 0;
 	/**
 	 * Armed by armNarrateRecovery after any nudge that demanded a tool
 	 * call. Cleared by consumeNarrateRecovery on either the recovery
@@ -305,71 +288,44 @@ export class NudgeState {
 		this.pendingNarrateRecovery = false;
 	}
 
-	/**
-	 * Process a `run_python` result: increment the failure streak on a
-	 * failed result (runtime "Error:" or pre-run "Lint failed"), reset
-	 * it on success. Returns either the input
-	 * `result` unchanged or `result + hint` once the streak has crossed
-	 * RUN_PYTHON_FAILURE_NUDGE_THRESHOLD, so the caller can append the
-	 * returned string directly to the tool message.
-	 */
-	maybeAppendRunPythonHint(result: string): string {
-		if (isRunPythonFailure(result)) {
-			this.consecutiveRunPythonFailures++;
-			if (this.consecutiveRunPythonFailures >= RUN_PYTHON_FAILURE_NUDGE_THRESHOLD) {
-				return (
-					result +
-					`\n\n[Haruspex hint] This is your ${this.consecutiveRunPythonFailures}th consecutive run_python failure in this turn. ` +
-					'Stop and re-evaluate before retrying — do not just resubmit a variation of the same code. ' +
-					'Verify your assumptions about the inputs you are working with, or try a fundamentally different approach.'
-				);
-			}
-		} else {
-			this.consecutiveRunPythonFailures = 0;
-		}
-		return result;
+	/** Can we ask the model to retry a malformed `<tool_call>`? */
+	needsMalformedToolCallRetry(): boolean {
+		return this.malformedToolCallRetries < MAX_MALFORMED_TOOL_CALL_RETRIES;
 	}
 
-	/**
-	 * Process a `run_command` result. Tracks consecutive runs of the *same*
-	 * command (the streak resets when any other tool runs — see
-	 * `noteNonRunCommandTool`). Once the same command has run
-	 * RUN_COMMAND_REPEAT_NUDGE_THRESHOLD times in a row, append a hint telling
-	 * the model that a 0 exit code means success even with no output and to
-	 * stop re-running. Pair with `shouldStopForCommandRepeat` for the hard stop.
-	 */
-	maybeAppendRunCommandHint(command: string, result: string): string {
-		const cmd = command.trim();
-		if (cmd && cmd === this.lastRunCommand) {
-			this.consecutiveSameRunCommand++;
-		} else {
-			this.lastRunCommand = cmd || null;
-			this.consecutiveSameRunCommand = 1;
-		}
-		if (this.consecutiveSameRunCommand >= RUN_COMMAND_REPEAT_NUDGE_THRESHOLD) {
-			return (
-				result +
-				`\n\n[Haruspex hint] You have run this exact command ${this.consecutiveSameRunCommand} times in a row with the same result. ` +
-				'A 0 exit code means the command SUCCEEDED even if it printed nothing — GUIs, servers, and many tools produce no stdout. ' +
-				'Re-running it will not change anything. Stop and report the result to the user, or take a genuinely different step.'
-			);
-		}
-		return result;
+	/** Increment the consecutive malformed tool-call retry counter. */
+	consumeMalformedToolCallRetry(): void {
+		this.malformedToolCallRetries++;
 	}
 
-	/** A non-run_command tool ran — progress was made, so reset the streak. */
-	noteNonRunCommandTool(): void {
-		this.lastRunCommand = null;
-		this.consecutiveSameRunCommand = 0;
+	/** Reset the consecutive malformed tool-call counter after valid progress. */
+	resetMalformedToolCallRetries(): void {
+		this.malformedToolCallRetries = 0;
 	}
 
-	/**
-	 * True once the same command has been run enough times in a row that the
-	 * loop should stop the turn (rather than let the model keep cycling up to
-	 * the iteration cap). Read after executing tool calls.
-	 */
-	shouldStopForCommandRepeat(): boolean {
-		return this.consecutiveSameRunCommand >= RUN_COMMAND_REPEAT_STOP_THRESHOLD;
+	/** Read back the current consecutive malformed tool-call count. */
+	get malformedToolCallRetryCount(): number {
+		return this.malformedToolCallRetries;
+	}
+
+	/** Can we send another bare "Continue." for a mid-answer length cutoff? */
+	needsMidAnswerLengthContinue(): boolean {
+		return this.midAnswerLengthContinues < MAX_MID_ANSWER_LENGTH_CONTINUES;
+	}
+
+	/** Increment the consecutive mid-answer length-continuation counter. */
+	consumeMidAnswerLengthContinue(): void {
+		this.midAnswerLengthContinues++;
+	}
+
+	/** Reset the consecutive mid-answer length-continuation counter after normal progress. */
+	resetMidAnswerLengthContinues(): void {
+		this.midAnswerLengthContinues = 0;
+	}
+
+	/** Read back the current consecutive mid-answer continuation count. */
+	get midAnswerLengthContinueCount(): number {
+		return this.midAnswerLengthContinues;
 	}
 }
 

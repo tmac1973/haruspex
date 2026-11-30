@@ -8,6 +8,7 @@
  * off is hidden, not disabled.
  */
 import type * as Store from '#lib/stores/chat.svelte.ts';
+import type { CheckpointDecision } from '#lib/agent/loop.ts';
 
 type Ret<F extends (...args: never[]) => unknown> = ReturnType<F>;
 
@@ -65,6 +66,7 @@ export interface ChatSource {
 	createConversation: () => void;
 	sendMessage: typeof Store.sendMessage;
 	continueTurn: () => Promise<boolean>;
+	resolveCheckpoint: (decision: CheckpointDecision) => void;
 	cancelGeneration: () => void;
 	retryLastTurn: () => Promise<void>;
 	/** Keep the first `keep` messages, for Edit and Retry; false when refused. */

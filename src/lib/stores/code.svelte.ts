@@ -20,7 +20,14 @@ import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { withInferenceSlot, type InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { chooseCut, compactCodeThread } from '#lib/code/compaction.ts';
-import type { AgentStopReason, SearchStep, SteeringMessage } from '#lib/agent/loop.ts';
+import type {
+	AgentStopReason,
+	CheckpointDecision,
+	CheckpointEvent,
+	SearchStep,
+	SteeringMessage
+} from '#lib/agent/loop.ts';
+import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
 import { markStepDone, markStepProgress, markStepsStopped } from '#lib/agent/steps.ts';
 import { SubtaskStops, subtaskActive, type SubtaskState } from '#lib/code/subtask.ts';
 import { storeStepImage, withStoredImage } from '#lib/code/stepImages.ts';
@@ -240,6 +247,11 @@ export class CodeSession implements CodeSessionView {
 	status = $state<CodeSessionStatus>('idle');
 	/** The waiting inference ticket while `status` is 'queued'. */
 	ticket = $state<InferenceTicket | null>(null);
+	/** Active mid-turn step-limit or stuckness pause awaiting user decision. */
+	pauseCheckpoint = $state<CheckpointEvent | null>(null);
+	private checkpointGate = new CheckpointGate((e) => {
+		this.pauseCheckpoint = e;
+	});
 	/** Messages typed while a turn runs, not yet given to the model. */
 	steering = $state<SteeringMessage[]>([]);
 	/**
@@ -463,6 +475,10 @@ export class CodeSession implements CodeSessionView {
 		// Whoever wrote last drives the turns that follow, a watched command's
 		// follow-up included.
 		this.remote = opts.remote ?? false;
+		if (this.pauseCheckpoint) {
+			this.checkpointGate.resolve({ action: 'continue', steering: { text: trimmed, images } });
+			return;
+		}
 		if (this.busy) {
 			this.steering = [...this.steering, { text: trimmed, images }];
 			return;
@@ -576,11 +592,17 @@ export class CodeSession implements CodeSessionView {
 	 * `returnedImages`) and nothing is saved.
 	 */
 	stop = (): void => {
+		this.checkpointGate.cancel();
 		this.abortController?.abort();
 		// A turn already winding down stops waiting for its last calls.
 		this.cutCleanup?.();
 		// Background subtasks run on; their cards, and closing the session, stop them.
 		this.subtaskStops.stopAll({ background: false });
+	};
+
+	/** Resolve an active mid-turn step-limit or stuckness checkpoint. */
+	resolveCheckpoint = (decision: CheckpointDecision): void => {
+		this.checkpointGate.resolve(decision);
 	};
 
 	/**
@@ -1199,6 +1221,7 @@ export class CodeSession implements CodeSessionView {
 					this.checkpoint([]);
 				},
 				onCheckpoint: (added) => this.checkpoint(added),
+				onPauseCheckpoint: (event) => this.checkpointGate.prompt(event, abort.signal),
 				onApprovalWait: (waiting) => {
 					if (!autoFix || !waiting || toldWaiting || !this.pr.row) return;
 					toldWaiting = true;
@@ -1258,6 +1281,7 @@ export class CodeSession implements CodeSessionView {
 			logDebug('code', 'turn threw', { id: this.id, error: this.lastError });
 		} finally {
 			// The turn's end is saved below; progress not yet saved is stale.
+			this.checkpointGate.cancel();
 			this.pendingCheckpoint = null;
 			this.abortController = null;
 			this.clearLive();

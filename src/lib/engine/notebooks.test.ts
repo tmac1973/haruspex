@@ -124,7 +124,7 @@ describe('dispatchNotebooks', () => {
 		expect(await op({ type: 'notebooks.chat.send', notebookId: 'nb1', text: 'hi' })).toEqual({
 			sent: true
 		});
-		expect(m.chat.sendNotebookChat).toHaveBeenCalledWith('nb1', 'hi');
+		expect(m.chat.sendNotebookChat).toHaveBeenCalledWith('nb1', 'hi', { remote: true });
 		finish();
 	});
 

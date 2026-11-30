@@ -212,9 +212,11 @@
 		title={blocked ?? undefined}
 		placeholder={blocked && !busy
 			? blocked
-			: busy
-				? 'Steer the agent… (Enter queues it for its next step)'
-				: 'Ask for a change… (Enter to send, / for commands)'}></textarea>
+			: session.pauseCheckpoint
+				? 'Guide the agent and resume…'
+				: busy
+					? 'Steer the agent… (Enter queues it for its next step)'
+					: 'Ask for a change… (Enter to send, / for commands)'}></textarea>
 	{#if !blocked}
 		<ScreenCaptureButton onCapture={(url) => images.addUrls([url])} />
 		<MicButton

@@ -22,6 +22,7 @@
 	import { isSubtaskNotification } from '#lib/code/backgroundSubtasks.ts';
 	import { isTaskNotice, taskNoticeTitle } from '#lib/tasks/noticeText.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
 	import CodeSteps from '#lib/components/code/CodeSteps.svelte';
@@ -396,6 +397,14 @@
 			</button>
 		</div>
 	{/each}
+	{#if session.pauseCheckpoint}
+		<CheckpointBar
+			event={session.pauseCheckpoint}
+			onContinue={() => session.resolveCheckpoint({ action: 'continue' })}
+			onUnlimited={() => session.resolveCheckpoint({ action: 'unlimited' })}
+			onWrapUp={() => session.resolveCheckpoint({ action: 'wrap_up' })}
+		/>
+	{/if}
 	{#if session.status === 'queued'}
 		<div class="hint">Waiting for another turn to finish…</div>
 	{/if}

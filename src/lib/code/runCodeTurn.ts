@@ -34,6 +34,8 @@ import {
 	runAgentLoop,
 	type AgentLoopOptions,
 	type AgentStopReason,
+	type CheckpointDecision,
+	type CheckpointEvent,
 	type PartialToolCall,
 	type SteeringMessage,
 	type StreamChunkMeta
@@ -50,7 +52,7 @@ import {
 import { prepareTurnSkills, skillsPromptSection, type TurnSkills } from '#lib/skills/turn.ts';
 import { shellProject } from '#lib/skills/project.ts';
 import { agentsMdPromptSection } from '#lib/skills/agentsMd.ts';
-import { getSettings } from '#lib/stores/settings.ts';
+import { clampStepLimit, codeTurnMaxIterations, getSettings } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
 	buildCodeSystemPrompt,
@@ -153,6 +155,8 @@ export interface CodeTurnOptions {
 	onCheckpoint?: (added: ChatMessage[]) => void;
 	/** A command waits for (true) or got (false) the user's approval. */
 	onApprovalWait?: (waiting: boolean) => void;
+	/** Mid-turn interactive step-limit / stuckness checkpoint (local turns only). */
+	onPauseCheckpoint?: (event: CheckpointEvent) => Promise<CheckpointDecision>;
 	onContextManaged?: (info: ContextManagedInfo) => void;
 	/**
 	 * A tool starts. `lead` is the text the model wrote alongside the calls,
@@ -300,7 +304,10 @@ export async function runCodeTurn(o: CodeTurnOptions): Promise<CodeTurnResult> {
 					startBackgroundSubtask: o.startBackgroundSubtask,
 					wslDistro: o.wslDistro ?? null,
 					contextSize,
-					maxIterations: settings.codeMaxIterations,
+					maxIterations: o.remote
+						? (codeTurnMaxIterations(settings) ?? clampStepLimit(settings.codeMaxIterations, 40))
+						: codeTurnMaxIterations(settings),
+					onCheckpoint: o.remote ? undefined : o.onPauseCheckpoint,
 					deepResearch: false,
 					codeMode: true,
 					shellMode: false,

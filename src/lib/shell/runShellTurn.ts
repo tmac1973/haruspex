@@ -15,7 +15,12 @@ import type { TurnSkills } from '#lib/skills/turn.ts';
 import type { ChatMessage, Usage } from '#lib/api.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact } from '#lib/agent/tools/index.ts';
-import type { AgentStopReason } from '#lib/agent/loop.ts';
+import type {
+	AgentStopReason,
+	CheckpointDecision,
+	CheckpointEvent,
+	SteeringMessage
+} from '#lib/agent/loop.ts';
 import { runTurnCore } from '#lib/agent/runTurn.ts';
 import type { ContextManagedInfo } from '#lib/agent/contextBudget.ts';
 import {
@@ -29,7 +34,7 @@ import { stripToolCallArtifacts } from '#lib/markdown.ts';
 export interface ShellTurnOptions {
 	messages: ChatMessage[];
 	contextSize: number;
-	maxIterations?: number;
+	maxIterations?: number | null;
 	visionSupported?: boolean;
 	/** Shell's current working directory — lets shell-mode fs_* tools
 	 *  resolve relative path args (the model's bare `foo.py`) against it. */
@@ -66,6 +71,10 @@ export interface ShellTurnOptions {
 	onContextManaged?: (info: ContextManagedInfo) => void;
 	/** Each message the turn adds; see AgentLoopOptions.onMessageAdded. */
 	onMessageAdded?: (message: ChatMessage) => void;
+	/** Mid-turn interactive step-limit / stuckness checkpoint. */
+	onCheckpoint?: (event: CheckpointEvent) => Promise<CheckpointDecision>;
+	/** Fired when checkpoint steering is delivered to the model. */
+	onSteering?: (steers: SteeringMessage[]) => void;
 	onToolStart?: (call: ResolvedToolCall) => void;
 	/** A long tool's status line ("Drawing… 12 s"), for its step in the sidebar. */
 	onToolProgress?: (call: ResolvedToolCall, status: string) => void;
@@ -108,7 +117,7 @@ async function drive(options: ShellTurnOptions, slot: HeldSlot): Promise<ShellTu
 			contextSize: options.contextSize,
 			// The store passes Settings → Shell → Max steps per turn, for both
 			// modes; 40 is its default.
-			maxIterations: options.maxIterations ?? 40,
+			maxIterations: options.maxIterations === undefined ? 40 : options.maxIterations,
 			deepResearch: false,
 			shellMode: true,
 			shellCwd: options.cwd ?? null,
@@ -138,6 +147,8 @@ async function drive(options: ShellTurnOptions, slot: HeldSlot): Promise<ShellTu
 			onCallStats: (stats) => options.onCallStats?.(stats),
 			onContextManaged: (info) => options.onContextManaged?.(info),
 			onMessageAdded: (m) => options.onMessageAdded?.(m),
+			onCheckpoint: options.onCheckpoint,
+			onSteering: options.onSteering,
 			onToolStart: (call) => options.onToolStart?.(call),
 			onToolProgress: (call, status) => options.onToolProgress?.(call, status),
 			onToolEnd: (call, result, thumbDataUrl, artifacts) =>

@@ -194,6 +194,16 @@ describe('runEphemeralTurn', () => {
 		expect(opts.signal).toBe(ctrl.signal);
 		expect(opts.maxIterations).toBe(25);
 	});
+
+	it('passes explicit maxIterations: null through as unlimited', async () => {
+		await runEphemeralTurn({
+			userMessage: 'go',
+			workingDir: '/tmp',
+			contextSize: 4096,
+			maxIterations: null
+		});
+		expect(captureOptions().maxIterations).toBeNull();
+	});
 });
 
 /**

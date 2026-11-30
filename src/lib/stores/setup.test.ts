@@ -371,15 +371,57 @@ describe('the Lean or Full step', () => {
 	});
 
 	it('saves the choice, and marks the offer made', () => {
-		updateSettings({ leanMode: false, leanNoticeShown: false });
+		updateSettings({
+			leanMode: false,
+			leanNoticeShown: false,
+			codeMaxIterationsEnabled: false,
+			shellMaxIterationsEnabled: false
+		});
 		enterModeStep(true, 'qwen3.5-9b');
 		setLeanChoice(false);
 		confirmMode();
 		expect(getSettings().leanMode).toBe(false);
 		expect(getSettings().leanNoticeShown).toBe(true);
 		expect(getSettings().leanHintedModels).toContain('qwen3.5-9b');
+		expect(getSettings().codeMaxIterationsEnabled).toBe(true);
+		expect(getSettings().shellMaxIterationsEnabled).toBe(true);
 		setLeanChoice(true);
 		confirmMode();
 		expect(getSettings().leanMode).toBe(true);
+	});
+
+	it('turns on Code & Shell step limits on first run for <=12B models, but not larger/MoE models or repeat runs', () => {
+		// 12B on first run -> enabled
+		updateSettings({
+			leanNoticeShown: false,
+			codeMaxIterationsEnabled: false,
+			shellMaxIterationsEnabled: false
+		});
+		enterModeStep(true, 'gemma-3-12b-it');
+		confirmMode();
+		expect(getSettings().codeMaxIterationsEnabled).toBe(true);
+		expect(getSettings().shellMaxIterationsEnabled).toBe(true);
+
+		// 35B-A3B MoE (35B total) on first run -> left off
+		updateSettings({
+			leanNoticeShown: false,
+			codeMaxIterationsEnabled: false,
+			shellMaxIterationsEnabled: false
+		});
+		enterModeStep(true, 'qwen3.6-35b-a3b');
+		confirmMode();
+		expect(getSettings().codeMaxIterationsEnabled).toBe(false);
+		expect(getSettings().shellMaxIterationsEnabled).toBe(false);
+
+		// Re-running wizard later (leanNoticeShown already true) with a 4B model -> does not override user choice
+		updateSettings({
+			leanNoticeShown: true,
+			codeMaxIterationsEnabled: false,
+			shellMaxIterationsEnabled: false
+		});
+		enterModeStep(true, 'qwen3.5-4b');
+		confirmMode();
+		expect(getSettings().codeMaxIterationsEnabled).toBe(false);
+		expect(getSettings().shellMaxIterationsEnabled).toBe(false);
 	});
 });

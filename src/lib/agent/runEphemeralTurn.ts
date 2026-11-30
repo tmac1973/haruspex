@@ -45,7 +45,7 @@ export interface EphemeralTurnOptions {
 	history?: ChatMessage[];
 	workingDir: string | null;
 	contextSize: number;
-	maxIterations?: number;
+	maxIterations?: number | null;
 	deepResearch?: boolean;
 	visionSupported?: boolean;
 	/** Pin the turn to an exact tool subset (by name). See `getToolSchemas`. */
@@ -156,6 +156,10 @@ export interface EphemeralTurnOptions {
 	keepCutOffAnswer?: boolean;
 	/** See AgentLoopOptions.scaleResponseToContext. */
 	scaleResponseToContext?: boolean;
+	/** Mid-turn interactive step-limit / stuckness checkpoint. */
+	onCheckpoint?: AgentLoopOptions['onCheckpoint'];
+	/** Fired when checkpoint steering is delivered to the model. */
+	onSteering?: AgentLoopOptions['onSteering'];
 	onToolEnd?: (
 		call: ResolvedToolCall,
 		result: string,
@@ -301,7 +305,12 @@ export async function runEphemeralTurn(
 			// resolves the ceiling from settings for every entry point.
 			maxResponseTokens: options.maxResponseTokens,
 			scaleResponseToContext: options.scaleResponseToContext,
-			maxIterations: options.maxIterations ?? (options.deepResearch ? 25 : 10),
+			maxIterations:
+				options.maxIterations === undefined
+					? options.deepResearch
+						? 25
+						: 10
+					: options.maxIterations,
 			deepResearch: options.deepResearch ?? false,
 			expectsFileOutput,
 			visionSupported: options.visionSupported ?? true,
@@ -328,6 +337,8 @@ export async function runEphemeralTurn(
 			samplingSource: options.samplingSource,
 			samplingParams: options.samplingParams,
 			signal: options.signal,
+			onCheckpoint: options.onCheckpoint,
+			onSteering: options.onSteering,
 			jobSubtasks: options.jobSubtasks,
 			onSubtaskUpdate: options.onSubtaskUpdate,
 			onToolStart: (call) => options.onToolStart?.(call),

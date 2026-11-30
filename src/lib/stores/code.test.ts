@@ -2268,3 +2268,77 @@ describe('background subtasks', () => {
 		expect(s.backgroundSubtaskCount).toBe(0);
 	});
 });
+
+describe('CodeSession mid-turn checkpoints', () => {
+	it('pauses on onCheckpoint, ignores empty send, resumes via composer steering, and cleans up on wrap_up/stop', async () => {
+		const s = await newSession('/proj');
+		let resolved: unknown = null;
+		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
+			expect(o.onCheckpoint).toBeTypeOf('function');
+			resolved = await o.onCheckpoint!({
+				kind: 'step_limit',
+				stepsTaken: 10,
+				stepBudget: 10,
+				stepIncrement: 10
+			});
+			o.onStreamChunk(chunk('done after steer'));
+			o.onComplete({ stopReason: 'complete' });
+		});
+
+		const turn = s.send('refactor module');
+		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('step_limit'));
+
+		// Empty send is ignored and keeps the checkpoint open.
+		await s.send('   ');
+		expect(s.pauseCheckpoint?.kind).toBe('step_limit');
+
+		// Non-empty send resolves the checkpoint with steering instead of queueing.
+		await s.send('focus on src/a.ts');
+		await turn;
+
+		expect(resolved).toEqual({
+			action: 'continue',
+			steering: { text: 'focus on src/a.ts', images: [] }
+		});
+		expect(s.pauseCheckpoint).toBeNull();
+		expect(s.steering).toEqual([]);
+		expect(Object.keys(s.messageStops)).toHaveLength(0);
+	});
+
+	it('resolves via resolveCheckpoint button action and clears cleanly on stop()', async () => {
+		const s = await newSession('/proj');
+		let decision: unknown = null;
+		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
+			decision = await o.onCheckpoint!({
+				kind: 'step_limit',
+				stepsTaken: 5,
+				stepBudget: 5,
+				stepIncrement: 5
+			});
+			o.onStreamChunk(chunk('wrapped'));
+			o.onComplete({ stopReason: 'complete' });
+		});
+
+		const turn = s.send('check files');
+		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('step_limit'));
+		s.resolveCheckpoint({ action: 'wrap_up' });
+		await turn;
+		expect(decision).toEqual({ action: 'wrap_up' });
+		expect(Object.keys(s.messageStops)).toHaveLength(0);
+
+		// Stopping while paused aborts cleanly and clears pauseCheckpoint.
+		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
+			await o.onCheckpoint!({
+				kind: 'stuck',
+				reason: 'error_streak',
+				detail: '6 consecutive tool errors',
+				stepsTaken: 6
+			});
+		});
+		const turn2 = s.send('try again');
+		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('stuck'));
+		s.stop();
+		await turn2;
+		expect(s.pauseCheckpoint).toBeNull();
+	});
+});

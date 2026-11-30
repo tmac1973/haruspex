@@ -4,10 +4,11 @@
 	 * shared model defaults now live in Settings → Inference → Model defaults.
 	 */
 	import {
+		clampStepLimit,
 		getSettings,
 		updateSettings,
-		MIN_CHAT_MAX_ITERATIONS,
-		MAX_CHAT_MAX_ITERATIONS,
+		MIN_MAX_ITERATIONS,
+		MAX_MAX_ITERATIONS,
 		type SandboxNetAccess
 	} from '#lib/stores/settings.ts';
 	import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
@@ -22,6 +23,7 @@
 	let sandboxTimeoutSeconds = $state(getSettings().sandboxTimeoutSeconds);
 	let sandboxNetAccess = $state(getSettings().sandboxNetAccess);
 	let chatMaxIterations = $state(getSettings().chatMaxIterations);
+	let chatMaxIterationsEnabled = $state(getSettings().chatMaxIterationsEnabled);
 	let defaultWorkingDir = $state(getSettings().chatDefaultWorkingDir);
 
 	async function pickDefaultWorkingDir() {
@@ -45,12 +47,12 @@
 	}
 
 	function persistChatMaxIterations() {
-		chatMaxIterations = clampInt(
-			chatMaxIterations,
-			MIN_CHAT_MAX_ITERATIONS,
-			MAX_CHAT_MAX_ITERATIONS
-		);
+		chatMaxIterations = clampStepLimit(chatMaxIterations, 15);
 		updateSettings({ chatMaxIterations });
+	}
+
+	function persistChatMaxIterationsEnabled() {
+		updateSettings({ chatMaxIterationsEnabled });
 	}
 
 	function toggleKeepRecentToolResults() {
@@ -93,19 +95,31 @@
 
 <section class="settings-section">
 	<h2>Max steps per turn</h2>
+	<label class="toggle-row">
+		<input
+			type="checkbox"
+			bind:checked={chatMaxIterationsEnabled}
+			onchange={persistChatMaxIterationsEnabled}
+		/>
+		<span>Limit steps per turn</span>
+	</label>
 	<label
 		class="tokens-row"
-		title="Each tool call or model reply is a step. Raise it if answers stop before the research is done. Deep research gets at least 25. Settings → Code and Settings → Shell have their own limits. {MIN_CHAT_MAX_ITERATIONS}–{MAX_CHAT_MAX_ITERATIONS}."
+		title="Each tool call or model reply is a step. Deep research gets at least 25 when enabled. Settings → Code and Settings → Shell have their own limits. {MIN_MAX_ITERATIONS}–{MAX_MAX_ITERATIONS}."
 	>
 		<span class="tokens-label">
 			Chat steps
-			<span class="tokens-sub">How many steps a chat turn takes before it has to answer.</span>
+			<span class="tokens-sub">
+				When off, the agent runs until finished (pausing only if stuck). When on, it pauses at this
+				step count to ask whether to continue or wrap up (Deep Research uses at least 25).
+			</span>
 		</span>
 		<input
 			type="number"
-			min={MIN_CHAT_MAX_ITERATIONS}
-			max={MAX_CHAT_MAX_ITERATIONS}
-			step="5"
+			min={MIN_MAX_ITERATIONS}
+			max={MAX_MAX_ITERATIONS}
+			step="1"
+			disabled={!chatMaxIterationsEnabled}
 			bind:value={chatMaxIterations}
 			onblur={persistChatMaxIterations}
 			onkeydown={(e) => e.key === 'Enter' && persistChatMaxIterations()}
@@ -283,6 +297,15 @@
 	/* Global .toggle-row supplies the base style; sections add row padding. */
 	.toggle-row {
 		padding: 8px 0;
+	}
+
+	.toggle-row + .tokens-row {
+		margin-top: 6px;
+	}
+
+	.tokens-row input:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
 
 	.search-provider {

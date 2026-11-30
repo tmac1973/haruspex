@@ -52,7 +52,7 @@ See the `api-keys` page.
 
 What only the Chat tab uses.
 
-- **Max steps per turn**: 10.
+- **Max steps per turn**: on by default at 15 steps (5–500; Deep Research uses at least 25 when on). Turn off to run until finished (pausing only if stuck); when on, pauses at the limit to ask whether to continue or wrap up.
 - **Default working directory**: none.
 - **Additional system prompt**: empty.
 - **Enable Python sandbox**: on. **Approval prompt**: Once per chat. **Network access**: Internet and local network. **Execution timeout**: 60 seconds.
@@ -73,7 +73,7 @@ See the `memory` page.
 
 ## Notebooks
 
-- **Max steps per turn**: 25, for the notebook's own chat (see `notebook-agents`).
+- **Max steps per turn**: on by default at 25 steps (5–500) for the notebook's own chat; pauses at the limit or if stuck (see `notebook-agents`).
 - **Semantic search**: off. On finds notebook cards by meaning too, using the model Memory uses (see `notebooks`).
 - **Back up…** / **Restore…**: save every notebook to one file, or put them back from one (see `notebook-files`).
 

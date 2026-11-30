@@ -82,9 +82,11 @@ export interface CodeSessionView {
 	readonly backend: S['backend'];
 	readonly fileNotes: S['fileNotes'];
 	readonly ticket: S['ticket'];
+	readonly pauseCheckpoint: S['pauseCheckpoint'];
 
 	send: S['send'];
 	stop: S['stop'];
+	resolveCheckpoint: S['resolveCheckpoint'];
 	continueTurn: S['continueTurn'];
 	compactNow: S['compactNow'];
 	cancelShellWait: S['cancelShellWait'];

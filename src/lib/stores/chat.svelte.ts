@@ -14,7 +14,8 @@ import {
 	runAgentLoop,
 	type SearchStep,
 	type AgentLoopOptions,
-	type AgentStopReason
+	type AgentStopReason,
+	type CheckpointDecision
 } from '#lib/agent/loop.ts';
 import {
 	resolveTurnTools,
@@ -1709,6 +1710,10 @@ export async function sendMessageTo(
 ): Promise<boolean> {
 	if (!content.trim() && images.length === 0) return false;
 	const running = id ? runs.get(id) : undefined;
+	if (running?.generating && running.checkpoint) {
+		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		return true;
+	}
 	if (running?.busy) {
 		running.steer({ text: content.trim(), images });
 		return true;
@@ -1882,7 +1887,12 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 					messages: messagesForApi,
 					turnTools,
 					workingDir: currentWorkingDir,
-					maxIterations: chatTurnMaxIterations(getSettings().chatMaxIterations, exhaustive),
+					maxIterations: chatTurnMaxIterations(
+						getSettings().chatMaxIterations,
+						exhaustive,
+						getSettings().chatMaxIterationsEnabled
+					),
+					onCheckpoint: (event) => run.awaitCheckpoint(event, signal),
 					contextSize: activeCtxSize,
 					deepResearch: exhaustive,
 					expectsFileOutput,
@@ -1918,6 +1928,15 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 			setTimeout(() => void deliverNotices(conversation.id), 0);
 		}
 	}
+}
+
+/** Resolve an active mid-turn checkpoint on `conversationId` (default: open chat). */
+export function resolveCheckpoint(
+	decision: CheckpointDecision,
+	conversationId: string | null = getActiveConversationId()
+): void {
+	if (!conversationId) return;
+	runs.get(conversationId)?.resolveCheckpoint(decision);
 }
 
 /**
@@ -1980,6 +1999,7 @@ export const localChatSource: ChatSource = {
 	createConversation: () => void createConversation(),
 	sendMessage,
 	continueTurn: () => continueTurn(),
+	resolveCheckpoint: (decision) => resolveCheckpoint(decision),
 	cancelGeneration: () => cancelGeneration(),
 	retryLastTurn: () => retryLastTurn(),
 	rewind: (keep) => rewindConversation(getActiveConversationId(), keep),

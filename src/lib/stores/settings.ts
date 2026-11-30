@@ -1091,25 +1091,31 @@ export interface AppSettings {
 	/** Where camera alert emails go (Settings → Cameras → Alerts). */
 	cameraAlerts: CameraAlertsSettings;
 	/**
-	 * Max agent-loop iterations (model calls) for a Code-mode turn before it's
-	 * forced to wrap up. Coding tasks chain many tool calls (grep → read → edit
-	 * → test → fix), so this is higher than chat/shell. Raise it for big tasks;
-	 * compaction keeps context bounded across iterations.
+	 * Max agent-loop iterations (model calls) for a Code-mode turn when
+	 * `codeMaxIterationsEnabled` is true. Remembered even when toggled off.
 	 */
 	codeMaxIterations: number;
+	/** Whether the Code tab enforces `codeMaxIterations` (false = unlimited). */
+	codeMaxIterationsEnabled: boolean;
 	/**
-	 * Max agent-loop iterations (model calls) for a chat-tab turn before it's
-	 * forced to wrap up. Deep research uses at least 25 whatever this is.
+	 * Max agent-loop iterations (model calls) for a chat-tab turn when
+	 * `chatMaxIterationsEnabled` is true. Deep research uses at least 25 when
+	 * enabled; unlimited when disabled.
 	 */
 	chatMaxIterations: number;
+	/** Whether the Chat tab enforces `chatMaxIterations` (false = unlimited). */
+	chatMaxIterationsEnabled: boolean;
 	/** Chat tab: the folder a new chat starts in; '' for none. */
 	chatDefaultWorkingDir: string;
 	/**
-	 * Max agent-loop iterations for a Shell assistant turn, in both Read-only
-	 * and Full access. Full access used `codeMaxIterations` before this, so
-	 * `load()` seeds it from there once.
+	 * Max agent-loop iterations for a Shell assistant turn when
+	 * `shellMaxIterationsEnabled` is true. Remembered even when toggled off.
 	 */
 	shellMaxIterations: number;
+	/** Whether the Shell tab enforces `shellMaxIterations` (false = unlimited). */
+	shellMaxIterationsEnabled: boolean;
+	/** One-time load migration flag for toggleable step limits. */
+	stepLimitsMigrated?: boolean;
 	/**
 	 * Code tab: the most a background process's log keeps, in MiB; past it
 	 * the oldest output is dropped. Clamped 1–1024 here and in Rust.
@@ -1239,26 +1245,62 @@ export function clampResponseTokens(n: number): number {
 	if (!Number.isFinite(n)) return DEFAULT_MAX_RESPONSE_TOKENS;
 	return Math.min(MAX_MAX_RESPONSE_TOKENS, Math.max(MIN_MAX_RESPONSE_TOKENS, Math.trunc(n)));
 }
-export const MIN_CHAT_MAX_ITERATIONS = 5;
-export const MAX_CHAT_MAX_ITERATIONS = 200;
-/** Deep research's floor: it gets this many steps even when the setting is lower. */
+export const MIN_MAX_ITERATIONS = 5;
+export const MAX_MAX_ITERATIONS = 500;
+export const MIN_CHAT_MAX_ITERATIONS = MIN_MAX_ITERATIONS;
+export const MAX_CHAT_MAX_ITERATIONS = MAX_MAX_ITERATIONS;
+/** Deep research's floor when Chat's step limit is enabled. */
 export const DEEP_RESEARCH_MIN_ITERATIONS = 25;
+
+const LEGACY_CODE_MAX_ITERATIONS = 40;
+const LEGACY_SHELL_MAX_ITERATIONS = 40;
+const LEGACY_CHAT_MAX_ITERATIONS = 10;
+
+/** Clamp a configured step limit into [MIN_MAX_ITERATIONS, MAX_MAX_ITERATIONS]. */
+export function clampStepLimit(setting: number | undefined, fallback: number): number {
+	return typeof setting === 'number' && Number.isFinite(setting)
+		? clampInt(setting, MIN_MAX_ITERATIONS, MAX_MAX_ITERATIONS)
+		: fallback;
+}
+
+/** Steps a Code-tab turn may take (`null` = unlimited). */
+export function codeTurnMaxIterations(
+	s: Pick<AppSettings, 'codeMaxIterations' | 'codeMaxIterationsEnabled'> = getSettings()
+): number | null {
+	if (!s.codeMaxIterationsEnabled) return null;
+	return clampStepLimit(s.codeMaxIterations, defaults.codeMaxIterations);
+}
+
+/** Steps a Shell-tab turn may take (`null` = unlimited). */
+export function shellTurnMaxIterations(
+	s: Pick<AppSettings, 'shellMaxIterations' | 'shellMaxIterationsEnabled'> = getSettings()
+): number | null {
+	if (!s.shellMaxIterationsEnabled) return null;
+	return clampStepLimit(s.shellMaxIterations, defaults.shellMaxIterations);
+}
+
 /**
- * Steps a chat-tab turn may take: the user's setting, clamped (the stored
- * value is plain JSON and may be anything), and at least
- * {@link DEEP_RESEARCH_MIN_ITERATIONS} for deep research.
+ * Steps a chat-tab turn may take (`null` = unlimited). When disabled, returns
+ * `null` even for Deep Research; when enabled, enforces at least
+ * {@link DEEP_RESEARCH_MIN_ITERATIONS} for Deep Research.
  */
-export function chatTurnMaxIterations(setting: number, deepResearch: boolean): number {
-	const steps = Number.isFinite(setting)
-		? clampInt(setting, MIN_CHAT_MAX_ITERATIONS, MAX_CHAT_MAX_ITERATIONS)
-		: defaults.chatMaxIterations;
+export function chatTurnMaxIterations(
+	setting: number,
+	deepResearch: boolean,
+	enabled = true
+): number | null {
+	if (!enabled) return null;
+	const steps = clampStepLimit(setting, defaults.chatMaxIterations);
 	return deepResearch ? Math.max(DEEP_RESEARCH_MIN_ITERATIONS, steps) : steps;
 }
-/** Steps a notebook chat turn may take: the user's setting, clamped like Chat's. */
-export function notebookChatMaxIterations(setting: number | undefined): number {
-	return typeof setting === 'number' && Number.isFinite(setting)
-		? clampInt(setting, MIN_CHAT_MAX_ITERATIONS, MAX_CHAT_MAX_ITERATIONS)
-		: defaults.notebooks.chatMaxIterations;
+
+/** Steps a notebook chat turn may take (`null` = unlimited). */
+export function notebookChatMaxIterations(
+	setting: number | undefined,
+	enabled = true
+): number | null {
+	if (!enabled) return null;
+	return clampStepLimit(setting, defaults.notebooks.chatMaxIterations);
 }
 export const DEFAULT_SEARXNG_URL = 'http://localhost:8080';
 export const DEFAULT_TTS_VOICE = 'af_heart';
@@ -1317,7 +1359,7 @@ const defaults: AppSettings = {
 	leanMode: false,
 	homeTab: true,
 	notebooksTab: true,
-	notebooks: { semanticSearch: false, chatMaxIterations: 25 },
+	notebooks: { semanticSearch: false, chatMaxIterations: 25, chatMaxIterationsEnabled: true },
 	jobKeepAwake: 'except-home',
 	leanFileWrites: false,
 	deferTools: 'auto',
@@ -1358,9 +1400,13 @@ const defaults: AppSettings = {
 	codeCommandExec: 'auto',
 	commandMemoryLimitPercent: 50,
 	codeMaxIterations: 40,
-	chatMaxIterations: 10,
+	codeMaxIterationsEnabled: false,
+	chatMaxIterations: 15,
+	chatMaxIterationsEnabled: true,
 	chatDefaultWorkingDir: '',
 	shellMaxIterations: 40,
+	shellMaxIterationsEnabled: false,
+	stepLimitsMigrated: true,
 	codeBgLogCapMb: 5,
 	codeSubtasks: 'read',
 	codeSubtaskMaxRounds: 25,
@@ -1440,6 +1486,81 @@ function storedCameras(value: unknown): CameraConfig[] {
 			caps: c.caps ?? null,
 			alerts: normalizeAlertConfig(c.alerts)
 		}));
+}
+
+/**
+ * One-time load migration for toggleable step limits. Untouched legacy defaults
+ * (Code 40, Shell 40, Chat 10) migrate to the new defaults (Code/Shell off,
+ * Chat on at 15), while any user-customized value stays enabled and clamped.
+ */
+function resolveLoadedStepLimits(rest: Record<string, unknown>, migrated: boolean) {
+	const rawCode = rest.codeMaxIterations as number | undefined;
+	const rawShell = (rest.shellMaxIterations ?? rest.codeMaxIterations) as number | undefined;
+	const rawChat = rest.chatMaxIterations as number | undefined;
+	const rawNb = (rest.notebooks as Partial<NotebookSettings> | undefined) ?? {};
+
+	if (migrated) {
+		return {
+			codeMaxIterations: clampStepLimit(rawCode, defaults.codeMaxIterations),
+			codeMaxIterationsEnabled:
+				typeof rest.codeMaxIterationsEnabled === 'boolean'
+					? rest.codeMaxIterationsEnabled
+					: defaults.codeMaxIterationsEnabled,
+			shellMaxIterations: clampStepLimit(rawShell, defaults.shellMaxIterations),
+			shellMaxIterationsEnabled:
+				typeof rest.shellMaxIterationsEnabled === 'boolean'
+					? rest.shellMaxIterationsEnabled
+					: defaults.shellMaxIterationsEnabled,
+			chatMaxIterations: clampStepLimit(rawChat, defaults.chatMaxIterations),
+			chatMaxIterationsEnabled:
+				typeof rest.chatMaxIterationsEnabled === 'boolean'
+					? rest.chatMaxIterationsEnabled
+					: defaults.chatMaxIterationsEnabled,
+			notebooks: {
+				...defaults.notebooks,
+				...rawNb,
+				chatMaxIterations: clampStepLimit(
+					rawNb.chatMaxIterations,
+					defaults.notebooks.chatMaxIterations
+				),
+				chatMaxIterationsEnabled:
+					typeof rawNb.chatMaxIterationsEnabled === 'boolean'
+						? rawNb.chatMaxIterationsEnabled
+						: defaults.notebooks.chatMaxIterationsEnabled
+			},
+			stepLimitsMigrated: true
+		};
+	}
+
+	const codeUntouched = rawCode === undefined || rawCode === LEGACY_CODE_MAX_ITERATIONS;
+	const shellUntouched = rawShell === undefined || rawShell === LEGACY_SHELL_MAX_ITERATIONS;
+	const chatUntouched = rawChat === undefined || rawChat === LEGACY_CHAT_MAX_ITERATIONS;
+
+	return {
+		codeMaxIterations: codeUntouched
+			? defaults.codeMaxIterations
+			: clampStepLimit(rawCode, defaults.codeMaxIterations),
+		codeMaxIterationsEnabled: !codeUntouched,
+		shellMaxIterations: shellUntouched
+			? defaults.shellMaxIterations
+			: clampStepLimit(rawShell, defaults.shellMaxIterations),
+		shellMaxIterationsEnabled: !shellUntouched,
+		chatMaxIterations: chatUntouched
+			? defaults.chatMaxIterations
+			: clampStepLimit(rawChat, defaults.chatMaxIterations),
+		chatMaxIterationsEnabled: true,
+		notebooks: {
+			...defaults.notebooks,
+			...rawNb,
+			chatMaxIterations: clampStepLimit(
+				rawNb.chatMaxIterations,
+				defaults.notebooks.chatMaxIterations
+			),
+			chatMaxIterationsEnabled:
+				typeof rawNb.chatMaxIterationsEnabled === 'boolean' ? rawNb.chatMaxIterationsEnabled : true
+		},
+		stepLimitsMigrated: true
+	};
 }
 
 function load(): AppSettings {
@@ -1581,14 +1702,12 @@ function load(): AppSettings {
 			// step limit was Settings → Code's until it got its own.
 			const codeCustomSystemPrompt: string =
 				rest.codeCustomSystemPrompt ?? rest.customSystemPrompt ?? defaults.codeCustomSystemPrompt;
-			const shellMaxIterations: number =
-				rest.shellMaxIterations ?? rest.codeMaxIterations ?? defaults.shellMaxIterations;
+			const stepLimits = resolveLoadedStepLimits(rest, parsed.stepLimitsMigrated === true);
 			return {
 				...defaults,
 				...rest,
 				contextSize,
 				codeCustomSystemPrompt,
-				shellMaxIterations,
 				shellFullAccessDefault,
 				reasoningEffort,
 				reasoningEffortDefaulted: true,
@@ -1597,7 +1716,7 @@ function load(): AppSettings {
 				inferenceBackend: mergedInference,
 				apiKeys,
 				integrations: mergedIntegrations,
-				notebooks: { ...defaults.notebooks, ...(rest.notebooks ?? {}) },
+				...stepLimits,
 				proxy: mergedProxy,
 				searchProxy: mergedSearchProxy,
 				generationServers: Array.isArray(rest.generationServers)
@@ -2376,6 +2495,8 @@ export interface NotebookSettings {
 	 * notebook turn often researches and then writes rows.
 	 */
 	chatMaxIterations: number;
+	/** Whether notebook chat enforces `chatMaxIterations` (false = unlimited). */
+	chatMaxIterationsEnabled: boolean;
 	/**
 	 * The folder each notebook's chat works in, by notebook id, when the user
 	 * picked one in the chat panel; see `notebooks/chatFolder.ts`.

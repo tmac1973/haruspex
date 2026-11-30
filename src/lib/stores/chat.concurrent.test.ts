@@ -449,4 +449,80 @@ describe('concurrent chat conversations', () => {
 		expect(run.generating).toBe(false);
 		expect(chat.getRun(a).generating).toBe(false);
 	});
+
+	it('resolves an active checkpoint via sendMessage steering, ignores empty input, and wraps up cleanly', async () => {
+		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		let resolved: unknown = null;
+		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			expect(opts.onCheckpoint).toBeTypeOf('function');
+			resolved = await opts.onCheckpoint!({
+				kind: 'step_limit',
+				stepsTaken: 15,
+				stepBudget: 15,
+				stepIncrement: 15
+			});
+			opts.onStreamChunk({ delta: { content: 'steered answer' }, finish_reason: 'stop' });
+			opts.onComplete({ stopReason: 'complete' });
+		});
+
+		const chat = await setup();
+		const id = chat.createConversation();
+		const turn = chat.sendMessage('research topic');
+		await vi.waitFor(() => expect(chat.getRun(id).checkpoint?.kind).toBe('step_limit'));
+
+		// Empty input is rejected and does not resolve the checkpoint.
+		expect(await chat.sendMessage('   ')).toBe(false);
+		expect(chat.getRun(id).checkpoint?.kind).toBe('step_limit');
+
+		// Non-empty input resolves checkpoint directly instead of queueing into run.steering.
+		expect(await chat.sendMessage('focus on primary sources')).toBe(true);
+		await turn;
+
+		expect(resolved).toEqual({
+			action: 'continue',
+			steering: { text: 'focus on primary sources', images: [] }
+		});
+		expect(chat.getRun(id).checkpoint).toBeNull();
+		expect(chat.getRun(id).steering).toEqual([]);
+		expect(chat.getActiveConversation()?.messageStops ?? {}).toEqual({});
+	});
+
+	it('resolves wrap_up cleanly via resolveCheckpoint and clears checkpoint on cancelGeneration', async () => {
+		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		let decision: unknown = null;
+		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			decision = await opts.onCheckpoint!({
+				kind: 'step_limit',
+				stepsTaken: 15,
+				stepBudget: 15,
+				stepIncrement: 15
+			});
+			opts.onStreamChunk({ delta: { content: 'wrapped' }, finish_reason: 'stop' });
+			opts.onComplete({ stopReason: 'complete' });
+		});
+
+		const chat = await setup();
+		const id = chat.createConversation();
+		const turn = chat.sendMessage('go');
+		await vi.waitFor(() => expect(chat.getRun(id).checkpoint?.kind).toBe('step_limit'));
+		chat.resolveCheckpoint({ action: 'wrap_up' });
+		await turn;
+		expect(decision).toEqual({ action: 'wrap_up' });
+		expect(chat.getActiveConversation()?.messageStops ?? {}).toEqual({});
+
+		// Cancelling while paused aborts cleanly and clears checkpoint.
+		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			await opts.onCheckpoint!({
+				kind: 'stuck',
+				reason: 'repeated_tool',
+				detail: 'repeated web_search 3 times',
+				stepsTaken: 3
+			});
+		});
+		const turn2 = chat.sendMessage('go again');
+		await vi.waitFor(() => expect(chat.getRun(id).checkpoint?.kind).toBe('stuck'));
+		chat.cancelGeneration();
+		await turn2;
+		expect(chat.getRun(id).checkpoint).toBeNull();
+	});
 });
