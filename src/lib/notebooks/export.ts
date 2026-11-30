@@ -24,6 +24,7 @@ import { imageDimensions } from '#lib/slides/images.ts';
 import { bytesToBase64 } from '#lib/utils/base64.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { allRows } from '#lib/notebooks/tableRows.ts';
 
 export type NotebookFormat = 'markdown' | 'html' | 'pdf' | 'docx' | 'odt' | 'ipynb';
 export type TableFormat = 'csv' | 'xlsx';
@@ -51,9 +52,7 @@ export async function fullNotebook(id: string): Promise<Full> {
 	const detail = await api.getNotebook(id);
 	const all = new Map<string, NotebookRow[]>();
 	for (const c of detail.cards) {
-		if ((c.kind === 'table' || c.kind === 'checklist') && c.row_count > c.rows.length) {
-			all.set(c.id, await api.getRows(c.id, 0, c.row_count));
-		}
+		if (c.kind === 'table' || c.kind === 'checklist') all.set(c.id, await allRows(c, api.getRows));
 	}
 	return { detail, rowsOf: (c) => all.get(c.id) ?? c.rows };
 }

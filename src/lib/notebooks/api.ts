@@ -32,7 +32,7 @@ export type {
 	NotebookFile
 };
 
-export type CardKind = 'text' | 'table' | 'checklist' | 'python' | 'attachment' | 'image';
+export type CardKind = 'text' | 'table' | 'checklist' | 'python' | 'attachment' | 'image' | 'chart';
 
 /** Who changed a card: stored as JSON on the card and on each revision. */
 export interface NotebookSource {

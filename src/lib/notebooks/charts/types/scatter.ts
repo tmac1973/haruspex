@@ -29,6 +29,9 @@ import { valueText } from '#lib/notebooks/charts/format.ts';
  */
 export const POINT_COLOURS = 3;
 
+/** Past this many points, dots shrink and lose their rings. */
+const DENSE = 200;
+
 const X: ChartInput = { key: 'x', label: 'X', accepts: ['number', 'currency', 'date'] };
 const Y: ChartInput = { key: 'y', label: 'Y', accepts: ['number', 'currency'] };
 const COLOUR: ChartInput = {
@@ -104,7 +107,12 @@ export function buildPoints(data: ChartData, box: Box, theme: ChartTheme, size: 
 	const radius = scaleSqrt()
 		.domain([0, max(recs, (r) => Number(r.values.size)) ?? 1])
 		.range([3, 24]);
-	const points = recs.map((r) => ({ r, rad: size ? radius(Number(r.values.size)) : 4 }));
+	// A crowd of dots reads better small and without rings.
+	const dense = !size && recs.length > DENSE;
+	const points = recs.map((r) => ({
+		r,
+		rad: size ? radius(Number(r.values.size)) : dense ? 2.5 : 4
+	}));
 	// Big bubbles first, so small ones stay on top and reachable.
 	if (size) points.sort((a, b) => b.rad - a.rad);
 
@@ -118,7 +126,7 @@ export function buildPoints(data: ChartData, box: Box, theme: ChartTheme, size: 
 			r: rad,
 			fill: colourOf(r),
 			opacity: size ? 0.75 : undefined,
-			stroke: theme.background,
+			stroke: dense ? undefined : theme.background,
 			tip: tips.length - 1
 		});
 	}

@@ -16,6 +16,7 @@ import { outputOf, type PythonOutput } from '#lib/notebooks/pythonOutput.ts';
 export { outputOf, type PythonOutput };
 import { getSettings } from '#lib/stores/settings.ts';
 import { pythonRuntimeMissing } from '#lib/sandbox/availability.ts';
+import { allRows } from '#lib/notebooks/tableRows.ts';
 
 /** The most rows a `result` DataFrame saves for "Save as table card". */
 export const RESULT_ROWS = 5000;
@@ -57,7 +58,7 @@ export async function tableSpecs(cards: NotebookCard[]): Promise<TableSpec[]> {
 		const base = c.title.trim() || 'Table';
 		const n = (seen.get(base) ?? 0) + 1;
 		seen.set(base, n);
-		const rows = c.row_count > c.rows.length ? await api.getRows(c.id, 0, c.row_count) : c.rows;
+		const rows = await allRows(c, api.getRows);
 		specs.push({
 			name: n === 1 ? base : `${base} (${n})`,
 			columns: columnsOf(api.parseMeta(c.meta)).map(({ id, name, type }) => ({ id, name, type })),

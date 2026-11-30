@@ -4251,3 +4251,67 @@ fn api_key_references_list_remote_jobs_and_sessions() {
         ]
     );
 }
+
+#[test]
+fn an_older_database_learns_the_chart_card_kind_and_keeps_its_cards() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         CREATE TABLE notebooks (
+             id TEXT PRIMARY KEY, title TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+             created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+             deleted_at INTEGER NULL, links_checked_at INTEGER NULL
+         );
+         CREATE TABLE notebook_cards (
+             id TEXT PRIMARY KEY,
+             notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+             position REAL NOT NULL,
+             kind TEXT NOT NULL CHECK (kind IN
+                 ('text','table','checklist','python','attachment','image')),
+             title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+             meta TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL DEFAULT 1,
+             source TEXT NOT NULL DEFAULT '{\"kind\":\"user\"}',
+             created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER NULL
+         );
+         CREATE TABLE notebook_rows (
+             id TEXT PRIMARY KEY,
+             card_id TEXT NOT NULL REFERENCES notebook_cards(id) ON DELETE CASCADE,
+             position REAL NOT NULL, cells TEXT NOT NULL
+         );
+         INSERT INTO notebooks (id, title, created_at, updated_at) VALUES ('n', 'N', 1, 1);
+         INSERT INTO notebook_cards (id, notebook_id, position, kind, created_at, updated_at)
+             VALUES ('t', 'n', 1, 'table', 1, 1);
+         INSERT INTO notebook_rows (id, card_id, position, cells) VALUES ('r', 't', 1, '{}');",
+    )
+    .unwrap();
+    let db = Database {
+        conn: Arc::new(Mutex::new(conn)),
+    };
+    db.migrate().unwrap();
+    db.migrate().unwrap();
+
+    let chart = crate::db::notebooks::NewCard {
+        kind: "chart".into(),
+        title: String::new(),
+        body: String::new(),
+        meta: "{}".into(),
+        rows: None,
+    };
+    db.notebook_card_add("n", None, &chart, r#"{"kind":"user"}"#)
+        .unwrap();
+    let nb = db.notebook_get("n").unwrap();
+    assert_eq!(nb.cards.len(), 2);
+    assert_eq!(nb.cards[0].row_count, 1, "the table kept its row");
+
+    let conn = db.conn.lock().unwrap();
+    let fk: bool = conn
+        .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
+        .unwrap();
+    assert!(fk, "foreign keys are back on");
+    conn.execute("DELETE FROM notebook_cards WHERE id = 't'", [])
+        .unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM notebook_rows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "deleting a card still deletes its rows");
+}

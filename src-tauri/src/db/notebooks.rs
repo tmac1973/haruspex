@@ -14,13 +14,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 
 /// The card kinds the schema accepts.
-pub const CARD_KINDS: [&str; 6] = [
+pub const CARD_KINDS: [&str; 7] = [
     "text",
     "table",
     "checklist",
     "python",
     "attachment",
     "image",
+    "chart",
 ];
 
 /// How many rows `notebook_get` sends per table or checklist card; the rest
@@ -1073,6 +1074,22 @@ mod tests {
         assert_eq!(db.notebook_trash_list().unwrap().cards.len(), 1);
         db.notebook_card_set_deleted(&c.id, false).unwrap();
         assert_eq!(db.notebook_get(&nb.id).unwrap().cards.len(), 1);
+    }
+
+    #[test]
+    fn a_chart_card_is_added_and_its_settings_saved() {
+        let db = Database::open_in_memory();
+        let nb = db.notebook_create("N", &[]).unwrap();
+        let mut chart = text_card("");
+        chart.kind = "chart".into();
+        let card = db.notebook_card_add(&nb.id, None, &chart, USER).unwrap();
+        assert_eq!(card.kind, "chart");
+        let meta = r#"{"table":"t1","type":"bar"}"#;
+        let saved = db
+            .notebook_card_update(&card.id, card.version, None, None, Some(meta), USER)
+            .unwrap();
+        assert_eq!(saved.meta, meta);
+        assert_eq!(saved.row_count, 0);
     }
 
     #[test]

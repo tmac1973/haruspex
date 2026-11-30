@@ -11,6 +11,7 @@ import ChecklistCard from '#lib/components/notebooks/cards/ChecklistCard.svelte'
 import AttachmentCard from '#lib/components/notebooks/cards/AttachmentCard.svelte';
 import ImageCard from '#lib/components/notebooks/cards/ImageCard.svelte';
 import PythonCard from '#lib/components/notebooks/cards/PythonCard.svelte';
+import ChartCard from '#lib/components/notebooks/cards/ChartCard.svelte';
 
 export interface CardViewProps {
 	card: NotebookCard;
@@ -50,6 +51,13 @@ const KINDS: CardKindDef[] = [
 			}),
 			rows: ['{}']
 		})
+	},
+	{
+		kind: 'chart',
+		label: 'Chart',
+		component: ChartCard,
+		// Its settings open when it appears, filled from the first table.
+		create: () => ({ kind: 'chart', title: '', body: '', meta: '{}', rows: null })
 	},
 	{
 		kind: 'checklist',
