@@ -151,6 +151,7 @@ export class WebStore {
 	}
 
 	start(): void {
+		this.notebooks.start();
 		this.client.start();
 	}
 

@@ -990,4 +990,22 @@ describe('notebooks on the web', () => {
 		expect(d.ops.filter((o) => o.type === 'notebooks.get').length).toBe(reads + 1);
 		store.stop();
 	});
+
+	it('still reads a notebook again on an event after pairing restarts the store', async () => {
+		const d = fakeDesktop({
+			'notebooks.get': detail(129),
+			'notebooks.chat.get': { messages: [], busy: false, streaming: '', step: null, error: null }
+		});
+		const store = new WebStore(d.transport);
+		store.start();
+		// What App.svelte's pairWith does.
+		store.stop();
+		store.start();
+		await store.notebooks.openNotebook('n1');
+		const reads = d.ops.filter((o) => o.type === 'notebooks.get').length;
+		d.push({ type: 'notebook-changed', seq: 1, notebookId: 'n1' });
+		await Promise.resolve();
+		expect(d.ops.filter((o) => o.type === 'notebooks.get').length).toBe(reads + 1);
+		store.stop();
+	});
 });
