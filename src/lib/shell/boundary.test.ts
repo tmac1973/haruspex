@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
+import { _setScratchRoot } from '#lib/agent/scratch.ts';
 import { checkBoundary, wslMountPath, wslTargets } from './boundary';
 import type { ProtectedTargets } from '#lib/ipc/gen/ProtectedTargets.ts';
 
@@ -148,5 +149,37 @@ describe('checkBoundary', () => {
 		).toBe(false);
 		expect(wslMountPath('D:\\x\\y\\')).toBe('/mnt/d/x/y/');
 		expect(wslMountPath('/home/tim')).toBeNull();
+	});
+});
+
+describe('checkBoundary and the scratch folder', () => {
+	const cache = '/home/tim/.cache/com.haruspex.app/';
+	const withCache: ProtectedTargets = {
+		...linux,
+		paths: [...linux.paths, { path: cache, label: 'cache directory' }]
+	};
+	const scratch = `${cache}scratch`;
+	const run = (cmd: string) => checkBoundary(cmd, withCache, '/home/tim/Projects/game');
+
+	afterEach(() => _setScratchRoot(null));
+
+	it('lets a command use a file in the scratch folder', () => {
+		_setScratchRoot(scratch);
+		expect(run(`git commit -F ${scratch}/game-1a2b3c4d/msg.txt`).matched).toBe(false);
+		expect(run(`python3 "${scratch}/game-1a2b3c4d/probe.py" > out.txt`).matched).toBe(false);
+	});
+
+	it('still guards the rest of the cache directory', () => {
+		_setScratchRoot(scratch);
+		expect(run(`cat ${cache}code-bg/x.log`).reasons).toEqual([
+			"touches Haruspex's cache directory"
+		]);
+		expect(run(`cat ${scratch}/game/../../code-bg/x.log`).matched).toBe(true);
+		expect(run(`cat "${scratch}/a b/../../db"`).matched).toBe(true);
+		expect(run(`cp ${scratch}/game/x ${cache}db`).matched).toBe(true);
+	});
+
+	it('exempts nothing without a scratch folder', () => {
+		expect(run(`git commit -F ${scratch}/game/msg.txt`).matched).toBe(true);
 	});
 });

@@ -13,6 +13,7 @@ pub mod path;
 pub mod pdf_read;
 pub mod pptx;
 pub mod preview;
+pub mod scratch;
 pub mod slides;
 pub mod text;
 pub mod xlsx;

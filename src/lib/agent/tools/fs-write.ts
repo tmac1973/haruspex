@@ -53,6 +53,7 @@ import {
 	type DraftKind
 } from '#lib/agent/tools/_drafts.ts';
 import { createdScope, trackWrite } from '#lib/agent/tools/_created.ts';
+import { isScratchPath } from '#lib/agent/scratch.ts';
 
 /**
  * True when a relative write path stays inside `root` (a relative dir prefix).
@@ -77,7 +78,7 @@ export function writeRootError(rawPath: unknown, ctx: ToolContext): string | nul
 	const root = ctx.writeRoot?.trim();
 	if (!root) return null;
 	const path = typeof rawPath === 'string' ? rawPath : '';
-	if (!isUnderWriteRoot(path, root)) {
+	if (!isUnderWriteRoot(path, root) && !isScratchPath(path)) {
 		// A root can be one file: a planning turn that writes one phase.
 		if (/\.[^/.]+$/.test(root)) {
 			return `This turn may only write ${root}. Refusing to write "${path || '(empty path)'}" — write ${root} instead.`;

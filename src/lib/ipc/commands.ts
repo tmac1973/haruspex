@@ -14,6 +14,7 @@ export const IPC = {
 	agent_feedback_dir: 'agent_feedback_dir',
 	agent_feedback_export: 'agent_feedback_export',
 	agent_feedback_list: 'agent_feedback_list',
+	agent_scratch_root: 'agent_scratch_root',
 	agents_md_draft: 'agents_md_draft',
 	agents_md_save: 'agents_md_save',
 	api_key_references: 'api_key_references',

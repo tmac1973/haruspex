@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { agentPowershell } from '#lib/code/powershell.ts';
+	import { loadScratchRoot } from '#lib/agent/scratch.ts';
 	import { refreshVideoBinaries, syncMediaShims } from '#lib/video/binaries.ts';
 	import { probePythonRuntime } from '#lib/sandbox/availability.ts';
 	import { initTasks } from '#lib/tasks/store.svelte.ts';
@@ -195,6 +196,7 @@
 	// Windows: hand Rust Settings → Code's PowerShell choice before any command
 	// runs (a Code turn hands it again as it starts).
 	onMount(() => void agentPowershell());
+	onMount(() => void loadScratchRoot());
 
 	// Whether ffmpeg and melt are here decides whether the video tools are
 	// offered; the registry asks synchronously, so look once now.

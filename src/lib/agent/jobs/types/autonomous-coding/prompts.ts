@@ -14,7 +14,7 @@ import { interviewResearchRules, writeResearchRules } from '#lib/agent/jobs/type
  * they'd have to answer; in the unattended loop `ensureCommandApproved` denies
  * it outright and the iteration is spent on a deletion nobody wanted. The
  * cheapest fix is to stop the model from wanting to clean up: scratch goes to
- * the OS temp dir and stays there.
+ * the app's scratch folder (`scratch.ts`) and stays there.
  *
  * Appended as a labelled block rather than another numbered rule so the
  * per-stage rule numbering stays stable.
@@ -35,11 +35,11 @@ function shellSafetyRules(stage: 'preflight' | 'unattended'): string[] {
 				]),
 		'Never run: `sudo`; `rm` with -r or -f; `dd`; `mkfs`; `pkill`/`killall`/',
 		'`kill -9`; `curl … | sh`; reboot/shutdown/halt; or a redirect into /etc.',
-		'Scratch files are fine and need no permission: write them to the system temp',
-		'directory (/tmp on Linux/macOS, %TEMP% on Windows), never into the working',
-		'directory — and then LEAVE THEM THERE. Do not tidy up. The OS clears temp on',
-		'its own, and the cleanup command is exactly the one that gets stopped; a',
-		'leftover scratch file costs nothing, deleting it costs an approval or a turn.',
+		'Scratch files are fine and need no permission: write them to the scratch',
+		'folder named under WORKING DIRECTORY, never into the working directory — and',
+		'then LEAVE THEM THERE. Do not tidy up. The app clears that folder on its own,',
+		'and the cleanup command is exactly the one that gets stopped; a leftover',
+		'scratch file costs nothing, deleting it costs an approval or a turn.',
 		'',
 		'YOUR BOUNDARY IS THE PROJECT DIRECTORY:',
 		'Work only inside it. Never read, query or call Haruspex itself — its data',
@@ -543,7 +543,7 @@ function verifyRule(phaseVerifyCommand: string | null): string[] {
 		'      cannot be executed (pure CSS, static markup), say so plainly in your',
 		'      note instead of inventing a check that always passes.',
 		'   c. Keep scratch OUT of the repo. Any temporary file you create to run a',
-		'      check belongs in the system temp dir, not the working directory —',
+		'      check belongs in the scratch folder, not the working directory —',
 		'      and stays there afterwards; do NOT delete it (see SCRATCH FILES',
 		'      below). The only check file that belongs in the repo is the shared',
 		'      verification file.',
