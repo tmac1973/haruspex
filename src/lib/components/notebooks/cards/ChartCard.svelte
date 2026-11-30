@@ -54,7 +54,9 @@
 			current = false;
 		};
 	});
-	const rows = $derived(complete && table ? table.rows : (fetched?.rows ?? null));
+	const rows = $derived(
+		complete && table ? table.rows : fetched?.key === tableKey ? fetched.rows : null
+	);
 
 	// Draw at most once a frame, at the card's width and in its theme.
 	let host = $state<HTMLDivElement | null>(null);
@@ -109,7 +111,7 @@
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	function startEditing() {
-		if (!canEdit) return;
+		if (!canEdit || editing) return;
 		draft = stored.table ? stored : defaultSpec(tables[0] ?? null);
 		editing = true;
 		if (!stored.table && draft.table) void flush();
@@ -121,7 +123,17 @@
 		timer = setTimeout(() => void flush(), 1000);
 	}
 
-	async function flush() {
+	// One save at a time: a second one waits, so it carries the version the
+	// first came back with rather than clashing with it.
+	let saving: Promise<unknown> = Promise.resolve();
+
+	function flush(): Promise<void> {
+		const next = saving.then(save);
+		saving = next.catch(() => {});
+		return next;
+	}
+
+	async function save() {
 		if (timer) clearTimeout(timer);
 		timer = null;
 		if (!draft) return;

@@ -4,6 +4,7 @@
 	 * its table, and again whenever the notebook is read anew. Tap a mark
 	 * to see its value. Its settings change only on the desktop.
 	 */
+	import { untrack } from 'svelte';
 	import type { NotebookCard, NotebookRow } from '#lib/notebooks/api.ts';
 	import { parseSpec } from '#lib/notebooks/charts/spec.ts';
 	import { buildChart, tableOf, type ChartResult } from '#lib/notebooks/charts/model.ts';
@@ -19,22 +20,25 @@
 	const complete = $derived(!!table && table.row_count <= table.rows.length);
 	const tableKey = $derived(table ? `${table.id}:${table.version}` : '');
 
-	let fetched = $state.raw<NotebookRow[] | null>(null);
+	let fetched = $state.raw<{ key: string; rows: NotebookRow[] } | null>(null);
 	$effect(() => {
-		void tableKey;
-		const t = table;
-		if (!t || complete) return;
+		// Read again only when the table's version moves, not on every reload.
+		const key = tableKey;
+		const t = untrack(() => table);
+		if (!t || untrack(() => complete)) return;
 		let current = true;
 		void allRows(t, read)
 			.then((rows) => {
-				if (current) fetched = rows;
+				if (current) fetched = { key, rows };
 			})
 			.catch((e) => console.warn('notebooks: reading chart rows failed', e));
 		return () => {
 			current = false;
 		};
 	});
-	const rows = $derived(complete && table ? table.rows : fetched);
+	const rows = $derived(
+		complete && table ? table.rows : fetched?.key === tableKey ? fetched.rows : null
+	);
 
 	let host = $state<HTMLDivElement | null>(null);
 	let width = $state(0);

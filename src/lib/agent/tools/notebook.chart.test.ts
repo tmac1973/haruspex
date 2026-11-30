@@ -173,6 +173,24 @@ describe('chartOutline', () => {
 		expect(out).toMatch(/Month,Spend\n.*2026.*,1200\n.*2026.*,900/);
 	});
 
+	it('gives a grouped pie its sums, not its labels twice', async () => {
+		const spec = specFromArg(
+			{ type: 'pie', inputs: { label: 'What', value: 'Spend' }, group: 'sum' },
+			[budget]
+		);
+		const card = {
+			...base,
+			id: 'ch2',
+			kind: 'chart',
+			title: '',
+			meta: JSON.stringify(spec),
+			row_count: 0,
+			rows: []
+		} as NotebookCard;
+		const out = await chartOutline(card, [budget, card]);
+		expect(out).toContain('What,Spend\nRent,1800\nFood,300');
+	});
+
 	it('says why it can’t draw', async () => {
 		const card = {
 			...base,

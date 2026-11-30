@@ -9,15 +9,20 @@ export function svgToPng(svg: string, width: number, height: number, scale = 2):
 		const timer = setTimeout(fail, 5000);
 		img.onload = () => {
 			clearTimeout(timer);
-			const canvas = document.createElement('canvas');
-			canvas.width = Math.round(width * scale);
-			canvas.height = Math.round(height * scale);
-			const ctx = canvas.getContext('2d');
-			if (!ctx) return fail();
-			ctx.fillStyle = '#ffffff';
-			ctx.fillRect(0, 0, canvas.width, canvas.height);
-			ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-			resolve(canvas.toDataURL('image/png'));
+			try {
+				const canvas = document.createElement('canvas');
+				canvas.width = Math.round(width * scale);
+				canvas.height = Math.round(height * scale);
+				const ctx = canvas.getContext('2d');
+				if (!ctx) return fail();
+				ctx.fillStyle = '#ffffff';
+				ctx.fillRect(0, 0, canvas.width, canvas.height);
+				ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+				resolve(canvas.toDataURL('image/png'));
+			} catch {
+				// A canvas the browser won't read back must not hold the export up.
+				fail();
+			}
 		};
 		img.onerror = () => {
 			clearTimeout(timer);

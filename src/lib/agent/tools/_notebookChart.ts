@@ -186,13 +186,14 @@ export function specFromArg(arg: unknown, cards: NotebookCard[], base?: ChartSpe
 }
 
 /** A record's value for one input, as CSV cells. */
-function cells(r: ChartRecord, input: ChartInput, cols: Column | Column[], grouped: boolean) {
+function cells(r: ChartRecord, input: ChartInput, cols: Column | Column[], label: boolean) {
 	const v = r.values[input.key];
 	if (Array.isArray(cols)) {
 		const vals = Array.isArray(v) ? v : [];
 		return cols.map((_, i) => (vals[i] === null || vals[i] === undefined ? '' : String(vals[i])));
 	}
-	if (grouped || cols.type === 'date') return [r.label || valueText(cols, v as number | string)];
+	if (label) return [r.label || valueText(cols, v as number | string)];
+	if (cols.type === 'date' && typeof v === 'number') return [valueText(cols, v)];
 	return [v === undefined ? '' : String(v)];
 }
 
@@ -232,7 +233,7 @@ export async function chartOutline(
 	});
 	const body = data.records
 		.slice(0, limit)
-		.map((r) => used.flatMap((i) => cells(r, i, data.inputs[i.key], data.grouped)));
+		.map((r) => used.flatMap((i) => cells(r, i, data.inputs[i.key], i.key === got.def.groupBy)));
 	const more = data.records.length > limit ? `\n…${data.records.length - limit} more` : '';
 	const skipped = got.skipped ? `\n${got.skipped} rows skipped (values that don't fit).` : '';
 	return `${head}\n${writeCsv([header, ...body])}${more}${skipped}`;
