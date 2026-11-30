@@ -15,7 +15,7 @@ The panel on the right is the notebook's own chat, kept with it: "organize these
 
 Ask the notebook's chat for a file, such as "make a slide deck from this notebook", and it writes the file in the notebook's own scratch folder and adds it to the notebook as a file card. To have it read your files, or keep what it makes in a folder of yours, click the folder button at the top of the panel and pick one. Each notebook keeps its own folder on this computer; **×** on the button goes back to the scratch folder. The folder button isn't there for another computer's notebook.
 
-A turn gets 25 steps (searches, reads, table edits). If it stops before it has written everything, it says what is left; ask it to carry on, or raise Settings → Notebooks → Max steps per turn.
+A turn pauses after 25 steps by default (or if stuck) so you can continue, wrap up or steer it, or change or turn off Settings → Notebooks → Max steps per turn.
 
 ## Ask an agent to make or change a notebook
 

@@ -13,7 +13,7 @@ Type a question and press `Enter` (`Shift`+`Enter` for a new line). For current 
 
 - **Sources** — answers cite their sources with numbers, and numbered chips under the answer show each site. Click one to open the page.
 - **Deep research** — click the magnifying-glass button in the chat box ("Deep research ON — will search more sources"). Slower, with more sources.
-- **Stopped early?** — a turn gets 10 steps (searches, page reads, replies), 25 with deep research. Raise it in Settings → Chat → Max steps per turn.
+- **Paused early?** — turns pause at 15 steps (25 with deep research) or if stuck; continue, wrap up, or change Settings → Chat → Max steps per turn.
 
 Search can fail or be rate limited. Search engines and proxies are on the `search-and-network` page. The model can be wrong even with sources, so check anything that matters.
 

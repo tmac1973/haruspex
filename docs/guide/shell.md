@@ -39,7 +39,7 @@ With Full access the assistant runs commands in your live terminal, so they shar
 
 When its command asks for a password or passphrase (`sudo`, `su`, `ssh`), **🔑 Type your password in the terminal** shows and the terminal takes the keyboard; type it there. The command waits up to 10 minutes, and the assistant never sees what you type.
 
-Settings → Code → Auto-approve commands skips that prompt; turn it on only if you fully trust the model. Settings → Code also holds the command time limit (30 seconds by default), shared with the Code tab. Settings → Shell → Max steps per turn (40) caps a turn in either mode.
+Settings → Code → Auto-approve commands skips that prompt; turn it on only if you fully trust the model. Settings → Code also holds the command time limit (30 seconds by default), shared with the Code tab. Settings → Shell → Max steps per turn optionally pauses a turn.
 
 Full access needs a capable model; small ones get stuck (see the `models` page). Read the AI safety disclaimer in the README first.
 
