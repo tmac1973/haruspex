@@ -17,7 +17,7 @@ export function familyNotes(id: string, codeTab: boolean, readOnly = false): str
 
 /** How to work in the user's notebooks, in Chat and the Code tab alike. */
 export const NOTEBOOK_NOTES =
-	"Notebooks: read a notebook (notebook_read) before changing it. Change a table's rows with notebook_table_rows, never by adding a new table. When you make or change a notebook, link it in your reply as [title](notebook:<id>).";
+	"Notebooks: read a notebook (notebook_read) before changing it. Change a table's rows with notebook_table_rows, never by adding a new table. To chart or plot a table card, add a chart card (notebook_add_card, kind chart), which redraws when the table changes; use Python only for a chart it can't draw. When you make or change a notebook, link it in your reply as [title](notebook:<id>).";
 
 function chatNotes(id: string): string | undefined {
 	if (id === 'notebooks') return NOTEBOOK_NOTES;

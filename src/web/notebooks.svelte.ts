@@ -24,16 +24,23 @@ export class WebNotebooks {
 
 	private stops: (() => void)[] = [];
 
-	constructor(private client: EngineClient) {
+	constructor(private client: EngineClient) {}
+
+	/**
+	 * Follow the desktop's notebook events. Called by every `WebStore.start`,
+	 * including the one after pairing, which follows a `stop`.
+	 */
+	start(): void {
+		this.stop();
 		this.stops.push(
-			client.onNotebookChanged((id) => {
+			this.client.onNotebookChanged((id) => {
 				if (this.list) void this.refreshList();
 				if (this.open?.notebook.id === id) void this.reload();
 			}),
-			client.onNotebookChat((id) => {
+			this.client.onNotebookChat((id) => {
 				if (this.open?.notebook.id === id) void this.refreshChat();
 			}),
-			client.onReady(() => {
+			this.client.onReady(() => {
 				if (this.list) void this.refreshList();
 				if (this.open) void this.reload();
 			})
@@ -41,7 +48,7 @@ export class WebNotebooks {
 	}
 
 	stop(): void {
-		for (const s of this.stops) s();
+		for (const s of this.stops.splice(0)) s();
 	}
 
 	private op<T>(o: Parameters<EngineClient['op']>[0]): Promise<T | undefined> {
