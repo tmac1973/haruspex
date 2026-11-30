@@ -9,7 +9,7 @@ The Notebooks tab keeps notes and research you want to hold on to. A notebook is
 
 ## Make a notebook
 
-Click **+ New** in the list, type a title and press Enter. The list puts pinned notebooks first, then the rest by last change. Right-click a notebook in the list (or double-click to rename) to **Rename**, **Pin to top** or **Move to Trash**; 📌 next to an open notebook's title pins it too.
+Click **+ New** in the list, type a title and press Enter. The list puts pinned notebooks first, then the rest by last change. Right-click a notebook in the list (or double-click to rename) to **Rename**, **Pin to top** or **Move to Trash**; 📌 by an open notebook's title pins it too.
 
 Tags go in the line under the title, separated by commas. Click a tag chip above the list to show only its notebooks, and again to show all. The most used tags come first; "+N more" finds the rest by name.
 
@@ -19,7 +19,7 @@ Tags go in the line under the title, separated by commas. Click a tag chip above
 
 ## Write in a text card
 
-**+ Add card → Text** adds a card at the end; the **+** that appears between two cards adds one there. Click **Edit** (or double-click the text) to write. Text cards use Markdown: `**bold**`, `- lists`, `[a link](https://example.com)`, `## headings`. Links open in your browser. Changes save a second after you stop typing, and when you click **Done** or press Esc.
+**+ Add card → Text** adds a card at the end; the **+** that appears between two cards adds one there. Click **Edit** (or double-click the text) to write. Text cards use Markdown: `**bold**`, `- lists`, `[a link](https://example.com)`. Links open in your browser. Changes save a second after you stop typing, and when you click **Done** or press Esc.
 
 Each card has its own title; click it to rename. Drag a card by its ⋮⋮ handle, or use **⋯ → Move up / Move down**, to reorder.
 
@@ -27,7 +27,7 @@ Each card has its own title; click it to rename. Drag a card by its ⋮⋮ handl
 
 **+ Add card → Table** starts a table with two columns. Click a cell to type in it; Enter moves down, Tab moves right, Esc cancels. Each column has a type, set from the menu on its name: Text, Number, Currency, Link, Date, Checkbox or Status. Number and Currency columns get a total under the table. A value that doesn't fit its column's type is kept and tinted, so nothing is lost. The same menu renames, sorts, moves and deletes columns; **+** at the end adds one, and **+ Row** adds a row.
 
-Pasting several lines copied from a spreadsheet into a cell adds them as rows. Tables with more than eight rows get a filter box. A table holds up to 5,000 rows.
+Pasting several lines copied from a spreadsheet into a cell adds them as rows. Tables with more than eight rows get a filter box. A table holds up to 5,000 rows. A chart card draws a table and keeps up with it (see `notebook-charts`).
 
 ## Tick off a checklist
 
@@ -43,15 +43,15 @@ Agents in Chat, Shell, Code and each notebook's own chat can make and change not
 
 ## Find broken links
 
-**⋯ → Check links** asks for every web link in the notebook (in text and Link columns) and marks those that no longer load with ⚠; point at one to see why. Click the banner to go to each in turn. A notebook is checked again by itself when you open it a week after the last check. Links to this computer or your local network aren't checked, and a site that doesn't answer in time or is down for now isn't marked. Checks use your proxy (see `search-and-network`).
+**⋯ → Check links** asks for every web link in the notebook (in text and Link columns) and marks those that no longer load with ⚠; point at one to see why. Click the banner to go to each in turn. A notebook is checked again by itself when you open it a week after the last check. Links to this computer or your local network aren't checked, and a site that is only slow or down for now isn't marked. Checks use your proxy (see `search-and-network`).
 
 ## Link to a notebook
 
-A link written `[speakers](notebook:<id>)` opens that notebook in this tab, and `notebook:<id>#<card>` scrolls to one of its cards. Agents use these links when they tell you about a notebook they made.
+A link written `[speakers](notebook:<id>)` opens that notebook in this tab, and `notebook:<id>#<card>` scrolls to one of its cards. Agents use these links to point you at what they made.
 
 ## Undo an agent's change
 
-A card an agent changed shows where the change came from, such as "From Chat: Bluetooth speakers"; click it to open that conversation, Code session or job run. **⋯ → History…** lists the card's earlier versions: pick one to see it, then **Restore this version**. Changes from one source within two minutes share one version, and a card keeps its last 50. Restoring is itself a change, so it can be undone the same way.
+A card an agent changed shows where the change came from, such as "From Chat: Bluetooth speakers"; click it to open that conversation, Code session or job run. **⋯ → History…** lists the card's earlier versions: pick one to see it, then **Restore this version**. Changes from one source within two minutes share one version, and a card keeps its last 50. Restoring can be undone the same way.
 
 ## Get something back from Trash
 

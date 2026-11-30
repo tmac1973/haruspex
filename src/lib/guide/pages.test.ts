@@ -28,6 +28,7 @@ const PAGES = [
 	'notebooks',
 	'notebook-agents',
 	'notebook-files',
+	'notebook-charts',
 	'documents',
 	'slides',
 	'shell',

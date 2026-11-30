@@ -21,6 +21,8 @@ import {
 	checklistRows,
 	tableFromCsv
 } from '#lib/agent/tools/_notebookFormat.ts';
+import { chartArgSchema, chartOutline, specFromArg } from '#lib/agent/tools/_notebookChart.ts';
+import { parseSpec } from '#lib/notebooks/charts/spec.ts';
 import {
 	CARD_ARG,
 	NOTEBOOK_ARG,
@@ -111,10 +113,16 @@ registerTool({
 				if (!card) throw new Error(`No card ${cardId} in "${nb.title}".`);
 				const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
 				const limit = Math.min(PAGE_ROWS, Math.max(1, Math.floor(Number(args.limit) || PAGE_ROWS)));
+				if (card.kind === 'chart')
+					return toolResult(await chartOutline(card, detail.cards, Infinity));
 				return toolResult(await cardFull(card, offset, limit));
 			}
 			const head = `Notebook "${nb.title}" (id ${nb.id})${nb.tags.length ? ` · tags: ${nb.tags.join(', ')}` : ''} · link: [${nb.title}](notebook:${nb.id})`;
-			const cards = detail.cards.map(cardOutline);
+			const cards = await Promise.all(
+				detail.cards.map((c) =>
+					c.kind === 'chart' ? chartOutline(c, detail.cards) : Promise.resolve(cardOutline(c))
+				)
+			);
 			return toolResult([head, cards.length ? cards.join('\n\n') : '(no cards yet)'].join('\n\n'));
 		})
 });
@@ -197,14 +205,14 @@ registerTool({
 		function: {
 			name: 'notebook_add_card',
 			description:
-				'Add a card to a notebook. kind text: give text (Markdown, links allowed). kind table: give csv with a header row; a header may name its type as Name:type (text, number, currency, url, date, checkbox, status). kind checklist: give items, one per line, "[x] " in front of done ones. kind python: give code; it runs once (the notebook tables are pandas DataFrames in tables["Title"]; leave a DataFrame in result to offer it as a table). kind attachment or image: give path to a file.',
+				'Add a card to a notebook. kind text: give text (Markdown, links allowed). kind table: give csv with a header row; a header may name its type as Name:type (text, number, currency, url, date, checkbox, status). kind checklist: give items, one per line, "[x] " in front of done ones. kind python: give code; it runs once (the notebook tables are pandas DataFrames in tables["Title"]; leave a DataFrame in result to offer it as a table). kind attachment or image: give path to a file. kind chart: give chart; it draws a table card of this notebook and redraws when the table changes.',
 			parameters: {
 				type: 'object',
 				properties: {
 					notebook: NOTEBOOK_ARG,
 					kind: {
 						type: 'string',
-						enum: ['text', 'table', 'checklist', 'python', 'attachment', 'image']
+						enum: ['text', 'table', 'checklist', 'python', 'attachment', 'image', 'chart']
 					},
 					title: { type: 'string', description: "The card's title." },
 					text: { type: 'string', description: 'kind text: the Markdown.' },
@@ -225,6 +233,7 @@ registerTool({
 						description:
 							'kind attachment or image: the hash of a document the user dropped in this chat, instead of path.'
 					},
+					chart: chartArgSchema(),
 					after: { type: 'string', description: 'Put it after this card id; omit for the end.' }
 				},
 				required: ['notebook', 'kind']
@@ -252,6 +261,9 @@ registerTool({
 				const file = await fileForCard(args, ctx);
 				card.meta = JSON.stringify(file);
 				if (!card.title) card.title = file.name.replace(/\.[^.]+$/, '');
+			} else if (kind === 'chart') {
+				const { cards } = await api.getNotebook(nb.id);
+				card.meta = JSON.stringify(specFromArg(args.chart, cards));
 			} else {
 				throw new Error(`Unknown kind "${kind}".`);
 			}
@@ -261,10 +273,14 @@ registerTool({
 			// The rows with their ids, so a later change names real ones.
 			const rows = kind === 'table' || kind === 'checklist' ? `\n${cardOutline(added)}` : '';
 			const ran = kind === 'python' ? `\n${await runCardForAgent(added, ctx, source)}` : '';
+			const drawn =
+				kind === 'chart'
+					? `\n${await chartOutline(added, (await api.getNotebook(nb.id)).cards)}`
+					: '';
 			return done(
 				nb.id,
 				[added.id],
-				`Added ${kind} card ${added.id}${what} to "${nb.title}". Link: [${nb.title}](notebook:${nb.id}#${added.id})${rows}${ran}`
+				`Added ${kind} card ${added.id}${what} to "${nb.title}". Link: [${nb.title}](notebook:${nb.id}#${added.id})${rows}${ran}${drawn}`
 			);
 		})
 });
@@ -299,7 +315,7 @@ registerTool({
 		function: {
 			name: 'notebook_edit_card',
 			description:
-				"Change a card: its title, a text card's Markdown (text replaces it, append_text adds to the end), or a python card's code (it runs again). For table rows use notebook_table_rows.",
+				"Change a card: its title, a text card's Markdown (text replaces it, append_text adds to the end), a python card's code (it runs again), or a chart card's chart (what you leave out stays). For table rows use notebook_table_rows.",
 			parameters: {
 				type: 'object',
 				properties: {
@@ -307,7 +323,8 @@ registerTool({
 					title: { type: 'string' },
 					text: { type: 'string', description: 'Text cards: the new Markdown, whole.' },
 					append_text: { type: 'string', description: 'Text cards: Markdown to add at the end.' },
-					code: { type: 'string', description: 'Python cards: the new code, whole.' }
+					code: { type: 'string', description: 'Python cards: the new code, whole.' },
+					chart: chartArgSchema()
 				},
 				required: ['card']
 			}
@@ -317,8 +334,8 @@ registerTool({
 	execute: (args, ctx) =>
 		guard(async () => {
 			const source = await sourceOf(ctx);
-			const saved = await writeCard(str(args.card).trim(), (card) => {
-				const patch: { title?: string; body?: string } = {};
+			const saved = await writeCard(str(args.card).trim(), async (card) => {
+				const patch: { title?: string; body?: string; meta?: string } = {};
 				if (args.title !== undefined) patch.title = str(args.title);
 				const text = args.text !== undefined ? str(args.text) : null;
 				const append = args.append_text !== undefined ? str(args.append_text) : null;
@@ -333,8 +350,15 @@ registerTool({
 					patch.body = str(args.code);
 				}
 				if (append !== null) patch.body = `${(patch.body ?? card.body).trimEnd()}\n\n${append}`;
-				if (patch.title === undefined && patch.body === undefined) {
-					throw new Error('Nothing to change: give title, text, append_text or code.');
+				if (args.chart !== undefined) {
+					if (card.kind !== 'chart') {
+						throw new Error(`Card ${card.id} is a ${card.kind} card; only chart cards take chart.`);
+					}
+					const { cards } = await api.getNotebook(card.notebook_id);
+					patch.meta = JSON.stringify(specFromArg(args.chart, cards, parseSpec(card.meta)));
+				}
+				if (patch.title === undefined && patch.body === undefined && patch.meta === undefined) {
+					throw new Error('Nothing to change: give title, text, append_text, code or chart.');
 				}
 				return api.updateCard(card.id, card.version, patch, source);
 			});
@@ -342,7 +366,11 @@ registerTool({
 				saved.kind === 'python' && args.code !== undefined
 					? `\n${await runCardForAgent(saved, ctx, source)}`
 					: '';
-			return done(saved.notebook_id, [saved.id], `Changed card ${saved.id}.${ran}`);
+			const drawn =
+				saved.kind === 'chart'
+					? `\n${await chartOutline(saved, (await api.getNotebook(saved.notebook_id)).cards)}`
+					: '';
+			return done(saved.notebook_id, [saved.id], `Changed card ${saved.id}.${ran}${drawn}`);
 		})
 });
 

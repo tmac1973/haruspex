@@ -25,6 +25,7 @@ const ORDER = [
 	'notebooks',
 	'notebook-agents',
 	'notebook-files',
+	'notebook-charts',
 	'documents',
 	'slides',
 	'shell',

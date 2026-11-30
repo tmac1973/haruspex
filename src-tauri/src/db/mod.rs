@@ -1011,7 +1011,7 @@ impl Database {
                 notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
                 position REAL NOT NULL,
                 kind TEXT NOT NULL CHECK (kind IN
-                    ('text','table','checklist','python','attachment','image')),
+                    ('text','table','checklist','python','attachment','image','chart')),
                 title TEXT NOT NULL DEFAULT '',
                 body TEXT NOT NULL DEFAULT '',
                 meta TEXT NOT NULL DEFAULT '{}',
@@ -1223,6 +1223,7 @@ impl Database {
         Self::migrate_type_config(&conn)?;
         Self::fill_messages_fts(&conn)?;
         Self::widen_camera_events_fts(&conn)?;
+        Self::widen_card_kinds(&conn)?;
 
         info!("Database migration complete");
         Ok(())
@@ -1251,6 +1252,62 @@ impl Database {
         )
         .map_err(|e| format!("Migration (chat search) failed: {e}"))?;
         Ok(())
+    }
+
+    /// Let `notebook_cards.kind` hold `chart`, once. SQLite can't change a
+    /// CHECK in place, so the table is rebuilt the documented way: foreign
+    /// keys off, copy into a new table, drop the old, rename. Rows,
+    /// revisions and the chat keep pointing at `notebook_cards` by name.
+    /// The columns must match the `CREATE TABLE notebook_cards` above.
+    fn widen_card_kinds(conn: &Connection) -> Result<(), String> {
+        let fail = |e: rusqlite::Error| format!("Migration (chart cards) failed: {e}");
+        let sql: String = conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notebook_cards'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(fail)?;
+        if sql.contains("'chart'") {
+            return Ok(());
+        }
+        conn.execute_batch("PRAGMA foreign_keys=OFF;")
+            .map_err(fail)?;
+        let rebuilt = conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE notebook_cards_new (
+                 id TEXT PRIMARY KEY,
+                 notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+                 position REAL NOT NULL,
+                 kind TEXT NOT NULL CHECK (kind IN
+                     ('text','table','checklist','python','attachment','image','chart')),
+                 title TEXT NOT NULL DEFAULT '',
+                 body TEXT NOT NULL DEFAULT '',
+                 meta TEXT NOT NULL DEFAULT '{}',
+                 version INTEGER NOT NULL DEFAULT 1,
+                 source TEXT NOT NULL DEFAULT '{\"kind\":\"user\"}',
+                 created_at INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL,
+                 deleted_at INTEGER NULL
+             );
+             INSERT INTO notebook_cards_new
+                 (id, notebook_id, position, kind, title, body, meta, version, source,
+                  created_at, updated_at, deleted_at)
+             SELECT id, notebook_id, position, kind, title, body, meta, version, source,
+                    created_at, updated_at, deleted_at
+             FROM notebook_cards;
+             DROP TABLE notebook_cards;
+             ALTER TABLE notebook_cards_new RENAME TO notebook_cards;
+             CREATE INDEX IF NOT EXISTS idx_notebook_cards_notebook
+                 ON notebook_cards(notebook_id, position);
+             COMMIT;",
+        );
+        if rebuilt.is_err() {
+            let _ = conn.execute_batch("ROLLBACK;");
+        }
+        conn.execute_batch("PRAGMA foreign_keys=ON;")
+            .map_err(fail)?;
+        rebuilt.map_err(fail)
     }
 
     /// Give `camera_events_fts` the alert reason as a third column, once.

@@ -16,6 +16,7 @@
 	} from '#lib/notebooks/columns.ts';
 	import { outputOf } from '#lib/notebooks/pythonOutput.ts';
 	import type { WebNotebooks } from '../../notebooks.svelte.ts';
+	import WebChart from './WebChart.svelte';
 
 	let { card, nb }: { card: NotebookCard; nb: WebNotebooks } = $props();
 
@@ -145,6 +146,12 @@
 			{#if a.kind === 'image'}<img src={a.dataUrl} alt={a.alt ?? 'plot'} />{/if}
 		{/each}
 		<p class="hint">Open on the desktop to change this.</p>
+	{:else if card.kind === 'chart'}
+		<WebChart
+			{card}
+			cards={nb.open?.cards ?? []}
+			read={(id, offset, limit) => nb.rows(id, offset, limit)}
+		/>
 	{:else if card.kind === 'image' && file.hash}
 		<img src={api.fileUrl(file.hash)} alt={card.title || file.name || 'Picture'} />
 	{:else}

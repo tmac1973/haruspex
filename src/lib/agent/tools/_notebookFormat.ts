@@ -77,6 +77,9 @@ export function cardOutline(card: NotebookCard): string {
 			const { start, more } = bodyStart(card);
 			return `${head}\n\`\`\`python\n${start}\n\`\`\`${more}`;
 		}
+		case 'chart':
+			// The tools read charts through `chartOutline`, which needs the table.
+			return `${head} — a chart; notebook_read with card="${card.id}" for its numbers`;
 		default:
 			return `${head} — ${fileLine(card)}`;
 	}

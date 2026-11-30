@@ -8,6 +8,7 @@ import type { NotebookChatView } from '#lib/engine/types.ts';
 import type {
 	NotebookCard,
 	NotebookDetail,
+	NotebookRow,
 	NotebookSearchHit,
 	NotebookSummary,
 	RowOp
@@ -73,6 +74,11 @@ export class WebNotebooks {
 			notebookId: this.open.notebook.id
 		});
 		if (d) this.open = d;
+	}
+
+	/** Rows of a table from `offset`, past the 200 a card carries. */
+	async rows(cardId: string, offset: number, limit: number): Promise<NotebookRow[]> {
+		return (await this.op<NotebookRow[]>({ type: 'notebooks.rows', cardId, offset, limit })) ?? [];
 	}
 
 	async search(query: string): Promise<void> {
