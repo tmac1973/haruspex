@@ -37,6 +37,7 @@ import {
 	type GenerateDeps,
 	type GenerateOutcome
 } from '#lib/agent/jobs/types/video-sequence/generate.ts';
+import { speechMap } from '#lib/agent/jobs/types/video-sequence/speech.ts';
 import { basename } from '#lib/utils/basename.ts';
 
 /** How many times the first-clip stop lets the user send a note before it stops offering. */
@@ -238,6 +239,9 @@ export async function generateStage(
 		}
 		spec = withNote(spec, outcome.section, outcome.note);
 		await run.writeSpec(spec);
-		plan = planClips(spec, run.models.video.caps, run.keyframes);
+		const speaking = run.models.speaking
+			? { limits: run.models.speaking.caps.limits, speech: speechMap(progress) }
+			: undefined;
+		plan = planClips(spec, run.models.video.caps, run.keyframes, speaking);
 	}
 }
