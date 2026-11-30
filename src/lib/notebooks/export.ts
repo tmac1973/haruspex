@@ -25,6 +25,7 @@ import { bytesToBase64 } from '#lib/utils/base64.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { allRows } from '#lib/notebooks/tableRows.ts';
+import { chartImages, type ChartImages } from '#lib/notebooks/chartExport.ts';
 
 export type NotebookFormat = 'markdown' | 'html' | 'pdf' | 'docx' | 'odt' | 'ipynb';
 export type TableFormat = 'csv' | 'xlsx';
@@ -54,7 +55,8 @@ export async function fullNotebook(id: string): Promise<Full> {
 	for (const c of detail.cards) {
 		if (c.kind === 'table' || c.kind === 'checklist') all.set(c.id, await allRows(c, api.getRows));
 	}
-	return { detail, rowsOf: (c) => all.get(c.id) ?? c.rows };
+	const rowsOf = (c: NotebookCard) => all.get(c.id) ?? c.rows;
+	return { detail, rowsOf, charts: await chartImages(detail, rowsOf) };
 }
 
 export async function fileBytes(f: ExportFile): Promise<Uint8Array> {
@@ -130,6 +132,19 @@ function codeCell(c: NotebookCard): unknown {
 	return { cell_type: 'code', execution_count: null, metadata: {}, outputs, source: lines(c.body) };
 }
 
+/** A chart card as a Markdown cell with its picture attached. */
+function chartCell(c: NotebookCard, charts: ChartImages | undefined): unknown {
+	const head = `## ${c.title || 'Chart'}\n\n`;
+	const got = charts?.get(c.id);
+	if (typeof got === 'string') return mdCell(`${head}_${got}_`);
+	if (!got?.dataUrl) return mdCell(`${head}_A chart, drawn in Haruspex._`);
+	const png = got.dataUrl.slice(got.dataUrl.indexOf(',') + 1);
+	return {
+		...mdCell(`${head}![${c.title || 'Chart'}](attachment:chart.png)`),
+		attachments: { 'chart.png': { 'image/png': png } }
+	};
+}
+
 /** Any other card as a Markdown cell. */
 function markdownCell(c: NotebookCard, rowsOf: (c: NotebookCard) => NotebookRow[]): unknown {
 	const head = c.title ? `## ${c.title}\n\n` : '';
@@ -144,13 +159,16 @@ function markdownCell(c: NotebookCard, rowsOf: (c: NotebookCard) => NotebookRow[
 /** A Jupyter notebook (nbformat 4): Python cards are code cells, the rest Markdown. */
 export function toIpynb(
 	detail: NotebookDetail,
-	rowsOf: (c: NotebookCard) => NotebookRow[]
+	rowsOf: (c: NotebookCard) => NotebookRow[],
+	charts?: ChartImages
 ): string {
 	const cells: unknown[] = [mdCell(`# ${detail.notebook.title}`)];
 	for (const c of detail.cards) {
 		if (c.kind === 'python') {
 			if (c.title) cells.push(mdCell(`## ${c.title}`));
 			cells.push(codeCell(c));
+		} else if (c.kind === 'chart') {
+			cells.push(chartCell(c, charts));
 		} else {
 			cells.push(markdownCell(c, rowsOf));
 		}
@@ -200,14 +218,19 @@ async function ask(title: string, format: NotebookFormat | TableFormat, zip = fa
 	});
 }
 
-export type Full = { detail: NotebookDetail; rowsOf: (c: NotebookCard) => NotebookRow[] };
+export type Full = {
+	detail: NotebookDetail;
+	rowsOf: (c: NotebookCard) => NotebookRow[];
+	/** Chart cards' pictures, drawn from the whole notebook. */
+	charts?: ChartImages;
+};
 /** What to save: its bytes and whether it's a zip (Markdown with files). */
 type Built = { bytes: Uint8Array; zip?: boolean };
 
 const enc = new TextEncoder();
 
-async function buildMarkdown({ detail, rowsOf }: Full): Promise<Built> {
-	const { markdown, files } = notebookToMarkdown(detail, { rowsOf });
+async function buildMarkdown({ detail, rowsOf, charts }: Full): Promise<Built> {
+	const { markdown, files } = notebookToMarkdown(detail, { rowsOf, charts });
 	if (files.length === 0) return { bytes: enc.encode(markdown) };
 	const { default: JSZip } = await import('jszip');
 	const z = new JSZip();
@@ -221,9 +244,9 @@ async function buildHtml(full: Full): Promise<Built> {
 }
 
 /** The notebook's Markdown with its pictures inside as data URLs; other files are named. */
-export async function inlinedMarkdown({ detail, rowsOf }: Full): Promise<string> {
+export async function inlinedMarkdown({ detail, rowsOf, charts }: Full): Promise<string> {
 	const dataUrls = new Map<string, string>();
-	for (const f of notebookToMarkdown(detail, { rowsOf }).files) {
+	for (const f of notebookToMarkdown(detail, { rowsOf, charts }).files) {
 		if (/^image\//.test(f.mime)) {
 			dataUrls.set(
 				f.name,
@@ -233,6 +256,7 @@ export async function inlinedMarkdown({ detail, rowsOf }: Full): Promise<string>
 	}
 	const { markdown } = notebookToMarkdown(detail, {
 		rowsOf,
+		charts,
 		fileRef: (f) => dataUrls.get(f.name) ?? '#',
 		embeddable: (f) => dataUrls.has(f.name)
 	});
@@ -240,12 +264,13 @@ export async function inlinedMarkdown({ detail, rowsOf }: Full): Promise<string>
 }
 
 async function buildDocument(
-	{ detail, rowsOf }: Full,
+	{ detail, rowsOf, charts }: Full,
 	format: 'pdf' | 'docx' | 'odt'
 ): Promise<Built> {
 	const ref = (f: ExportFile) => `files/${encodeURI(f.name)}`;
 	const { markdown, files } = notebookToMarkdown(detail, {
 		rowsOf,
+		charts,
 		embeddable: (f) => EMBEDDABLE.test(f.mime)
 	});
 	const images = await imagesFor(files, ref);
@@ -266,7 +291,7 @@ async function buildDocument(
 /** The bytes of a notebook in `format` (exported for tests). */
 export function build(full: Full, format: NotebookFormat): Promise<Built> {
 	if (format === 'ipynb')
-		return Promise.resolve({ bytes: enc.encode(toIpynb(full.detail, full.rowsOf)) });
+		return Promise.resolve({ bytes: enc.encode(toIpynb(full.detail, full.rowsOf, full.charts)) });
 	if (format === 'markdown') return buildMarkdown(full);
 	if (format === 'html') return buildHtml(full);
 	return buildDocument(full, format);

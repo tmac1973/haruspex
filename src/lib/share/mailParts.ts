@@ -175,10 +175,12 @@ async function collecting(build: (files: Files) => Promise<string>): Promise<Pre
 export async function prepareNotebookMail(full: {
 	detail: NotebookDetail;
 	rowsOf: (c: NotebookCard) => NotebookRow[];
+	charts?: Map<string, ExportFile | string>;
 }): Promise<PreparedMail> {
 	return collecting(async (files) => {
 		const cids = new Map<string, string>();
-		for (const f of notebookToMarkdown(full.detail, { rowsOf: full.rowsOf }).files) {
+		for (const f of notebookToMarkdown(full.detail, { rowsOf: full.rowsOf, charts: full.charts })
+			.files) {
 			let bytes: Uint8Array;
 			try {
 				bytes = await fileBytes(f);
@@ -197,6 +199,7 @@ export async function prepareNotebookMail(full: {
 		const shown = (f: ExportFile) => cids.has(f.name);
 		return notebookToMarkdown(full.detail, {
 			rowsOf: full.rowsOf,
+			charts: full.charts,
 			fileRef: (f) => cids.get(f.name) ?? '',
 			embeddable: shown,
 			placeholders: (f) => !shown(f)

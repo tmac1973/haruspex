@@ -35,6 +35,8 @@ export interface MarkdownOptions {
 	 * only names the files it attaches.
 	 */
 	placeholders?: boolean | ((file: ExportFile) => boolean);
+	/** Chart cards' pictures (see `chartExport.ts`), or why a chart has none. */
+	charts?: Map<string, ExportFile | string>;
 }
 
 /** A cell for a GFM table: one line, pipes escaped, links as [host](url). */
@@ -95,6 +97,7 @@ interface CardContext {
 	files: ExportFile[];
 	embeddable?: (f: ExportFile) => boolean;
 	placeholders?: MarkdownOptions['placeholders'];
+	charts?: MarkdownOptions['charts'];
 }
 
 /** Whether `f` is named in brackets rather than linked. */
@@ -139,15 +142,28 @@ function fileParts(card: NotebookCard, ctx: CardContext): string[] {
 	return [asImage ? `![${card.title || f.name}](${ctx.ref(f)})` : `[${f.name}](${ctx.ref(f)})`];
 }
 
+/** A chart card's picture, drawn before the export (Markdown can't wait). */
+function chartParts(card: NotebookCard, ctx: CardContext): string[] {
+	const got = ctx.charts?.get(card.id);
+	if (got === undefined) return ['_A chart, drawn in Haruspex._'];
+	if (typeof got === 'string') return [`_${got}_`];
+	const f: ExportFile = { ...got, name: ctx.name(got.name) };
+	ctx.files.push(f);
+	return [named(ctx, f) ? placeholder(f, true) : `![${card.title || 'Chart'}](${ctx.ref(f)})`];
+}
+
 /** One card's Markdown, under its title. */
 function cardMarkdown(card: NotebookCard, ctx: CardContext): string {
-	const parts: string[] = card.title ? [`## ${card.title}`] : [];
+	// A chart always gets a heading, so its picture is never unlabelled.
+	const heading = card.title || (card.kind === 'chart' ? 'Chart' : '');
+	const parts: string[] = heading ? [`## ${heading}`] : [];
 	if (card.kind === 'text') parts.push(card.body.trim());
 	else if (card.kind === 'table')
 		parts.push(tableMarkdown(columnsOf(api.parseMeta(card.meta)), ctx.rowsOf(card)));
 	else if (card.kind === 'checklist') parts.push(checklistMarkdown(ctx.rowsOf(card)));
 	else if (card.kind === 'python') parts.push(...pythonParts(card, ctx));
 	else if (card.kind === 'attachment' || card.kind === 'image') parts.push(...fileParts(card, ctx));
+	else if (card.kind === 'chart') parts.push(...chartParts(card, ctx));
 	return parts.filter((p) => p.trim()).join('\n\n');
 }
 
@@ -162,7 +178,8 @@ export function notebookToMarkdown(
 		name: uniqueNamer(),
 		files: [],
 		embeddable: opts.embeddable,
-		placeholders: opts.placeholders
+		placeholders: opts.placeholders,
+		charts: opts.charts
 	};
 	const out: string[] = [`# ${detail.notebook.title}`];
 	if (detail.notebook.tags.length) out.push(`Tags: ${detail.notebook.tags.join(', ')}`);

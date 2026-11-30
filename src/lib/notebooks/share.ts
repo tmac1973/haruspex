@@ -67,7 +67,11 @@ export async function emailNotebook(id: string, card?: NotebookCard): Promise<vo
  * keeps it.
  */
 export function githubBody(full: Full, mode: GitHubFileMode): string {
-	const { markdown } = notebookToMarkdown(full.detail, { rowsOf: full.rowsOf, placeholders: true });
+	const { markdown } = notebookToMarkdown(full.detail, {
+		rowsOf: full.rowsOf,
+		charts: full.charts,
+		placeholders: true
+	});
 	return (mode === 'issue' ? markdown.replace(/^# [^\n]*\n+/, '') : markdown).trim() + '\n';
 }
 
