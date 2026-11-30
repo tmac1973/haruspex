@@ -74,6 +74,8 @@ export type Mark =
 	| (MarkBase & {
 			kind: 'path';
 			d: string;
+			/** Where the path's origin goes (d3 arcs are drawn about 0,0). */
+			at?: { x: number; y: number };
 			fill?: string;
 			stroke?: string;
 			strokeWidth?: number;
