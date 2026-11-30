@@ -26,6 +26,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::provider::{EmailProvider, TlsMode};
+#[cfg(test)]
 use crate::secrets::Store;
 
 /// Credentials and endpoint configuration for a single email account.
@@ -172,6 +173,7 @@ impl EmailAccount {
 impl EmailAccount {
     /// This account with its password filled in from `store` when it is kept
     /// there. An inline password is used as it is.
+    #[cfg(test)]
     pub fn resolved_from(&self, store: &dyn Store) -> Result<EmailAccount, String> {
         let Some(key) = self
             .password_ref
@@ -196,15 +198,28 @@ impl EmailAccount {
 }
 
 /// The account with its password, read from the system keychain off the
-/// async runtime (see `secrets` for why).
+/// async runtime via [`crate::secrets::get`] so the resolved secret is cached
+/// and recorded for log redaction.
 pub async fn resolve(account: &EmailAccount) -> Result<EmailAccount, String> {
-    if account.password_ref.is_none() || !account.password.is_empty() {
+    let Some(key) = account
+        .password_ref
+        .as_deref()
+        .filter(|_| account.password.is_empty())
+    else {
         return Ok(account.clone());
+    };
+    crate::secrets::check_ref(key, "email:")?;
+    match crate::secrets::get(key).await? {
+        Some(password) => Ok(EmailAccount {
+            password,
+            ..account.clone()
+        }),
+        None => Err(format!(
+            "The password for {} is missing from the system keychain — enter it again in \
+             Settings → Integrations",
+            account.email_address
+        )),
     }
-    let account = account.clone();
-    tokio::task::spawn_blocking(move || account.resolved_from(&crate::secrets::store()))
-        .await
-        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

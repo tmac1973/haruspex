@@ -35,6 +35,7 @@
 		setActiveLocalModel
 	} from '#lib/stores/settings.ts';
 	import { getDebugLogsForTurn } from '#lib/debugLog.ts';
+	import { redactForReport } from '#lib/reportRedact.ts';
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import AudioChip from '#lib/components/AudioChip.svelte';
 	import { serverLog, worthReporting } from '#lib/reportLogs.ts';
@@ -134,10 +135,10 @@
 
 	function copyDebugLogForError() {
 		if (errorTurnId == null) return;
-		void copyDebugLog.copy(() => {
+		void copyDebugLog.copy(async () => {
 			const lines = getDebugLogsForTurn(errorTurnId!);
 			if (lines.length === 0) throw new Error('no debug logs for this turn');
-			return lines.join('\n');
+			return (await redactForReport(lines)).join('\n');
 		});
 	}
 

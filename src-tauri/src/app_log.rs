@@ -147,13 +147,12 @@ fn chrono_now() -> String {
 /// code that logs. Safe to call multiple times — subsequent calls are
 /// no-ops if a logger is already installed.
 pub fn init() {
-    let logger = Box::new(AppLogger {
-        level: LevelFilter::Info,
-    });
+    let level = crate::env_util::log_level_override().unwrap_or(LevelFilter::Info);
+    let logger = Box::new(AppLogger { level });
     // Ignore error — set_boxed_logger fails if a logger is already set,
     // which is fine in tests or if the Tauri log plugin was initialized first.
     let _ = log::set_boxed_logger(logger);
-    log::set_max_level(LevelFilter::Info);
+    log::set_max_level(level);
 }
 
 /// Return a snapshot of the current log buffer (oldest first).

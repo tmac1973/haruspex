@@ -15,7 +15,7 @@ import {
 	type StreamChunk
 } from '#lib/api.ts';
 import { StreamResponseAssembler } from '#lib/streamAssembly.ts';
-import { logDebug } from '#lib/debugLog.ts';
+import { isVerbosePayloads, logDebug } from '#lib/debugLog.ts';
 import type { LoopContext } from '#lib/agent/loop/context.ts';
 
 /**
@@ -52,17 +52,18 @@ function logInBandError(
 	chunks: number,
 	attempt: number
 ): void {
+	const verbose = isVerbosePayloads();
 	const calls = assembler.partials().map((call) => ({
 		name: call.name ?? null,
 		argsLen: call.argsSoFar.length,
-		argsStart: call.argsSoFar.slice(0, PARTIAL_ARGS_LOG_CHARS)
+		...(verbose ? { argsStart: call.argsSoFar.slice(0, PARTIAL_ARGS_LOG_CHARS) } : {})
 	}));
 	const error = chunk.error ?? {};
 	logDebug('agent', 'streamed tool round: in-band error', {
 		attempt,
 		chunks,
 		error,
-		payload: chunk.errorPayload,
+		...(verbose ? { payload: chunk.errorPayload } : {}),
 		transient: isTransientInBandError(error),
 		partialToolCalls: calls
 	});

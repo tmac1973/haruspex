@@ -53,9 +53,14 @@ const STDERR_TAIL: usize = 4096;
 /// Where a watcher reads from.
 #[derive(Clone)]
 pub(crate) enum Input {
-    /// A network camera: `watch` is the stream the watcher reads, `record` the
-    /// one an event is recorded from, both with credentials in.
-    Rtsp { watch: String, record: String },
+    /// A network camera: `watch_args` is the input the watcher reads and
+    /// `record_args` is the one an event is recorded from, keeping any
+    /// credentialed `0o600` ffconcat files alive in `_files`.
+    Rtsp {
+        watch_args: Vec<String>,
+        record_args: Vec<String>,
+        _files: Vec<std::sync::Arc<capture::PrivateInputFile>>,
+    },
     /// A webcam, and its microphone if it has one.
     Usb {
         video: String,
@@ -83,9 +88,19 @@ impl Input {
                     .map(str::trim)
                     .filter(|u| !u.is_empty())
                     .unwrap_or(url);
+                let (watch_args, watch_file) = capture::rtsp_input_private(&creds.inject(watch))?;
+                let (record_args, record_file) = capture::rtsp_input_private(&creds.inject(url))?;
+                let mut files = Vec::new();
+                if let Some(f) = watch_file {
+                    files.push(std::sync::Arc::new(f));
+                }
+                if let Some(f) = record_file {
+                    files.push(std::sync::Arc::new(f));
+                }
                 Input::Rtsp {
-                    watch: creds.inject(watch),
-                    record: creds.inject(url),
+                    watch_args,
+                    record_args,
+                    _files: files,
                 }
             }
             CameraSource::Usb {
@@ -126,7 +141,7 @@ impl Input {
     /// ffmpeg's input options, and the picture's and sound's stream labels.
     fn args(&self) -> (Vec<String>, &'static str, &'static str) {
         match self {
-            Input::Rtsp { watch, .. } => (capture::rtsp_input(watch), "0:v:0", "0:a:0"),
+            Input::Rtsp { watch_args, .. } => (watch_args.clone(), "0:v:0", "0:a:0"),
             Input::Usb { video, audio } => {
                 // ffmpeg's own default size: the watcher only needs a small picture.
                 let mut args = capture::usb_video_input(Platform::current(), video, None);
@@ -146,7 +161,7 @@ impl Input {
     /// opened again; `None` for a webcam.
     fn record_args(&self) -> Option<Vec<String>> {
         match self {
-            Input::Rtsp { record, .. } => Some(capture::rtsp_input(record)),
+            Input::Rtsp { record_args, .. } => Some(record_args.clone()),
             Input::Usb { .. } => None,
             #[cfg(test)]
             Input::Lavfi(graph) => Some(lavfi_input(graph)),
@@ -1101,7 +1116,11 @@ mod tests {
             creds.redact("rtsp://root:x@cam")
         );
         let args = watch_args(&input, true, 0.04, Path::new("/w"));
-        assert!(args.contains(&"rtsp://root:pw@cam/ch1".to_string()));
+        assert!(!args.iter().any(|a| a.contains("pw")));
+        let watch_idx = args.iter().position(|a| a == "-i").unwrap();
+        let watch_concat = std::path::PathBuf::from(&args[watch_idx + 1]);
+        let watch_body = std::fs::read_to_string(&watch_concat).unwrap();
+        assert!(watch_body.contains("file 'rtsp://root:pw@cam/ch1'"));
         let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(graph.starts_with("[0:v:0]fps=2,scale=320:-2,select='gt(scene,0.04)'"));
         assert!(graph.contains("[0:a:0]aresample=16000"));
@@ -1112,9 +1131,16 @@ mod tests {
         assert!(!quiet.iter().any(|a| a.contains("astats")));
         assert!(!quiet.iter().any(|a| a.ends_with("seg%03d.wav")));
         let rec = record_args(input.record_args().unwrap(), Path::new("/w/e.jpg"));
-        assert!(rec.contains(&"rtsp://root:pw@cam/ch0".to_string()));
+        assert!(!rec.iter().any(|a| a.contains("pw")));
+        let rec_idx = rec.iter().position(|a| a == "-i").unwrap();
+        let rec_concat = std::path::PathBuf::from(&rec[rec_idx + 1]);
+        let rec_body = std::fs::read_to_string(&rec_concat).unwrap();
+        assert!(rec_body.contains("file 'rtsp://root:pw@cam/ch0'"));
         assert!(rec.windows(2).any(|w| w == ["-ss", "1"]));
         assert!(!rec.iter().any(|a| a == "0:a:0"));
+        drop(input);
+        assert!(!watch_concat.exists());
+        assert!(!rec_concat.exists());
     }
 
     #[tokio::test]

@@ -449,6 +449,9 @@ async fn run_setup(spawn: &SpawnConfig) -> Result<String, String> {
         }
         text.push_str(&stderr);
     }
+    let mut secrets = super::process::secret_values(&spawn.env);
+    secrets.extend(crate::secrets::known_values());
+    let text = crate::text_util::redact_secrets(&text, &secrets);
     if output.status.success() {
         Ok(text)
     } else if text.trim().is_empty() {

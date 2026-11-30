@@ -22,7 +22,7 @@
 use super::{cache_dir, image_path, is_valid_hash};
 use crate::db::Database;
 use crate::protocol_util::empty;
-use log::{debug, warn};
+use log::warn;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
 
@@ -60,7 +60,7 @@ pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode
     // A row without its file: the sweep will collect it on next launch.
     // Until then this is simply an image that does not render.
     let bytes = std::fs::read(image_path(&dir, hash)).map_err(|e| {
-        debug!("cached image file missing for {}: {}", hash, e);
+        warn!("cached image file missing for {}: {}", hash, e);
         StatusCode::NOT_FOUND
     })?;
 
@@ -68,7 +68,7 @@ pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode
     // fetched once and viewed daily below one fetched yesterday and never
     // looked at. Failure here is not worth failing the response over.
     if let Err(e) = db.touch_images(&[hash.to_string()]) {
-        debug!("failed to touch image {}: {}", hash, e);
+        warn!("failed to touch image {}: {}", hash, e);
     }
     Ok((row.mime, bytes))
 }
@@ -105,7 +105,7 @@ pub fn webview_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     "haruspex-notebook-file://*/*",
                 ]);
             }) {
-                debug!(
+                warn!(
                     "could not allowlist haruspex-img for {}: {}",
                     webview.label(),
                     e

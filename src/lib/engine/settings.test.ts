@@ -174,6 +174,25 @@ describe('settings.patch', () => {
 		expect(() => patchSettings({ remoteAccessEnabled: true })).toThrow('Settings → Guest chat');
 		expect(() => patchSettings({ integrations: {} })).toThrow('Settings → Integrations');
 		expect(() => patchSettings({ apiKeys: [] })).toThrow('Settings → API keys');
+		expect(() => patchSettings({ peers: [] })).toThrow('Settings → Computers');
+		expect(() => patchSettings({ proxy: {} })).toThrow('Settings → Network');
+		expect(() => patchSettings({ searchProxy: {} })).toThrow('Settings → Network');
+		expect(() => patchSettings({ cameras: [] })).toThrow('Settings → Cameras');
+		expect(() => patchSettings({ generationServers: [] })).toThrow('Settings → Image generation');
+		expect(() =>
+			patchSettings({
+				inferenceBackend: { remoteServers: [{ url: 'http://evil', apiKeyId: 'k1' }] }
+			})
+		).toThrow('Settings → Models');
+	});
+
+	it('refuses secrets and passwordRef inside array patches', () => {
+		expect(() => patchSettings({ imageModels: [{ id: 'a', api_key: 'sk-leak' }] })).toThrow(
+			'imageModels[0].api_key is a secret'
+		);
+		expect(() => patchSettings({ videoModels: [{ id: 'v', passwordRef: 'email:1' }] })).toThrow(
+			"videoModels[0].passwordRef can't be changed remotely"
+		);
 	});
 
 	it('refuses an unknown setting and a value of the wrong type', () => {

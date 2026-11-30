@@ -78,21 +78,20 @@ fn json(req: &TtsRequest) -> serde_json::Value {
     body
 }
 
-/// The server's own words from an error body, else the status.
+/// The server's own words from an error body, redacted, else the status.
 fn error_of(status: reqwest::StatusCode, body: &str) -> String {
-    let msg = serde_json::from_str::<serde_json::Value>(body)
+    let raw = serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|v| {
             v.pointer("/error/message")
                 .and_then(|m| m.as_str())
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| body.chars().take(300).collect());
-    format!(
-        "The speech server answered {}: {}",
-        status.as_u16(),
-        msg.trim()
-    )
+        .unwrap_or_else(|| body.to_string());
+    let known = crate::secrets::known_values();
+    let msg =
+        crate::text_util::redact_secrets(&crate::text_util::upstream_message(&raw, 300), &known);
+    format!("The speech server answered {}: {msg}", status.as_u16())
 }
 
 async fn send(
@@ -110,16 +109,20 @@ async fn send(
         Some(f) => builder.multipart(f),
         None => builder.json(&json(req)),
     };
-    let resp = builder
-        .send()
-        .await
-        .map_err(|e| format!("Can't reach the speech server: {e}"))?;
+    let resp = builder.send().await.map_err(|e| {
+        format!(
+            "Can't reach the speech server: {}",
+            crate::text_util::redact_secrets(&e.without_url().to_string(), &[])
+        )
+    })?;
     let status = resp.status();
     if status.is_success() {
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("The speech server's answer broke off: {e}"))?;
+        let bytes = resp.bytes().await.map_err(|e| {
+            format!(
+                "The speech server's answer broke off: {}",
+                crate::text_util::redact_secrets(&e.without_url().to_string(), &[])
+            )
+        })?;
         return Ok(Ok(bytes.to_vec()));
     }
     Ok(Err((status, resp.text().await.unwrap_or_default())))
@@ -314,20 +317,25 @@ pub async fn speech_server_models(
     if let Some(key) = api_key.as_deref().filter(|k| !k.is_empty()) {
         builder = builder.bearer_auth(key);
     }
-    let resp = builder
-        .send()
-        .await
-        .map_err(|e| format!("Can't reach {}: {e}", base_url.trim()))?;
+    let safe_base = crate::text_util::url_for_log(base_url.trim());
+    let resp = builder.send().await.map_err(|e| {
+        format!(
+            "Can't reach {safe_base}: {}",
+            crate::text_util::redact_secrets(&e.without_url().to_string(), &[])
+        )
+    })?;
     if resp.status().as_u16() == 401 {
         return Err("Wrong or missing API key.".into());
     }
     if !resp.status().is_success() {
-        return Err(format!("{} answered {}.", base_url.trim(), resp.status()));
+        return Err(format!("{safe_base} answered {}.", resp.status()));
     }
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("{} sent no model list: {e}", base_url.trim()))?;
+    let json: serde_json::Value = resp.json().await.map_err(|e| {
+        format!(
+            "{safe_base} sent no model list: {}",
+            crate::text_util::redact_secrets(&e.without_url().to_string(), &[])
+        )
+    })?;
     Ok(speech_models(&json))
 }
 

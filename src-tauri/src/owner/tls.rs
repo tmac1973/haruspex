@@ -30,7 +30,7 @@ const LIFETIME_DAYS: i64 = 397;
 const RENEW_DAYS: i64 = 30;
 
 /// The certificate and its key, as kept in the app data folder.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub cert_pem: String,
     pub key_pem: String,
@@ -40,6 +40,18 @@ pub struct Identity {
     pub not_after: i64,
     /// SHA-256 of the certificate, as browsers show it (`AB:CD:…`).
     pub fingerprint: String,
+}
+
+impl std::fmt::Debug for Identity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Identity")
+            .field("cert_pem", &format!("({} bytes)", self.cert_pem.len()))
+            .field("key_pem", &crate::text_util::redacted(&self.key_pem))
+            .field("names", &self.names)
+            .field("not_after", &self.not_after)
+            .field("fingerprint", &self.fingerprint)
+            .finish()
+    }
 }
 
 impl Identity {
@@ -299,6 +311,9 @@ mod tests {
         let (back, current) = from_disk(bytes).unwrap();
         assert!(current);
         assert_eq!(back.fingerprint, made.fingerprint);
+        let dbg = format!("{made:?}");
+        assert!(!dbg.contains(&made.key_pem), "{dbg}");
+        assert!(dbg.contains("<redacted>"), "{dbg}");
     }
 
     #[test]

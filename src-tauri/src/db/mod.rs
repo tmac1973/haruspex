@@ -113,7 +113,7 @@ pub struct JobSummary {
     pub archived_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct JobWithSteps {
     pub id: i64,
     pub name: String,
@@ -164,11 +164,47 @@ pub struct JobWithSteps {
     pub model_advanced: Option<String>,
 }
 
+impl std::fmt::Debug for JobWithSteps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobWithSteps")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("working_dir", &self.working_dir)
+            .field("auto_approve_tools", &self.auto_approve_tools)
+            .field("job_type", &self.job_type)
+            .field("schedule_kind", &self.schedule_kind)
+            .field("schedule_config", &self.schedule_config)
+            .field("next_due_at", &self.next_due_at)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field("steps", &self.steps)
+            .field("type_config", &self.type_config)
+            .field("model_remote_base_url", &self.model_remote_base_url)
+            .field(
+                "model_remote_api_key",
+                &self
+                    .model_remote_api_key
+                    .as_deref()
+                    .map(crate::text_util::redacted),
+            )
+            .field("model_remote_api_key_id", &self.model_remote_api_key_id)
+            .field("model_remote_model_id", &self.model_remote_model_id)
+            .field("model_remote_context_size", &self.model_remote_context_size)
+            .field(
+                "model_remote_vision_supported",
+                &self.model_remote_vision_supported,
+            )
+            .field("model_advanced", &self.model_advanced)
+            .finish()
+    }
+}
+
 fn default_job_type() -> String {
     "research".to_string()
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct JobInput {
     pub name: String,
     pub description: Option<String>,
@@ -207,6 +243,40 @@ pub struct JobInput {
     pub parent_job_id: Option<i64>,
     #[serde(default)]
     pub parent_run_id: Option<i64>,
+}
+
+impl std::fmt::Debug for JobInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JobInput")
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("working_dir", &self.working_dir)
+            .field("auto_approve_tools", &self.auto_approve_tools)
+            .field("job_type", &self.job_type)
+            .field("schedule_kind", &self.schedule_kind)
+            .field("schedule_config", &self.schedule_config)
+            .field("next_due_at", &self.next_due_at)
+            .field("type_config", &self.type_config)
+            .field("model_remote_base_url", &self.model_remote_base_url)
+            .field(
+                "model_remote_api_key",
+                &self
+                    .model_remote_api_key
+                    .as_deref()
+                    .map(crate::text_util::redacted),
+            )
+            .field("model_remote_api_key_id", &self.model_remote_api_key_id)
+            .field("model_remote_model_id", &self.model_remote_model_id)
+            .field("model_remote_context_size", &self.model_remote_context_size)
+            .field(
+                "model_remote_vision_supported",
+                &self.model_remote_vision_supported,
+            )
+            .field("model_advanced", &self.model_advanced)
+            .field("parent_job_id", &self.parent_job_id)
+            .field("parent_run_id", &self.parent_run_id)
+            .finish()
+    }
 }
 
 /// A user-saved catalog prompt. `scope` is "audit" | "research" | "any".

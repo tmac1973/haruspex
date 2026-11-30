@@ -40,7 +40,26 @@ fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
 
-/// ffmpeg's input options for an RTSP stream, `url` with credentials in it.
+/// A private (`0o600` on Unix) temporary `ffconcat` file holding an RTSP URL
+/// with credentials so the password never appears in `/proc/<pid>/cmdline`.
+/// Removed automatically when dropped.
+pub(crate) struct PrivateInputFile(std::path::PathBuf);
+
+impl Drop for PrivateInputFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn has_url_credentials(url: &str) -> bool {
+    url::Url::parse(url).is_ok_and(|u| !u.username().is_empty() || u.password().is_some())
+}
+
+fn ffconcat_escape(url: &str) -> String {
+    url.replace('\'', "'\\''")
+}
+
+/// ffmpeg's input options for an RTSP stream without credentials.
 pub(crate) fn rtsp_input(url: &str) -> Vec<String> {
     strings(&[
         "-rtsp_transport",
@@ -50,6 +69,39 @@ pub(crate) fn rtsp_input(url: &str) -> Vec<String> {
         "-i",
         url,
     ])
+}
+
+/// ffmpeg's input options for an RTSP stream. When `url` carries credentials,
+/// writes an owner-only (`0o600`) temporary `ffconcat` file instead of passing
+/// the URL in `argv`, so local users cannot read camera passwords from
+/// `/proc/<pid>/cmdline`. Keep the returned guard alive until the child exits.
+pub(crate) fn rtsp_input_private(
+    url: &str,
+) -> Result<(Vec<String>, Option<PrivateInputFile>), String> {
+    if !has_url_credentials(url) {
+        return Ok((rtsp_input(url), None));
+    }
+    if url.contains(['\r', '\n']) {
+        return Err("Invalid RTSP URL.".into());
+    }
+    let path =
+        std::env::temp_dir().join(format!("haruspex-rtsp-{}.ffconcat", uuid::Uuid::new_v4()));
+    let content = format!(
+        "ffconcat version 1.0\nfile '{}'\noption rtsp_transport tcp\noption timeout {RTSP_TIMEOUT_US}\n",
+        ffconcat_escape(url)
+    );
+    crate::file_util::write_private_atomic(&path, content.as_bytes())?;
+    let args = strings(&[
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-protocol_whitelist",
+        "file,rtsp,tcp,tls,rtp,udp",
+        "-i",
+        &path.to_string_lossy(),
+    ]);
+    Ok((args, Some(PrivateInputFile(path))))
 }
 
 /// ffmpeg's input options for a webcam's picture, in `mode` when given
@@ -148,20 +200,28 @@ pub(crate) fn audio_output(seconds: u32) -> Vec<String> {
 pub(crate) struct Input {
     pub args: Vec<String>,
     pub creds: Credentials,
+    _input_file: Option<PrivateInputFile>,
 }
 
 /// The picture's input for `cfg`. `tool` is the ffmpeg or ffprobe that will
 /// read it, which lists a Windows webcam's sizes.
 pub(crate) async fn video_input(tool: &str, cfg: &CameraConfig) -> Result<Input, String> {
     let creds = Credentials::for_source(&cfg.source).await?;
-    let args = match &cfg.source {
-        CameraSource::Rtsp { url, .. } => rtsp_input(&creds.inject(url)),
+    let (args, input_file) = match &cfg.source {
+        CameraSource::Rtsp { url, .. } => rtsp_input_private(&creds.inject(url))?,
         CameraSource::Usb { video_device, .. } => {
             let mode = super::usb::snapshot_mode(tool, video_device).await;
-            usb_video_input(Platform::current(), video_device, mode)
+            (
+                usb_video_input(Platform::current(), video_device, mode),
+                None,
+            )
         }
     };
-    Ok(Input { args, creds })
+    Ok(Input {
+        args,
+        creds,
+        _input_file: input_file,
+    })
 }
 
 /// The sound's input for `cfg`, or the no-microphone error.
@@ -176,6 +236,7 @@ pub(crate) async fn audio_input(tool: &str, cfg: &CameraConfig) -> Result<Input,
             Ok(Input {
                 args: usb_audio_input(Platform::current(), device),
                 creds: Credentials::default(),
+                _input_file: None,
             })
         }
     }
@@ -720,6 +781,30 @@ mod tests {
         assert!(audio.windows(2).any(|w| w == ["-ar", "16000"]));
     }
 
+    #[test]
+    fn rtsp_input_private_hides_credentials_from_argv() {
+        let (plain, guard) = rtsp_input_private("rtsp://cam/ch0").unwrap();
+        assert!(guard.is_none());
+        assert_eq!(plain, rtsp_input("rtsp://cam/ch0"));
+
+        let (args, guard) = rtsp_input_private("rtsp://admin:supersecret@cam/ch0").unwrap();
+        assert!(guard.is_some());
+        assert!(!args.iter().any(|a| a.contains("supersecret")));
+        let idx = args.iter().position(|a| a == "-i").unwrap();
+        let file = std::path::PathBuf::from(&args[idx + 1]);
+        let body = std::fs::read_to_string(&file).unwrap();
+        assert!(body.contains("file 'rtsp://admin:supersecret@cam/ch0'"));
+        assert!(body.contains("option rtsp_transport tcp"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        drop(guard);
+        assert!(!file.exists());
+    }
+
     #[tokio::test]
     async fn a_usb_camera_without_a_mic_says_so() {
         let err = audio_input("ffmpeg", &usb("/dev/video0", None))
@@ -745,9 +830,10 @@ mod tests {
             ..usb("", None)
         };
         let input = video_input("ffmpeg", &cfg).await.unwrap();
-        assert!(input
-            .args
-            .contains(&"rtsp://root:s3cret-pass@192.168.1.184:554/ch0".to_string()));
+        assert!(!input.args.iter().any(|a| a.contains("s3cret-pass")));
+        let idx = input.args.iter().position(|a| a == "-i").unwrap();
+        let body = std::fs::read_to_string(&input.args[idx + 1]).unwrap();
+        assert!(body.contains("file 'rtsp://root:s3cret-pass@192.168.1.184:554/ch0'"));
         let stderr = "[rtsp @ 0x5] Could not find codec parameters for \
                       rtsp://root:s3cret-pass@192.168.1.184:554/ch0";
         let shown = explain(stderr, &input.creds);

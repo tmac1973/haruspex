@@ -52,7 +52,11 @@ beforeEach(() => {
 					get_search_stats: stats,
 					image_engine_logs: ['sd-server listening'],
 					whisper_video_logs: ['whisper_init_from_file_with_params_no_state: loading model'],
-					comfy_logs: ['GET http://gpu.lan:8188/system_stats → ok in 9 ms, 512 bytes']
+					comfy_logs: ['GET http://gpu.lan:8188/system_stats → ok in 9 ms, 512 bytes'],
+					feedback_redact: (args) => {
+						const { lines } = args as { lines: string[] };
+						return lines.map((l) => l.replace(/sk-secret-123456/g, '[redacted]'));
+					}
 				},
 				[]
 			)
@@ -117,5 +121,23 @@ describe('LogViewer', () => {
 		expect(vi.mocked(copyText).mock.calls[1][0]).toMatch(
 			/turn \d+ agent a starts\n\{\n {2}"step": 1\n\}$/
 		);
+		expect(invoke).toHaveBeenCalledWith(
+			'feedback_redact',
+			expect.objectContaining({ lines: expect.any(Array) })
+		);
+	});
+
+	it('redacts secrets through feedback_redact when copying logs', async () => {
+		beginTurn({ id: 'sec', title: 'Secret chat' });
+		logDebug('agent', 'token sk-secret-123456 leaked');
+
+		render(LogViewer, { open: true, onclose: vi.fn() });
+		await fireEvent.click(screen.getByText('Debug'));
+		await screen.findByText(/token/);
+		await fireEvent.click(screen.getByText('Copy all'));
+		await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
+		const copied = vi.mocked(copyText).mock.calls[0][0];
+		expect(copied).toContain('[redacted]');
+		expect(copied).not.toContain('sk-secret-123456');
 	});
 });

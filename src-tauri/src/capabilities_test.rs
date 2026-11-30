@@ -96,7 +96,17 @@ fn windows_that_run_no_turn_cannot_reach_secrets_processes_or_mail() {
         "shell_spawn",
         "run_command_capture",
         "mcp_run_setup_command",
+        "mcp_server_logs",
+        "mcp_remote_sign_in",
+        "mcp_remote_sign_out",
+        "mcp_remote_set_own_app",
+        "mcp_remote_clear_own_app",
         "email_send",
+        "email_test_connection",
+        "email_test_smtp",
+        "dav_list_events",
+        "dav_search_contacts",
+        "save_export_file",
     ] {
         for window in AGENTLESS_WINDOWS {
             assert!(!may_call(&r, cmd, window), "{window} can call {cmd}");

@@ -88,14 +88,28 @@ const URL_WITH_CREDENTIAL = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*@|[^?#]*[?#])/i;
 
 /**
  * Top-level settings a patch may not touch. The API-key store and the
- * integrations hold secrets; the rest decide who can reach this computer.
+ * integrations hold secrets; peers, proxies, cameras and saved generation
+ * servers bind stored credentials to endpoints; the rest decide who can reach
+ * this computer.
  */
 const REFUSED = [
 	{ test: (k: string) => k === 'apiKeys', where: 'Settings → API keys' },
 	{ test: (k: string) => k === 'integrations', where: 'Settings → Integrations' },
 	{ test: (k: string) => k.startsWith('ownerApi'), where: 'Settings → Remote control' },
-	{ test: (k: string) => k.startsWith('remoteAccess'), where: 'Settings → Guest chat' }
+	{ test: (k: string) => k.startsWith('remoteAccess'), where: 'Settings → Guest chat' },
+	{ test: (k: string) => k === 'peers', where: 'Settings → Computers' },
+	{ test: (k: string) => k === 'proxy' || k === 'searchProxy', where: 'Settings → Network' },
+	{ test: (k: string) => k === 'cameras', where: 'Settings → Cameras' },
+	{
+		test: (k: string) => k === 'generationServers' || k === 'savedServers',
+		where: 'Settings → Image generation'
+	}
 ];
+
+/** Nested paths a remote patch may not touch (they bind stored API keys to URLs). */
+const REFUSED_PATHS: Record<string, string> = {
+	'inferenceBackend.remoteServers': 'Settings → Models'
+};
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -188,8 +202,11 @@ function refuseSecrets(value: Json, path: string): void {
 	if (!isObject(value)) return;
 	for (const [k, v] of Object.entries(value)) {
 		const at = `${path}.${k}`;
-		if (isSecretKey(k) || SECRET_MAPS.has(k)) {
+		if (isSecretKey(k) || SECRET_MAPS.has(k) || SECRET_LISTS.has(k)) {
 			throw new Error(`${at} is a secret: set it in Settings on the computer`);
+		}
+		if (k === 'passwordRef') {
+			throw new Error(`${at} can't be changed remotely: use Settings on the computer`);
 		}
 		refuseSecrets(v, at);
 	}
@@ -206,13 +223,23 @@ export function mergePatch(current: Json, patch: Json, path: string): Json {
 		if (current !== null && patch !== null && kind(current) !== kind(patch)) {
 			throw new Error(`${path} takes ${a(kind(current))}, not ${a(kind(patch))}`);
 		}
+		if (Array.isArray(patch) || isObject(patch)) {
+			refuseSecrets(patch, path);
+		}
 		return patch;
 	}
 	const out: Record<string, Json> = { ...current };
 	for (const [k, v] of Object.entries(patch)) {
 		const at = path ? `${path}.${k}` : k;
-		if (isSecretKey(k) || SECRET_MAPS.has(k)) {
+		const refusedPath = REFUSED_PATHS[at];
+		if (refusedPath) {
+			throw new Error(`${at} can't be changed remotely: use ${refusedPath}`);
+		}
+		if (isSecretKey(k) || SECRET_MAPS.has(k) || SECRET_LISTS.has(k)) {
 			throw new Error(`${at} is a secret: set it in Settings on the computer`);
+		}
+		if (k === 'passwordRef') {
+			throw new Error(`${at} can't be changed remotely: use Settings on the computer`);
 		}
 		if (!(k in current)) throw new Error(`no such setting: ${at}`);
 		if (path === '' && OPEN_MAPS.has(k) && isObject(v) && isObject(current[k])) {

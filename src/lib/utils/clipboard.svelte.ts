@@ -21,9 +21,9 @@ export function createCopyAction(resetMs = 1500) {
 		get state() {
 			return state;
 		},
-		async copy(text: string | (() => string)): Promise<void> {
+		async copy(text: string | (() => string | Promise<string>)): Promise<void> {
 			try {
-				await copyText(typeof text === 'function' ? text() : text);
+				await copyText(typeof text === 'function' ? await text() : text);
 				state = 'copied';
 			} catch (e) {
 				console.error('Failed to copy to clipboard:', errMessage(e));
@@ -45,9 +45,9 @@ export function createKeyedCopyAction(resetMs = 1500) {
 		state(key: string): CopyState {
 			return states[key] ?? 'idle';
 		},
-		async copy(key: string, text: string | (() => string)): Promise<void> {
+		async copy(key: string, text: string | (() => string | Promise<string>)): Promise<void> {
 			try {
-				await copyText(typeof text === 'function' ? text() : text);
+				await copyText(typeof text === 'function' ? await text() : text);
 				states[key] = 'copied';
 			} catch (e) {
 				console.error('Failed to copy to clipboard:', errMessage(e));
