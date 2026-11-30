@@ -317,6 +317,7 @@ pub async fn create_in(place: &Place, checkout: &str, key: &str) -> Result<JobWo
         return Err(e);
     }
     let path = place.canonical(&path);
+    ignore_request_dir(place, &path)?;
     let linked = link_dependencies(place, &top, &path).await;
 
     let mut local_haruspex_branches: Vec<String> = worktree_list(place, &top)
@@ -337,6 +338,18 @@ pub async fn create_in(place: &Place, checkout: &str, key: &str) -> Result<JobWo
         remote_haruspex_branches: remote_haruspex_branches(place, &top).await?,
         local_haruspex_branches,
     })
+}
+
+/// Make the worktree's `.haruspex-request/` ignore itself, so a run's
+/// `git add -A` never stages the request's notes (the push refuses a branch
+/// whose commits touch them). A `.gitignore` inside the folder, not
+/// `info/exclude`, which every worktree of the checkout shares.
+fn ignore_request_dir(place: &Place, top: &str) -> Result<(), String> {
+    let dir = place.join(top, REQUEST_DIR);
+    place
+        .create_dir_all(&dir)
+        .and_then(|()| std::fs::write(place.host_path(&place.join(&dir, ".gitignore")), "*\n"))
+        .map_err(|e| format!("Couldn't write {dir}/.gitignore: {e}"))
 }
 
 /// The top of the job worktree at `path`, and the main repository it
@@ -771,6 +784,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn create_keeps_the_request_dir_out_of_commits() {
+        let r = repo("jwt_request_dir");
+        let wt = create(&r, "proj-7-1").await;
+        let path = PathBuf::from(&wt.path);
+        branch_in(&Place::Host, &wt.path, "haruspex/issue-7", "origin/main")
+            .await
+            .unwrap();
+        std::fs::write(path.join(".haruspex-request/plan.md"), "notes\n").unwrap();
+        let status =
+            |dir: &Path| git_out(dir, &["status", "--porcelain", "--", ".", ":!node_modules"]);
+        assert_eq!(status(&path), "");
+        std::fs::write(path.join("a.txt"), "fixed\n").unwrap();
+        git(&path, &["add", "-A", "--", ".", ":!node_modules"]);
+        git(&path, &["commit", "-q", "-m", "fix"]);
+        assert_eq!(
+            git_out(&path, &["show", "--name-only", "--format=", "HEAD"]),
+            "a.txt"
+        );
+        // The user's checkout is untouched.
+        assert!(!r.proj.join(".haruspex-request").exists());
+        assert_eq!(status(&r.proj), "");
+    }
+
+    #[tokio::test]
     async fn create_lists_haruspex_branches_on_origin_and_in_worktrees() {
         let r = repo("jwt_branches");
         git(&r.seed, &["push", "-q", "origin", "main:haruspex/issue-7"]);
@@ -1162,7 +1199,10 @@ mod tests {
         let r = repo("jwt_push_notes");
         let wt = on_branch(&r, "proj-7-1", "haruspex/issue-7", "origin/main").await;
         let top = PathBuf::from(&wt.path);
-        commit(&top, ".haruspex-request/plan.md", "notes");
+        // The folder ignores itself, so only a forced add gets it committed.
+        std::fs::write(top.join(".haruspex-request/plan.md"), "notes\n").unwrap();
+        git(&top, &["add", "-f", "--", ".haruspex-request/plan.md"]);
+        git(&top, &["commit", "-q", "-m", "notes"]);
         // Deleting it again doesn't make the history clean.
         git(&top, &["rm", "-q", "-r", ".haruspex-request"]);
         git(&top, &["commit", "-q", "-m", "drop notes"]);
