@@ -29,11 +29,13 @@ no tool change.
    - `inputs`: an object whose properties are the union of every type's
      input keys; each description lists which types use it and which column
      types it accepts, built from the registry. Values are column names or
-     ids (a list for `many` inputs).
-   - `group`: `{ summary?: enum SUMMARIES; dates?: enum DATE_UNITS }`,
-     or `null`. Missing fields keep the stored ones (defaults `sum` and
-     `month` on an add). An object turns grouping on; `null` turns it off; leaving it
-     out on an edit keeps the stored setting (off on an add).
+     ids, as one string (comma-separated for `many` inputs). Every schema
+     field has a single JSON type, since local backends' tool grammars
+     handle unions unevenly.
+   - `group`: one of the summaries, or `none`; `dates`: one of the date
+     units. `none` turns grouping off, a summary turns it on; leaving
+     either out on an edit keeps the stored setting (off and `month` on an
+     add).
    The tool's description gains one sentence: "kind 'chart' draws a table
    card of this notebook; it redraws when the table changes."
 2. **Resolve.** `specFromArg(arg, cards)` finds the table by id, then by
