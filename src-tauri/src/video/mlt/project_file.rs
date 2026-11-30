@@ -34,11 +34,7 @@ pub fn file_hash(path: &Path) -> Result<String, String> {
 
 /// The backups folder for a project: `<its folder>/.haruspex/backups/`.
 fn backups_dir(project: &Path) -> PathBuf {
-    project
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(".haruspex")
-        .join("backups")
+    crate::video::paths::backups_dir(project.parent().unwrap_or(Path::new(".")))
 }
 
 fn backup(project: &Path) -> Result<Option<PathBuf>, String> {

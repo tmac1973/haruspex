@@ -314,13 +314,18 @@ pub async fn poll_one(
                 result = api.snapshot(via, pr).await;
                 if result.is_ok() {
                     row.via = via;
-                    let _ = db.patch_code_session_pr(
+                    if let Err(e) = db.patch_code_session_pr(
                         &row.session_id,
                         &CodeSessionPrPatch {
                             via: Some(via),
                             ..Default::default()
                         },
-                    );
+                    ) {
+                        log::warn!(
+                            "github pr watch {}: failed to persist backend switch: {e}",
+                            row.session_id
+                        );
+                    }
                 }
             }
         }

@@ -5,6 +5,7 @@
  * files, shell and models are that computer's; nothing runs here.
  */
 import type { ChatMessage } from '#lib/api.ts';
+import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { CodeSessionCapabilities, CodeSessionView } from '#lib/code/sessionView.ts';
 import type { Prefill } from '#lib/code/fork.ts';
 import { emptyUsage } from '#lib/code/usageTotals.ts';
@@ -278,7 +279,7 @@ export class RemoteCodeSession implements CodeSessionView {
 		void this.op({ type: 'session.stop', id: this.sessionId });
 	};
 
-	continueTurn = (): Promise<void> => this.send('Please continue from where you stopped.');
+	continueTurn = (): Promise<void> => this.send(CONTINUE_PROMPT);
 
 	/** Started there: its divider arrives with the events. */
 	compactNow = async (

@@ -15,6 +15,7 @@
 
 use super::silence::{self, SilenceRange};
 use super::{paths, probe};
+use crate::sync_util::LockExt;
 use crate::whisper::{Segment, VideoWhisper, Word};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -92,7 +93,7 @@ fn clip_key(file: &Path) -> String {
 }
 
 fn haruspex_dir(episode_dir: &Path) -> PathBuf {
-    episode_dir.join(".haruspex")
+    paths::haruspex_dir(episode_dir)
 }
 
 pub fn cache_path(episode_dir: &Path, file: &Path) -> PathBuf {
@@ -236,13 +237,11 @@ pub(crate) async fn lease_server(
     let whisper = app.state::<VideoWhisper>();
     {
         let _one = STARTING.lock().await;
-        let loaded = LOADED.lock().map(|l| l.clone()).unwrap_or(None);
+        let loaded = LOADED.lock_or_recover().clone();
         let running = whisper.0.is_running().await;
         if !running || (others == 0 && loaded.as_deref() != Some(model)) {
             whisper.0.start(app, &model.to_string_lossy(), None).await?;
-            if let Ok(mut l) = LOADED.lock() {
-                *l = Some(model.to_path_buf());
-            }
+            *LOADED.lock_or_recover() = Some(model.to_path_buf());
         }
     }
     whisper.0.wait_ready(Duration::from_secs(120)).await?;
@@ -266,9 +265,7 @@ fn schedule_idle_stop(app: tauri::AppHandle) {
         if GENERATION.load(Ordering::SeqCst) == generation && LEASES.load(Ordering::SeqCst) == 0 {
             use tauri::Manager;
             let _ = app.state::<VideoWhisper>().0.stop().await;
-            if let Ok(mut l) = LOADED.lock() {
-                *l = None;
-            }
+            *LOADED.lock_or_recover() = None;
         }
     });
 }

@@ -62,7 +62,7 @@ const UPSCALERS: Record<GenerationKind, { kind: 'upscale' | 'vupscale'; api: str
 };
 
 /** The `/v1/models` route every toolchest build serves. */
-const MODELS_ROUTE = '/v1/models';
+export const MODELS_ROUTE = '/v1/models';
 
 /**
  * States an instance can make nothing in. Any other, `stopped` included, is

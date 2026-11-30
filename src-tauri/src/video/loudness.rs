@@ -77,7 +77,7 @@ pub fn short_of(m: &Measured, g: &Gain, target: f64) -> f64 {
 }
 
 fn cache_path(episode_dir: &Path) -> PathBuf {
-    episode_dir.join(".haruspex").join("loudness.json")
+    super::paths::haruspex_dir(episode_dir).join("loudness.json")
 }
 
 fn key(file: &Path, stream: u32, from: f64, to: f64) -> String {

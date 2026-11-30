@@ -1,4 +1,5 @@
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
+import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import {
@@ -1576,7 +1577,7 @@ function finalizeStreamedTurn(
 /** Resume after a turn-limit / forced stop — the Continue button on the stop
  *  indicator. Same as the user typing "continue". */
 export function continueTurn(id = getActiveConversationId()): Promise<boolean> {
-	return sendMessageTo(id, 'Please continue from where you stopped.');
+	return sendMessageTo(id, CONTINUE_PROMPT);
 }
 
 /** Text of the most recent user message — the turn being (re)run. */

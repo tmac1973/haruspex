@@ -6,6 +6,7 @@
  * narration, no clip sound.
  */
 import type { Fit } from '#lib/ipc/gen/Fit.ts';
+import { errMessage } from '#lib/utils/error.ts';
 import {
 	DEFAULT_REANCHOR,
 	SPEC_VERSION,
@@ -295,7 +296,7 @@ export function parseSequenceSpec(json: unknown): Parsed {
 		try {
 			v = JSON.parse(json);
 		} catch (e) {
-			return { spec: null, problems: [`not JSON: ${(e as Error).message}`] };
+			return { spec: null, problems: [`not JSON: ${errMessage(e)}`] };
 		}
 	}
 	if (!isObj(v)) return { spec: null, problems: ['the spec must be a JSON object'] };

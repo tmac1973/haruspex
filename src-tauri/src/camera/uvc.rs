@@ -5,6 +5,7 @@
 //! because some kernels read back a stale value right after a set.
 
 use super::aim::{uvc_axis_target, AxisRange, CameraAimResult};
+use crate::sync_util::LockExt;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use v4l::control::{Control, Value};
@@ -74,7 +75,7 @@ pub(crate) fn aim(path: &str, turn: Option<(f64, f64)>) -> Result<CameraAimResul
     if tilt.is_none() && tilt_deg.is_some_and(|d| d != 0.0) {
         return Err("This webcam can't tilt up or down.".into());
     }
-    let remembered = LAST_SET.lock().ok().and_then(|m| m.get(path).copied());
+    let remembered = LAST_SET.lock_or_recover().get(path).copied();
     let current = |id: u32, last: Option<i64>| {
         last.or_else(|| match device.control(id).ok()?.value {
             Value::Integer(v) => Some(v),
@@ -103,9 +104,9 @@ pub(crate) fn aim(path: &str, turn: Option<(f64, f64)>) -> Result<CameraAimResul
     };
     let pan_at = set(PAN_ABSOLUTE, pan, pan_deg, remembered.map(|r| r.0))?;
     let tilt_at = set(TILT_ABSOLUTE, tilt, tilt_deg, remembered.map(|r| r.1))?;
-    if let Ok(mut m) = LAST_SET.lock() {
-        m.insert(path.to_string(), (pan_at, tilt_at));
-    }
+    LAST_SET
+        .lock_or_recover()
+        .insert(path.to_string(), (pan_at, tilt_at));
     Ok(CameraAimResult {
         at_limit,
         unmoved: false,

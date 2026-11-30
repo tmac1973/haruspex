@@ -78,9 +78,24 @@ pub fn resolve_media(
     Ok(resolved)
 }
 
+/// The hidden metadata folder Haruspex keeps inside an episode folder.
+pub const HARUSPEX_DIR: &str = ".haruspex";
+
+/// `<episode>/.haruspex/` — where transcripts, loudness, state, stills, and
+/// backups live for one episode.
+pub fn haruspex_dir(episode: &Path) -> PathBuf {
+    episode.join(HARUSPEX_DIR)
+}
+
+/// `<episode>/.haruspex/backups/` — where overwritten project files and
+/// thumbnails are backed up.
+pub fn backups_dir(episode: &Path) -> PathBuf {
+    haruspex_dir(episode).join("backups")
+}
+
 /// Where stills taken from clips go by default: `<episode>/.haruspex/stills/`.
 pub fn stills_dir(episode: &Path) -> PathBuf {
-    episode.join(".haruspex").join("stills")
+    haruspex_dir(episode).join("stills")
 }
 
 /// A still's file: `out` when given (a `.png` inside the episode folder), else

@@ -6,11 +6,12 @@
  */
 
 import type { JobLike } from '#lib/toolchest/jobs.ts';
+import { MODELS_ROUTE } from '#lib/toolchest/kind.ts';
 import type { MusicProgress, MusicRequest } from '#lib/music/types.ts';
 import { onSource, taskFields } from '#lib/music/tasks.ts';
 
 export const ROUTES = {
-	models: '/v1/models',
+	models: MODELS_ROUTE,
 	jobs: '/v1/music/jobs',
 	job: (id: string) => `/v1/music/jobs/${encodeURIComponent(id)}`
 } as const;

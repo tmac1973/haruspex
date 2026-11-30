@@ -160,7 +160,10 @@ export function startTaskRunner(): Promise<void> {
 			if (task.state === 'pending') void dispatch(task, 'run');
 			else if (task.state === 'running') void dispatch(task, 'resume');
 		}
-	})();
+	})().catch((e) => {
+		started = null;
+		throw e;
+	});
 	return started;
 }
 

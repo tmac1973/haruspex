@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
 	answers: {} as Record<string, unknown>,
 	/** The `voice://listen` handler the module registered. */
 	onEvent: null as ((e: { payload: unknown }) => void) | null,
+	failNextListen: false,
 	toasts: [] as string[]
 }));
 
@@ -23,6 +24,10 @@ vi.mock('#lib/stores/settings.ts', () => ({
 }));
 vi.mock('@tauri-apps/api/event', () => ({
 	listen: async (_name: string, handler: (e: { payload: unknown }) => void) => {
+		if (h.failNextListen) {
+			h.failNextListen = false;
+			throw new Error('event bus busy');
+		}
 		h.onEvent = handler;
 		return () => {};
 	}
@@ -216,6 +221,23 @@ describe('constant listening', () => {
 		await startListening(token, fakeTarget());
 		expect(called('voice_listen_start')).toHaveLength(0);
 		expect(getVoiceCaptureStatus()).toBe('idle');
+	});
+
+	it('resets status and retries listen after a transient listen failure', async () => {
+		const savedOnEvent = h.onEvent;
+		try {
+			vi.resetModules();
+			const fresh = await import('./voiceCapture.svelte.ts');
+			h.failNextListen = true;
+			await fresh.startListening(token, fakeTarget());
+			expect(fresh.getVoiceCaptureStatus()).toBe('idle');
+			expect(h.toasts.some((m) => m.includes('event bus busy'))).toBe(true);
+			await fresh.startListening(token, fakeTarget());
+			expect(fresh.getVoiceCaptureStatus()).toBe('listening');
+			await fresh.stopListening();
+		} finally {
+			h.onEvent = savedOnEvent;
+		}
 	});
 });
 

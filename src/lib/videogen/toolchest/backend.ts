@@ -27,6 +27,7 @@ import {
 import { followJob, removeJob, type JobLike } from '#lib/toolchest/jobs.ts';
 import {
 	instanceLabel,
+	MODELS_ROUTE,
 	settleJob,
 	storeJobFile,
 	toolchestServer,
@@ -48,7 +49,7 @@ import type {
 } from '#lib/videogen/types.ts';
 
 export const ROUTES = {
-	models: '/v1/models',
+	models: MODELS_ROUTE,
 	jobs: '/v1/videos/jobs',
 	job: (id: string) => `/v1/videos/jobs/${encodeURIComponent(id)}`,
 	upscaleJobs: '/v1/videos/upscale/jobs',

@@ -5,7 +5,7 @@
  */
 
 import { errMessage } from '#lib/utils/error.ts';
-import { instanceLabel, usable } from '#lib/toolchest/kind.ts';
+import { instanceLabel, MODELS_ROUTE, usable } from '#lib/toolchest/kind.ts';
 import {
 	parseGenerationModels,
 	toolchestKeyFor,
@@ -46,7 +46,7 @@ export async function listUpscalers(
 	cfg: ToolchestConfig,
 	signal?: AbortSignal
 ): Promise<ToolchestInstance[]> {
-	return upscalersIn(kind, await toolchestJson(cfg, { path: '/v1/models' }, signal));
+	return upscalersIn(kind, await toolchestJson(cfg, { path: MODELS_ROUTE }, signal));
 }
 
 /** What a list entry keeps about an instance. */

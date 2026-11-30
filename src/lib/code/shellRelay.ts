@@ -73,11 +73,19 @@ export function createShellRelay(
 	let seq = 0;
 	let listening: Promise<void> | null = null;
 	const listenOnce = () =>
-		(listening ??= Promise.all([
+		(listening ??= Promise.allSettled([
 			bus.listen<IdMsg>(SHELL_ACCEPTED_EVENT, (p) => pending.get(p.reqId)?.accepted()),
 			bus.listen<OpenedMsg>(SHELL_OPENED_EVENT, (p) => pending.get(p.reqId)?.opened(p.name)),
 			bus.listen<ResultMsg>(SHELL_RESULT_EVENT, (p) => pending.get(p.reqId)?.finish(p.result))
-		]).then(() => {}));
+		]).then((results) => {
+			const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+			if (!failed) return;
+			for (const r of results) {
+				if (r.status === 'fulfilled') r.value();
+			}
+			listening = null;
+			throw failed.reason;
+		}));
 
 	return async (req) => {
 		// Listening before asking, or a fast answer is lost.

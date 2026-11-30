@@ -61,7 +61,12 @@ let ownId: Promise<string> | null = null;
 
 /** This Haruspex's install id, asked for once. */
 function thisInstance(): Promise<string> {
-	ownId ??= invoke<InstanceIdentity>('instance_identity').then((i) => i.id);
+	ownId ??= invoke<InstanceIdentity>('instance_identity')
+		.then((i) => i.id)
+		.catch((e) => {
+			ownId = null;
+			throw e;
+		});
 	return ownId;
 }
 

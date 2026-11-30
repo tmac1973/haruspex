@@ -12,6 +12,7 @@
 //! miss. No CORS headers are sent, and the `Host` must be the loopback
 //! address, so another site's page can't read through it.
 
+use crate::sync_util::LockExt;
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Method, Request, Response, StatusCode};
 use futures_util::StreamExt;
@@ -90,16 +91,12 @@ impl MediaServer {
             return Err(format!("{} is not a folder.", path.display()));
         }
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
-        if let Ok(mut r) = self.roots.lock() {
-            r.by_id.insert(id.clone(), root);
-        }
+        self.roots.lock_or_recover().by_id.insert(id.clone(), root);
         Ok(id)
     }
 
     pub fn release(&self, id: &str) {
-        if let Ok(mut r) = self.roots.lock() {
-            r.by_id.remove(id);
-        }
+        self.roots.lock_or_recover().by_id.remove(id);
     }
 
     /// The URL of `rel_path` under root `id`.
@@ -109,7 +106,7 @@ impl MediaServer {
                 "Playing files from disk is not available: the media server did not start.".into(),
             );
         }
-        let known = self.roots.lock().is_ok_and(|r| r.by_id.contains_key(id));
+        let known = self.roots.lock_or_recover().by_id.contains_key(id);
         if !known {
             return Err("That folder is not open for playing any more.".into());
         }
@@ -134,7 +131,7 @@ impl MediaServer {
             return None;
         }
         let (id, rel) = rest.split_once('/')?;
-        let root = self.roots.lock().ok()?.by_id.get(id)?.clone();
+        let root = self.roots.lock_or_recover().by_id.get(id)?.clone();
         let mut file = root.clone();
         for seg in rel.split('/') {
             let seg = urlencoding::decode(seg).ok()?;

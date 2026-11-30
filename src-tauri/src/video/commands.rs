@@ -3,6 +3,7 @@
 use super::binaries::{self, BinaryOverrides, Tool, VideoBinariesStatus};
 use super::paths;
 use super::probe::{self, EpisodeProbe};
+use crate::sync_util::LockExt;
 use std::path::Path;
 
 /// Find ffmpeg, ffprobe and melt, honouring the paths set in Settings → Video editing.
@@ -274,13 +275,11 @@ impl Transcription<'_> {
             );
         }
         let cancel = transcribe::Cancel::default();
-        if let Ok(mut m) = TRANSCRIBING.lock() {
-            m.insert(job.clone(), cancel.clone());
-        }
+        TRANSCRIBING
+            .lock_or_recover()
+            .insert(job.clone(), cancel.clone());
         let result = self.each(list, &model, &cancel, &on_progress).await;
-        if let Ok(mut m) = TRANSCRIBING.lock() {
-            m.remove(&job);
-        }
+        TRANSCRIBING.lock_or_recover().remove(&job);
         result
     }
 
@@ -355,9 +354,9 @@ pub fn video_transcript_for(
 #[tauri::command]
 pub fn video_transcribe_cancel(job: String) -> bool {
     TRANSCRIBING
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&job).cloned())
+        .lock_or_recover()
+        .get(&job)
+        .cloned()
         .map(|c| c.cancel())
         .is_some()
 }
@@ -1314,7 +1313,7 @@ fn thumbnail_target(
     };
     let target = episode_dir.join(file);
     if target.exists() {
-        let backups = episode_dir.join(".haruspex").join("backups");
+        let backups = paths::backups_dir(&episode_dir);
         std::fs::create_dir_all(&backups)
             .map_err(|e| format!("can't back up the old thumbnail: {e}"))?;
         let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S");

@@ -157,10 +157,7 @@ pub fn init() {
 
 /// Return a snapshot of the current log buffer (oldest first).
 pub fn get_logs() -> Vec<String> {
-    buffer()
-        .lock()
-        .map(|b| b.iter().cloned().collect())
-        .unwrap_or_default()
+    buffer().lock_or_recover().iter().cloned().collect()
 }
 
 /// The buffer for the App log viewer, with every secret value seen this
