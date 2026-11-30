@@ -6,7 +6,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { invokeRouter } from '#lib/testing/invoke.ts';
-import { LTX, LTX_MODEL } from '#lib/testing/sequenceSpecs.ts';
+import { LTX, LTX_MODEL, S2V_10S } from '#lib/testing/sequenceSpecs.ts';
 import { videoCaps, videoModel } from '#lib/testing/videoModels.ts';
 import type { JobRunContext } from '#lib/agent/jobs/types/types.ts';
 import type { JobWithSteps } from '#lib/stores/jobs.svelte.ts';
@@ -626,6 +626,41 @@ describe('generateStage', () => {
 			});
 			expect(titles(video.sent).filter((t) => t === 'snow-01')).toHaveLength(6);
 			expect(made.outcome.kind).toBe('done');
+		});
+
+		it('keeps the speaking windows when a note makes it plan again', async () => {
+			const video = fakeModel(LTX_LIKE);
+			const speaker = fakeModel(videoCaps({ limits: S2V_10S, frameStep: 1, speech: true }), 's2v');
+			const m = { video: video.picked, speaking: speaker.picked, automatic: false };
+			const spec = snowSpec();
+			spec.sections.push({
+				kind: 'speaking',
+				id: 'host',
+				prompt: 'a presenter in a winter coat',
+				lines: [{ id: 'l1', text: 'Foxes hunt by sound.' }]
+			});
+			spec.joins.push({ kind: 'cut' });
+			// Spoken at 14 s, far longer than its estimate: two windows on a 10 s model.
+			const speech = {
+				l1: { file: 'speech/l1.wav', secs: 14, hash: 'd'.repeat(64), silences: [] }
+			};
+			const h = harness();
+			await writeProgress(runFiles(h.ctx, cfg), {
+				...mergeProgress(null, spec, planClips(spec, LTX_LIKE, false)),
+				speech: { l1: { ...speech.l1, text: 'Foxes hunt by sound.', voice: '' } }
+			});
+			const plan = planClips(spec, LTX_LIKE, false, { limits: S2V_10S, speech });
+			const windows = (p: ClipPlan) =>
+				p.items.filter((i) => i.kind === 'generate' && i.audio).map((i) => i.id);
+			expect(windows(plan)).toEqual(['host-01', 'host-02']);
+			asked.answers = [
+				{ kind: 'freeText', text: 'the fox walks slower' },
+				{ kind: 'selected', labels: ['Continue'] },
+				{ kind: 'selected', labels: ['Continue'] }
+			];
+			const made = await run(h, spec, m, { attended: true, plan });
+			expect(windows(made.plan)).toEqual(['host-01', 'host-02']);
+			expect(titles(speaker.sent)).toEqual(['host-01', 'host-02']);
 		});
 	});
 });
