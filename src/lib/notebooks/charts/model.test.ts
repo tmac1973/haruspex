@@ -157,7 +157,9 @@ describe('buildChart', () => {
 			box,
 			LIGHT_THEME
 		);
-		expect(performance.now() - t0).toBeLessThan(500);
+		// Loose on purpose: shared CI runners are slow and noisy. This catches
+		// work that grows with the square of the rows, not a few ms.
+		expect(performance.now() - t0).toBeLessThan(2000);
 		expect(r.scene?.tips).toHaveLength(5000);
 	});
 });
