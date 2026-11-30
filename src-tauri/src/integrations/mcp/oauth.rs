@@ -40,7 +40,7 @@ use tokio::net::TcpListener;
 
 use rmcp::transport::auth::{
     AuthError, AuthorizationManager, AuthorizationRequest, AuthorizationSession, CredentialStore,
-    OAuthClientConfig, StoredCredentials,
+    InMemoryCredentialStore, OAuthClientConfig, StoredCredentials,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
@@ -455,7 +455,7 @@ async fn begin(
         .filter(|c| c.source == ClientSource::User);
     let (listener, port) = match own.as_ref().and_then(|c| c.port) {
         Some(port) => (bind_fixed(port, label).await?, port),
-        None => loopback::bind(label).await?,
+        None => bind_preferred(server_id, label).await?,
     };
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
 
@@ -562,6 +562,29 @@ pub fn needs_own_app(label: &str) -> String {
     )
 }
 
+/// The loopback port a server's sign-ins use, from its id: the same every
+/// time, in the dynamic range (49152–65535). Notion lists a client per
+/// redirect port and turns them all back on at each sign-in, so a new
+/// random port per sign-in grew its list by one each time (#1452).
+/// FNV-1a rather than `DefaultHasher`, which may change between Rust
+/// releases and so move every server's port.
+fn preferred_port(server_id: &str) -> u16 {
+    let hash = server_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
+    49152 + (hash % 16384) as u16
+}
+
+/// A listener on the server's own port, or any free one when something
+/// else holds it: a sign-in that works beats a tidy list.
+async fn bind_preferred(server_id: &str, label: &str) -> Result<(TcpListener, u16), String> {
+    let port = preferred_port(server_id);
+    match TcpListener::bind(("127.0.0.1", port)).await {
+        Ok(listener) => Ok((listener, port)),
+        Err(_) => loopback::bind(label).await,
+    }
+}
+
 /// A listener on the port the user's own app was registered with.
 async fn bind_fixed(port: u16, label: &str) -> Result<TcpListener, String> {
     TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
@@ -573,7 +596,9 @@ async fn bind_fixed(port: u16, label: &str) -> Result<TcpListener, String> {
 }
 
 /// End a server's sign-in: ask the service to revoke Haruspex's tokens, then
-/// forget them here. Returns whether the service took the revocation.
+/// forget them here. Returns whether the revocation took: the service
+/// accepted it, and the old refresh token no longer refreshes
+/// ([`still_refreshes`]).
 ///
 /// The local copy goes whatever the service says. Revoking is best effort:
 /// a service that publishes no revocation endpoint, or cannot be reached,
@@ -593,6 +618,8 @@ pub async fn sign_out(
     let revoked = match store.load().await {
         Ok(Some(stored)) => {
             revoke(url, server_id, &stored, secret.as_deref(), proxy, proxy_use).await
+                && !still_refreshes(url, server_id, &stored, secret.as_deref(), proxy, proxy_use)
+                    .await
         }
         _ => false,
     };
@@ -604,6 +631,62 @@ pub async fn sign_out(
         delete_client(server_id).await?;
     }
     Ok(revoked)
+}
+
+/// Whether a refresh token the service just said it revoked still works.
+///
+/// Suno's revocation endpoint answers OK and then keeps refreshing the token
+/// (#1452), so an OK alone isn't proof. One refresh, through a store in
+/// memory so nothing it hands back is kept, settles it. When the service does
+/// refresh, the new tokens are revoked in turn, best effort, so the check
+/// leaves no more access behind than it found. `false` when there is no
+/// refresh token to try, or the refresh fails for any reason.
+async fn still_refreshes(
+    url: &str,
+    server_id: &str,
+    stored: &StoredCredentials,
+    client_secret: Option<&str>,
+    proxy: Option<&ProxyConfig>,
+    proxy_use: ProxyUse,
+) -> bool {
+    let has_refresh = serde_json::to_value(&stored.token_response)
+        .ok()
+        .is_some_and(|v| v.get("refresh_token").is_some());
+    if !has_refresh {
+        return false;
+    }
+    let Ok(mut manager) = manager(url, server_id, proxy, proxy_use).await else {
+        return false;
+    };
+    let memory = InMemoryCredentialStore::new();
+    if memory.save(stored.clone()).await.is_err() {
+        return false;
+    }
+    manager.set_credential_store(memory.clone());
+    if !manager.initialize_from_store().await.unwrap_or(false) {
+        return false;
+    }
+    if let Some(secret) = client_secret {
+        let config = OAuthClientConfig::new(
+            stored.client_id.clone(),
+            format!("http://127.0.0.1{CALLBACK_PATH}"),
+        )
+        .with_client_secret(secret);
+        if manager.configure_client(config).is_err() {
+            return false;
+        }
+    }
+    if manager.refresh_token().await.is_err() {
+        return false;
+    }
+    log::warn!(
+        "mcp: {} still refreshed a sign-in it said it revoked",
+        crate::text_util::url_for_log(url)
+    );
+    if let Ok(Some(fresh)) = memory.load().await {
+        let _ = revoke(url, server_id, &fresh, client_secret, proxy, proxy_use).await;
+    }
+    true
 }
 
 /// RFC 7009 revocation of a sign-in's tokens, refresh token first, since
@@ -935,6 +1018,116 @@ mod tests {
             ..stored
         };
         assert_eq!(secret_of(&user).as_deref(), Some("stale"));
+    }
+
+    #[test]
+    fn a_server_signs_in_on_the_same_port_every_time() {
+        let a = preferred_port("8c8a4f0e-0d7b-4c1e-9f3a-111111111111");
+        assert_eq!(a, preferred_port("8c8a4f0e-0d7b-4c1e-9f3a-111111111111"));
+        assert!((49152..=65535).contains(&a));
+        // Pinned, so a change to the hash can't silently move every
+        // server's port (and its entry in a service's client list).
+        assert_eq!(preferred_port("notion"), 56164);
+        let ports: std::collections::BTreeSet<u16> = (0..50)
+            .map(|i| preferred_port(&format!("server-{i}")))
+            .collect();
+        assert!(ports.len() > 45, "{} distinct of 50", ports.len());
+    }
+
+    #[tokio::test]
+    async fn a_busy_preferred_port_falls_back_to_any_free_one() {
+        let id = "busy-port-test";
+        let held = TcpListener::bind(("127.0.0.1", preferred_port(id))).await;
+        let (_listener, port) = bind_preferred(id, "Test").await.unwrap();
+        if held.is_ok() {
+            assert_ne!(port, preferred_port(id));
+        }
+    }
+
+    /// A loopback authorization server for `still_refreshes`: it publishes
+    /// metadata and answers a refresh with new tokens or `invalid_grant`.
+    /// Returns the MCP URL. (Revoking the fresh tokens isn't covered: it
+    /// goes only to an https endpoint, which a loopback test can't serve.)
+    async fn fake_auth_server(refreshes: bool) -> String {
+        use axum::routing::{get, post};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (prm_base, as_base) = (base.clone(), base.clone());
+        let app = axum::Router::new()
+            .route(
+                "/.well-known/oauth-protected-resource/mcp",
+                get(move || {
+                    let b = prm_base.clone();
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "resource": format!("{b}/mcp"),
+                            "authorization_servers": [b]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(move || {
+                    let b = as_base.clone();
+                    async move {
+                        axum::Json(serde_json::json!({
+                            "issuer": b,
+                            "authorization_endpoint": format!("{b}/authorize"),
+                            "token_endpoint": format!("{b}/token"),
+                            "code_challenge_methods_supported": ["S256"]
+                        }))
+                    }
+                }),
+            )
+            .route(
+                "/token",
+                post(move || async move {
+                    if refreshes {
+                        Ok(axum::Json(serde_json::json!({
+                            "access_token": "a2", "token_type": "bearer",
+                            "refresh_token": "r2", "expires_in": 3600
+                        })))
+                    } else {
+                        Err((
+                            axum::http::StatusCode::BAD_REQUEST,
+                            axum::Json(serde_json::json!({"error": "invalid_grant"})),
+                        ))
+                    }
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("{base}/mcp")
+    }
+
+    fn old_tokens() -> StoredCredentials {
+        let token: rmcp::transport::auth::OAuthTokenResponse =
+            serde_json::from_value(serde_json::json!({
+                "access_token": "a1", "token_type": "bearer",
+                "refresh_token": "r1", "expires_in": 3600
+            }))
+            .unwrap();
+        StoredCredentials::new("client-1".into(), Some(token), Vec::new(), None)
+    }
+
+    #[tokio::test]
+    async fn a_refused_old_token_means_the_revocation_took() {
+        let url = fake_auth_server(false).await;
+        assert!(!still_refreshes(&url, "srv", &old_tokens(), None, None, ProxyUse::Auto).await);
+    }
+
+    #[tokio::test]
+    async fn a_service_that_still_refreshes_did_not_revoke() {
+        let url = fake_auth_server(true).await;
+        assert!(still_refreshes(&url, "srv", &old_tokens(), None, None, ProxyUse::Auto).await);
+    }
+
+    #[tokio::test]
+    async fn without_a_refresh_token_there_is_nothing_to_try() {
+        let url = fake_auth_server(true).await;
+        let mut stored = old_tokens();
+        stored.token_response = None;
+        assert!(!still_refreshes(&url, "srv", &stored, None, None, ProxyUse::Auto).await);
     }
 
     #[test]

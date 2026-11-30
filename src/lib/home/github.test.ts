@@ -284,6 +284,18 @@ describe('GitHub (sign in), the hosted server', () => {
 		expect(githubServer()).toBeNull();
 	});
 
+	it('prefers the enabled one, so a token server turned off does not hide it', () => {
+		const tokenOff = { ...github, enabled: false };
+		m.servers = [tokenOff, hosted] as Partial<McpServerConfig>[];
+		expect(githubServer()?.id).toBe('gh-hosted');
+		// Both off: the token one, so the card says to turn it on, as before.
+		m.servers = [tokenOff, { ...hosted, enabled: false }] as Partial<McpServerConfig>[];
+		expect(githubServer()?.id).toBe('gh');
+		// Only a disabled one: still returned, for the same message.
+		m.servers = [{ ...hosted, enabled: false }] as Partial<McpServerConfig>[];
+		expect(githubServer()?.id).toBe('gh-hosted');
+	});
+
 	// Its issue_read wraps what v1.12.0 returns bare (seen 2026-11-29, #1452).
 	it('reads an issue and its comments in either shape', () => {
 		expect(issueOf({ issue: { title: 'T' }, method: 'get' })).toEqual({ title: 'T' });

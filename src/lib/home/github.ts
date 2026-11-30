@@ -115,18 +115,22 @@ export function badRepo(repos: string[]): string | null {
 // ── The server ──────────────────────────────────────────────────────────
 
 /**
- * The GitHub MCP server these features read through, enabled or not: the
- * catalog's token-based GitHub entry, or else GitHub (sign in), the hosted
- * server, which answers the same tools (#1452). The token-based one wins
- * when both are set up, as it always has.
+ * The GitHub MCP server these features read through: the catalog's
+ * token-based GitHub entry or GitHub (sign in), the hosted server, which
+ * answers the same tools (#1452). An enabled one wins, so a token server
+ * turned off doesn't hide a running sign-in; between two enabled, or two
+ * disabled, the token one wins, as it always has. A disabled one is still
+ * returned when it's all there is, so the card can say to turn it on.
  */
 export function githubServer(): McpServerConfig | null {
 	const servers = getSettings().integrations.mcp.servers;
-	return (
-		servers.find((s) => s.source.kind === 'catalog' && s.source.entryId === 'github') ??
-		servers.find((s) => s.source.kind === 'remote' && s.source.entryId === GITHUB_HOSTED_ENTRY) ??
-		null
+	const token = servers.find((s) => s.source.kind === 'catalog' && s.source.entryId === 'github');
+	const hosted = servers.find(
+		(s) => s.source.kind === 'remote' && s.source.entryId === GITHUB_HOSTED_ENTRY
 	);
+	if (token?.enabled) return token;
+	if (hosted?.enabled) return hosted;
+	return token ?? hosted ?? null;
 }
 
 /** The catalog id of GitHub (sign in), the hosted server. */
