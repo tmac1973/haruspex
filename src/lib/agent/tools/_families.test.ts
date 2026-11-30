@@ -162,6 +162,7 @@ describe('tool families', () => {
 		// 14.75: fs_read_image joined the Code tab's core (about 320 bytes).
 		// 15.25: show_preview, the Web preview helper's tool, is on by default.
 		// 15.75: recall_result.
-		expect(size(codeAll, true)).toBeLessThan(15.75 * 1024);
+		// 16: the notebook-charts guide page, in haruspex_docs' page list.
+		expect(size(codeAll, true)).toBeLessThan(16 * 1024);
 	});
 });

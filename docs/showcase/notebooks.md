@@ -214,3 +214,20 @@ Example output:
 The agent runs `sudo apt install docker.io`, and **🔑 Type your password in the terminal** shows until you do. Then it ticks "Install Docker" with the note "Installed docker.io 27.3; added tim to the docker group, log out and back in for it to apply." and stops: "Next is Open port 3000. Go on?"
 
 Read more: notebook-agents, shell
+
+## Chart a table that keeps up
+
+Ask a notebook's chat for a chart of one of its tables. The chart card redraws whenever the table changes, so it never needs running again.
+
+Tab: Notebooks
+Required settings: None
+
+Prompt:
+
+> Make a bar chart of total spend by month from the Budget table.
+
+Example output:
+
+A chart card **Spend by month** under the table: one bar per month, the amounts summed, with the value of each bar on hover. Add a row to **Budget** and that month's bar grows at once. Ask "make it a line chart" and the same card changes.
+
+Read more: notebook-charts, notebook-agents

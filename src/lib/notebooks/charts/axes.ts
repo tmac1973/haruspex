@@ -43,7 +43,12 @@ export function valueAxis(values: number[], column: Column | undefined, zero: bo
 		hi += hi === 0 ? 1 : Math.abs(hi) * 0.1;
 	}
 	const scale = scaleLinear().domain([lo, hi]).nice(5);
-	const ticks = scale.ticks(5);
+	let ticks = scale.ticks(5);
+	// Whole numbers (counts) get whole ticks: no "0.5 rows".
+	if (values.every(Number.isInteger)) {
+		const whole = ticks.filter(Number.isInteger);
+		ticks = whole.length >= 2 ? whole : scale.domain();
+	}
 	const top = Math.max(Math.abs(scale.domain()[0]), Math.abs(scale.domain()[1]));
 	return { scale, ticks, labels: ticks.map((t) => tickText(column, t, top)) };
 }

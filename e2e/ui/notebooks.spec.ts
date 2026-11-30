@@ -102,3 +102,36 @@ test.describe('in the window a first start opens', () => {
 		expect(view?.width ?? 0).toBeGreaterThan(280);
 	});
 });
+
+test('a chart card draws its table and redraws when a cell changes', async ({ app }) => {
+	await newNotebook(app, 'Tasks');
+
+	await app.getByRole('button', { name: '+ Add card' }).click();
+	await app.getByRole('menuitem', { name: 'Table' }).click();
+	await app.getByRole('cell').first().getByRole('button').click();
+	await app.getByLabel('Name', { exact: true }).fill('Write');
+	await app.getByLabel('Name', { exact: true }).press('Tab');
+	await app.getByLabel('Notes', { exact: true }).fill('done');
+	await app.getByLabel('Notes', { exact: true }).press('Enter');
+	await app.getByRole('button', { name: '+ Row' }).click();
+	await expect(app.getByText('2 rows')).toBeVisible();
+
+	// A count of rows per note: one bar, and the row with no note left out.
+	await app.getByRole('button', { name: '+ Add card' }).click();
+	await app.getByRole('menuitem', { name: 'Chart' }).click();
+	await app.getByLabel('Labels').selectOption({ label: 'Notes' });
+	await expect(app.getByLabel('Summary')).toHaveValue('count');
+	await app.getByRole('button', { name: 'Done', exact: true }).click();
+
+	const bars = app.locator('svg[role="img"] path[data-tip]');
+	await expect(bars).toHaveCount(1);
+	await expect(app.getByText('1 row skipped')).toBeVisible();
+
+	// Give the second row a note: the chart redraws with no click.
+	await app.getByRole('row').nth(2).getByRole('button').first().click();
+	await app.getByLabel('Name', { exact: true }).press('Tab');
+	await app.getByLabel('Notes', { exact: true }).fill('todo');
+	await app.getByLabel('Notes', { exact: true }).press('Enter');
+	await expect(bars).toHaveCount(2);
+	await expect(app.getByText('1 row skipped')).toBeHidden();
+});
