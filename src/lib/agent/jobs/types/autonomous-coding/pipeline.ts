@@ -861,7 +861,7 @@ export function applyStepCommit(
 	if (commit.unsigned) {
 		return {
 			status: 'done',
-			note: `${note}\n\nNOTE: commit made UNSIGNED — the signing authorization (e.g. 1Password) was unavailable. Re-sign before pushing (e.g. git rebase --exec 'git commit --amend --no-edit -S').`
+			note: `${note}\n\nNOTE: commit made UNSIGNED — the signing authorization (e.g. 1Password) was unavailable. If the branch needs signed commits, re-sign it before pushing (e.g. git rebase --exec 'git commit --amend --no-edit -S').`
 		};
 	}
 	if (commit.commitSkipped) {
@@ -931,8 +931,8 @@ async function commitPhaseOutcome(
 	// cannot be pushed, with nothing saying why.
 	const note = c.unsigned
 		? '\n\nNOTE: commit made UNSIGNED — the signing authorization (e.g. 1Password) was ' +
-			"unavailable. Re-sign before pushing (e.g. git rebase --exec 'git commit --amend " +
-			"--no-edit -S')."
+			'unavailable. If the branch needs signed commits, re-sign it before pushing (e.g. ' +
+			"git rebase --exec 'git commit --amend --no-edit -S')."
 		: c.skipped
 			? '\n\nNOTE: commit SKIPPED — the signing authorization was unavailable and this job ' +
 				"never commits unsigned. The phase's work remains uncommitted in the working tree."
