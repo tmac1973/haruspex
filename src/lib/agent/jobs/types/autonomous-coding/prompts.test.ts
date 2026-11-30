@@ -129,7 +129,11 @@ describe('shell safety rules — every stage that can run commands', () => {
 		['preflight', preflightPrompt('plan/x', 'plan/x/D.md', false)],
 		['iteration (with command)', iterationPrompt('test', 'plan/x/', false)],
 		['iteration (no command)', iterationPrompt(null, 'plan/x/', false)],
-		['phase turn', phaseTurnPrompt('npm test', 'plan/x/', false)]
+		['phase turn', phaseTurnPrompt('npm test', 'plan/x/', false)],
+		// The README turn runs the commands it publishes; on 2026-11-30 (#1487)
+		// it put its demo inputs in /tmp and then tried to `rm -f` them.
+		['readme', readmePrompt('plan/x/', 'plan/x/REPORT-coding.md')],
+		['finalize', finalizePrompt('plan/x/', 'plan/x/REPORT-coding.md')]
 	] as const) {
 		const prompt = flat(raw);
 
@@ -448,7 +452,9 @@ describe('the project boundary', () => {
 	it('tells every shell-using turn where its boundary is', () => {
 		for (const prompt of [
 			iterationPrompt(null, 'plan/x/', false),
-			phaseTurnPrompt(null, 'plan/x/', false)
+			phaseTurnPrompt(null, 'plan/x/', false),
+			readmePrompt('plan/x/', 'plan/x/REPORT-coding.md'),
+			finalizePrompt('plan/x/', 'plan/x/REPORT-coding.md')
 		]) {
 			const p = flat(prompt);
 			expect(p).toContain('YOUR BOUNDARY IS THE PROJECT DIRECTORY');

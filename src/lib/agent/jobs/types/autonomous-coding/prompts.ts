@@ -603,7 +603,8 @@ export function readmePrompt(planDir: string, reportPath: string): string {
 		'   If you did not see it in the tree or run it yourself, it goes under',
 		'   Status or Known gaps.',
 		'',
-		'Write ONLY `README.md`. Then stop.'
+		'Write ONLY `README.md`. Then stop.',
+		...shellSafetyRules('unattended')
 	].join('\n');
 }
 
@@ -633,6 +634,7 @@ export function finalizePrompt(
 					...refusals.map((r) => `   - \`${r.command}\` — ${r.reasons.join('; ')}`)
 				]
 			: []),
-		`   Write ONLY that one file, inside \`${planDir}\`. Then stop.`
+		`   Write ONLY that one file, inside \`${planDir}\`. Then stop.`,
+		...shellSafetyRules('unattended')
 	].join('\n');
 }
