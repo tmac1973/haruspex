@@ -68,6 +68,9 @@ token.json
 secrets.bin
 secrets.key
 owner-clients.json
+owner-tls.json
+webview-store.json
+gcp-oauth.keys.json
 
 # Local databases and backups (chats, memories, job runs)
 *.sqlite
@@ -105,6 +108,7 @@ coverage/
 
 # Logs
 *.log
+*.log.*
 npm-debug.log*
 
 # Playwright

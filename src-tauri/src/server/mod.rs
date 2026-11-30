@@ -237,7 +237,11 @@ const API_KEY_ENV: &str = "LLAMA_API_KEY";
 /// would still run. Only the webview (through `get_llama_api_key`) knows it.
 pub fn api_key() -> &'static str {
     static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| crate::hash_util::random_hex(32).expect("the OS random source failed"))
+    KEY.get_or_init(|| {
+        let key = crate::hash_util::random_hex(32).expect("the OS random source failed");
+        crate::secrets::note_values(std::slice::from_ref(&key));
+        key
+    })
 }
 
 /// llama-server's CORS flags (llama.cpp#25655), which by default let every

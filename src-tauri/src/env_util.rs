@@ -9,7 +9,8 @@
 //! | Variable | Read | Effect |
 //! |---|---|---|
 //! | `HARUSPEX_DEBUG_LOG_FILE` | at startup, any build | Mirror the agent debug log — prompts, tool output, model replies, clipped unless verbose payloads are on — to `agent-debug.log` in the app's log folder ([`debug_log_file_requested`]). Debug builds do this regardless. |
-//! | `HARUSPEX_BROWSER_PATH` | per search | The browser the "browser" search provider drives, when Settings names none ([`browser_path_override`]). |
+//! | `HARUSPEX_LOG_LEVEL` | at startup | Minimum Rust log level (`off`, `error`, `warn`, `info`, `debug`, `trace`; falls back to `RUST_LOG` when unset, default `info`, [`log_level_override`]). |
+//! | `HARUSPEX_BROWSER_PATH` | per search | Absolute path to an existing browser executable for the "browser" search provider, when Settings names none ([`browser_path_override`]). |
 //! | `HARUSPEX_GOOGLE_CLIENT_ID`, `HARUSPEX_GOOGLE_CLIENT_SECRET` | at build time (`option_env!`, `integrations/dav/google.rs`) | The Google sign-in client; unset means a build without Google sign-in. |
 //!
 //! The rest of the `HARUSPEX_*` names in the source are test fixtures, read
@@ -43,14 +44,58 @@ pub fn debug_log_file_requested() -> bool {
 }
 
 /// See the table above.
-pub const BROWSER_PATH_VAR: &str = "HARUSPEX_BROWSER_PATH";
+pub const LOG_LEVEL_VAR: &str = "HARUSPEX_LOG_LEVEL";
 
-/// The browser `HARUSPEX_BROWSER_PATH` names, if it names one. For headless
-/// and CI runs, and for the layout nobody's detection anticipated.
-pub fn browser_path_override() -> Option<String> {
-    std::env::var(BROWSER_PATH_VAR)
+/// Minimum Rust log level from `HARUSPEX_LOG_LEVEL` (or `RUST_LOG` as a
+/// fallback), if set to a valid `LevelFilter` name.
+pub fn log_level_override() -> Option<log::LevelFilter> {
+    let raw = std::env::var(LOG_LEVEL_VAR)
         .ok()
         .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            std::env::var("RUST_LOG")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })?;
+    parse_log_level(&raw)
+}
+
+fn parse_log_level(raw: &str) -> Option<log::LevelFilter> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => Some(log::LevelFilter::Off),
+        "error" => Some(log::LevelFilter::Error),
+        "warn" | "warning" => Some(log::LevelFilter::Warn),
+        "info" => Some(log::LevelFilter::Info),
+        "debug" => Some(log::LevelFilter::Debug),
+        "trace" => Some(log::LevelFilter::Trace),
+        _ => None,
+    }
+}
+
+/// See the table above.
+pub const BROWSER_PATH_VAR: &str = "HARUSPEX_BROWSER_PATH";
+
+/// The browser `HARUSPEX_BROWSER_PATH` names, if it names an absolute path to
+/// an existing file. Relative paths and nonexistent targets are refused so an
+/// untrusted environment value cannot hijack PATH lookup.
+pub fn browser_path_override() -> Option<String> {
+    let raw = std::env::var(BROWSER_PATH_VAR).ok()?;
+    validate_browser_path_override(&raw)
+}
+
+fn validate_browser_path_override(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_absolute() || !path.is_file() {
+        log::warn!(
+            "ignoring {BROWSER_PATH_VAR}: expected an absolute path to an existing executable"
+        );
+        return None;
+    }
+    Some(trimmed.to_string())
 }
 
 /// One correction to apply to a child process's environment.
@@ -239,5 +284,39 @@ mod tests {
                 remove("PYTHONHOME"),
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod common_tests {
+    use super::*;
+
+    #[test]
+    fn browser_path_override_requires_existing_absolute_file() {
+        assert_eq!(validate_browser_path_override(""), None);
+        assert_eq!(validate_browser_path_override("chromium"), None);
+        assert_eq!(
+            validate_browser_path_override("/nonexistent/haruspex-test-browser-bin"),
+            None
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            validate_browser_path_override(dir.path().to_str().unwrap()),
+            None
+        );
+        let bin = dir.path().join("browser");
+        std::fs::write(&bin, b"").unwrap();
+        assert_eq!(
+            validate_browser_path_override(bin.to_str().unwrap()),
+            Some(bin.to_string_lossy().into_owned())
+        );
+    }
+
+    #[test]
+    fn parse_log_level_accepts_known_levels() {
+        assert_eq!(parse_log_level("debug"), Some(log::LevelFilter::Debug));
+        assert_eq!(parse_log_level(" WARN "), Some(log::LevelFilter::Warn));
+        assert_eq!(parse_log_level("warning"), Some(log::LevelFilter::Warn));
+        assert_eq!(parse_log_level("invalid"), None);
     }
 }

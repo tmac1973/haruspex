@@ -27,7 +27,7 @@ import type { ContextManagedInfo } from '#lib/agent/contextBudget.ts';
 import type { FileDiff } from '#lib/code/diff.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import type { SamplingParams } from '#lib/stores/settings.ts';
-import { logDebug } from '#lib/debugLog.ts';
+import { isVerbosePayloads, logDebug } from '#lib/debugLog.ts';
 import { isAbortError } from '#lib/utils/error.ts';
 import { NudgeState } from '#lib/agent/loop/nudges.ts';
 import { queuedSteering, type SteeringMessage } from '#lib/agent/loop/steeringQueue.ts';
@@ -556,7 +556,7 @@ async function runLoop(options: AgentLoopOptions): Promise<void> {
 		visionSupported: options.visionSupported ?? true,
 		toolNames: ctx.tools.map((t) => t.function.name),
 		messageCount: ctx.messages.length,
-		messages: ctx.messages
+		...(isVerbosePayloads() ? { messages: ctx.messages } : {})
 	});
 
 	// 'break' means the loop bailed early on degraded output; exhausting the

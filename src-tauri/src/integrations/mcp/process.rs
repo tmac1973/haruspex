@@ -112,7 +112,7 @@ pub struct SpawnConfig {
 }
 
 /// By hand: `env` carries resolved `$secret.*` values and proxy credentials,
-/// so `{:?}` names the variables but never prints them.
+/// so `{:?}` names the variables and flags but never prints secret values.
 impl std::fmt::Debug for SpawnConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let Self {
@@ -123,10 +123,22 @@ impl std::fmt::Debug for SpawnConfig {
             cwd,
         } = self;
         let env: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if !a.starts_with('-') {
+                    crate::text_util::REDACTED.to_string()
+                } else if let Some((flag, _)) = a.split_once('=') {
+                    format!("{flag}={}", crate::text_util::REDACTED)
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
         f.debug_struct("SpawnConfig")
             .field("id", id)
             .field("program", program)
-            .field("args", args)
+            .field("args", &args)
             .field("env", &env)
             .field("cwd", cwd)
             .finish()
@@ -676,8 +688,15 @@ impl McpSupervisor {
     }
 
     pub async fn logs(&self, id: &str) -> Vec<String> {
+        let known = crate::secrets::known_values();
         match self.servers.lock().await.get(id) {
-            Some(handle) => handle.log.lock().await.iter().cloned().collect(),
+            Some(handle) => handle
+                .log
+                .lock()
+                .await
+                .iter()
+                .map(|line| crate::text_util::redact_secrets(line, &known))
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -745,8 +764,11 @@ fn spawn_stderr_reader(
         loop {
             match lines.next_line().await {
                 Ok(Some(line)) => {
+                    let mut known = crate::secrets::known_values();
+                    known.extend(secrets.iter().cloned());
+                    let clean = crate::text_util::redact_secrets(&line, &known);
                     let mut buf = log.lock().await;
-                    push_log(&mut buf, &line);
+                    push_log(&mut buf, &clean);
                 }
                 Ok(None) => break,
                 Err(e) => {
@@ -797,12 +819,11 @@ fn os_essential_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String
         .collect()
 }
 
-/// The last few log lines, formatted for appending to an error message.
 /// The values in a server's environment that are credentials: what a
 /// variable named like one holds (`GITHUB_TOKEN`, `API_KEY`, a resolved
-/// `$secret.*`). [`log_tail`] removes them from the server's last words before
-/// those become an error in Settings and a line in the app log.
-fn secret_values(env: &[(String, String)]) -> Vec<String> {
+/// `$secret.*`). Used to scrub stderr, setup output, and crash tails before
+/// they reach Settings, the webview, or the app log.
+pub(super) fn secret_values(env: &[(String, String)]) -> Vec<String> {
     const MARKERS: &[&str] = &[
         "TOKEN",
         "KEY",
@@ -884,17 +905,26 @@ mod tests {
     }
 
     #[test]
-    fn debug_names_env_variables_but_never_prints_their_values() {
+    fn debug_names_env_variables_and_flags_but_never_prints_their_values() {
         let spawn = SpawnConfig {
             id: "s".into(),
             program: "/bin/srv".into(),
-            args: vec!["stdio".into()],
+            args: vec![
+                "stdio".into(),
+                "--api-key=sk-supersecret".into(),
+                "--token".into(),
+                "tok-hidden".into(),
+            ],
             env: vec![("GITHUB_TOKEN".into(), "ghp_secret".into())],
             cwd: None,
         };
         let shown = format!("{spawn:?}");
         assert!(shown.contains("GITHUB_TOKEN"), "{shown}");
+        assert!(shown.contains("--api-key=[redacted]"), "{shown}");
+        assert!(shown.contains("--token"), "{shown}");
         assert!(!shown.contains("ghp_secret"), "{shown}");
+        assert!(!shown.contains("sk-supersecret"), "{shown}");
+        assert!(!shown.contains("tok-hidden"), "{shown}");
     }
     use crate::integrations::mcp::types::McpProtocolEra;
     use std::time::Duration;

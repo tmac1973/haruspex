@@ -107,7 +107,7 @@ impl WebviewStore {
             version: 1,
             items: items.clone(),
         };
-        crate::file_util::save_json(path, &file, false)
+        crate::file_util::save_json_private(path, &file, false)
     }
 }
 

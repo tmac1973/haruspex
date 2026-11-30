@@ -14,7 +14,7 @@ use super::{audio_path, cache_dir};
 use crate::blob_cache::is_valid_hash;
 use crate::db::Database;
 use crate::protocol_util::empty;
-use log::{debug, warn};
+use log::warn;
 use std::path::PathBuf;
 use tauri::http::{header, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
@@ -36,7 +36,7 @@ pub fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
     let slice = match range::read(&path, range) {
         Ok(slice) => slice,
         Err(e) => {
-            debug!("cached audio unreadable for {}: {}", hash, e);
+            warn!("cached audio unreadable for {}: {}", hash, e);
             return empty(StatusCode::NOT_FOUND);
         }
     };
@@ -94,7 +94,7 @@ pub fn locate(app: &AppHandle, hash: &str) -> Result<(String, PathBuf), StatusCo
         return Err(StatusCode::NOT_FOUND);
     }
     if let Err(e) = db.touch_audio(hash) {
-        debug!("failed to touch audio {}: {}", hash, e);
+        warn!("failed to touch audio {}: {}", hash, e);
     }
     Ok((row.mime, path))
 }

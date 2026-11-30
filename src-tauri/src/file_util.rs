@@ -11,13 +11,32 @@ pub fn save_json<T: Serialize + ?Sized>(
     value: &T,
     pretty: bool,
 ) -> Result<(), String> {
-    let text = if pretty {
+    let text = serialize_json(path, value, pretty)?;
+    write_atomic(path, &text)
+}
+
+/// [`save_json`] for a file that may hold secrets: owner-only (`0o600` on
+/// Unix) and synced to disk before the rename (see [`write_private_atomic`]).
+pub fn save_json_private<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    pretty: bool,
+) -> Result<(), String> {
+    let text = serialize_json(path, value, pretty)?;
+    write_private_atomic(path, &text)
+}
+
+fn serialize_json<T: Serialize + ?Sized>(
+    path: &Path,
+    value: &T,
+    pretty: bool,
+) -> Result<Vec<u8>, String> {
+    if pretty {
         serde_json::to_vec_pretty(value)
     } else {
         serde_json::to_vec(value)
     }
-    .map_err(|e| format!("{}: {e}", path.display()))?;
-    write_atomic(path, &text)
+    .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Write `bytes` to `path`: its folder is made first, and the file is written

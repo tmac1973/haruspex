@@ -202,15 +202,28 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
     if let Some(h) = &hint {
         block.push_str(&format!("likely cause: {}\n", h));
     }
+    let known = crate::secrets::known_values();
     block.push_str("---- last log lines ----\n");
     for line in &report.recent_log {
-        block.push_str(line);
+        block.push_str(&crate::text_util::redact_secrets(line, &known));
         block.push('\n');
     }
     block.push('\n');
 
-    match fs::OpenOptions::new().create(true).append(true).open(&path) {
+    let mut opts = fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    match opts.open(&path) {
         Ok(mut f) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = f.set_permissions(fs::Permissions::from_mode(0o600));
+            }
             if let Err(e) = f.write_all(block.as_bytes()) {
                 warn!("crash telemetry: failed to write {}: {}", path.display(), e);
             } else {
@@ -221,12 +234,17 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
     }
 }
 
-/// Read the crash log back (for the UI). Returns an empty string if it doesn't
-/// exist yet.
+/// Read the crash log back (for the UI), redacted against known secrets.
+/// Returns an empty string if it doesn't exist yet.
 pub fn read(app: &AppHandle) -> String {
-    crash_log_path(app)
+    let raw = crash_log_path(app)
         .and_then(|p| fs::read_to_string(p).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if raw.is_empty() {
+        return raw;
+    }
+    let known = crate::secrets::known_values();
+    crate::text_util::redact_secrets(&raw, &known)
 }
 
 /// Delete the crash log (and its rotated generation).

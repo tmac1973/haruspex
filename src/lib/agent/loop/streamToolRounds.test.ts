@@ -330,11 +330,17 @@ describe('streamed tool rounds', () => {
 				attempt: 0,
 				chunks: 2,
 				error: minimax,
-				payload: JSON.stringify({ error: minimax }),
 				transient: true,
-				partialToolCalls: [{ name: 'use_tool', argsLen: 4, argsStart: '{"na' }]
+				partialToolCalls: [{ name: 'use_tool', argsLen: 4 }]
 			})
 		);
+		const inBandCall = vi
+			.mocked(logDebug)
+			.mock.calls.find((call) => call[1] === 'streamed tool round: in-band error');
+		expect(inBandCall?.[2]).not.toHaveProperty('payload');
+		expect(
+			(inBandCall?.[2] as { partialToolCalls: unknown[] }).partialToolCalls[0]
+		).not.toHaveProperty('argsStart');
 	});
 
 	it('not retry an in-band client error', async () => {

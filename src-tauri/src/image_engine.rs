@@ -54,7 +54,11 @@ const LIBS_SUBDIR: &str = "sd-libs";
 /// argv is readable by every user on the machine, and it takes no env var.
 fn engine_key() -> &'static str {
     static KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    KEY.get_or_init(|| crate::hash_util::random_hex(32).expect("the OS random source failed"))
+    KEY.get_or_init(|| {
+        let key = crate::hash_util::random_hex(32).expect("the OS random source failed");
+        crate::secrets::note_values(std::slice::from_ref(&key));
+        key
+    })
 }
 
 /// A client for the running engine: it sends the key.

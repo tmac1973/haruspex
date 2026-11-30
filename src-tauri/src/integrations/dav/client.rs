@@ -85,7 +85,7 @@ impl DavClient {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| describe_transport_error(url, &e))?;
+            .map_err(|e| describe_transport_error(url, e))?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         if !status.is_success() && status.as_u16() != 207 {
@@ -113,7 +113,7 @@ impl DavClient {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| describe_transport_error(url, &e))?;
+            .map_err(|e| describe_transport_error(url, e))?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         if !status.is_success() && status.as_u16() != 207 {
@@ -141,7 +141,7 @@ impl DavClient {
             .body(body.to_string())
             .send()
             .await
-            .map_err(|e| describe_transport_error(url, &e))?;
+            .map_err(|e| describe_transport_error(url, e))?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         if !status.is_success() && status.as_u16() != 207 {
@@ -173,42 +173,68 @@ impl DavClient {
     }
 }
 
+/// `url` with any userinfo, query string, or fragment stripped so error
+/// messages never echo embedded credentials or query tokens.
+fn sanitize_url(url: &str) -> String {
+    match reqwest::Url::parse(url) {
+        Ok(mut u) => {
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => crate::text_util::redact_secrets(&crate::text_util::strip_url_queries(url), &[]),
+    }
+}
+
 /// A failure that never reached the server, worded for someone who has just
 /// typed a server address into a settings form.
-fn describe_transport_error(url: &str, e: &reqwest::Error) -> String {
+fn describe_transport_error(url: &str, e: reqwest::Error) -> String {
+    let safe_url = sanitize_url(url);
     if e.is_timeout() {
-        format!("{url} did not respond in time")
+        format!("{safe_url} did not respond in time")
     } else if e.is_connect() {
-        format!("could not connect to {url}: check the address and that the server is reachable")
+        format!(
+            "could not connect to {safe_url}: check the address and that the server is reachable"
+        )
     } else {
-        format!("request to {url} failed: {e}")
+        let err = crate::text_util::redact_secrets(&e.without_url().to_string(), &[]);
+        format!("request to {safe_url} failed: {err}")
     }
 }
 
 /// A failure the server chose, named rather than dumped.
 ///
 /// 401 is by far the most common and has one cause worth stating; the rest
-/// carry the body, truncated, because a DAV error body is occasionally the only
-/// thing that explains a misconfiguration.
+/// carry the body, truncated and redacted, because a DAV error body is
+/// occasionally the only thing that explains a misconfiguration.
 fn describe_status(url: &str, status: u16, body: &str) -> String {
-    let detail: String = strip_markup(body).chars().take(300).collect();
+    let safe_url = sanitize_url(url);
+    let known = crate::secrets::known_values();
+    let detail = crate::text_util::redact_secrets(
+        &crate::text_util::upstream_message(&strip_markup(body), 300),
+        &known,
+    );
     match status {
         // A 403 with something to say is usually not about the password —
         // Google's "this API is not enabled for the project" is one — so its
         // own words beat a guess.
-        403 if !detail.is_empty() => format!("{url} refused access (HTTP 403): {detail}"),
+        403 if !detail.is_empty() => format!("{safe_url} refused access (HTTP 403): {detail}"),
         401 | 403 => format!(
-            "{url} rejected the username or password. \
+            "{safe_url} rejected the username or password. \
              Most servers need an app password rather than your account password."
         ),
-        404 => format!("{url} was not found on this server"),
+        404 => format!("{safe_url} was not found on this server"),
         _ => {
-            let detail: String = body.chars().take(300).collect();
-            let detail = detail.trim();
+            let detail = crate::text_util::redact_secrets(
+                &crate::text_util::upstream_message(body, 300),
+                &known,
+            );
             if detail.is_empty() {
-                format!("{url} returned HTTP {status}")
+                format!("{safe_url} returned HTTP {status}")
             } else {
-                format!("{url} returned HTTP {status}: {detail}")
+                format!("{safe_url} returned HTTP {status}: {detail}")
             }
         }
     }
@@ -753,6 +779,18 @@ mod tests {
         assert_eq!(
             describe_status("https://x/y", 404, ""),
             "https://x/y was not found on this server"
+        );
+        let scrubbed = describe_status(
+            "https://alice:hunter2@dav.example.com/cal?token=abc123",
+            500,
+            "Authorization: Bearer tok_secret_value_123",
+        );
+        assert!(!scrubbed.contains("hunter2"), "{scrubbed}");
+        assert!(!scrubbed.contains("abc123"), "{scrubbed}");
+        assert!(!scrubbed.contains("tok_secret_value_123"), "{scrubbed}");
+        assert!(
+            scrubbed.contains("https://dav.example.com/cal"),
+            "{scrubbed}"
         );
     }
 }

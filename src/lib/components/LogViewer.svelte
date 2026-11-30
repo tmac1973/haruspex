@@ -5,6 +5,7 @@
 	import { dismissable } from '#lib/actions/dismissable.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { clearDebugLogs, debugLogChats, getDebugLogs, type DebugLogChat } from '#lib/debugLog.ts';
+	import { redactForReport } from '#lib/reportRedact.ts';
 	import { createCopyAction, createKeyedCopyAction } from '#lib/utils/clipboard.svelte.ts';
 	import { getSettings } from '#lib/stores/settings.ts';
 	import { firstImageEntry } from '#lib/image/entries.ts';
@@ -628,7 +629,8 @@
 					{#if activeTab !== 'stats'}
 						<button
 							class="copy-btn"
-							onclick={() => copyLogs.copy(filteredLines.join('\n'))}
+							onclick={() =>
+								copyLogs.copy(async () => (await redactForReport(filteredLines)).join('\n'))}
 							title={filtersActive
 								? 'Copy the filtered lines to clipboard'
 								: 'Copy current log tab to clipboard for bug reports'}
@@ -881,7 +883,10 @@
 											<span class="cat">{parsed.category}</span>
 											<button
 												class="entry-copy"
-												onclick={() => copyEntry.copy(String(i), entryText(parsed))}
+												onclick={() =>
+													copyEntry.copy(String(i), async () =>
+														(await redactForReport(entryText(parsed).split('\n'))).join('\n')
+													)}
 												title="Copy this entry as shown"
 											>
 												{copyEntry.state(String(i)) === 'copied' ? 'Copied!' : 'Copy'}

@@ -344,13 +344,14 @@ async fn send(
     } else if let Some(body) = &call.body {
         req = req.json(body);
     }
+    let safe_path = path_for_log(&call.path);
     let timeout = Duration::from_millis(call.timeout_ms);
     let res = req.timeout(timeout).send().await.map_err(|e| {
         if e.is_timeout() {
             ComfyError::Timeout {
                 message: format!(
                     "The image backend did not answer {} within {}s.",
-                    call.path,
+                    safe_path,
                     timeout.as_secs()
                 ),
             }
@@ -358,8 +359,8 @@ async fn send(
             ComfyError::Unreachable {
                 message: format!(
                     "Could not reach the image backend at {} — {}. Is {} running there?",
-                    base(&call.base_url),
-                    root_cause(&e),
+                    server(&call.base_url),
+                    crate::text_util::redact_secrets(&root_cause(&e), &[]),
                     to.name
                 ),
             }
@@ -369,8 +370,8 @@ async fn send(
     let bytes = res.bytes().await.map_err(|e| ComfyError::Unreachable {
         message: format!(
             "The image backend dropped {} — {}",
-            call.path,
-            root_cause(&e)
+            safe_path,
+            crate::text_util::redact_secrets(&root_cause(&e), &[])
         ),
     })?;
     if !status.is_success() {
@@ -380,9 +381,10 @@ async fn send(
             .chars()
             .take(REJECTED_BODY_MAX)
             .collect();
+        let known = crate::secrets::known_values();
         return Err(ComfyError::Rejected {
             status: status.as_u16(),
-            body,
+            body: crate::text_util::redact_secrets(&body, &known),
         });
     }
     Ok(bytes.to_vec())
@@ -422,11 +424,21 @@ fn server(url: &str) -> String {
     }
 }
 
+/// Request path without any query string or fragment, which can carry tokens.
+fn path_for_log(path: &str) -> &str {
+    path.split(['?', '#']).next().unwrap_or(path)
+}
+
 /// One line for a finished call.
 fn call_line(call: &ComfyCall, out: &Result<Vec<u8>, ComfyError>, elapsed: Duration) -> String {
-    let what = format!("{} {}{}", call.method, server(&call.base_url), call.path);
+    let what = format!(
+        "{} {}{}",
+        call.method,
+        server(&call.base_url),
+        path_for_log(&call.path)
+    );
     let ms = elapsed.as_millis();
-    match out {
+    let line = match out {
         Ok(bytes) => format!("{what} → ok in {ms} ms, {} bytes", bytes.len()),
         Err(ComfyError::Rejected { status, body }) => {
             let body: String = body.chars().take(300).collect();
@@ -434,7 +446,9 @@ fn call_line(call: &ComfyCall, out: &Result<Vec<u8>, ComfyError>, elapsed: Durat
         }
         Err(ComfyError::Cancelled) => format!("{what} → cancelled after {ms} ms"),
         Err(e) => format!("{what} → failed after {ms} ms: {e}"),
-    }
+    };
+    let known = crate::secrets::known_values();
+    crate::text_util::redact_secrets(&line, &known)
 }
 
 /// Run `call` as a task registered under its id, so [`comfy_cancel`] can stop it.
@@ -577,10 +591,15 @@ fn socket_event(text: &str) -> Option<ComfySocketEvent> {
     })
 }
 
-/// The ComfyUI call log, oldest first.
+/// The ComfyUI call log, oldest first, redacted against known secrets.
 #[tauri::command]
 pub async fn comfy_logs() -> Vec<String> {
-    snapshot_logs(comfy_log()).await
+    let known = crate::secrets::known_values();
+    snapshot_logs(comfy_log())
+        .await
+        .iter()
+        .map(|line| crate::text_util::redact_secrets(line, &known))
+        .collect()
 }
 
 #[tauri::command]
@@ -604,10 +623,14 @@ pub async fn comfy_subscribe(
         base(&base_url).replacen("http", "ws", 1),
         urlencoding::encode(&client_id)
     );
+    let where_ = server(&base_url);
     let mut request = url
         .into_client_request()
         .map_err(|e| ComfyError::Unreachable {
-            message: format!("Bad image backend URL {base_url}: {e}"),
+            message: format!(
+                "Bad image backend URL {where_}: {}",
+                crate::text_util::redact_secrets(&e.to_string(), &[])
+            ),
         })?;
     let api_key = effective_api_key(&api_key, COMFYUI.secret).await;
     if !api_key.is_empty() {
@@ -626,10 +649,12 @@ pub async fn comfy_subscribe(
             message: "The image backend's progress socket did not open.".into(),
         })?
         .map_err(|e| ComfyError::Unreachable {
-            message: format!("The image backend's progress socket refused: {e}"),
+            message: format!(
+                "The image backend's progress socket refused: {}",
+                crate::text_util::redact_secrets(&e.to_string(), &[])
+            ),
         })?;
 
-    let where_ = server(&base_url);
     log_line(format!("progress socket opened to {where_}")).await;
     let task = tokio::spawn(async move {
         while let Some(frame) = socket.next().await {
@@ -686,6 +711,21 @@ mod tests {
         for line in [ok, refused] {
             assert!(!line.contains("secret") && !line.contains("sk-") && !line.contains("private"));
         }
+        let with_query = ComfyCall {
+            path: "/view?token=topsecret123".into(),
+            ..call
+        };
+        let line = call_line(
+            &with_query,
+            &Err(ComfyError::Rejected {
+                status: 401,
+                body: "Authorization: Bearer tok_supersecret_999".into(),
+            }),
+            Duration::from_millis(2),
+        );
+        assert!(!line.contains("topsecret123"), "{line}");
+        assert!(!line.contains("tok_supersecret_999"), "{line}");
+        assert!(line.contains("/view → 401"), "{line}");
     }
     use axum::routing::{get, post};
     use axum::Router;

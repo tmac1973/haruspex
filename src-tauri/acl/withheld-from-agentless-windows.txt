@@ -14,6 +14,11 @@ get_llama_api_key
 db_set_job_api_key_ref
 google_sign_in
 google_sign_out
+mcp_remote_sign_in
+mcp_remote_sign_out
+mcp_remote_set_own_app
+mcp_remote_clear_own_app
+mcp_server_logs
 
 # Remote control and other computers
 remote_start
@@ -51,10 +56,15 @@ mcp_update_stage
 mcp_update_swap
 mcp_update_commit
 
-# Mail and alerts
+# Mail, calendar, contacts, alerts and exports
 email_send
 email_trash
 email_read_full
 email_list_recent
 email_request_reply
+email_test_connection
+email_test_smtp
+dav_list_events
+dav_search_contacts
 camera_alert_send
+save_export_file
