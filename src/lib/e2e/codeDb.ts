@@ -154,6 +154,8 @@ export const CODE_DB: Record<string, Handler> = {
 	code_folder_exists: () => true,
 	code_wsl_distros: () => [],
 	code_powershell: () => null,
+	// No scratch folder: the prompts then say nothing about one.
+	agent_scratch_root: () => null,
 	code_session_update_meta: (a) => {
 		const r = row(a?.id);
 		const patch = (a?.patch ?? {}) as Record<string, unknown>;
