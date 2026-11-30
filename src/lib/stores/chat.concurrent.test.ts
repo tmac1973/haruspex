@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import type { AgentLoopOptions, AgentStopReason } from '#lib/agent/loop.ts';
 
 // Conversations running turns side by side: each has its own run state
@@ -82,6 +82,17 @@ const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
 
 describe('concurrent chat conversations', () => {
+	// The first import of the chat store transforms its whole module graph:
+	// ~0.4 s here, and past the 5 s test timeout on a loaded CI runner. Every
+	// test re-imports it after `vi.resetModules()`, but that only re-evaluates
+	// from Vite's transform cache (~20 ms). Pay the cold import once, here,
+	// so it never counts against whichever test the shuffle puts first. The
+	// work is bounded (one module graph), so a hook timeout covers it.
+	beforeAll(async () => {
+		await import('#lib/stores/chat.svelte.ts');
+		await import('#lib/stores/llamaServer.svelte.ts');
+	}, 60_000);
+
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
