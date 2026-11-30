@@ -5,7 +5,7 @@ description: Coding sessions in a project folder — starting one, diffs and com
 
 # Code tab
 
-The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there, never outside it. It can move files it made in the session, or trash them, unless you've changed them. For Windows (a Windows folder or WSL), see the `code-windows` page.
+The Code tab is a coding agent that works in one project folder: it reads and edits files and runs commands there, never outside it (except a scratch folder of its own). It can move files it made in the session, or trash them, unless you've changed them. For Windows (a Windows folder or WSL), see the `code-windows` page.
 
 ## Start a session
 
@@ -30,7 +30,7 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 
 ## Commands that need a terminal
 
-Commands that need a password (`sudo`) or a terminal can't run here, so the agent hands them to you: a new Shell tab opens at the folder with the command typed in. Check it, then press `Enter`.
+Commands that need a password (`sudo`) or a terminal can't run here, so the agent hands them to you: a Shell tab opens at the folder with the command typed in. Check it and press `Enter`.
 
 The conversation shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks you.
 
@@ -50,7 +50,7 @@ A dot on a session's tab shows it working (filled) or waiting for the model (hol
 
 The header above the conversation holds:
 
-- the **folder** — click to open it in your file manager;
+- the **folder** — click to open it in a file manager;
 - the **git branch**, with **●** for uncommitted changes. Click it to switch branch or start one with **Branch from current…** or **Branch from main…** (shown when another branch is checked out). Switching waits for an idle agent and committed or stashed changes; it warns when another open session uses the repo;
 - the **model** — click it to pick **Settings model** (follows Settings → Inference), **Remote server** (your saved servers, starting on Settings' one; see the `saved-servers` page) or **OpenRouter (cloud)**, then **Save**. The local model is only reachable through **Settings model**; picking one never starts it;
 - **Effort** — how hard the model thinks, where it has levels;

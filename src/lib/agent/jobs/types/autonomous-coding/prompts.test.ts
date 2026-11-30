@@ -133,9 +133,9 @@ describe('shell safety rules — every stage that can run commands', () => {
 	] as const) {
 		const prompt = flat(raw);
 
-		it(`${label}: allows scratch files in the system temp dir`, () => {
-			expect(prompt).toContain('system temp');
-			expect(prompt).toContain('/tmp on Linux/macOS, %TEMP% on Windows');
+		it(`${label}: sends scratch files to the scratch folder`, () => {
+			expect(prompt).toContain('scratch folder named under WORKING DIRECTORY');
+			expect(prompt).not.toContain('/tmp');
 		});
 
 		it(`${label}: forbids cleaning them up`, () => {

@@ -112,6 +112,12 @@ pub struct DirListing {
 ///   - The resolved path escapes the working directory
 ///   - The path is otherwise malformed
 pub fn resolve_in_workdir(workdir: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    // The model's scratch folder, the one place outside the working directory
+    // a tool may reach (see `scratch.rs`). Ahead of the WSL branch: it is a
+    // host path whatever the session's folder is.
+    if let Some(p) = resolve_in_scratch(rel_path) {
+        return Ok(p);
+    }
     // A WSL Code session's root, as its distro's share: checked as Linux paths.
     #[cfg(windows)]
     if let Some((distro, root)) = wsl::parse_wsl_unc(&workdir.to_string_lossy()) {
@@ -168,6 +174,22 @@ pub fn resolve_in_workdir(workdir: &Path, rel_path: &str) -> Result<PathBuf, Str
     }
 
     Ok(canonical)
+}
+
+/// `rel_path` resolved, when it is an absolute path inside the scratch
+/// folder; None otherwise, and the caller checks it against the working
+/// directory as usual.
+fn resolve_in_scratch(rel_path: &str) -> Option<PathBuf> {
+    let path = Path::new(rel_path);
+    if !path.is_absolute() || rel_path.split(['/', '\\']).any(|seg| seg == "..") {
+        return None;
+    }
+    super::scratch::root()?;
+    let canonical = path
+        .canonicalize()
+        .or_else(|_| resolve_nonexistent(path))
+        .ok()?;
+    super::scratch::contains(&canonical).then_some(canonical)
 }
 
 /// `path` without Windows' verbatim prefix when it names a local drive

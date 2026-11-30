@@ -1,4 +1,5 @@
 import { type ChatMessage, messageText } from '#lib/api.ts';
+import { scratchPromptLines } from '#lib/agent/scratch.ts';
 import {
 	getIncludeImagesPrompt,
 	getResponseFormatPrompt,
@@ -237,7 +238,13 @@ LEAN MODE:
 		? `
 
 FILESYSTEM ACCESS:
-- Working directory: ${workingDir}
+- Working directory: ${workingDir}${
+				lean
+					? ''
+					: scratchPromptLines(workingDir)
+							.map((l) => `\n${l}`)
+							.join('')
+			}
 - ${
 				deferred.size
 					? 'Use fs_list_dir to see what files exist before reading specific files. When a request is about something a MORE TOOLS group covers, call load_tools first instead: those tools read their own files.'

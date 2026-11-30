@@ -16,6 +16,7 @@ import type { ProtectedTargets } from '#lib/ipc/gen/ProtectedTargets.ts';
 import type { ProtectedPort } from '#lib/ipc/gen/ProtectedPort.ts';
 import { imageEntries } from '#lib/image/entries.ts';
 import { isLoopbackHost } from '#lib/utils/loopback.ts';
+import { scratchRoot } from '#lib/agent/scratch.ts';
 
 export interface BoundaryCheck {
 	matched: boolean;
@@ -80,7 +81,7 @@ export function checkBoundary(
 	root: string | null
 ): BoundaryCheck {
 	const reasons: string[] = [];
-	const cmd = slashes(expandHome(command, targets.home));
+	const cmd = withoutScratch(slashes(expandHome(command, targets.home)));
 	const cmdLower = cmd.toLowerCase();
 
 	const rootN = root ? slashes(root).replace(/\/+$/, '') + '/' : null;
@@ -117,6 +118,21 @@ export function checkBoundary(
 
 	const unique = [...new Set(reasons)];
 	return { matched: unique.length > 0, reasons: unique };
+}
+
+/**
+ * `cmd` with each path into the scratch folder taken out. That folder lies in
+ * Haruspex's cache directory, but it is the model's own (`scratch.ts`): a
+ * `git commit -F` of a message written there is no reach into Haruspex. A
+ * command with a `..` anywhere keeps them all, since a quoted path with a
+ * space in it could climb back out past where the match stops.
+ */
+function withoutScratch(cmd: string): string {
+	const root = scratchRoot();
+	if (!root || /(^|\/)\.\.(\/|[\s'"]|$)/.test(cmd)) return cmd;
+	const r = slashes(root).replace(/\/+$/, '') + '/';
+	const flags = isWindowsPath(r) ? 'gi' : 'g';
+	return cmd.replace(new RegExp(`${escape(r)}[^\\s'"]*`, flags), ' ');
 }
 
 function escape(s: string): string {

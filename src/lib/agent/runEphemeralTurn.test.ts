@@ -30,6 +30,7 @@ vi.mock('#lib/markdown.ts', () => ({
 }));
 
 import { runEphemeralTurn, ambientContextNote } from '#lib/agent/runEphemeralTurn.ts';
+import { _setScratchRoot } from '#lib/agent/scratch.ts';
 
 beforeEach(() => {
 	mocks.runAgentLoop.mockReset();
@@ -207,6 +208,18 @@ describe('ambientContextNote', () => {
 		expect(note).toContain('/home/tim/Projects/game');
 		expect(note).toContain('resolves against it');
 		expect(note).toContain('`.` is this directory');
+	});
+
+	it('names the scratch folder, also past a write root (#1116)', () => {
+		_setScratchRoot('/c/scratch');
+		try {
+			const note = ambientContextNote({ workingDir: '/repo', writeRoot: 'plan' });
+			expect(note).toMatch(/Scratch folder: `\/c\/scratch\/repo-[0-9a-f]{8}`/);
+			expect(note).toContain('The scratch folder below is the exception.');
+		} finally {
+			_setScratchRoot(null);
+		}
+		expect(ambientContextNote({ workingDir: '/repo' })).not.toContain('Scratch folder');
 	});
 
 	it('says what is refused, which is the mistake it exists to prevent', () => {

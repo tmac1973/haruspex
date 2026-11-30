@@ -200,11 +200,12 @@ const OUTSIDE_FOLDER = 'path escapes working directory';
  * model to try relative paths and Python before telling the user anything
  * (#687): it is a boundary, so say so, and say what the user can do about it.
  * A job has no user to tell, and a model there looped on putting its own
- * probe scripts and logs in /tmp (#1116), so it says where those go too.
+ * probe scripts and logs in /tmp (#1116), so it says where those go too: the
+ * scratch folder (`scratch.ts`).
  */
 const OUTSIDE_FOLDER_HINT =
 	'File tools only reach the working directory and what is inside it, so another spelling of the path will not get there either. ' +
-	"A file of your own, such as a probe script or a command's captured output, goes under the working directory instead: write it there and delete it when you are done. " +
+	"A file of your own, such as a probe script, a command's captured output or a commit message, goes in the scratch folder your instructions name, by its absolute path: leave it there, the app clears it. " +
 	"For a file of the user's, tell the user: they can copy the file into the working directory, or choose a folder that contains it (in Chat, the folder icon in the chat box; in the Code tab, a session on that folder). " +
 	'In a job run, with no one to ask, carry on without it.';
 

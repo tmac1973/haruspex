@@ -14,6 +14,7 @@
  *     wants a live preview (the runner does, the UI reflects it).
  */
 
+import { scratchPromptLines } from '#lib/agent/scratch.ts';
 import { mergeLeadingSystemMessages } from '#lib/api.ts';
 import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
@@ -223,9 +224,11 @@ export function ambientContextNote(opts: {
 			lines.push(
 				`- You may only WRITE inside \`${root}\` (relative to the working directory).`,
 				'  A write anywhere else is refused, and a write path must be relative —',
-				'  an absolute one is refused even if it points inside the working directory.'
+				'  an absolute one is refused even if it points inside the working directory.',
+				'  The scratch folder below is the exception.'
 			);
 		}
+		lines.push(...scratchPromptLines(opts.workingDir));
 	}
 
 	return lines.join('\n');

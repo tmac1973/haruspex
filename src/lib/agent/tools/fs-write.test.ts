@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect } from 'vitest';
+import { _setScratchRoot } from '#lib/agent/scratch.ts';
 import { preloadToolRegistry } from '#lib/testing/toolRegistry.ts';
-import { isUnderWriteRoot } from './fs-write';
+import { isUnderWriteRoot, writeRootError } from './fs-write';
+import type { ToolContext } from './types';
 
 preloadToolRegistry();
 
@@ -38,6 +40,18 @@ describe('isUnderWriteRoot', () => {
 	it('accepts a root written with leading ./, backslashes or a trailing slash', () => {
 		expect(isUnderWriteRoot('plan/my-feature/x.md', './plan\\my-feature/')).toBe(true);
 		expect(isUnderWriteRoot('plan//my-feature///x.md', 'plan/my-feature')).toBe(true);
+	});
+});
+
+describe('writeRootError and the scratch folder', () => {
+	afterEach(() => _setScratchRoot(null));
+	const ctx = { writeRoot: 'plan' } as ToolContext;
+
+	it('lets a write-rooted turn write its scratch files', () => {
+		_setScratchRoot('/c/scratch');
+		expect(writeRootError('/c/scratch/game-1/probe.py', ctx)).toBeNull();
+		expect(writeRootError('/c/scratch/game-1/../../x', ctx)).toMatch(/only write inside plan/);
+		expect(writeRootError('/tmp/probe.py', ctx)).toMatch(/only write inside plan/);
 	});
 });
 

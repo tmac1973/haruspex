@@ -4,6 +4,7 @@
  * shell assistant prompt instead, `#lib/shell/systemPrompt.ts`.)
  */
 
+import { scratchPromptLines } from '#lib/agent/scratch.ts';
 import { savedVoicesNote } from '#lib/audio/savedVoices.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import { getSettings } from '#lib/stores/settings.ts';
@@ -341,6 +342,18 @@ Your final answer is the report the other agent receives, and the only thing it 
 	};
 }
 
+/**
+ * The scratch folder, the one place outside the project the tools reach
+ * without asking (`scratch.ts`). A subtask writes its own files in the
+ * project, so only the main session hears about it; so does a WSL session,
+ * whose commands would see the Windows path under /mnt/ instead.
+ */
+function scratchNote(opts: BuildCodePromptOpts): string {
+	if (opts.wslDistro) return '';
+	const lines = scratchPromptLines(opts.root);
+	return lines.length ? `\n${lines.join('\n')}` : '';
+}
+
 /** The Code tab's prompt: one-shot commands in a fixed project folder. */
 export function buildCodeSystemPrompt(opts: BuildCodePromptOpts): ChatMessage {
 	if (opts.subtask) return buildSubtaskPrompt(opts, opts.subtask.task);
@@ -354,7 +367,7 @@ ${GUIDE_PROMPT}${feedbackPromptSection()}
 SESSION:
 Project folder: ${opts.root}${sessionNotes(opts)}
 
-Commands you run with run_command execute one at a time in the project folder, without a terminal: nothing can be typed into them, and a \`cd\` or an exported variable does not carry over to the next call, so chain with && when needed. Paths for file tools are relative to the project folder. The project folder is your boundary: a command that reaches outside it needs the user's approval.${platformNote(opts)}
+Commands you run with run_command execute one at a time in the project folder, without a terminal: nothing can be typed into them, and a \`cd\` or an exported variable does not carry over to the next call, so chain with && when needed. Paths for file tools are relative to the project folder. The project folder is your boundary: a command that reaches outside it needs the user's approval.${scratchNote(opts)}${platformNote(opts)}
 
 TOOLS:
 ${helperLines(opts)}${fileTools(opts.readOnly)}

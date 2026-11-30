@@ -278,6 +278,10 @@ pub fn run() {
                     }),
                 ));
             }
+            // The model's scratch folder: created, and pruned of old sessions.
+            if let Ok(cache) = app.path().app_cache_dir() {
+                fs_tools::scratch::init(&cache);
+            }
             // The coding tools' background processes: kill what a crash left
             // running, then hold the registry for this run.
             {
@@ -829,6 +833,7 @@ pub fn run() {
             db::db_job_set_archived,
             db::db_list_due_jobs,
             fs_tools::absolute::fs_read_text_absolute,
+            fs_tools::scratch::agent_scratch_root,
             fs_tools::absolute::fs_list_dir_absolute,
             fs_tools::absolute::fs_read_pdf_absolute,
             fs_tools::absolute::fs_write_text_absolute,
