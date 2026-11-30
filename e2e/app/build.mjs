@@ -45,6 +45,12 @@ function e2eConfig() {
 if (!process.argv.includes('--stubs')) {
 	run('npm', ['run', 'tauri', 'build', '--', '--debug', '--no-bundle', '--config', e2eConfig()], {
 		CARGO_TARGET_DIR: TARGET,
+		// MSVC's link.exe stops at 4 GB of PDB (LNK1140), and the app's full
+		// debug info is about that size. Line tables keep file:line in
+		// backtraces at a fraction of it. Linux and macOS keep full debug info.
+		...(process.platform === 'win32' && !process.env.CARGO_PROFILE_DEV_DEBUG
+			? { CARGO_PROFILE_DEV_DEBUG: 'line-tables-only' }
+			: {}),
 		// The frontend carries the hooks scripts/drive.mjs reads (src/hooks.client.ts).
 		VITE_HARUSPEX_E2E: '1'
 	});
