@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildCut, projectFormat, timeline, type ClipOnDisk } from './assemble';
 import { planClips } from '#lib/sequence/spec/plan.ts';
-import { LTX_MODEL, foxSpec } from '#lib/testing/sequenceSpecs.ts';
+import { LTX_CONTINUE_MODEL, LTX_MODEL, foxSpec } from '#lib/testing/sequenceSpecs.ts';
 import type { SequenceSpec } from '#lib/sequence/spec/types.ts';
 
 const path = (rel: string) => `ep1/${rel}`;
@@ -58,6 +58,29 @@ describe('assembly', () => {
 		expect(cut).toMatchObject({ preset: '720p24', editor: 'shotcut', normalize: true });
 		expect(cut.items.every((i) => i.gainRanges === null)).toBe(true);
 		expect(notes).toEqual([]);
+	});
+
+	it('places a continued clip whole, and a fallback one without its first frame', () => {
+		const spec = foxSpec();
+		const plan = planClips(spec, LTX_CONTINUE_MODEL, true);
+		const clips = allMade(spec);
+		for (const i of plan.items) {
+			if (i.kind === 'generate') clips[i.id] = { file: `generated/${i.id}.webm`, hasAudio: true };
+		}
+		clips['snow-02'].continued = true;
+		const { cut } = buildCut({
+			spec,
+			plan,
+			clips,
+			existing: {},
+			path,
+			format,
+			editor: 'shotcut',
+			sound: []
+		});
+		// snow-02 is the new part alone; snow-03 fell back to a last-frame start.
+		expect(cut.items[1]).toMatchObject({ path: 'ep1/generated/snow-02.webm', inFrame: null });
+		expect(cut.items[2].inFrame).toBe(1);
 	});
 
 	it('mutes each clip’s own sound over its whole length when the spec drops it', () => {

@@ -16,6 +16,9 @@ export const LTX: VideoLimits = {
 /** That LTX-2.3 as a clip plan takes it: its limits and its frame counts, 8n + 1. */
 export const LTX_MODEL = { limits: LTX, frameStep: 8 };
 
+/** The same model where it continues a clip from its last second (LTX-2.5 with DGL). */
+export const LTX_CONTINUE_MODEL = { ...LTX_MODEL, continue: { overlapFrames: 25, overlapStep: 8 } };
+
 export const LTX_CAPS = ['text', 'start_image', 'end_image'];
 
 /** A fox in snow for a minute, then a summer forest, joined by a transition. */

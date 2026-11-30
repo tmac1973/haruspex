@@ -69,6 +69,21 @@ export interface VideoLimits {
 	 * (Wan2.2 S2V: 16). Null when it follows the request.
 	 */
 	fixedFps: number | null;
+	/**
+	 * How the instance continues a clip from its last second (`meta.video.continue`);
+	 * absent when the build lists no such block.
+	 */
+	continue?: VideoContinue;
+}
+
+/**
+ * A clip continued from the end of a kept one holds its last `overlapFrames`
+ * (`1 + overlapStep × k`), picture and sound together. LTX-2.5 on a
+ * stable-diffusion.cpp build with DGL, for now.
+ */
+export interface VideoContinue {
+	overlapFrames: number;
+	overlapStep: number;
 }
 
 /**
@@ -128,8 +143,20 @@ function videoLimits(v: unknown): VideoLimits | null {
 		maxFrames: num(o.max_frames),
 		maxSize: str(o.max_size) || null,
 		maxPixelFrames: num(o.measured_pixel_frames),
-		fixedFps: num(o.fixed_fps)
+		fixedFps: num(o.fixed_fps),
+		...continueOf(o.continue)
 	};
+}
+
+/** `meta.video.continue`, when it makes AVI (the only format a continued clip comes in). */
+function continueOf(v: unknown): { continue?: VideoContinue } {
+	const o = obj(v);
+	const formats = Array.isArray(o.formats) ? strings(o.formats) : ['avi'];
+	if (!Object.keys(o).length || !formats.includes('avi')) return {};
+	const overlapFrames = num(o.overlap_frames) ?? 25;
+	const overlapStep = num(o.overlap_step) ?? 8;
+	if (overlapFrames < 1 || overlapStep < 1 || (overlapFrames - 1) % overlapStep !== 0) return {};
+	return { continue: { overlapFrames, overlapStep } };
 }
 
 /** stable-diffusion.cpp's limit on a clip's decoded frames, when a build doesn't say. */

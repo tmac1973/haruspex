@@ -2,8 +2,10 @@
  * The Generate stage: the clip plan, one clip at a time, on the video
  * instance.
  *
- * A continuation starts from the true last frame of the clip before it (a
- * still taken from that clip's file), a re-anchor ends on its section's
+ * A continuation carries on from the last second of the clip before it,
+ * picture and sound, on a model that can (llama-toolchest's `continue`);
+ * otherwise, or when the server refuses, it starts from that clip's true last
+ * frame (a still taken from its file). A re-anchor ends on its section's
  * re-anchor still, and a transition runs from one section's last frame to
  * the picture the next one starts from. Each clip is saved into the episode
  * folder as soon as it is made, and the progress file says so, with the
@@ -26,11 +28,20 @@ import type {
 	StartRef
 } from '#lib/sequence/spec/plan.ts';
 import type { ClipProgress } from '#lib/sequence/spec/progress.ts';
+import { fallbackFrames } from '#lib/sequence/spec/plan.ts';
+import { continuationPrompt } from '#lib/sequence/spec/continuePrompt.ts';
 import { GENERATED_DIR } from '#lib/sequence/spec/paths.ts';
 import { estimateRun } from '#lib/sequence/spec/estimate.ts';
 import { firstFrameId, reanchorId } from '#lib/sequence/spec/progress.ts';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { couldNotStart } from '#lib/toolchest/startFailure.ts';
+import {
+	degrade,
+	release,
+	sourceOf,
+	type JoinMode,
+	type RunState
+} from '#lib/agent/jobs/types/video-sequence/continueClip.ts';
 
 type ClipOpts = Pick<VideoGenerateOptions, 'onHandle' | 'onProgress'>;
 
@@ -50,6 +61,8 @@ export interface GenerateDeps {
 	exists(rel: string): Promise<boolean>;
 	/** Write the progress file as it is now. */
 	saveProgress(): Promise<void>;
+	/** Let go of a kept clip on the server once nothing will continue it. */
+	release?(handle: VideoJobHandle): Promise<void>;
 	/** Say where the stage is, for the step's output while it runs. */
 	status(text: string): void;
 	/**
@@ -180,29 +193,52 @@ interface Job {
 	seed: number;
 	/** A job an earlier run left in flight on the server. */
 	resume?: VideoJobHandle;
+	/** Changed to `lastFrame` when the server refuses to continue. */
+	mode: JoinMode;
 	request: (seed: number) => VideoRequest;
 	/** The picture it starts from, for the check. */
 	start: string | null;
 }
 
-/** Make one clip: follow its job if one is in flight, else make it, once more on a new seed. */
+interface Made {
+	result: VideoResult;
+	seed: number;
+	/** The server job that made it, which a kept clip is continued from. */
+	handle: VideoJobHandle | null;
+}
+
+/**
+ * Make one clip: follow its job if one is in flight, else make it, once more
+ * on a new seed. A continuation the server refuses, or that fails twice, is
+ * made from the last frame instead.
+ */
 async function makeClip(
 	job: Job,
 	run: GenerateRun,
-	deps: GenerateDeps
-): Promise<{ result: VideoResult; seed: number }> {
+	deps: GenerateDeps,
+	state: RunState
+): Promise<Made> {
 	const { item, key, where } = job;
+	// The server's job for the clip, as `onHandle` reports it.
+	const sent: { handle: VideoJobHandle | null } = { handle: null };
 	const opts = (seed: number): ClipOpts => ({
 		onProgress: (p) => deps.status(`${where} — ${percent(p)}`),
-		onHandle: (handle) => {
-			run.clips[item.id] = { key, status: 'running', handle, seed };
+		onHandle: (h) => {
+			sent.handle = h;
+			run.clips[item.id] = {
+				key,
+				status: 'running',
+				handle: h,
+				seed,
+				...(job.mode === 'continue' ? { continued: true } : {})
+			};
 			void deps.saveProgress().catch((e) => console.warn('progress not saved', e));
 		}
 	});
 	if (job.resume) {
 		try {
 			const result = await deps.resume(job.resume, job.request(job.seed), opts(job.seed));
-			return { result, seed: job.seed };
+			return { result, seed: job.seed, handle: job.resume };
 		} catch (e) {
 			if (isAbortError(e)) throw e;
 			// The server no longer has it: make it again.
@@ -213,10 +249,16 @@ async function makeClip(
 	let waits = 0;
 	for (let attempt = 0; ; attempt++) {
 		try {
-			return { result: await deps.generate(job.request(seed), opts(seed)), seed };
+			sent.handle = null;
+			const result = await deps.generate(job.request(seed), opts(seed));
+			return { result, seed, handle: sent.handle };
 		} catch (e) {
 			if (isAbortError(e)) throw e;
 			const why = errMessage(e);
+			if (degrade(job, !!job.request(seed).keep, e, state, deps)) {
+				attempt--;
+				continue;
+			}
 			// The model couldn't load (another holds the GPU): a new seed won't
 			// help. Wait and send the same request again, a few times.
 			if (couldNotStart(why)) {
@@ -234,6 +276,14 @@ async function makeClip(
 				await deps.pause(START_WAIT_MS);
 				continue;
 			}
+			if (attempt >= 1 && job.mode === 'continue') {
+				// Twice on the continuation: two more tries from the last frame.
+				job.mode = 'lastFrame';
+				deps.status(`${where} — continuing failed twice; starting from its last frame`);
+				attempt = -1;
+				seed = deps.seed();
+				continue;
+			}
 			if (attempt >= 1) {
 				run.clips[item.id] = { key, status: 'failed', seed };
 				await deps.saveProgress();
@@ -249,17 +299,22 @@ async function makeClip(
  * on a new seed and checked again. A second failure keeps the newer clip,
  * flagged: a long run never stalls on a judgement.
  */
-async function makeChecked(job: Job, run: GenerateRun, deps: GenerateDeps) {
+async function makeChecked(job: Job, run: GenerateRun, deps: GenerateDeps, state: RunState) {
 	const keyframe = job.item.join ? null : (run.stills[job.item.section] ?? null);
 	const against = { start: job.start, keyframe: keyframe === job.start ? null : keyframe };
-	let made = await makeClip(job, run, deps);
+	let made = await makeClip(job, run, deps, state);
 	let file = clipPath(job.item.id, made.result.mime);
 	await deps.saveClip(made.result.hash, file);
 	if (!deps.check) return { ...made, file, check: null };
 	let check = await deps.check(job.item, file, against);
 	if (check && !check.ok) {
 		deps.status(`${job.where} — the check failed (${check.problem}); making it again`);
-		made = await makeClip({ ...job, seed: deps.seed(), resume: undefined }, run, deps);
+		// The one it replaces won't be continued.
+		if (made.result.kept && made.handle) await deps.release?.(made.handle);
+		// The same job, so a continuation the server refused stays a last-frame start.
+		job.seed = deps.seed();
+		job.resume = undefined;
+		made = await makeClip(job, run, deps, state);
 		file = clipPath(job.item.id, made.result.mime);
 		await deps.saveClip(made.result.hash, file);
 		check = await deps.check(job.item, file, against);
@@ -288,6 +343,7 @@ export async function runGenerate(run: GenerateRun, deps: GenerateDeps): Promise
 	const counts = { made: 0, kept: 0 };
 	let secsPerClip: number | null = null;
 	const reseed = new Set<string>();
+	const state: RunState = { keepRefused: false };
 
 	for (let k = 0; k < order.length; k++) {
 		const item = order[k];
@@ -305,20 +361,15 @@ export async function runGenerate(run: GenerateRun, deps: GenerateDeps): Promise
 			{ key, where, was, redo: reseed.has(item.id) },
 			run,
 			deps,
-			pictureOf
+			pictureOf,
+			state
 		);
 		const began = deps.now();
-		const { result, seed, file, check } = await makeChecked(job, run, deps);
+		const { result, seed, file, check, handle } = await makeChecked(job, run, deps, state);
 		const secs = (deps.now() - began) / 1000;
-		run.clips[item.id] = {
-			key,
-			status: 'done',
-			file,
-			seed: result.seed ?? seed,
-			hasAudio: result.hasAudio,
-			secs,
-			...(check ? { check } : {})
-		};
+		run.clips[item.id] = doneEntry(key, { result, seed, file, check, handle }, secs);
+		// Its source is followed now: the server need not keep it.
+		if (item.continues) await release(run, item.continues.id, deps);
 		await deps.saveProgress();
 		counts.made++;
 		secsPerClip ??= secs;
@@ -333,6 +384,9 @@ export async function runGenerate(run: GenerateRun, deps: GenerateDeps): Promise
 			return asked;
 		}
 	}
+	// Nothing more continues from what is still kept.
+	for (const id of Object.keys(run.clips)) await release(run, id, deps);
+	await deps.saveProgress();
 	return { kind: 'done', ...counts, secsPerClip };
 }
 
@@ -342,7 +396,8 @@ async function prepare(
 	at: { key: string; where: string; was: ClipProgress | undefined; redo: boolean },
 	run: GenerateRun,
 	deps: GenerateDeps,
-	pictureOf: ReturnType<typeof pictures>
+	pictureOf: ReturnType<typeof pictures>,
+	state: RunState
 ): Promise<Job> {
 	const start = await pictureOf(item.start);
 	const end = await pictureOf(item.end);
@@ -353,26 +408,66 @@ async function prepare(
 	const size = audio && run.plan.speakingSize ? run.plan.speakingSize : run.plan;
 	const fresh = at.redo || at.was?.key !== at.key;
 	const inFlight = !fresh && at.was?.status === 'running' ? at.was.handle : undefined;
-	return {
+	const source = sourceOf(item, run, state);
+	// A job in flight is followed as it was sent.
+	const mode: JoinMode = (inFlight ? at.was?.continued : source) ? 'continue' : 'lastFrame';
+	const job: Job = {
 		item,
 		key: at.key,
 		where: at.where,
 		seed: seedFor(item, at.was, fresh, at.redo, deps),
 		start,
+		mode,
 		...(inFlight ? { resume: inFlight } : {}),
-		request: (seed) => ({
-			title: item.id,
-			prompt: item.prompt,
-			...(item.negative_prompt ? { negativePrompt: item.negative_prompt } : {}),
-			width: size.width,
-			height: size.height,
-			frames: item.frames,
-			fps: item.fps ?? run.plan.fps,
-			seed,
-			...(startImage ? { startImage } : {}),
-			...(endImage ? { endImage } : {}),
-			...(audio ? { audio, followAudio: true } : {})
-		})
+		request: (seed) => {
+			const common = {
+				title: item.id,
+				...(item.negative_prompt ? { negativePrompt: item.negative_prompt } : {}),
+				width: size.width,
+				height: size.height,
+				fps: item.fps ?? run.plan.fps,
+				seed,
+				...(item.keep && !state.keepRefused ? { keep: true } : {})
+			};
+			if (job.mode === 'continue' && item.continues) {
+				return {
+					...common,
+					prompt: continuationPrompt(item.prompt, source?.held ?? { kind: 'unknown' }),
+					frames: item.frames,
+					continueFrom: { jobId: source?.jobId ?? '', overlapFrames: item.continues.overlapFrames }
+				};
+			}
+			return {
+				...common,
+				prompt: item.prompt,
+				frames: fallbackFrames(item),
+				...(startImage ? { startImage } : {}),
+				...(endImage ? { endImage } : {}),
+				...(audio ? { audio, followAudio: true } : {})
+			};
+		}
+	};
+	return job;
+}
+
+/** A made clip's progress: where it is, how it was made, and whether the server keeps it. */
+function doneEntry(
+	key: string,
+	made: Made & { file: string; check: ClipProgress['check'] | null },
+	secs: number
+): ClipProgress {
+	const { result, handle, check } = made;
+	return {
+		key,
+		status: 'done',
+		file: made.file,
+		seed: result.seed ?? made.seed,
+		hasAudio: result.hasAudio,
+		secs,
+		...(check ? { check } : {}),
+		...(result.continued ? { continued: true } : {}),
+		...(result.kept && handle ? { kept: handle } : {}),
+		...(result.held ? { held: result.held } : {})
 	};
 }
 

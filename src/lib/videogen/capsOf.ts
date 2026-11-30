@@ -20,6 +20,7 @@ export function capsFromInstance(i: ToolchestInstance): VideoCaps | null {
 		needsSpeech: has('audio'),
 		sound: ltx,
 		limits: i.video,
+		...(has('continue') && i.video.continue ? { continue: i.video.continue } : {}),
 		frameStep: ltx ? 8 : 4,
 		licence: i.licence,
 		commercialUse: i.commercialUse

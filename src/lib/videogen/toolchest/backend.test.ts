@@ -278,6 +278,62 @@ describe('making a clip', () => {
 		expect(result.url).toBe(`haruspex-video://localhost/${HASH}`);
 	});
 
+	it('keeps a clip on the server as AVI, converted to WebM here', async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				audio_store_url: { hash: HASH, mime: 'video/x-msvideo', bytes: 1 },
+				video_cache_webm: { hash: 'd'.repeat(64), mime: 'video/webm', bytes: 1 },
+				video_probe_cached: SOUND_ONLY,
+				toolchest_json: httpRouter(
+					jobRoutes({ [`GET ${JOB}`]: { ...done, video: { ...done.video, kept: true } } })
+				)
+			})
+		);
+		const result = await generateVideo({ ...request, keep: true });
+		const [sent] = calls('toolchest_json').filter((a) => a.call.method === 'POST');
+		expect(sent.call.body).toMatchObject({ keep_latent: true, output_format: 'avi' });
+		expect(calls('video_cache_webm')[0]).toMatchObject({ hash: HASH, title: 'Fox' });
+		expect(result).toMatchObject({ hash: 'd'.repeat(64), kept: true });
+		expect(calls('toolchest_json').some((a) => a.call.method === 'DELETE')).toBe(false);
+	});
+
+	it('continues a kept clip, with no picture, and keeps only its new part', async () => {
+		const segment = {
+			...done,
+			video: {
+				...done.video,
+				url: `${JOB}/video`,
+				segment_url: `${JOB}/segment`,
+				frames: 169,
+				segment_frames: 72,
+				kept: true
+			}
+		};
+		use(jobRoutes({ [`GET ${JOB}`]: segment }));
+		const result = await generateVideo({
+			...request,
+			frames: 97,
+			startImage: { name: 'fox.png', hash: 'f'.repeat(64) },
+			continueFrom: { jobId: 'src-job', overlapFrames: 25 }
+		});
+		expect(calls('toolchest_upload')).toHaveLength(0);
+		const [sent] = calls('toolchest_json').filter((a) => a.call.method === 'POST');
+		expect(sent.call.body).toMatchObject({
+			continue_from: 'src-job',
+			overlap_frames: 25,
+			frames: 97,
+			output_format: 'avi'
+		});
+		expect(sent.call.body.keep_latent).toBeUndefined();
+		expect((calls('audio_store_url')[0] as unknown as { url: string }).url).toBe(
+			`http://box:3000${JOB}/segment`
+		);
+		expect(result).toMatchObject({ continued: true, frames: 72 });
+		expect(result.kept).toBeUndefined();
+		// Not kept, so nothing continues it: deleted on the server.
+		expect(calls('toolchest_json').some((a) => a.call.method === 'DELETE')).toBe(true);
+	});
+
 	it('reports the length the clip has, not the one asked for', async () => {
 		// A clip that follows speech is as long as the speech: 0.72 s, not the 2.1 s that
 		// 33 frames at 16 fps would be (#1317).

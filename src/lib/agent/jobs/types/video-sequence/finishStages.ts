@@ -151,7 +151,7 @@ async function assembleStage(
 	const clips = Object.fromEntries(
 		Object.entries(progress.clips)
 			.filter(([, c]) => c.status === 'done' && c.file)
-			.map(([id, c]) => [id, { file: c.file!, hasAudio: c.hasAudio }])
+			.map(([id, c]) => [id, { file: c.file!, hasAudio: c.hasAudio, continued: c.continued }])
 	);
 	const { cut, notes } = buildCut({
 		spec,

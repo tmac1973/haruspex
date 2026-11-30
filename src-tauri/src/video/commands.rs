@@ -984,6 +984,79 @@ pub async fn video_mux_audio(
     .await
 }
 
+/// The ffmpeg arguments that turn an AVI from llama-toolchest (MJPEG with
+/// PCM sound, as its continued clips come) into a WebM the webview plays:
+/// VP9 at a high quality, since the clip is cut into a project and rendered
+/// again, and Opus for the sound when there is some.
+pub fn webm_args(clip: &Path, out: &Path) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = vec!["-i".into(), clip.into()];
+    for s in [
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c:v",
+        "libvpx-vp9",
+        "-crf",
+        "18",
+        "-b:v",
+        "0",
+        "-deadline",
+        "good",
+        "-cpu-used",
+        "4",
+        "-row-mt",
+        "1",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "128k",
+        "-f",
+        "webm",
+    ] {
+        a.push(s.into());
+    }
+    a.push(out.into());
+    a
+}
+
+/// A generated clip in the cache as WebM, a new cache entry: llama-toolchest
+/// makes continued clips only as AVI, which the webview can't play.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn video_cache_webm(
+    app: tauri::AppHandle,
+    db: tauri::State<'_, crate::db::Database>,
+    hash: String,
+    title: Option<String>,
+    conversation_id: Option<String>,
+    code_session_id: Option<String>,
+    overrides: BinaryOverrides,
+) -> Result<crate::audio_cache::commands::StoredAudio, String> {
+    let clip = cached_clip(&app, &hash)?;
+    let found = binaries::resolve(&overrides).await;
+    let ffmpeg = found.require(Tool::Ffmpeg)?;
+    let dir = crate::audio_cache::cache_dir(&app)?;
+    let temp = dir.join(crate::audio_cache::commands::temp_name());
+    if let Err(e) = ffmpeg_run(ffmpeg, &webm_args(&clip, &temp), "Converting the clip").await {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
+    crate::audio_cache::commands::store_file(
+        &db,
+        &dir,
+        &temp,
+        "video/webm",
+        title,
+        None,
+        conversation_id.as_deref(),
+        code_session_id.as_deref(),
+    )
+    .await
+}
+
 /// Take one full-size frame of a clip (the true last frame, the first, or one
 /// at a time) as a PNG in the episode folder.
 #[tauri::command]
@@ -1838,5 +1911,22 @@ mod upscale_tests {
         assert_eq!(frame_count(0.0, 24.0), 1);
         assert_eq!(frame_count(f64::NAN, 24.0), 1);
         assert_eq!(frame_count(2.0, 0.0), 1);
+    }
+
+    #[test]
+    fn webm_args_keep_the_sound_only_when_there_is_some() {
+        let args: Vec<String> = webm_args(Path::new("in.avi"), Path::new("out.tmp"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let at = |v: &str| args.iter().position(|a| a == v).unwrap();
+        assert_eq!(args[at("-c:v") + 1], "libvpx-vp9");
+        assert_eq!(args[at("-c:a") + 1], "libopus");
+        assert!(
+            args.contains(&"0:a:0?".to_string()),
+            "a silent clip still converts"
+        );
+        assert_eq!(args[at("-f") + 1], "webm");
+        assert_eq!(args.last().unwrap(), "out.tmp");
     }
 }

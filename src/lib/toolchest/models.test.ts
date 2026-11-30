@@ -47,6 +47,33 @@ describe('parseGenerationModels', () => {
 		expect(parseGenerationModels({ data: 'nope' }, 'image')).toEqual([]);
 	});
 
+	it("reads a video instance's continue block, and drops one it can't use", () => {
+		const listed = (cont: unknown) =>
+			parseGenerationModels(
+				{
+					data: [
+						{
+							id: 'ltx25',
+							owned_by: 'llama-toolchest',
+							meta: {
+								kind: 'video',
+								capabilities: ['text', 'continue'],
+								video: { default_fps: 24, continue: cont }
+							}
+						}
+					]
+				},
+				'video'
+			)[0].video?.continue;
+		expect(listed({ overlap_frames: 25, overlap_step: 8, formats: ['avi'] })).toEqual({
+			overlapFrames: 25,
+			overlapStep: 8
+		});
+		expect(listed({ overlap_frames: 24, overlap_step: 8 })).toBeUndefined();
+		expect(listed({ overlap_frames: 25, formats: ['webm'] })).toBeUndefined();
+		expect(listed(undefined)).toBeUndefined();
+	});
+
 	it('leaves an unknown recipe without a licence verdict', () => {
 		const flux = {
 			data: [
