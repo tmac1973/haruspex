@@ -15,15 +15,19 @@ A read-only subtask searches, reads files and runs commands that only read (`ls`
 
 ## Let subtasks change files
 
-With Settings → Code → Subtasks at **Read and write**, the agent can also hand a change to a writing subtask. It works in its own copy of the project: a git worktree made from the folder as it is right then, uncommitted changes included, beside the repository in `<repo>-worktrees/.subtasks/`. Ignored dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) are shared with it rather than copied, so it can build and test without installing. Its commands follow the session's approval rules: **Allow for this session** and **Auto-approve commands** cover it, and otherwise **Run this command?** names the subtask and its card says it is waiting for you.
+With Settings → Code → Subtasks at **Read and write**, the agent can also hand a change to a writing subtask. It works in its own copy of the project: a git worktree made from the folder as it is right then, uncommitted changes included, beside the repository in `<repo>-worktrees/.subtasks/`. Ignored dependency folders (`node_modules`, `.venv`, `venv`, `vendor`) are shared, not copied, so it can build and test without installing. Its commands follow the session's approval rules: **Allow for this session** and **Auto-approve commands** cover it, and otherwise **Run this command?** names the subtask and its card says it is waiting for you.
 
 When it finishes, its changes are applied to the folder: as they are, or merged when the folder changed meanwhile. If they clash with those changes nothing is applied, the card says **Didn't apply**, and the agent gets the patch to make the change itself; that copy stays until you delete the session. A writing subtask that ends without changing anything, or any subtask that ends without a report, is told once to finish before it hands back. Changes from a subtask you stop are dropped.
 
 Writing subtasks need a git repository, and aren't offered in a read-only session.
 
+## Give subtasks more steps
+
+A subtask takes up to 25 steps (model calls), then reports what it has. Settings → Code → Subtask steps sets this (5–200). `delegate_3d` has its own.
+
 ## Follow a subtask
 
-Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name, the card shows the tokens the subtask has used and, when its model has a price, what it has cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds what it handed back. When a step returns a picture, the card shows the newest one. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows each card with its status and report, without the steps.
+Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name are its tokens and, when its model has a price, its cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds what it handed back. When a step returns a picture, the card shows the newest one. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows cards without their steps.
 
 ## Run several at once
 
@@ -43,7 +47,7 @@ The agent can also start a subtask in the background, for work it doesn't need b
 
 ## Subtasks in autonomous coding jobs
 
-An autonomous coding job's build and repair turns can use read-only subtasks too, to look things up across the project while it codes. They follow the job's model, reasoning and sampling settings, never write (even at **Read and write**), and never run in the background. Their cards show among the step's tool calls in the job's run, and their model calls count toward the step's stats. Other job types and stages don't use them.
+An autonomous coding job's build and repair turns can use read-only subtasks too, to look things up across the project while it codes. They follow the job's model, reasoning and sampling settings, never write (even at **Read and write**), and never run in the background. Their cards and model calls count toward the step in the job's run. Other job types and stages don't use them.
 
 ## Turn subtasks off
 

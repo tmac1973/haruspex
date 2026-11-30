@@ -30,6 +30,7 @@ import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { finalizeStreamText } from '#lib/markdown.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { clampInt } from '#lib/utils/clampInt.ts';
 import { assemble, prepareSystem } from '#lib/code/runCodeTurn.ts';
 import { buildCodeSystemPrompt, SUBTASK_REPORT_CHARS } from '#lib/code/systemPrompt.ts';
 import type { CodeWriteGuard, SlotLender } from '#lib/agent/tools/types.ts';
@@ -43,8 +44,16 @@ import {
 	type SubtaskProfile
 } from '#lib/code/subtaskProfile.ts';
 
-/** The most model rounds a subtask takes before it has to answer. */
+/** The most model rounds a subtask takes before it has to answer, by default. */
 export const SUBTASK_MAX_ROUNDS = 25;
+
+/** Settings → Code → Subtask steps, clamped; the default when it's unset. */
+export function subtaskMaxRounds(): number {
+	const raw = getSettings().codeSubtaskMaxRounds;
+	return typeof raw === 'number' && Number.isFinite(raw)
+		? clampInt(raw, 5, 200)
+		: SUBTASK_MAX_ROUNDS;
+}
 /** The rounds a subtask gets after being told it stopped short. */
 export const SUBTASK_NUDGE_ROUNDS = 15;
 
@@ -210,7 +219,7 @@ function childLoop(
 		onUsageUpdate: o.onUsage,
 		wslDistro: o.wslDistro ?? null,
 		contextSize: descriptor.contextSize,
-		maxIterations: SUBTASK_MAX_ROUNDS,
+		maxIterations: subtaskMaxRounds(),
 		// Its report is written after many files are read, often with reasoning
 		// first: the global response cap (8K by default) cut it off.
 		scaleResponseToContext: true,
@@ -319,7 +328,7 @@ export async function runSubtask(o: SubtaskOptions): Promise<SubtaskResult> {
 			// A slot of its own (a background subtask, or a queued child) it gives
 			// back while its long tools run; the parent's it never does.
 			async (slot) => {
-				const first = await pass(SUBTASK_MAX_ROUNDS, slot);
+				const first = await pass(subtaskMaxRounds(), slot);
 				// One more go for a child that stopped short: it said what it
 				// would do instead of doing it, or ended without a report.
 				const nudge = stoppedShort(o.mode, steps, first.finalText, o.task);
