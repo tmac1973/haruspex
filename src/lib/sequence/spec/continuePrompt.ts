@@ -25,15 +25,46 @@ export function hasQuotedSpeech(prompt: string): boolean {
 	return prompt.match(QUOTED) !== null;
 }
 
-/** `prompt` without the sentences that quote speech. */
+/**
+ * Words that put speech in a scene. LTX makes someone talk from "after
+ * speaking, he walks on" as readily as from a quote (live run, #1173).
+ */
+const SPEAKING =
+	/\b(say|says|said|saying|speak|speaks|speaking|spoke|talk|talks|talking|tell|tells|telling|ask|asks|asking|whisper|whispers|whispering|shout|shouts|shouting|reply|replies|replying|mutter|mutters|muttering|voice|line|words)\b/i;
+
+/**
+ * `prompt` without what quotes speech or speaks of it: each clause that
+ * does is dropped, so "He walks on, saying: …" keeps "He walks on."
+ */
 export function withoutSpeech(prompt: string): string {
 	// A quote that ends a sentence ends the sentence it is in.
 	const masked = prompt.replace(QUOTED, (q) => (/[.!?…]["”]$/.test(q) ? `${MARK}.` : MARK));
 	return masked
 		.split(/(?<=[.!?])\s+/)
-		.filter((s) => !s.includes(MARK))
-		.join(' ')
-		.trim();
+		.map(clean)
+		.filter(Boolean)
+		.join(' ');
+}
+
+/** One sentence without its speaking clauses, or '' when none is left. */
+function clean(sentence: string): string {
+	const body = sentence.trim().replace(/[.!?]+$/, '');
+	const kept = body.split(/\s*[,;:]\s*/).filter((c) => c && !c.includes(MARK) && !SPEAKING.test(c));
+	if (!kept.length) return '';
+	const text = kept.join(', ');
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
+}
+
+/**
+ * What the clip sounds like once no one talks, said as what is heard: a
+ * prompt that only says "no more words" still gets a mumble.
+ */
+const QUIET = 'Nobody talks; the only sound is the place itself.';
+
+/** What a continuation leaves out, with the section's own negative prompt. */
+export function continuationNegative(prompt: string, negative?: string): string | undefined {
+	if (!hasQuotedSpeech(prompt)) return negative;
+	return [negative?.trim(), 'talking, speech, voices, mumbling'].filter(Boolean).join(', ');
 }
 
 /**
@@ -52,11 +83,13 @@ export function continuationPrompt(prompt: string, held: HeldSpeech): string {
 	const parts = ['The shot carries on without a cut.', scene];
 	if (held.kind === 'words' && held.text.trim()) {
 		const words = held.text.trim().replace(/^[.…\s]+/, '');
-		parts.push(`The speaker finishes the line: "…${words}" Then no more words are spoken.`);
+		parts.push(`The speaker finishes the line: "…${words}" Then ${lower(QUIET)}`);
 	} else if (held.kind === 'unknown') {
-		parts.push('The speaker finishes the sentence already under way, then says nothing more.');
+		parts.push(`The speaker finishes the sentence already under way. Then ${lower(QUIET)}`);
 	} else if (quoted) {
-		parts.push('No more words are spoken.');
+		parts.push(QUIET);
 	}
 	return parts.filter(Boolean).join(' ');
 }
+
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);

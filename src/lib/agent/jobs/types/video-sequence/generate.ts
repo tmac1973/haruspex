@@ -29,7 +29,7 @@ import type {
 } from '#lib/sequence/spec/plan.ts';
 import type { ClipProgress } from '#lib/sequence/spec/progress.ts';
 import { fallbackFrames } from '#lib/sequence/spec/plan.ts';
-import { continuationPrompt } from '#lib/sequence/spec/continuePrompt.ts';
+import { continuationNegative, continuationPrompt } from '#lib/sequence/spec/continuePrompt.ts';
 import { GENERATED_DIR } from '#lib/sequence/spec/paths.ts';
 import { estimateRun } from '#lib/sequence/spec/estimate.ts';
 import { firstFrameId, reanchorId } from '#lib/sequence/spec/progress.ts';
@@ -430,8 +430,10 @@ async function prepare(
 				...(item.keep && !state.keepRefused ? { keep: true } : {})
 			};
 			if (job.mode === 'continue' && item.continues) {
+				const negative = continuationNegative(item.prompt, item.negative_prompt);
 				return {
 					...common,
+					...(negative ? { negativePrompt: negative } : {}),
 					prompt: continuationPrompt(item.prompt, source?.held ?? { kind: 'unknown' }),
 					frames: item.frames,
 					continueFrom: { jobId: source?.jobId ?? '', overlapFrames: item.continues.overlapFrames }
