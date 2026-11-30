@@ -423,7 +423,13 @@ impl McpSupervisor {
                 // (`?api_key=…`, an echoed header).
                 let e = crate::text_util::redact_secrets(&e, &[]);
                 *status.lock().await = SidecarStatus::Error(e.clone());
-                warn!("mcp: remote server {id} failed to connect: {e}");
+                if is_auth_required(&e) {
+                    // The everyday "not signed in yet": the caller checks
+                    // whether a sign-in fixes it and shows Sign in.
+                    info!("mcp: remote server {id} asks for a sign-in");
+                } else {
+                    warn!("mcp: remote server {id} failed to connect: {e}");
+                }
                 Err(e)
             }
             Err(_) => {
@@ -839,9 +845,27 @@ async fn log_tail(log: &LogBuffer, secrets: &[String]) -> String {
     }
 }
 
+/// Whether a failed connection was the server asking for a sign-in: rmcp's
+/// `StreamableHttpError::AuthRequired`, which it words "Auth required".
+fn is_auth_required(error: &str) -> bool {
+    error.contains("Auth required")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_request_is_told_apart_from_a_failure() {
+        // What rmcp says when a server answers 401 to an anonymous connect.
+        assert!(is_auth_required(
+            "MCP negotiation failed: Send message error Transport [rmcp::transport::worker::\
+             WorkerTransport<...>] error: Auth required, when send discover request"
+        ));
+        assert!(!is_auth_required(
+            "mcp.example.test did not answer within 20s"
+        ));
+    }
 
     #[test]
     fn a_cleared_environment_keeps_what_windows_itself_needs() {

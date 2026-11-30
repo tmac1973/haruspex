@@ -25,13 +25,18 @@ Each server has **Tools**, a switch per tool. Catalog servers start with a recom
 
 A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there and it connects. Haruspex keeps the sign-in in its secret store and renews it on its own.
 
-**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). If it doesn't, the card says so, and you remove Haruspex in the service's own settings. Suno answers as if it ended access but kept it in a test, so remove Haruspex in your Suno account too.
+**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in really stopped working. If the service doesn't allow it, or kept it working anyway, the card says so, and you remove Haruspex in the service's own settings. Suno is one of these, and has no page to remove it from.
 
 Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
 
-## Use GitHub without a token
+## Choose how to connect GitHub
 
-**GitHub (sign in)** from the catalog reaches GitHub's hosted server: approve Haruspex on GitHub's page. It asks for access to your repositories (GitHub has no read-only choice for private ones), organisations and profile; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex before its repositories appear. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications. Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Code session's pull request work with either GitHub server; with both added, they use the token one. With GitHub (sign in), a new issue's label list is empty: the hosted server can't list a repository's labels.
+The catalog has two GitHub servers, and they offer the same tools:
+
+- **GitHub (sign in)** is the easiest: approve Haruspex on GitHub's page. GitHub asks for full access to your private repositories, since it has no read-only choice; only read-only tools start on. An organisation that limits third-party apps must approve Haruspex first. GitHub doesn't let Haruspex end its access: after **Sign out**, remove Haruspex under GitHub's Settings → Applications.
+- **GitHub** runs on this computer with a token you create. A fine-grained token can be read-only and limited to the repositories you pick.
+
+Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Code session's pull request use whichever is turned on; with both on, the token one. With GitHub (sign in), a new issue's label list is empty: the hosted server can't list a repository's labels.
 
 Figma's remote server doesn't work with Haruspex yet.
 
