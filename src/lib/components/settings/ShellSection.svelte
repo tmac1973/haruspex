@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
+	import {
+		clampStepLimit,
+		getSettings,
+		MAX_MAX_ITERATIONS,
+		MIN_MAX_ITERATIONS,
+		updateSettings
+	} from '#lib/stores/settings.ts';
 	import { clampInt } from '#lib/utils/clampInt.ts';
 
 	let shellBinary = $state(getSettings().shellBinary);
@@ -7,6 +13,7 @@
 	let shellIncludeHistoryFile = $state(getSettings().shellIncludeHistoryFile);
 	let shellMaxBytesPerCapture = $state(getSettings().shellMaxBytesPerCapture);
 	let shellMaxIterations = $state(getSettings().shellMaxIterations);
+	let shellMaxIterationsEnabled = $state(getSettings().shellMaxIterationsEnabled);
 
 	function persistBinary() {
 		updateSettings({ shellBinary: shellBinary.trim() });
@@ -29,8 +36,12 @@
 	}
 
 	function persistMaxIterations() {
-		shellMaxIterations = clampInt(shellMaxIterations, 5, 200);
+		shellMaxIterations = clampStepLimit(shellMaxIterations, 40);
 		updateSettings({ shellMaxIterations });
+	}
+
+	function persistMaxIterationsEnabled() {
+		updateSettings({ shellMaxIterationsEnabled });
 	}
 
 	let shellFullAccessDefault = $state(getSettings().shellFullAccessDefault);
@@ -139,22 +150,34 @@
 
 <section class="settings-section">
 	<h2>Max steps per turn</h2>
+	<label class="toggle-row">
+		<input
+			type="checkbox"
+			bind:checked={shellMaxIterationsEnabled}
+			onchange={persistMaxIterationsEnabled}
+		/>
+		<span>Limit steps per turn</span>
+	</label>
 	<label
 		class="row"
-		title="Each tool call or model reply is a step. Covers Read-only and Full access. Raise it if the assistant is told to wrap up before it finishes. 5–200."
+		title="Each tool call or model reply is a step. Covers Read-only and Full access. {MIN_MAX_ITERATIONS}–{MAX_MAX_ITERATIONS}."
 	>
 		<input
 			type="number"
-			min="5"
-			max="200"
-			step="5"
+			min={MIN_MAX_ITERATIONS}
+			max={MAX_MAX_ITERATIONS}
+			step="1"
+			disabled={!shellMaxIterationsEnabled}
 			bind:value={shellMaxIterations}
 			onblur={persistMaxIterations}
 			onkeydown={(e) => e.key === 'Enter' && persistMaxIterations()}
 		/>
 		<span>steps</span>
 	</label>
-	<p class="help">How many steps the assistant takes before it has to answer.</p>
+	<p class="help">
+		When off, the agent runs until finished (pausing only if stuck). When on, it pauses at this step
+		count to ask whether to continue or wrap up.
+	</p>
 </section>
 
 <h2 class="group-heading">Full access</h2>
@@ -289,6 +312,19 @@
 
 	input[type='number']:focus {
 		border-color: var(--accent);
+	}
+
+	input[type='number']:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.toggle-row + .row {
+		margin-top: 10px;
+	}
+
+	.row + .help {
+		margin-top: 8px;
 	}
 
 	.row {

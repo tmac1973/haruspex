@@ -6,12 +6,12 @@
 	 */
 	import { onMount } from 'svelte';
 	import {
+		clampStepLimit,
 		getSettings,
 		updateSettings,
-		MIN_CHAT_MAX_ITERATIONS,
-		MAX_CHAT_MAX_ITERATIONS
+		MIN_MAX_ITERATIONS,
+		MAX_MAX_ITERATIONS
 	} from '#lib/stores/settings.ts';
-	import { clampInt } from '#lib/utils/clampInt.ts';
 	import {
 		downloadModel,
 		getModelError,
@@ -34,10 +34,17 @@
 
 	let on = $state(getSettings().notebooks.semanticSearch);
 	let maxSteps = $state(getSettings().notebooks.chatMaxIterations);
+	let maxStepsEnabled = $state(getSettings().notebooks.chatMaxIterationsEnabled);
 
 	function persistMaxSteps() {
-		maxSteps = clampInt(maxSteps, MIN_CHAT_MAX_ITERATIONS, MAX_CHAT_MAX_ITERATIONS);
+		maxSteps = clampStepLimit(maxSteps, 25);
 		updateSettings({ notebooks: { ...getSettings().notebooks, chatMaxIterations: maxSteps } });
+	}
+
+	function persistMaxStepsEnabled() {
+		updateSettings({
+			notebooks: { ...getSettings().notebooks, chatMaxIterationsEnabled: maxStepsEnabled }
+		});
 	}
 	const status = $derived(getModelStatus());
 	const error = $derived(getModelError());
@@ -109,21 +116,27 @@
 
 <section class="settings-section">
 	<h2>Max steps per turn</h2>
+	<label class="toggle-row">
+		<input type="checkbox" bind:checked={maxStepsEnabled} onchange={persistMaxStepsEnabled} />
+		<span>Limit steps per turn</span>
+	</label>
 	<label
 		class="tokens-row"
-		title="Each tool call or model reply is a step. Raise it if the notebook chat stops before it has written everything. Settings → Chat has its own limit. {MIN_CHAT_MAX_ITERATIONS}–{MAX_CHAT_MAX_ITERATIONS}."
+		title="Each tool call or model reply is a step. Settings → Chat has its own limit. {MIN_MAX_ITERATIONS}–{MAX_MAX_ITERATIONS}."
 	>
 		<span class="tokens-label">
 			Notebook chat steps
 			<span class="tokens-sub">
-				How many steps a notebook chat turn takes before it has to answer.
+				When off, the agent runs until finished (pausing only if stuck). When on, it pauses at this
+				step count to ask whether to continue or wrap up.
 			</span>
 		</span>
 		<input
 			type="number"
-			min={MIN_CHAT_MAX_ITERATIONS}
-			max={MAX_CHAT_MAX_ITERATIONS}
-			step="5"
+			min={MIN_MAX_ITERATIONS}
+			max={MAX_MAX_ITERATIONS}
+			step="1"
+			disabled={!maxStepsEnabled}
 			bind:value={maxSteps}
 			onblur={persistMaxSteps}
 			onkeydown={(e) => e.key === 'Enter' && persistMaxSteps()}
@@ -240,6 +253,15 @@
 	.tokens-row input:focus-visible {
 		outline: 2px solid var(--accent);
 		outline-offset: 1px;
+	}
+
+	.tokens-row input:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
+	}
+
+	.toggle-row + .tokens-row {
+		margin-top: 10px;
 	}
 
 	.lede {

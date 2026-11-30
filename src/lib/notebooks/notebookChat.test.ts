@@ -43,7 +43,8 @@ vi.mock('#lib/stores/settings.ts', () => ({
 	getSettings: () => m.settings,
 	getLiveSettings: () => m.settings,
 	updateSettings: (p: Partial<typeof m.settings>) => Object.assign(m.settings, p),
-	notebookChatMaxIterations: () => 10
+	notebookChatMaxIterations: () => 10,
+	clampStepLimit: (n: number | undefined, fallback: number) => n ?? fallback
 }));
 
 import { setNotebookFolder } from './chatFolder.ts';
@@ -52,6 +53,7 @@ import {
 	clearNotebookChat,
 	getNotebookChat,
 	notebookContext,
+	resolveNotebookCheckpoint,
 	sendNotebookChat,
 	stopNotebookChat,
 	visibleMessages
@@ -235,5 +237,80 @@ describe('clearNotebookChat', () => {
 		await clearNotebookChat(id);
 		expect(m.stored.get(`notebook-${id}`)).toEqual([]);
 		expect(getNotebookChat(id).messages).toEqual([]);
+	});
+});
+
+describe('notebook chat mid-turn checkpoints', () => {
+	it('pauses on onCheckpoint, resolves with steering, persists steering, and clears on completion', async () => {
+		const id = nextId();
+		let decision: unknown = null;
+		m.turn.mockImplementationOnce(
+			async (opts: {
+				onCheckpoint?: (ev: unknown) => Promise<unknown>;
+				onSteering?: (s: { text: string }[]) => void;
+			}) => {
+				expect(opts.onCheckpoint).toBeTypeOf('function');
+				decision = await opts.onCheckpoint!({
+					kind: 'step_limit',
+					stepsTaken: 25,
+					stepBudget: 25,
+					stepIncrement: 25
+				});
+				opts.onSteering?.([{ text: 'skip archived cards' }]);
+				return { finalText: 'Organized.' };
+			}
+		);
+
+		const turn = sendNotebookChat(id, 'organize');
+		await vi.waitFor(() => expect(getNotebookChat(id).checkpoint?.kind).toBe('step_limit'));
+
+		resolveNotebookCheckpoint(id, {
+			action: 'continue',
+			steering: { text: 'skip archived cards' }
+		});
+		await turn;
+
+		expect(decision).toEqual({
+			action: 'continue',
+			steering: { text: 'skip archived cards' }
+		});
+		expect(getNotebookChat(id).checkpoint).toBeNull();
+		expect(getNotebookChat(id).messages.map((x) => x.content)).toEqual([
+			'organize',
+			'skip archived cards',
+			'Organized.'
+		]);
+		expect(
+			(m.stored.get(`notebook-${id}`) as ChatMessage[] | undefined)?.map((x) => x.content)
+		).toEqual(['organize', 'skip archived cards', 'Organized.']);
+	});
+
+	it('omits onCheckpoint for remote peer notebook turns and clears checkpoint on stopNotebookChat', async () => {
+		const id = nextId();
+		let seenHandler: unknown = 'unset';
+		m.turn.mockImplementationOnce(async (opts: { onCheckpoint?: unknown }) => {
+			seenHandler = opts.onCheckpoint;
+			return { finalText: 'Remote done.' };
+		});
+		await sendNotebookChat(id, 'remote prompt', { remote: true });
+		expect(seenHandler).toBeUndefined();
+
+		const id2 = nextId();
+		m.turn.mockImplementationOnce(
+			async (opts: { onCheckpoint?: (ev: unknown) => Promise<unknown> }) => {
+				await opts.onCheckpoint!({
+					kind: 'stuck',
+					reason: 'error_streak',
+					detail: '6 consecutive tool errors',
+					stepsTaken: 6
+				});
+				return { finalText: '' };
+			}
+		);
+		const turn2 = sendNotebookChat(id2, 'go');
+		await vi.waitFor(() => expect(getNotebookChat(id2).checkpoint?.kind).toBe('stuck'));
+		stopNotebookChat(id2);
+		await turn2;
+		expect(getNotebookChat(id2).checkpoint).toBeNull();
 	});
 });

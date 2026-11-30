@@ -36,6 +36,7 @@ vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 
 import { executeToolCalls } from './toolCalls';
 import { NudgeState } from './nudges';
+import { StucknessState } from './stuckness';
 
 /** What happened, in order: `start:<id>`, `end:<id>`, `added:<role>`. */
 let events: string[];
@@ -424,27 +425,41 @@ describe('executeToolCalls: nudge bookkeeping', () => {
 
 	it('hints on a repeated run_command, and another tool in between resets the streak', async () => {
 		const ctx = makeCtx();
-		const nudges = new NudgeState();
-		await executeToolCalls(ctx, nudges, [
-			call('run_command', { command: 'ls' }),
-			call('run_command', { command: 'ls' }),
-			call('fs_list_dir'),
-			call('run_command', { command: 'ls' })
-		]);
+		const stuckness = new StucknessState();
+		await executeToolCalls(
+			ctx,
+			new NudgeState(),
+			[
+				call('run_command', { command: 'ls' }),
+				call('run_command', { command: 'ls' }),
+				call('fs_list_dir'),
+				call('run_command', { command: 'ls' })
+			],
+			undefined,
+			false,
+			stuckness
+		);
 		const contents = toolMessages(ctx).map((m) => m.content);
 		expect(contents[0]).toBe('ok run_command');
 		expect(contents[1]).toContain('run this exact command 2 times');
 		expect(contents[3]).toBe('ok run_command');
-		expect(nudges.shouldStopForCommandRepeat()).toBe(false);
+		expect(stuckness.pendingStuck()).toBeNull();
 	});
 
 	it('trips the repeat stop after three identical commands', async () => {
-		const nudges = new NudgeState();
-		await executeToolCalls(makeCtx(), nudges, [
-			call('run_command', { command: 'make' }),
-			call('run_command', { command: ' make ' }),
-			call('run_command', { command: 'make' })
-		]);
-		expect(nudges.shouldStopForCommandRepeat()).toBe(true);
+		const stuckness = new StucknessState();
+		await executeToolCalls(
+			makeCtx(),
+			new NudgeState(),
+			[
+				call('run_command', { command: 'make' }),
+				call('run_command', { command: ' make ' }),
+				call('run_command', { command: 'make' })
+			],
+			undefined,
+			false,
+			stuckness
+		);
+		expect(stuckness.pendingStuck()?.reason).toBe('repeated_tool');
 	});
 });

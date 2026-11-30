@@ -31,6 +31,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		settings: () => ({
 			shellFullAccessDefault: false,
 			shellMaxIterations: 33,
+			shellMaxIterationsEnabled: true,
 			maxResponseTokensFileWrite: 65536,
 			shellHistoryTurnsForPrompt: 3,
 			shellMaxBytesPerCapture: 1000,
@@ -1014,5 +1015,78 @@ describe('Open in Code', () => {
 		const s = createShellSession();
 		await expect(s.openInCode()).rejects.toThrow('folder');
 		expect(bridge.openCodeAt).not.toHaveBeenCalled();
+	});
+});
+
+describe('ShellSession mid-turn checkpoints', () => {
+	const submit = (s: ShellSession, body: string) =>
+		s.submitShell({
+			body,
+			sessionContext: {} as never,
+			currentCwd: '/code/repo',
+			recentHistory: []
+		});
+
+	it('pauses on onCheckpoint, displays liveSteering, persists steered message, and clears on commit', async () => {
+		const s = createShellSession();
+		let decision: unknown = null;
+		let seenLiveSteering: unknown[] = [];
+
+		runShellTurn.mockImplementationOnce(async (opts) => {
+			expect(opts.onCheckpoint).toBeTypeOf('function');
+			decision = await opts.onCheckpoint!({
+				kind: 'step_limit',
+				stepsTaken: 10,
+				stepBudget: 10,
+				stepIncrement: 10
+			});
+			const steerMsg: ChatMessage = { role: 'user', content: 'check journalctl instead' };
+			opts.onMessageAdded?.(steerMsg);
+			opts.onSteering?.([{ text: 'check journalctl instead' }]);
+			seenLiveSteering = [...s.liveSteering];
+			return { finalText: 'fixed', rawText: 'fixed', stopReason: 'complete' };
+		});
+
+		const turn = submit(s, 'why is nginx failing?');
+		await vi.waitFor(() => expect(s.checkpoint?.kind).toBe('step_limit'));
+
+		s.resolveCheckpoint({
+			action: 'continue',
+			steering: { text: 'check journalctl instead', images: [] }
+		});
+		await turn;
+
+		expect(decision).toEqual({
+			action: 'continue',
+			steering: { text: 'check journalctl instead', images: [] }
+		});
+		expect(seenLiveSteering).toEqual([{ text: 'check journalctl instead' }]);
+		expect(s.checkpoint).toBeNull();
+		expect(s.liveSteering).toEqual([]);
+		expect(
+			s.messages.some((m) => m.role === 'user' && m.content === 'check journalctl instead')
+		).toBe(true);
+		expect(Object.keys(s.messageStops)).toHaveLength(0);
+	});
+
+	it('clears checkpoint and liveSteering on cancelTurn()', async () => {
+		const s = createShellSession();
+		runShellTurn.mockImplementationOnce(async (opts) => {
+			await opts.onCheckpoint!({
+				kind: 'stuck',
+				reason: 'repeated_tool',
+				detail: 'repeated run_command 3 times',
+				stepsTaken: 3
+			});
+			return { finalText: '', rawText: '', stopReason: 'complete' };
+		});
+
+		const turn = submit(s, 'check');
+		await vi.waitFor(() => expect(s.checkpoint?.kind).toBe('stuck'));
+		s.cancelTurn();
+		await turn;
+
+		expect(s.checkpoint).toBeNull();
+		expect(s.liveSteering).toEqual([]);
 	});
 });

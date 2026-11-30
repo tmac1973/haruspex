@@ -32,6 +32,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
 		settings: () => ({
 			codeMaxIterations: 33,
+			codeMaxIterationsEnabled: true,
 			codeAutoApprove: true,
 			maxResponseTokensFileWrite: 12345,
 			codeRunCommandTimeoutSecs: 30,

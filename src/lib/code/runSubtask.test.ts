@@ -378,7 +378,7 @@ function profile(over: Partial<SubtaskProfile> = {}): SubtaskProfile {
 
 interface Pass {
 	tools: string[] | undefined;
-	maxIterations: number | undefined;
+	maxIterations: number | null | undefined;
 	rounds: number;
 	/** The last message when the pass started: what it was asked. */
 	asked: unknown;

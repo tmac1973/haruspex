@@ -118,7 +118,7 @@ export async function runIteration(
 	if (toolCalls.length === 0) {
 		const recovered =
 			tryContinueOnLength(ctx, state, nudges, response, iteration) ??
-			tryMalformedToolCall(ctx, state, response, iteration) ??
+			tryMalformedToolCall(ctx, state, nudges, response, iteration) ??
 			tryDegradedOutput(state, response, iteration) ??
 			tryNarrateRecovery(ctx, nudges, response, iteration) ??
 			tryFileWriteRecovery(ctx, nudges, response, iteration);
@@ -135,15 +135,18 @@ export async function runIteration(
 	}
 
 	state.usedTools = true;
-	// Model emitted real tool_calls — clear any pending narrate-recovery
-	// so we don't fire it spuriously on a later no-tool-calls iteration.
+	// Model emitted real tool_calls — clear any pending narrate-recovery and
+	// consecutive malformed / mid-answer-length counters.
 	nudges.consumeNarrateRecovery();
+	nudges.resetMalformedToolCallRetries();
+	nudges.resetMidAnswerLengthContinues();
 	const { allWebReadsBlocked } = await executeToolCalls(
 		ctx,
 		nudges,
 		toolCalls,
 		response,
-		steeringReply
+		steeringReply,
+		state.stuckness
 	);
 	state.allWebReadsBlocked = allWebReadsBlocked;
 	// The forced-final tool IS the turn's terminus: its arguments are the
@@ -171,10 +174,12 @@ export async function runIteration(
 		ctx.options.onComplete();
 		return 'complete';
 	}
-	// Break out of a no-progress loop (same command re-run repeatedly) instead
-	// of cycling to the iteration cap; the final-synthesis path then wraps up.
-	if (nudges.shouldStopForCommandRepeat()) {
-		logDebug('agent', 'branch=run-command-repeat stop', {});
+	// Break out of a no-progress loop (identical repeats, 2-step ping-pong, or
+	// consecutive tool errors) instead of cycling indefinitely.
+	const stuck = state.stuckness.pendingStuck();
+	if (stuck) {
+		state.stuckEvent = stuck;
+		logDebug('agent', 'branch=stuckness stop', stuck);
 		return 'break';
 	}
 	// The iteration boundary: tool results are in, the next model call hasn't

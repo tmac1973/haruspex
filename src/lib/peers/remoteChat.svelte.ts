@@ -202,6 +202,7 @@ export class RemoteChatSource implements ChatSource {
 	};
 
 	dropSteering = (): void => {};
+	resolveCheckpoint = (): void => {};
 	hasDraft = (): boolean => false;
 	takeDraft = (): string | null => null;
 }

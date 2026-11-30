@@ -18,6 +18,7 @@ import { toolResult, type DeferredFamily } from '#lib/agent/tools/types.ts';
 import { isFetchFailureResult, isToolErrorResult } from '#lib/agent/tools/_helpers.ts';
 import { argumentShape, isVerbosePayloads, logDebug } from '#lib/debugLog.ts';
 import { MAKING_TOOLS, NudgeState } from '#lib/agent/loop/nudges.ts';
+import { StucknessState } from '#lib/agent/loop/stuckness.ts';
 import {
 	planToolBatches,
 	runToolBatch,
@@ -115,7 +116,8 @@ export async function executeToolCalls(
 	toolCalls: ResolvedToolCall[],
 	response?: ChatCompletionResponse,
 	/** The response answers steering (see `steeringNote`): show its text. */
-	steeringReply = false
+	steeringReply = false,
+	stuckness: StucknessState = new StucknessState()
 ): Promise<{ allWebReadsBlocked: boolean }> {
 	const { signal, options } = ctx;
 	toolCalls = toolCalls.map((call) => withDeferredName(call, ctx));
@@ -276,11 +278,15 @@ export async function executeToolCalls(
 		if (MAKING_TOOLS.has(call.name) && !isToolErrorResult(toolContent)) {
 			nudges.markSomethingMade();
 		}
+		let isBlockedWebRead = false;
 		if (call.name === 'web_search') {
 			nudges.markWebSearchUsed();
 			// A search that errored out (rate-limited engines, bot gate) left the
 			// model with nothing to work with — count it as an external block.
-			if (isToolErrorResult(toolContent)) blockedWebReads++;
+			if (isToolErrorResult(toolContent)) {
+				blockedWebReads++;
+				isBlockedWebRead = true;
+			}
 		}
 		if (call.name === 'fetch_url' || call.name === 'research_url') {
 			const url = call.arguments.url as string | undefined;
@@ -288,6 +294,7 @@ export async function executeToolCalls(
 				// 403 / bot detection / paywall — the page is unreadable through
 				// no fault of the model. Don't let it cost the turn budget.
 				blockedWebReads++;
+				isBlockedWebRead = true;
 			} else if (url) {
 				nudges.recordFetchedUrl(url);
 				// The hero image goes on its own line beside the Source header,
@@ -298,21 +305,10 @@ export async function executeToolCalls(
 			}
 		}
 
-		if (call.name === 'run_python') {
-			toolContent = nudges.maybeAppendRunPythonHint(toolContent);
-		}
-
-		// No-progress guard: re-running the identical command (a GUI/no-output
-		// program looks like "it failed" to the model) gets a hint, then a
-		// hard stop. Any other tool counts as progress and resets the streak.
-		if (call.name === 'run_command') {
-			toolContent = nudges.maybeAppendRunCommandHint(
-				(call.arguments.command as string) ?? '',
-				toolContent
-			);
-		} else {
-			nudges.noteNonRunCommandTool();
-		}
+		// Cross-tool stuckness / doom-loop guard: identical repeats, 2-step
+		// ping-pong cycles, and consecutive tool-error streaks (excluding
+		// externally blocked web reads).
+		toolContent = stuckness.recordToolCall(call, toolContent, isBlockedWebRead);
 
 		appendMessage(ctx, {
 			role: 'tool',

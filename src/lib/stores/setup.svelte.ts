@@ -11,6 +11,7 @@ import { PORTS, baseUrl } from '#lib/ports.ts';
 import { localServerKey, localServerKeyReady } from '#lib/inference/localServerKey.ts';
 import { splitServerArgs } from '#lib/inference/serverArgs.ts';
 import { activeModelId, recommendLean, type LeanReason } from '#lib/lean/recommend.ts';
+import { parseParamsB } from '#lib/agent/mcpBudget.ts';
 import {
 	getActiveLocalModelFilename,
 	getSettings,
@@ -133,12 +134,35 @@ export function enterModeStep(remote: boolean, remoteModelId: string | null = nu
 }
 
 /**
+ * Largest model (in billions of total parameters) that gets Code & Shell step
+ * limits turned on automatically during first-run setup. Small models (4B–12B)
+ * are more prone to non-identical wandering; turning the soft checkpoint on
+ * once at setup gives them a clean sanity check without overriding later edits.
+ */
+export const SMALL_MODEL_STEP_LIMIT_MAX_PARAMS_B = 12;
+
+/**
  * Save the step's choice. The offer has been made, so no notice repeats it,
  * and the model it was made for never gets the badge's full-app hint.
+ *
+ * On first-run setup (`!leanNoticeShown`) with a small model (≤ 12B total
+ * params), also enables Code & Shell step limits once so small models get a
+ * checkpoint pause by default. Re-running the wizard later leaves the user's
+ * step-limit toggles alone.
  */
 export function confirmMode(): void {
+	const firstRun = !getSettings().leanNoticeShown;
+	const params = parseParamsB(modeModelId);
+	const enableSmallModelLimits =
+		firstRun && params !== null && params <= SMALL_MODEL_STEP_LIMIT_MAX_PARAMS_B;
 	markLeanHinted(modeModelId);
-	updateSettings({ leanMode: leanChoice, leanNoticeShown: true });
+	updateSettings({
+		leanMode: leanChoice,
+		leanNoticeShown: true,
+		...(enableSmallModelLimits
+			? { codeMaxIterationsEnabled: true, shellMaxIterationsEnabled: true }
+			: {})
+	});
 }
 
 export function setStep(s: SetupStep): void {

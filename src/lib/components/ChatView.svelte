@@ -8,6 +8,7 @@
 	import type { DictationTarget } from '#lib/audio/voiceCapture.svelte.ts';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import ScreenCaptureButton from '#lib/components/ScreenCaptureButton.svelte';
+	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
 	import { imageDropTarget } from '#lib/utils/imageDrop.ts';
 	import { hasStreamingAnswer } from '#lib/agent/thinkStream.ts';
@@ -633,9 +634,18 @@
 								<span class="streaming-caret"></span>
 							</div>
 						</div>
-					{:else}
+					{:else if !source.activeRun?.checkpoint}
 						<ThinkingIndicator />
 					{/if}
+				{/if}
+
+				{#if source.activeRun?.checkpoint}
+					<CheckpointBar
+						event={source.activeRun.checkpoint}
+						onContinue={() => source.resolveCheckpoint({ action: 'continue' })}
+						onUnlimited={() => source.resolveCheckpoint({ action: 'unlimited' })}
+						onWrapUp={() => source.resolveCheckpoint({ action: 'wrap_up' })}
+					/>
 				{/if}
 
 				<!-- Shared live region for generation-state notices: kept mounted
@@ -838,11 +848,13 @@
 					bind:value={inputText}
 					onkeydown={handleKeydown}
 					onpaste={pendingImages.onPaste}
-					placeholder={serverReady
-						? 'Type a message… (drop or paste an image to attach)'
-						: serverState.status === 'starting'
-							? "Model is starting — messages will send when it's ready"
-							: 'Waiting for model to load...'}
+					placeholder={source.activeRun?.checkpoint
+						? 'Guide the agent and resume…'
+						: serverReady
+							? 'Type a message… (drop or paste an image to attach)'
+							: serverState.status === 'starting'
+								? "Model is starting — messages will send when it's ready"
+								: 'Waiting for model to load...'}
 					disabled={!serverReady && serverState.status !== 'starting' && !activeConversation}
 					rows="1"></textarea>
 				{#if can.workingFolder}

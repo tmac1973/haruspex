@@ -1,0 +1,72 @@
+/**
+ * Pure TypeScript promise gate for one active mid-turn checkpoint.
+ *
+ * Kept free of Svelte runes and store imports so `agent/loop` stays decoupled
+ * from UI stores; each tab store mirrors `onChange(event | null)` into its
+ * own `$state`.
+ */
+
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+
+interface PendingGate {
+	resolve: (decision: CheckpointDecision) => void;
+	reject: (reason: unknown) => void;
+	cleanup: () => void;
+}
+
+export class CheckpointGate {
+	private pending: PendingGate | null = null;
+
+	constructor(private readonly onChange: (event: CheckpointEvent | null) => void) {}
+
+	/**
+	 * Pause for a user decision on `event`. Rejects with `AbortError` if
+	 * `signal` is already aborted or aborts while waiting. Cancels any
+	 * previously pending prompt so no orphaned promise leaks.
+	 */
+	prompt(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision> {
+		if (signal?.aborted) {
+			return Promise.reject(new DOMException('Aborted', 'AbortError'));
+		}
+		if (this.pending) this.cancel();
+		this.onChange(event);
+		return new Promise<CheckpointDecision>((resolve, reject) => {
+			const onAbort = () => {
+				this.clear();
+				reject(new DOMException('Aborted', 'AbortError'));
+			};
+			if (signal) {
+				signal.addEventListener('abort', onAbort, { once: true });
+			}
+			const cleanup = () => {
+				if (signal) signal.removeEventListener('abort', onAbort);
+			};
+			this.pending = { resolve, reject, cleanup };
+		});
+	}
+
+	/** Resolve the pending checkpoint with `decision`. Returns false if none is pending. */
+	resolve(decision: CheckpointDecision): boolean {
+		const gate = this.pending;
+		if (!gate) return false;
+		this.clear();
+		gate.resolve(decision);
+		return true;
+	}
+
+	/** Cancel any pending checkpoint, rejecting its promise with `AbortError`. */
+	cancel(): void {
+		const gate = this.pending;
+		if (!gate) return;
+		this.clear();
+		gate.reject(new DOMException('Aborted', 'AbortError'));
+	}
+
+	private clear(): void {
+		const gate = this.pending;
+		if (!gate) return;
+		this.pending = null;
+		gate.cleanup();
+		this.onChange(null);
+	}
+}

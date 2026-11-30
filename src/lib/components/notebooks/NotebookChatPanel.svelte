@@ -6,6 +6,7 @@
 	 */
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
+	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import { liveNotebookFolder, setNotebookFolder } from '#lib/notebooks/chatFolder.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
@@ -16,6 +17,7 @@
 		clearNotebookChat,
 		getNotebookChat,
 		loadNotebookChat,
+		resolveNotebookCheckpoint,
 		sendNotebookChat,
 		stopNotebookChat
 	} from '#lib/notebooks/notebookChat.svelte.ts';
@@ -34,6 +36,7 @@
 	let { notebookId, title, onclose, peer = null }: Props = $props();
 
 	const chat = $derived(peer ? peer.view : getNotebookChat(notebookId));
+	const checkpoint = $derived(peer ? null : getNotebookChat(notebookId).checkpoint);
 	let draft = $state('');
 	/** Documents to send with the next message. */
 	let docs = $state<{ name: string; block: string }[]>([]);
@@ -115,8 +118,15 @@
 
 	function send() {
 		const text = draft.trim();
-		if ((!text && docs.length === 0) || chat.busy) return;
+		if (!text && docs.length === 0) return;
 		const message = [text, ...docs.map((d) => d.block)].filter(Boolean).join('\n\n');
+		if (checkpoint) {
+			draft = '';
+			docs = [];
+			resolveNotebookCheckpoint(notebookId, { action: 'continue', steering: { text: message } });
+			return;
+		}
+		if (chat.busy) return;
 		draft = '';
 		docs = [];
 		if (peer) void peer.send(message);
@@ -194,8 +204,18 @@
 				{#if chat.streaming}
 					<div class="markdown">{@html renderMarkdown(chat.streaming)}</div>
 				{/if}
-				<ThinkingIndicator bare caption={chat.step ?? 'Working…'} />
+				{#if !checkpoint}
+					<ThinkingIndicator bare caption={chat.step ?? 'Working…'} />
+				{/if}
 			</div>
+		{/if}
+		{#if checkpoint}
+			<CheckpointBar
+				event={checkpoint}
+				onContinue={() => resolveNotebookCheckpoint(notebookId, { action: 'continue' })}
+				onUnlimited={() => resolveNotebookCheckpoint(notebookId, { action: 'unlimited' })}
+				onWrapUp={() => resolveNotebookCheckpoint(notebookId, { action: 'wrap_up' })}
+			/>
 		{/if}
 		{#if chat.error}
 			<p class="error">{chat.error}</p>
@@ -220,7 +240,7 @@
 	<div class="composer">
 		<textarea
 			bind:value={draft}
-			placeholder="Organize these notes…"
+			placeholder={checkpoint ? 'Guide the agent and resume…' : 'Organize these notes…'}
 			aria-label="Message"
 			rows="3"
 			onkeydown={(e) => {
@@ -230,6 +250,15 @@
 				}
 			}}></textarea>
 		{#if chat.busy}
+			{#if checkpoint}
+				<button
+					class="send"
+					onclick={send}
+					disabled={(!draft.trim() && docs.length === 0) || reading > 0}
+				>
+					Send
+				</button>
+			{/if}
 			<button
 				class="send stop"
 				onclick={() => (peer ? void peer.stop() : stopNotebookChat(notebookId))}

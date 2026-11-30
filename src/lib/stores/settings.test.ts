@@ -781,11 +781,58 @@ describe('load-time Chat / Code / Shell split', () => {
 		expect(s.codeCustomSystemPrompt).toBe('');
 	});
 
-	it("seeds the Shell's step limit from Settings → Code", async () => {
-		expect((await loadWith({ codeMaxIterations: 80 })).shellMaxIterations).toBe(80);
-		expect((await loadWith({})).shellMaxIterations).toBe(40);
-		const set = await loadWith({ codeMaxIterations: 80, shellMaxIterations: 20 });
-		expect(set.shellMaxIterations).toBe(20);
+	it('migrates legacy step limits cleanly on first load and preserves user overrides', async () => {
+		// Untouched legacy defaults -> Code/Shell off, Chat on at 15, Notebooks on at 25.
+		const untouched = await loadWith({
+			codeMaxIterations: 40,
+			shellMaxIterations: 40,
+			chatMaxIterations: 10
+		});
+		expect(untouched.codeMaxIterations).toBe(40);
+		expect(untouched.codeMaxIterationsEnabled).toBe(false);
+		expect(untouched.shellMaxIterations).toBe(40);
+		expect(untouched.shellMaxIterationsEnabled).toBe(false);
+		expect(untouched.chatMaxIterations).toBe(15);
+		expect(untouched.chatMaxIterationsEnabled).toBe(true);
+		expect(untouched.notebooks.chatMaxIterations).toBe(25);
+		expect(untouched.notebooks.chatMaxIterationsEnabled).toBe(true);
+		expect(untouched.stepLimitsMigrated).toBe(true);
+
+		// Customized values stay enabled and clamped (and Shell seeds from Code when unset).
+		const customSeed = await loadWith({ codeMaxIterations: 80 });
+		expect(customSeed.codeMaxIterations).toBe(80);
+		expect(customSeed.codeMaxIterationsEnabled).toBe(true);
+		expect(customSeed.shellMaxIterations).toBe(80);
+		expect(customSeed.shellMaxIterationsEnabled).toBe(true);
+
+		const customAll = await loadWith({
+			codeMaxIterations: 80,
+			shellMaxIterations: 20,
+			chatMaxIterations: 30,
+			notebooks: { semanticSearch: false, chatMaxIterations: 9999 }
+		});
+		expect(customAll.codeMaxIterations).toBe(80);
+		expect(customAll.codeMaxIterationsEnabled).toBe(true);
+		expect(customAll.shellMaxIterations).toBe(20);
+		expect(customAll.shellMaxIterationsEnabled).toBe(true);
+		expect(customAll.chatMaxIterations).toBe(30);
+		expect(customAll.chatMaxIterationsEnabled).toBe(true);
+		expect(customAll.notebooks.chatMaxIterations).toBe(500);
+
+		// Post-migration intentional picks of legacy numbers are preserved verbatim.
+		const postMigrated = await loadWith({
+			stepLimitsMigrated: true,
+			codeMaxIterations: 40,
+			codeMaxIterationsEnabled: true,
+			shellMaxIterations: 40,
+			shellMaxIterationsEnabled: true,
+			chatMaxIterations: 10,
+			chatMaxIterationsEnabled: true
+		});
+		expect(postMigrated.codeMaxIterationsEnabled).toBe(true);
+		expect(postMigrated.codeMaxIterations).toBe(40);
+		expect(postMigrated.shellMaxIterationsEnabled).toBe(true);
+		expect(postMigrated.chatMaxIterations).toBe(10);
 	});
 });
 
@@ -1313,31 +1360,48 @@ describe('load-time Shell Full access default migration', () => {
 });
 
 describe('notebookChatMaxIterations', () => {
-	it('defaults to 25 and clamps like Chat', () => {
+	it('defaults to 25 (enabled), returns null when disabled, and clamps 5–500', () => {
 		expect(getSettings().notebooks.chatMaxIterations).toBe(25);
-		expect(notebookChatMaxIterations(40)).toBe(40);
-		expect(notebookChatMaxIterations(0)).toBe(5);
-		expect(notebookChatMaxIterations(5000)).toBe(200);
-		expect(notebookChatMaxIterations(Number.NaN)).toBe(25);
+		expect(getSettings().notebooks.chatMaxIterationsEnabled).toBe(true);
+		expect(notebookChatMaxIterations(40, true)).toBe(40);
+		expect(notebookChatMaxIterations(12, true)).toBe(12);
+		expect(notebookChatMaxIterations(0, true)).toBe(5);
+		expect(notebookChatMaxIterations(5000, true)).toBe(500);
+		expect(notebookChatMaxIterations(Number.NaN, true)).toBe(25);
+		expect(notebookChatMaxIterations(25, false)).toBeNull();
 	});
 });
 
 describe('chatTurnMaxIterations', () => {
-	it('uses the setting for a normal turn', () => {
-		expect(getSettings().chatMaxIterations).toBe(10);
-		expect(chatTurnMaxIterations(10, false)).toBe(10);
-		expect(chatTurnMaxIterations(60, false)).toBe(60);
+	it('uses the setting for a normal turn (default 15) and returns null when disabled', () => {
+		expect(getSettings().chatMaxIterations).toBe(15);
+		expect(getSettings().chatMaxIterationsEnabled).toBe(true);
+		expect(chatTurnMaxIterations(15, false, true)).toBe(15);
+		expect(chatTurnMaxIterations(60, false, true)).toBe(60);
+		expect(chatTurnMaxIterations(15, false, false)).toBeNull();
 	});
 
-	it('gives deep research at least 25, or more when the setting is higher', () => {
-		expect(chatTurnMaxIterations(10, true)).toBe(25);
-		expect(chatTurnMaxIterations(60, true)).toBe(60);
+	it('gives deep research at least 25 when enabled, and null (unlimited) when disabled', () => {
+		expect(chatTurnMaxIterations(15, true, true)).toBe(25);
+		expect(chatTurnMaxIterations(60, true, true)).toBe(60);
+		expect(chatTurnMaxIterations(15, true, false)).toBeNull();
 	});
 
-	it('clamps a stored value it cannot use', () => {
-		expect(chatTurnMaxIterations(0, false)).toBe(5);
-		expect(chatTurnMaxIterations(5000, false)).toBe(200);
-		expect(chatTurnMaxIterations(Number.NaN, false)).toBe(10);
+	it('clamps a stored value into 5–500', () => {
+		expect(chatTurnMaxIterations(0, false, true)).toBe(5);
+		expect(chatTurnMaxIterations(5000, false, true)).toBe(500);
+		expect(chatTurnMaxIterations(Number.NaN, false, true)).toBe(15);
+	});
+});
+
+describe('code & shell default step limits', () => {
+	it('defaults Code and Shell step limits to disabled with remembered 40', () => {
+		const s = getSettings();
+		expect(s.codeMaxIterations).toBe(40);
+		expect(s.codeMaxIterationsEnabled).toBe(false);
+		expect(s.shellMaxIterations).toBe(40);
+		expect(s.shellMaxIterationsEnabled).toBe(false);
+		expect(s.stepLimitsMigrated).toBe(true);
 	});
 });
 

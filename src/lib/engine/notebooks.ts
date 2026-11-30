@@ -108,7 +108,7 @@ export async function dispatchNotebooks(op: NotebookOp): Promise<unknown> {
 			return chatView(op.notebookId);
 		case 'notebooks.chat.send':
 			// The turn runs on; the client follows it through `notebook-chat` events.
-			void sendNotebookChat(op.notebookId, op.text);
+			void sendNotebookChat(op.notebookId, op.text, { remote: true });
 			return { sent: true };
 		case 'notebooks.chat.stop':
 			stopNotebookChat(op.notebookId);

@@ -109,12 +109,23 @@ export function tryContinueOnLength(
 	response: ChatCompletionResponse,
 	iteration: number
 ): IterationOutcome | null {
-	if (response.finish_reason !== 'length') return null;
+	if (response.finish_reason !== 'length') {
+		nudges.resetMidAnswerLengthContinues();
+		return null;
+	}
 
-	// Cut off with an answer already in flight: resume it.
+	// Cut off with an answer already in flight: resume it (bounded consecutively).
 	if (hasNonThinkingContent(response.content)) {
+		if (!nudges.needsMidAnswerLengthContinue()) {
+			logDebug('agent', `iteration ${iteration} branch=continue-on-length mid-answer exhausted`, {
+				retries: nudges.midAnswerLengthContinueCount
+			});
+			return null;
+		}
+		nudges.consumeMidAnswerLengthContinue();
 		logDebug('agent', `iteration ${iteration} branch=continue-on-length nudge`, {
-			usedTools: state.usedTools
+			usedTools: state.usedTools,
+			retry: nudges.midAnswerLengthContinueCount
 		});
 		return pushNudge(ctx, response, CONTINUE, false, true);
 	}
@@ -150,6 +161,7 @@ export function tryContinueOnLength(
 export function tryMalformedToolCall(
 	ctx: LoopContext,
 	state: LoopState,
+	nudges: NudgeState,
 	response: ChatCompletionResponse,
 	iteration: number
 ): IterationOutcome | null {
@@ -158,7 +170,15 @@ export function tryMalformedToolCall(
 		response.content &&
 		(/<tool_call>/.test(response.content) || /<function=/.test(response.content))
 	) {
+		if (!nudges.needsMalformedToolCallRetry()) {
+			logDebug('agent', `iteration ${iteration} branch=malformed-tool-call exhausted`, {
+				retries: nudges.malformedToolCallRetryCount
+			});
+			return 'break';
+		}
+		nudges.consumeMalformedToolCallRetry();
 		logDebug('agent', `iteration ${iteration} branch=malformed-tool-call recovery`, {
+			retry: nudges.malformedToolCallRetryCount,
 			rawContent: privateTextForLog(response.content ?? '', 400)
 		});
 		return pushNudge(
@@ -172,6 +192,7 @@ export function tryMalformedToolCall(
 			true
 		);
 	}
+	nudges.resetMalformedToolCallRetries();
 	return null;
 }
 

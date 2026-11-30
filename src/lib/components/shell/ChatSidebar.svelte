@@ -7,6 +7,7 @@
 	import AgentsMdBadge from '#lib/components/shell/AgentsMdBadge.svelte';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
 	import { imageDropTarget } from '#lib/utils/imageDrop.ts';
 	import MicButton from '#lib/components/MicButton.svelte';
@@ -217,7 +218,16 @@
 	/** Single send path (button, Enter, voice) — folds in attached images. */
 	async function doSend(text: string) {
 		const images = pendingImages.urls;
-		if ((!text.trim() && images.length === 0) || submitting) return;
+		if (!text.trim() && images.length === 0) return;
+		if (session.checkpoint) {
+			composerText = '';
+			autosize();
+			history.reset();
+			pendingImages.clear();
+			session.resolveCheckpoint({ action: 'continue', steering: { text: text.trim(), images } });
+			return;
+		}
+		if (submitting) return;
 		let slash;
 		try {
 			slash = await runSlash(text, slashHost);
@@ -537,11 +547,34 @@
 			{#if searchSteps.length > 0}
 				<SearchStepComponent steps={searchSteps} />
 			{/if}
+			{#if session.liveSteering.length > 0}
+				{#each session.liveSteering as steer, i (i)}
+					<div class="live-steering">
+						{#if steer.text.trim()}
+							<p>{steer.text}</p>
+						{/if}
+						{#if steer.images?.length}
+							<p class="attachment-note">
+								📎 {steer.images.length}
+								{steer.images.length === 1 ? 'image' : 'images'}
+							</p>
+						{/if}
+					</div>
+				{/each}
+			{/if}
+			{#if session.checkpoint}
+				<CheckpointBar
+					event={session.checkpoint}
+					onContinue={() => session.resolveCheckpoint({ action: 'continue' })}
+					onUnlimited={() => session.resolveCheckpoint({ action: 'unlimited' })}
+					onWrapUp={() => session.resolveCheckpoint({ action: 'wrap_up' })}
+				/>
+			{/if}
 			{#if streamingMessage}
 				<ChatMessage message={streamingMessage} isStreaming />
 			{:else if session.compacting}
 				<div class="queue-hint">Summarising earlier turns…</div>
-			{:else if submitting && (!ticket || ticket.state === 'running')}
+			{:else if submitting && !session.checkpoint && (!ticket || ticket.state === 'running')}
 				<ThinkingIndicator />
 			{/if}
 			{#if ticket && ticket.state === 'waiting'}
@@ -609,9 +642,11 @@
 				onpaste={pendingImages.onPaste}
 				onfocus={() => session.setComposerFocused(true)}
 				onblur={() => session.setComposerFocused(false)}
-				placeholder="Ask the assistant… (Enter to send; drop or paste an image to attach)"
+				placeholder={session.checkpoint
+					? 'Guide the agent and resume…'
+					: 'Ask the assistant… (Enter to send; drop or paste an image to attach)'}
 				rows="1"
-				disabled={submitting}></textarea>
+				disabled={submitting && !session.checkpoint}></textarea>
 			<button
 				class="ctx-btn"
 				onclick={() => session.submitRecentCommands()}
@@ -647,6 +682,16 @@
 				surface="shell"
 			/>
 			{#if submitting}
+				{#if session.checkpoint}
+					<button
+						class="send"
+						onclick={handleSend}
+						disabled={!composerText.trim() && pendingImages.length === 0}
+						title="Send guidance and resume (Enter)"
+					>
+						Send
+					</button>
+				{/if}
 				<button class="cancel" onclick={session.cancelTurn} title="Cancel (Esc)">Stop</button>
 			{:else}
 				<button
@@ -1075,6 +1120,27 @@
 	.rail-glyph {
 		font-size: 1.2rem;
 		line-height: 1;
+	}
+
+	.live-steering {
+		margin: 6px 12px;
+		padding: 8px 10px;
+		border-radius: 6px;
+		background: var(--bg-secondary);
+		border-left: 2px solid var(--accent);
+		font-size: 0.85rem;
+		color: var(--text-primary);
+	}
+
+	.live-steering p {
+		margin: 0;
+		white-space: pre-wrap;
+	}
+
+	.live-steering .attachment-note {
+		color: var(--text-secondary);
+		font-size: 0.8rem;
+		margin-top: 2px;
 	}
 
 	.rail-label {

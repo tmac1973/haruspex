@@ -8,7 +8,8 @@
  * the `Conversation` in the chat store.
  */
 
-import type { SteeringMessage } from '#lib/agent/loop.ts';
+import type { CheckpointDecision, CheckpointEvent, SteeringMessage } from '#lib/agent/loop.ts';
+import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
 
 export class ChatRun {
 	/**
@@ -50,6 +51,11 @@ export class ChatRun {
 
 	currentTurnId: number | null = null;
 	abortController: AbortController | null = null;
+	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
+	checkpoint = $state<CheckpointEvent | null>(null);
+	private checkpointGate = new CheckpointGate((e) => {
+		this.checkpoint = e;
+	});
 
 	/** Anything in flight: a turn, a queued send, or a summary being made. */
 	get busy(): boolean {
@@ -85,10 +91,21 @@ export class ChatRun {
 	 */
 	end(signal: AbortSignal): void {
 		if (this.abortController !== null && this.abortController.signal !== signal) return;
+		this.checkpointGate.cancel();
 		this.generating = false;
 		this.waitingForSlot = false;
 		this.streamingContent = '';
 		this.abortController = null;
+	}
+
+	/** Pause for a user checkpoint decision on this conversation's active turn. */
+	awaitCheckpoint(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision> {
+		return this.checkpointGate.prompt(event, signal);
+	}
+
+	/** Resolve the active checkpoint with the user's decision. */
+	resolveCheckpoint(decision: CheckpointDecision): boolean {
+		return this.checkpointGate.resolve(decision);
 	}
 
 	/** Queue a message for the running turn's next step. */
@@ -129,6 +146,7 @@ export class ChatRun {
 			this.fail('Cancelled before the model started.', null);
 			return;
 		}
+		this.checkpointGate.cancel();
 		this.abortController?.abort();
 		this.abortController = null;
 		this.generating = false;

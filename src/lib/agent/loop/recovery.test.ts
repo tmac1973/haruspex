@@ -5,6 +5,8 @@ import { LoopState, type LoopContext } from './context';
 import {
 	MAX_FILE_WRITE_RETRIES,
 	MAX_LENGTH_CONTINUE_RETRIES,
+	MAX_MALFORMED_TOOL_CALL_RETRIES,
+	MAX_MID_ANSWER_LENGTH_CONTINUES,
 	MAX_TRUNCATION_RETRIES,
 	NUDGE_NOTE,
 	NudgeState
@@ -185,6 +187,27 @@ describe('tryContinueOnLength', () => {
 		expect(tryContinueOnLength(ctx, new LoopState(), nudges, res(null, 'length'), 9)).toBeNull();
 		expect(ctx.messages).toHaveLength(before);
 	});
+
+	it('returns null after MAX_MID_ANSWER_LENGTH_CONTINUES consecutive mid-answer cutoffs and resets on stop', () => {
+		const { ctx } = fixture();
+		const nudges = new NudgeState();
+		for (let i = 0; i < MAX_MID_ANSWER_LENGTH_CONTINUES; i++) {
+			expect(tryContinueOnLength(ctx, usedTools(), nudges, res(`part ${i}`, 'length'), i + 1)).toBe(
+				'continue'
+			);
+		}
+		const before = ctx.messages.length;
+		expect(
+			tryContinueOnLength(ctx, usedTools(), nudges, res('still cut off', 'length'), 9)
+		).toBeNull();
+		expect(ctx.messages).toHaveLength(before);
+
+		// A normal stop resets the consecutive counter.
+		expect(tryContinueOnLength(ctx, usedTools(), nudges, res('done', 'stop'), 10)).toBeNull();
+		expect(tryContinueOnLength(ctx, usedTools(), nudges, res('again', 'length'), 11)).toBe(
+			'continue'
+		);
+	});
 });
 
 describe('tryMalformedToolCall', () => {
@@ -192,11 +215,30 @@ describe('tryMalformedToolCall', () => {
 		'nudges after tools when content holds a tool-call fragment: %s',
 		(content) => {
 			const { ctx, added } = fixture();
-			expect(tryMalformedToolCall(ctx, usedTools(), res(content), 1)).toBe('continue');
+			expect(tryMalformedToolCall(ctx, usedTools(), new NudgeState(), res(content), 1)).toBe(
+				'continue'
+			);
 			expect(added[0].content).not.toMatch(/<tool_call>|<function=/);
 			expect(added[1].content).toContain('malformed or incomplete tool call');
 		}
 	);
+
+	it('breaks after MAX_MALFORMED_TOOL_CALL_RETRIES consecutive malformed outputs and resets on clean prose', () => {
+		const { ctx } = fixture();
+		const nudges = new NudgeState();
+		for (let i = 0; i < MAX_MALFORMED_TOOL_CALL_RETRIES; i++) {
+			expect(tryMalformedToolCall(ctx, usedTools(), nudges, res('<tool_call>{bad'), i + 1)).toBe(
+				'continue'
+			);
+		}
+		expect(tryMalformedToolCall(ctx, usedTools(), nudges, res('<tool_call>{bad'), 9)).toBe('break');
+
+		// A non-malformed response resets the consecutive counter.
+		expect(tryMalformedToolCall(ctx, usedTools(), nudges, res('plain prose'), 10)).toBeNull();
+		expect(tryMalformedToolCall(ctx, usedTools(), nudges, res('<tool_call>{bad'), 11)).toBe(
+			'continue'
+		);
+	});
 
 	it.each<[string, LoopState, string | null]>([
 		['no tools used yet', new LoopState(), '<tool_call>{bad'],
@@ -204,7 +246,7 @@ describe('tryMalformedToolCall', () => {
 		['plain prose', usedTools(), 'All done.']
 	])('returns null for %s', (_label, state, content) => {
 		const { ctx, added } = fixture();
-		expect(tryMalformedToolCall(ctx, state, res(content), 1)).toBeNull();
+		expect(tryMalformedToolCall(ctx, state, new NudgeState(), res(content), 1)).toBeNull();
 		expect(added).toEqual([]);
 	});
 });

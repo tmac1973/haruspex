@@ -140,6 +140,15 @@ describe('runShellTurn', () => {
 		expect(opts.visionSupported).toBe(true);
 	});
 
+	it('passes explicit maxIterations: null through as unlimited', async () => {
+		mocks.runAgentLoop.mockImplementationOnce(async (opts: AgentLoopOptions) => {
+			opts.onComplete();
+		});
+
+		await runShellTurn({ messages, contextSize: 8192, maxIterations: null });
+		expect(loopOptions().maxIterations).toBeNull();
+	});
+
 	it('forwards explicit cwd, maxIterations, and signal', async () => {
 		const ctrl = new AbortController();
 		mocks.runAgentLoop.mockImplementationOnce(async (opts: AgentLoopOptions) => {
