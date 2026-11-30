@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
 	withInferenceSlot: vi.fn(),
 	shellProject: vi.fn(),
 	prepareTurnSkills: vi.fn(),
-	descriptor: vi.fn()
+	descriptor: vi.fn(),
+	subtaskRounds: undefined as number | undefined
 }));
 
 vi.mock('#lib/agent/loop.ts', () => ({ runAgentLoop: mocks.runAgentLoop }));
@@ -29,6 +30,7 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 			codeAutoApprove: false,
 			codeRunCommandTimeoutSecs: 30,
 			codeSubtasks: 'read',
+			codeSubtaskMaxRounds: mocks.subtaskRounds,
 			imageModels: [],
 			codeCustomSystemPrompt: ''
 		}),
@@ -76,6 +78,7 @@ const base = {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	mocks.subtaskRounds = undefined;
 	mocks.descriptor.mockReturnValue({ contextSize: 16384, vision: false });
 	mocks.shellProject.mockResolvedValue({ root: null, agentsMd: null });
 	mocks.prepareTurnSkills.mockResolvedValue(undefined);
@@ -102,6 +105,18 @@ describe('runSubtask', () => {
 		const [system, user] = o.messages;
 		expect(String(system.content)).toContain('YOUR TASK:\nFind the callers of foo.');
 		expect(user).toEqual({ role: 'user', content: 'Find the callers of foo.' });
+	});
+
+	it('takes its round limit from Settings → Code → Subtask steps, clamped', async () => {
+		mocks.subtaskRounds = 60;
+		answers('foo is called from bar.ts:3');
+		await runSubtask(base);
+		expect(loopOptions().maxIterations).toBe(60);
+		mocks.runAgentLoop.mockClear();
+		mocks.subtaskRounds = 1000;
+		answers('foo is called from bar.ts:3');
+		await runSubtask(base);
+		expect(loopOptions().maxIterations).toBe(200);
 	});
 
 	it('passes each model call’s usage up', async () => {

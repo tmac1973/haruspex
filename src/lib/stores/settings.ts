@@ -1121,6 +1121,12 @@ export interface AppSettings {
 	 */
 	codeSubtasks: 'off' | 'read' | 'write';
 	/**
+	 * Code tab: the most model rounds a subtask (`delegate`'s child) takes
+	 * before it has to report, 5–200. Its one nudge pass gets its own 15 on
+	 * top. Profiled children (`delegate_3d`) keep their own limit.
+	 */
+	codeSubtaskMaxRounds: number;
+	/**
 	 * Windows: run the agent's commands in a Windows folder with the
 	 * Microsoft Store's PowerShell 7 when it is the only PowerShell 7,
 	 * rather than Windows PowerShell 5.1. Windows starts it outside the
@@ -1357,6 +1363,7 @@ const defaults: AppSettings = {
 	shellMaxIterations: 40,
 	codeBgLogCapMb: 5,
 	codeSubtasks: 'read',
+	codeSubtaskMaxRounds: 25,
 	codeStorePowershell: false,
 	homeSeeded: false,
 	codeLastRoot: '',

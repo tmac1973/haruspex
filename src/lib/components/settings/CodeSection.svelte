@@ -17,6 +17,7 @@
 	let codePrFixTries = $state(getSettings().codePrFixTries);
 	let codeBgLogCapMb = $state(getSettings().codeBgLogCapMb);
 	let codeSubtasks = $state(getSettings().codeSubtasks);
+	let codeSubtaskMaxRounds = $state(getSettings().codeSubtaskMaxRounds);
 	let codeStorePowershell = $state(getSettings().codeStorePowershell);
 	let codeCustomSystemPrompt = $state(getSettings().codeCustomSystemPrompt);
 	/** Windows: what the agent's PowerShell is; the Store option shows only where it applies. */
@@ -47,6 +48,10 @@
 	}
 	function persistSubtasks() {
 		updateSettings({ codeSubtasks });
+	}
+	function persistSubtaskRounds() {
+		codeSubtaskMaxRounds = clampInt(codeSubtaskMaxRounds, 5, 200);
+		updateSettings({ codeSubtaskMaxRounds });
 	}
 	const customSystemPromptPlaceholder = 'e.g. "Prefer small commits. Use pnpm, not npm."';
 	function persistCustomSystemPrompt() {
@@ -131,6 +136,28 @@
 	</label>
 	<p class="help">Let the agent hand parts of a task to sub-agents.</p>
 </section>
+
+{#if codeSubtasks !== 'off'}
+	<section class="settings-section">
+		<h2>Subtask steps</h2>
+		<label
+			class="row"
+			title="Each model call a sub-agent makes is a step. At the limit it stops and reports what it has. Raise it if subtasks run out before they finish. The 3D delegate has its own limit in Settings → Code → Helpers → 3D. 5–200."
+		>
+			<input
+				type="number"
+				min="5"
+				max="200"
+				step="5"
+				bind:value={codeSubtaskMaxRounds}
+				onblur={persistSubtaskRounds}
+				onkeydown={(e) => e.key === 'Enter' && persistSubtaskRounds()}
+			/>
+			<span>steps</span>
+		</label>
+		<p class="help">How many steps a subtask takes before it has to report.</p>
+	</section>
+{/if}
 
 <HelpersSection />
 

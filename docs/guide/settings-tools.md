@@ -38,6 +38,7 @@ The coding agent in the Code tab and the Shell's Full access.
 - **Max steps per task**: 40.
 - **Auto-fix tries**: 3 Auto-fix turns per problem on a session's PR. See the `code-prs` page.
 - **Subtasks**: Read only, Read and write, or Off. See the `code-subtasks` page.
+- **Subtask steps**: 25 per subtask, 5 to 200. Shown unless Subtasks is Off.
 - **Background log size**: 5 MB per process.
 - **Additional system prompt**: empty.
 - **Auto-approve commands**: off.
