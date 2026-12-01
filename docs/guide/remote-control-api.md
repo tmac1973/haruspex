@@ -23,9 +23,9 @@ Send the token as `Authorization: Bearer <token>`, and trust the certificate: sa
 
 A session's controls: `session.close` (stops its turn and processes; stays saved), `session.delete` (its worktree stays), `session.fork` (`index` of a message; `mode` `worktree` for its own worktree), `session.rewind` (`index`; cuts it back there in place, putting files back unless `restoreFiles` is false; `overwrite` names changed ones to restore too; `dryRun` lists them), `session.rename`, `session.effort` (`low` to `xhigh`, or null for Settings), `session.model` (`{baseUrl, modelId, apiKeyId}` or null) and `session.stopBackground` (`processId`). A chat's: `chat.delete`, `chat.rename`, `chat.memory` (`enabled`), `chat.folder` (`path` or null; `id`, else the open chat) and `chat.rewind` (`keep`: messages that stay; then `chat.send` or `chat.retry`).
 
-Models: `models.list` names the Settings model, the saved remote options and `servers`, and the API keys; `models.probe` (`baseUrl`, `apiKeyId`) lists a server's models. Keys go by id, never by value.
+Models: `models.list` names the Settings model, the saved remote options and `servers`, and the API keys; `models.probe` (`baseUrl`, `apiKeyId`) lists a server's models. Keys go by id, never by value, and only to a server they're saved with.
 
-`session.send` and `chat.send` take `images`, a list of up to 8 hashes from `/api/v1/upload`; a message can be pictures alone. A message starting with `/name` runs as it does in the input box: a skill goes with the message, and a built-in such as `/new` answers `{"handled":true}` with its `note` or new `id`, sending nothing. Mid-turn, a send steers and a `/name` is just text.
+`session.send` and `chat.send` take `images`, a list of up to 8 hashes from `/api/v1/upload`; a message can be pictures alone. A message starting with `/name` runs as in the input box: a skill goes with the message, and a built-in such as `/new` answers `{"handled":true}` with its `note` or new `id`, sending nothing. Mid-turn, a send steers and a `/name` is just text.
 
 ## Jobs
 
@@ -42,9 +42,9 @@ Events, for each run going now: `job-run` when its status or steps change, `job-
 ## Watching the app
 
 - `debug.tail`: the debug log's newest lines (`lines`, default 200, at most 2000), or those after `since`, the `next` it answered. `contains` filters them. `window` picks a window's log (`main` by default). Secrets and URL queries are blanked.
-- `inference.queue`: who holds a model slot and who is waiting, on which lane.
+- `inference.queue`: who holds a model slot and who waits, per lane.
 - `tasks.list`: the background tasks, or one owner's (`chat:<id>`, `code:<id>`). `tasks.cancel` (`taskId`) stops one.
-- `home.cards`: Home's cards in order, each with `title`, `size` and `payload`.
+- `home.cards`: Home's cards, each with `title`, `size` and `payload`.
 
 Events: `task` when a background task changes; `home-card` (`cardId`) when a card changes.
 
@@ -53,7 +53,7 @@ Events: `task` when a background task changes; `home-card` (`cardId`) when a car
 - `settings.get`: every setting, or `keys` for a few. Secrets and MCP args come back blank, URLs without login or query (`redacted` lists them).
 - `settings.patch` with `patch`: objects merge key by key, so `{"patch":{"inferenceBackend":{"mode":"remote"}}}` keeps the rest of `inferenceBackend`. Misspelt names and wrong types are refused.
 
-A patch can't set a secret, the API keys, Settings → Integrations (accounts), Settings → MCP servers, Settings → Remote control or Settings → Guest chat. Most changes apply at the next turn. A patch doesn't start the model server, but probes an added image or video model.
+A patch can't set a secret, the API keys, Settings → Integrations (accounts), Settings → MCP servers, Settings → Remote control or Settings → Guest chat. Most apply at the next turn. A patch doesn't start the model server; it probes an added image or video model.
 
 ## Lean mode
 

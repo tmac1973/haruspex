@@ -15,6 +15,7 @@ import {
 } from '#lib/stores/settings.ts';
 import { listServers, modelFacts, serverKeyId, serverLabel } from '#lib/stores/savedServers.ts';
 import type { ModelsOp } from '#lib/engine/types.ts';
+import { assertKeyBound } from '#lib/engine/keyBinding.ts';
 
 /** A stashed remote option, with its key and context from its saved server. */
 const profileOut = (inf: InferenceBackendConfig, p: RemoteProfile | undefined) =>
@@ -66,6 +67,7 @@ export async function dispatchModels(op: ModelsOp): Promise<unknown> {
 			if (op.apiKeyId && !getApiKeys().some((k) => k.id === op.apiKeyId)) {
 				throw new Error(`no API key ${op.apiKeyId}: see models.list`);
 			}
+			assertKeyBound(op.apiKeyId, baseUrl);
 			const found = await probeInferenceServer(baseUrl, op.apiKeyId ?? null);
 			return {
 				baseUrl: found.base_url,

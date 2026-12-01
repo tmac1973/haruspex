@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	open: [] as Array<Record<string, unknown>>,
@@ -17,6 +17,7 @@ vi.mock('#lib/stores/code.svelte.ts', () => ({
 vi.mock('#lib/code/db.ts', () => ({ updateCodeSessionMeta: mocks.updateMeta }));
 
 import { dispatchSession } from './sessions.ts';
+import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 
 function session(id: string) {
 	const s = {
@@ -135,6 +136,16 @@ describe('session controls', () => {
 	it('sets the model with a key by id, and refuses an inline key', async () => {
 		const s = session('a');
 		mocks.open = [s];
+		const inf = getSettings().inferenceBackend;
+		updateSettings({
+			inferenceBackend: {
+				...inf,
+				remoteServers: [
+					{ url: 'http://box:3000', name: '', apiKeyId: 'k1', hidden: false, models: {} }
+				]
+			}
+		});
+		onTestFinished(() => updateSettings({ inferenceBackend: inf }));
 		await dispatchSession({
 			type: 'session.model',
 			id: 'a',
@@ -153,6 +164,27 @@ describe('session controls', () => {
 		).rejects.toThrow('server address');
 		await dispatchSession({ type: 'session.model', id: 'a', model: null });
 		expect(s.backend).toBeNull();
+	});
+
+	it("refuses a key with a server it isn't saved for, and keeps the session's own pairing", async () => {
+		const s = session('a');
+		mocks.open = [s];
+		await expect(
+			dispatchSession({
+				type: 'session.model',
+				id: 'a',
+				model: { baseUrl: 'http://elsewhere:9000', apiKeyId: 'k1' }
+			})
+		).rejects.toThrow("API key k1 isn't saved for http://elsewhere:9000");
+		expect(s.backend).toBeNull();
+		// A pairing the session already holds was made on the computer.
+		s.backend = { baseUrl: 'http://own:1', apiKeyId: 'k2' };
+		await dispatchSession({
+			type: 'session.model',
+			id: 'a',
+			model: { baseUrl: 'http://own:1/', modelId: 'm', apiKeyId: 'k2' }
+		});
+		expect(s.backend).toEqual({ baseUrl: 'http://own:1', modelId: 'm', apiKeyId: 'k2' });
 	});
 
 	it("stops one of the session's own background processes, and no other", async () => {
