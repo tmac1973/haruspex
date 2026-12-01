@@ -34,7 +34,13 @@ registerTool({
 		const family = ctx.deferredTools?.find((f) => f.id === id);
 		if (family) return toolResult(familyResult(family));
 		const offered = ctx.deferredTools?.map((f) => f.id).join(', ') || 'none';
-		const hint = TURN_ON[id] ? ` ${TURN_ON[id]}` : '';
+		const mcpHint =
+			id.startsWith('mcp:') && ctx.interactive && !ctx.subtask && !(ctx.shellMode && !ctx.codeMode)
+				? ctx.codeMode && !ctx.shellMode
+					? ' The user can turn this server on in the session’s Extras menu (or Settings → MCP servers).'
+					: ' The user can enable it in Settings → MCP servers.'
+				: '';
+		const hint = TURN_ON[id] ? ` ${TURN_ON[id]}` : mcpHint;
 		return toolResult(
 			toolError(
 				`The ${id || '(no family)'} tools are not available in this conversation.${hint} Families you can load: ${offered}.`

@@ -87,6 +87,20 @@ describe('code session wrappers', () => {
 		warn.mockRestore();
 	});
 
+	it('decodes the MCP server list, and treats a broken one as the defaults', async () => {
+		vi.mocked(invoke).mockResolvedValueOnce(row({ mcp_servers: '["mcp-1","mcp-2"]' }));
+		expect((await loadCodeSession('s1')).mcpServers).toEqual(['mcp-1', 'mcp-2']);
+		vi.mocked(invoke).mockResolvedValueOnce(row());
+		expect((await loadCodeSession('s1')).mcpServers).toBeNull();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		for (const bad of ['not json', '{"a":1}', '[1,2]']) {
+			vi.mocked(invoke).mockResolvedValueOnce(row({ mcp_servers: bad }));
+			expect((await loadCodeSession('s1')).mcpServers).toBeNull();
+		}
+		expect(warn).toHaveBeenCalledTimes(3);
+		warn.mockRestore();
+	});
+
 	it('loads by id, treating an unparseable backend as the global one', async () => {
 		vi.mocked(invoke).mockResolvedValueOnce(row({ backend: 'not json' }));
 		const rec = await loadCodeSession('s1');
@@ -168,6 +182,16 @@ describe('code session wrappers', () => {
 		expect(invoke).toHaveBeenLastCalledWith('code_session_update_meta', {
 			id: 's1',
 			patch: { helpers: '["three"]' }
+		});
+		await updateCodeSessionMeta('s1', { mcpServers: ['mcp-1'] });
+		expect(invoke).toHaveBeenLastCalledWith('code_session_update_meta', {
+			id: 's1',
+			patch: { mcpServers: '["mcp-1"]' }
+		});
+		await updateCodeSessionMeta('s1', { mcpServers: null });
+		expect(invoke).toHaveBeenLastCalledWith('code_session_update_meta', {
+			id: 's1',
+			patch: { mcpServers: null }
 		});
 	});
 

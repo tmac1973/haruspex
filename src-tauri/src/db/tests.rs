@@ -2714,6 +2714,32 @@ fn code_session_helper_config_is_patched_apart_and_follows_a_fork() {
 }
 
 #[test]
+fn code_session_mcp_servers_is_patched_apart_and_follows_a_fork() {
+    let db = test_db();
+    let dir = TempDir::new("mcp-servers");
+    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    // Unset: Settings → MCP servers Code defaults.
+    assert_eq!(s.mcp_servers, None);
+
+    let servers = r#"["mcp-github","mcp-blender"]"#;
+    let patch: CodeSessionMetaPatch =
+        serde_json::from_value(serde_json::json!({ "mcpServers": servers })).unwrap();
+    db.update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.load_code_session(&s.id).unwrap();
+    assert_eq!(row.mcp_servers.as_deref(), Some(servers));
+    // Helpers and helper_config are left alone.
+    assert_eq!(row.helpers, None);
+    assert_eq!(row.helper_config, None);
+
+    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    assert_eq!(fork.mcp_servers.as_deref(), Some(servers));
+
+    let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"mcpServers":null}"#).unwrap();
+    db.update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(db.load_code_session(&s.id).unwrap().mcp_servers, None);
+}
+
+#[test]
 fn fork_thread_drops_the_usage_count() {
     let thread = serde_json::json!({
         "version": 1,

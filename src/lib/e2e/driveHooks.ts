@@ -37,6 +37,7 @@ import { getActiveChatSource } from '#lib/stores/activeChatSource.svelte.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { mcpState, startMcpServer, statusLabel } from '#lib/stores/mcpServers.svelte.ts';
 import {
+	DEFAULT_MCP_ACCESS,
 	getSettings,
 	setMcpServers,
 	updateSettings,
@@ -280,7 +281,8 @@ export function installDriveHooks(): void {
 				toolEnabled: Object.fromEntries(tools.map((t) => [t, true])),
 				proxyUse: 'never',
 				setupComplete: true,
-				addonProjects: []
+				addonProjects: [],
+				access: { ...DEFAULT_MCP_ACCESS }
 			};
 			setMcpServers([config]);
 			await startMcpServer(config, null);

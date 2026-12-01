@@ -11,7 +11,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { onMount, onDestroy } from 'svelte';
-	import { getSettings, setMcpServers } from '#lib/stores/settings.ts';
+	import { DEFAULT_MCP_ACCESS, getSettings, setMcpServers } from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
 	import { storeCustomEnv, storeMcpSecret } from '#lib/stores/mcpSecrets.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
@@ -111,7 +111,8 @@
 				proxyUse: 'auto',
 				// An entry with no setup steps is ready immediately; one with
 				// steps is not startable until the wizard says so.
-				setupComplete: entry.setup.length === 0
+				setupComplete: entry.setup.length === 0,
+				access: { ...DEFAULT_MCP_ACCESS }
 			};
 			persist([...servers, server]);
 			void loadInstalledManifests([server]);
@@ -139,7 +140,8 @@
 			secrets: {},
 			toolEnabled: {},
 			proxyUse: 'auto',
-			setupComplete: true
+			setupComplete: true,
+			access: { ...DEFAULT_MCP_ACCESS }
 		};
 		persist([...servers, server]);
 		showCatalog = false;
@@ -161,7 +163,8 @@
 			toolEnabled: {},
 			proxyUse: 'auto',
 			// No catalog entry means no setup steps to complete.
-			setupComplete: true
+			setupComplete: true,
+			access: { ...DEFAULT_MCP_ACCESS }
 		};
 		server = await storeCustomEnv(server, env);
 		persist([...servers, server]);
@@ -189,7 +192,8 @@
 			toolEnabled: {},
 			proxyUse: 'auto',
 			// Nothing to install and no setup steps, so it is ready at once.
-			setupComplete: true
+			setupComplete: true,
+			access: { ...DEFAULT_MCP_ACCESS }
 		};
 		// The pasted credential is a secret like any other, under the key the
 		// backend reads, and kept out of the settings like the rest.

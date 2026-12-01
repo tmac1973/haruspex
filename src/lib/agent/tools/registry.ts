@@ -15,7 +15,12 @@ import {
 } from '#lib/stores/settings.ts';
 // The predicate, not the tool module — mcp.ts registers THROUGH this file, so
 // importing it here would be a cycle. Same reason as memoryActive() below.
-import { isMcpToolEnabled } from '#lib/agent/tools/_mcpNames.ts';
+import {
+	allowedMcpServerIds,
+	isMcpToolAllowed,
+	isMcpToolEnabled,
+	mcpAccessRefusal
+} from '#lib/agent/tools/_mcpNames.ts';
 // The predicate, not the tool module: remember.ts registers THROUGH this
 // file, so importing it here would be a cycle.
 import { memoryActive } from '#lib/stores/memory.svelte.ts';
@@ -148,6 +153,8 @@ interface ToolFilterOpts {
 	helpers: Set<string>;
 	/** The session's own helper settings (`ToolSchemaOpts.codeHelperConfig`). */
 	helperConfig: SessionHelperConfig | null;
+	/** Master-enabled MCP server ids allowed on this turn. */
+	mcpServers: Set<string>;
 	/** A subtask's turn (`delegate`'s child): see `SUBTASK_EXCLUDED`. */
 	subtask: boolean;
 	/** The helpers whose tools a subtask may still have (`ToolSchemaOpts.subtaskHelpers`). */
@@ -295,13 +302,13 @@ function shouldIncludeCodeTool(reg: ToolRegistration, opts: ToolFilterOpts): boo
 	// this dialog look wrong" is a question about pixels — and it carries the
 	// same toggle either way.
 	if (reg.category === 'desktop') return opts.screenCapture;
-	// An MCP server is a capability the user configured, not a Chat feature.
-	// Blender and Godot are the obvious cases — driving an editor is *more*
-	// useful with a repo open than it is in Chat — and the per-tool switches in
-	// Settings → MCP already decide which tools the model sees. Same rule as
-	// Chat, deliberately: a server enabled in one place should not silently
-	// vanish in the other.
-	if (reg.category === 'mcp') return isMcpToolEnabled(name);
+	// MCP tools are scoped by surface (Code tab vs Shell Full access) and, in
+	// Code sessions, by the session's Extras selection; read-only Code sessions
+	// restrict them to tools annotated `readOnlyHint: true`.
+	if (reg.category === 'mcp') {
+		if (opts.codeReadOnly && reg.readOnly !== true) return false;
+		return isMcpToolAllowed(name, opts.mcpServers);
+	}
 	// Art for the project, written into it. Chat's `generate_image` is for
 	// pictures in an answer, so it stays out. Offered without an image
 	// backend too: a texture is drawn by code, and the tool says what the
@@ -371,10 +378,9 @@ function shouldIncludeChatTool(reg: ToolRegistration, opts: ToolFilterOpts): boo
 	// make_asset writes into a project; Chat has no project.
 	if (name === 'make_asset') return false;
 	if (reg.category === 'sandbox' && !opts.sandboxEnabled) return false;
-	// MCP tools are per-tool switchable, so the category alone is not the
-	// answer; see isMcpToolEnabled for how an explicit choice beats the
-	// catalog default.
-	if (reg.category === 'mcp' && !isMcpToolEnabled(name)) return false;
+	// MCP tools are gated by master enablement, per-tool switches, and Chat
+	// surface access (plus interactive presence via `opts.mcpServers`).
+	if (reg.category === 'mcp' && !isMcpToolAllowed(name, opts.mcpServers)) return false;
 	if (opts.deepResearch && name === 'fetch_url') return false;
 	if (!opts.visionSupported && reg.requiresVision) return false;
 	return true;
@@ -407,7 +413,8 @@ function subtaskExcludes(reg: ToolRegistration, subtaskHelpers: Set<string>): bo
 		reg.category === 'interaction' ||
 		reg.category === 'desktop' ||
 		reg.category === 'camera' ||
-		reg.category === 'job-proposal'
+		reg.category === 'job-proposal' ||
+		reg.category === 'mcp'
 	);
 }
 
@@ -477,6 +484,11 @@ export interface ToolSchemaOpts {
 	codeHelpers?: string[] | null;
 	/** The Code tab session's own helper settings; null or undefined: Settings. */
 	codeHelperConfig?: SessionHelperConfig | null;
+	/**
+	 * The Code tab session's MCP server allowlist; null or undefined: the
+	 * servers with Code enabled in Settings → MCP servers.
+	 */
+	codeMcpServers?: string[] | null;
 	/** A subtask's turn: no `delegate`, and nothing that needs the user. */
 	subtask?: boolean;
 	/**
@@ -554,7 +566,8 @@ export function offeredSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 			}
 			// Sending, and writing a skill, are reviewed by a person at the
 			// keyboard, and an allowlisted turn is a job's: no allowlist can
-			// grant them.
+			// grant them. Master-disabled MCP tools never leak via an allowlist.
+			if (reg.category === 'mcp' && !isMcpToolEnabled(name)) continue;
 			if (
 				allow.has(name) &&
 				name !== 'email_compose' &&
@@ -578,6 +591,13 @@ export function offeredSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 		codeRemote: opts.codeRemote ?? false,
 		helpers: new Set(sessionHelpers(opts.codeHelpers).map((h) => h.id)),
 		helperConfig: opts.codeHelperConfig ?? null,
+		mcpServers: allowedMcpServerIds({
+			interactive,
+			codeMode: opts.codeMode ?? false,
+			shellMode: opts.shellMode ?? false,
+			subtask: opts.subtask ?? false,
+			codeMcpServers: opts.codeMcpServers
+		}),
 		subtask: opts.subtask ?? false,
 		subtaskHelpers: new Set(opts.subtaskHelpers),
 		hasEmail: hasEnabledEmailAccount(),
@@ -1005,12 +1025,12 @@ async function runTool(
 
 	// Same hard gate again, for MCP. Identical reasoning to the two above, and
 	// it matters more here: an MCP tool can reach a third-party service and
-	// change something there, so a tool the user switched off must not run
-	// because a small model guessed its name from the ones it *was* offered.
-	if (reg.category === 'mcp' && !isMcpToolEnabled(name)) {
-		return toolResult(
-			toolError(`${name} is switched off. The user can enable it in Settings → MCP servers.`)
-		);
+	// change something there, so a tool switched off globally, for this surface,
+	// or mid-session in a Code session must not run if the model guesses or
+	// repeats its name from history.
+	if (reg.category === 'mcp') {
+		const refusal = mcpAccessRefusal(name, reg.readOnly === true, ctx);
+		if (refusal) return toolResult(toolError(refusal));
 	}
 
 	// Guard: fs/exec tools require a working directory in Chat/Code mode. In

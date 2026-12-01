@@ -65,11 +65,13 @@ function server(id: string, over: Partial<McpServerConfig> = {}): McpServerConfi
 		proxyUse: 'auto',
 		setupComplete: true,
 		addonProjects: [],
+		access: { chat: true, code: true, shell: false },
 		...over
 	};
 }
 
-const ctx = makeToolContext;
+const ctx = (over: Parameters<typeof makeToolContext>[0] = {}) =>
+	makeToolContext({ interactive: true, ...over });
 
 function complete(text: string): McpCallOutcome {
 	return {
@@ -157,7 +159,7 @@ describe('dynamic registration', () => {
 
 	it('exposes the server schema untouched', () => {
 		registerMcpTools(SERVER, 'One', [tool('search')], ['search']);
-		const schema = getToolSchemas({ hasWorkingDir: false }).find(
+		const schema = getToolSchemas({ hasWorkingDir: false, interactive: true }).find(
 			(s) => s.function.name === 'mcp__srv-1__search'
 		);
 		expect(schema?.function.parameters).toEqual({
@@ -170,7 +172,9 @@ describe('dynamic registration', () => {
 describe('per-tool enablement', () => {
 	it('exposes the catalog defaults and hides the rest', () => {
 		registerMcpTools(SERVER, 'One', [tool('a'), tool('b')], ['a']);
-		const names = getToolSchemas({ hasWorkingDir: false }).map((s) => s.function.name);
+		const names = getToolSchemas({ hasWorkingDir: false, interactive: true }).map(
+			(s) => s.function.name
+		);
 		expect(names).toContain('mcp__srv-1__a');
 		expect(names).not.toContain('mcp__srv-1__b');
 	});
@@ -178,7 +182,9 @@ describe('per-tool enablement', () => {
 	it('lets an explicit choice beat the catalog default in both directions', () => {
 		registerMcpTools(SERVER, 'One', [tool('a'), tool('b')], ['a']);
 		setMcpServers([server(SERVER, { toolEnabled: { a: false, b: true } }), server(OTHER)]);
-		const names = getToolSchemas({ hasWorkingDir: false }).map((s) => s.function.name);
+		const names = getToolSchemas({ hasWorkingDir: false, interactive: true }).map(
+			(s) => s.function.name
+		);
 		expect(names).not.toContain('mcp__srv-1__a');
 		expect(names).toContain('mcp__srv-1__b');
 	});
@@ -189,7 +195,7 @@ describe('per-tool enablement', () => {
 		// previously had no MCP branch at all, so every server silently
 		// vanished in the Shell tab.
 		registerMcpTools(SERVER, 'One', [tool('a'), tool('b')], ['a']);
-		const code = getToolSchemas({ hasWorkingDir: true, codeMode: true }).map(
+		const code = getToolSchemas({ hasWorkingDir: true, codeMode: true, interactive: true }).map(
 			(s) => s.function.name
 		);
 		expect(code).toContain('mcp__srv-1__a');
@@ -200,7 +206,7 @@ describe('per-tool enablement', () => {
 	it('honours an explicit per-tool choice in Code mode too', () => {
 		registerMcpTools(SERVER, 'One', [tool('a'), tool('b')], ['a']);
 		setMcpServers([server(SERVER, { toolEnabled: { a: false, b: true } }), server(OTHER)]);
-		const code = getToolSchemas({ hasWorkingDir: true, codeMode: true }).map(
+		const code = getToolSchemas({ hasWorkingDir: true, codeMode: true, interactive: true }).map(
 			(s) => s.function.name
 		);
 		expect(code).not.toContain('mcp__srv-1__a');
@@ -211,7 +217,7 @@ describe('per-tool enablement', () => {
 		// Code mode off in the Shell tab is a deliberately narrow assistant;
 		// this is the one surface MCP should not appear on.
 		registerMcpTools(SERVER, 'One', [tool('a')], ['a']);
-		const shell = getToolSchemas({ hasWorkingDir: true, shellMode: true }).map(
+		const shell = getToolSchemas({ hasWorkingDir: true, shellMode: true, interactive: true }).map(
 			(s) => s.function.name
 		);
 		expect(shell).not.toContain('mcp__srv-1__a');
@@ -452,7 +458,11 @@ describe('multi round-trip requests', () => {
 		// the failure ask_user_question already refuses to have.
 		registerMcpTools(SERVER, 'One', [askingTool], ['plan']);
 		vi.mocked(invoke).mockResolvedValue(inputRequired('state-1'));
-		const out = await executeTool('mcp__srv-1__plan', {}, ctx());
+		const out = await executeTool(
+			'mcp__srv-1__plan',
+			{},
+			ctx({ interactive: false, toolAllowlist: new Set(['mcp__srv-1__plan']) })
+		);
 		expect(out.result).toContain('nobody is available');
 		expect(invoke).toHaveBeenCalledTimes(1);
 	});

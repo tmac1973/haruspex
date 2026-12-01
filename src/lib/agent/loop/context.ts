@@ -193,6 +193,8 @@ export interface LoopContext {
 	codeRemote: boolean;
 	codeWriteGuard?: ToolContext['codeWriteGuard'];
 	codeEffort: string | null;
+	codeMcpServers: string[] | null;
+	toolAllowlist?: ReadonlySet<string>;
 	subtask?: ToolContext['subtask'];
 	subtasksStartedThisTurn: { count: number };
 	/** How many `haruspex_feedback` reports this turn has made (capped). */
@@ -382,6 +384,8 @@ export function buildLoopContext(options: AgentLoopOptions): LoopContext {
 		codeRemote: options.codeRemote ?? false,
 		codeWriteGuard: options.codeWriteGuard,
 		codeEffort: options.codeEffort ?? null,
+		codeMcpServers: options.codeMcpServers ?? null,
+		toolAllowlist: options.toolAllowlist ? new Set(options.toolAllowlist) : undefined,
 		subtask: options.subtask,
 		subtasksStartedThisTurn: { count: 0 },
 		feedbackThisTurn: { count: 0 },

@@ -541,6 +541,63 @@
 		/>
 	{/if}
 
+	<div class="access-section">
+		<span class="access-label">Available in</span>
+		<div class="access-checks">
+			<label
+				class="access-check"
+				title="Expose this server's tools in interactive Chat turns (off in Lean mode)."
+			>
+				<input
+					type="checkbox"
+					checked={config.access.chat}
+					onchange={(e) =>
+						onchange({
+							...config,
+							access: { ...config.access, chat: e.currentTarget.checked }
+						})}
+				/>
+				<span>Chat</span>
+			</label>
+			<label
+				class="access-check"
+				title="Default for new Code sessions. Individual sessions can override this in their Extras menu."
+			>
+				<input
+					type="checkbox"
+					checked={config.access.code}
+					onchange={(e) =>
+						onchange({
+							...config,
+							access: { ...config.access, code: e.currentTarget.checked }
+						})}
+				/>
+				<span>Code</span>
+			</label>
+			<label
+				class="access-check"
+				title="Expose this server's tools in Shell tabs switched to Full access. Read-only Shell never uses MCP tools."
+			>
+				<input
+					type="checkbox"
+					checked={config.access.shell}
+					onchange={(e) =>
+						onchange({
+							...config,
+							access: { ...config.access, shell: e.currentTarget.checked }
+						})}
+				/>
+				<span>Shell (Full access)</span>
+			</label>
+		</div>
+		<p class="access-hint">
+			Code sessions can override this in their Extras menu.{entry?.id === 'github' ||
+			entry?.id === 'github-hosted'
+				? ' Home cards and PR badges still use GitHub while this server is enabled.'
+				: ''}
+		</p>
+	</div>
+
 	<label class="proxy-choice">
 		Proxy
 		<select
@@ -557,6 +614,7 @@
 
 	{#if showTools}
 		<McpToolList
+			server={config}
 			tools={runtime.tools}
 			toolEnabled={config.toolEnabled as Record<string, boolean>}
 			defaultTools={installedDefaultTools(config.id, entry)}
@@ -673,6 +731,32 @@
 		display: flex;
 		gap: 0.5rem;
 		margin-top: 0.5rem;
+	}
+	.access-section {
+		margin-top: 0.5rem;
+		font-size: 0.9em;
+	}
+	.access-label {
+		display: inline-block;
+		margin-right: 0.6rem;
+		color: var(--text-secondary, #a8a29e);
+	}
+	.access-checks {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem;
+	}
+	.access-check {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		cursor: pointer;
+	}
+	.access-hint {
+		margin: 0.25rem 0 0;
+		font-size: 0.85em;
+		color: var(--text-secondary, #a8a29e);
 	}
 	.proxy-choice {
 		display: flex;

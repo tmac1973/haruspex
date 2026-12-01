@@ -239,6 +239,8 @@ export interface AgentLoopOptions {
 	codeHelpers?: string[] | null;
 	/** The Code session's own helper settings; see ToolSchemaOpts.codeHelperConfig. */
 	codeHelperConfig?: SessionHelperConfig | null;
+	/** The Code session's MCP server allowlist; see ToolSchemaOpts.codeMcpServers. */
+	codeMcpServers?: string[] | null;
 	/** The turn is a subtask's; see ToolContext.subtask. */
 	subtask?: { depth: 1 };
 	/** Helpers whose tools the subtask may have; see ToolSchemaOpts.subtaskHelpers. */

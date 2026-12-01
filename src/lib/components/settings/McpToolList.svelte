@@ -6,12 +6,15 @@
 	 * is where the user can act on it: the sentence says "turn off the ones you
 	 * do not need below", and below is this list.
 	 */
+	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import type { McpToolDescriptor } from '#lib/ipc/gen/McpToolDescriptor.ts';
 	import { getToolSchemas } from '#lib/agent/tools/index.ts';
-	import { evaluateToolBudget } from '#lib/agent/mcpBudget.ts';
+	import { evaluateServerToolBudget, serverBudgetSurfaces } from '#lib/agent/mcpBudget.ts';
 	import { activeModelId } from '#lib/lean/recommend.ts';
+	import { getLiveSettings } from '#lib/stores/settings.ts';
 
 	interface Props {
+		server: McpServerConfig;
 		tools: McpToolDescriptor[];
 		/** Explicit per-tool decisions; absent means "use the catalog default". */
 		toolEnabled: Record<string, boolean>;
@@ -20,7 +23,7 @@
 		onchange: (toolEnabled: Record<string, boolean>) => void;
 	}
 
-	const { tools, toolEnabled, defaultTools, onchange }: Props = $props();
+	const { server, tools, toolEnabled, defaultTools, onchange }: Props = $props();
 
 	function isEnabled(name: string): boolean {
 		const explicit = toolEnabled[name];
@@ -43,16 +46,20 @@
 
 	const hasOverrides = $derived(Object.keys(toolEnabled).length > 0);
 
-	// Judged against the whole exposed toolset, not just this server's: the
-	// model's context carries all of them, and a per-server count would call
-	// three servers of ten tools each fine.
-	const budget = $derived(
-		evaluateToolBudget({
-			schemas: getToolSchemas({ hasWorkingDir: false }),
+	// Judged against the worst-case surface this server is enabled on (or Code
+	// with this server enabled when all three defaults are unchecked).
+	const budget = $derived.by(() => {
+		void getLiveSettings();
+		const candidates = serverBudgetSurfaces(server).map(({ surface, opts }) => ({
+			surface,
+			schemas: getToolSchemas(opts)
+		}));
+		return evaluateServerToolBudget({
+			candidates,
 			modelId: activeModelId(),
 			modelLabel: activeModelId() ?? undefined
-		})
-	);
+		});
+	});
 
 	function badges(tool: McpToolDescriptor): string[] {
 		const a = tool.annotations;

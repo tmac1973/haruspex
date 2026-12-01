@@ -14,6 +14,7 @@
  */
 
 import type { ToolDefinition } from '#lib/api.ts';
+import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import { estimateTokens } from '#lib/agent/contextBudget.ts';
 
 /**
@@ -113,5 +114,110 @@ export function evaluateToolBudget(args: {
 			? `${toolCount} tools enabled (~${estimatedTokens.toLocaleString()} tokens per request). ` +
 				`${modelLabel} selects reliably up to about ${maxTools}.`
 			: null
+	};
+}
+
+export interface SurfaceBudgetQuery {
+	surface: string;
+	opts: {
+		hasWorkingDir: boolean;
+		interactive: true;
+		codeMode?: boolean;
+		shellMode?: boolean;
+		codeMcpServers?: string[];
+	};
+}
+
+/**
+ * Which surfaces a server's tool-budget check should evaluate.
+ * Evaluates every surface enabled in `server.access`, or falls back to a Code
+ * turn with `[server.id]` when all three defaults are unchecked.
+ */
+export function serverBudgetSurfaces(
+	server: Pick<McpServerConfig, 'id' | 'access'>
+): SurfaceBudgetQuery[] {
+	const out: SurfaceBudgetQuery[] = [];
+	if (server.access.chat) {
+		out.push({ surface: 'Chat', opts: { hasWorkingDir: false, interactive: true } });
+	}
+	if (server.access.code) {
+		out.push({ surface: 'Code', opts: { hasWorkingDir: true, interactive: true, codeMode: true } });
+	}
+	if (server.access.shell) {
+		out.push({
+			surface: 'Shell (Full access)',
+			opts: { hasWorkingDir: true, interactive: true, codeMode: true, shellMode: true }
+		});
+	}
+	if (out.length === 0) {
+		out.push({
+			surface: 'Code',
+			opts: {
+				hasWorkingDir: true,
+				interactive: true,
+				codeMode: true,
+				codeMcpServers: [server.id]
+			}
+		});
+	}
+	return out;
+}
+
+export interface SurfaceBudgetCandidate {
+	surface: string;
+	schemas: ToolDefinition[];
+}
+
+export interface SurfaceToolBudget extends ToolBudget {
+	/** The surface that produced the largest tool count, when over budget. */
+	surface: string | null;
+}
+
+/**
+ * Evaluate tool budgets across candidate surfaces and report the worst-case
+ * surface (largest tool count, breaking ties by larger token estimate).
+ */
+export function evaluateServerToolBudget(args: {
+	candidates: SurfaceBudgetCandidate[];
+	modelId: string | null | undefined;
+	modelLabel?: string;
+}): SurfaceToolBudget {
+	if (args.candidates.length === 0) {
+		const empty = evaluateToolBudget({
+			schemas: [],
+			modelId: args.modelId,
+			modelLabel: args.modelLabel
+		});
+		return { ...empty, surface: null };
+	}
+	let bestSurface = args.candidates[0].surface;
+	let best = evaluateToolBudget({
+		schemas: args.candidates[0].schemas,
+		modelId: args.modelId,
+		modelLabel: args.modelLabel
+	});
+	for (let i = 1; i < args.candidates.length; i++) {
+		const candidate = args.candidates[i];
+		const verdict = evaluateToolBudget({
+			schemas: candidate.schemas,
+			modelId: args.modelId,
+			modelLabel: args.modelLabel
+		});
+		if (
+			verdict.toolCount > best.toolCount ||
+			(verdict.toolCount === best.toolCount && verdict.estimatedTokens > best.estimatedTokens)
+		) {
+			best = verdict;
+			bestSurface = candidate.surface;
+		}
+	}
+	if (!best.overBudget) return { ...best, surface: null, warning: null };
+	return {
+		...best,
+		surface: bestSurface,
+		warning:
+			`${best.toolCount} tools enabled in ${bestSurface} ` +
+			`(~${best.estimatedTokens.toLocaleString()} tokens per request). ` +
+			`${best.modelLabel} selects reliably up to about ${best.maxTools}.`
 	};
 }

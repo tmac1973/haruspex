@@ -63,4 +63,9 @@ helpers: string | null,
  * JSON object of this session's own helper settings, keyed by helper id
  * (`{"3d":{"backend":…}}`); `null` means Settings → Code → Helpers.
  */
-helper_config: string | null, };
+helper_config: string | null, 
+/**
+ * JSON array of MCP server ids this session offers; `null` means the
+ * servers with Code enabled in Settings → MCP servers.
+ */
+mcp_servers: string | null, };

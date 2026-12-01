@@ -220,6 +220,8 @@ export async function executeToolCalls(
 				subtask: ctx.subtask,
 				subtasksStartedThisTurn: ctx.subtasksStartedThisTurn,
 				codeHelperConfig: options.codeHelperConfig ?? null,
+				codeMcpServers: ctx.codeMcpServers,
+				toolAllowlist: ctx.toolAllowlist,
 				transcript: () => ctx.messages,
 				feedbackThisTurn: ctx.feedbackThisTurn,
 				feedback: options.feedback,

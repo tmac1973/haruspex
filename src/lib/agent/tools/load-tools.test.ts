@@ -34,6 +34,45 @@ describe('load_tools', () => {
 		expect(loadedFamilies(asTool(out.result)).size).toBe(0);
 	});
 
+	it('points interactive turns at Settings → MCP servers or Code Extras for an unavailable MCP family', async () => {
+		const chat = await executeTool('load_tools', { family: 'mcp:srv-1' }, ctx([VIDEO]));
+		expect(chat.result).toContain('Settings → MCP servers');
+		expect(chat.result).not.toContain('Extras menu');
+
+		const code = await executeTool('load_tools', { family: 'mcp:srv-1' }, {
+			workingDir: '/work',
+			interactive: true,
+			codeMode: true,
+			shellMode: false,
+			deferredTools: [VIDEO]
+		} as ToolContext);
+		expect(code.result).toContain('Extras menu');
+
+		const nonInteractive = await executeTool('load_tools', { family: 'mcp:srv-1' }, {
+			workingDir: '/work',
+			interactive: false,
+			deferredTools: [VIDEO]
+		} as ToolContext);
+		expect(nonInteractive.result).not.toContain('Settings → MCP servers');
+
+		const subtask = await executeTool('load_tools', { family: 'mcp:srv-1' }, {
+			workingDir: '/work',
+			interactive: true,
+			subtask: { depth: 1 },
+			deferredTools: [VIDEO]
+		} as ToolContext);
+		expect(subtask.result).not.toContain('Settings → MCP servers');
+
+		const readOnlyShell = await executeTool('load_tools', { family: 'mcp:srv-1' }, {
+			workingDir: '/work',
+			interactive: true,
+			shellMode: true,
+			codeMode: false,
+			deferredTools: [VIDEO]
+		} as ToolContext);
+		expect(readOnlyShell.result).not.toContain('Settings → MCP servers');
+	});
+
 	it('loads nothing in a turn that does not defer', async () => {
 		const out = await executeTool('load_tools', { family: 'video' }, ctx());
 		expect(loadedFamilies(asTool(out.result)).size).toBe(0);

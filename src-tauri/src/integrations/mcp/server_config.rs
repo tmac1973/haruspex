@@ -102,6 +102,39 @@ fn is_env_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Which agent surfaces expose this server's tools by default.
+///
+/// Direct non-agent integrations (Home GitHub cards, Code PR badge) ignore
+/// these switches and follow the master `enabled` toggle alone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct McpServerAccess {
+    /// Interactive Chat turns (still excluded in Lean mode).
+    #[serde(default = "default_true")]
+    pub chat: bool,
+    /// Default for new Code sessions; individual sessions can override this.
+    #[serde(default = "default_true")]
+    pub code: bool,
+    /// Shell tabs switched to Full access. Read-only Shell never exposes MCP.
+    #[serde(default)]
+    pub shell: bool,
+}
+
+impl Default for McpServerAccess {
+    fn default() -> Self {
+        Self {
+            chat: true,
+            code: true,
+            shell: false,
+        }
+    }
+}
+
 /// A server the user has added.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -167,6 +200,10 @@ pub struct McpServerConfig {
     /// to show where it went and to offer another project.
     #[serde(default)]
     pub addon_projects: Vec<String>,
+
+    /// Per-surface exposure defaults (Chat, Code default, Shell Full access).
+    #[serde(default)]
+    pub access: McpServerAccess,
 }
 
 /// By hand, so a `{:?}` in a log or an error shows which secrets are set but
@@ -184,6 +221,7 @@ impl std::fmt::Debug for McpServerConfig {
             proxy_use,
             setup_complete,
             addon_projects,
+            access,
         } = self;
         let secrets: BTreeMap<&str, &str> = secrets
             .iter()
@@ -200,6 +238,7 @@ impl std::fmt::Debug for McpServerConfig {
             .field("proxy_use", proxy_use)
             .field("setup_complete", setup_complete)
             .field("addon_projects", addon_projects)
+            .field("access", access)
             .finish()
     }
 }
@@ -318,6 +357,7 @@ mod tests {
             proxy_use: crate::proxy::ProxyUse::Auto,
             setup_complete: true,
             addon_projects: Vec::new(),
+            access: McpServerAccess::default(),
         }
     }
 
@@ -485,5 +525,41 @@ mod tests {
         };
         let json = serde_json::to_value(&from_catalog).unwrap();
         assert_eq!(json["entryId"], "notion");
+    }
+
+    #[test]
+    fn access_defaults_for_legacy_and_partial_configs() {
+        let legacy = serde_json::json!({
+            "id": "abc",
+            "label": "GitHub",
+            "enabled": true,
+            "source": { "kind": "catalog", "entryId": "github" }
+        });
+        let parsed: McpServerConfig = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            parsed.access,
+            McpServerAccess {
+                chat: true,
+                code: true,
+                shell: false,
+            }
+        );
+
+        let partial = serde_json::json!({
+            "id": "abc",
+            "label": "GitHub",
+            "enabled": true,
+            "source": { "kind": "catalog", "entryId": "github" },
+            "access": { "shell": true }
+        });
+        let parsed_partial: McpServerConfig = serde_json::from_value(partial).unwrap();
+        assert_eq!(
+            parsed_partial.access,
+            McpServerAccess {
+                chat: true,
+                code: true,
+                shell: true,
+            }
+        );
     }
 }

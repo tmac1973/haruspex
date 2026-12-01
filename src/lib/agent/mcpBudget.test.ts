@@ -3,9 +3,11 @@ import type { ToolDefinition } from '#lib/api.ts';
 import {
 	BUDGET_TIERS,
 	DEFAULT_MAX_TOOLS,
+	evaluateServerToolBudget,
 	evaluateToolBudget,
 	maxToolsForModel,
-	parseParamsB
+	parseParamsB,
+	serverBudgetSurfaces
 } from './mcpBudget';
 
 function schemas(count: number): ToolDefinition[] {
@@ -119,5 +121,80 @@ describe('the budget verdict', () => {
 		expect(budget.estimatedTokens).toBe(0);
 		expect(budget.toolCount).toBe(0);
 		expect(budget.warning).toBeNull();
+	});
+});
+
+describe('surface-aware server tool budget', () => {
+	const small = 'Qwen3.5-9B-Q4_K_M.gguf';
+
+	it('builds surface queries matching server.access and falls back to Code when all are off', () => {
+		expect(
+			serverBudgetSurfaces({ id: 's1', access: { chat: true, code: false, shell: false } }).map(
+				(q) => q.surface
+			)
+		).toEqual(['Chat']);
+		expect(
+			serverBudgetSurfaces({ id: 's1', access: { chat: false, code: true, shell: false } }).map(
+				(q) => q.surface
+			)
+		).toEqual(['Code']);
+		expect(
+			serverBudgetSurfaces({ id: 's1', access: { chat: false, code: false, shell: true } }).map(
+				(q) => q.surface
+			)
+		).toEqual(['Shell (Full access)']);
+		expect(
+			serverBudgetSurfaces({ id: 's1', access: { chat: true, code: true, shell: true } }).map(
+				(q) => q.surface
+			)
+		).toEqual(['Chat', 'Code', 'Shell (Full access)']);
+
+		const fallback = serverBudgetSurfaces({
+			id: 'srv-off',
+			access: { chat: false, code: false, shell: false }
+		});
+		expect(fallback).toEqual([
+			{
+				surface: 'Code',
+				opts: {
+					hasWorkingDir: true,
+					interactive: true,
+					codeMode: true,
+					codeMcpServers: ['srv-off']
+				}
+			}
+		]);
+	});
+
+	it('picks the worst-case surface, names it when over budget, and handles empty candidates', () => {
+		const empty = evaluateServerToolBudget({ candidates: [], modelId: small });
+		expect(empty.toolCount).toBe(0);
+		expect(empty.warning).toBeNull();
+		expect(empty.surface).toBeNull();
+
+		const under = evaluateServerToolBudget({
+			candidates: [
+				{ surface: 'Chat', schemas: schemas(4) },
+				{ surface: 'Code', schemas: schemas(8) }
+			],
+			modelId: small
+		});
+		expect(under.overBudget).toBe(false);
+		expect(under.warning).toBeNull();
+		expect(under.surface).toBeNull();
+
+		const over = evaluateServerToolBudget({
+			candidates: [
+				{ surface: 'Chat', schemas: schemas(10) },
+				{ surface: 'Shell (Full access)', schemas: schemas(22) },
+				{ surface: 'Code', schemas: schemas(18) }
+			],
+			modelId: small,
+			modelLabel: 'Qwen 9B'
+		});
+		expect(over.overBudget).toBe(true);
+		expect(over.surface).toBe('Shell (Full access)');
+		expect(over.warning).toContain('22 tools enabled in Shell (Full access)');
+		expect(over.warning).toContain('Qwen 9B');
 	});
 });

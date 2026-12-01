@@ -162,7 +162,8 @@ describe('settings navigation', () => {
 				toolEnabled: {},
 				proxyUse: 'auto',
 				setupComplete: true,
-				addonProjects: []
+				addonProjects: [],
+				access: { chat: true, code: true, shell: false }
 			}
 		]);
 		render(SettingsPanel, { props: { onclose: () => {} } });
