@@ -5,9 +5,11 @@
  * video models.
  */
 
+import {
+	createGenerationEntryStore,
+	type GenerationEntryStore
+} from '#lib/generation/entryStore.ts';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
-import { enabledEntries, uniqueName, withEnabled } from '#lib/generation/entry.ts';
 import type { UpscalerCaps, UpscalerEntry, UpscalerKind } from '#lib/upscale/types.ts';
 import type { VideoModelEntry } from '#lib/videogen/types.ts';
 
@@ -19,65 +21,43 @@ export const UPSCALERS_SECTION: Record<UpscalerKind, string> = {
 	video: 'Settings → Video generation → Upscalers'
 };
 
-/** Every upscaler of `kind` Settings keeps, turned off or not: for Settings and editing the list. */
-export function allUpscalerEntries(kind: UpscalerKind): UpscalerEntry[] {
-	const list = getSettings()[FIELD[kind]];
-	return Array.isArray(list) ? list : [];
-}
-
-/** The upscalers of `kind` that are turned on, in the order they are tried. */
-export function upscalerEntries(kind: UpscalerKind): UpscalerEntry[] {
-	return enabledEntries(allUpscalerEntries(kind));
-}
-
-/** The upscaler with this id, turned off or not. */
-export function upscalerById(kind: UpscalerKind, id: string): UpscalerEntry | undefined {
-	return allUpscalerEntries(kind).find((e) => e.id === id);
-}
-
-export function upscalerByName(kind: UpscalerKind, name: string): UpscalerEntry | undefined {
-	const want = name.trim().toLowerCase();
-	return upscalerEntries(kind).find((e) => e.name.toLowerCase() === want);
-}
-
 /** A new entry's name: its instance, or "Upscaler" before one is picked. */
 export function defaultUpscalerName(e: Pick<UpscalerEntry, 'model'>): string {
 	return e.model.trim() || 'Upscaler';
 }
 
-function save(kind: UpscalerKind, list: UpscalerEntry[]): void {
-	updateSettings({ [FIELD[kind]]: list });
+function makeStore(kind: UpscalerKind): GenerationEntryStore<'llama-toolchest', UpscalerCaps> {
+	return createGenerationEntryStore<'llama-toolchest', UpscalerCaps>({
+		read: () => getSettings()[FIELD[kind]],
+		write: (list) => updateSettings({ [FIELD[kind]]: list }),
+		defaultName: defaultUpscalerName
+	});
 }
 
-function freeName(kind: UpscalerKind, name: string, e: Pick<UpscalerEntry, 'id' | 'url'>): string {
-	const taken = allUpscalerEntries(kind)
-		.filter((o) => o.id !== e.id)
-		.map((o) => o.name);
-	return uniqueName(name, e.url.trim() ? hostOf(e.url) : '', taken);
-}
+const stores: Record<UpscalerKind, GenerationEntryStore<'llama-toolchest', UpscalerCaps>> = {
+	image: makeStore('image'),
+	video: makeStore('video')
+};
+
+/** Every upscaler of `kind` Settings keeps, turned off or not: for Settings and editing the list. */
+export const allUpscalerEntries = (kind: UpscalerKind): UpscalerEntry[] => stores[kind].all();
+
+/** The upscalers of `kind` that are turned on, in the order they are tried. */
+export const upscalerEntries = (kind: UpscalerKind): UpscalerEntry[] => stores[kind].enabled();
+
+/** The upscaler with this id, turned off or not. */
+export const upscalerById = (kind: UpscalerKind, id: string): UpscalerEntry | undefined =>
+	stores[kind].byId(id);
+
+export const upscalerByName = (kind: UpscalerKind, name: string): UpscalerEntry | undefined =>
+	stores[kind].byName(name);
 
 /** A new upscaler at the end of the list, with `fill`; its id. */
 export function addUpscaler(
 	kind: UpscalerKind,
 	fill: Partial<Pick<UpscalerEntry, 'url' | 'keyId' | 'model' | 'caps'>> = {}
 ): string {
-	const id = crypto.randomUUID();
-	const url = fill.url ?? '';
-	const model = fill.model ?? '';
-	const entry: UpscalerEntry = {
-		id,
-		name: freeName(kind, defaultUpscalerName({ model }), { id, url }),
-		backend: 'llama-toolchest',
-		url,
-		keyId: fill.keyId ?? null,
-		model,
-		options: {},
-		caps: fill.caps ? structuredClone(fill.caps) : null,
-		capsAt: fill.caps ? Date.now() : null,
-		renamed: false
-	};
-	save(kind, [...allUpscalerEntries(kind), entry]);
-	return id;
+	return stores[kind].add('llama-toolchest', fill);
 }
 
 /**
@@ -89,69 +69,31 @@ export function updateUpscaler(
 	id: string,
 	patch: Partial<Omit<UpscalerEntry, 'id'>>
 ): void {
-	save(
-		kind,
-		allUpscalerEntries(kind).map((e) => {
-			if (e.id !== id) return e;
-			const next = { ...e, ...patch };
-			const config = next.url !== e.url || next.keyId !== e.keyId || next.model !== e.model;
-			if (config && !('caps' in patch)) {
-				next.caps = null;
-				next.capsAt = null;
-			}
-			if (!next.renamed && next.model !== e.model) {
-				next.name = freeName(kind, defaultUpscalerName(next), next);
-			}
-			return next;
-		})
-	);
+	stores[kind].update(id, patch);
 }
 
 /** Name upscaler `id`; an empty name gives it back its instance's. */
 export function renameUpscaler(kind: UpscalerKind, id: string, name: string): void {
-	const e = upscalerById(kind, id);
-	if (!e) return;
-	const own = name.trim();
-	updateUpscaler(kind, id, {
-		name: freeName(kind, own || defaultUpscalerName(e), e),
-		renamed: own !== ''
-	});
+	stores[kind].rename(id, name);
 }
 
 /** Move upscaler `id` up (-1) or down (+1) the list. */
 export function moveUpscaler(kind: UpscalerKind, id: string, delta: -1 | 1): void {
-	const list = [...allUpscalerEntries(kind)];
-	const at = list.findIndex((e) => e.id === id);
-	const to = at + delta;
-	if (at < 0 || to < 0 || to >= list.length) return;
-	[list[at], list[to]] = [list[to], list[at]];
-	save(kind, list);
+	stores[kind].move(id, delta);
 }
 
 export function removeUpscaler(kind: UpscalerKind, id: string): void {
-	save(
-		kind,
-		allUpscalerEntries(kind).filter((e) => e.id !== id)
-	);
+	stores[kind].remove(id);
 }
 
 /** Turn upscaler `id` on or off, keeping it and its place in the list. */
 export function setUpscalerEnabled(kind: UpscalerKind, id: string, on: boolean): void {
-	save(
-		kind,
-		allUpscalerEntries(kind).map((e) => (e.id === id ? withEnabled(e, on) : e))
-	);
+	stores[kind].setEnabled(id, on);
 }
 
 /** Remember what a probe of upscaler `id` said. Nothing is written when it is unchanged. */
 export function saveUpscalerCaps(kind: UpscalerKind, id: string, caps: UpscalerCaps): void {
-	const list = allUpscalerEntries(kind);
-	const at = list.findIndex((e) => e.id === id);
-	if (at < 0 || JSON.stringify(list[at].caps) === JSON.stringify(caps)) return;
-	save(
-		kind,
-		list.map((e, i) => (i === at ? { ...e, caps: structuredClone(caps), capsAt: Date.now() } : e))
-	);
+	stores[kind].saveCaps(id, caps);
 }
 
 /**

@@ -5,10 +5,9 @@
  * backend is built from an entry (`#lib/videogen/registry.ts`).
  */
 
+import { createGenerationEntryStore } from '#lib/generation/entryStore.ts';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import { toolchestKeyFor } from '#lib/toolchest/models.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
-import { enabledEntries, uniqueName, withEnabled } from '#lib/generation/entry.ts';
 import { defaultVideoName } from '#lib/videogen/fields.ts';
 import type {
 	VideoBackendKind,
@@ -19,80 +18,36 @@ import type {
 
 export { VIDEO_BACKEND_LABEL, defaultVideoName } from '#lib/videogen/fields.ts';
 
+const store = createGenerationEntryStore<VideoBackendKind, VideoCaps>({
+	read: () => getSettings().videoModels,
+	write: (videoModels) => updateSettings({ videoModels }),
+	defaultName: defaultVideoName
+});
+
 /** Every video model Settings keeps, turned off or not: for Settings and editing the list. */
-export function allVideoEntries(): VideoModelEntry[] {
-	const list = getSettings().videoModels;
-	return Array.isArray(list) ? list : [];
-}
+export const allVideoEntries = (): VideoModelEntry[] => store.all();
 
 /** The video models that are turned on, in the order they are tried. */
-export function videoEntries(): VideoModelEntry[] {
-	return enabledEntries(allVideoEntries());
-}
+export const videoEntries = (): VideoModelEntry[] => store.enabled();
 
 /** The first video model, or null when there is none. */
-export function firstVideoEntry(): VideoModelEntry | null {
-	return videoEntries()[0] ?? null;
-}
+export const firstVideoEntry = (): VideoModelEntry | null => store.first();
 
 /** The video models' names, in order: what the tool's `model` may be. */
-export function videoEntryNames(): string[] {
-	return videoEntries().map((e) => e.name);
-}
+export const videoEntryNames = (): string[] => store.names();
 
 /** The video model with this id, turned off or not, or undefined. */
-export function videoEntryById(id: string): VideoModelEntry | undefined {
-	return allVideoEntries().find((e) => e.id === id);
-}
+export const videoEntryById = (id: string): VideoModelEntry | undefined => store.byId(id);
 
 /** The video model with this name, or undefined. */
-export function videoEntryByName(name: string): VideoModelEntry | undefined {
-	const want = name.trim().toLowerCase();
-	return videoEntries().find((e) => e.name.toLowerCase() === want);
-}
-
-function blankEntry(kind: VideoBackendKind, fill: Partial<VideoModelEntry> = {}): VideoModelEntry {
-	const model = fill.model ?? '';
-	return {
-		id: fill.id ?? kind,
-		name: fill.name ?? defaultVideoName({ backend: kind, model }),
-		backend: kind,
-		url: fill.url ?? '',
-		keyId: fill.keyId ?? null,
-		model,
-		options: fill.options ?? {},
-		caps: fill.caps ?? null,
-		capsAt: fill.capsAt ?? null,
-		renamed: fill.renamed ?? false
-	};
-}
-
-function save(list: VideoModelEntry[]): void {
-	updateSettings({ videoModels: list });
-}
-
-/** `name`, made different from every other entry's. */
-function freeName(name: string, e: Pick<VideoModelEntry, 'id' | 'url'>): string {
-	const taken = allVideoEntries()
-		.filter((o) => o.id !== e.id)
-		.map((o) => o.name);
-	return uniqueName(name, e.url.trim() ? hostOf(e.url) : '', taken);
-}
+export const videoEntryByName = (name: string): VideoModelEntry | undefined => store.byName(name);
 
 /** A new entry for `backend` at the end of the list, with `fill`; its id. */
 export function addVideoModel(
 	backend: VideoBackendKind,
 	fill: Partial<Pick<VideoModelEntry, 'url' | 'keyId'>> = {}
 ): string {
-	const id = crypto.randomUUID();
-	const entry = blankEntry(backend, {
-		id,
-		name: freeName(defaultVideoName({ backend, model: '' }), { id, url: fill.url ?? '' }),
-		url: fill.url ?? '',
-		keyId: fill.keyId ?? null
-	});
-	save([...allVideoEntries(), entry]);
-	return id;
+	return store.add(backend, fill);
 }
 
 /**
@@ -101,56 +56,26 @@ export function addVideoModel(
  * user named it.
  */
 export function updateVideoModel(id: string, patch: Partial<Omit<VideoModelEntry, 'id'>>): void {
-	save(
-		allVideoEntries().map((e) => {
-			if (e.id !== id) return e;
-			const next = { ...e, ...patch };
-			const config =
-				next.backend !== e.backend ||
-				next.url !== e.url ||
-				next.keyId !== e.keyId ||
-				next.model !== e.model ||
-				JSON.stringify(next.options) !== JSON.stringify(e.options);
-			if (config && !('caps' in patch)) {
-				next.caps = null;
-				next.capsAt = null;
-			}
-			if (!next.renamed && (next.model !== e.model || next.backend !== e.backend)) {
-				next.name = freeName(defaultVideoName(next), next);
-			}
-			return next;
-		})
-	);
+	store.update(id, patch);
 }
 
 /** Name entry `id`; an empty name gives it back its model's. */
 export function renameVideoModel(id: string, name: string): void {
-	const e = videoEntryById(id);
-	if (!e) return;
-	const own = name.trim();
-	updateVideoModel(id, {
-		name: freeName(own || defaultVideoName(e), e),
-		renamed: own !== ''
-	});
+	store.rename(id, name);
 }
 
 /** Move entry `id` up (-1) or down (+1) the list. */
 export function moveVideoModel(id: string, delta: -1 | 1): void {
-	const list = [...allVideoEntries()];
-	const at = list.findIndex((e) => e.id === id);
-	const to = at + delta;
-	if (at < 0 || to < 0 || to >= list.length) return;
-	[list[at], list[to]] = [list[to], list[at]];
-	save(list);
+	store.move(id, delta);
 }
 
 export function removeVideoModel(id: string): void {
-	save(allVideoEntries().filter((e) => e.id !== id));
+	store.remove(id);
 }
 
 /** Turn entry `id` on or off, keeping it and its place in the list. */
 export function setVideoModelEnabled(id: string, on: boolean): void {
-	save(allVideoEntries().map((e) => (e.id === id ? withEnabled(e, on) : e)));
+	store.setEnabled(id, on);
 }
 
 /**
@@ -158,12 +83,7 @@ export function setVideoModelEnabled(id: string, on: boolean): void {
  * it is what was already kept.
  */
 export function saveVideoCaps(id: string, caps: VideoCaps): void {
-	const list = allVideoEntries();
-	const at = list.findIndex((e) => e.id === id);
-	if (at < 0 || JSON.stringify(list[at].caps) === JSON.stringify(caps)) return;
-	save(
-		list.map((e, i) => (i === at ? { ...e, caps: structuredClone(caps), capsAt: Date.now() } : e))
-	);
+	store.saveCaps(id, caps);
 }
 
 /** The key a call for `e` sends: its named key's value, or none. */
@@ -182,7 +102,7 @@ export function videoEntryForHandle(handle: VideoJobHandle): VideoModelEntry {
 		(e) => e.id === handle.entryId && e.backend === handle.backend
 	);
 	if (saved) return saved;
-	return blankEntry(handle.backend, {
+	return store.blank(handle.backend, {
 		id: handle.entryId || handle.backend,
 		url: handle.baseUrl,
 		keyId: handle.keyId || null,

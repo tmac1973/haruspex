@@ -13,16 +13,17 @@
 	import { formatGigabytes } from '#lib/utils/format.ts';
 	import { invoke } from '@tauri-apps/api/core';
 	import { getSettings } from '#lib/stores/settings.ts';
-	import type { GenerationServer } from '#lib/stores/settings.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ComfyModels from '#lib/components/settings/ComfyModels.svelte';
+	import EntryProbeActions from '#lib/components/settings/EntryProbeActions.svelte';
 	import LemonadeModels from '#lib/components/settings/LemonadeModels.svelte';
 	import ToolchestModels from '#lib/components/settings/ToolchestModels.svelte';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
 	import ServerAddress from '#lib/components/settings/ServerAddress.svelte';
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
-	import { pickedServer, rememberServer } from '#lib/stores/generationServers.svelte.ts';
+	import { EntryEditor } from '#lib/components/settings/entryEditor.svelte.ts';
+	import { rememberServer } from '#lib/stores/generationServers.svelte.ts';
 	import {
 		cancelDownload,
 		getActiveDownload,
@@ -77,14 +78,6 @@
 	// svelte-ignore state_referenced_locally
 	let backend = $state<Kind>(entry.backend);
 	// svelte-ignore state_referenced_locally
-	let name = $state(entry.name);
-	// svelte-ignore state_referenced_locally
-	let url = $state(entry.url);
-	// svelte-ignore state_referenced_locally
-	let keyId = $state<string | null>(entry.keyId);
-	// svelte-ignore state_referenced_locally
-	let model = $state(entry.model);
-	// svelte-ignore state_referenced_locally
 	let workflowPath = $state(entry.options.workflowPath ?? '');
 	// svelte-ignore state_referenced_locally
 	let fieldMapPath = $state(entry.options.fieldMapPath ?? '');
@@ -121,58 +114,48 @@
 	);
 	const server = $derived(serverKind ? SERVER_TIPS[serverKind] : null);
 
-	/** The entry as saved now, for building its backend. */
-	const current = () => entryById(id) ?? entry;
-	/** Write to the entry; returns it as saved. */
-	function patch(p: Partial<Omit<ImageModelEntry, 'id'>>) {
-		updateImageModel(id, p);
-		name = current().name;
-		onChange();
-	}
-
-	let probing = $state(false);
-	let probeResult = $state<ProbeResult | null>(null);
-	/** Bumped after each probe that reached the server, so the install rows re-check. */
-	let probeCount = $state(0);
 	let capabilities = $state<ImageBackendCapabilities | null>(null);
 	let serverModels = $state<ModelOption[]>([]);
-	const modelOptions = $derived(withSavedModel(model, serverModels));
 	let toolchestInstances = $state<ToolchestInstance[]>([]);
 	/** The key the install panels send, resolved from the named one. */
 	let apiKey = $state('');
 
-	async function probe() {
-		probing = true;
-		probeResult = null;
-		try {
-			const saved = current();
+	// svelte-ignore state_referenced_locally
+	const ed = new EntryEditor<ImageModelEntry, ProbeResult>({
+		initial: entry,
+		current: () => entryById(id) ?? entry,
+		update: (p) => updateImageModel(id, p),
+		rename: (n) => renameImageModel(id, n),
+		onChange: () => onChange(),
+		canProbe: ({ url }) => (!!server && !!url.trim()) || isOpenRouter,
+		errorResult: (detail) => ({ ok: false, detail }),
+		runProbe: async (saved) => {
 			const b = backendForEntry(saved);
 			if (!b) throw new Error(`${IMAGE_BACKEND_LABEL[saved.backend]} isn't in this build.`);
 			apiKey = await entryApiKey(saved);
 			if (saved.backend === 'lemonade') useLemonadeServer({ baseUrl: saved.url, apiKey });
-			probeResult = await b.probe();
-			if (probeResult.models) {
-				serverModels = probeResult.models;
-				probeCount++;
+			const result = await b.probe();
+			if (result.models) {
+				serverModels = result.models;
+				ed.probeCount++;
 			}
 			if (saved.backend === 'llama-toolchest') toolchestInstances = seenInstances(saved);
 			// It answered, so it is worth keeping in the saved list.
-			if (serverKind && (probeResult.ok || probeResult.models?.length)) {
-				rememberServer(serverKind, url, keyId);
+			if (serverKind && (result.ok || result.models?.length)) {
+				rememberServer(serverKind, ed.url, ed.keyId);
 			}
-			const caps = probeResult.ok ? await b.capabilities() : null;
+			const caps = result.ok ? await b.capabilities() : null;
 			// Kept with the entry, so the tools know without asking the server.
 			if (caps) {
 				saveImageCaps(id, caps);
 				onChange();
 			}
 			capabilities = caps;
-		} catch (e) {
-			probeResult = { ok: false, detail: errMessage(e) };
-		} finally {
-			probing = false;
+			return result;
 		}
-	}
+	});
+
+	const modelOptions = $derived(withSavedModel(ed.model, serverModels));
 
 	function chooseBackend(e: Event) {
 		const was = backend;
@@ -184,75 +167,32 @@
 				.catch(() => {})
 				.then(() => refreshEngine());
 		}
-		url = '';
-		model = '';
+		ed.url = '';
+		ed.model = '';
 		workflowPath = '';
 		fieldMapPath = '';
 		const found = backend === 'llama-toolchest' ? inferenceToolchest() : null;
 		if (found) {
-			url = found.baseUrl;
-			keyId = found.apiKeyId;
+			ed.url = found.baseUrl;
+			ed.keyId = found.apiKeyId;
 		}
 		// The key Settings → Inference uses for OpenRouter, when there is one.
-		if (backend === 'openrouter') keyId = inferenceOpenRouterKeyId() ?? keyId;
-		patch({ backend, url, keyId, model, options: {} });
-		probeResult = null;
+		if (backend === 'openrouter') ed.keyId = inferenceOpenRouterKeyId() ?? ed.keyId;
+		ed.patch({ backend, url: ed.url, keyId: ed.keyId, model: ed.model, options: {} });
+		ed.resetProbe();
 		capabilities = null;
 		serverModels = [];
 		toolchestInstances = [];
-		probeCount = 0;
-		probedOnOpen = false;
 		// The asset job type is gated on a usable model, and that gate's answer
 		// is cached for the session.
 		invalidateTypeAvailability();
 	}
 
-	function chooseKey(next: string | null) {
-		keyId = next;
-		patch({ keyId });
-		if (url.trim() || isOpenRouter) void probe();
-	}
-
-	function chooseModel(e: Event) {
-		model = (e.currentTarget as HTMLSelectElement).value;
-		patch({ model });
-		// Re-checked at once: a DiT model also needs its text encoder and VAE
-		// on the server, and that is the probe's job to say.
-		void probe();
-	}
-
-	function pickServer(saved: GenerationServer | null) {
-		({ url, keyId } = pickedServer(saved, keyId));
-		patch({ url, keyId });
-		probeResult = null;
-		if (url) void probe();
-	}
-
-	function saveUrl() {
-		const next = url.trim();
-		const changed = next !== current().url;
-		patch({ url: next });
-		if (changed && next) void probe();
-	}
-
-	function saveName() {
-		renameImageModel(id, name);
-		name = current().name;
-		onChange();
-	}
-
 	function saveWorkflow() {
-		patch({ options: { workflowPath: workflowPath.trim(), fieldMapPath: fieldMapPath.trim() } });
+		ed.patch({
+			options: { workflowPath: workflowPath.trim(), fieldMapPath: fieldMapPath.trim() }
+		});
 	}
-
-	// Probe once on opening, so the model list is there without a click.
-	let probedOnOpen = false;
-	$effect(() => {
-		if (!probedOnOpen && ((server && url.trim()) || isOpenRouter)) {
-			probedOnOpen = true;
-			void probe();
-		}
-	});
 
 	// --- The bundled engine ---------------------------------------------------
 
@@ -359,8 +299,8 @@
 	}
 
 	async function selectModel(m: ImageModelInfo) {
-		model = m.id;
-		patch({ model });
+		ed.model = m.id;
+		ed.patch({ model: ed.model });
 		await refreshEngine();
 	}
 
@@ -376,9 +316,9 @@
 			await refreshEngine();
 			return;
 		}
-		if (model === m.id) {
-			model = '';
-			patch({ model });
+		if (ed.model === m.id) {
+			ed.model = '';
+			ed.patch({ model: ed.model });
 		}
 		await refreshModels();
 		await refreshEngine();
@@ -406,9 +346,9 @@
 	async function startEngine() {
 		engineBusy = true;
 		try {
-			await invoke('image_engine_start', { modelId: model.trim() });
+			await invoke('image_engine_start', { modelId: ed.model.trim() });
 		} catch (e) {
-			probeResult = { ok: false, detail: (e as { detail?: string })?.detail ?? errMessage(e) };
+			ed.probeResult = { ok: false, detail: (e as { detail?: string })?.detail ?? errMessage(e) };
 		} finally {
 			engineBusy = false;
 			await refreshEngine();
@@ -459,7 +399,7 @@
 		try {
 			const result = await generateOneImage({
 				prompt: 'a red apple on a plain background',
-				backend: backendForEntry(current()),
+				backend: backendForEntry(ed.current()),
 				signal: controller.signal,
 				onProgress: (p) => {
 					latest = p;
@@ -494,8 +434,9 @@
 		id="image-name"
 		type="text"
 		title="What the tools call it. Leave empty for the model's own name."
-		bind:value={name}
-		onblur={saveName}
+		bind:value={ed.name}
+		onblur={ed.saveName}
+		onkeydown={(e) => e.key === 'Enter' && ed.saveName()}
 	/>
 
 	<label for="image-backend">Backend:</label>
@@ -513,10 +454,10 @@
 {#if isLocal}
 	<h3>Bundled engine</h3>
 	{#each models as m (m.id)}
-		<div class="model" class:selected={model === m.id}>
+		<div class="model" class:selected={ed.model === m.id}>
 			<div class="model-head">
 				<strong>{m.description}</strong>
-				{#if model === m.id}<span class="badge">selected</span>{/if}
+				{#if ed.model === m.id}<span class="badge">selected</span>{/if}
 			</div>
 			<p class="help" title={m.files.map((f) => `${f.role}: ${f.filename}`).join('\n')}>
 				{m.license}
@@ -529,7 +470,7 @@
 			{@render canLine(localLine(m))}
 			<div class="row">
 				{#if m.downloaded}
-					<button onclick={() => selectModel(m)} disabled={model === m.id}>Use</button>
+					<button onclick={() => selectModel(m)} disabled={ed.model === m.id}>Use</button>
 					<button onclick={() => deleteModel(m)}>Delete</button>
 					{#if !m.can_edit && editingBytes(m) > 0 && active?.key !== keyOf(m)}
 						<button
@@ -613,15 +554,15 @@
 			kind={serverKind}
 			id="image-url"
 			placeholder={server.placeholder}
-			{keyId}
-			bind:value={url}
-			onCommit={saveUrl}
-			onPick={pickServer}
+			keyId={ed.keyId}
+			bind:value={ed.url}
+			onCommit={ed.saveUrl}
+			onPick={ed.pickServer}
 		/>
 
 		<label for="image-key">API key:</label>
 		<div id="image-key" title="Keys are kept in Settings → API keys.">
-			<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
+			<ApiKeyPicker selectedId={ed.keyId} onSelect={ed.chooseKey} />
 		</div>
 
 		<label for="image-model">
@@ -630,13 +571,13 @@
 		</label>
 		<select
 			id="image-model"
-			value={model}
-			onchange={chooseModel}
+			value={ed.model}
+			onchange={ed.chooseModel}
 			disabled={modelOptions.length === 0}
 		>
 			{#if modelOptions.length === 0}
 				<option value="">Probe to list the server's models</option>
-			{:else if !model}
+			{:else if !ed.model}
 				<option value="" disabled>Choose a model</option>
 			{/if}
 			{#each modelOptions as m (m.name)}
@@ -645,23 +586,23 @@
 		</select>
 	</div>
 
-	<div class="actions">
-		<button onclick={probe} disabled={probing}>{probing ? 'Probing…' : 'Probe'}</button>
-		{#if probeResult}
-			<span class="detail" class:bad={!probeResult.ok}>{probeResult.detail}</span>
-		{/if}
-	</div>
+	<EntryProbeActions probing={ed.probing} result={ed.probeResult} onProbe={ed.probe} />
 	{#if capabilities}
 		{@render canLine(capabilityLine(capabilities, backend))}
 	{/if}
 
-	{#if probeCount > 0}
+	{#if ed.probeCount > 0}
 		{#if isComfy}
-			<ComfyModels baseUrl={url.trim()} {apiKey} {probeCount} onInstalled={() => void probe()} />
+			<ComfyModels
+				baseUrl={ed.url.trim()}
+				{apiKey}
+				probeCount={ed.probeCount}
+				onInstalled={() => void ed.probe()}
+			/>
 		{:else if isToolchest}
-			<ToolchestModels kind="image" instances={toolchestInstances} baseUrl={url.trim()} />
+			<ToolchestModels kind="image" instances={toolchestInstances} baseUrl={ed.url.trim()} />
 		{:else}
-			<LemonadeModels {probeCount} onInstalled={() => void probe()} />
+			<LemonadeModels probeCount={ed.probeCount} onInstalled={() => void ed.probe()} />
 		{/if}
 	{/if}
 {/if}
@@ -676,7 +617,7 @@
 	<div class="fields">
 		<label for="image-key">API key:</label>
 		<div id="image-key" title="Keys are kept in Settings → API keys.">
-			<ApiKeyPicker selectedId={keyId} onSelect={chooseKey} />
+			<ApiKeyPicker selectedId={ed.keyId} onSelect={ed.chooseKey} />
 		</div>
 
 		<label for="image-model">
@@ -688,13 +629,13 @@
 		</label>
 		<select
 			id="image-model"
-			value={model}
-			onchange={chooseModel}
+			value={ed.model}
+			onchange={ed.chooseModel}
 			disabled={modelOptions.length === 0}
 		>
 			{#if modelOptions.length === 0}
 				<option value="">Probe to list OpenRouter's models</option>
-			{:else if !model}
+			{:else if !ed.model}
 				<option value="" disabled>Choose a model</option>
 			{/if}
 			{#each modelOptions as m (m.name)}
@@ -703,12 +644,7 @@
 		</select>
 	</div>
 
-	<div class="actions">
-		<button onclick={probe} disabled={probing}>{probing ? 'Probing…' : 'Probe'}</button>
-		{#if probeResult}
-			<span class="detail" class:bad={!probeResult.ok}>{probeResult.detail}</span>
-		{/if}
-	</div>
+	<EntryProbeActions probing={ed.probing} result={ed.probeResult} onProbe={ed.probe} />
 	{#if capabilities}
 		{@render canLine(capabilityLine(capabilities, backend))}
 	{/if}

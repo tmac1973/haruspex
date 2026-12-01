@@ -10,8 +10,7 @@ import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import type { ImageBackendCapabilities, ImageModelEntry } from '#lib/image/types.ts';
 import type { ImageJobHandle } from '#lib/image/backend.ts';
 import { toolchestKeyFor } from '#lib/toolchest/models.ts';
-import { hostOf } from '#lib/toolchest/client.ts';
-import { enabledEntries, uniqueName, withEnabled } from '#lib/generation/entry.ts';
+import { createGenerationEntryStore } from '#lib/generation/entryStore.ts';
 import { imageKeysReady } from '#lib/image/keys.ts';
 import { defaultImageName } from '#lib/image/fields.ts';
 
@@ -19,26 +18,23 @@ export { IMAGE_BACKEND_LABEL, defaultImageName } from '#lib/image/fields.ts';
 
 type EntryKind = ImageModelEntry['backend'];
 
+const store = createGenerationEntryStore<EntryKind, ImageBackendCapabilities>({
+	read: () => getSettings().imageModels,
+	write: (imageModels) => updateSettings({ imageModels }),
+	defaultName: defaultImageName
+});
+
 /** Every image model Settings keeps, turned off or not: for Settings and editing the list. */
-export function allImageEntries(): ImageModelEntry[] {
-	const list = getSettings().imageModels;
-	return Array.isArray(list) ? list : [];
-}
+export const allImageEntries = (): ImageModelEntry[] => store.all();
 
 /** The image models that are turned on, in the order they are tried. */
-export function imageEntries(): ImageModelEntry[] {
-	return enabledEntries(allImageEntries());
-}
+export const imageEntries = (): ImageModelEntry[] => store.enabled();
 
 /** The first image model, or null when there is none. */
-export function firstImageEntry(): ImageModelEntry | null {
-	return imageEntries()[0] ?? null;
-}
+export const firstImageEntry = (): ImageModelEntry | null => store.first();
 
 /** The image models' names, in order: what the tools' `model` may be. */
-export function entryNames(): string[] {
-	return imageEntries().map((e) => e.name);
-}
+export const entryNames = (): string[] => store.names();
 
 /**
  * The names of the models that can do `op`, or may (no probe has said), in
@@ -90,29 +86,7 @@ export function anyEntryCan(op: 'edit' | 'upscale'): boolean {
 }
 
 /** The image model with this id, turned off or not, or undefined. */
-export function entryById(id: string): ImageModelEntry | undefined {
-	return allImageEntries().find((e) => e.id === id);
-}
-
-/** An entry for `kind` with nothing set, apart from `fill`. */
-function blankEntry(
-	kind: EntryKind,
-	fill: Partial<Omit<ImageModelEntry, 'backend'>> = {}
-): ImageModelEntry {
-	const model = fill.model ?? '';
-	return {
-		id: fill.id ?? kind,
-		name: fill.name ?? defaultImageName({ backend: kind, model }),
-		backend: kind,
-		url: fill.url ?? '',
-		keyId: fill.keyId ?? null,
-		model,
-		options: fill.options ?? {},
-		caps: fill.caps ?? null,
-		capsAt: fill.capsAt ?? null,
-		renamed: fill.renamed ?? false
-	};
-}
+export const entryById = (id: string): ImageModelEntry | undefined => store.byId(id);
 
 /**
  * The first image model on a `kind` backend, or a blank one when there is
@@ -120,24 +94,7 @@ function blankEntry(
  * toolchest views that default to one.
  */
 export function entryOfKind(kind: EntryKind): ImageModelEntry {
-	return imageEntries().find((e) => e.backend === kind) ?? blankEntry(kind);
-}
-
-function save(list: ImageModelEntry[]): void {
-	updateSettings({ imageModels: list });
-}
-
-/** `e`'s server's host, for telling two entries with one name apart. */
-function hostOfEntry(e: Pick<ImageModelEntry, 'url'>): string {
-	return e.url.trim() ? hostOf(e.url) : '';
-}
-
-/** `name`, made different from every other entry's. */
-function freeName(name: string, e: Pick<ImageModelEntry, 'id' | 'url'>): string {
-	const taken = allImageEntries()
-		.filter((o) => o.id !== e.id)
-		.map((o) => o.name);
-	return uniqueName(name, hostOfEntry(e), taken);
+	return imageEntries().find((e) => e.backend === kind) ?? store.blank(kind);
 }
 
 /** A new entry for `backend` at the end of the list, with `fill`; its id. */
@@ -145,16 +102,7 @@ export function addImageModel(
 	backend: EntryKind,
 	fill: Partial<Pick<ImageModelEntry, 'url' | 'keyId'>> = {}
 ): string {
-	const id = crypto.randomUUID();
-	const draft = { id, url: fill.url ?? '' };
-	const entry = blankEntry(backend, {
-		id,
-		name: freeName(defaultImageName({ backend, model: '' }), draft),
-		url: fill.url ?? '',
-		keyId: fill.keyId ?? null
-	});
-	save([...allImageEntries(), entry]);
-	return id;
+	return store.add(backend, fill);
 }
 
 /**
@@ -163,56 +111,26 @@ export function addImageModel(
  * user named it.
  */
 export function updateImageModel(id: string, patch: Partial<Omit<ImageModelEntry, 'id'>>): void {
-	save(
-		allImageEntries().map((e) => {
-			if (e.id !== id) return e;
-			const next = { ...e, ...patch };
-			const config =
-				next.backend !== e.backend ||
-				next.url !== e.url ||
-				next.keyId !== e.keyId ||
-				next.model !== e.model ||
-				JSON.stringify(next.options) !== JSON.stringify(e.options);
-			if (config && !('caps' in patch)) {
-				next.caps = null;
-				next.capsAt = null;
-			}
-			if (!next.renamed && (next.model !== e.model || next.backend !== e.backend)) {
-				next.name = freeName(defaultImageName(next), next);
-			}
-			return next;
-		})
-	);
+	store.update(id, patch);
 }
 
 /** Name entry `id`; an empty name gives it back its model's. */
 export function renameImageModel(id: string, name: string): void {
-	const e = entryById(id);
-	if (!e) return;
-	const own = name.trim();
-	updateImageModel(id, {
-		name: freeName(own || defaultImageName(e), e),
-		renamed: own !== ''
-	});
+	store.rename(id, name);
 }
 
 /** Move entry `id` up (-1) or down (+1) the list. */
 export function moveImageModel(id: string, delta: -1 | 1): void {
-	const list = [...allImageEntries()];
-	const at = list.findIndex((e) => e.id === id);
-	const to = at + delta;
-	if (at < 0 || to < 0 || to >= list.length) return;
-	[list[at], list[to]] = [list[to], list[at]];
-	save(list);
+	store.move(id, delta);
 }
 
 export function removeImageModel(id: string): void {
-	save(allImageEntries().filter((e) => e.id !== id));
+	store.remove(id);
 }
 
 /** Turn entry `id` on or off, keeping it and its place in the list. */
 export function setImageModelEnabled(id: string, on: boolean): void {
-	save(allImageEntries().map((e) => (e.id === id ? withEnabled(e, on) : e)));
+	store.setEnabled(id, on);
 }
 
 /**
@@ -221,14 +139,7 @@ export function setImageModelEnabled(id: string, on: boolean): void {
  * when it is what was already kept.
  */
 export function saveImageCaps(id: string, caps: ImageBackendCapabilities): void {
-	const list = getSettings().imageModels;
-	if (!Array.isArray(list)) return;
-	const at = list.findIndex((e) => e.id === id);
-	if (at < 0 || JSON.stringify(list[at].caps) === JSON.stringify(caps)) return;
-	const next = list.map((e, i) =>
-		i === at ? { ...e, caps: structuredClone(caps), capsAt: Date.now() } : e
-	);
-	save(next);
+	store.saveCaps(id, caps);
 }
 
 /**
@@ -256,7 +167,7 @@ export function entryForHandle(handle: ImageJobHandle): ImageModelEntry | null {
 		(e) => e.id === handle.entryId && e.backend === handle.backend
 	);
 	if (saved) return saved;
-	return blankEntry(handle.backend, {
+	return store.blank(handle.backend, {
 		id: handle.entryId || handle.backend,
 		url: handle.baseUrl,
 		keyId: handle.extra?.keyId ?? null,
