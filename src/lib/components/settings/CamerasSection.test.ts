@@ -508,8 +508,8 @@ describe('the ambient log', () => {
 			)
 		);
 
-		const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
 		await fireEvent.click(screen.getByText('Clear all'));
+		await fireEvent.click(await screen.findByText('Cancel'));
 		expect(state.calls.some((c) => c.cmd === 'camera_events_clear')).toBe(false);
 
 		await fireEvent.click(screen.getByLabelText(/^Delete the entry from/));
@@ -519,11 +519,10 @@ describe('the ambient log', () => {
 		await fireEvent.click(screen.getByLabelText('Kitchen activity'));
 		await fireEvent.click(screen.getByLabelText('Kitchen activity'));
 		await screen.findByText('Clear all');
-		confirm.mockReturnValue(true);
 		await fireEvent.click(screen.getByText('Clear all'));
+		await fireEvent.click(await screen.findByText('Clear log'));
 		await screen.findByText('No entries.');
 		expect(state.calls).toContainEqual({ cmd: 'camera_events_clear', args: { cameraId: 'k1' } });
-		confirm.mockRestore();
 	});
 });
 

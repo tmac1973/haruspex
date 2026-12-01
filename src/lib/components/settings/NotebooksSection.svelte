@@ -5,6 +5,7 @@
 	 * uses (once), then indexes notebooks in the background.
 	 */
 	import { onMount } from 'svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import {
 		clampStepLimit,
 		getSettings,
@@ -88,15 +89,20 @@
 		}
 	}
 
-	async function restore(mode: NotebookRestoreMode) {
+	let confirmingReplace = $state(false);
+
+	function restore(mode: NotebookRestoreMode) {
 		if (!picked) return;
-		if (
-			mode === 'replace' &&
-			!confirm(
-				'Replace your notebooks with the backup? Notebooks not in it move to Trash, and the ones in it lose changes made since. A copy of what is here now is saved first.'
-			)
-		)
+		if (mode === 'replace') {
+			confirmingReplace = true;
 			return;
+		}
+		void performRestore(mode);
+	}
+
+	async function performRestore(mode: NotebookRestoreMode) {
+		if (!picked) return;
+		confirmingReplace = false;
 		busy = true;
 		try {
 			const result = await restoreBackup(picked.path, mode);
@@ -215,6 +221,15 @@
 		</div>
 	{/if}
 </section>
+
+<ConfirmDialog
+	open={confirmingReplace}
+	title="Replace notebooks?"
+	message="Replace your notebooks with the backup? Notebooks not in it move to Trash, and the ones in it lose changes made since. A copy of what is here now is saved first."
+	confirmLabel="Replace notebooks"
+	onconfirm={() => void performRestore('replace')}
+	oncancel={() => (confirmingReplace = false)}
+/>
 
 <style>
 	.tokens-row {

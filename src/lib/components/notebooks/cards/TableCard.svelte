@@ -5,6 +5,7 @@
 	 * columns, and paste of several lines from a spreadsheet.
 	 */
 	import * as api from '#lib/notebooks/api.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { NotebookRow } from '#lib/notebooks/api.ts';
 	import {
 		COLUMN_TYPES,
@@ -208,9 +209,15 @@
 			await saveColumns(columns.map((c) => (c.id === col.id ? { ...c, name } : c)));
 	}
 
-	async function removeColumn(col: Column) {
+	let pendingColumnDelete = $state<Column | null>(null);
+
+	function removeColumn(col: Column) {
 		colMenu = null;
-		if (!confirm(`Delete the column “${col.name}” and its values?`)) return;
+		pendingColumnDelete = col;
+	}
+
+	async function performRemoveColumn(col: Column) {
+		pendingColumnDelete = null;
 		await saveColumns(columns.filter((c) => c.id !== col.id));
 	}
 
@@ -452,6 +459,20 @@
 		<span class="count">{card.row_count} {card.row_count === 1 ? 'row' : 'rows'}</span>
 	</div>
 </div>
+
+<ConfirmDialog
+	open={pendingColumnDelete !== null}
+	title="Delete column?"
+	message={pendingColumnDelete
+		? `Delete the column “${pendingColumnDelete.name}” and its values?`
+		: ''}
+	confirmLabel="Delete column"
+	onconfirm={() => {
+		const col = pendingColumnDelete;
+		if (col) void performRemoveColumn(col);
+	}}
+	oncancel={() => (pendingColumnDelete = null)}
+/>
 
 <style>
 	.table-card {

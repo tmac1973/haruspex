@@ -6,6 +6,7 @@
 	 * issue for it (see `harnessFeedback/reports.ts`).
 	 */
 	import Modal from '#lib/components/Modal.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import {
 		clearReports,
 		countBy,
@@ -62,8 +63,14 @@
 		}
 	}
 
-	async function clear() {
-		if (!confirm(`Delete all ${reports.length} reports? This can't be undone.`)) return;
+	let confirmingClear = $state(false);
+
+	function clear() {
+		confirmingClear = true;
+	}
+
+	async function performClear() {
+		confirmingClear = false;
 		try {
 			await clearReports();
 			reports = [];
@@ -146,6 +153,15 @@
 		<p class="status">{status}</p>
 	{/if}
 </Modal>
+
+<ConfirmDialog
+	open={confirmingClear}
+	title="Delete all reports?"
+	message={`Delete all ${reports.length} reports? This can't be undone.`}
+	confirmLabel="Delete reports"
+	onconfirm={() => void performClear()}
+	oncancel={() => (confirmingClear = false)}
+/>
 
 <style>
 	.muted {

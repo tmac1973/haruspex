@@ -4,41 +4,24 @@
 	 * its table, and again whenever the notebook is read anew. Tap a mark
 	 * to see its value. Its settings change only on the desktop.
 	 */
-	import { untrack } from 'svelte';
-	import type { NotebookCard, NotebookRow } from '#lib/notebooks/api.ts';
+	import type { NotebookCard } from '#lib/notebooks/api.ts';
 	import { parseSpec } from '#lib/notebooks/charts/spec.ts';
 	import { buildChart, tableOf, type ChartResult } from '#lib/notebooks/charts/model.ts';
 	import { themeFromCss } from '#lib/notebooks/charts/theme.ts';
 	import { problemText } from '#lib/notebooks/charts/problems.ts';
-	import { allRows, type RowReader } from '#lib/notebooks/tableRows.ts';
+	import type { RowReader } from '#lib/notebooks/tableRows.ts';
+	import { createChartRows } from '#lib/notebooks/charts/rows.svelte.ts';
 
 	let { card, cards, read }: { card: NotebookCard; cards: NotebookCard[]; read: RowReader } =
 		$props();
 
 	const spec = $derived(parseSpec(card.meta));
 	const table = $derived(tableOf(spec, cards));
-	const complete = $derived(!!table && table.row_count <= table.rows.length);
-	const tableKey = $derived(table ? `${table.id}:${table.version}` : '');
-
-	let fetched = $state.raw<{ key: string; rows: NotebookRow[] } | null>(null);
-	$effect(() => {
-		// Read again only when the table's version moves, not on every reload.
-		const key = tableKey;
-		const t = untrack(() => table);
-		if (!t || untrack(() => complete)) return;
-		let current = true;
-		void allRows(t, read)
-			.then((rows) => {
-				if (current) fetched = { key, rows };
-			})
-			.catch((e) => console.warn('notebooks: reading chart rows failed', e));
-		return () => {
-			current = false;
-		};
-	});
-	const rows = $derived(
-		complete && table ? table.rows : fetched?.key === tableKey ? fetched.rows : null
+	const chartRows = createChartRows(
+		() => table,
+		(cardId, offset, limit) => read(cardId, offset, limit)
 	);
+	const rows = $derived(chartRows.rows);
 
 	let host = $state<HTMLDivElement | null>(null);
 	let width = $state(0);

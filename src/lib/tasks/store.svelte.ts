@@ -51,6 +51,11 @@ export async function refreshTasks(): Promise<void> {
 	for (const t of known) tasks[t.id] = t;
 }
 
+/** Ask the registry to cancel a pending or running background task. */
+export async function cancelTask(id: string): Promise<void> {
+	await invoke('task_cancel', { id });
+}
+
 /**
  * Start listening, and pick up the list as it stands. Tasks that ended
  * before this window loaded are not announced: their owners take what is

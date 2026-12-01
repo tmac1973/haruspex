@@ -6,8 +6,7 @@
 	 * Edit opens the settings; the chart previews them as they change, and
 	 * they save a second after the last change, or on Done.
 	 */
-	import { onDestroy, onMount, untrack } from 'svelte';
-	import type { NotebookRow } from '#lib/notebooks/api.ts';
+	import { onDestroy, onMount } from 'svelte';
 	import {
 		getOpenBackend,
 		getOpenNotebook,
@@ -20,7 +19,7 @@
 	import { themeFromCss } from '#lib/notebooks/charts/theme.ts';
 	import { problemText } from '#lib/notebooks/charts/problems.ts';
 	import { tableColumns, withNames } from '#lib/notebooks/charts/edit.ts';
-	import { allRows } from '#lib/notebooks/tableRows.ts';
+	import { createChartRows } from '#lib/notebooks/charts/rows.svelte.ts';
 	import ChartSettings from '#lib/components/notebooks/cards/ChartSettings.svelte';
 
 	let { card, readonly = false }: CardViewProps = $props();
@@ -37,26 +36,8 @@
 
 	// Rows: the table's own when it carries all of them, else read them all,
 	// again whenever the table's version moves.
-	const complete = $derived(!!table && table.row_count <= table.rows.length);
-	const tableKey = $derived(table ? `${table.id}:${table.version}` : '');
-	let fetched = $state.raw<{ key: string; rows: NotebookRow[] } | null>(null);
-	$effect(() => {
-		const key = tableKey;
-		const t = untrack(() => table);
-		if (!t || untrack(() => complete)) return;
-		let current = true;
-		void allRows(t, loadRows)
-			.then((rows) => {
-				if (current) fetched = { key, rows };
-			})
-			.catch((e) => console.warn('notebooks: reading chart rows failed', e));
-		return () => {
-			current = false;
-		};
-	});
-	const rows = $derived(
-		complete && table ? table.rows : fetched?.key === tableKey ? fetched.rows : null
-	);
+	const chartRows = createChartRows(() => table, loadRows);
+	const rows = $derived(chartRows.rows);
 
 	// Draw at most once a frame, at the card's width and in its theme.
 	let host = $state<HTMLDivElement | null>(null);

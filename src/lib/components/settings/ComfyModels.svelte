@@ -1,13 +1,18 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
+	import { onMount } from 'svelte';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { formatGigabytes } from '#lib/utils/format.ts';
-	import { listen } from '@tauri-apps/api/event';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import Tooltip from '#lib/components/Tooltip.svelte';
+	import {
+		cancelDownload,
+		getActiveDownload,
+		runDownload,
+		syncDownloads
+	} from '#lib/stores/downloads.svelte.ts';
 	import { getSettings } from '#lib/stores/settings.ts';
 	import type { ComfyModelFile } from '#lib/ipc/gen/ComfyModelFile.ts';
 	import type { ComfyModelSet } from '#lib/ipc/gen/ComfyModelSet.ts';
-	import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
 	import {
 		chooseRoute,
 		installDirect,
@@ -48,10 +53,24 @@
 	let route = $state<InstallRoute | null>(null);
 	let manager = $state<ManagerApi | null>(null);
 	let busy = $state<string | null>(null);
-	let status = $state('');
+	let managerStatus = $state('');
 	let error = $state('');
+	let pendingInstall = $state<Row | null>(null);
 	/** The family whose file list was just copied, for a brief confirmation. */
 	let copied = $state<string | null>(null);
+
+	onMount(() => void syncDownloads());
+
+	const directProgress = $derived.by(() => {
+		if (!busy || route !== 'direct') return '';
+		const active = getActiveDownload();
+		if (!active || active.key !== `comfy:${busy}` || !active.progress) return 'Starting…';
+		const p = active.progress;
+		return p.total > 0
+			? `${p.stage} — ${formatGigabytes(p.downloaded)} of ${formatGigabytes(p.total)}`
+			: p.stage;
+	});
+	const status = $derived(route === 'direct' ? directProgress : managerStatus);
 
 	const cfg = () => ({ baseUrl, apiKey });
 
@@ -98,28 +117,28 @@
 			'Neither this machine nor ComfyUI-Manager can place the files; copy the list and put them in place.'
 	};
 
-	async function install(row: Row) {
+	function install(row: Row) {
 		// Asked before anything downloads: the point is to stop gigabytes
 		// arriving for a licence the user cannot use.
 		if (!row.set.commercial_use) {
-			const ok = window.confirm(
-				`${row.set.license}\n\nThis model may not be used commercially. Install it anyway?`
-			);
-			if (!ok) return;
+			pendingInstall = row;
+			return;
 		}
+		void runInstall(row);
+	}
+
+	async function runInstall(row: Row) {
 		busy = row.set.family;
 		error = '';
-		status = 'Starting…';
-		const unlisten = await listen<DownloadProgress>('download-progress', (e) => {
-			const p = e.payload;
-			status = `${p.stage} — ${formatGigabytes(p.downloaded)} of ${formatGigabytes(p.total)}`;
-		});
+		managerStatus = 'Starting…';
 		try {
 			if (route === 'direct') {
-				await installDirect(cfg(), row.set.family as InstallFamily, getSettings().proxy);
+				await runDownload(`comfy:${row.set.family}`, () =>
+					installDirect(cfg(), row.set.family as InstallFamily, getSettings().proxy)
+				);
 			} else if (route === 'manager' && manager) {
 				await installViaManager(cfg(), manager, row.missing, (f) => {
-					status = `ComfyUI-Manager is downloading ${f}…`;
+					managerStatus = `ComfyUI-Manager is downloading ${f}…`;
 				});
 				const still = await missingOf(cfg(), row.set);
 				if (still.length > 0) error = managerRefusalHint(cfg());
@@ -127,16 +146,15 @@
 		} catch (e) {
 			error = errMessage(e);
 		} finally {
-			unlisten();
 			busy = null;
-			status = '';
+			managerStatus = '';
 			await refresh();
 			onInstalled();
 		}
 	}
 
 	async function cancel() {
-		await invoke('cancel_download').catch(() => {});
+		await cancelDownload();
 	}
 
 	async function copy(row: Row) {
@@ -194,6 +212,22 @@
 		{#if error}<p class="warn">{error}</p>{/if}
 	</section>
 {/if}
+
+<ConfirmDialog
+	open={pendingInstall !== null}
+	title="Non-commercial licence"
+	message={pendingInstall
+		? `${pendingInstall.set.license}\n\nThis model may not be used commercially. Install it anyway?`
+		: ''}
+	confirmLabel="Install anyway"
+	destructive={false}
+	onconfirm={() => {
+		const row = pendingInstall;
+		pendingInstall = null;
+		if (row) void runInstall(row);
+	}}
+	oncancel={() => (pendingInstall = null)}
+/>
 
 <style>
 	.actions {

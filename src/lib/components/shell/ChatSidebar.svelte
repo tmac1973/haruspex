@@ -5,7 +5,8 @@
 	import { autosizeTextarea } from '#lib/utils/autosize.ts';
 	import { isWatchNotification, watchNotificationCommands } from '#lib/shell/backgroundWatch.ts';
 	import AgentsMdBadge from '#lib/components/shell/AgentsMdBadge.svelte';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onMount, tick } from 'svelte';
+	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
 	import StopIndicator from '#lib/components/StopIndicator.svelte';
@@ -265,44 +266,8 @@
 		});
 	}
 
-	// Throttle streaming renders (the ChatView pattern, ported): re-parsing
-	// the full accumulated answer through markdown on every chunk is O(N) in
-	// content length at 10-30 chunks/s — long Code-mode answers used to peg
-	// the main thread and freeze the sidebar. Flush at most once per window;
-	// the first chunk renders immediately, and the end-of-stream path
-	// (streamingContent = '') clears the preview so the committed message
-	// takes over without a stale frame.
-	const STREAM_RENDER_MS = 150;
-	let throttledStreamingContent = $state('');
-	let streamRenderTimer: ReturnType<typeof setTimeout> | null = null;
-
-	$effect(() => {
-		// Track the raw stream reactively; everything else is untracked.
-		const current = streaming;
-		untrack(() => {
-			if (!current) {
-				throttledStreamingContent = '';
-				if (streamRenderTimer !== null) {
-					clearTimeout(streamRenderTimer);
-					streamRenderTimer = null;
-				}
-			} else if (!throttledStreamingContent) {
-				throttledStreamingContent = current;
-			} else if (streamRenderTimer === null) {
-				streamRenderTimer = setTimeout(() => {
-					throttledStreamingContent = session.streamingContent;
-					streamRenderTimer = null;
-				}, STREAM_RENDER_MS);
-			}
-		});
-	});
-
-	onDestroy(() => {
-		if (streamRenderTimer !== null) {
-			clearTimeout(streamRenderTimer);
-			streamRenderTimer = null;
-		}
-	});
+	const streamThrottle = createStreamThrottle(() => streaming);
+	const throttledStreamingContent = $derived(streamThrottle.value);
 
 	const streamingMessage = $derived(
 		throttledStreamingContent

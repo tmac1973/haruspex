@@ -42,6 +42,7 @@
 	import { createCopyAction } from '#lib/utils/clipboard.svelte.ts';
 	import { createPendingImages } from '#lib/utils/pendingImages.svelte.ts';
 	import { createPendingAudio } from '#lib/utils/pendingAudio.svelte.ts';
+	import { createStreamThrottle } from '#lib/utils/streamThrottle.svelte.ts';
 	import {
 		splitAttachedAudio,
 		withAttachedAudio,
@@ -53,7 +54,7 @@
 	import { prepareChatMail } from '#lib/share/mailParts.ts';
 	import { printHtml } from '#lib/share/print.ts';
 	import { invoke } from '@tauri-apps/api/core';
-	import { onMount, onDestroy, tick, untrack } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 
 	/** The conversation shown: this computer's, unless another's is passed. */
 	let { source = localChatSource }: { source?: ChatSource } = $props();
@@ -355,21 +356,6 @@
 		return () => window.removeEventListener('keydown', handleGlobalKeydown);
 	});
 
-	// Throttle streaming markdown rendering.
-	//
-	// Re-parsing the full accumulated stream buffer on every chunk (through
-	// marked + highlight.js + the table fixer) is O(N) in content length and
-	// gets called 10-30x/s during fast streaming. For long research reports
-	// that's enough to peg the main thread and freeze the UI. Instead of
-	// rendering on every chunk we flush at most once every STREAM_RENDER_MS,
-	// which caps the parse cost to a few frames per second. The first chunk
-	// still renders immediately so there's no perceptible lag at the start,
-	// and the final flush happens via the normal onComplete → streamingContent
-	// = '' path so the last state is always current.
-	const STREAM_RENDER_MS = 150;
-	let throttledStreamingContent = $state('');
-	let streamRenderTimer: ReturnType<typeof setTimeout> | null = null;
-
 	// Latched at the throttle cadence: once the buffer holds visible answer
 	// text it never un-holds it within a turn, so after the latch flips the
 	// O(n) hasStreamingAnswer regex scan stops running entirely (it used to
@@ -381,40 +367,13 @@
 		}
 	}
 
-	$effect(() => {
-		// Track streamingContent reactively; everything else is untracked.
-		const current = streamingContent;
-		untrack(() => {
-			if (!current) {
-				// Stream ended — drop the preview and cancel any pending flush.
-				throttledStreamingContent = '';
-				streamingAnswerStarted = false;
-				if (streamRenderTimer !== null) {
-					clearTimeout(streamRenderTimer);
-					streamRenderTimer = null;
-				}
-			} else if (!throttledStreamingContent) {
-				// First chunk: render immediately so the cursor shows up fast.
-				throttledStreamingContent = current;
-				latchStreamingAnswer(current);
-			} else if (streamRenderTimer === null) {
-				// Subsequent chunks: coalesce into one render per window.
-				streamRenderTimer = setTimeout(() => {
-					const flushed = source.streamingContent;
-					throttledStreamingContent = flushed;
-					latchStreamingAnswer(flushed);
-					streamRenderTimer = null;
-				}, STREAM_RENDER_MS);
-			}
-		});
-	});
-
-	onDestroy(() => {
-		if (streamRenderTimer !== null) {
-			clearTimeout(streamRenderTimer);
-			streamRenderTimer = null;
+	const streamThrottle = createStreamThrottle(() => streamingContent, {
+		onFlush: latchStreamingAnswer,
+		onReset: () => {
+			streamingAnswerStarted = false;
 		}
 	});
+	const throttledStreamingContent = $derived(streamThrottle.value);
 
 	const renderedStreamingContent = $derived(source.renderStreamingHtml(throttledStreamingContent));
 

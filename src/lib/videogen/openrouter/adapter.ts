@@ -11,6 +11,7 @@
  */
 
 import type { ModelOption } from '#lib/image/backend.ts';
+import { nearestAspectRatio, parseAspectRatio } from '#lib/utils/aspectRatio.ts';
 import type { VideoCaps, VideoProgress } from '#lib/videogen/types.ts';
 
 /** The frame rate a model's caps are described at; the real clip's is probed. */
@@ -139,32 +140,13 @@ export function tierOf(m: OpenRouterVideoModel, wanted?: string): string {
 	return list.find((t) => t.toLowerCase() === '720p') ?? list[0] ?? '720p';
 }
 
-/** `"16:9"` as 16/9; null for anything else. */
-function ratioOf(s: string): number | null {
-	const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(s);
-	if (!m) return null;
-	const [w, h] = [Number(m[1]), Number(m[2])];
-	return w > 0 && h > 0 ? w / h : null;
-}
-
 /** The listed ratio nearest `width` × `height`, or null when none is listed. */
-export function nearestRatio(ratios: string[], width: number, height: number): string | null {
-	const want = Math.log(width / height);
-	let best: string | null = null;
-	let gap = Infinity;
-	for (const v of ratios) {
-		const r = ratioOf(v);
-		if (r === null) continue;
-		const d = Math.abs(Math.log(r) - want);
-		if (d < gap) [best, gap] = [v, d];
-	}
-	return best;
-}
+export const nearestRatio = nearestAspectRatio;
 
 /** A tier and ratio in pixels: the tier's short side, the long side to the nearest even pixel. */
 export function pixelSize(tier: string, ratio: string): { width: number; height: number } {
 	const short = shortSide(tier) ?? 720;
-	const r = ratioOf(ratio) ?? 16 / 9;
+	const r = parseAspectRatio(ratio) ?? 16 / 9;
 	const long = Math.round((short * Math.max(r, 1 / r)) / 2) * 2;
 	return r >= 1 ? { width: long, height: short } : { width: short, height: long };
 }
@@ -172,8 +154,8 @@ export function pixelSize(tier: string, ratio: string): { width: number; height:
 /** The ratio a landscape clip is described at: 16:9 when listed, else the widest landscape one, else the first. */
 function landscapeRatio(m: OpenRouterVideoModel): string {
 	if (m.ratios.length === 0 || m.ratios.includes('16:9')) return '16:9';
-	const wide = m.ratios.filter((r) => (ratioOf(r) ?? 0) >= 1);
-	return wide.sort((a, b) => ratioOf(a)! - ratioOf(b)!).at(-1) ?? m.ratios[0];
+	const wide = m.ratios.filter((r) => (parseAspectRatio(r) ?? 0) >= 1);
+	return wide.sort((a, b) => parseAspectRatio(a)! - parseAspectRatio(b)!).at(-1) ?? m.ratios[0];
 }
 
 /** The listed length nearest `seconds`. */

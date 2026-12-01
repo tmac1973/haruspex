@@ -15,6 +15,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
 	import type { SkillSummary } from '#lib/ipc/gen/SkillSummary.ts';
 	import type { SkillSource } from '#lib/ipc/gen/SkillSource.ts';
@@ -98,8 +99,15 @@
 		}
 	}
 
-	async function remove(name: string) {
-		if (!confirm(`Delete the "${name}" skill? Its folder is removed from disk.`)) return;
+	let pendingAction = $state<
+		{ kind: 'delete'; name: string } | { kind: 'restore'; name: string } | null
+	>(null);
+
+	function remove(name: string) {
+		pendingAction = { kind: 'delete', name };
+	}
+
+	async function performRemove(name: string) {
 		try {
 			await invoke('skill_delete_user', { name });
 			save({ disabled: config.disabled.filter((n) => n !== name) });
@@ -119,8 +127,15 @@
 
 	const deletedShipped = $derived(shipped.filter((s) => s.state === 'deleted').map((s) => s.name));
 
-	async function restore(name: string | null) {
-		if (name && !confirm(`Put "${name}" back as shipped? Your changes to it are lost.`)) return;
+	function restore(name: string | null) {
+		if (name) {
+			pendingAction = { kind: 'restore', name };
+			return;
+		}
+		void performRestore(null);
+	}
+
+	async function performRestore(name: string | null) {
 		try {
 			await invoke('skill_restore_shipped', { name });
 			if (viewing?.name === name) viewing = null;
@@ -128,6 +143,14 @@
 		} catch (e) {
 			loadError = errMessage(e);
 		}
+	}
+
+	function confirmPendingAction() {
+		const action = pendingAction;
+		pendingAction = null;
+		if (!action) return;
+		if (action.kind === 'delete') void performRemove(action.name);
+		else void performRestore(action.name);
 	}
 
 	async function addFolder(path?: string) {
@@ -321,6 +344,19 @@
 		</ul>
 	{/if}
 </section>
+
+<ConfirmDialog
+	open={pendingAction !== null}
+	title={pendingAction?.kind === 'restore' ? 'Restore shipped skill?' : 'Delete skill?'}
+	message={pendingAction?.kind === 'restore'
+		? `Put "${pendingAction.name}" back as shipped? Your changes to it are lost.`
+		: pendingAction
+			? `Delete the "${pendingAction.name}" skill? Its folder is removed from disk.`
+			: ''}
+	confirmLabel={pendingAction?.kind === 'restore' ? 'Restore skill' : 'Delete skill'}
+	onconfirm={confirmPendingAction}
+	oncancel={() => (pendingAction = null)}
+/>
 
 <style>
 	.actions {

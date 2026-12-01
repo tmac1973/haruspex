@@ -50,11 +50,15 @@
 
 	async function stop(p: BgProcess) {
 		try {
+			if (session.stopBackground) {
+				await session.stopBackground(p.id);
+				return;
+			}
 			await invoke('code_bg_stop', { id: p.id });
+			await session.refreshBackground();
 		} catch (e) {
 			showToast(`Couldn't stop it: ${errMessage(e)}`, { kind: 'error' });
 		}
-		await session.refreshBackground();
 	}
 
 	function closeOutside(e: MouseEvent) {

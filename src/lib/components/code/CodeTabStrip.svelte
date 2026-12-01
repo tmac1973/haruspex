@@ -20,6 +20,11 @@
 	import { detachSession, moveBlockedReason } from '#lib/code/windows.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+	import {
+		attachHorizontalWheel,
+		handleTabKeydown,
+		scrollTabIntoView
+	} from '#lib/utils/tabStrip.ts';
 
 	let { onNew }: { onNew: () => void } = $props();
 
@@ -41,40 +46,14 @@
 	$effect(() => {
 		const id = activeId;
 		void sessions.length;
-		const tab = scroller?.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(id ?? '')}"]`);
-		tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+		scrollTabIntoView(scroller, 'data-session-id', id);
 	});
 
-	// A plain mouse wheel scrolls the strip sideways. Not passive, so it can
-	// keep the page from taking the wheel too.
+	// A plain mouse wheel scrolls the strip sideways.
 	$effect(() => {
-		const el = scroller;
-		if (!el) return;
-		const onWheel = (event: WheelEvent) => {
-			if (event.deltaX !== 0 || event.deltaY === 0) return;
-			if (el.scrollWidth <= el.clientWidth) return;
-			event.preventDefault();
-			el.scrollLeft += event.deltaY;
-		};
-		el.addEventListener('wheel', onWheel, { passive: false });
-		return () => el.removeEventListener('wheel', onWheel);
+		if (!scroller) return;
+		return attachHorizontalWheel(scroller);
 	});
-
-	/** ← → Home End move focus along the tabs, as in a tablist; Enter opens one. */
-	function moveFocus(event: KeyboardEvent) {
-		const tabs = [...(scroller?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
-		const at = tabs.indexOf(event.currentTarget as HTMLElement);
-		const to =
-			event.key === 'ArrowRight'
-				? Math.min(at + 1, tabs.length - 1)
-				: event.key === 'ArrowLeft'
-					? Math.max(at - 1, 0)
-					: event.key === 'Home'
-						? 0
-						: tabs.length - 1;
-		event.preventDefault();
-		tabs[to]?.focus();
-	}
 
 	function detach(event: MouseEvent, session: CodeSessionView) {
 		event.stopPropagation();
@@ -106,14 +85,7 @@
 					? ` on ${session.peer.name}`
 					: ''}"
 				onclick={() => setActiveSession(session.id)}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' || e.key === ' ') {
-						e.preventDefault();
-						setActiveSession(session.id);
-					} else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
-						moveFocus(e);
-					}
-				}}
+				onkeydown={(e) => handleTabKeydown(e, scroller, () => setActiveSession(session.id))}
 			>
 				{#if session.status !== 'idle'}
 					<span

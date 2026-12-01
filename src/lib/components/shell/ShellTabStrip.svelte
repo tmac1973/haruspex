@@ -15,6 +15,11 @@
 	} from '#lib/stores/shell.svelte.ts';
 	import { openDetachedShell } from '#lib/shell/windows.ts';
 	import ShellPicker from '#lib/components/shell/ShellPicker.svelte';
+	import {
+		attachHorizontalWheel,
+		handleTabKeydown,
+		scrollTabIntoView
+	} from '#lib/utils/tabStrip.ts';
 
 	const sessions = $derived(getShellSessions());
 	const activeId = $derived(getActiveShellId());
@@ -25,40 +30,14 @@
 	$effect(() => {
 		const id = activeId;
 		void sessions.length;
-		const tab = scroller?.querySelector<HTMLElement>(`[data-shell-id="${CSS.escape(id ?? '')}"]`);
-		tab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+		scrollTabIntoView(scroller, 'data-shell-id', id);
 	});
 
-	// A plain mouse wheel scrolls the strip sideways. Not passive, so it can
-	// keep the page from taking the wheel too.
+	// A plain mouse wheel scrolls the strip sideways.
 	$effect(() => {
-		const el = scroller;
-		if (!el) return;
-		const onWheel = (event: WheelEvent) => {
-			if (event.deltaX !== 0 || event.deltaY === 0) return;
-			if (el.scrollWidth <= el.clientWidth) return;
-			event.preventDefault();
-			el.scrollLeft += event.deltaY;
-		};
-		el.addEventListener('wheel', onWheel, { passive: false });
-		return () => el.removeEventListener('wheel', onWheel);
+		if (!scroller) return;
+		return attachHorizontalWheel(scroller);
 	});
-
-	/** ← → Home End move focus along the tabs, as in a tablist; Enter opens one. */
-	function moveFocus(event: KeyboardEvent) {
-		const tabs = [...(scroller?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [])];
-		const at = tabs.indexOf(event.currentTarget as HTMLElement);
-		const to =
-			event.key === 'ArrowRight'
-				? Math.min(at + 1, tabs.length - 1)
-				: event.key === 'ArrowLeft'
-					? Math.max(at - 1, 0)
-					: event.key === 'Home'
-						? 0
-						: tabs.length - 1;
-		event.preventDefault();
-		tabs[to]?.focus();
-	}
 
 	function close(event: MouseEvent, id: string) {
 		// Don't let the click also select the tab being closed.
@@ -83,14 +62,7 @@
 				aria-selected={session.id === activeId}
 				tabindex="0"
 				onclick={() => setActiveShell(session.id)}
-				onkeydown={(e) => {
-					if (e.key === 'Enter' || e.key === ' ') {
-						e.preventDefault();
-						setActiveShell(session.id);
-					} else if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
-						moveFocus(e);
-					}
-				}}
+				onkeydown={(e) => handleTabKeydown(e, scroller, () => setActiveShell(session.id))}
 			>
 				<span class="label">{session.name}</span>
 				{#if session.isSubmitting}

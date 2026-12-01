@@ -98,6 +98,7 @@ export interface CodeSessionView {
 	takeReturnedImages: S['takeReturnedImages'];
 	setDraftReader: S['setDraftReader'];
 	refreshBackground: S['refreshBackground'];
+	stopBackground?: S['stopBackground'];
 	checkFolder: S['checkFolder'];
 	/** Take back a steering message that hasn't been delivered yet. */
 	removeSteering: S['removeSteering'];

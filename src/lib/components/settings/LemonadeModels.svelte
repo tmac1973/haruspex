@@ -2,6 +2,7 @@
 	import { errMessage } from '#lib/utils/error.ts';
 	import { formatGigabytes } from '#lib/utils/format.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
 	import { lemonadeCatalogue, serverState } from '#lib/image/lemonade/backend.ts';
 	import { bareName } from '#lib/image/lemonade/adapter.ts';
@@ -63,15 +64,19 @@
 			.then(onInstalled);
 	});
 
-	async function installIt(m: LemonadeModel) {
+	let pendingInstall = $state<LemonadeModel | null>(null);
+
+	function installIt(m: LemonadeModel) {
 		// Asked before anything downloads: the point is to stop gigabytes
 		// arriving for a licence the user cannot use.
 		if (!m.commercial_use) {
-			const ok = window.confirm(
-				`${m.license}\n\nThis model may not be used commercially. Install it anyway?`
-			);
-			if (!ok) return;
+			pendingInstall = m;
+			return;
 		}
+		void runInstallIt(m);
+	}
+
+	async function runInstallIt(m: LemonadeModel) {
 		error = '';
 		try {
 			await installModel(m);
@@ -179,6 +184,22 @@
 		{#if error}<p class="warn">{error}</p>{/if}
 	</section>
 {/if}
+
+<ConfirmDialog
+	open={pendingInstall !== null}
+	title="Non-commercial licence"
+	message={pendingInstall
+		? `${pendingInstall.license}\n\nThis model may not be used commercially. Install it anyway?`
+		: ''}
+	confirmLabel="Install anyway"
+	destructive={false}
+	onconfirm={() => {
+		const m = pendingInstall;
+		pendingInstall = null;
+		if (m) void runInstallIt(m);
+	}}
+	oncancel={() => (pendingInstall = null)}
+/>
 
 <style>
 	.actions {

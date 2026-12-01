@@ -50,13 +50,22 @@
 		open = false;
 	}
 
-	async function saveCurrent() {
+	let savePromptOpen = $state(false);
+	let savePromptName = $state('');
+
+	function saveCurrent() {
+		if (!current.trim()) return;
+		savePromptName = '';
+		savePromptOpen = true;
+	}
+
+	async function confirmSaveCurrent() {
 		const text = current.trim();
-		if (!text) return;
-		const name = window.prompt('Save this prompt to the catalog as:');
-		if (!name || !name.trim()) return;
+		const name = savePromptName.trim();
+		if (!text || !name) return;
+		savePromptOpen = false;
 		saving = true;
-		await createSavedPrompt({ name: name.trim(), scope: jobType, prompt: text });
+		await createSavedPrompt({ name, scope: jobType, prompt: text });
 		saving = false;
 	}
 
@@ -139,6 +148,31 @@
 		oncancel={() => (pendingInsert = null)}
 	/>
 {/if}
+
+<ConfirmDialog
+	open={savePromptOpen}
+	title="Save prompt to catalog"
+	confirmLabel="Save"
+	destructive={false}
+	onconfirm={() => void confirmSaveCurrent()}
+	oncancel={() => (savePromptOpen = false)}
+>
+	<label class="save-name-label">
+		<span>Name</span>
+		<input
+			type="text"
+			class="save-name-input"
+			bind:value={savePromptName}
+			placeholder="Prompt name"
+			onkeydown={(e) => {
+				if (e.key === 'Enter') {
+					e.preventDefault();
+					void confirmSaveCurrent();
+				}
+			}}
+		/>
+	</label>
+</ConfirmDialog>
 
 <style>
 	.catalog {
@@ -274,5 +308,24 @@
 		font-size: 0.76rem;
 		color: var(--text-secondary);
 		font-style: italic;
+	}
+
+	.save-name-label {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		font-size: 0.85rem;
+		color: var(--text-secondary);
+	}
+
+	.save-name-input {
+		width: 100%;
+		padding: 6px 8px;
+		font-size: 0.88rem;
+		color: var(--text-primary);
+		background: var(--bg-primary);
+		border: 1px solid var(--border);
+		border-radius: 5px;
+		box-sizing: border-box;
 	}
 </style>

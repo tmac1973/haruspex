@@ -9,9 +9,8 @@
 	import ImageTaskResult from '#lib/components/tasks/ImageTaskResult.svelte';
 	import MusicTaskResult from '#lib/components/tasks/MusicTaskResult.svelte';
 	import VideoGenResult from '#lib/components/tasks/VideoGenResult.svelte';
-	import { invoke } from '@tauri-apps/api/core';
 	import { errMessage } from '#lib/utils/error.ts';
-	import { getTask, refreshTasks } from '#lib/tasks/store.svelte.ts';
+	import { cancelTask, getTask, refreshTasks } from '#lib/tasks/store.svelte.ts';
 	import { formatDuration } from '#lib/video/report.ts';
 	import { progressLine } from '#lib/tasks/progress.ts';
 
@@ -31,7 +30,7 @@
 	async function cancel() {
 		error = '';
 		try {
-			await invoke('task_cancel', { id: taskId });
+			await cancelTask(taskId);
 		} catch (e) {
 			error = errMessage(e);
 		}

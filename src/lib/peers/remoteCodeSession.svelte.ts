@@ -302,6 +302,15 @@ export class RemoteCodeSession implements CodeSessionView {
 		void this.op({ type: 'session.stopBackground', id: this.sessionId, processId: id });
 	};
 
+	stopBackground = async (id: string): Promise<void> => {
+		const out = await this.op({
+			type: 'session.stopBackground',
+			id: this.sessionId,
+			processId: id
+		});
+		if (out === undefined) throw new Error(this.opError ?? 'failed');
+	};
+
 	setEffort = async (effort: string | null): Promise<void> => {
 		const out = await this.op({ type: 'session.effort', id: this.sessionId, effort });
 		if (out === undefined) throw new Error(this.opError ?? 'failed');

@@ -73,7 +73,6 @@ describe('Settings → Skills', () => {
 	});
 
 	it('labels shipped skills, and restores an edited or deleted one', async () => {
-		vi.spyOn(window, 'confirm').mockReturnValue(true);
 		listed.push(skill('plan-2d-game'), skill('init'));
 		const shipped = [
 			{ name: 'init', state: 'installed' },
@@ -88,6 +87,7 @@ describe('Settings → Skills', () => {
 		screen.getByText('Shipped with Haruspex, edited');
 		// Only the edited one has something to restore.
 		await fireEvent.click(screen.getByText('Restore'));
+		await fireEvent.click(await screen.findByText('Restore skill'));
 		expect(invoke).toHaveBeenCalledWith('skill_restore_shipped', { name: 'plan-2d-game' });
 		await fireEvent.click(screen.getByText('Restore deleted shipped skills'));
 		expect(invoke).toHaveBeenCalledWith('skill_restore_shipped', { name: null });
@@ -104,9 +104,9 @@ describe('Settings → Skills', () => {
 	});
 
 	it('deletes a user skill after confirming', async () => {
-		vi.spyOn(window, 'confirm').mockReturnValue(true);
 		render(SkillsSection);
 		await fireEvent.click(await screen.findByText('Delete'));
+		await fireEvent.click(await screen.findByText('Delete skill'));
 		expect(invoke).toHaveBeenCalledWith('skill_delete_user', { name: 'deploy' });
 		await waitFor(() => expect(screen.queryByText('deploy')).toBeNull());
 	});

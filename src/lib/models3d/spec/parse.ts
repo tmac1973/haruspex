@@ -10,7 +10,7 @@ import type { ModelClip, ModelEntry, ModelSpec } from '#lib/models3d/spec/types.
 import { LOOPING_CLIP } from '#lib/glb/clipNames.ts';
 import { modelDir } from '#lib/models3d/spec/paths.ts';
 import { numberOrNaN, stringOr } from '#lib/utils/coerce.ts';
-import { errMessage } from '#lib/utils/error.ts';
+import { parseSpecEntries } from '#lib/utils/specJson.ts';
 
 export type ModelParseResult = { spec: ModelSpec } | { errors: string[] };
 
@@ -54,24 +54,14 @@ function entry(raw: unknown): ModelEntry | null {
  * so validation can report every problem in one pass.
  */
 export function parseModelSpec(json: string): ModelParseResult {
-	let raw: unknown;
-	try {
-		raw = JSON.parse(json);
-	} catch (e) {
-		return { errors: [`The spec is not valid JSON — ${errMessage(e)}`] };
-	}
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-		return { errors: ['The spec must be a JSON object.'] };
-	}
-	const o = raw as Record<string, unknown>;
-	if (!Array.isArray(o.entries)) {
-		return { errors: ['The spec has no "entries" array.'] };
-	}
+	const parsed = parseSpecEntries(json);
+	if (!parsed.ok) return { errors: parsed.errors };
+	const { obj: o, entries } = parsed;
 	return {
 		spec: {
 			version: 1,
 			style: stringOr(o.style),
-			entries: o.entries.map(entry).filter((e): e is ModelEntry => e !== null)
+			entries: entries.map(entry).filter((e): e is ModelEntry => e !== null)
 		}
 	};
 }
