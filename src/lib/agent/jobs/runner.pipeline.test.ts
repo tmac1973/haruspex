@@ -155,6 +155,31 @@ describe('jobs runner — multi-step pipelines', () => {
 		expect(state?.steps[2].status).toBe('pending');
 	});
 
+	it('cancel closes a tool the step had started, so it no longer shows running', async () => {
+		mocks.getJob.mockResolvedValueOnce(makeJob());
+		mocks.runEphemeralTurn.mockImplementationOnce(
+			(opts: EphemeralTurnOptions) =>
+				new Promise((_, rej) => {
+					opts.onToolStart?.({ id: 't1', name: 'ask_user_question', arguments: {} });
+					opts.signal?.addEventListener('abort', () =>
+						rej(new DOMException('Aborted', 'AbortError'))
+					);
+				})
+		);
+
+		const { enqueue, cancel, getCurrentRun } = await freshRunner();
+		const runId = await enqueue(1);
+		await tick();
+		expect(getCurrentRun()?.steps[0].searchSteps[0].status).toBe('running');
+
+		cancel(runId!);
+		await tick();
+
+		const state = getCurrentRun();
+		expect(state?.status).toBe('cancelled');
+		expect(state?.steps[0].searchSteps[0].status).toBe('done');
+	});
+
 	it('streams into the correct step via onAssistantDelta', async () => {
 		mocks.getJob.mockResolvedValueOnce(twoStepJob);
 		let step1Cb: ((s: string) => void) | undefined;

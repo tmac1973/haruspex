@@ -691,6 +691,18 @@ export class App {
 		});
 	}
 
+	/**
+	 * The step-limit or stuckness checkpoint the session's turn is paused at,
+	 * from its pane in the main window (`CheckpointBar`); null when it isn't.
+	 * The engine's session state doesn't carry it.
+	 */
+	async checkpoint(id) {
+		return this.exclusive(async (browser) => {
+			const bar = await browser.$(`[data-session-id="${id}"] .checkpoint-text`);
+			return (await bar.isExisting()) ? await bar.getText() : null;
+		});
+	}
+
 	/** Queue a steering message for a running turn's next step. */
 	async steer(id, text, { via = 'ui' } = {}) {
 		const s = await this.session(id);
@@ -709,10 +721,11 @@ export class App {
 	/**
 	 * Wait for the session to go idle (with more than `after` messages, or
 	 * after a turn or a compaction ran). Returns early when the turn needs a
-	 * person: a command approval or another prompt, or a command handed to a
-	 * Shell tab. With `sent`, a session that never leaves idle (a slash command
-	 * such as `/skills`, or `/compact` with nothing to summarise) returns
-	 * `no-turn` with the note the pane shows.
+	 * person: a command approval or another prompt, a command handed to a
+	 * Shell tab, or a step-limit checkpoint (press its buttons with `click`).
+	 * With `sent`, a session that never leaves idle (a slash command such as
+	 * `/skills`, or `/compact` with nothing to summarise) returns `no-turn`
+	 * with the note the pane shows.
 	 */
 	async wait(id, { timeoutMs = 600_000, after = 0, sent = false } = {}) {
 		const started = Date.now();
@@ -741,6 +754,8 @@ export class App {
 			}
 			if (prompt) return result('prompt', { prompt });
 			if (s.status === 'waiting-shell') return result('waiting-shell');
+			const paused = await this.checkpoint(id);
+			if (paused) return result('checkpoint', { note: paused });
 			if (elapsedMs > timeoutMs) return result('timeout');
 			if (elapsedMs - lastReport >= 15_000) {
 				lastReport = elapsedMs;

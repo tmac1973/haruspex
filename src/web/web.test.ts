@@ -16,6 +16,7 @@ import HomeView from './components/home/HomeView.svelte';
 import { imageRefs, resetImages, wantImages } from './images.ts';
 import { clearResolvedImages } from '#lib/images/resolve.svelte.ts';
 import { VIEW_IMAGE_EVENT } from '#lib/markdownActions.ts';
+import { renderSlashMessage } from '#lib/skills/content.ts';
 
 // jsdom can't decode a picture: an attached file stands for itself.
 vi.mock('#lib/utils/image.ts', async (importOriginal) => ({
@@ -631,6 +632,24 @@ describe('a message', () => {
 		});
 		screen.getByText(/An image on your computer/);
 		expect(screen.queryByAltText('Attached')).toBeNull();
+	});
+
+	it("shows a skill run's typed text, not the skill", () => {
+		const skill = {
+			name: 'init',
+			body: '# Write the repo AGENTS.md\n\nRead first.',
+			dir: null,
+			compatibility: null,
+			files: [],
+			filesTruncated: false,
+			needs: [],
+			buildsOn: null
+		};
+		render(Message, {
+			message: { role: 'user', content: renderSlashMessage(skill, '/init keep it short') }
+		});
+		screen.getByText('/init keep it short');
+		expect(screen.queryByText(/Write the repo AGENTS.md/)).toBeNull();
 	});
 
 	it('turns a path in an answer into a file link', () => {

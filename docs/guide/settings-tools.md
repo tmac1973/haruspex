@@ -23,7 +23,7 @@ The Shell tab's terminal and its assistant.
 - **Recent shell commands attached to each chat message**: 3.
 - **Include your shell history file in prompts**: on.
 - **Max output bytes per captured command**: 8192.
-- **Max steps per turn**: off by default (runs until finished, pausing only if stuck); when on, pauses at the limit (5–500, default 200) to continue or wrap up. Turned on once by first-run setup for models up to 12B.
+- **Max steps per turn**: off by default (runs until finished, pausing only if stuck); when on, pauses at the limit (5–500, default 40) to continue or wrap up. Turned on once by first-run setup for models up to 12B.
 - **Start new shells with Full access**: off.
 - **Command execution** (Full access): Auto.
 - **Memory limit**: 50 % of RAM.
@@ -35,7 +35,7 @@ See the `shell` page.
 The coding agent in the Code tab and the Shell's Full access.
 
 - **run_command timeout**: 30 seconds.
-- **Max steps per task**: off by default (runs until finished, pausing only if stuck); when on, pauses at the limit (5–500, default 200) to continue or wrap up. Turned on once by first-run setup for models up to 12B.
+- **Max steps per task**: off by default (runs until finished, pausing only if stuck); when on, pauses at the limit (5–500, default 40) to continue or wrap up. Turned on once by first-run setup for models up to 12B.
 - **Auto-fix tries**: 3 Auto-fix turns per problem on a session's PR. See the `code-prs` page.
 - **Subtasks**: Read only, Read and write, or Off. See the `code-subtasks` page.
 - **Subtask steps**: 25 per subtask, 5 to 200. Shown unless Subtasks is Off.
