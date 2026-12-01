@@ -1,26 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 
-const state = vi.hoisted(() => ({
-	available: true,
-	failKey: '',
-	stored: new Map<string, string>()
-}));
+const state = await vi.hoisted(async () =>
+	(await import('#lib/testing/invoke.ts')).fakeSecretStore()
+);
 
 const { unexpectedInvoke } = await vi.hoisted(() => import('#lib/testing/invoke.ts'));
 
 vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore(
-		{
-			secret_available: () => state.available,
-			secret_set: (a) => {
-				if (a!.key === state.failKey) throw new Error('store refused');
-				return void state.stored.set(a!.key as string, a!.value as string);
-			},
-			secret_delete: (a) => void state.stored.delete(a!.key as string)
-		},
-		unexpectedInvoke
-	)
+	(await import('#lib/testing/invoke.ts')).mockTauriCore(state.routes, unexpectedInvoke)
 );
 
 import { getSettings, setMcpServers } from './settings';
@@ -52,9 +40,7 @@ function server(over: Partial<McpServerConfig> = {}): McpServerConfig {
 }
 
 beforeEach(() => {
-	state.available = true;
-	state.failKey = '';
-	state.stored.clear();
+	state.reset();
 	setMcpServers([]);
 });
 

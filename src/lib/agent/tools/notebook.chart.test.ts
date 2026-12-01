@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
+import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 
 const api = vi.hoisted(() => ({
 	getCard: vi.fn(),
@@ -92,15 +93,22 @@ describe('chart argument', () => {
 	});
 
 	it('is offered on add and edit', () => {
-		const schemas = getToolSchemas({
-			hasWorkingDir: false,
-			deepResearch: false,
-			visionSupported: true,
-			interactive: true
-		} as ToolSchemaOpts);
-		for (const name of ['notebook_add_card', 'notebook_edit_card']) {
-			const s = schemas.find((x) => x.function.name === name);
-			if (s) expect(JSON.stringify(s.function.parameters)).toContain('"chart"');
+		const prev = { notebooksTab: getSettings().notebooksTab, leanMode: getSettings().leanMode };
+		updateSettings({ notebooksTab: true, leanMode: false });
+		try {
+			const schemas = getToolSchemas({
+				hasWorkingDir: false,
+				deepResearch: false,
+				visionSupported: true,
+				interactive: true
+			} as ToolSchemaOpts);
+			for (const name of ['notebook_add_card', 'notebook_edit_card']) {
+				const s = schemas.find((x) => x.function.name === name);
+				expect(s).toBeDefined();
+				expect(JSON.stringify(s!.function.parameters)).toContain('"chart"');
+			}
+		} finally {
+			updateSettings(prev);
 		}
 	});
 

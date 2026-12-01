@@ -162,11 +162,14 @@ fn hostname() -> Option<String> {
 /// Best-effort read of the user's shell history. Returns at most `n`
 /// most-recent commands. Empty Vec on failure or unrecognized shell.
 pub fn read_recent_history(shell_name: &str, n: usize) -> Vec<String> {
-    let path = match history_path(shell_name) {
-        Some(p) => p,
-        None => return Vec::new(),
+    let Some(path) = history_path(shell_name) else {
+        return Vec::new();
     };
-    let Ok(text) = fs::read_to_string(&path) else {
+    read_history_from(&path, shell_name, n)
+}
+
+fn read_history_from(path: &Path, shell_name: &str, n: usize) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(path) else {
         return Vec::new();
     };
     let lines: Vec<&str> = match shell_name {
@@ -221,8 +224,52 @@ mod tests {
 
     #[test]
     fn parses_zsh_history_with_timestamps() {
-        let text = ": 1700000000:0;ls -la\n: 1700000010:1;echo hi\nplain command\n";
+        let text = ": 1700000000:0;ls -la\n\n: 1700000010:1;echo a:b;echo c\nplain command\n";
         let lines = parse_zsh_history(text);
-        assert_eq!(lines, vec!["ls -la", "echo hi", "plain command"]);
+        assert_eq!(lines, vec!["ls -la", "echo a:b;echo c", "plain command"]);
+    }
+
+    #[test]
+    fn read_history_from_returns_last_n_entries_and_handles_missing_files() {
+        let dir =
+            std::env::temp_dir().join(format!("haruspex-shell-ctx-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let bash_file = dir.join("bash_history");
+        let zsh_file = dir.join("zsh_history");
+        fs::write(&bash_file, "cmd1\n\ncmd2\ncmd3\ncmd4\n").unwrap();
+        fs::write(
+            &zsh_file,
+            ": 1700000001:0;first\n: 1700000002:0;second\n: 1700000003:0;third\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            read_history_from(&bash_file, "bash", 2),
+            vec!["cmd3", "cmd4"]
+        );
+        assert_eq!(
+            read_history_from(&bash_file, "bash", 0),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            read_history_from(&zsh_file, "zsh", 2),
+            vec!["second", "third"]
+        );
+        assert_eq!(
+            read_history_from(&dir.join("does-not-exist"), "bash", 5),
+            Vec::<String>::new()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_extracts_shell_basename_and_tolerates_missing_binary() {
+        let ctx = SessionContext::capture("/nonexistent/path/to/mysh", None);
+        assert!(!ctx.os.is_empty());
+        assert!(!ctx.kernel.is_empty());
+        assert_eq!(ctx.shell_path, "/nonexistent/path/to/mysh");
+        assert_eq!(ctx.shell_name, "mysh");
+        assert_eq!(ctx.shell_version, None);
     }
 }

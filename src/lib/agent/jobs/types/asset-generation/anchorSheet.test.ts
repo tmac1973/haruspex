@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AssetEntry, AssetSpec, NormalizeProfile } from '#lib/assets/spec/types.ts';
+import type { AssetSpec, NormalizeProfile } from '#lib/assets/spec/types.ts';
 import type { ImageBackendCapabilities, ImageRequest } from '#lib/image/types.ts';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeArgs, invokeRouter } from '#lib/testing/invoke.ts';
@@ -38,18 +38,13 @@ vi.mock('#lib/image/index.ts', () => ({
 }));
 
 import { anchorSheetPlan, establishAnchor, type AnchorDeps } from './anchor';
+import { makeEntry as entry, makeSpec } from './_fixtures';
 
 const PALETTE = [0x202020ff, 0x806040ff, 0xc0a080ff];
 
-function entry(id: string, over: Partial<AssetEntry> = {}): AssetEntry {
-	return { id, kind: 'sprite', prompt: `a ${id}`, out: `out/${id}.png`, ...over };
-}
-
 function spec(over: Partial<AssetSpec> = {}): AssetSpec {
-	return {
-		version: 1,
+	return makeSpec({
 		style: { prompt: '16-bit pixel art' },
-		anchor: { image: 'a/anchor.png', recipe: 'a/anchor.json' },
 		normalize: { palette_size: 16, background: { color: 0xff00ffff } } as NormalizeProfile,
 		entries: [
 			entry('ghoul', { sheet: 'characters' }),
@@ -58,7 +53,7 @@ function spec(over: Partial<AssetSpec> = {}): AssetSpec {
 			entry('grass', { kind: 'texture', seamless: true })
 		],
 		...over
-	};
+	});
 }
 
 const ALPHA: ImageBackendCapabilities = {

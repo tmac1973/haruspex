@@ -774,17 +774,15 @@ mod integration {
     #[tokio::test]
     #[ignore]
     async fn merged_search_draws_from_more_than_commons() {
-        let c1 = client();
-        let (o, c, w) = tokio::join!(
-            openverse::search(&c1, "baboon", 1),
-            commons::search(&c1, "baboon", 1),
-            wikipedia::search(&c1, "Baboon"),
+        let merged = proxy_image_search("baboon".into(), Some(6), None)
+            .await
+            .unwrap();
+        let sources: std::collections::HashSet<&str> =
+            merged.iter().map(|r| r.source.as_str()).collect();
+        assert!(
+            sources.len() > 1,
+            "expected results from more than one source, got {sources:?} ({} total)",
+            merged.len()
         );
-        println!("openverse: {:?}", o.as_ref().map(|v| v.len()));
-        println!("commons:   {:?}", c.as_ref().map(|v| v.len()));
-        println!("wikipedia: {:?}", w.as_ref().map(|v| v.len()));
-        if let Err(e) = &o {
-            println!("OPENVERSE ERROR: {e}");
-        }
     }
 }

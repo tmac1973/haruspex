@@ -9,22 +9,17 @@ import {
 	sheetRequest,
 	SHEET_EDGE
 } from './sheets';
-import type { AssetEntry, AssetSpec } from '#lib/assets/spec/types.ts';
+import type { AssetSpec } from '#lib/assets/spec/types.ts';
 import type { SheetPiece } from '#lib/ipc/gen/SheetPiece.ts';
-
-function entry(id: string, over: Partial<AssetEntry> = {}): AssetEntry {
-	return { id, kind: 'sprite', prompt: `a ${id}`, out: `out/${id}.png`, ...over };
-}
+import { makeEntry as entry, makeSpec } from './_fixtures';
 
 function spec(over: Partial<AssetSpec> = {}): AssetSpec {
-	return {
-		version: 1,
+	return makeSpec({
 		style: { prompt: '16-bit pixel art, bold outlines.', negativePrompt: 'photo' },
 		anchor: { image: 'a.png', recipe: 'a.json' },
 		normalize: {} as AssetSpec['normalize'],
-		entries: [],
 		...over
-	};
+	});
 }
 
 /** A piece centred at (cx, cy), `side` px square. */

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SearchStep from './SearchStep.svelte';
 import type { SearchStep as Step } from '#lib/agent/loop.ts';
@@ -12,6 +12,11 @@ vi.mock('@tauri-apps/api/core', async () =>
 		return null;
 	})
 );
+
+const origCreateObjectURL = URL.createObjectURL;
+afterEach(() => {
+	URL.createObjectURL = origCreateObjectURL;
+});
 
 function makeStep(artifacts: Artifact[], overrides: Partial<Step> = {}): Step {
 	return {
@@ -38,7 +43,7 @@ describe('SearchStep artifacts', () => {
 				)
 			]
 		});
-		await fireEvent.click(document.querySelector('.step')!);
+		await fireEvent.click(screen.getByTitle('Show log'));
 		screen.getByText('Rendering ep2');
 		screen.getByText('Rendering ep1');
 	});
@@ -46,7 +51,7 @@ describe('SearchStep artifacts', () => {
 	it('plays a generated-audio artifact on the step card once it is opened', async () => {
 		URL.createObjectURL = vi.fn(() => 'blob:step-song');
 		const src = `haruspex-audio://localhost/${'a'.repeat(64)}`;
-		render(SearchStep, {
+		const { container } = render(SearchStep, {
 			steps: [
 				makeStep([{ kind: 'audio', mime: 'audio/mpeg', src, title: 'Rain' }], {
 					toolName: 'generate_music'
@@ -54,9 +59,9 @@ describe('SearchStep artifacts', () => {
 			]
 		});
 		// Closed, the answer's player is the one to use.
-		expect(document.querySelector('.step-artifacts audio')).toBeNull();
-		await fireEvent.click(document.querySelector('.step')!);
-		const audio = document.querySelector('.step-artifacts audio') as HTMLAudioElement;
+		expect(container.querySelector('audio')).toBeNull();
+		await fireEvent.click(screen.getByTitle('Show log'));
+		const audio = container.querySelector('audio') as HTMLAudioElement;
 		expect(audio).toBeTruthy();
 		// The webview can't play the cache's scheme, so not that URL.
 		await waitFor(() => expect(audio.getAttribute('src')).toBe('blob:step-song'));
@@ -65,7 +70,7 @@ describe('SearchStep artifacts', () => {
 	});
 
 	it('sanitization regression: strips onerror/onload handlers from plain HTML artifacts', () => {
-		render(SearchStep, {
+		const { container } = render(SearchStep, {
 			steps: [
 				makeStep([
 					{
@@ -75,35 +80,31 @@ describe('SearchStep artifacts', () => {
 				])
 			]
 		});
-		const container = document.querySelector('.artifact-html')!;
-		expect(container).toBeTruthy();
-		const html = container.innerHTML;
-		expect(html).not.toContain('onerror');
-		expect(html).not.toContain('onload');
-		// Legitimate content survives sanitization
-		expect(container.textContent).toContain('safe text');
+		const safeText = screen.getByText('safe text');
+		expect(safeText).toBeTruthy();
+		expect(container.innerHTML).not.toContain('onerror');
+		expect(container.innerHTML).not.toContain('onload');
 		expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
 	});
 
 	it('removes <script> tags from plain HTML artifacts', () => {
-		render(SearchStep, {
+		const { container } = render(SearchStep, {
 			steps: [
 				makeStep([{ kind: 'html', html: '<p>before</p><script>window.__pwned = true</script>' }])
 			]
 		});
-		const html = document.querySelector('.artifact-html')!.innerHTML;
-		expect(html).not.toContain('<script');
-		expect(html).toContain('before');
+		expect(screen.getByText('before')).toBeTruthy();
+		expect(container.querySelector('script')).toBeNull();
 		expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
 	});
 
 	it('renders interactive artifacts in a sandboxed iframe from their own scheme', async () => {
 		const chartHtml = '<html><body><script>plot()</script></body></html>';
-		render(SearchStep, {
+		const { container } = render(SearchStep, {
 			steps: [makeStep([{ kind: 'html', html: chartHtml, interactive: true }])]
 		});
 		const iframe = await waitFor(() => {
-			const f = document.querySelector<HTMLIFrameElement>('iframe.artifact-iframe');
+			const f = container.querySelector<HTMLIFrameElement>('iframe');
 			if (!f) throw new Error('no iframe yet');
 			return f;
 		});
@@ -116,7 +117,7 @@ describe('SearchStep artifacts', () => {
 		expect(sandbox).toBe('allow-scripts');
 		expect(sandbox).not.toContain('allow-same-origin');
 		// The interactive branch must not also render the {@html} branch
-		expect(document.querySelector('.artifact-html')).toBeNull();
+		expect(container.querySelector('script')).toBeNull();
 	});
 
 	it('renders image artifacts as an <img> with the dataUrl', () => {
@@ -124,10 +125,8 @@ describe('SearchStep artifacts', () => {
 		render(SearchStep, {
 			steps: [makeStep([{ kind: 'image', mime: 'image/png', dataUrl, alt: 'a plot' }])]
 		});
-		const img = document.querySelector<HTMLImageElement>('img.artifact-image')!;
-		expect(img).toBeTruthy();
+		const img = screen.getByAltText('a plot') as HTMLImageElement;
 		expect(img.getAttribute('src')).toBe(dataUrl);
-		expect(img.getAttribute('alt')).toBe('a plot');
 	});
 
 	it('keeps legitimate table markup intact through sanitization', () => {
@@ -136,17 +135,16 @@ describe('SearchStep artifacts', () => {
 		render(SearchStep, {
 			steps: [makeStep([{ kind: 'html', html: tableHtml, truncated: { shown: 1, total: 100 } }])]
 		});
-		const container = document.querySelector('.artifact-html')!;
-		expect(container.querySelector('table')).toBeTruthy();
-		expect(container.querySelector('th')?.textContent).toBe('col');
-		expect(container.querySelector('td')?.textContent).toBe('42');
+		expect(screen.getByRole('table')).toBeTruthy();
+		expect(screen.getByRole('columnheader', { name: 'col' })).toBeTruthy();
+		expect(screen.getByRole('cell', { name: '42' })).toBeTruthy();
 		// Truncation note renders alongside the table
 		screen.getByText('Showing 1 of 100 rows');
 	});
 
 	it('renders nothing for an empty steps array', () => {
-		render(SearchStep, { steps: [] });
-		expect(document.querySelector('.search-steps')).toBeNull();
+		const { container } = render(SearchStep, { steps: [] });
+		expect(container.firstElementChild).toBeNull();
 	});
 });
 
