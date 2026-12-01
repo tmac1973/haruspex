@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
 	enqueue: vi.fn<(jobId: number, trigger: string) => Promise<number | null>>(async () => 1),
 	currentRun: null as Record<string, unknown> | null,
 	cancel: vi.fn(),
+	clearCurrentRun: vi.fn(),
 	// Signatures matter here: a bare `vi.fn()` types its calls as [], and the
 	// assertions read back the job input the editor saved.
 	updateJob: vi.fn<(id: number, input: { name: string }) => Promise<boolean>>(async () => true),
@@ -24,7 +25,7 @@ vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
 	getQueueDepth: () => 0,
 	getPendingQueue: () => [],
 	cancel: mocks.cancel,
-	clearCurrentRun: vi.fn(),
+	clearCurrentRun: mocks.clearCurrentRun,
 	getActiveRuns: () =>
 		mocks.currentRun && ['running', 'needs_input'].includes(mocks.currentRun.status as string)
 			? [mocks.currentRun]
@@ -278,6 +279,21 @@ describe('JobsTab — browsing while a run is live', () => {
 		render(JobsTab);
 		screen.getByRole('button', { name: 'Close' });
 		expect(screen.queryByText(/Running:/)).toBeNull();
+	});
+
+	it("closes a finished run whose job was deleted, so it doesn't outlive the job", async () => {
+		mocks.currentRun = { ...liveRun('cancelled'), jobId: 99 };
+		render(JobsTab);
+		await waitFor(() => expect(mocks.clearCurrentRun).toHaveBeenCalled());
+		expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+	});
+
+	it('keeps a finished run in view while its job is still there', async () => {
+		mocks.currentRun = liveRun('cancelled');
+		render(JobsTab);
+		await tick();
+		screen.getByRole('button', { name: 'Close' });
+		expect(mocks.clearCurrentRun).not.toHaveBeenCalled();
 	});
 
 	it('marks the running job in the editor and keeps it from being deleted', async () => {

@@ -33,6 +33,7 @@ import { registerWatch } from '#lib/shell/backgroundWatch.ts';
 import { trackUnwatched } from '#lib/shell/backgroundMemory.ts';
 import { startCodeBackground } from '#lib/agent/tools/command.ts';
 import { ttyHintFor } from '#lib/code/ttyHint.ts';
+import { COMMAND_DENIED_RESULT } from '#lib/code/commandResult.ts';
 import { isReadOnlyCommand } from '#lib/code/readOnlyCommand.ts';
 import { withLocalScopeNote } from '#lib/agent/tools/_nestedSession.ts';
 import type { RunCommandResult } from '#lib/ipc/gen/RunCommandResult.ts';
@@ -189,10 +190,7 @@ async function askAboutCommand(
 		opts.ctx.onApprovalWait?.(false);
 	}
 	if (choice === 'deny') {
-		return {
-			message:
-				'Command denied by the user. Do not retry it — ask how they would like to proceed or take a different approach.'
-		};
+		return { message: COMMAND_DENIED_RESULT };
 	}
 	if (choice === 'allow_session' && opts.sessionKey) approveSession(opts.sessionKey);
 	return 'ok';

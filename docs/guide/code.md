@@ -22,7 +22,7 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 ## Read what the agent did
 
 - **Edits** show as a diff with line numbers; past 40 lines **Show all … lines** opens it. Unlike Chat, rewrites don't ask first. A second whole rewrite in one turn needs a command (a test, say) run first.
-- **Commands** show as a card: command, exit code, time and output (the last 20 lines until **Show all**). **Open in Shell** types it in a new Shell tab, not run.
+- **Commands** show as a card: command, exit code, time and output (the last 20 lines until **Show all**). **Open in Shell** types it in a new Shell tab, not run. A command you deny shows **not run**.
 - Searches and reads show as steps.
 - **Reasoning** sits above its step, collapsed (live: **Thinking…**); what the agent **says** before a step is above it in grey.
 - A call being written shows as **Writing**, **Editing** or **Preparing command…**.

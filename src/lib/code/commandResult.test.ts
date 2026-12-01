@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	COMMAND_DENIED_RESULT,
 	formatCommandDuration,
 	parseCommandResult,
 	STOPPED_STEP_RESULT,
@@ -30,6 +31,13 @@ describe('parseCommandResult', () => {
 		expect(parseCommandResult('{"error":"Denied by the user."}').error).toBe('Denied by the user.');
 		expect(parseCommandResult('Started in the background (id bg-1, PID 4).').background).toBe(true);
 		expect(parseCommandResult(STOPPED_STEP_RESULT)).toMatchObject({ stopped: true, output: '' });
+	});
+
+	it('reads a command the user denied at the approval prompt as not run', () => {
+		expect(parseCommandResult(COMMAND_DENIED_RESULT)).toMatchObject({
+			error: 'Denied by the user.',
+			output: ''
+		});
 	});
 
 	it('strips terminal colours from the output', () => {
