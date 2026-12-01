@@ -12,6 +12,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { errMessage } from '#lib/utils/error.ts';
+import { randomSeed } from '#lib/utils/random.ts';
 import type { ImageEngineStatus } from '#lib/ipc/gen/ImageEngineStatus.ts';
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
 import { toImageResult } from '#lib/image/result.ts';
@@ -42,7 +43,6 @@ import {
 	declaredCapabilities,
 	familyOfId,
 	imagesFrom,
-	seedFrom,
 	fromBase64,
 	type LocalFamily
 } from '#lib/image/local/adapter.ts';
@@ -260,8 +260,13 @@ async function generateWith(
 		references || repaint
 			? { prompt: req.prompt, clearStart: undefined }
 			: await transparentStart(family, req);
+	// Picked here rather than left to the engine: sd-server's own pick is a
+	// 64-bit number, which JSON.parse rounds past 2^53, so the seed it
+	// reported was not the one that drew the picture (#1506).
+	const seed = req.seed ?? randomSeed();
 	const { route, body } = buildRequest({
 		...req,
+		seed,
 		prompt,
 		sampler,
 		clearStart,
@@ -275,7 +280,6 @@ async function generateWith(
 	if (images.length === 0) {
 		throw new ImageBackendError('rejected', `The image engine returned no image from ${route}.`);
 	}
-	const seed = seedFrom(payload, req.seed ?? -1);
 	let seamFailed: string | undefined;
 	if (seamless) {
 		opts.onProgress?.({ phase: 'running', detail: 'Repainting the seams' });

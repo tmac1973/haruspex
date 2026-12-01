@@ -240,25 +240,3 @@ export function imagesFrom(payload: unknown): Uint8Array[] {
 	if (!Array.isArray(images)) return [];
 	return images.filter((i): i is string => typeof i === 'string').map(fromBase64);
 }
-
-/**
- * The seed the server actually used.
- *
- * A1111 returns it inside `info`, which is a JSON STRING rather than an
- * object. Parsed defensively: a recipe recording a seed nobody used explains
- * nothing, and neither does one that throws.
- */
-export function seedFrom(payload: unknown, fallback: number): number {
-	const info = (payload as { info?: unknown })?.info;
-	if (typeof info === 'string') {
-		try {
-			const parsed = JSON.parse(info) as { seed?: unknown; all_seeds?: unknown[] };
-			if (typeof parsed.seed === 'number') return parsed.seed;
-			const first = Array.isArray(parsed.all_seeds) ? parsed.all_seeds[0] : undefined;
-			if (typeof first === 'number') return first;
-		} catch {
-			// Not JSON. Fall through.
-		}
-	}
-	return fallback;
-}

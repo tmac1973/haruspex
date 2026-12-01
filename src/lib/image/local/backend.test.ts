@@ -53,7 +53,7 @@ describe('generate', () => {
 		image_seam_inputs: { rolled: [4, 5, 6], mask: [7, 8, 9] },
 		image_seam_finish: [9, 9, 9],
 		image_engine_request: (args?: Record<string, unknown>) =>
-			JSON.stringify({ images: ['AQID'], info: JSON.stringify({ seed: 5 }), args })
+			JSON.stringify({ images: ['AQID'], info: '{"seed":1315950276653264100}', args })
 	};
 	beforeEach(() => {
 		vi.mocked(invoke).mockReset().mockImplementation(invokeRouter(baseRoutes, undefined));
@@ -87,7 +87,19 @@ describe('generate', () => {
 		expect(body.init_images).toEqual(['AQID']);
 		expect(body.prompt).toMatch(/^RGBA, 4-channel, transparent background\. a coin/);
 		expect(body).toMatchObject({ steps: 12, cfg_scale: 1 });
-		expect(r.meta).toMatchObject({ seed: 5, model: 'ming', backend: 'local' });
+		expect(r.meta).toMatchObject({ seed: 1, model: 'ming', backend: 'local' });
+	});
+
+	it('picks a seed for an unpinned request, sends it and reports that one', async () => {
+		// The engine's own pick is 64-bit, which JSON.parse rounds (#1506);
+		// the mock answers with one, and the reported seed must not be it.
+		useModel('qwen21');
+		const r = await localBackend.generate({ prompt: 'a coin', width: 64, height: 64, seed: null });
+		const { body } = sent();
+		expect(Number.isSafeInteger(body.seed)).toBe(true);
+		expect(body.seed).toBeGreaterThanOrEqual(0);
+		expect(body.seed).toBeLessThan(2 ** 31);
+		expect(r.meta.seed).toBe(body.seed);
 	});
 
 	it('makes Qwen transparent by prompt alone, from noise', async () => {
@@ -126,14 +138,14 @@ describe('generate', () => {
 			prompt: 'cobblestones'
 		});
 		// A seed of its own: the base's would redraw the base's layout.
-		expect(repaint.seed).toBe(6);
+		expect(repaint.seed).toBe(2);
 		expect(vi.mocked(invoke)).toHaveBeenCalledWith('image_seam_inputs', { bytes: [1, 2, 3] });
 		expect(vi.mocked(invoke)).toHaveBeenCalledWith('image_seam_finish', {
 			rolled: [4, 5, 6],
 			repainted: [1, 2, 3]
 		});
 		expect(Array.from(r.images[0].bytes)).toEqual([9, 9, 9]);
-		expect(r.meta.seed).toBe(5);
+		expect(r.meta.seed).toBe(1);
 	});
 
 	it('returns the texture it drew, untiled and saying why, when the seam pass fails', async () => {
