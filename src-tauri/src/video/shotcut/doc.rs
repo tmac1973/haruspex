@@ -386,30 +386,12 @@ impl Doc {
 
     /// The file a chain plays; for one at another speed, the file it warps.
     pub fn resource(&self, chain: &str) -> String {
-        let Some(c) = self.chain(chain) else {
-            return String::new();
-        };
-        let key = if self.speed(chain) != 1.0 {
-            "warp_resource"
-        } else {
-            "resource"
-        };
-        self.tree.property(c, key).unwrap_or("").to_string()
+        crate::video::mlt::filters::chain_resource(&self.tree, chain)
     }
 
     /// How fast a chain plays: its `warp_speed` when it is a timewarp, else 1.
     pub fn speed(&self, chain: &str) -> f64 {
-        let Some(c) = self.chain(chain) else {
-            return 1.0;
-        };
-        if self.tree.property(c, "mlt_service") != Some("timewarp") {
-            return 1.0;
-        }
-        self.tree
-            .property(c, "warp_speed")
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(1.0)
+        crate::video::mlt::filters::chain_speed(&self.tree, chain)
     }
 
     /// The service a chain plays its file with, without its speed.
@@ -427,17 +409,7 @@ impl Doc {
     /// A chain's stream index for `audio_index` / `video_index`; `None` when
     /// it has none (`-1`).
     pub fn stream(&self, chain: &str, which: &str) -> Option<u32> {
-        let c = self.chain(chain)?;
-        match self.tree.property(c, which) {
-            Some(v) => v
-                .trim()
-                .parse::<i64>()
-                .ok()
-                .filter(|&i| i >= 0)
-                .map(|i| i as u32),
-            // Not said: MLT picks the first, and a file with none has none.
-            None => Some(if which == "audio_index" { 1 } else { 0 }),
-        }
+        crate::video::mlt::filters::chain_stream(&self.tree, chain, which)
     }
 
     /// Filters directly in a chain.
@@ -449,77 +421,56 @@ impl Doc {
 
     /// Haruspex's filters in a chain.
     pub fn our_filters(&self, chain: &str) -> Vec<usize> {
-        self.filters(chain)
-            .into_iter()
-            .filter(|&f| self.tree.property(f, OURS) == Some("1"))
-            .collect()
+        self.chain(chain)
+            .map(|c| crate::video::mlt::filters::our_filters(&self.tree, c, OURS))
+            .unwrap_or_default()
     }
 
     /// Haruspex's sound filters on a chain: its Gain and Limiter.
     pub fn our_sound_filters(&self, chain: &str) -> Vec<usize> {
-        self.our_filters(chain)
-            .into_iter()
-            .filter(|&f| self.tree.property(f, "mlt_service") != Some("crop"))
-            .filter(|&f| !self.is_range(f))
-            .collect()
-    }
-
-    fn is_range(&self, f: usize) -> bool {
-        crate::video::mlt::gain_range::is_range(|k| self.tree.property(f, k).map(str::to_string))
+        self.chain(chain)
+            .map(|c| crate::video::mlt::filters::our_sound_filters(&self.tree, c, OURS))
+            .unwrap_or_default()
     }
 
     /// Haruspex's gain-range filters on a chain.
     pub fn our_range_filters(&self, chain: &str) -> Vec<usize> {
-        self.our_filters(chain)
-            .into_iter()
-            .filter(|&f| self.is_range(f))
-            .collect()
+        self.chain(chain)
+            .map(|c| crate::video::mlt::filters::our_range_filters(&self.tree, c, OURS))
+            .unwrap_or_default()
     }
 
     /// The gain ranges Haruspex set on a chain, in source frames.
     pub fn our_gain_ranges(&self, chain: &str) -> Vec<crate::video::timeline::GainRange> {
-        self.our_range_filters(chain)
-            .into_iter()
-            .filter_map(|f| {
-                crate::video::mlt::gain_range::read(|k| {
-                    self.tree.property(f, k).map(str::to_string)
-                })
-            })
-            .collect()
+        self.chain(chain)
+            .map(|c| crate::video::mlt::filters::our_gain_ranges(&self.tree, c, OURS))
+            .unwrap_or_default()
     }
 
     /// Haruspex's crop on a chain, which sets its fit.
     pub fn our_fit_filter(&self, chain: &str) -> Option<usize> {
-        self.our_filters(chain)
-            .into_iter()
-            .find(|&f| self.tree.property(f, "mlt_service") == Some("crop"))
+        self.chain(chain)
+            .and_then(|c| crate::video::mlt::filters::our_fit_filter(&self.tree, c, OURS))
     }
 
     /// The fit Haruspex set on a chain; `None` is letterbox, MLT's own.
     pub fn our_fit(&self, chain: &str) -> Option<Fit> {
-        let f = self.our_fit_filter(chain)?;
-        crate::video::mlt::fit::read(
-            |k| self.tree.property(f, k).map(str::to_string),
-            self.width,
-            self.height,
-        )
+        self.chain(chain).and_then(|c| {
+            crate::video::mlt::filters::our_fit(&self.tree, c, OURS, self.width, self.height)
+        })
     }
 
     /// The gain Haruspex set on a chain, in dB.
     pub fn our_gain(&self, chain: &str) -> Option<f64> {
-        self.our_sound_filters(chain).into_iter().find_map(|f| {
-            (self.tree.property(f, "mlt_service") == Some("volume"))
-                .then(|| self.tree.property(f, "level"))
-                .flatten()
-                .and_then(|l| l.rsplit('=').next()?.trim().parse::<f64>().ok())
-        })
+        self.chain(chain)
+            .and_then(|c| crate::video::mlt::filters::our_gain(&self.tree, c, OURS))
+            .map(|(_, g)| g)
     }
 
     /// The loudness Haruspex's gain on a chain aims at, when it isn't -14 LUFS.
     pub fn our_lufs(&self, chain: &str) -> Option<f64> {
-        self.our_sound_filters(chain)
-            .into_iter()
-            .find_map(|f| self.tree.property(f, OURS_LUFS)?.trim().parse().ok())
+        self.chain(chain)
+            .and_then(|c| crate::video::mlt::filters::our_lufs(&self.tree, c, OURS, OURS_LUFS))
     }
 
     /// Indexes into `tracks` of the audio tracks, which hold sound under the
@@ -531,9 +482,8 @@ impl Doc {
     }
 
     pub fn our_limiter(&self, chain: &str) -> bool {
-        self.our_filters(chain)
-            .into_iter()
-            .any(|f| self.tree.property(f, "mlt_service") == Some("avfilter.alimiter"))
+        self.chain(chain)
+            .is_some_and(|c| crate::video::mlt::filters::our_limiter(&self.tree, c, OURS))
     }
 
     /// Clips on a playlist that isn't the main one: (entry, chain) pairs.

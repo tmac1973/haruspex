@@ -359,121 +359,59 @@ impl Doc {
     }
 
     /// Haruspex's own filters on an entry: its Volume and Limiter.
+    #[cfg(test)]
     pub fn our_filters(&self, entry: usize) -> Vec<usize> {
-        self.tree
-            .children_named(entry, "filter")
-            .filter(|&f| self.tree.property(f, OURS) == Some("1"))
-            .collect()
+        crate::video::mlt::filters::our_filters(&self.tree, entry, OURS)
     }
 
     /// How fast a chain plays: its `warp_speed` when it is a timewarp, else 1.
     pub fn speed(&self, chain: &str) -> f64 {
-        let Some(c) = self.tree.by_id(chain) else {
-            return 1.0;
-        };
-        if self.tree.property(c, "mlt_service") != Some("timewarp") {
-            return 1.0;
-        }
-        self.tree
-            .property(c, "warp_speed")
-            .and_then(|v| v.trim().parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(1.0)
+        crate::video::mlt::filters::chain_speed(&self.tree, chain)
     }
 
     /// The file a chain plays; for one at another speed, the file it warps.
     pub fn resource(&self, chain: &str) -> String {
-        let key = if self.speed(chain) != 1.0 {
-            "warp_resource"
-        } else {
-            "resource"
-        };
-        self.tree
-            .by_id(chain)
-            .and_then(|c| self.tree.property(c, key))
-            .unwrap_or("")
-            .to_string()
+        crate::video::mlt::filters::chain_resource(&self.tree, chain)
     }
 
     /// Haruspex's sound filters on an entry: its Volume and Limiter.
     pub fn our_sound_filters(&self, entry: usize) -> Vec<usize> {
-        self.our_filters(entry)
-            .into_iter()
-            .filter(|&f| self.tree.property(f, "mlt_service") != Some("crop"))
-            .filter(|&f| !self.is_range(f))
-            .collect()
-    }
-
-    fn is_range(&self, f: usize) -> bool {
-        crate::video::mlt::gain_range::is_range(|k| self.tree.property(f, k).map(str::to_string))
+        crate::video::mlt::filters::our_sound_filters(&self.tree, entry, OURS)
     }
 
     /// Haruspex's gain-range filters on an entry.
     pub fn our_range_filters(&self, entry: usize) -> Vec<usize> {
-        self.our_filters(entry)
-            .into_iter()
-            .filter(|&f| self.is_range(f))
-            .collect()
+        crate::video::mlt::filters::our_range_filters(&self.tree, entry, OURS)
     }
 
     /// The gain ranges Haruspex set on an entry, in source frames.
     pub fn our_gain_ranges(&self, entry: usize) -> Vec<crate::video::timeline::GainRange> {
-        self.our_range_filters(entry)
-            .into_iter()
-            .filter_map(|f| {
-                crate::video::mlt::gain_range::read(|k| {
-                    self.tree.property(f, k).map(str::to_string)
-                })
-            })
-            .collect()
+        crate::video::mlt::filters::our_gain_ranges(&self.tree, entry, OURS)
     }
 
     /// Haruspex's crop on an entry, which sets its fit.
     pub fn our_fit_filter(&self, entry: usize) -> Option<usize> {
-        self.our_filters(entry)
-            .into_iter()
-            .find(|&f| self.tree.property(f, "mlt_service") == Some("crop"))
+        crate::video::mlt::filters::our_fit_filter(&self.tree, entry, OURS)
     }
 
     /// The fit Haruspex set on an entry; `None` is letterbox, MLT's own.
     pub fn our_fit(&self, entry: usize) -> Option<crate::video::timeline::Fit> {
-        let f = self.our_fit_filter(entry)?;
-        crate::video::mlt::fit::read(
-            |k| self.tree.property(f, k).map(str::to_string),
-            self.width,
-            self.height,
-        )
+        crate::video::mlt::filters::our_fit(&self.tree, entry, OURS, self.width, self.height)
     }
 
     /// Whether Haruspex put a Limiter on an entry.
     pub fn our_limiter(&self, entry: usize) -> bool {
-        self.our_sound_filters(entry)
-            .into_iter()
-            .any(|f| self.tree.property(f, "mlt_service") == Some("avfilter.alimiter"))
+        crate::video::mlt::filters::our_limiter(&self.tree, entry, OURS)
     }
 
     /// The gain Haruspex set on an entry (its tagged Volume filter), in dB.
     pub fn our_gain(&self, entry: usize) -> Option<(usize, f64)> {
-        self.tree
-            .children_named(entry, "filter")
-            .find(|&f| {
-                self.tree.property(f, OURS) == Some("1")
-                    && self.tree.property(f, "mlt_service") == Some("volume")
-                    && !self.is_range(f)
-            })
-            .and_then(|f| {
-                let level = self.tree.property(f, "level")?;
-                // "00:00:00.000=3" (a keyframe), or a plain number.
-                let value = level.rsplit('=').next()?.trim().parse::<f64>().ok()?;
-                Some((f, value))
-            })
+        crate::video::mlt::filters::our_gain(&self.tree, entry, OURS)
     }
 
     /// The loudness Haruspex's gain on an entry aims at, when it isn't -14 LUFS.
     pub fn our_lufs(&self, entry: usize) -> Option<f64> {
-        self.our_sound_filters(entry)
-            .into_iter()
-            .find_map(|f| self.tree.property(f, OURS_LUFS)?.trim().parse().ok())
+        crate::video::mlt::filters::our_lufs(&self.tree, entry, OURS, OURS_LUFS)
     }
 
     /// Indexes into `tracks` of the audio tracks above A1, which hold sound

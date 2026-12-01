@@ -300,91 +300,50 @@ fn assign_lanes(laid: &mut [Laid], mixes: &[(usize, usize, i64)]) -> Result<(), 
     Ok(())
 }
 
+const KDENLIVE_FILTER_STYLE: crate::video::mlt::filters::FilterStyle =
+    crate::video::mlt::filters::FilterStyle {
+        indent: "   ",
+        prop_indent: "    ",
+        ours: OURS,
+        ours_lufs: OURS_LUFS,
+        keyframed_gain: true,
+        volume_tags: &[("kdenlive_id", "volume"), ("kdenlive:collapsed", "0")],
+        crop_tags: &[("kdenlive_id", "crop"), ("kdenlive:collapsed", "0")],
+        limiter_tags: &[
+            ("kdenlive_id", "avfilter.alimiter"),
+            ("kdenlive:collapsed", "0"),
+        ],
+    };
+
 /// Haruspex's Volume filter, as Kdenlive writes a Volume effect.
 fn gain_filter(id: &str, gain_db: f64, lufs: Option<f64>) -> String {
-    let g = format!("{gain_db:.2}");
-    let g = g.trim_end_matches('0').trim_end_matches('.');
-    let target = lufs.map_or(String::new(), |l| {
-        format!("    <property name=\"{OURS_LUFS}\">{l}</property>\n")
-    });
-    format!(
-        "   <filter id=\"{id}\">\n\
-         \x20   <property name=\"window\">75</property>\n\
-         \x20   <property name=\"max_gain\">20dB</property>\n\
-         \x20   <property name=\"level\">00:00:00.000={g}</property>\n\
-         \x20   <property name=\"channel_mask\">-1</property>\n\
-         \x20   <property name=\"mlt_service\">volume</property>\n\
-         \x20   <property name=\"kdenlive_id\">volume</property>\n\
-         \x20   <property name=\"kdenlive:collapsed\">0</property>\n\
-         \x20   <property name=\"{OURS}\">1</property>\n\
-         {target}\
-         \x20  </filter>\n"
-    )
+    crate::video::mlt::filters::gain_filter(&KDENLIVE_FILTER_STYLE, id, gain_db, lufs)
 }
 
 /// Haruspex's crop for a fit, as Kdenlive writes its Crop effect; nothing for
 /// letterbox.
 fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
-    let Some(props) = crate::video::mlt::fit::properties(fit, width, height) else {
-        return String::new();
-    };
-    let mut out = format!("   <filter id=\"{id}\">\n");
-    for (k, v) in props {
-        out.push_str(&format!("    <property name=\"{k}\">{v}</property>\n"));
-    }
-    out.push_str("    <property name=\"kdenlive_id\">crop</property>\n");
-    out.push_str("    <property name=\"kdenlive:collapsed\">0</property>\n");
-    out.push_str(&format!("    <property name=\"{OURS}\">1</property>\n"));
-    out.push_str("   </filter>\n");
-    out
+    crate::video::mlt::filters::fit_filter(&KDENLIVE_FILTER_STYLE, id, fit, width, height)
 }
 
 /// Haruspex's gain-range filters, as Kdenlive writes a keyframed Volume.
 fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: Fps) -> String {
-    let mut out = String::new();
-    for r in ranges {
-        let (start, end, props) = crate::video::mlt::gain_range::filter(r, &fps);
-        out.push_str(&format!(
-            "   <filter id=\"filter{next_filter}\" in=\"{}\" out=\"{}\">\n",
-            fps.timecode(start),
-            fps.timecode(end)
-        ));
-        *next_filter += 1;
-        for (k, v) in props {
-            out.push_str(&format!("    <property name=\"{k}\">{v}</property>\n"));
-        }
-        out.push_str("    <property name=\"kdenlive_id\">volume</property>\n");
-        out.push_str("    <property name=\"kdenlive:collapsed\">0</property>\n");
-        out.push_str(&format!("    <property name=\"{OURS}\">1</property>\n"));
-        out.push_str("   </filter>\n");
-    }
-    out
+    crate::video::mlt::filters::range_filters(
+        &KDENLIVE_FILTER_STYLE,
+        || {
+            let id = format!("filter{next_filter}");
+            *next_filter += 1;
+            id
+        },
+        ranges,
+        &fps,
+    )
 }
 
 /// Haruspex's Limiter, as Kdenlive writes its Limiter effect
 /// (`avfilter.alimiter`): peaks held at -1.5 dB, nothing else changed.
 fn limiter_filter(id: &str) -> String {
-    let limit = format!("{:.3}", 10f64.powf(super::super::loudness::LIMIT_DB / 20.0));
-    let props = [
-        ("av.level_in", "1"),
-        ("av.level_out", "1"),
-        ("av.limit", limit.as_str()),
-        ("av.attack", "5"),
-        ("av.release", "50"),
-        ("av.asc", "0"),
-        ("av.asc_level", "0.5"),
-        ("av.level", "0"),
-        ("mlt_service", "avfilter.alimiter"),
-        ("kdenlive_id", "avfilter.alimiter"),
-        ("kdenlive:collapsed", "0"),
-        (OURS, "1"),
-    ];
-    let mut out = format!("   <filter id=\"{id}\">\n");
-    for (k, v) in props {
-        out.push_str(&format!("    <property name=\"{k}\">{v}</property>\n"));
-    }
-    out.push_str("   </filter>\n");
-    out
+    crate::video::mlt::filters::limiter_filter(&KDENLIVE_FILTER_STYLE, id)
 }
 
 /// What to write for a clip's sound: its gain and, when its peaks need one,

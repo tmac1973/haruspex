@@ -11,6 +11,8 @@ use super::edit::{
     entry_text, groups_text, remap_groups, rewrite_playlist, set_property, set_sequence_length,
     BinAdds, GainWrite, Lane,
 };
+use crate::video::mlt::audio::{clamp_audio_range, existing_item, placed_entries};
+use crate::video::mlt::filters::chain_stream;
 use crate::video::mlt::xml::{set_attrs, whole_line};
 use crate::video::timeline::{AudioClip, AudioPlacement, AudioSource, Edited};
 use std::collections::{HashMap, HashSet};
@@ -21,30 +23,11 @@ fn name(k: usize) -> String {
 
 /// Every audio-track entry: (audio track, `tracks` index, entry), in time order.
 fn placed(doc: &Doc) -> Vec<(usize, usize, Entry)> {
-    let mut out: Vec<(usize, usize, Entry)> = doc
-        .audio_tracks()
-        .into_iter()
-        .enumerate()
-        .flat_map(|(k, t)| doc.track_entries(t).into_iter().map(move |e| (k, t, e)))
-        .collect();
-    out.sort_by_key(|(k, _, e)| (e.start, *k));
-    out
+    placed_entries(&doc.audio_tracks(), |t| doc.track_entries(t), |e| e.start)
 }
 
 fn stream(doc: &Doc, chain: &str) -> Option<u32> {
-    let v = doc
-        .tree
-        .by_id(chain)
-        .and_then(|c| doc.tree.property(c, "audio_index"));
-    match v {
-        Some(v) => v
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .filter(|&i| i >= 0)
-            .map(|i| i as u32),
-        None => Some(1),
-    }
+    chain_stream(&doc.tree, chain, "audio_index")
 }
 
 pub fn clips(doc: &Doc) -> Vec<AudioClip> {
@@ -110,16 +93,7 @@ pub fn apply(doc: &Doc, wanted: &[AudioPlacement]) -> Result<Edited, String> {
     for (n, p) in wanted.iter().enumerate() {
         let (old, chain, bin_id, default_in, default_out, max_out) = match &p.source {
             AudioSource::Existing(i) => {
-                let (_, t, e) = have.get(*i).ok_or_else(|| {
-                    format!(
-                        "There is no audio item {} (the audio tracks have {}).",
-                        i + 1,
-                        have.len()
-                    )
-                })?;
-                if !seen.insert(*i) {
-                    return Err(format!("Audio item {} is listed twice.", i + 1));
-                }
+                let (_, t, e) = existing_item(&have, &mut seen, *i)?;
                 let max = doc
                     .bin_clip(&e.bin_id)
                     .map(|b| b.length - 1)
@@ -149,21 +123,8 @@ pub fn apply(doc: &Doc, wanted: &[AudioPlacement]) -> Result<Edited, String> {
                 (None, id, kid, 0, m.length - 1, Some(m.length - 1))
             }
         };
-        let in_frame = p.in_frame.unwrap_or(default_in).max(0);
-        let mut out_frame = p.out_frame.unwrap_or(default_out);
-        if let Some(max) = max_out.filter(|&m| out_frame > m) {
-            notes.push(format!(
-                "Audio item {}: the end was past the file's end, so it ends there.",
-                n + 1
-            ));
-            out_frame = max;
-        }
-        if out_frame < in_frame {
-            return Err(format!(
-                "Audio item {}: it would end before it starts.",
-                n + 1
-            ));
-        }
+        let (in_frame, out_frame) =
+            clamp_audio_range(n, p, default_in, default_out, max_out, &mut notes)?;
         let at = p.at.max(0);
         let len = out_frame - in_frame + 1;
         let gain = p.gain_db.map(|db| {

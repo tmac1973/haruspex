@@ -1,6 +1,8 @@
 //! What Kdenlive and Shotcut projects share: both are MLT XML, read and spliced
 //! the same way, with times at the profile's frame rate.
 
+pub mod audio;
+pub mod filters;
 pub mod fit;
 pub mod fps;
 pub mod gain_range;
