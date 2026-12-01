@@ -9,6 +9,7 @@
 	import UnsavedChangesDialog from '#lib/components/jobs/UnsavedChangesDialog.svelte';
 	import { getJob, getJobs, isJobsLoaded, loadJobs } from '#lib/stores/jobs.svelte.ts';
 	import {
+		clearCurrentRun,
 		enqueue,
 		focusRun,
 		getActiveRuns,
@@ -147,6 +148,19 @@
 			const action: PendingAction = { kind: 'select', id: picked.jobId, runId: picked.runId };
 			if (picked.jobId !== selectedId && guard(action)) return;
 			applySelect(picked.jobId, picked.runId);
+		});
+	});
+
+	// A finished run whose job was deleted (from the list, the editor, a Home
+	// card or the Remote control API) closes, rather than staying in view
+	// beside a list that no longer has its job.
+	$effect(() => {
+		const run = currentRun;
+		if (!run || run.status === 'running' || run.status === 'needs_input') return;
+		if (!isJobsLoaded() || getJobs().some((j) => j.id === run.jobId)) return;
+		untrack(() => {
+			runViewOpen = false;
+			clearCurrentRun();
 		});
 	});
 

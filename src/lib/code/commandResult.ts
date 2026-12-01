@@ -22,6 +22,14 @@ export interface CommandView {
 /** What a step still running when the user stopped its turn keeps as its result. */
 export const STOPPED_STEP_RESULT = 'Stopped by the user before it finished.';
 
+/**
+ * What `run_command` tells the model when the user denies it at the approval
+ * prompt. The first sentence is what the card shows.
+ */
+export const COMMAND_DENIED_RESULT =
+	'Command denied by the user. Do not retry it — ask how they would like to proceed or take a different approach.';
+const DENIED_PREFIX = 'Command denied by the user.';
+
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
 
@@ -46,6 +54,10 @@ export function parseCommandResult(result: string | undefined): CommandView {
 		return view;
 	}
 	const trimmed = result.trimStart();
+	if (trimmed.startsWith(DENIED_PREFIX)) {
+		view.error = 'Denied by the user.';
+		return view;
+	}
 	if (trimmed.startsWith('{')) {
 		try {
 			const parsed = JSON.parse(trimmed) as { error?: unknown };
