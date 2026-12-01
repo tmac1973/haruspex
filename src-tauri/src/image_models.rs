@@ -412,10 +412,8 @@ pub fn engine_options(entry: &ImageModelInfo) -> Vec<String> {
 // Tauri commands
 
 #[tauri::command]
-pub async fn image_models(
-    state: tauri::State<'_, ModelManager>,
-) -> Result<Vec<ImageModelInfo>, ()> {
-    Ok(catalogue_with_state(state.models_dir()))
+pub fn image_models(state: tauri::State<'_, ModelManager>) -> Vec<ImageModelInfo> {
+    catalogue_with_state(state.models_dir())
 }
 
 #[tauri::command]
@@ -490,14 +488,14 @@ pub struct UpscalerInfo {
 }
 
 #[tauri::command]
-pub async fn image_upscaler(state: tauri::State<'_, ModelManager>) -> Result<UpscalerInfo, ()> {
-    Ok(UpscalerInfo {
+pub fn image_upscaler(state: tauri::State<'_, ModelManager>) -> UpscalerInfo {
+    UpscalerInfo {
         filename: filename_of(UPSCALER.url),
         size_bytes: UPSCALER.size_bytes,
         license: UPSCALER_LICENCE.text.into(),
         license_url: UPSCALER_LICENCE.url.into(),
         downloaded: upscaler_path(state.models_dir()).is_file(),
-    })
+    }
 }
 
 /// Download the upscaler, verified, with `download-progress` events.

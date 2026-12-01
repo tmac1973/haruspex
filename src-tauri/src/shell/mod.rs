@@ -121,6 +121,7 @@ impl ShellManager {
 
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct ShellSpawnResult {
     pub session_id: SessionId,
     pub context: SessionContext,

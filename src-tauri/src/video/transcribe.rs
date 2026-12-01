@@ -482,6 +482,77 @@ pub async fn clips_to_transcribe(
     Ok(out)
 }
 
+/// One line of the cut's speech, in the video's time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineLine {
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    /// The clip it is from, 1-based.
+    pub index: u32,
+    /// From an item on the audio tracks under the picture (a voiceover):
+    /// `index` then numbers those.
+    pub audio: bool,
+    /// Each word's time in the video, where the transcript has them.
+    pub words: Vec<Word>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct TimelineTranscript {
+    /// Relative to the working folder.
+    pub project: String,
+    pub lines: Vec<TimelineLine>,
+    /// Clips with no transcript yet, 1-based.
+    pub untranscribed: Vec<u32>,
+    /// Audio-track items with no transcript yet, 1-based.
+    pub untranscribed_audio: Vec<u32>,
+    pub total_secs: f64,
+}
+
+/// The project's speech in the cut's time, from the episode's transcripts.
+pub fn timeline_transcript(
+    working_dir: &str,
+    episode: &str,
+    project: Option<&str>,
+) -> Result<(TimelineTranscript, Vec<super::timeline::Line>, PathBuf), String> {
+    use super::format::ProjectDoc;
+    use super::timeline;
+    let path = super::project::default_project(working_dir, episode, project, None)?;
+    let doc = ProjectDoc::open(&path)?;
+    let episode_dir = paths::resolve_episode(working_dir, episode)?;
+    let mut spans = doc.spans();
+    spans.extend(doc.audio_spans());
+    let (lines, missing) = timeline::lines(&spans, |file| {
+        cached(&episode_dir, file).map(|t| t.segments)
+    });
+    let t = TimelineTranscript {
+        project: paths::display_path(working_dir, &path),
+        lines: lines
+            .iter()
+            .map(|l| TimelineLine {
+                start: l.start,
+                end: l.end,
+                text: l.text.clone(),
+                index: l.index as u32,
+                audio: l.audio,
+                words: l.words.clone(),
+            })
+            .collect(),
+        untranscribed: missing
+            .iter()
+            .filter(|m| !m.1)
+            .map(|m| m.0 as u32)
+            .collect(),
+        untranscribed_audio: missing.iter().filter(|m| m.1).map(|m| m.0 as u32).collect(),
+        total_secs: doc.fps().secs(doc.sequence_end()),
+    };
+    Ok((t, lines, path))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,75 +806,4 @@ mod tests {
                 .unwrap();
         });
     }
-}
-
-/// One line of the cut's speech, in the video's time.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineLine {
-    pub start: f64,
-    pub end: f64,
-    pub text: String,
-    /// The clip it is from, 1-based.
-    pub index: u32,
-    /// From an item on the audio tracks under the picture (a voiceover):
-    /// `index` then numbers those.
-    pub audio: bool,
-    /// Each word's time in the video, where the transcript has them.
-    pub words: Vec<Word>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineTranscript {
-    /// Relative to the working folder.
-    pub project: String,
-    pub lines: Vec<TimelineLine>,
-    /// Clips with no transcript yet, 1-based.
-    pub untranscribed: Vec<u32>,
-    /// Audio-track items with no transcript yet, 1-based.
-    pub untranscribed_audio: Vec<u32>,
-    pub total_secs: f64,
-}
-
-/// The project's speech in the cut's time, from the episode's transcripts.
-pub fn timeline_transcript(
-    working_dir: &str,
-    episode: &str,
-    project: Option<&str>,
-) -> Result<(TimelineTranscript, Vec<super::timeline::Line>, PathBuf), String> {
-    use super::format::ProjectDoc;
-    use super::timeline;
-    let path = super::project::default_project(working_dir, episode, project, None)?;
-    let doc = ProjectDoc::open(&path)?;
-    let episode_dir = paths::resolve_episode(working_dir, episode)?;
-    let mut spans = doc.spans();
-    spans.extend(doc.audio_spans());
-    let (lines, missing) = timeline::lines(&spans, |file| {
-        cached(&episode_dir, file).map(|t| t.segments)
-    });
-    let t = TimelineTranscript {
-        project: paths::display_path(working_dir, &path),
-        lines: lines
-            .iter()
-            .map(|l| TimelineLine {
-                start: l.start,
-                end: l.end,
-                text: l.text.clone(),
-                index: l.index as u32,
-                audio: l.audio,
-                words: l.words.clone(),
-            })
-            .collect(),
-        untranscribed: missing
-            .iter()
-            .filter(|m| !m.1)
-            .map(|m| m.0 as u32)
-            .collect(),
-        untranscribed_audio: missing.iter().filter(|m| m.1).map(|m| m.0 as u32).collect(),
-        total_secs: doc.fps().secs(doc.sequence_end()),
-    };
-    Ok((t, lines, path))
 }

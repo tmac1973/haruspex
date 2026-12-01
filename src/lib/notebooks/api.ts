@@ -70,51 +70,67 @@ export function parseMeta<T = Record<string, unknown>>(json: string): T {
 
 const src = (s: NotebookSource) => JSON.stringify(s);
 
-export const listNotebooks = (includeDeleted = false) =>
-	invoke<NotebookSummary[]>('notebook_list', { includeDeleted });
+export function listNotebooks(includeDeleted = false): Promise<NotebookSummary[]> {
+	return invoke<NotebookSummary[]>('notebook_list', { includeDeleted });
+}
 
-export const getNotebook = (id: string) => invoke<NotebookDetail>('notebook_get', { id });
+export function getNotebook(id: string): Promise<NotebookDetail> {
+	return invoke<NotebookDetail>('notebook_get', { id });
+}
 
-export const createNotebook = (title: string, tags: string[] = []) =>
-	invoke<NotebookSummary>('notebook_create', { title, tags });
+export function createNotebook(title: string, tags: string[] = []): Promise<NotebookSummary> {
+	return invoke<NotebookSummary>('notebook_create', { title, tags });
+}
 
-export const updateNotebook = (
+export function updateNotebook(
 	id: string,
 	patch: { title?: string; pinned?: boolean; tags?: string[] }
-) =>
-	invoke<NotebookSummary>('notebook_update', {
+): Promise<NotebookSummary> {
+	return invoke<NotebookSummary>('notebook_update', {
 		id,
 		title: patch.title ?? null,
 		pinned: patch.pinned ?? null,
 		tags: patch.tags ?? null
 	});
+}
 
-export const deleteNotebook = (id: string) => invoke<void>('notebook_delete', { id });
-export const restoreNotebook = (id: string) => invoke<void>('notebook_restore', { id });
-export const purgeNotebook = (id: string) => invoke<void>('notebook_purge', { id });
+export function deleteNotebook(id: string): Promise<void> {
+	return invoke<void>('notebook_delete', { id });
+}
 
-export const getCard = (cardId: string) => invoke<NotebookCard>('notebook_card_get', { cardId });
+export function restoreNotebook(id: string): Promise<void> {
+	return invoke<void>('notebook_restore', { id });
+}
 
-export const addCard = (
+export function purgeNotebook(id: string): Promise<void> {
+	return invoke<void>('notebook_purge', { id });
+}
+
+export function getCard(cardId: string): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_card_get', { cardId });
+}
+
+export function addCard(
 	notebookId: string,
 	card: NewCard,
 	source: NotebookSource,
 	afterCardId: string | null = null
-) =>
-	invoke<NotebookCard>('notebook_card_add', {
+): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_card_add', {
 		notebookId,
 		afterCardId,
 		card,
 		source: src(source)
 	});
+}
 
-export const updateCard = (
+export function updateCard(
 	cardId: string,
 	expectedVersion: number,
 	patch: { title?: string; body?: string; meta?: string },
 	source: NotebookSource
-) =>
-	invoke<NotebookCard>('notebook_card_update', {
+): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_card_update', {
 		cardId,
 		expectedVersion,
 		title: patch.title ?? null,
@@ -122,99 +138,142 @@ export const updateCard = (
 		meta: patch.meta ?? null,
 		source: src(source)
 	});
+}
 
 /** Put a card right after `afterCardId`, or first when null. */
-export const moveCard = (cardId: string, afterCardId: string | null) =>
-	invoke<void>('notebook_card_move', { cardId, afterCardId });
+export function moveCard(cardId: string, afterCardId: string | null): Promise<void> {
+	return invoke<void>('notebook_card_move', { cardId, afterCardId });
+}
 
-export const deleteCard = (cardId: string) => invoke<void>('notebook_card_delete', { cardId });
-export const restoreCard = (cardId: string) => invoke<void>('notebook_card_restore', { cardId });
-export const purgeCard = (cardId: string) => invoke<void>('notebook_card_purge', { cardId });
+export function deleteCard(cardId: string): Promise<void> {
+	return invoke<void>('notebook_card_delete', { cardId });
+}
 
-export const getRows = (cardId: string, offset: number, limit: number) =>
-	invoke<NotebookRow[]>('notebook_rows_get', { cardId, offset, limit });
+export function restoreCard(cardId: string): Promise<void> {
+	return invoke<void>('notebook_card_restore', { cardId });
+}
 
-export const applyRows = (
+export function purgeCard(cardId: string): Promise<void> {
+	return invoke<void>('notebook_card_purge', { cardId });
+}
+
+export function getRows(cardId: string, offset: number, limit: number): Promise<NotebookRow[]> {
+	return invoke<NotebookRow[]>('notebook_rows_get', { cardId, offset, limit });
+}
+
+export function applyRows(
 	cardId: string,
 	expectedVersion: number,
 	ops: RowOp[],
 	source: NotebookSource
-) =>
-	invoke<NotebookCard>('notebook_rows_apply', {
+): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_rows_apply', {
 		cardId,
 		expectedVersion,
 		ops,
 		source: src(source)
 	});
+}
 
-export const setColumns = (
+export function setColumns(
 	cardId: string,
 	expectedVersion: number,
 	columns: unknown[],
 	source: NotebookSource
-) =>
-	invoke<NotebookCard>('notebook_columns_set', {
+): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_columns_set', {
 		cardId,
 		expectedVersion,
 		columns: JSON.stringify(columns),
 		source: src(source)
 	});
+}
 
-export const cardHistory = (cardId: string) =>
-	invoke<CardHistoryEntry[]>('notebook_card_history', { cardId });
+export function cardHistory(cardId: string): Promise<CardHistoryEntry[]> {
+	return invoke<CardHistoryEntry[]>('notebook_card_history', { cardId });
+}
 
-export const cardRevision = (revisionId: number) =>
-	invoke<CardSnapshot>('notebook_card_revision', { revisionId });
+export function cardRevision(revisionId: number): Promise<CardSnapshot> {
+	return invoke<CardSnapshot>('notebook_card_revision', { revisionId });
+}
 
-export const rollbackCard = (cardId: string, revisionId: number, source: NotebookSource) =>
-	invoke<NotebookCard>('notebook_card_rollback', { cardId, revisionId, source: src(source) });
+export function rollbackCard(
+	cardId: string,
+	revisionId: number,
+	source: NotebookSource
+): Promise<NotebookCard> {
+	return invoke<NotebookCard>('notebook_card_rollback', {
+		cardId,
+		revisionId,
+		source: src(source)
+	});
+}
 
-export const searchKeyword = (query: string, limit = 50) =>
-	invoke<NotebookSearchHit[]>('notebook_search_keyword', { query, limit });
+export function searchKeyword(query: string, limit = 50): Promise<NotebookSearchHit[]> {
+	return invoke<NotebookSearchHit[]>('notebook_search_keyword', { query, limit });
+}
 
 /** Search notebooks: keyword hits, merged with meaning-based ones when `semantic`. */
-export const search = (query: string, semantic: boolean, limit = 50) =>
-	invoke<NotebookSearchHit[]>('notebook_search', { query, limit, semantic });
+export function search(query: string, semantic: boolean, limit = 50): Promise<NotebookSearchHit[]> {
+	return invoke<NotebookSearchHit[]>('notebook_search', { query, limit, semantic });
+}
 
 export interface SemanticStatus {
 	model_present: boolean;
 	pending: number;
 }
 
-export const semanticStatus = () => invoke<SemanticStatus>('notebook_semantic_status');
+export function semanticStatus(): Promise<SemanticStatus> {
+	return invoke<SemanticStatus>('notebook_semantic_status');
+}
 
 /** Embed up to `limit` changed cards; how many still wait. */
-export const embedPending = (limit = 16) => invoke<number>('notebook_embed_pending', { limit });
+export function embedPending(limit = 16): Promise<number> {
+	return invoke<number>('notebook_embed_pending', { limit });
+}
 
-export const trashList = () => invoke<NotebookTrash>('notebook_trash_list');
+export function trashList(): Promise<NotebookTrash> {
+	return invoke<NotebookTrash>('notebook_trash_list');
+}
 
 /** Keep a copy of a file the user picked or dropped. */
-export const storeFilePath = (path: string) =>
-	invoke<NotebookFile>('notebook_file_store_path', { path });
+export function storeFilePath(path: string): Promise<NotebookFile> {
+	return invoke<NotebookFile>('notebook_file_store_path', { path });
+}
 
 /** Keep a file an agent names: in its working folder, or a full path in Shell. */
-export const storeFileForAgent = (workdir: string | null, path: string) =>
-	invoke<NotebookFile>('notebook_file_store_agent', { workdir, path });
+export function storeFileForAgent(workdir: string | null, path: string): Promise<NotebookFile> {
+	return invoke<NotebookFile>('notebook_file_store_agent', { workdir, path });
+}
 
 /** Keep bytes made in the app (a pasted picture, a plot). */
-export function storeFileBytes(bytes: Uint8Array, name: string, mime: string) {
+export function storeFileBytes(
+	bytes: Uint8Array,
+	name: string,
+	mime: string
+): Promise<NotebookFile> {
 	return invoke<NotebookFile>('notebook_file_store', bytes, {
 		headers: { 'x-name': encodeURIComponent(name), 'x-mime': encodeURIComponent(mime) }
 	});
 }
 
-export const filePath = (hash: string) => invoke<string>('notebook_file_path', { hash });
+export function filePath(hash: string): Promise<string> {
+	return invoke<string>('notebook_file_path', { hash });
+}
 
 /** Open a kept file with the app the system uses for its type. */
-export const openFile = (hash: string, name: string) =>
-	invoke<void>('notebook_file_open', { hash, name });
+export function openFile(hash: string, name: string): Promise<void> {
+	return invoke<void>('notebook_file_open', { hash, name });
+}
 
 /** Keep a picture from the image cache as a notebook file. */
-export const fileFromImage = (hash: string) =>
-	invoke<NotebookFile>('notebook_file_from_image', { hash });
+export function fileFromImage(hash: string): Promise<NotebookFile> {
+	return invoke<NotebookFile>('notebook_file_from_image', { hash });
+}
 
-export const saveFileAs = (hash: string, path: string) =>
-	invoke<void>('notebook_file_save_as', { hash, path });
+export function saveFileAs(hash: string, path: string): Promise<void> {
+	return invoke<void>('notebook_file_save_as', { hash, path });
+}
 
 /**
  * Notebook files by hash. The web client reads them from the owner server's

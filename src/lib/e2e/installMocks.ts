@@ -255,7 +255,7 @@ const TABLE: Record<string, Handler> = {
 	// for the Code tab's Open in Shell to paste into a new Shell tab, and for
 	// the Shell's Open in Code to read its folder.
 	shell_list_shells: empty,
-	shell_spawn: () => ({ session_id: 1, context: SHELL_CONTEXT }),
+	shell_spawn: () => ({ sessionId: 1, context: SHELL_CONTEXT }),
 	// The assistant reads these each turn, and a detached shell window takes
 	// over a PTY with its stashed chat and scrollback.
 	shell_get_recent_history: empty,

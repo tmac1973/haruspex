@@ -786,17 +786,19 @@ mod tests {
     #[tokio::test]
     async fn create_keeps_the_request_dir_out_of_commits() {
         let r = repo("jwt_request_dir");
+        // Skip linking node_modules so `git add -A` matches the real coding run
+        // on both Unix (symlink) and Windows (junction ignored by `.gitignore`).
+        std::fs::remove_dir_all(r.proj.join("node_modules")).unwrap();
         let wt = create(&r, "proj-7-1").await;
         let path = PathBuf::from(&wt.path);
         branch_in(&Place::Host, &wt.path, "haruspex/issue-7", "origin/main")
             .await
             .unwrap();
         std::fs::write(path.join(".haruspex-request/plan.md"), "notes\n").unwrap();
-        let status =
-            |dir: &Path| git_out(dir, &["status", "--porcelain", "--", ".", ":!node_modules"]);
+        let status = |dir: &Path| git_out(dir, &["status", "--porcelain"]);
         assert_eq!(status(&path), "");
         std::fs::write(path.join("a.txt"), "fixed\n").unwrap();
-        git(&path, &["add", "-A", "--", ".", ":!node_modules"]);
+        git(&path, &["add", "-A"]);
         git(&path, &["commit", "-q", "-m", "fix"]);
         assert_eq!(
             git_out(&path, &["show", "--name-only", "--format=", "HEAD"]),

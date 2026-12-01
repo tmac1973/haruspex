@@ -48,18 +48,42 @@ let stopPeerWatch: (() => void) | null = null;
 let links = $state<Record<string, LinkStatus>>({});
 let checkingLinks = $state(false);
 
-export const getNotebookList = () => list;
-export const isNotebookListLoaded = () => listLoaded;
-export const getOpenNotebook = () => open;
-export const getOpenNotebookId = () => openId;
-export const getFocusCard = () => focusCard;
-export const isTrashShown = () => showTrash;
-export const getTrash = () => trash;
-export const getTagFilter = () => tagFilter;
-export const getOpenBackend = () => backend;
-export const getLinkStatus = (url: string): LinkStatus | undefined => links[url];
-export const getLinkStatuses = () => links;
-export const isCheckingLinks = () => checkingLinks;
+export function getNotebookList(): NotebookSummary[] {
+	return list;
+}
+export function isNotebookListLoaded(): boolean {
+	return listLoaded;
+}
+export function getOpenNotebook(): NotebookDetail | null {
+	return open;
+}
+export function getOpenNotebookId(): string | null {
+	return openId;
+}
+export function getFocusCard(): { id: string; rowId?: string; at: number } | null {
+	return focusCard;
+}
+export function isTrashShown(): boolean {
+	return showTrash;
+}
+export function getTrash(): NotebookTrash {
+	return trash;
+}
+export function getTagFilter(): string | null {
+	return tagFilter;
+}
+export function getOpenBackend(): NotebookBackend {
+	return backend;
+}
+export function getLinkStatus(url: string): LinkStatus | undefined {
+	return links[url];
+}
+export function getLinkStatuses(): Record<string, LinkStatus> {
+	return links;
+}
+export function isCheckingLinks(): boolean {
+	return checkingLinks;
+}
 
 /** Check the open notebook's links now (this computer's notebooks only). */
 export async function checkOpenLinks(quiet = false): Promise<void> {
