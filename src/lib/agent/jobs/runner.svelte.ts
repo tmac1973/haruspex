@@ -44,7 +44,7 @@ import { modelFormFromColumns, modelFormSummary } from '#lib/agent/jobs/jobModel
 // job types before the first dispatch can happen.
 import { getJobType, type JobRunContext, type PlannedStep } from '#lib/agent/jobs/types/index.ts';
 import { pausedByLean } from '#lib/agent/jobs/types/lean.ts';
-import { markStepDone, newRunningStep } from '#lib/agent/steps.ts';
+import { markStepDone, markStepsStopped, newRunningStep } from '#lib/agent/steps.ts';
 import {
 	createJobRun,
 	markRunFinished,
@@ -1167,7 +1167,15 @@ async function saveResultsToNotebook(
 
 function finalizeRun(runId: number, jobId: number, status: RunStatus, error: string | null): void {
 	const finishedAt = Date.now();
-	updateRun(runId, (r) => ({ ...r, status, error, finishedAt }));
+	// A tool cut short by a cancel or a failure never reports its end: close
+	// it, or the run view spins on it after the run is over.
+	updateRun(runId, (r) => ({
+		...r,
+		status,
+		error,
+		finishedAt,
+		steps: r.steps.map((s) => ({ ...s, searchSteps: markStepsStopped(s.searchSteps) }))
+	}));
 	void markRunFinished(runId, jobId, status as JobRunStatus, finishedAt, error);
 }
 

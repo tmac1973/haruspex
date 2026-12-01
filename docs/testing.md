@@ -294,7 +294,9 @@ trails by a few tens of milliseconds, so `differs` listing only
   wait for a click nobody will make, and off for `start`, so approvals can be
   driven. `--auto-approve` / `--no-auto-approve` choose.
 - **`send --wait` and `wait` return early** with `"state": "approval"` or
-  `"waiting-shell"` when the turn needs a person, and with `"timeout"` (exit
+  `"waiting-shell"` when the turn needs a person, with `"checkpoint"` (and the
+  bar's text as `note`) when a step limit paused it in the main window (answer
+  with `click "button=Wrap up now"` or its continue button), and with `"timeout"` (exit
   code 3) after `--timeout` seconds; the turn keeps running. A message that
   starts no turn (a slash command such as `/skills`) returns `"no-turn"` with
   the note it showed. `chat-send --wait` returns `"prompt"` for an MCP, skill

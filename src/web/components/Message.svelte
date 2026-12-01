@@ -17,6 +17,7 @@
 	import ThinkingPanel from '#lib/components/ThinkingPanel.svelte';
 	import { makeCodePathLinker } from '#lib/code/paths.ts';
 	import { renderMarkdown, splitThinkChannels } from '#lib/markdown.ts';
+	import { typedText } from '#lib/skills/content.ts';
 
 	/** `root`: the session folder; paths in an answer that are inside it become file links. */
 	let {
@@ -35,6 +36,7 @@
 	const codePaths = $derived(root ? makeCodePathLinker(root) : undefined);
 
 	const text = $derived(messageText(message.content));
+	const typed = $derived(typedText(text));
 	const parts = $derived(splitThinkChannels(text));
 	const urls = $derived(
 		Array.isArray(message.content)
@@ -60,7 +62,10 @@
 
 <div class="message" data-role={message.role}>
 	{#if message.role === 'user'}
-		<div class="user">{text}</div>
+		<!-- A `/name` run carries its skill ahead of what was typed; show only that, as the desktop does. -->
+		{#if typed}
+			<div class="user">{typed}</div>
+		{/if}
 	{:else}
 		{#if parts.reasoning.trim()}
 			<ThinkingPanel text={parts.reasoning} live={streaming && !parts.answer} />

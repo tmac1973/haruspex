@@ -732,7 +732,20 @@ mod tests {
         git(&seed, &["commit", "-q", "-m", "init"]);
         git(&seed, &["remote", "add", "origin", &s(&origin)]);
         git(&seed, &["push", "-q", "origin", "main"]);
-        git(&base, &["clone", "-q", &s(&origin), &s(&proj)]);
+        // A Windows git set to `autocrlf` would check files out as `two\r\n`.
+        // Set at clone time, so the clone's own files match, and the job
+        // worktrees share the config.
+        git(
+            &base,
+            &[
+                "clone",
+                "-q",
+                "-c",
+                "core.autocrlf=false",
+                &s(&origin),
+                &s(&proj),
+            ],
+        );
         std::fs::create_dir_all(proj.join("node_modules/pkg")).unwrap();
         std::fs::write(proj.join("node_modules/pkg/index.js"), "x\n").unwrap();
         Repo {
