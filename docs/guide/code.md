@@ -21,8 +21,8 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 
 ## Read what the agent did
 
-- **Edits** show as a diff with line numbers; past 40 lines **Show all … lines** opens it. Unlike Chat, rewrites don't ask first. A second whole rewrite in one turn needs a command (a test, say) run first.
-- **Commands** show as a card: command, exit code, time and output (the last 20 lines until **Show all**). **Open in Shell** types it in a new Shell tab, not run. A command you deny shows **not run**.
+- **Edits** show as a diff with line numbers; past 40 lines **Show all … lines** opens it. Unlike Chat, rewrites don't ask first. A second whole rewrite in one turn needs a command run first.
+- **Commands** show as a card: command, exit code, time, output (last 20 lines until **Show all**); a denied one says **not run**. **Open in Shell** types it in a new Shell tab.
 - Searches and reads show as steps.
 - **Reasoning** sits above its step, collapsed (live: **Thinking…**); what the agent **says** before a step is above it in grey.
 - A call being written shows as **Writing**, **Editing** or **Preparing command…**.
@@ -30,7 +30,7 @@ The agent can search the web and read pages, with Chat's search and proxy; see t
 
 ## Commands that need a terminal
 
-Commands that need a password (`sudo`) or a terminal can't run here, so the agent hands them to you: a Shell tab opens at the folder with the command typed in. Check it and press `Enter`.
+Commands that need a password (`sudo`) or a terminal can't run here, so the agent hands them to you: a Shell tab opens at the folder with the command typed in. Check it, press `Enter`.
 
 The conversation shows **Waiting for you in Shell N — press Enter there**, with **Go to shell** and **Cancel**. The agent then gets the exit code and output. **Cancel** stops the wait (the agent carries on); **Stop** ends the turn; either way the Shell tab stays. If the shell doesn't report finished commands (old fish), the agent asks you.
 
