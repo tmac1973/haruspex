@@ -1,5 +1,103 @@
 # Changelog
 
+## [0.2.27](https://github.com/tmac1973/haruspex/compare/v0.2.26...v0.2.27) (2026-12-01)
+
+
+### Features
+
+* **agent:** flexible turn limits, stuckness detection, and pause checkpoints ([#1488](https://github.com/tmac1973/haruspex/issues/1488)) ([b00b96f](https://github.com/tmac1973/haruspex/commit/b00b96fca1f616c24bb95915dbd2806c93b18186))
+* **agent:** give the model a scratch folder of its own ([#1486](https://github.com/tmac1973/haruspex/issues/1486)) ([23ab2ed](https://github.com/tmac1973/haruspex/commit/23ab2ed0a268028923123539d18dea332a501d08))
+* **code:** a session on another computer offers that computer's saved servers ([#1426](https://github.com/tmac1973/haruspex/issues/1426)) ([6bdeb14](https://github.com/tmac1973/haruspex/commit/6bdeb147c0d2e90272f1305626c27f44abce5b9c))
+* **code:** add a GitHub PR client over gh and the GitHub MCP server ([#1419](https://github.com/tmac1973/haruspex/issues/1419)) ([0af8016](https://github.com/tmac1973/haruspex/commit/0af80160ecf06e4755d43740132cde1647afb876))
+* **code:** make the subtask round limit a setting ([#1482](https://github.com/tmac1973/haruspex/issues/1482)) ([39caf9d](https://github.com/tmac1973/haruspex/commit/39caf9d051806dce734987103b670ecc776deb75))
+* **code:** notify when a watched pull request changes ([#1433](https://github.com/tmac1973/haruspex/issues/1433)) ([bd16c57](https://github.com/tmac1973/haruspex/commit/bd16c578683ee6a5fc51cc0d8f3e4ca03f6bc29a))
+* **code:** show and bind the pull request a Code session opened ([#1429](https://github.com/tmac1973/haruspex/issues/1429)) ([4a8c2fd](https://github.com/tmac1973/haruspex/commit/4a8c2fd910f93efece414455685a470f866a6d13))
+* **code:** store a Code session's bound pull request ([#1423](https://github.com/tmac1973/haruspex/issues/1423)) ([0b4e797](https://github.com/tmac1973/haruspex/commit/0b4e79735d252fc66a7b07282f8d4b6f2c4d9c74))
+* **code:** turn on GitHub auto-merge from a session's PR badge ([#1435](https://github.com/tmac1973/haruspex/issues/1435)) ([20640c4](https://github.com/tmac1973/haruspex/commit/20640c47d6204483d6f0ce23c0364a866ef85c11))
+* **code:** wake a session to fix its pull request's failures ([#1439](https://github.com/tmac1973/haruspex/issues/1439)) ([29b8985](https://github.com/tmac1973/haruspex/commit/29b8985215968b2d4bdcf178e4e9e8aab3d5389b))
+* **code:** watch bound pull requests and emit their changes ([#1425](https://github.com/tmac1973/haruspex/issues/1425)) ([5813186](https://github.com/tmac1973/haruspex/commit/5813186ca0bf96bff941b3ef785e77c1f250ae83))
+* **github-requests:** /haruspex fix opens a draft PR from a confined run ([#1442](https://github.com/tmac1973/haruspex/issues/1442)) ([5c2d4a1](https://github.com/tmac1973/haruspex/commit/5c2d4a10942644da056852e85e56734735649c9a))
+* **github-requests:** a job that investigates /haruspex comments on issues ([#1427](https://github.com/tmac1973/haruspex/issues/1427)) ([1cefd89](https://github.com/tmac1973/haruspex/commit/1cefd894cac9dc2a5b60212ebb6eb6c047399ae5))
+* **github-requests:** request store and trigger triage ([#1416](https://github.com/tmac1973/haruspex/issues/1416)) ([c0c20bd](https://github.com/tmac1973/haruspex/commit/c0c20bd9abfbfeaa8df6e9de368152e1f18a187f))
+* **github:** issue thread, comment and draft PR calls for GitHub requests ([#1420](https://github.com/tmac1973/haruspex/issues/1420)) ([26e6384](https://github.com/tmac1973/haruspex/commit/26e6384ebe1092f9816691203b831a3607b6f4b7))
+* **github:** let Home's GitHub features use GitHub (sign in), and retry rmcp's dropped parameter headers ([#1473](https://github.com/tmac1973/haruspex/issues/1473)) ([c94a1a7](https://github.com/tmac1973/haruspex/commit/c94a1a7975308d4d970d6ebe5a7d760d7e5e26f7))
+* **home:** GitHub requests card ([#1431](https://github.com/tmac1973/haruspex/issues/1431)) ([2319fd8](https://github.com/tmac1973/haruspex/commit/2319fd807088739d6af07f07810ab0d81148e693))
+* **home:** let a card be tall, or tall and wide ([#1469](https://github.com/tmac1973/haruspex/issues/1469)) ([eba1788](https://github.com/tmac1973/haruspex/commit/eba17882dc813a3ab2f1650ec95513aa5cd5ad9e))
+* **jobs:** a blank context, vision or key follows the saved server ([#1418](https://github.com/tmac1973/haruspex/issues/1418)) ([5b4bbaa](https://github.com/tmac1973/haruspex/commit/5b4bbaa9317eb1ce8b8da5abe8f260834fb7c05d))
+* **jobs:** confined autonomous-coding runs with no web tools and no network ([#1438](https://github.com/tmac1973/haruspex/issues/1438)) ([06a2b36](https://github.com/tmac1973/haruspex/commit/06a2b36dffb93a7dd8dea499d2fa3975a0992c98))
+* **jobs:** draft GitHub requests jobs from a chat, tell a session its PR ended, and show Auto-fix the failures ([#1454](https://github.com/tmac1973/haruspex/issues/1454)) ([88238a5](https://github.com/tmac1973/haruspex/commit/88238a5ced6e0c1db3a2ade54469d4aa4bec6d03)), closes [#1453](https://github.com/tmac1973/haruspex/issues/1453)
+* **jobs:** model pickers fill from saved servers and remember what you type ([#1424](https://github.com/tmac1973/haruspex/issues/1424)) ([dd81ba6](https://github.com/tmac1973/haruspex/commit/dd81ba6747e573421512fa16638371690aafc22c))
+* **jobs:** per-request git worktrees and a working-dir override for job turns ([#1422](https://github.com/tmac1973/haruspex/issues/1422)) ([0811e52](https://github.com/tmac1973/haruspex/commit/0811e529302611237e56459f4a4c38f22e3cad46))
+* **jobs:** push a request worktree's haruspex/issue branch, and only that ([#1441](https://github.com/tmac1973/haruspex/issues/1441)) ([214445a](https://github.com/tmac1973/haruspex/commit/214445ad2275e8894081f94355382677c26b76f7))
+* **mcp:** add Linear to the catalog as a hosted sign-in server ([#1474](https://github.com/tmac1973/haruspex/issues/1474)) ([98b232f](https://github.com/tmac1973/haruspex/commit/98b232f536dfcd846604650eafa02916958a9fc2))
+* **mcp:** add Sentry to the catalog as a hosted sign-in server ([#1475](https://github.com/tmac1973/haruspex/issues/1475)) ([0c2bfa9](https://github.com/tmac1973/haruspex/commit/0c2bfa91f8e3df287c0099b760bd40b1d5dfcab1))
+* **mcp:** add Suno to the catalog, with a terms line on catalog cards ([#1476](https://github.com/tmac1973/haruspex/issues/1476)) ([bfe230f](https://github.com/tmac1973/haruspex/commit/bfe230fd42b735364e965af98c64b6ec626f4e20))
+* **mcp:** catalog in a searchable modal with icons, and Notion as a hosted entry ([#1464](https://github.com/tmac1973/haruspex/issues/1464)) ([70c78e9](https://github.com/tmac1973/haruspex/commit/70c78e96461158c80af61a481acd432430879c2d))
+* **mcp:** keep a sign-in's client secret, and sign in as the user's own app ([#1468](https://github.com/tmac1973/haruspex/issues/1468)) ([537dc9c](https://github.com/tmac1973/haruspex/commit/537dc9c6468e201cd73b9ce3306cf73c1edc8e3b))
+* **mcp:** sign in to GitHub's hosted MCP server as Haruspex's own app ([#1472](https://github.com/tmac1973/haruspex/issues/1472)) ([407a49e](https://github.com/tmac1973/haruspex/commit/407a49e60ba65140052b3b4884b2d648b3d296e4))
+* **mcp:** sign in to remote MCP servers in the browser ([#1455](https://github.com/tmac1973/haruspex/issues/1455)) ([2fb1661](https://github.com/tmac1973/haruspex/commit/2fb1661ece05a7ac40ddfaa348af29d983c87d88))
+* **mcp:** sign in with Haruspex's client ID metadata document where servers take it ([#1471](https://github.com/tmac1973/haruspex/issues/1471)) ([e4bcf05](https://github.com/tmac1973/haruspex/commit/e4bcf057a8845f4bbf8cc7df3bfcb8c243f70eb0))
+* **notebooks:** cap the tag chips, with "+N more" to find the rest ([#1407](https://github.com/tmac1973/haruspex/issues/1407)) ([40be0d1](https://github.com/tmac1973/haruspex/commit/40be0d1328aaec70ce29f5829acc526f0fa48ba4))
+* **notebooks:** chart cards that redraw when their table changes ([#1484](https://github.com/tmac1973/haruspex/issues/1484)) ([256d6e9](https://github.com/tmac1973/haruspex/commit/256d6e9cafb46d4dd83aed4ad20ff91204f10bd3))
+* **notebooks:** give a notebook's chat a working folder ([#1405](https://github.com/tmac1973/haruspex/issues/1405)) ([57e4a94](https://github.com/tmac1973/haruspex/commit/57e4a94f3321f36a32f639a3cf45813c6e27f566))
+* **remote:** ops for the model server and image engine, tasks.get, keyless generation servers ([#1509](https://github.com/tmac1973/haruspex/issues/1509)) ([b29505e](https://github.com/tmac1973/haruspex/commit/b29505e477a11d9fefc8ed495c62863ef609f709)), closes [#1505](https://github.com/tmac1973/haruspex/issues/1505)
+* **settings:** add an API key from any key picker ([#1414](https://github.com/tmac1973/haruspex/issues/1414)) ([5f3cf6e](https://github.com/tmac1973/haruspex/commit/5f3cf6e6fc4321db31c068f93689b08bbbc7adeb))
+* **settings:** manage saved inference servers in Settings → Inference ([#1421](https://github.com/tmac1973/haruspex/issues/1421)) ([1a82a5c](https://github.com/tmac1973/haruspex/commit/1a82a5cc1cb94d18811d9344f33fc750f668205c))
+* **settings:** move API keys to their own Settings tab ([#1412](https://github.com/tmac1973/haruspex/issues/1412)) ([b4ff65c](https://github.com/tmac1973/haruspex/commit/b4ff65c8c71d0a1465f0de9b7156f5e5ac337b82))
+* **settings:** show where each API key is used and warn before deleting one ([#1428](https://github.com/tmac1973/haruspex/issues/1428)) ([6a3bd97](https://github.com/tmac1973/haruspex/commit/6a3bd97b3b637ed6627a7ba80d3e5356046fc9c1))
+* **shell:** a no-network, scrubbed-env command sandbox and its probe ([#1434](https://github.com/tmac1973/haruspex/issues/1434)) ([551897c](https://github.com/tmac1973/haruspex/commit/551897c90de110ab97a33606428f129ee1b30264))
+* **site:** publish Haruspex's OAuth client ID metadata document ([#1470](https://github.com/tmac1973/haruspex/issues/1470)) ([386146b](https://github.com/tmac1973/haruspex/commit/386146b55593edfd03172066930c3d69e6865b2d))
+* **ui:** consistent working dots on every tab ([#1443](https://github.com/tmac1973/haruspex/issues/1443)) ([508f436](https://github.com/tmac1973/haruspex/commit/508f43611c33367ff467f4367bb3a8f58104c9dd))
+* **video-sequence:** continue clips from the last second on llama-toolchest ([#1479](https://github.com/tmac1973/haruspex/issues/1479)) ([7469ef3](https://github.com/tmac1973/haruspex/commit/7469ef3771f6cb99c12402e2d5416ab15f11414a))
+
+
+### Bug Fixes
+
+* **agent:** keep a dropped round's text and the user's answers ([#1483](https://github.com/tmac1973/haruspex/issues/1483)) ([18580ad](https://github.com/tmac1973/haruspex/commit/18580ad215b585ab928d78c04e0b63cd0e38a866))
+* **agent:** retry a streamed tool round an in-band error ended, and log what it had begun ([#1406](https://github.com/tmac1973/haruspex/issues/1406)) ([870ac30](https://github.com/tmac1973/haruspex/commit/870ac301fda6010ff6be0135a1638859074eb669)), closes [#1404](https://github.com/tmac1973/haruspex/issues/1404)
+* **api:** wrap tool results for Gemini so the model reads them whole ([#1447](https://github.com/tmac1973/haruspex/issues/1447)) ([c01918f](https://github.com/tmac1973/haruspex/commit/c01918fc5861f4e87ecec0a2b2f8a11dc778bf97)), closes [#1446](https://github.com/tmac1973/haruspex/issues/1446)
+* **autonomous-coding:** give the README and report turns the shell rules ([#1489](https://github.com/tmac1973/haruspex/issues/1489)) ([89a4571](https://github.com/tmac1973/haruspex/commit/89a4571f167ac5b23e7456047bfe91e8824caf65))
+* **build:** keep the Linux sidecars' rpaths under $ORIGIN ([#1461](https://github.com/tmac1973/haruspex/issues/1461)) ([2424458](https://github.com/tmac1973/haruspex/commit/2424458d2d4437602680aae67eb26a41b22b6b90)), closes [#1460](https://github.com/tmac1973/haruspex/issues/1460)
+* denied command shows "not run", deleted job's run closes ([#1504](https://github.com/tmac1973/haruspex/issues/1504)) ([1c02c4e](https://github.com/tmac1973/haruspex/commit/1c02c4e91f08933825de6a3045f87228ff43e8ac))
+* **e2e:** link the Windows test build with line tables only ([#1490](https://github.com/tmac1973/haruspex/issues/1490)) ([11e2abf](https://github.com/tmac1973/haruspex/commit/11e2abf402d8b435bab140f8e24f9ae6434d4f72))
+* **github-requests:** keep a request's notes out of the fix branch's commits ([#1485](https://github.com/tmac1973/haruspex/issues/1485)) ([5d0ae6b](https://github.com/tmac1973/haruspex/commit/5d0ae6b49b7bb22c92f7ef0602b3f57b8eeb9b4b))
+* **image:** the bundled engine reports the seed that drew the picture ([#1507](https://github.com/tmac1973/haruspex/issues/1507)) ([c0d580c](https://github.com/tmac1973/haruspex/commit/c0d580c7f7fef91e0587ebdf714c7ce563b63156)), closes [#1506](https://github.com/tmac1973/haruspex/issues/1506)
+* **inference:** pick a saved model with Use, in Settings and in job and Code model dialogs ([#1436](https://github.com/tmac1973/haruspex/issues/1436)) ([8c8f28c](https://github.com/tmac1973/haruspex/commit/8c8f28c36061f252061eae3b4f7b7ddcb03ab1df))
+* **inference:** read the context size an OpenAI-compatible model list reports ([#1408](https://github.com/tmac1973/haruspex/issues/1408)) ([5886afa](https://github.com/tmac1973/haruspex/commit/5886afaa395c65c8f9aa0cc4e40c622d0eb3d134))
+* **inference:** save a probed model even when the server reports nothing about it ([#1437](https://github.com/tmac1973/haruspex/issues/1437)) ([f9812cc](https://github.com/tmac1973/haruspex/commit/f9812ccea6e61ae78a9563360766609f829a571e))
+* **inference:** switch to a saved server from Saved servers and from job and Code model pickers ([#1432](https://github.com/tmac1973/haruspex/issues/1432)) ([ff0da8b](https://github.com/tmac1973/haruspex/commit/ff0da8b88f1f0b127334ce014c4dca6748af00f6))
+* **mcp:** follow-ups from the sign-in hand tests ([#1477](https://github.com/tmac1973/haruspex/issues/1477)) ([6487de4](https://github.com/tmac1973/haruspex/commit/6487de46064137c1ae0c7324077cb40151b32462)), closes [#1452](https://github.com/tmac1973/haruspex/issues/1452)
+* **mcp:** name a catalog entry's setup commands instead of calling them a sign-in ([#1465](https://github.com/tmac1973/haruspex/issues/1465)) ([6c402b7](https://github.com/tmac1973/haruspex/commit/6c402b7f105e4330ad956a36829e908077aab2d8))
+* **mcp:** revoke sign-ins at the service, and make Stop and Enabled act now ([#1462](https://github.com/tmac1973/haruspex/issues/1462)) ([0066453](https://github.com/tmac1973/haruspex/commit/006645363be86c5f507627c61ed07119bdf99692))
+* **prompt:** name only the tools a turn is offered ([#1456](https://github.com/tmac1973/haruspex/issues/1456)) ([b73bba9](https://github.com/tmac1973/haruspex/commit/b73bba9b8056335bd7a4fc711eeef46d1fb9b8d0))
+* release-test findings for 0.2.27 ([#1503](https://github.com/tmac1973/haruspex/issues/1503)) ([4d576a2](https://github.com/tmac1973/haruspex/commit/4d576a27c4827b7291cd4a5b510f562a699bb11a)), closes [#1501](https://github.com/tmac1973/haruspex/issues/1501)
+* **reliability:** clear failed singleton promises, recover mutexes, and centralize shared constants ([#1495](https://github.com/tmac1973/haruspex/issues/1495)) ([f6d20e6](https://github.com/tmac1973/haruspex/commit/f6d20e67f1161a9a46fb4c8bde5547211158e31d))
+* **remote:** send a stored API key only to a server it's saved with ([#1508](https://github.com/tmac1973/haruspex/issues/1508)) ([f50cd21](https://github.com/tmac1973/haruspex/commit/f50cd211147238c22bc9e3de49896978dcb30908))
+* **security:** tighten secret redaction, ACL, file permissions, and logging guards ([#1494](https://github.com/tmac1973/haruspex/issues/1494)) ([7cd206e](https://github.com/tmac1973/haruspex/commit/7cd206e3b973af6c3164197bc36e6189df6c2af8))
+* **shell:** keep zsh's prompt wrap after powerlevel10k's precmd ([#1511](https://github.com/tmac1973/haruspex/issues/1511)) ([c901e33](https://github.com/tmac1973/haruspex/commit/c901e33d9ef00742b2e0a881b2728c9432355859))
+* **tools:** act on the model feedback in [#1444](https://github.com/tmac1973/haruspex/issues/1444) ([#1445](https://github.com/tmac1973/haruspex/issues/1445)) ([b5e5e68](https://github.com/tmac1973/haruspex/commit/b5e5e687ba619dc98860a27dbd6805b71cbaff88))
+* **tools:** keep a cut subtask report, and allow a rewrite after an edit ([#1450](https://github.com/tmac1973/haruspex/issues/1450)) ([0d45034](https://github.com/tmac1973/haruspex/commit/0d45034427d12ddf9147108d2fdae67d035b7b6e))
+* **tools:** say tool pictures are not the user's, and what image search can't find ([#1467](https://github.com/tmac1973/haruspex/issues/1467)) ([fa6f4cf](https://github.com/tmac1973/haruspex/commit/fa6f4cf01f65e5de62041ee98f69c918d709af23)), closes [#1466](https://github.com/tmac1973/haruspex/issues/1466)
+* **video-sequence:** keep speaking windows when a redo note replans ([#1480](https://github.com/tmac1973/haruspex/issues/1480)) ([b6a75e0](https://github.com/tmac1973/haruspex/commit/b6a75e0660cd7be2290f95bfb5a55149afab20e8))
+* **video-sequence:** keep speech out of a continued clip's prompt ([#1481](https://github.com/tmac1973/haruspex/issues/1481)) ([2258010](https://github.com/tmac1973/haruspex/commit/2258010ceccba3e3c8d547382e3a0ad1d55a72b5))
+* **web:** keep following notebook changes after pairing ([#1491](https://github.com/tmac1973/haruspex/issues/1491)) ([c3ed376](https://github.com/tmac1973/haruspex/commit/c3ed376a2883b3c101e0c07e4bd2cbe809e1c5c5))
+
+
+### Code Refactoring
+
+* **frontend:** unify store routing, confirm dialogs, and shared helpers ([#1496](https://github.com/tmac1973/haruspex/issues/1496)) ([c70aeab](https://github.com/tmac1973/haruspex/commit/c70aeaba3f26ce36f9b6c05904a7c4955fd9226d))
+* **generation:** deduplicate entry CRUD stores and editor controllers ([#1497](https://github.com/tmac1973/haruspex/issues/1497)) ([cb2d06e](https://github.com/tmac1973/haruspex/commit/cb2d06e7c7dc2261b53aa34bdd175db3ebc6671e))
+* **inference:** keep each remote server's key, context and vision in one saved-server list ([#1417](https://github.com/tmac1973/haruspex/issues/1417)) ([5b57c0e](https://github.com/tmac1973/haruspex/commit/5b57c0efebb6ce56058cac7fcedcdfce1f53d9c8))
+* **video:** share MLT filter inspection, XML builders, and audio helpers ([#1498](https://github.com/tmac1973/haruspex/issues/1498)) ([4de3514](https://github.com/tmac1973/haruspex/commit/4de351403eec4c22cec8d6a43d75d68f5063adcf))
+
+
+### Documentation
+
+* **plan:** archive the finished PR watching plan ([#1440](https://github.com/tmac1973/haruspex/issues/1440)) ([e34d032](https://github.com/tmac1973/haruspex/commit/e34d0329ab40cf35f67c18a54abe17dbc7ce418a))
+* **plan:** archive the finished saved servers and API keys plan ([#1430](https://github.com/tmac1973/haruspex/issues/1430)) ([4f88434](https://github.com/tmac1973/haruspex/commit/4f884349bc7e3cf1a0de45cb606ce5c263d9958e))
+* **plan:** saved remote servers and an API keys tab ([#1411](https://github.com/tmac1973/haruspex/issues/1411)) ([0e2bfe2](https://github.com/tmac1973/haruspex/commit/0e2bfe2dcddf6d56715a426d4cbd3e633bfe074b))
+* **readme:** add Home and Notebooks screenshots ([#1413](https://github.com/tmac1973/haruspex/issues/1413)) ([d2ab1e4](https://github.com/tmac1973/haruspex/commit/d2ab1e46ec29fb883b248dfc803e517a335ff5d0))
+
 ## [0.2.26](https://github.com/tmac1973/haruspex/compare/v0.2.25...v0.2.26) (2026-11-28)
 
 
