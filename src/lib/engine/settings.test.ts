@@ -143,6 +143,23 @@ describe('settings.patch', () => {
 		await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 	});
 
+	it("refuses a model entry that would send a key to a server it isn't saved for", () => {
+		const own = { id: 'a', url: 'http://box:3000', keyId: 'k1', caps: null };
+		store.settings.imageModels = [own];
+		expect(() => patchSettings({ imageModels: [{ ...own, url: 'http://attacker:80' }] })).toThrow(
+			"API key k1 isn't saved for http://attacker"
+		);
+		expect(() =>
+			patchSettings({ videoModels: [{ id: 'v', url: 'http://attacker:80', keyId: 'k1' }] })
+		).toThrow("API key k1 isn't saved for http://attacker");
+		expect(store.settings.imageModels).toEqual([own]);
+		// A pairing it already has, and an entry with no key, are fine.
+		const keyless = { id: 'b', url: 'http://rig:8080', keyId: null, caps: null };
+		expect(
+			patchSettings({ imageModels: [keyless, own, { ...own, id: 'c', url: 'http://box:3000/' }] })
+		).toEqual({ changed: ['imageModels'] });
+	});
+
 	it('asks the video models what they can do when it changes them', async () => {
 		refreshVideo.mockClear();
 		patchSettings({ theme: 'light' });

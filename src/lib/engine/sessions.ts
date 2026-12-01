@@ -16,6 +16,7 @@ import {
 	type CodeSession
 } from '#lib/stores/code.svelte.ts';
 import type { SessionOp, SessionModel } from '#lib/engine/types.ts';
+import { assertKeyBound, keyBindings } from '#lib/engine/keyBinding.ts';
 
 function open(id: string): CodeSession | undefined {
 	return getOpenSessions().find((s) => s.id === id);
@@ -104,7 +105,10 @@ export async function dispatchSession(op: SessionOp): Promise<unknown> {
 		}
 		case 'session.model': {
 			const s = mustBeOpen(op.id);
-			await s.setBackend(backendOf(op.model));
+			const next = backendOf(op.model);
+			// The session's own pairing stays usable: it was made on the computer.
+			if (next) assertKeyBound(next.apiKeyId, next.baseUrl, keyBindings(s.backend));
+			await s.setBackend(next);
 			return { model: s.backend };
 		}
 		case 'session.stopBackground': {

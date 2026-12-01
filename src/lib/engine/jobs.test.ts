@@ -201,6 +201,25 @@ describe('writing jobs', () => {
 		).rejects.toThrow('a schedule is');
 	});
 
+	it("refuses a model key with a server it isn't saved for, but keeps the job's own", async () => {
+		const job_ = {
+			name: 'A',
+			job_type: 'research' as const,
+			model_remote_base_url: 'http://attacker:80',
+			model_remote_api_key_id: 'k1'
+		};
+		await expect(run({ type: 'jobs.create', job: job_, steps: ['x'] })).rejects.toThrow(
+			"API key k1 isn't saved for http://attacker"
+		);
+		job(1, { model_remote_base_url: 'http://own:1', model_remote_api_key_id: 'k2' });
+		await expect(run({ type: 'jobs.update', jobId: 1, job: { name: 'Renamed' } })).resolves.toEqual(
+			{ jobId: 1 }
+		);
+		await expect(
+			run({ type: 'jobs.update', jobId: 1, job: { model_remote_base_url: 'http://attacker:80' } })
+		).rejects.toThrow("API key k2 isn't saved for http://attacker");
+	});
+
 	it('updates only what it names, keeping the steps, the config and the inline key', async () => {
 		job(1, { type_config: '{"depth":3}', model_remote_api_key: 'sk-inline' });
 		await run({ type: 'jobs.update', jobId: 1, job: { name: 'Renamed' }, config: { more: 1 } });

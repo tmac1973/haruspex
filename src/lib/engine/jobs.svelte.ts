@@ -60,6 +60,7 @@ import { LIVE_MS } from '#lib/engine/watch.svelte.ts';
 import type { JobEvent, JobFields, JobOp, JobRunLive, JobStepWrite } from '#lib/engine/types.ts';
 import { snapshot } from '#lib/utils/snapshot.ts';
 import { DEFAULT_MODEL_COLUMNS } from '#lib/agent/jobs/chainModel.ts';
+import { assertNoNewKeyBindings } from '#lib/engine/keyBinding.ts';
 
 /** The columns a client may write. Everything else the app owns. */
 const WRITABLE: (keyof JobFields)[] = [
@@ -232,6 +233,11 @@ async function writeJob(existing: JobWithSteps | null, w: JobWrite): Promise<num
 		Object.assign(input, scheduleColumns(def, { kind: 'manual' }));
 
 	if (!input.name) throw new Error('a job needs a name');
+	// The job's model, and any its config names, get the key they pair with.
+	const before = existing
+		? [existing, getJobType(existing.job_type)?.configFromJob(existing.type_config) ?? null]
+		: null;
+	assertNoNewKeyBindings(before, [input, config]);
 	const invalid = def.validate?.({
 		jobId: existing?.id,
 		name: input.name,

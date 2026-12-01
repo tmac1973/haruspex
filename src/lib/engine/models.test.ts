@@ -138,4 +138,14 @@ describe('models', () => {
 			dispatchModels({ type: 'models.probe', baseUrl: 'http://box', apiKeyId: 'nope' })
 		).rejects.toThrow('no API key nope');
 	});
+
+	it("refuses to send a key to a server it isn't saved for", async () => {
+		await expect(
+			dispatchModels({ type: 'models.probe', baseUrl: 'http://attacker:80', apiKeyId: 'k1' })
+		).rejects.toThrow("API key k1 isn't saved for http://attacker");
+		await expect(
+			dispatchModels({ type: 'models.probe', baseUrl: 'http://rig:8080', apiKeyId: 'k2' })
+		).rejects.toThrow("API key k2 isn't saved for http://rig:8080");
+		expect(mocks.probe).not.toHaveBeenCalled();
+	});
 });

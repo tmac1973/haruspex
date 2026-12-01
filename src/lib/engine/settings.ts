@@ -16,6 +16,7 @@
 import { getSettings, updateSettings, type AppSettings } from '#lib/stores/settings.ts';
 import { urlForReport } from '#lib/utils/http.ts';
 import { snapshot } from '#lib/utils/snapshot.ts';
+import { assertNoNewKeyBindings } from '#lib/engine/keyBinding.ts';
 
 /**
  * Every field that holds a secret, wherever it sits. A new one goes here:
@@ -263,6 +264,8 @@ export function patchSettings(patch: unknown): { changed: string[] } {
 	}
 	const current = snapshot(getSettings()) as unknown as Record<string, Json>;
 	const merged = mergePatch(current, patch, '') as Record<string, Json>;
+	// A model entry's `keyId` sends that key to its `url`.
+	assertNoNewKeyBindings(current, merged);
 	const changed = Object.keys(patch).filter(
 		(k) => JSON.stringify(merged[k]) !== JSON.stringify(current[k])
 	);
