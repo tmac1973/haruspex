@@ -6,7 +6,9 @@ import { PORTS } from '#lib/ports.ts';
 import { isOpenRouterUrl } from '#lib/openrouter.ts';
 import {
 	DEFAULT_CONTEXT_SIZE,
+	getActiveLocalModelFilename,
 	getSettings,
+	setActiveLocalModel,
 	updateSettings,
 	type InferenceBackendConfig
 } from '#lib/stores/settings.ts';
@@ -231,6 +233,42 @@ export async function stopServer(): Promise<void> {
 	}
 }
 
+/**
+ * Start Server (or Restart Server) in Settings → Inference: the active model,
+ * now, superseding any queued restart. Answers the model's path once the
+ * start is under way, or null when no model is installed; the status follows
+ * as the sidecar reports it.
+ */
+export async function startActiveModel(): Promise<string | null> {
+	cancelPendingRestart();
+	const modelPath = await invoke<string | null>('get_active_model_path', {
+		preferredFilename: getActiveLocalModelFilename() || null
+	});
+	if (!modelPath) return null;
+	setActiveLocalModel(modelPath);
+	void (async () => {
+		await stopServer();
+		await startServer(modelPath, getSettings().contextSize);
+		void invoke('tts_initialize').catch(() => {});
+	})();
+	return modelPath;
+}
+
+/**
+ * Stop Server: at once, cancelling any queued restart so the server doesn't
+ * spring back to life after it was deliberately stopped.
+ */
+export async function stopServerNow(): Promise<void> {
+	cancelPendingRestart();
+	await stopServer();
+}
+
+/** Whether the local sidecar is running or starting, whatever mode the badge shows. */
+export function localServerRunning(): boolean {
+	const s = serverState.localStatus ?? serverState.status;
+	return s === 'ready' || s === 'starting';
+}
+
 // --- deferred restart (model switch / context-size change) -----------------
 
 /**
@@ -383,8 +421,10 @@ export function exitRemoteMode(): void {
  * setup wizard enter and leave it themselves, but settings can change
  * without them (the Remote control API's `settings.patch`, another window),
  * and the badge must not keep describing a backend chat no longer uses.
- * Starts and stops nothing. Remote with a blank URL counts as local, as it
- * does for request routing.
+ * Entering remote mode stops the local sidecar, as the Settings page does:
+ * otherwise it kept its model in VRAM with no Stop button to free it, since
+ * Settings shows that button in Local mode only. Starts nothing. Remote with
+ * a blank URL counts as local, as it does for request routing.
  */
 export function syncBackendMode(
 	backend: Pick<InferenceBackendConfig, 'mode' | 'remoteBaseUrl' | 'remoteModelId'>
@@ -397,6 +437,11 @@ export function syncBackendMode(
 	// Re-entering with the same label would drop a problem the startup check found.
 	const label = buildRemoteLabel(backend.remoteBaseUrl, backend.remoteModelId);
 	if (serverState.status === 'remote' && serverState.remoteLabel === label) return;
+	if (localServerRunning()) {
+		void stopServerNow().catch((e: unknown) =>
+			console.warn('The local model server did not stop on leaving Local mode:', e)
+		);
+	}
 	enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
 }
 

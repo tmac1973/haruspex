@@ -65,6 +65,8 @@ pub fn required_scope(op_type: &str) -> Option<Scope> {
         | "debug.tail"
         | "inference.queue"
         | "tasks.list"
+        | "tasks.get"
+        | "inference.server"
         | "models.list"
         | "app.mode"
         | "home.cards"
@@ -105,6 +107,9 @@ pub fn required_scope(op_type: &str) -> Option<Scope> {
         | "session.model"
         | "session.stopBackground"
         | "models.probe"
+        | "inference.start"
+        | "inference.stop"
+        | "imageEngine.stop"
         | "notebooks.create"
         | "notebooks.card.add"
         | "notebooks.card.update"
@@ -440,6 +445,10 @@ mod tests {
         assert_eq!(required_scope("notebooks.get"), Some(Scope::Read));
         assert_eq!(required_scope("notebooks.rows.apply"), Some(Scope::Drive));
         assert_eq!(required_scope("models.probe"), Some(Scope::Drive));
+        assert_eq!(required_scope("tasks.get"), Some(Scope::Read));
+        assert_eq!(required_scope("inference.server"), Some(Scope::Read));
+        assert_eq!(required_scope("inference.start"), Some(Scope::Drive));
+        assert_eq!(required_scope("imageEngine.stop"), Some(Scope::Drive));
         assert_eq!(required_scope("session.delete"), Some(Scope::Drive));
         assert_eq!(required_scope("chat.folder"), Some(Scope::Drive));
         assert_eq!(required_scope("chat.rewind"), Some(Scope::Drive));

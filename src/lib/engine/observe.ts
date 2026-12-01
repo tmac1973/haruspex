@@ -50,6 +50,11 @@ export async function dispatchObserve(op: ObserveOp, label: string): Promise<unk
 			const all = await invoke<BackgroundTask[]>('task_list');
 			return all.filter((t) => !op.owner || t.owner === op.owner).map(taskOut);
 		}
+		case 'tasks.get': {
+			const found = (await invoke<BackgroundTask[]>('task_list')).find((t) => t.id === op.taskId);
+			if (!found) throw new Error(`no task ${op.taskId}`);
+			return taskOut(found);
+		}
 		case 'tasks.cancel': {
 			const known = await invoke<BackgroundTask[]>('task_list');
 			if (!known.some((t) => t.id === op.taskId)) throw new Error(`no task ${op.taskId}`);

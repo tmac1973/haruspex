@@ -12,6 +12,8 @@
 		restartServerWhenIdle,
 		getPendingRestart,
 		cancelPendingRestart,
+		startActiveModel,
+		stopServerNow,
 		type RestartReason
 	} from '#lib/stores/llamaServer.svelte.ts';
 	import { PORTS } from '#lib/ports.ts';
@@ -341,25 +343,13 @@
 		await restartActiveModel('context');
 	}
 
-	// Explicit Restart — acts immediately and supersedes any queued restart.
-	async function restartServer() {
-		cancelPendingRestart();
-		const modelPath = await invoke<string | null>('get_active_model_path', {
-			preferredFilename: getActiveLocalModelFilename() || null
-		});
-		if (modelPath) {
-			setActiveLocalModel(modelPath);
-			await stopServer();
-			await startServer(modelPath, getSettings().contextSize);
-			void invoke('tts_initialize').catch(() => {});
-		}
+	// Explicit Restart and Stop act immediately (see the store).
+	function restartServer() {
+		void startActiveModel();
 	}
 
-	// Explicit Stop — acts immediately and cancels any queued restart so the
-	// server doesn't spring back to life after the user deliberately stopped it.
-	function stopServerNow() {
-		cancelPendingRestart();
-		void stopServer();
+	function stopNow() {
+		void stopServerNow();
 	}
 </script>
 
@@ -573,7 +563,7 @@
 				<button class="btn" disabled>Starting...</button>
 			{/if}
 			{#if serverState.status === 'ready' || serverState.status === 'starting'}
-				<button class="btn btn-danger" onclick={stopServerNow}>Stop Server</button>
+				<button class="btn btn-danger" onclick={stopNow}>Stop Server</button>
 			{/if}
 		</div>
 	</section>

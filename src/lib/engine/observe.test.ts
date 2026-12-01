@@ -121,6 +121,22 @@ describe('the queue and the tasks', () => {
 		expect(mine.map((t) => t.id)).toEqual(['b']);
 	});
 
+	it('reads one task, blanked as the list is, and says when there is none', async () => {
+		vi.mocked(invoke).mockResolvedValue([
+			task('a', 'chat:1', { job: { apiKey: 'sk-secret', prompt: 'a fox' } }),
+			task('b', 'code:2')
+		]);
+		const one = (await dispatchObserve({ type: 'tasks.get', taskId: 'a' }, 'main')) as {
+			id: string;
+			spec: { job: { apiKey: string } };
+		};
+		expect(one.id).toBe('a');
+		expect(one.spec.job.apiKey).toBe('');
+		await expect(dispatchObserve({ type: 'tasks.get', taskId: 'z' }, 'main')).rejects.toThrow(
+			'no task z'
+		);
+	});
+
 	it('cancels a task it knows, and says when there is none', async () => {
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({ task_list: () => [task('a', 'chat:1')] }, true)

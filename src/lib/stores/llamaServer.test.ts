@@ -103,6 +103,17 @@ describe('starting and stopping', () => {
 		expect(getServerState().errorMessage).toBe('still busy');
 	});
 
+	it('startActiveModel starts the active model, and says when there is none', async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({ get_active_model_path: '/models/b.gguf' }, undefined)
+		);
+		const { startActiveModel } = await freshStore();
+		expect(await startActiveModel()).toBe('/models/b.gguf');
+		await vi.waitFor(() => expect(starts()).toEqual([['/models/b.gguf', expect.any(Number)]]));
+		vi.mocked(invoke).mockImplementation(invokeRouter({ get_active_model_path: null }, undefined));
+		expect(await startActiveModel()).toBeNull();
+	});
+
 	it('getServerLogs returns the server log lines', async () => {
 		vi.mocked(invoke).mockImplementation(invokeRouter({ get_server_logs: ['line 1', 'line 2'] }));
 		const { getServerLogs } = await freshStore();
@@ -435,6 +446,24 @@ describe('syncBackendMode', () => {
 		syncBackendMode(remote);
 		syncBackendMode({ ...remote, remoteBaseUrl: '  ' });
 		expect(getServerState().status).toBe('stopped');
+	});
+
+	it('stops a running local server on entering remote mode, as the Settings page does', async () => {
+		const { startServer, syncBackendMode, getServerState } = await freshStore();
+		await startServer('/models/a.gguf');
+		syncBackendMode(remote);
+		expect(getServerState().status).toBe('remote');
+		await vi.waitFor(() => expect(invokeCalls(vi.mocked(invoke), 'stop_server')).toHaveLength(1));
+		await vi.waitFor(() => expect(getServerState().localStatus).toBe('stopped'));
+		// Already remote, and nothing running: nothing more to stop.
+		syncBackendMode({ ...remote, remoteModelId: 'other' });
+		expect(invokeCalls(vi.mocked(invoke), 'stop_server')).toHaveLength(1);
+	});
+
+	it('stops nothing when no local server runs', async () => {
+		const { syncBackendMode } = await freshStore();
+		syncBackendMode(remote);
+		expect(invokeCalls(vi.mocked(invoke), 'stop_server')).toEqual([]);
 	});
 
 	it('keeps a found problem while the server and model stay the same', async () => {
