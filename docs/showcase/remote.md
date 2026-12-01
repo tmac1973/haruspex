@@ -77,3 +77,24 @@ Example output:
 Follow the run with `GET /api/v1/events`, which sends `job-run` as its status and steps change.
 
 Read more: remote-control-api, remote-control
+
+## Free the graphics card from a script
+
+Before a game or a render, have a script stop the local model server and the bundled image engine, then start the model again afterwards.
+
+Tab: a script on this or another computer
+Required settings: Settings → Remote control → Add a device… → Token for a script, with Drive
+
+Prompt:
+
+> curl --cacert haruspex.pem -H "Authorization: Bearer $TOKEN" -d '{"type":"imageEngine.stop"}' https://desktop:8788/api/v1/op
+
+Example output:
+
+```json
+{"value": {"stopped": true}}
+```
+
+`inference.stop` does the same for the local model server. Later, `inference.start` loads the model again, and `inference.server` says when it's `ready`.
+
+Read more: remote-control-api-settings, remote-control-api

@@ -89,9 +89,11 @@ const URL_WITH_CREDENTIAL = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*@|[^?#]*[?#])/i;
 
 /**
  * Top-level settings a patch may not touch. The API-key store and the
- * integrations hold secrets; peers, proxies, cameras and saved generation
- * servers bind stored credentials to endpoints; the rest decide who can reach
- * this computer.
+ * integrations hold secrets; peers, proxies and cameras bind stored
+ * credentials to endpoints; the rest decide who can reach this computer.
+ * Saved generation servers and model entries bind keys too, but by id, which
+ * `assertNoNewKeyBindings` holds to the pairings already saved: a patch may
+ * add a server without a key.
  */
 const REFUSED = [
 	{ test: (k: string) => k === 'apiKeys', where: 'Settings → API keys' },
@@ -100,11 +102,7 @@ const REFUSED = [
 	{ test: (k: string) => k.startsWith('remoteAccess'), where: 'Settings → Guest chat' },
 	{ test: (k: string) => k === 'peers', where: 'Settings → Computers' },
 	{ test: (k: string) => k === 'proxy' || k === 'searchProxy', where: 'Settings → Network' },
-	{ test: (k: string) => k === 'cameras', where: 'Settings → Cameras' },
-	{
-		test: (k: string) => k === 'generationServers' || k === 'savedServers',
-		where: 'Settings → Image generation'
-	}
+	{ test: (k: string) => k === 'cameras', where: 'Settings → Cameras' }
 ];
 
 /** Nested paths a remote patch may not touch (they bind stored API keys to URLs). */

@@ -272,9 +272,16 @@ export async function dispatch(op: EngineOp, label: string): Promise<unknown> {
 			return (await import('#lib/engine/observe.ts')).dispatchObserve(op, label);
 		case 'inference.queue':
 		case 'tasks.list':
+		case 'tasks.get':
 		case 'tasks.cancel':
 			if (label !== MAIN_WINDOW) throw new Error('the main window answers for the queue and tasks');
 			return (await import('#lib/engine/observe.ts')).dispatchObserve(op, label);
+		case 'inference.server':
+		case 'inference.start':
+		case 'inference.stop':
+		case 'imageEngine.stop':
+			if (label !== MAIN_WINDOW) throw new Error('the main window runs the servers');
+			return (await import('#lib/engine/servers.ts')).dispatchServers(op);
 		case 'settings.get':
 		case 'settings.patch': {
 			if (label !== MAIN_WINDOW) throw new Error('settings are changed in the main window');

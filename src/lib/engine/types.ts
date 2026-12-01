@@ -77,6 +77,7 @@ export type EngineOp =
 	| { type: 'prompts.answer'; promptId: string; answer: PromptAnswer }
 	| JobOp
 	| ObserveOp
+	| ServersOp
 	/** Home's cards in order, each with what it shows (`HomeCardView`). Read-only. */
 	| { type: 'home.cards' }
 	| NotebookOp
@@ -223,7 +224,19 @@ export type ObserveOp =
 	| { type: 'inference.queue' }
 	/** The background tasks, or one owner's (`chat:<id>`, `code:<id>`). */
 	| { type: 'tasks.list'; owner?: string }
+	/** One background task, as `tasks.list` shows it. */
+	| { type: 'tasks.get'; taskId: string }
 	| { type: 'tasks.cancel'; taskId: string };
+
+/** The local model server and the bundled image engine. */
+export type ServersOp =
+	/** The local model server: Settings' mode, its status, its model, its last error. */
+	| { type: 'inference.server' }
+	/** Start Server in Settings → Inference: Local mode only. Answers once it's starting. */
+	| { type: 'inference.start' }
+	| { type: 'inference.stop' }
+	/** Stop the bundled image engine, freeing its VRAM; a picture it is drawing fails. */
+	| { type: 'imageEngine.stop' };
 
 /** A background task changed: started, moved on, or ended. `seq` counts these alone. */
 export type TaskEvent = { type: 'task'; seq: number; task: BackgroundTask };

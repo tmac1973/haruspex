@@ -39,30 +39,14 @@ Models: `models.list` names the Settings model, the saved remote options and `se
 
 Events, for each run going now: `job-run` when its status or steps change, `job-run-live` with its text; and `job-queue`. A guided-planning or asset job's question shows in `prompts.list` with its `runId`.
 
-## Watching the app
+## Settings, servers and watching the app
 
-- `debug.tail`: the debug log's newest lines (`lines`, default 200, at most 2000), or those after `since`, the `next` it answered. `contains` filters them. `window` picks a window's log (`main` by default). Secrets and URL queries are blanked.
-- `inference.queue`: who holds a model slot and who waits, per lane.
-- `tasks.list`: the background tasks, or one owner's (`chat:<id>`, `code:<id>`). `tasks.cancel` (`taskId`) stops one.
-- `home.cards`: Home's cards, each with `title`, `size` and `payload`.
-
-Events: `task` when a background task changes; `home-card` (`cardId`) when a card changes.
-
-## Settings
-
-- `settings.get`: every setting, or `keys` for a few. Secrets and MCP args come back blank, URLs without login or query (`redacted` lists them).
-- `settings.patch` with `patch`: objects merge key by key, so `{"patch":{"inferenceBackend":{"mode":"remote"}}}` keeps the rest of `inferenceBackend`. Misspelt names and wrong types are refused.
-
-A patch can't set a secret, the API keys, Settings → Integrations (accounts), Settings → MCP servers, Settings → Remote control or Settings → Guest chat. Most apply at the next turn. A patch doesn't start the model server; it probes an added image or video model.
-
-## Lean mode
-
-`app.mode` (Read) answers `{"lean":true}` in lean mode, when ops that open or drive a session are refused and only research jobs can be made (see `lean-mode`).
+`settings.get` and `settings.patch`, starting and stopping the local model server and the image engine, the debug log, the inference queue and background tasks: see the `remote-control-api-settings` page.
 
 ## What each permission allows
 
-- **Read**: list, read and follow everything above.
-- **Drive**: start, send, steer and stop sessions and chats, and every control above; run, cancel and delete jobs and runs; duplicate a job; upload pictures; cancel a task; probe a server's models.
+- **Read**: list, read and follow everything above, the debug log, the queue and the tasks.
+- **Drive**: start, send, steer and stop sessions and chats, and every control above; run, cancel and delete jobs and runs; duplicate a job; upload pictures; cancel a task; probe a server's models; start and stop the local model server and the image engine.
 - **Approve**: answer prompts, and `jobs.create` and `jobs.update`. A job's tools run without asking, so writing one approves its commands.
 - **Settings**: `settings.get` and `settings.patch`. Off for a new device unless you tick it, and for a computer let in without a token unless Settings → Remote control → **Let them change settings** is ticked.
 

@@ -195,12 +195,24 @@ describe('settings.patch', () => {
 		expect(() => patchSettings({ proxy: {} })).toThrow('Settings → Network');
 		expect(() => patchSettings({ searchProxy: {} })).toThrow('Settings → Network');
 		expect(() => patchSettings({ cameras: [] })).toThrow('Settings → Cameras');
-		expect(() => patchSettings({ generationServers: [] })).toThrow('Settings → Image generation');
 		expect(() =>
 			patchSettings({
 				inferenceBackend: { remoteServers: [{ url: 'http://evil', apiKeyId: 'k1' }] }
 			})
 		).toThrow('Settings → Models');
+	});
+
+	it('adds a generation server without a key, but never pairs a key with a new one', () => {
+		const comfy = { kind: 'comfyui', url: 'http://comfy:8188', keyId: 'k1' };
+		store.settings.generationServers = [comfy];
+		const lemonade = { kind: 'lemonade', url: 'http://localhost:13305', keyId: null };
+		expect(patchSettings({ generationServers: [comfy, lemonade] })).toEqual({
+			changed: ['generationServers']
+		});
+		expect(store.settings.generationServers).toEqual([comfy, lemonade]);
+		expect(() => patchSettings({ generationServers: [{ ...lemonade, keyId: 'k1' }] })).toThrow(
+			"API key k1 isn't saved for http://localhost:13305"
+		);
 	});
 
 	it('refuses secrets and passwordRef inside array patches', () => {

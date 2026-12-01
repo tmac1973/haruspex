@@ -80,6 +80,7 @@ const PAGES = [
 	'guest-chat',
 	'remote-control',
 	'remote-control-api',
+	'remote-control-api-settings',
 	'other-computers',
 	'settings',
 	'settings-tools',
