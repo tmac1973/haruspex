@@ -23,6 +23,10 @@ __hsp_precmd() {
         __hsp_in_command=""
     fi
     __hsp_wrap_prompt
+    # A theme that moves its own precmd to the end (powerlevel10k does,
+    # after its first prompt) would rebuild PROMPT after this wrap; go last
+    # again so the next prompt's wrap comes after it.
+    precmd_functions=(${precmd_functions:#__hsp_precmd} __hsp_precmd)
 }
 
 # zsh's preexec receives the command line as $1. Encode it base64 and

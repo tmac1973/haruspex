@@ -289,7 +289,11 @@ trails by a few tens of milliseconds, so `differs` listing only
   (`index.js` fails until the loop in `stats.js` is fixed). The copy is kept,
   so you can look at what the model changed.
 - **Headless by default,** on a private X server (Xvfb, or TigerVNC's Xvnc with
-  no network port). `--show` opens the window on your desktop.
+  no network port). `--show` opens the window on your desktop. The display is
+  private but the D-Bus session isn't: on KDE, a `capture_screen` the test
+  allows goes through KWin's screenshot interface and captures your real
+  screen, and the picture goes to the model. Answer the prompt with **Don't**,
+  or turn screen capture off, unless that is what you are testing.
 - **Settings → Code → auto-approve** is on for `run`, so risky commands don't
   wait for a click nobody will make, and off for `start`, so approvals can be
   driven. `--auto-approve` / `--no-auto-approve` choose.

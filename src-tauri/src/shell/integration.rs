@@ -1218,4 +1218,31 @@ mod tests {
         let ps1 = String::from_utf8(out.stderr).unwrap();
         assert_eq!(ps1, "\\[\\033]133;A\\007\\]$ \\[\\033]133;B\\007\\]");
     }
+    #[cfg(unix)]
+    #[test]
+    fn zsh_hook_stays_after_a_theme_that_moves_its_precmd_last() {
+        // powerlevel10k rebuilds PROMPT in its precmd and, after its first
+        // prompt, moves that precmd to the end of precmd_functions, after
+        // ours: the wrap was lost from the second prompt on, and only the
+        // first command was ever captured. Run the hooks as zsh does, three
+        // prompts over: the wrap must be there, and only once.
+        let hook = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/resources/shell-integration/haruspex.zsh"
+        );
+        let script = format!(
+            "theme() {{ PROMPT='$ '; precmd_functions=(${{precmd_functions:#theme}} theme); }}; \
+             precmd_functions=(theme); . '{hook}' >/dev/null; \
+             for i in 1 2 3; do for f in $precmd_functions; do $f; done; done >/dev/null; \
+             print -rn -- \"$PROMPT\" >&2"
+        );
+        let Ok(out) = std::process::Command::new("zsh")
+            .args(["-f", "-c", &script])
+            .output()
+        else {
+            return; // no zsh on this machine
+        };
+        let prompt = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(prompt, "%{\u{1b}]133;A\u{7}%}$ %{\u{1b}]133;B\u{7}%}");
+    }
 }
