@@ -16,6 +16,7 @@ use super::loudness::MAX_GAIN;
 use super::project::VideoSettings;
 use super::{binaries, encode, paths, project};
 use crate::orphans::{self, RunningServer};
+use crate::sync_util::LockExt;
 use crate::tasks::{BackgroundTask, BackgroundTasks, TaskFollower, TaskKind, TaskPatch, TaskState};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -295,11 +296,10 @@ pub async fn start_render(
                                 progress(&worker, &id, pct, started);
                             }
                         } else if !line.trim().is_empty() && !line.contains("mlt_repository") {
-                            if let Ok(mut t) = tail.lock() {
-                                t.push_back(line.clone());
-                                while t.len() > LOG_TAIL {
-                                    t.pop_front();
-                                }
+                            let mut t = tail.lock_or_recover();
+                            t.push_back(line.clone());
+                            while t.len() > LOG_TAIL {
+                                t.pop_front();
                             }
                         }
                         line.clear();
@@ -336,9 +336,11 @@ pub async fn start_render(
             }
             Some(result) => {
                 let log_tail = tail
-                    .lock()
-                    .map(|t| t.iter().cloned().collect::<Vec<_>>().join("\n"))
-                    .unwrap_or_default();
+                    .lock_or_recover()
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let message = match result {
                     Ok(status) => format!("melt stopped with {status}"),
                     Err(e) => format!("melt failed: {e}"),

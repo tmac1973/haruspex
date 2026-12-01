@@ -221,7 +221,9 @@ impl BackgroundTasks {
         for mut task in saved {
             if task.state.ended() && task.ended_ms.unwrap_or(task.started_ms) < keep_after {
                 if let Some(db) = &db {
-                    let _ = db.delete_task(&task.id);
+                    if let Err(e) = db.delete_task(&task.id) {
+                        log::warn!("background task {}: failed to prune: {e}", task.id);
+                    }
                 }
                 continue;
             }
@@ -231,7 +233,9 @@ impl BackgroundTasks {
                 task.ended_ms = Some(now);
                 task.notice_delivered = false;
                 if let Some(db) = &db {
-                    let _ = db.save_task(&task);
+                    if let Err(e) = db.save_task(&task) {
+                        log::warn!("background task {}: {e}", task.id);
+                    }
                 }
             }
             map.insert(

@@ -800,7 +800,7 @@ struct EpisodeState {
 }
 
 fn state_path(episode_dir: &Path) -> PathBuf {
-    episode_dir.join(".haruspex").join("state.json")
+    super::paths::haruspex_dir(episode_dir).join("state.json")
 }
 
 fn read_state(episode_dir: &Path) -> EpisodeState {

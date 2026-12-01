@@ -277,7 +277,12 @@ fn stage(sidecar: &Path, libs: &Path, dir: &Path) -> Result<PathBuf, ImageEngine
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+            if let Err(e) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)) {
+                warn!(
+                    "image_engine: could not set executable mode on {}: {e}",
+                    tmp.display()
+                );
+            }
         }
         std::fs::rename(&tmp, &dest).map_err(|e| fail("place the sidecar at", &dest, e))?;
     }

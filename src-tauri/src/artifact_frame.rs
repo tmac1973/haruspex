@@ -20,19 +20,11 @@ use std::sync::Mutex;
 
 use tauri::http::{header, Request, Response, StatusCode};
 
+use crate::protocol_util::APP_ORIGINS;
 use crate::sync_util::LockExt;
 
 /// Room for a long session's plots; each is a few MB with plotly inlined.
 const MAX_TOTAL_BYTES: usize = 256 * 1024 * 1024;
-
-/// The app's own origin, which artifact documents may load scripts from: the
-/// sandbox points plotly figures at the bundled `/plotly/plotly.min.js` there
-/// so they need no network. `tauri:` and its Windows form in a release build;
-/// the Vite dev server as well in a debug one.
-#[cfg(debug_assertions)]
-const APP_ORIGINS: &str = "tauri: http://tauri.localhost http://localhost:1420";
-#[cfg(not(debug_assertions))]
-const APP_ORIGINS: &str = "tauri: http://tauri.localhost";
 
 /// What an artifact document may do. Everything a plotting library needs —
 /// inline and CDN scripts, the app's bundled plotly.js, eval, wasm — and

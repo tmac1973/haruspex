@@ -10,6 +10,7 @@
 import { getSettings } from '#lib/stores/settings.ts';
 import { serverKeyId } from '#lib/stores/savedServers.ts';
 import { hostOf, toolchestJson } from '#lib/toolchest/client.ts';
+import { MODELS_ROUTE } from '#lib/toolchest/kind.ts';
 import {
 	parseGenerationModels,
 	toolchestKeyFor,
@@ -40,7 +41,7 @@ export async function toolchestHint(
 		if (!found) return null;
 		const json = await toolchestJson(
 			{ baseUrl: found.baseUrl, apiKey: await toolchestKeyFor(found.apiKeyId) },
-			{ path: '/v1/models', timeoutMs: 6000 }
+			{ path: MODELS_ROUTE, timeoutMs: 6000 }
 		);
 		const count = parseGenerationModels(json, kind).length;
 		return count > 0 ? { host: hostOf(found.baseUrl), count } : null;

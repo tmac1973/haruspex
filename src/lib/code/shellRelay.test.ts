@@ -3,6 +3,7 @@ import type { ShellCommandOpener, ShellCommandRequest, ShellCommandResult } from
 import {
 	SHELL_ABORT_EVENT,
 	SHELL_OPEN_EVENT,
+	SHELL_OPENED_EVENT,
 	createShellRelay,
 	serveShellRelay,
 	type RelayBus
@@ -185,5 +186,37 @@ describe('open_in_shell from a detached Code window', () => {
 		]);
 		expect(ra).toMatchObject({ shellName: 'A' });
 		expect(rb).toMatchObject({ shellName: 'B' });
+	});
+
+	it('clears cached listener promise and cleans up partial listeners when listen fails', async () => {
+		const { bus } = fakeBus();
+		let failOnce = true;
+		const unsubscribes: number[] = [];
+		const flakyBus: RelayBus = {
+			emitTo: bus.emitTo,
+			listen: async (event, cb) => {
+				if (failOnce && event === SHELL_OPENED_EVENT) {
+					failOnce = false;
+					throw new Error('bridge busy');
+				}
+				const off = await bus.listen(event, cb);
+				return () => {
+					unsubscribes.push(1);
+					off();
+				};
+			}
+		};
+		await serveShellRelay(
+			bus,
+			async (req) => ({ kind: 'opened', shellName: req.command, integration: true }),
+			() => {}
+		);
+		const relay = createShellRelay(flakyBus, 'code-retry');
+		await expect(relay({ command: 'A', cwd: '/p', wait: false })).rejects.toThrow('bridge busy');
+		expect(unsubscribes.length).toBeGreaterThan(0);
+		expect(await relay({ command: 'B', cwd: '/p', wait: false })).toMatchObject({
+			kind: 'opened',
+			shellName: 'B'
+		});
 	});
 });

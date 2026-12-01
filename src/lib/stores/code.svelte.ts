@@ -12,6 +12,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 
 import { messageText, type BackendOverride, type ChatMessage, type Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
@@ -505,7 +506,7 @@ export class CodeSession implements CodeSessionView {
 	};
 
 	/** Resume after a turn limit or forced stop. */
-	continueTurn = (): Promise<void> => this.send('Please continue from where you stopped.');
+	continueTurn = (): Promise<void> => this.send(CONTINUE_PROMPT);
 
 	/**
 	 * Whether `/compact` has anything to summarise now: some turns past the

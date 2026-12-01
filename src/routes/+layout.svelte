@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
+	import { errMessage } from '#lib/utils/error.ts';
 	import { agentPowershell } from '#lib/code/powershell.ts';
 	import { loadScratchRoot } from '#lib/agent/scratch.ts';
 	import { refreshVideoBinaries, syncMediaShims } from '#lib/video/binaries.ts';
@@ -200,7 +201,12 @@
 
 	// Whether ffmpeg and melt are here decides whether the video tools are
 	// offered; the registry asks synchronously, so look once now.
-	onMount(() => void refreshVideoBinaries().catch(() => {}));
+	onMount(
+		() =>
+			void refreshVideoBinaries().catch((e: unknown) =>
+				console.warn('Could not probe video binaries:', errMessage(e))
+			)
+	);
 	// The saved voices, so the prompt can name them.
 	onMount(() => void refreshSavedVoices());
 	// The bundled ffmpeg, ffprobe and melt are on the model's PATH while the
@@ -221,10 +227,20 @@
 	// Background tasks report progress and their end as events; every window
 	// listens, and the one holding the conversation or session that started a
 	// task tells it.
-	onMount(() => void initTasks().catch(() => {}));
+	onMount(
+		() =>
+			void initTasks().catch((e: unknown) =>
+				console.warn('Could not initialize background tasks:', errMessage(e))
+			)
+	);
 	// The main window does the background tasks the frontend follows (a picture
 	// drawn after its turn), and picks up the ones a restart cut short.
-	onMount(() => void startTaskRunner().catch(() => {}));
+	onMount(
+		() =>
+			void startTaskRunner().catch((e: unknown) =>
+				console.warn('Could not start background task runner:', errMessage(e))
+			)
+	);
 	// The upscaler lists start from the upscalers the models' servers have, once.
 	onMount(() => seedAllUpscalers());
 

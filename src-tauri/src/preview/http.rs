@@ -32,11 +32,7 @@ pub(super) fn router(shared: Arc<Shared>, port: u16) -> Router {
 }
 
 fn frame_ancestors() -> &'static str {
-    if cfg!(debug_assertions) {
-        "frame-ancestors tauri: http://tauri.localhost https://tauri.localhost http://localhost:1420"
-    } else {
-        "frame-ancestors tauri: http://tauri.localhost https://tauri.localhost"
-    }
+    crate::protocol_util::FRAME_ANCESTORS_CSP
 }
 
 fn plain(status: StatusCode, text: &'static str) -> Response {

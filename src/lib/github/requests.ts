@@ -10,6 +10,7 @@
  * reasons.
  */
 import { callGitHubTool, commentsOf, githubServer, issueOf } from '#lib/home/github.ts';
+import { errMessage } from '#lib/utils/error.ts';
 import { MAX_BODY_CHARS } from '#lib/github/issues.ts';
 import { mcpState } from '#lib/stores/mcpServers.svelte.ts';
 import {
@@ -314,7 +315,7 @@ export async function openDraftPr(
 			maintainer_can_modify: false
 		});
 	} catch (e) {
-		if (!/already exists/i.test(e instanceof Error ? e.message : String(e))) throw e;
+		if (!/already exists/i.test(errMessage(e))) throw e;
 		const open = await findPrForBranch(repo, pr.head);
 		if (!open) throw e;
 		return open;

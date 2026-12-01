@@ -17,6 +17,7 @@
  */
 
 import { prepareTurnSkills, skillsPromptSection, type TurnSkills } from '#lib/skills/turn.ts';
+import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import { knownShellProject, setRepoTrusted, shellProject } from '#lib/skills/project.ts';
 import { renderSlashMessage } from '#lib/skills/content.ts';
 import { knownTrustedRoot } from '#lib/slash/slash.ts';
@@ -679,7 +680,7 @@ export class ShellSession {
 	/** Resume after a turn-limit / forced stop — the button on the stop
 	 *  indicator. Same as the user typing "continue". */
 	continueTurn = async (): Promise<void> => {
-		await this.submitChatMessage('Please continue from where you stopped.');
+		await this.submitChatMessage(CONTINUE_PROMPT);
 	};
 
 	/**

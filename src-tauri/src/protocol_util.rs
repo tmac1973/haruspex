@@ -3,6 +3,26 @@
 
 use tauri::http::{header, Response, StatusCode};
 
+/// The app's own webview origins for CSP directives (`script-src` on artifact
+/// frames, `frame-ancestors` on local preview servers): `tauri:` and its
+/// Windows `tauri.localhost` forms in release builds, plus the Vite dev server
+/// in debug builds.
+#[cfg(debug_assertions)]
+macro_rules! app_origins_literal {
+    () => {
+        "tauri: http://tauri.localhost https://tauri.localhost http://localhost:1420"
+    };
+}
+#[cfg(not(debug_assertions))]
+macro_rules! app_origins_literal {
+    () => {
+        "tauri: http://tauri.localhost https://tauri.localhost"
+    };
+}
+
+pub const APP_ORIGINS: &str = app_origins_literal!();
+pub const FRAME_ANCESTORS_CSP: &str = concat!("frame-ancestors ", app_origins_literal!());
+
 /// A response with no body.
 pub fn empty(status: StatusCode) -> Response<Vec<u8>> {
     Response::builder()

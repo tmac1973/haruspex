@@ -102,7 +102,12 @@ export function validateBytesOf(m: {
 
 /** The validator, loaded once on first use: it is 300 KB that most turns never need. */
 function validator(): Promise<ValidateBytes> {
-	loading ??= import('gltf-validator').then((m) => validateBytesOf(m));
+	loading ??= import('gltf-validator')
+		.then((m) => validateBytesOf(m))
+		.catch((e) => {
+			loading = null;
+			throw e;
+		});
 	return loading;
 }
 

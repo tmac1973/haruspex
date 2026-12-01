@@ -96,8 +96,17 @@ export async function startListening(
 			.catch((err: unknown) => {
 				console.warn('Constant listening event failed:', err);
 			});
+	}).catch((e) => {
+		listening = null;
+		throw e;
 	});
-	await listening;
+	try {
+		await listening;
+	} catch (e) {
+		toastError(`Mic error: ${errMessage(e)}`);
+		resetListening();
+		return;
+	}
 	if (!(await ensureWhisperReady())) {
 		toastError('Speech recognition not available.');
 		status = 'idle';

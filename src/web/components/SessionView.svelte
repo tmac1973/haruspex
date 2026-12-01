@@ -8,6 +8,7 @@
 	import Transcript from './Transcript.svelte';
 	import FileViewer from './FileViewer.svelte';
 	import { folderName } from '#lib/code/sessionList.ts';
+	import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 
 	let { store }: { store: WebStore } = $props();
 
@@ -57,7 +58,7 @@
 	{/if}
 	<Transcript
 		{session}
-		oncontinue={() => store.send(id, 'Please continue from where you stopped.')}
+		oncontinue={() => store.send(id, CONTINUE_PROMPT)}
 		onopenfile={(path, line) => store.openFile(id, path, line)}
 	/>
 	{#if session.shellWait}

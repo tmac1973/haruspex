@@ -21,9 +21,10 @@
 import { CLEAR_START_STRENGTH } from '#lib/image/local/adapter.ts';
 import { MAX_EXTRAS_CHARS, type SdExtras } from '#lib/image/lemonade/adapter.ts';
 import type { ImageProgress } from '#lib/image/types.ts';
+import { MODELS_ROUTE } from '#lib/toolchest/kind.ts';
 
 export const ROUTES = {
-	models: '/v1/models',
+	models: MODELS_ROUTE,
 	generate: '/v1/images/generations',
 	edits: '/v1/images/edits',
 	jobs: '/v1/images/jobs',

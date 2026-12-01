@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { noteEnded } from '#lib/tasks/notices.ts';
 import { hasEnded, type BackgroundTask } from '#lib/tasks/types.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 const tasks = $state<Record<string, BackgroundTask>>({});
 let loaded: Promise<void> | null = null;
@@ -58,9 +59,14 @@ export async function refreshTasks(): Promise<void> {
  */
 export function initTasks(): Promise<void> {
 	loaded ??= (async () => {
-		await listen<BackgroundTask>('task://changed', (e) => upsertTask(e.payload)).catch(() => {});
+		await listen<BackgroundTask>('task://changed', (e) => upsertTask(e.payload)).catch(
+			(e: unknown) => console.warn('Could not listen for background task events:', errMessage(e))
+		);
 		await refreshTasks();
-	})();
+	})().catch((e) => {
+		loaded = null;
+		throw e;
+	});
 	return loaded;
 }
 
