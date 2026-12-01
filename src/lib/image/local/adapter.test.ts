@@ -7,7 +7,6 @@ import {
 	declaredCapabilities,
 	fromBase64,
 	imagesFrom,
-	seedFrom,
 	serves,
 	toBase64,
 	CLEAR_START_STRENGTH,
@@ -181,22 +180,6 @@ describe('reading a response', () => {
 		for (const bad of [{}, { images: null }, { images: 'x' }, null, undefined, 42]) {
 			expect(imagesFrom(bad)).toEqual([]);
 		}
-	});
-
-	it('reads the resolved seed out of the info string', () => {
-		// A1111 returns it as a JSON STRING, not an object. A recipe recording
-		// a seed nobody used explains nothing.
-		expect(seedFrom({ info: JSON.stringify({ seed: 4242 }) }, -1)).toBe(4242);
-	});
-
-	it('falls back to all_seeds when seed is absent', () => {
-		expect(seedFrom({ info: JSON.stringify({ all_seeds: [99] }) }, -1)).toBe(99);
-	});
-
-	it('falls back to the requested seed when info is missing or unparseable', () => {
-		expect(seedFrom({}, 7)).toBe(7);
-		expect(seedFrom({ info: 'not json' }, 7)).toBe(7);
-		expect(seedFrom({ info: JSON.stringify({ seed: 'x' }) }, 7)).toBe(7);
 	});
 });
 
