@@ -8,10 +8,10 @@
 	 */
 	import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
 	import { cardRunState } from '#lib/home/cardRun.ts';
-	import { CARD_JOB_WAIT_TIP } from '#lib/home/jobsCard.ts';
+	import { createRequestCardState } from '#lib/home/requestCard.svelte.ts';
+	import RequestCardStatus from '#lib/components/home/cards/RequestCardStatus.svelte';
 	import { lastActive } from '#lib/code/sessionList.ts';
 	import { serverNotice } from '#lib/home/github.ts';
-	import { getJob, getJobs } from '#lib/stores/jobs.svelte.ts';
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 	import { selectJob } from '#lib/stores/jobsTabSelection.svelte.ts';
 	import { openCodeSessionAt } from '#lib/stores/code.svelte.ts';
@@ -28,10 +28,6 @@
 		triggerHint,
 		type HomeGitHubRequest
 	} from '#lib/home/githubRequests.ts';
-	import { errMessage } from '#lib/utils/error.ts';
-
-	/** Rows the card lists. */
-	const LIMIT = 20;
 
 	let { card }: { card: HomeCard } = $props();
 
@@ -39,48 +35,16 @@
 	const { latestRun, running, waiting, queued, failed } = $derived(cardRunState(jobId));
 	const blocked = $derived(serverNotice());
 
-	/** The repos the job watches, read again whenever the job is saved. */
-	let repos = $state<string[] | null>(null);
-	const jobSaved = $derived(getJobs().find((j) => j.id === jobId)?.updated_at);
-	$effect(() => {
-		const id = jobId;
-		void jobSaved;
-		if (id === null) return;
-		let live = true;
-		void getJob(id)
-			.then((job) => {
-				if (live && job) {
-					repos = listedRepos(parseGitHubRequestsConfig(job.type_config)).map((r) => r.repo);
-				}
-			})
-			.catch((e: unknown) => console.warn('GitHub requests: reading the job failed', e));
-		return () => {
-			live = false;
-		};
+	const cardData = createRequestCardState({
+		getJobId: () => jobId,
+		getLatestRun: () => latestRun,
+		parseConfig: (tc) => listedRepos(parseGitHubRequestsConfig(tc)).map((r) => r.repo),
+		loadRows: async (id, limit) => (await listGitHubRequests(id, limit)).map(homeGitHubRequest),
+		warnLabel: 'GitHub requests'
 	});
-
-	/** The rows, read when the card mounts and after each run of its job. */
-	let rows = $state<HomeGitHubRequest[] | null>(null);
-	let readError = $state<string | null>(null);
-	const runKey = $derived(`${latestRun?.latest?.id ?? ''}:${latestRun?.latest?.status ?? ''}`);
-	$effect(() => {
-		const id = jobId;
-		void runKey;
-		if (id === null) return;
-		let live = true;
-		void listGitHubRequests(id, LIMIT)
-			.then((r) => {
-				if (!live) return;
-				rows = r.map(homeGitHubRequest);
-				readError = null;
-			})
-			.catch((e: unknown) => {
-				if (live) readError = errMessage(e);
-			});
-		return () => {
-			live = false;
-		};
-	});
+	const repos = $derived(cardData.config);
+	const rows = $derived(cardData.rows);
+	const readError = $derived(cardData.readError);
 
 	function openRun(id: number, runId: number | null) {
 		selectJob(id, runId);
@@ -117,21 +81,7 @@
 		{#if repos}
 			<p class="setup">{triggerHint(repos)}</p>
 		{/if}
-		{#if running}
-			<p class="muted" title={waiting ? CARD_JOB_WAIT_TIP : undefined}>
-				{waiting ? 'Waiting for model…' : 'Checking for requests…'}
-			</p>
-		{:else if queued}
-			<p class="muted">Queued</p>
-		{/if}
-		{#if failed}
-			<p class="error" title={failed.error ?? undefined}>
-				The last check failed{failed.error ? `: ${failed.error}` : '.'}
-			</p>
-		{/if}
-		{#if readError}
-			<p class="error" title={readError}>Couldn't read the requests: {readError}</p>
-		{/if}
+		<RequestCardStatus {running} {waiting} {queued} {failed} {readError} />
 		{#if rows && rows.length > 0}
 			<ul>
 				{#each rows as row (row.id)}
@@ -170,14 +120,6 @@
 	.muted {
 		color: var(--text-secondary);
 		font-size: 0.85rem;
-	}
-
-	.error {
-		color: var(--error-text);
-		font-size: 0.85rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 
 	ul {

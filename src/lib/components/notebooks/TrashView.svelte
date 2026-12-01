@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Deleted notebooks and cards: restore them, or delete them for good. Kept 30 days. */
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import {
 		getTrash,
 		purgeCardForGood,
@@ -9,13 +10,14 @@
 	} from '#lib/stores/notebooks.svelte.ts';
 
 	const trash = $derived(getTrash());
+	let pendingPurge = $state<{ what: string; run: () => void } | null>(null);
 
 	function cardLabel(title: string, kind: string): string {
 		return title || `Untitled ${kind} card`;
 	}
 
 	function forever(what: string, run: () => void) {
-		if (confirm(`Delete ${what} for good? This can't be undone.`)) run();
+		pendingPurge = { what, run };
 	}
 </script>
 
@@ -62,6 +64,19 @@
 		</ul>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={pendingPurge !== null}
+	title="Delete forever?"
+	message={pendingPurge ? `Delete ${pendingPurge.what} for good? This can't be undone.` : ''}
+	confirmLabel="Delete forever"
+	onconfirm={() => {
+		const action = pendingPurge;
+		pendingPurge = null;
+		action?.run();
+	}}
+	oncancel={() => (pendingPurge = null)}
+/>
 
 <style>
 	.trash {

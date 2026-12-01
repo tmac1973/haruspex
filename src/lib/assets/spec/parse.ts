@@ -20,7 +20,7 @@ import { DEFAULT_ANCHOR_IMAGE, DEFAULT_ANCHOR_RECIPE } from '#lib/assets/spec/pa
 import type { LoraRef } from '#lib/image/types.ts';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 import { stringOr } from '#lib/utils/coerce.ts';
-import { errMessage } from '#lib/utils/error.ts';
+import { parseSpecEntries } from '#lib/utils/specJson.ts';
 
 export type ParseResult = { spec: AssetSpec } | { errors: string[] };
 
@@ -120,19 +120,9 @@ function style(raw: unknown): AssetStyle {
  * parser that refuses cannot report the second problem it would have found.
  */
 export function parseAssetSpec(json: string): ParseResult {
-	let raw: unknown;
-	try {
-		raw = JSON.parse(json);
-	} catch (e) {
-		return { errors: [`The spec is not valid JSON — ${errMessage(e)}`] };
-	}
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-		return { errors: ['The spec must be a JSON object.'] };
-	}
-	const o = raw as Record<string, unknown>;
-	if (!Array.isArray(o.entries)) {
-		return { errors: ['The spec has no "entries" array.'] };
-	}
+	const parsed = parseSpecEntries(json);
+	if (!parsed.ok) return { errors: parsed.errors };
+	const { obj: o, entries } = parsed;
 	if (!o.normalize || typeof o.normalize !== 'object') {
 		return { errors: ['The spec has no "normalize" profile.'] };
 	}
@@ -155,7 +145,7 @@ export function parseAssetSpec(json: string): ParseResult {
 			...(optionalStr(anchor.sheet) ? { sheet: stringOr(anchor.sheet) } : {})
 		},
 		normalize: o.normalize as NormalizeProfile,
-		entries: o.entries.map(entry).filter((e): e is AssetEntry => e !== null),
+		entries: entries.map(entry).filter((e): e is AssetEntry => e !== null),
 		...transitionsOf(o.transitions),
 		...(Object.keys(unknown).length > 0 ? { unknown } : {})
 	};

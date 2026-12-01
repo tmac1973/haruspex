@@ -7,14 +7,13 @@
 	 * It stays for a while after the last one ends, so a result can be found
 	 * again.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 	import { getConversations, setActiveConversation } from '#lib/stores/chat.svelte.ts';
 	import { getAllBackgroundWork, getOpenSessions, openSession } from '#lib/stores/code.svelte.ts';
 	import { listCodeSessions } from '#lib/code/db.ts';
 	import { sessionLabel } from '#lib/code/sessionList.ts';
-	import { getTasks } from '#lib/tasks/store.svelte.ts';
+	import { cancelTask, getTasks } from '#lib/tasks/store.svelte.ts';
 	import { progressLine } from '#lib/tasks/progress.ts';
 	import { hasEnded, type BackgroundTask } from '#lib/tasks/types.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -91,7 +90,7 @@
 
 	async function cancel(t: BackgroundTask) {
 		try {
-			await invoke('task_cancel', { id: t.id });
+			await cancelTask(t.id);
 		} catch (e) {
 			showToast(`Couldn't cancel it: ${errMessage(e)}`, { kind: 'error' });
 		}

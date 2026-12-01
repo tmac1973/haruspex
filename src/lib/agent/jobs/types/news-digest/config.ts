@@ -1,3 +1,5 @@
+import { parseDigestConfigFields } from '#lib/agent/jobs/types/_digestConfig.ts';
+
 /** The news digest's settings, as the editor and the pipeline read them. */
 export interface NewsDigestConfig {
 	/** RSS or Atom feed URLs. */
@@ -19,20 +21,18 @@ export function newsDigestDefaults(): NewsDigestConfig {
 
 /** The config stored on a job; anything missing or malformed takes its default. */
 export function parseNewsDigestConfig(typeConfig: string | null): NewsDigestConfig {
-	const out = newsDigestDefaults();
-	if (!typeConfig) return out;
-	try {
-		const raw = JSON.parse(typeConfig) as Partial<NewsDigestConfig>;
-		if (Array.isArray(raw.feeds)) {
-			out.feeds = raw.feeds.filter((f): f is string => typeof f === 'string');
-		}
-		if (typeof raw.interests === 'string') out.interests = raw.interests;
-		if (typeof raw.hours === 'number' && raw.hours > 0) out.hours = raw.hours;
-		if (typeof raw.max === 'number' && raw.max > 0) out.max = raw.max;
-	} catch {
-		// A config that doesn't parse runs on the defaults, and the editor shows them.
-	}
-	return out;
+	const parsed = parseDigestConfigFields(
+		typeConfig,
+		{ hours: DEFAULT_HOURS, max: DEFAULT_MAX },
+		'feeds',
+		'interests'
+	);
+	return {
+		feeds: parsed.list,
+		interests: parsed.text,
+		hours: parsed.hours,
+		max: parsed.max
+	};
 }
 
 /** Whether a string is an http(s) URL a feed could be fetched from. */

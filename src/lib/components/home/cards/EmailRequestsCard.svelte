@@ -8,17 +8,15 @@
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import { jobSourceAttr } from '#lib/notebooks/source.ts';
 	import { cardRunState } from '#lib/home/cardRun.ts';
-	import { CARD_JOB_WAIT_TIP } from '#lib/home/jobsCard.ts';
+	import { createRequestCardState } from '#lib/home/requestCard.svelte.ts';
+	import RequestCardStatus from '#lib/components/home/cards/RequestCardStatus.svelte';
 	import { lastActive } from '#lib/code/sessionList.ts';
 	import { getSettings } from '#lib/stores/settings.ts';
-	import { getJob, getJobs } from '#lib/stores/jobs.svelte.ts';
+	import { getJobs } from '#lib/stores/jobs.svelte.ts';
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 	import { selectJob } from '#lib/stores/jobsTabSelection.svelte.ts';
 	import { listEmailRequests, type EmailRequestRow } from '#lib/stores/emailRequests.ts';
-	import {
-		parseEmailResearchConfig,
-		type EmailResearchConfig
-	} from '#lib/agent/jobs/types/email-research/config.ts';
+	import { parseEmailResearchConfig } from '#lib/agent/jobs/types/email-research/config.ts';
 	import { stripPhrase } from '#lib/agent/jobs/types/email-research/body.ts';
 	import {
 		authLine,
@@ -28,56 +26,22 @@
 		watchLine
 	} from '#lib/home/emailRequests.ts';
 	import { emailWatchState } from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
-	import { errMessage } from '#lib/utils/error.ts';
-
-	/** Rows the card lists. */
-	const LIMIT = 20;
 
 	let { card }: { card: HomeCard } = $props();
 
 	const jobId = $derived(card.job_id);
 	const { latestRun, running, waiting, queued, failed } = $derived(cardRunState(jobId));
 
-	/** The job's settings, read again whenever the job is saved. */
-	let config = $state<EmailResearchConfig | null>(null);
-	const jobSaved = $derived(getJobs().find((j) => j.id === jobId)?.updated_at);
-	$effect(() => {
-		const id = jobId;
-		void jobSaved;
-		if (id === null) return;
-		let live = true;
-		void getJob(id)
-			.then((job) => {
-				if (live && job) config = parseEmailResearchConfig(job.type_config);
-			})
-			.catch((e: unknown) => console.warn('Email requests: reading the job failed', e));
-		return () => {
-			live = false;
-		};
+	const cardData = createRequestCardState({
+		getJobId: () => jobId,
+		getLatestRun: () => latestRun,
+		parseConfig: parseEmailResearchConfig,
+		loadRows: listEmailRequests,
+		warnLabel: 'Email requests'
 	});
-
-	/** The rows, read when the card mounts and after each run of its job. */
-	let rows = $state<EmailRequestRow[] | null>(null);
-	let readError = $state<string | null>(null);
-	const runKey = $derived(`${latestRun?.latest?.id ?? ''}:${latestRun?.latest?.status ?? ''}`);
-	$effect(() => {
-		const id = jobId;
-		void runKey;
-		if (id === null) return;
-		let live = true;
-		void listEmailRequests(id, LIMIT)
-			.then((r) => {
-				if (!live) return;
-				rows = r;
-				readError = null;
-			})
-			.catch((e: unknown) => {
-				if (live) readError = errMessage(e);
-			});
-		return () => {
-			live = false;
-		};
-	});
+	const config = $derived(cardData.config);
+	const rows = $derived(cardData.rows);
+	const readError = $derived(cardData.readError);
 
 	const account = $derived(
 		config
@@ -128,21 +92,7 @@
 		{#if watch}
 			<p class="muted" class:error={watch.problem} title={watch.detail}>{watch.text}</p>
 		{/if}
-		{#if running}
-			<p class="muted" title={waiting ? CARD_JOB_WAIT_TIP : undefined}>
-				{waiting ? 'Waiting for model…' : 'Checking for requests…'}
-			</p>
-		{:else if queued}
-			<p class="muted">Queued</p>
-		{/if}
-		{#if failed}
-			<p class="error" title={failed.error ?? undefined}>
-				The last check failed{failed.error ? `: ${failed.error}` : '.'}
-			</p>
-		{/if}
-		{#if readError}
-			<p class="error" title={readError}>Couldn't read the requests: {readError}</p>
-		{/if}
+		<RequestCardStatus {running} {waiting} {queued} {failed} {readError} />
 		{#if rows && rows.length > 0}
 			<ul>
 				{#each rows as row (row.id)}

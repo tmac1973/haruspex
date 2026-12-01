@@ -11,7 +11,10 @@
 
 import type { ModelOption } from '#lib/image/backend.ts';
 import { formatUsd } from '#lib/utils/format.ts';
+import { nearestAspectRatio } from '#lib/utils/aspectRatio.ts';
 import type { ImageBackendCapabilities } from '#lib/image/types.ts';
+
+export { nearestAspectRatio };
 
 /** One parameter a model takes, as the list describes it. */
 export type ParamShape =
@@ -103,28 +106,6 @@ export function capabilitiesOf(m: OpenRouterImageModel): ImageBackendCapabilitie
 		upscale: false,
 		inpaint: false
 	};
-}
-
-/** `"16:9"` as 16/9; null for `auto` or anything else. */
-function ratioOf(s: string): number | null {
-	const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(s);
-	if (!m) return null;
-	const [w, h] = [Number(m[1]), Number(m[2])];
-	return w > 0 && h > 0 ? w / h : null;
-}
-
-/** The listed aspect ratio nearest `width` × `height`, or null when none is listed. */
-export function nearestAspectRatio(values: string[], width: number, height: number): string | null {
-	const want = Math.log(width / height);
-	let best: string | null = null;
-	let gap = Infinity;
-	for (const v of values) {
-		const r = ratioOf(v);
-		if (r === null) continue;
-		const d = Math.abs(Math.log(r) - want);
-		if (d < gap) [best, gap] = [v, d];
-	}
-	return best;
 }
 
 /** The long side each size tier draws at. */

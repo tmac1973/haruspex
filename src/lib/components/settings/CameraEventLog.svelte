@@ -7,6 +7,7 @@
 	 * the note given then can become one of the camera's watch rules.
 	 */
 	import ImageViewerModal from '#lib/components/ImageViewerModal.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 	import { onDestroy } from 'svelte';
@@ -103,8 +104,14 @@
 		return e.alertLevel === 'unusual' || e.alertLevel === 'urgent';
 	}
 
-	async function clearAll() {
-		if (!confirm(`Delete every entry in ${cameraName}'s log? This can't be undone.`)) return;
+	let confirmingClear = $state(false);
+
+	function clearAll() {
+		confirmingClear = true;
+	}
+
+	async function performClearAll() {
+		confirmingClear = false;
 		try {
 			await invoke('camera_events_clear', { cameraId });
 			events = [];
@@ -236,6 +243,15 @@
 </div>
 
 <ImageViewerModal src={viewer?.src ?? null} alt={viewer?.alt} onClose={() => (viewer = null)} />
+
+<ConfirmDialog
+	open={confirmingClear}
+	title="Clear event log?"
+	message={`Delete every entry in ${cameraName}'s log? This can't be undone.`}
+	confirmLabel="Clear log"
+	onconfirm={() => void performClearAll()}
+	oncancel={() => (confirmingClear = false)}
+/>
 
 <style>
 	.zoom {

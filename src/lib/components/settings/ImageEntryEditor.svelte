@@ -15,6 +15,7 @@
 	import { getSettings } from '#lib/stores/settings.ts';
 	import type { GenerationServer } from '#lib/stores/settings.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ComfyModels from '#lib/components/settings/ComfyModels.svelte';
 	import LemonadeModels from '#lib/components/settings/LemonadeModels.svelte';
 	import ToolchestModels from '#lib/components/settings/ToolchestModels.svelte';
@@ -313,15 +314,19 @@
 		await refreshModels();
 	}
 
-	async function downloadModel(m: ImageModelInfo) {
+	let pendingDownload = $state<ImageModelInfo | null>(null);
+
+	function downloadModel(m: ImageModelInfo) {
 		// Asked before the download, not after: the point of the warning is to
 		// stop gigabytes arriving for a licence the user cannot use.
 		if (!m.commercial_use) {
-			const ok = window.confirm(
-				`${m.license}\n\nThis model may not be used commercially. Download it anyway?`
-			);
-			if (!ok) return;
+			pendingDownload = m;
+			return;
 		}
+		void runModelDownload(m);
+	}
+
+	async function runModelDownload(m: ImageModelInfo) {
 		downloadError = '';
 		try {
 			await runDownload(keyOf(m), () =>
@@ -755,6 +760,22 @@
 		</p>
 	</details>
 {/if}
+
+<ConfirmDialog
+	open={pendingDownload !== null}
+	title="Non-commercial licence"
+	message={pendingDownload
+		? `${pendingDownload.license}\n\nThis model may not be used commercially. Download it anyway?`
+		: ''}
+	confirmLabel="Download anyway"
+	destructive={false}
+	onconfirm={() => {
+		const m = pendingDownload;
+		pendingDownload = null;
+		if (m) void runModelDownload(m);
+	}}
+	oncancel={() => (pendingDownload = null)}
+/>
 
 <style>
 	/* The engine's own log: long lines scroll inside the box, not the page. */

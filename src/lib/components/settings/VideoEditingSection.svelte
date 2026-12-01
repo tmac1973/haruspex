@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '@tauri-apps/api/core';
-	import { listen } from '@tauri-apps/api/event';
+	import { onMount } from 'svelte';
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
-	import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
+	import {
+		cancelDownload,
+		getActiveDownload,
+		isDownloading,
+		runDownload,
+		syncDownloads
+	} from '#lib/stores/downloads.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { refreshVideoBinaries, videoBinariesStatus, videoEncoders } from '#lib/video/binaries.ts';
@@ -48,29 +54,24 @@
 	let outro = $state(getSettings().videoOutroPath);
 	let encoder = $state(getSettings().videoEncoder);
 
+	const TURBO_DOWNLOAD_KEY = 'whisper:large-v3-turbo';
 	/** large-v3-turbo's path once downloaded; null while base.en is what transcribes. */
 	let turbo = $state<string | null>(null);
-	let downloading = $state(false);
-	let download = $state<DownloadProgress | null>(null);
+	const downloading = $derived(isDownloading(TURBO_DOWNLOAD_KEY));
+	const download = $derived(downloading ? (getActiveDownload()?.progress ?? null) : null);
+	onMount(() => void syncDownloads());
 	void invoke<string | null>('whisper_video_model_path')
 		.then((p) => (turbo = p))
 		.catch(() => {});
 
 	async function downloadTurbo() {
 		error = '';
-		downloading = true;
-		download = null;
-		const unlisten = await listen<DownloadProgress>(
-			'download-progress',
-			(e) => (download = e.payload)
-		);
 		try {
-			turbo = await invoke<string>('whisper_video_model_download');
+			turbo = await runDownload(TURBO_DOWNLOAD_KEY, () =>
+				invoke<string>('whisper_video_model_download')
+			);
 		} catch (e) {
 			error = errMessage(e);
-		} finally {
-			unlisten();
-			downloading = false;
 		}
 	}
 
@@ -293,7 +294,7 @@
 		</div>
 	</div>
 	{#if downloading}
-		<DownloadProgressBar progress={download} oncancel={() => void invoke('cancel_download')} />
+		<DownloadProgressBar progress={download} oncancel={() => void cancelDownload()} />
 	{/if}
 	<p class="help">large-v3-turbo is more accurate and knows more languages.</p>
 </section>
