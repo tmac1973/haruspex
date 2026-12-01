@@ -1,68 +1,32 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ChatCompletionResponse, ChatMessage, StreamChunk, ToolDefinition } from '#lib/api.ts';
+import {
+	ApiError,
+	type ChatCompletionResponse,
+	type ChatMessage,
+	type StreamChunk,
+	type ToolDefinition
+} from '#lib/api.ts';
 import { runAgentLoop, type AgentLoopOptions } from '#lib/agent/loop.ts';
 import { logDebug } from '#lib/debugLog.ts';
 
-const api = vi.hoisted(() => {
-	class ApiError extends Error {
-		constructor(
-			message: string,
-			public statusCode?: number
-		) {
-			super(message);
-		}
-	}
-	return {
-		ApiError,
-		chatCompletion: vi.fn(),
-		chatCompletionStream: vi.fn(),
-		// No real backoff in tests; a test that cares replaces it.
-		abortableDelay: vi.fn(async () => {})
-	};
-});
+const api = await vi.hoisted(async () =>
+	(await import('#lib/testing/agentLoop.ts')).createLoopApiMocks()
+);
 
-const toolsMock = vi.hoisted(() => ({
-	executeTool: vi.fn(),
-	getToolSchemas: vi.fn(),
-	coerceCallArguments: vi.fn((_name: string, args: Record<string, unknown>) => args)
-}));
+const toolsMock = await vi.hoisted(async () =>
+	(await import('#lib/testing/agentLoop.ts')).createLoopToolsMocks()
+);
 
-vi.mock('#lib/api.ts', async (importOriginal) => {
-	// The real error classes and messageText: pure, and a copy here could
-	// drift from what the loop really sees. Only the network calls are faked.
-	const { ResponseCutOffError, messageText, isRetriableStatus } =
-		await importOriginal<typeof import('#lib/api.ts')>();
-	return {
-		ApiError: api.ApiError,
-		ResponseCutOffError,
-		messageText,
-		isRetriableStatus,
-		abortableDelay: api.abortableDelay,
-		chatCompletion: api.chatCompletion,
-		chatCompletionStream: api.chatCompletionStream
-	};
-});
+vi.mock('#lib/api.ts', async (importOriginal) =>
+	(await import('#lib/testing/agentLoop.ts')).mockLoopApi(importOriginal, api)
+);
 
-vi.mock('#lib/agent/tools/index.ts', () => ({
-	executeTool: toolsMock.executeTool,
-	getToolSchemas: toolsMock.getToolSchemas,
-	coerceCallArguments: toolsMock.coerceCallArguments
-}));
+vi.mock('#lib/agent/tools/index.ts', () => toolsMock);
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
-	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+	(await import('#lib/testing/agentLoop.ts')).mockLoopSettings(importOriginal, {
 		getChatTemplateKwargs: vi.fn(() => ({})),
-		getSamplingParams: vi.fn(() => ({})),
-		getOpenRouterReasoningParam: vi.fn(() => null),
-		getSettings: vi.fn(() => ({
-			contextSize: 32768,
-			inferenceBackend: { mode: 'local' as const }
-		})),
-		getActiveLocalModelFilename: vi.fn(() => ''),
-		getApiKeyValue: vi.fn(() => undefined),
-		hasEnabledEmailAccount: vi.fn(() => false),
-		hasEnabledCalendarAccount: vi.fn(() => false),
-		hasEnabledContactsAccount: vi.fn(() => false)
+		getSamplingParams: vi.fn(() => ({}))
 	})
 );
 
@@ -228,7 +192,7 @@ describe('streamed tool rounds', () => {
 	});
 
 	it('retry once on a context-overflow 400, which arrives before any data', async () => {
-		const overflow = new api.ApiError(
+		const overflow = new ApiError(
 			'Server error: {"error":{"type":"exceed_context_size_error","n_prompt_tokens":40000,"n_ctx":32768}}',
 			400
 		);
@@ -249,7 +213,7 @@ describe('streamed tool rounds', () => {
 	});
 
 	it("retry once on vLLM's overflow 400 too", async () => {
-		const overflow = new api.ApiError(
+		const overflow = new ApiError(
 			'Server error: {"error":{"message":"This model\'s maximum context length is 32768 tokens. However, you requested 4096 output tokens and your prompt contains at least 28673 input tokens, for a total of at least 32769 tokens.","type":"BadRequestError","code":400}}',
 			400
 		);

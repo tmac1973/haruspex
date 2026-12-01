@@ -64,6 +64,7 @@ describe('repeat-write guard', () => {
 		expect(r.message).not.toContain('fs_edit_text');
 		expect(r.message).toContain('"data/planets-2.ods"');
 		const bare = await resolveWritePathInteractive('/w', 'notes', written, { editable: false });
+		expect(bare.kind).toBe('rejected');
 		if (bare.kind === 'rejected') expect(bare.message).toContain('"notes-2"');
 	});
 

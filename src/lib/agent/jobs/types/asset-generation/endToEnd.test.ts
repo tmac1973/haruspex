@@ -19,7 +19,7 @@ import { parseAssetSpec } from '#lib/assets/spec/parse.ts';
 import { renderAssetSpec } from '#lib/assets/spec/write.ts';
 import { anchorPrompt, anchorNegativePrompt } from './anchor';
 import { entryPrompt } from './request';
-import type { AssetSpec, NormalizeProfile } from '#lib/assets/spec/types.ts';
+import type { AssetSpec } from '#lib/assets/spec/types.ts';
 
 declare const process: { env: Record<string, string | undefined> };
 
@@ -40,31 +40,10 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
 
-function profile(over: Partial<NormalizeProfile> = {}): NormalizeProfile {
-	return {
-		target_size: 32,
-		upscale: 16,
-		palette_size: 32,
-		palette: [],
-		background: {
-			color: 0xff00ffff,
-			tolerance: 40,
-			hue_tolerance_deg: 20,
-			min_saturation: 90,
-			min_value: 60,
-			auto_detect: true
-		},
-		crop: { enabled: true, margin: 1, min_island_fraction: 0.05 },
-		outline: { enabled: true, color: 0x1a1a1aff, width: 2 },
-		checks: { alpha_min: 0.05, alpha_max: 0.95, entropy_min: 1, palette_distance_max: 0.15 },
-		by_kind: {},
-		...over
-	} as NormalizeProfile;
-}
+import { makeProfile as profile, makeSpec } from './_fixtures';
 
 function spec(over: Partial<AssetSpec> = {}): AssetSpec {
-	return {
-		version: 1,
+	return makeSpec({
 		style: { prompt: 'flat pixel art, bold dark outline' },
 		anchor: { image: 'assets/haruspex-anchor.png', recipe: 'assets/haruspex-anchor.json' },
 		normalize: profile(),
@@ -73,7 +52,7 @@ function spec(over: Partial<AssetSpec> = {}): AssetSpec {
 			{ id: 'cobblestone', kind: 'texture', prompt: 'cobbles', out: 'a/cobbles.png' }
 		],
 		...over
-	} as AssetSpec;
+	});
 }
 
 beforeEach(() => {

@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
@@ -8,7 +8,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 
 import ApiKeysSection from './ApiKeysSection.svelte';
-import { updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
+import { getSettings, updateInferenceBackend, updateSettings } from '#lib/stores/settings.ts';
 
 function storeKind(kind: string) {
 	vi.mocked(invoke).mockImplementation(invokeRouter({ secret_store_kind: kind }, true));
@@ -47,6 +47,15 @@ describe('ApiKeysSection', () => {
 	});
 
 	describe('where each key is used', () => {
+		const initialSettings = structuredClone(getSettings());
+		afterEach(() => {
+			updateSettings({
+				apiKeys: initialSettings.apiKeys,
+				musicToolchestApiKeyId: initialSettings.musicToolchestApiKeyId
+			});
+			updateInferenceBackend(initialSettings.inferenceBackend);
+		});
+
 		beforeEach(() => {
 			vi.mocked(invoke).mockImplementation(
 				invokeRouter(

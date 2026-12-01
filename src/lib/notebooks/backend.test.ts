@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { EngineClient } from '#lib/engine/client.svelte.ts';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
 
@@ -64,6 +64,11 @@ describe('a paired computer’s notebooks', () => {
 		await expect(
 			be.addCard('n1', { kind: 'python', title: '', body: '', meta: '{}', rows: null }, USER, null)
 		).rejects.toThrow('Laptop');
+	});
+
+	const origCreateObjectURL = globalThis.URL.createObjectURL;
+	afterEach(() => {
+		globalThis.URL.createObjectURL = origCreateObjectURL;
 	});
 
 	it('reads a picture once through that computer', async () => {

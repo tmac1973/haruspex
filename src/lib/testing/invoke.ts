@@ -188,6 +188,9 @@ export function httpCalls<C extends HttpCall = HttpCall>(invoke: Mock, ...cmds: 
 export interface FakeSecretStore {
 	available: boolean;
 	refuseSet: boolean;
+	refuseDelete: boolean;
+	/** When non-empty, `secret_set` rejects only for this exact key. */
+	failKey: string;
 	stored: Map<string, string>;
 	reset(): void;
 	routes: {
@@ -202,21 +205,28 @@ export function fakeSecretStore(): FakeSecretStore {
 	const store: FakeSecretStore = {
 		available: true,
 		refuseSet: false,
+		refuseDelete: false,
+		failKey: '',
 		stored: new Map<string, string>(),
 		reset() {
 			store.available = true;
 			store.refuseSet = false;
+			store.refuseDelete = false;
+			store.failKey = '';
 			store.stored.clear();
 		},
 		routes: {
 			secret_available: () => store.available,
 			secret_set: (a) => {
-				if (store.refuseSet) throw 'the keychain is locked';
+				if (store.refuseSet || (store.failKey && a!.key === store.failKey)) {
+					throw 'the keychain is locked';
+				}
 				store.stored.set(a!.key as string, a!.value as string);
 				return null;
 			},
 			secret_get: (a) => store.stored.get(a!.key as string) ?? null,
 			secret_delete: (a) => {
+				if (store.refuseDelete) throw 'gone';
 				store.stored.delete(a!.key as string);
 				return null;
 			}

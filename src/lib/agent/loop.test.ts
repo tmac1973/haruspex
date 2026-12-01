@@ -18,61 +18,22 @@ import { NOT_THE_USER } from './loop/toolImages';
 // (parser, nudges, context-budget) runs for real.
 // ---------------------------------------------------------------------------
 
-const api = vi.hoisted(() => ({
-	chatCompletion: vi.fn(),
-	chatCompletionStream: vi.fn()
-}));
+const api = await vi.hoisted(async () =>
+	(await import('#lib/testing/agentLoop.ts')).createLoopApiMocks()
+);
 
-const toolsMock = vi.hoisted(() => ({
-	executeTool: vi.fn(),
-	getToolSchemas: vi.fn(),
-	// The real one coerces against the tool's schema; identity unless a test says otherwise.
-	coerceCallArguments: vi.fn((_name: string, args: Record<string, unknown>) => args)
-}));
+const toolsMock = await vi.hoisted(async () =>
+	(await import('#lib/testing/agentLoop.ts')).createLoopToolsMocks()
+);
 
-vi.mock('#lib/api.ts', async (importOriginal) => {
-	// The real error classes and messageText: pure, and a copy here could
-	// drift from what the loop really sees. Only the network calls are faked.
-	const { ApiError, ResponseCutOffError, messageText } =
-		await importOriginal<typeof import('#lib/api.ts')>();
-	return {
-		ApiError,
-		ResponseCutOffError,
-		messageText,
-		chatCompletion: api.chatCompletion,
-		chatCompletionStream: api.chatCompletionStream
-	};
-});
+vi.mock('#lib/api.ts', async (importOriginal) =>
+	(await import('#lib/testing/agentLoop.ts')).mockLoopApi(importOriginal, api)
+);
 
-vi.mock('#lib/agent/tools/index.ts', () => ({
-	executeTool: toolsMock.executeTool,
-	getToolSchemas: toolsMock.getToolSchemas,
-	coerceCallArguments: toolsMock.coerceCallArguments
-}));
+vi.mock('#lib/agent/tools/index.ts', () => toolsMock);
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
-	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
-		getChatTemplateKwargs: vi.fn(() => ({ enable_thinking: true })),
-		getSamplingParams: vi.fn(() => ({
-			temperature: 0.6,
-			top_p: 0.95,
-			top_k: 20,
-			min_p: 0.0,
-			presence_penalty: 1.0
-		})),
-		getOpenRouterReasoningParam: vi.fn(() => null),
-		getSettings: vi.fn(() => ({
-			contextSize: 32768,
-			inferenceBackend: { mode: 'local' as const }
-		})),
-		// Read by the real resolveBackendDescriptor when buildLoopContext resolves
-		// the per-turn descriptor.
-		getActiveLocalModelFilename: vi.fn(() => ''),
-		getApiKeyValue: vi.fn(() => undefined),
-		hasEnabledEmailAccount: vi.fn(() => false),
-		hasEnabledCalendarAccount: vi.fn(() => false),
-		hasEnabledContactsAccount: vi.fn(() => false)
-	})
+	(await import('#lib/testing/agentLoop.ts')).mockLoopSettings(importOriginal)
 );
 
 vi.mock('#lib/markdown.ts', async (importOriginal) => ({

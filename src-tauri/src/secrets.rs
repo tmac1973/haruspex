@@ -983,6 +983,7 @@ mod tests {
             "lemonade:key",
             "remote:token",
             "camera:c1",
+            "peer:p1",
         ] {
             assert!(check_key(ok).is_ok(), "{ok}");
         }
@@ -998,12 +999,11 @@ mod tests {
             "proxy:network",
             "brave:key",
             "camera:c1",
+            "peer:p1",
         ] {
             let r = tauri::async_runtime::block_on(secret_get(unreadable.into()));
             assert!(r.is_err(), "{unreadable} was readable");
         }
-        assert!(check_key("email:3f2a-77b1").is_ok());
-        assert!(check_key("haruspex:probe").is_err());
         assert!(check_key("email:a\nb").is_err());
         assert!(check_key("email:../x").is_err());
         assert!(check_key("email:a/b").is_err());

@@ -117,6 +117,65 @@ impl VoiceListener {
     }
 }
 
+/// Pause / echo-tail / idle-timeout state machine for [`Worker::run`].
+struct HoldState {
+    held: bool,
+    tail_until: Option<Instant>,
+    last_activity: Instant,
+}
+
+struct HoldStep {
+    paused_event: Option<bool>,
+    reset_audio: bool,
+    suppress_audio: bool,
+    idle_expired: bool,
+}
+
+impl HoldState {
+    fn new(now: Instant) -> Self {
+        Self {
+            held: false,
+            tail_until: None,
+            last_activity: now,
+        }
+    }
+
+    fn note_activity(&mut self, now: Instant) {
+        self.last_activity = now;
+    }
+
+    fn step(&mut self, want_hold: bool, now: Instant) -> HoldStep {
+        let mut paused_event = None;
+        let mut reset_audio = false;
+
+        if want_hold && !self.held {
+            self.held = true;
+            self.tail_until = None;
+            reset_audio = true;
+            paused_event = Some(true);
+        } else if !want_hold && self.held {
+            self.held = false;
+            self.tail_until = Some(now + HOLD_TAIL);
+        }
+        if self.tail_until.is_some_and(|t| now >= t) {
+            self.tail_until = None;
+            paused_event = Some(false);
+        }
+        let suppress_audio = self.held || self.tail_until.is_some();
+        if suppress_audio {
+            self.last_activity = now;
+        }
+        let idle_expired = now.saturating_duration_since(self.last_activity) >= IDLE_STOP;
+
+        HoldStep {
+            paused_event,
+            reset_audio,
+            suppress_audio,
+            idle_expired,
+        }
+    }
+}
+
 /// Everything the worker thread needs.
 struct Worker {
     app: AppHandle,
@@ -148,9 +207,7 @@ impl Worker {
         let mut detector = earshot::Detector::default_boxed();
         let mut segmenter = Segmenter::default();
         let mut pending: Vec<f32> = Vec::new();
-        let mut held = false;
-        let mut tail_until: Option<Instant> = None;
-        let mut last_activity = Instant::now();
+        let mut hold_state = HoldState::new(Instant::now());
         let mut seq: u32 = 0;
         let mut frame = [0f32; FRAME];
 
@@ -164,37 +221,22 @@ impl Worker {
 
             let want_hold =
                 self.hold.load(Ordering::SeqCst) || self.app.state::<TtsEngine>().is_playing();
-            if want_hold && !held {
-                held = true;
-                tail_until = None;
+            let step = hold_state.step(want_hold, Instant::now());
+            if step.reset_audio {
                 segmenter.reset();
                 detector.reset();
                 pending.clear();
+            }
+            if let Some(paused) = step.paused_event {
                 emit(
                     &self.app,
                     ListenEvent::Paused {
                         session: self.session,
-                        paused: true,
-                    },
-                );
-            } else if !want_hold && held {
-                held = false;
-                tail_until = Some(Instant::now() + HOLD_TAIL);
-            }
-            if tail_until.is_some_and(|t| Instant::now() >= t) {
-                tail_until = None;
-                emit(
-                    &self.app,
-                    ListenEvent::Paused {
-                        session: self.session,
-                        paused: false,
+                        paused,
                     },
                 );
             }
-            if held || tail_until.is_some() {
-                last_activity = Instant::now();
-            }
-            if last_activity.elapsed() >= IDLE_STOP {
+            if step.idle_expired {
                 return self.end(StopReason::Idle);
             }
 
@@ -203,7 +245,7 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
             };
-            if held || tail_until.is_some() {
+            if step.suppress_audio {
                 continue;
             }
 
@@ -217,7 +259,7 @@ impl Worker {
                 let score = detector.predict_f32(&frame);
                 if let Some(phrase) = segmenter.push(&frame, score) {
                     seq += 1;
-                    last_activity = Instant::now();
+                    hold_state.note_activity(Instant::now());
                     emit(
                         &self.app,
                         ListenEvent::PhraseQueued {
@@ -393,5 +435,90 @@ mod tests {
             serde_json::to_value(&stopped).unwrap()["reason"],
             serde_json::json!("Idle")
         );
+        assert_eq!(
+            serde_json::to_value(ListenEvent::Started { session: 2 }).unwrap(),
+            serde_json::json!({ "type": "Started", "session": 2 })
+        );
+        assert_eq!(
+            serde_json::to_value(ListenEvent::Paused {
+                session: 2,
+                paused: true
+            })
+            .unwrap(),
+            serde_json::json!({ "type": "Paused", "session": 2, "paused": true })
+        );
+        assert_eq!(
+            serde_json::to_value(ListenEvent::Error {
+                session: 2,
+                message: "boom".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "type": "Error", "session": 2, "message": "boom" })
+        );
+    }
+
+    #[test]
+    fn hold_state_pauses_keeps_echo_tail_and_resumes_after_tail() {
+        let t0 = Instant::now();
+        let mut hs = HoldState::new(t0);
+
+        let s1 = hs.step(true, t0);
+        assert_eq!(s1.paused_event, Some(true));
+        assert!(s1.reset_audio);
+        assert!(s1.suppress_audio);
+        assert!(!s1.idle_expired);
+
+        // Staying held does not re-emit Paused or reset audio again.
+        let s2 = hs.step(true, t0 + Duration::from_secs(10));
+        assert_eq!(s2.paused_event, None);
+        assert!(!s2.reset_audio);
+        assert!(s2.suppress_audio);
+
+        // Releasing hold enters the echo tail; audio remains suppressed until HOLD_TAIL passes.
+        let t_release = t0 + Duration::from_secs(11);
+        let s3 = hs.step(false, t_release);
+        assert_eq!(s3.paused_event, None);
+        assert!(s3.suppress_audio);
+
+        let s4 = hs.step(false, t_release + Duration::from_millis(200));
+        assert_eq!(s4.paused_event, None);
+        assert!(s4.suppress_audio);
+
+        // Once HOLD_TAIL elapses, Paused(false) is emitted and audio resumes.
+        let s5 = hs.step(false, t_release + HOLD_TAIL);
+        assert_eq!(s5.paused_event, Some(false));
+        assert!(!s5.suppress_audio);
+    }
+
+    #[test]
+    fn hold_state_expires_after_idle_stop_unless_activity_or_hold_refreshes_it() {
+        let t0 = Instant::now();
+        let mut hs = HoldState::new(t0);
+
+        assert!(
+            !hs.step(false, t0 + IDLE_STOP - Duration::from_secs(1))
+                .idle_expired
+        );
+
+        // Phrase activity pushes the idle deadline forward.
+        let t_act = t0 + IDLE_STOP - Duration::from_secs(1);
+        hs.note_activity(t_act);
+        assert!(!hs.step(false, t_act + Duration::from_secs(10)).idle_expired);
+
+        // Reaching IDLE_STOP without activity triggers idle expiry.
+        assert!(hs.step(false, t_act + IDLE_STOP).idle_expired);
+
+        // Being held refreshes last_activity so a long TTS read-aloud never triggers idle stop.
+        let mut hs2 = HoldState::new(t0);
+        assert!(
+            !hs2.step(true, t0 + IDLE_STOP + Duration::from_secs(60))
+                .idle_expired
+        );
+    }
+
+    #[test]
+    fn listener_clear_if_returns_false_when_idle() {
+        let listener = VoiceListener::new();
+        assert!(!listener.clear_if(1));
     }
 }
