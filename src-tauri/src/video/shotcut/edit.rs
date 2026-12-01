@@ -302,6 +302,18 @@ pub(super) fn tc(fps: &Fps, frames: i64) -> String {
     fps.timecode(frames.max(0))
 }
 
+const SHOTCUT_FILTER_STYLE: crate::video::mlt::filters::FilterStyle =
+    crate::video::mlt::filters::FilterStyle {
+        indent: "    ",
+        prop_indent: "      ",
+        ours: OURS,
+        ours_lufs: OURS_LUFS,
+        keyframed_gain: false,
+        volume_tags: &[("shotcut:filter", "audioGain")],
+        crop_tags: &[("shotcut:filter", "crop")],
+        limiter_tags: &[],
+    };
+
 /// Haruspex's Gain / Volume filter, as Shotcut writes its own.
 pub(super) fn gain_filter(id: &str, gain_db: f64) -> String {
     gain_filter_for(id, gain_db, None)
@@ -309,85 +321,33 @@ pub(super) fn gain_filter(id: &str, gain_db: f64) -> String {
 
 /// The gain filter, keeping the loudness it aims at when that isn't -14 LUFS.
 pub(super) fn gain_filter_for(id: &str, gain_db: f64, lufs: Option<f64>) -> String {
-    let g = format!("{gain_db:.2}");
-    let g = g.trim_end_matches('0').trim_end_matches('.');
-    let target = lufs.map_or(String::new(), |l| {
-        format!("\x20     <property name=\"{OURS_LUFS}\">{l}</property>\n")
-    });
-    format!(
-        "    <filter id=\"{id}\">\n\
-         \x20     <property name=\"window\">75</property>\n\
-         \x20     <property name=\"max_gain\">20dB</property>\n\
-         \x20     <property name=\"level\">{g}</property>\n\
-         \x20     <property name=\"channel_mask\">-1</property>\n\
-         \x20     <property name=\"mlt_service\">volume</property>\n\
-         \x20     <property name=\"shotcut:filter\">audioGain</property>\n\
-         \x20     <property name=\"{OURS}\">1</property>\n\
-         {target}\
-         \x20   </filter>\n"
-    )
+    crate::video::mlt::filters::gain_filter(&SHOTCUT_FILTER_STYLE, id, gain_db, lufs)
 }
 
 /// Haruspex's crop for a fit, as Shotcut writes its Crop: Source filter;
 /// nothing for letterbox.
 pub(super) fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
-    let Some(props) = crate::video::mlt::fit::properties(fit, width, height) else {
-        return String::new();
-    };
-    let mut out = format!("    <filter id=\"{id}\">\n");
-    for (k, v) in props {
-        out.push_str(&format!("      <property name=\"{k}\">{v}</property>\n"));
-    }
-    out.push_str("      <property name=\"shotcut:filter\">crop</property>\n");
-    out.push_str(&format!("      <property name=\"{OURS}\">1</property>\n"));
-    out.push_str("    </filter>\n");
-    out
+    crate::video::mlt::filters::fit_filter(&SHOTCUT_FILTER_STYLE, id, fit, width, height)
 }
 
 /// Haruspex's gain-range filters, as Shotcut writes a keyframed Gain / Volume.
 pub(super) fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &Fps) -> String {
-    let mut out = String::new();
-    for r in ranges {
-        let (start, end, props) = crate::video::mlt::gain_range::filter(r, fps);
-        *next_filter += 1;
-        out.push_str(&format!(
-            "    <filter id=\"filter{next_filter}\" in=\"{}\" out=\"{}\">\n",
-            tc(fps, start),
-            tc(fps, end)
-        ));
-        for (k, v) in props {
-            out.push_str(&format!("      <property name=\"{k}\">{v}</property>\n"));
-        }
-        out.push_str("      <property name=\"shotcut:filter\">audioGain</property>\n");
-        out.push_str(&format!("      <property name=\"{OURS}\">1</property>\n"));
-        out.push_str("    </filter>\n");
-    }
-    out
+    crate::video::mlt::filters::range_filters(
+        &SHOTCUT_FILTER_STYLE,
+        || {
+            *next_filter += 1;
+            format!("filter{next_filter}")
+        },
+        ranges,
+        fps,
+    )
 }
 
 /// Haruspex's Limiter: `avfilter.alimiter` holding peaks at -1.5 dB, the same
 /// as in Kdenlive projects. Shotcut's own Limiter is a LADSPA plugin melt
 /// here doesn't have, so Shotcut keeps this one but doesn't list it.
 pub(super) fn limiter_filter(id: &str) -> String {
-    let limit = format!("{:.3}", 10f64.powf(crate::video::loudness::LIMIT_DB / 20.0));
-    let props = [
-        ("av.level_in", "1"),
-        ("av.level_out", "1"),
-        ("av.limit", limit.as_str()),
-        ("av.attack", "5"),
-        ("av.release", "50"),
-        ("av.asc", "0"),
-        ("av.asc_level", "0.5"),
-        ("av.level", "0"),
-        ("mlt_service", "avfilter.alimiter"),
-        (OURS, "1"),
-    ];
-    let mut out = format!("    <filter id=\"{id}\">\n");
-    for (k, v) in props {
-        out.push_str(&format!("      <property name=\"{k}\">{v}</property>\n"));
-    }
-    out.push_str("    </filter>\n");
-    out
+    crate::video::mlt::filters::limiter_filter(&SHOTCUT_FILTER_STYLE, id)
 }
 
 /// A chain for new media, as Shotcut writes one.

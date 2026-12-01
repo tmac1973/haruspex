@@ -9,20 +9,14 @@
 
 use super::doc::{Doc, Entry, Slot};
 use super::edit::{chain_length, gain_filter_for, limiter_filter, new_chain, set_length, tc};
+use crate::video::mlt::audio::{clamp_audio_range, existing_item, placed_entries};
 use crate::video::mlt::xml::{escape, whole_line, Splices};
 use crate::video::timeline::{AudioClip, AudioPlacement, AudioSource, Edited};
 use std::collections::HashSet;
 
 /// Every audio-track entry: (audio track, `tracks` index, entry), in time order.
 fn placed(doc: &Doc) -> Vec<(usize, usize, Entry)> {
-    let mut out: Vec<(usize, usize, Entry)> = doc
-        .audio_tracks()
-        .into_iter()
-        .enumerate()
-        .flat_map(|(k, t)| doc.track_entries(t).into_iter().map(move |e| (k, t, e)))
-        .collect();
-    out.sort_by_key(|(k, _, e)| (e.start, *k));
-    out
+    placed_entries(&doc.audio_tracks(), |t| doc.track_entries(t), |e| e.start)
 }
 
 fn track_name(doc: &Doc, t: usize, k: usize) -> String {
@@ -100,16 +94,7 @@ pub fn apply(doc: &Doc, wanted: &[AudioPlacement]) -> Result<Edited, String> {
     for (n, p) in wanted.iter().enumerate() {
         let (default_in, default_out, max_out, chain) = match &p.source {
             AudioSource::Existing(i) => {
-                let (_, _, e) = have.get(*i).ok_or_else(|| {
-                    format!(
-                        "There is no audio item {} (the audio tracks have {}).",
-                        i + 1,
-                        have.len()
-                    )
-                })?;
-                if !seen.insert(*i) {
-                    return Err(format!("Audio item {} is listed twice.", i + 1));
-                }
+                let (_, _, e) = existing_item(&have, &mut seen, *i)?;
                 let max = chain_length(doc, &e.chain).map(|l| l - 1);
                 (e.in_frame, e.out_frame, max, e.chain.clone())
             }
@@ -123,21 +108,8 @@ pub fn apply(doc: &Doc, wanted: &[AudioPlacement]) -> Result<Edited, String> {
                 )
             }
         };
-        let in_frame = p.in_frame.unwrap_or(default_in).max(0);
-        let mut out_frame = p.out_frame.unwrap_or(default_out);
-        if let Some(max) = max_out.filter(|&m| out_frame > m) {
-            notes.push(format!(
-                "Audio item {}: the end was past the file's end, so it ends there.",
-                n + 1
-            ));
-            out_frame = max;
-        }
-        if out_frame < in_frame {
-            return Err(format!(
-                "Audio item {}: it would end before it starts.",
-                n + 1
-            ));
-        }
+        let (in_frame, out_frame) =
+            clamp_audio_range(n, p, default_in, default_out, max_out, &mut notes)?;
         laid.push(Laid {
             source: p.source.clone(),
             track: p.track,
