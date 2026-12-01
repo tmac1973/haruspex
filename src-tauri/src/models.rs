@@ -1623,19 +1623,19 @@ pub async fn list_models(state: tauri::State<'_, ModelManager>) -> Result<Vec<Mo
 /// other than the hardware recommendation. `None` VRAM (integrated/unknown)
 /// yields the conservative floor.
 #[tauri::command]
-pub async fn recommended_context_size(
+pub fn recommended_context_size(
     model_id: String,
     vram_mb: Option<u64>,
     mtp: Option<bool>,
     mmproj_on_cpu: Option<bool>,
     ram_offload: Option<bool>,
     parallel: Option<u32>,
-) -> Result<u32, ()> {
+) -> u32 {
     let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel);
-    Ok(match vram_mb {
+    match vram_mb {
         Some(mb) => recommended_context_for(&model_id, mb * 1024 * 1024, opts),
         None => MIN_CONTEXT,
-    })
+    }
 }
 
 /// Predictive context cap for Settings: the largest size that fits in VRAM,
@@ -1643,19 +1643,19 @@ pub async fn recommended_context_size(
 /// VRAM is unknown or the model isn't one we can model — so the UI leaves
 /// every size selectable rather than ghosting choices we can't reason about.
 #[tauri::command]
-pub async fn context_fit_ceiling(
+pub fn context_fit_ceiling(
     model_id: String,
     vram_mb: Option<u64>,
     mtp: Option<bool>,
     mmproj_on_cpu: Option<bool>,
     ram_offload: Option<bool>,
     parallel: Option<u32>,
-) -> Result<Option<u32>, ()> {
+) -> Option<u32> {
     let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel);
-    Ok(match vram_mb {
+    match vram_mb {
         Some(mb) => context_ceiling_for(&model_id, mb * 1024 * 1024, opts),
         None => None,
-    })
+    }
 }
 
 #[tauri::command]
@@ -1693,8 +1693,8 @@ pub async fn import_model(
 }
 
 #[tauri::command]
-pub async fn get_models_dir(state: tauri::State<'_, ModelManager>) -> Result<String, ()> {
-    Ok(state.models_dir().to_string_lossy().to_string())
+pub fn get_models_dir(state: tauri::State<'_, ModelManager>) -> String {
+    state.models_dir().to_string_lossy().to_string()
 }
 
 #[tauri::command]
@@ -1704,10 +1704,10 @@ pub async fn has_any_model(state: tauri::State<'_, ModelManager>) -> Result<bool
 }
 
 #[tauri::command]
-pub async fn get_active_model_path(
+pub fn get_active_model_path(
     state: tauri::State<'_, ModelManager>,
     preferred_filename: Option<String>,
-) -> Result<Option<String>, ()> {
+) -> Option<String> {
     // Honor the caller's stored preference when the file is actually on
     // disk; otherwise fall back to "any model" so first-run users (who
     // have no preference recorded yet) and users who deleted their
@@ -1715,12 +1715,12 @@ pub async fn get_active_model_path(
     if let Some(name) = preferred_filename.as_deref().filter(|s| !s.is_empty()) {
         let path = state.models_dir().join(name);
         if path.exists() {
-            return Ok(Some(path.to_string_lossy().to_string()));
+            return Some(path.to_string_lossy().to_string());
         }
     }
-    Ok(state
+    state
         .find_any_model()
-        .map(|p| p.to_string_lossy().to_string()))
+        .map(|p| p.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -1732,15 +1732,9 @@ pub async fn delete_model(
 }
 
 #[tauri::command]
-pub async fn get_whisper_model_path(
-    state: tauri::State<'_, ModelManager>,
-) -> Result<Option<String>, ()> {
+pub fn get_whisper_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
     let path = state.models_dir().join("whisper").join("ggml-base.en.bin");
-    if path.exists() {
-        Ok(Some(path.to_string_lossy().to_string()))
-    } else {
-        Ok(None)
-    }
+    path.exists().then(|| path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -1796,11 +1790,9 @@ const WHISPER_VIDEO_SHA256: &str =
 
 /// large-v3-turbo's path, when it has been downloaded.
 #[tauri::command]
-pub async fn whisper_video_model_path(
-    state: tauri::State<'_, ModelManager>,
-) -> Result<Option<String>, ()> {
+pub fn whisper_video_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
     let path = state.models_dir().join("whisper").join(WHISPER_VIDEO_MODEL);
-    Ok(path.exists().then(|| path.to_string_lossy().to_string()))
+    path.exists().then(|| path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -1848,11 +1840,9 @@ const WHISPER_VAD_SHA256: &str = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a
 
 /// The Silero VAD model's path, when it has been downloaded.
 #[tauri::command]
-pub async fn whisper_vad_model_path(
-    state: tauri::State<'_, ModelManager>,
-) -> Result<Option<String>, ()> {
+pub fn whisper_vad_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
     let path = state.models_dir().join("whisper").join(WHISPER_VAD_MODEL);
-    Ok(path.exists().then(|| path.to_string_lossy().to_string()))
+    path.exists().then(|| path.to_string_lossy().to_string())
 }
 
 #[tauri::command]

@@ -423,7 +423,7 @@
 			cwd,
 			memoryLimitPercent: commandMemoryLimitPercent()
 		});
-		await attachSession(term, fit, spawn.session_id, spawn.context);
+		await attachSession(term, fit, spawn.sessionId, spawn.context);
 	}
 
 	onMount(() => {
@@ -460,7 +460,7 @@
 			});
 
 			if (cancelled) {
-				await invoke('shell_kill', { sessionId: spawn.session_id }).catch((e) =>
+				await invoke('shell_kill', { sessionId: spawn.sessionId }).catch((e) =>
 					console.error('shell_kill failed', e)
 				);
 				t.dispose();
@@ -468,7 +468,7 @@
 				return;
 			}
 
-			await attachSession(t, fit, spawn.session_id, spawn.context);
+			await attachSession(t, fit, spawn.sessionId, spawn.context);
 		})().catch((e) => console.error('terminal init failed', e));
 
 		return () => {

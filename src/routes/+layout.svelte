@@ -484,11 +484,17 @@
 		void migrateBraveApiKey();
 		void migrateProxyPasswords();
 		void migrateMcpSecrets();
-		void migrateApiKeys().then(apiKeysReady).then(migrateJobApiKeys);
+		void (async () => {
+			await migrateApiKeys();
+			await apiKeysReady();
+			await migrateJobApiKeys();
+		})();
 		// After the keys: a probe sends the entry's named key.
-		void apiKeysReady()
-			.then(() => import('#lib/generation/refreshCaps.ts'))
-			.then((m) => m.refreshMissingGenerationCaps());
+		void (async () => {
+			await apiKeysReady();
+			const { refreshMissingGenerationCaps } = await import('#lib/generation/refreshCaps.ts');
+			await refreshMissingGenerationCaps();
+		})();
 		void remoteToken.migrate();
 		// Requests read OpenRouter reasoning caps off the cached catalog, which
 		// this build may not have yet (or only an old one).

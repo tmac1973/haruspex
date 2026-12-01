@@ -348,6 +348,58 @@ impl WhisperServer {
     }
 }
 
+// Tauri commands
+
+#[tauri::command]
+pub async fn start_whisper(
+    app: AppHandle,
+    state: tauri::State<'_, WhisperServer>,
+    model_path: String,
+    vad_model_path: Option<String>,
+) -> Result<(), String> {
+    state
+        .start(&app, &model_path, vad_model_path.as_deref())
+        .await
+}
+
+#[tauri::command]
+pub async fn get_whisper_status(
+    state: tauri::State<'_, WhisperServer>,
+) -> Result<WhisperStatus, ()> {
+    Ok(state.get_status().await)
+}
+
+#[tauri::command]
+pub async fn get_whisper_logs(state: tauri::State<'_, WhisperServer>) -> Result<Vec<String>, ()> {
+    Ok(state.get_logs().await)
+}
+
+#[tauri::command]
+pub async fn clear_whisper_logs(state: tauri::State<'_, WhisperServer>) -> Result<(), ()> {
+    state.clear_logs().await;
+    Ok(())
+}
+
+/// The video tools' whisper-server log, for its own log viewer tab.
+#[tauri::command]
+pub async fn whisper_video_logs(state: tauri::State<'_, VideoWhisper>) -> Result<Vec<String>, ()> {
+    Ok(state.0.get_logs().await)
+}
+
+#[tauri::command]
+pub async fn whisper_video_clear_logs(state: tauri::State<'_, VideoWhisper>) -> Result<(), ()> {
+    state.0.clear_logs().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn transcribe_audio(
+    state: tauri::State<'_, WhisperServer>,
+    audio: Vec<u8>,
+) -> Result<String, String> {
+    state.transcribe(audio).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,56 +497,4 @@ mod tests {
             ]
         );
     }
-}
-
-// Tauri commands
-
-#[tauri::command]
-pub async fn start_whisper(
-    app: AppHandle,
-    state: tauri::State<'_, WhisperServer>,
-    model_path: String,
-    vad_model_path: Option<String>,
-) -> Result<(), String> {
-    state
-        .start(&app, &model_path, vad_model_path.as_deref())
-        .await
-}
-
-#[tauri::command]
-pub async fn get_whisper_status(
-    state: tauri::State<'_, WhisperServer>,
-) -> Result<WhisperStatus, ()> {
-    Ok(state.get_status().await)
-}
-
-#[tauri::command]
-pub async fn get_whisper_logs(state: tauri::State<'_, WhisperServer>) -> Result<Vec<String>, ()> {
-    Ok(state.get_logs().await)
-}
-
-#[tauri::command]
-pub async fn clear_whisper_logs(state: tauri::State<'_, WhisperServer>) -> Result<(), ()> {
-    state.clear_logs().await;
-    Ok(())
-}
-
-/// The video tools' whisper-server log, for its own log viewer tab.
-#[tauri::command]
-pub async fn whisper_video_logs(state: tauri::State<'_, VideoWhisper>) -> Result<Vec<String>, ()> {
-    Ok(state.0.get_logs().await)
-}
-
-#[tauri::command]
-pub async fn whisper_video_clear_logs(state: tauri::State<'_, VideoWhisper>) -> Result<(), ()> {
-    state.0.clear_logs().await;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn transcribe_audio(
-    state: tauri::State<'_, WhisperServer>,
-    audio: Vec<u8>,
-) -> Result<String, String> {
-    state.transcribe(audio).await
 }

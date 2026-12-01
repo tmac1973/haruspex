@@ -14,8 +14,7 @@
 //! `scripts/kwin-dev-desktop-entry.sh`, or a desktop that is not Plasma get
 //! [`KwinError::Unavailable`], and the composer falls back to Region.
 
-use ashpd::zbus;
-use ashpd::zvariant::{Fd, OwnedValue, Value};
+use ashpd::zbus::{self, Fd, OwnedVariant, Variant};
 use std::collections::HashMap;
 use std::io::Read;
 
@@ -77,13 +76,13 @@ async fn capture(pick: Pick) -> Result<Capture, KwinError> {
         reader.read_to_end(&mut buf).map(|_| buf)
     });
 
-    let options: HashMap<&str, Value> = HashMap::from([
-        ("include-decoration", Value::from(true)),
-        ("include-shadow", Value::from(false)),
-        ("include-cursor", Value::from(false)),
-        ("native-resolution", Value::from(true)),
+    let options: HashMap<&str, Variant> = HashMap::from([
+        ("include-decoration", Variant::from(true)),
+        ("include-shadow", Variant::from(false)),
+        ("include-cursor", Variant::from(false)),
+        ("native-resolution", Variant::from(true)),
     ]);
-    let reply: zbus::Result<HashMap<String, OwnedValue>> = match pick {
+    let reply: zbus::Result<HashMap<String, OwnedVariant>> = match pick {
         Pick::Click => {
             proxy
                 .call(
@@ -155,7 +154,7 @@ struct RawMeta {
 }
 
 impl RawMeta {
-    fn from_reply(reply: &HashMap<String, OwnedValue>) -> Result<Self, KwinError> {
+    fn from_reply(reply: &HashMap<String, OwnedVariant>) -> Result<Self, KwinError> {
         let kind = reply
             .get("type")
             .and_then(|v| String::try_from(v.clone()).ok());
