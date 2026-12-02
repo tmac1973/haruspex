@@ -31,7 +31,8 @@ const HOW_TO_WORK = `HOW TO WORK:
 - Verify your work: after editing, run the project's own build / test / lint via run_command and fix what breaks before reporting done.
 - Keep context small: read slices not whole files; don't dump large command output.
 - SCRATCHPAD: for multi-step tasks, write a brief plan or notes to NOTES.md / PLAN.md with fs_write_text and re-read slices, rather than holding everything in your head.
-- Make the smallest change that solves the task, and explain what you changed and why — concisely.`;
+- Make the smallest change that solves the task, and explain what you changed and why — concisely.
+- Do what the user's latest message asks, and stop there. A problem you notice along the way (in a screenshot, a test run, the code) goes in your reply for the user to decide on: don't fix, commit or push it unasked.`;
 
 const UNIX_CAPTURE_NOTE =
 	'Prefer non-interactive flags (e.g. --no-pager, CI=1); avoid full-screen TUIs/pagers (less, vim, top) — they capture poorly.';
