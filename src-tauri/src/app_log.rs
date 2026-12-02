@@ -97,7 +97,7 @@ impl Log for AppLogger {
 
         // Mirror to stderr for dev / terminal launches (always — terminal
         // users want to see everything in one stream)
-        eprintln!("{}", line);
+        mirror_line(&mut std::io::stderr(), &line);
 
         // Push into the ring buffer for the App log viewer tab — but skip
         // sidecar passthrough lines since they're already shown in their
@@ -116,6 +116,14 @@ impl Log for AppLogger {
     }
 
     fn flush(&self) {}
+}
+
+/// Write `line` to `out`, ignoring a failed write. Not `eprintln!`, which
+/// panics when stderr can't be written: once whatever read the pipe exits
+/// (the `tauri dev` CLI after its dev server stops), every log call panics,
+/// and a command that logs dies without ever answering its `invoke`.
+fn mirror_line(out: &mut impl std::io::Write, line: &str) {
+    let _ = writeln!(out, "{line}");
 }
 
 /// Log-consistent timestamp (`YYYY-MM-DD HH:MM:SS`) for other modules that
@@ -268,6 +276,30 @@ mod tests {
     use super::*;
 
     // Calendar math moved to crate::time_util — tested there.
+
+    /// Stderr after its reader is gone: every write fails with EPIPE.
+    struct ClosedPipe;
+
+    impl std::io::Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+
+    #[test]
+    fn a_closed_stderr_does_not_panic_the_logging_call() {
+        mirror_line(&mut ClosedPipe, "[t] [INFO ] [x] Fetching URL");
+    }
+
+    #[test]
+    fn a_mirrored_line_ends_in_a_newline() {
+        let mut out = Vec::new();
+        mirror_line(&mut out, "[t] [INFO ] [x] hello");
+        assert_eq!(out, b"[t] [INFO ] [x] hello\n");
+    }
 
     #[test]
     fn a_logged_credential_is_blanked_before_it_is_kept() {
