@@ -17,8 +17,11 @@
 		imageEntries,
 		moveImageModel,
 		removeImageModel,
+		saveImageCaps,
 		setImageModelEnabled
 	} from '#lib/image/entries.ts';
+	import { backendForEntry } from '#lib/image/index.ts';
+	import type { ProbeResult } from '#lib/image/backend.ts';
 	import { capabilityLine } from '#lib/image/capabilityLine.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
 	import type { ImageModelEntry } from '#lib/image/types.ts';
@@ -73,6 +76,18 @@
 		invalidateTypeAvailability();
 	}
 
+	/** One row for Check all: probe it, and keep what it can do when it answers. */
+	async function check(e: ImageModelEntry): Promise<ProbeResult> {
+		const b = backendForEntry(e);
+		if (!b) return { ok: false, detail: `${IMAGE_BACKEND_LABEL[e.backend]} isn't in this build.` };
+		const result = await b.probe();
+		if (result.ok) {
+			saveImageCaps(e.id, await b.capabilities());
+			refresh();
+		}
+		return result;
+	}
+
 	function remove(e: ImageModelEntry) {
 		releaseEngine(e);
 		removeImageModel(e.id);
@@ -108,6 +123,7 @@
 		onMove={(id, delta) => (moveImageModel(id, delta), refresh())}
 		onEnable={enable}
 		onRemove={remove}
+		{check}
 		bind:openId
 	>
 		{#snippet editor(e: ImageModelEntry)}

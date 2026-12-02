@@ -7,13 +7,13 @@ description: Video models on ComfyUI, llama-toolchest or OpenRouter, which model
 
 A ComfyUI or llama-toolchest server, or OpenRouter, can make short video clips. It is off until you add a video model in Settings → Video generation.
 
-This page is about making new clips. Editing footage is on the `video-editing` page; making a clip larger, on the `video-upscaling` page.
+Editing footage is on the `video-editing` page; making a clip larger, on the `video-upscaling` page.
 
 ## Add a video model
 
 Open Settings → Video generation and press **Add model**. Choose the **Backend**, enter the **Server address** (`http://host:8188` for ComfyUI, `http://host:3000` for llama-toolchest) and pick an **API key** from Settings → API keys if the server needs one. If your chat model comes from a toolchest, its address and key are filled in. Press **Probe**, then choose the **Model**; with only one, it is chosen for you.
 
-Add as many as you like. Use ↑ and ↓ to set the order; clear a box to stop using a model but keep it.
+Use ↑ and ↓ to set the order; clear a box to stop using a model but keep it. **Check all** finds models a server no longer has, to turn off or remove.
 
 ## Install a model into ComfyUI
 
@@ -26,7 +26,7 @@ A ComfyUI entry lists the four models Haruspex can run there, with their licence
 
 Install downloads into ComfyUI on this computer, goes through ComfyUI-Manager elsewhere, or lists the files to copy by hand. ComfyUI 0.39 or later has every node these need.
 
-On llama-toolchest, adding a model happens in llama-toolchest. A stopped instance starts when Haruspex first uses it.
+On llama-toolchest, add models in llama-toolchest. A stopped instance starts when Haruspex first uses it.
 
 ## Use a video model on OpenRouter
 

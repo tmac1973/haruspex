@@ -67,8 +67,8 @@ export function upscalerCapsLine(caps: UpscalerCaps): string {
 export interface UpscalerProbe {
 	ok: boolean;
 	detail: string;
-	/** The server's upscalers of this kind, for the dropdown; empty when it couldn't be read. */
-	models: { name: string; label: string }[];
+	/** The server's upscalers of this kind, for the dropdown; absent when it couldn't be read. */
+	models?: { name: string; label: string }[];
 	caps?: UpscalerCaps;
 }
 
@@ -78,19 +78,19 @@ export interface UpscalerProbe {
  */
 export async function probeUpscaler(kind: UpscalerKind, e: UpscalerEntry): Promise<UpscalerProbe> {
 	const cfg = await upscalerConfig(e);
-	if (!cfg.baseUrl) return { ok: false, detail: 'No server address.', models: [] };
+	if (!cfg.baseUrl) return { ok: false, detail: 'No server address.' };
 	const host = hostOf(cfg.baseUrl);
 	let all: ToolchestInstance[];
 	try {
 		all = await listUpscalers(kind, cfg);
 	} catch (err) {
 		if (err instanceof ToolchestError && err.status === 401) {
-			return { ok: false, detail: 'Wrong or missing API key.', models: [] };
+			return { ok: false, detail: 'Wrong or missing API key.' };
 		}
 		if (err instanceof ToolchestError && err.kind === 'unreachable') {
-			return { ok: false, detail: `Can't reach ${host}.`, models: [] };
+			return { ok: false, detail: `Can't reach ${host}.` };
 		}
-		return { ok: false, detail: errMessage(err), models: [] };
+		return { ok: false, detail: errMessage(err) };
 	}
 	const models = all.map((i) => ({ name: i.id, label: instanceLabel(i) }));
 	if (all.length === 0) {

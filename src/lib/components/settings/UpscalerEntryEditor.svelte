@@ -40,11 +40,11 @@
 		errorResult: (detail) => ({ ok: false, detail, models: [] }),
 		runProbe: async (saved) => {
 			const result = await probeUpscaler(kind, saved);
-			if (result.ok || result.models.length) {
+			if (result.ok || result.models?.length) {
 				rememberServer('llama-toolchest', ed.url, ed.keyId);
 			}
 			// With one upscaler there is nothing to choose.
-			if (!ed.model && result.models.length === 1) {
+			if (!ed.model && result.models?.length === 1) {
 				ed.model = result.models[0].name;
 				ed.patch({ model: ed.model });
 				await ed.probe();
