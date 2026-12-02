@@ -1,8 +1,8 @@
-use super::*;
-use crate::proxy::stats::{
+use super::types::{
     DailyEngineStats, DailyGlobal, DailyStatsSnapshot, EngineLifetimeStats, EngineStatDelta,
     EngineStatsCore, LifetimeStatsSnapshot, StatSink,
 };
+use super::*;
 use log::warn;
 use rusqlite::params;
 use std::collections::HashMap;

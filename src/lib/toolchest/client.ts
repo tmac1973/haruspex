@@ -10,6 +10,9 @@ import type { UploadFile } from '#lib/ipc/gen/UploadFile.ts';
 import { toolchestCall } from '#lib/toolchest/models.ts';
 import { errorBody, urlHost } from '#lib/utils/http.ts';
 
+/** The `/v1/models` route every toolchest build serves. */
+export const MODELS_ROUTE = '/v1/models';
+
 export interface ToolchestConfig {
 	baseUrl: string;
 	apiKey: string;

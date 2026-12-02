@@ -31,7 +31,7 @@ pub fn limit_bytes(percent: u8) -> Option<u64> {
     if percent == 0 {
         return None;
     }
-    limit_from_total(crate::hardware::total_ram_bytes(), percent)
+    limit_from_total(crate::model_fit::total_ram_bytes(), percent)
 }
 
 fn limit_from_total(total: u64, percent: u8) -> Option<u64> {

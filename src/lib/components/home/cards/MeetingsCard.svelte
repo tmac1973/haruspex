@@ -8,7 +8,7 @@
 		type MeetingGroup,
 		type MeetingsResult
 	} from '#lib/home/meetings.ts';
-	import { getCardError } from '#lib/home/fetchedCards.svelte.ts';
+	import { getCardError } from '#lib/home/fetchedCardState.svelte.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { askAbout } from '#lib/home/askAbout.ts';
 	import ItemActions from '#lib/components/home/ItemActions.svelte';

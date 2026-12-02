@@ -3,7 +3,7 @@
 //! it there is no preview, and the deck is written all the same.
 
 use super::path::{resolve_in_workdir, workdir_path};
-use crate::video::binaries::{path_dirs, which_any};
+use crate::process_util::{path_dirs, which_any};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
@@ -84,7 +84,7 @@ async fn convert(
         .arg(deck)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    crate::video::prepare_child(&mut cmd);
+    crate::media_env::prepare_child(&mut cmd);
     let out = tokio::time::timeout(CONVERT_TIMEOUT, cmd.output())
         .await
         .map_err(|_| "LibreOffice took too long to render the deck.".to_string())?

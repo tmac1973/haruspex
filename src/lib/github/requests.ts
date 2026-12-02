@@ -9,7 +9,7 @@
  * Every function throws on a tool error. Callers map errors to request
  * reasons.
  */
-import { callGitHubTool, commentsOf, githubServer, issueOf } from '#lib/home/github.ts';
+import { callGitHubTool, commentsOf, githubServer, issueOf } from '#lib/github/mcp.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { MAX_BODY_CHARS } from '#lib/github/issues.ts';
 import { mcpState } from '#lib/stores/mcpServers.svelte.ts';

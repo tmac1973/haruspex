@@ -18,7 +18,7 @@ pub mod commands;
 
 use crate::db::Database;
 use crate::sync_util::LockExt;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -32,80 +32,7 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 /// What a Rust task that was running when the app closed ends with.
 pub const ENDED_WITH_APP: &str = "Ended when the app closed.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskKind {
-    VideoRender,
-    Image,
-    Music,
-    Video,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskState {
-    Pending,
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-}
-
-impl TaskState {
-    pub fn ended(self) -> bool {
-        matches!(
-            self,
-            TaskState::Done | TaskState::Failed | TaskState::Cancelled
-        )
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "snake_case")]
-pub enum TaskFollower {
-    /// Run and followed in this process.
-    Rust,
-    /// Followed by the main window's task runner.
-    Frontend,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct BackgroundTask {
-    pub id: String,
-    pub kind: TaskKind,
-    /// `chat:<conversation id>` or `code:<session id>`: where its notice goes.
-    pub owner: String,
-    /// "Rendering ep012".
-    pub label: String,
-    pub state: TaskState,
-    pub follower: TaskFollower,
-    pub percent: Option<f64>,
-    pub eta_secs: Option<f64>,
-    pub phase: Option<String>,
-    pub queue_position: Option<u32>,
-    /// What to run and where; per kind.
-    #[ts(type = "unknown")]
-    pub spec: serde_json::Value,
-    /// The server's reference to the job, once it has one.
-    #[ts(type = "unknown")]
-    pub handle: Option<serde_json::Value>,
-    /// Per kind; set when it is done.
-    #[ts(type = "unknown")]
-    pub result: Option<serde_json::Value>,
-    pub error: Option<String>,
-    pub log_tail: Option<String>,
-    #[ts(type = "number")]
-    pub started_ms: u64,
-    #[ts(type = "number | null")]
-    pub ended_ms: Option<u64>,
-    /// Its owner has taken the notice of how it ended.
-    pub notice_delivered: bool,
-}
+pub use crate::db::types::{BackgroundTask, TaskFollower, TaskKind, TaskState};
 
 /// The fields `task_update` may change. Unset ones are left alone.
 #[derive(Clone, Debug, Default, Deserialize, ts_rs::TS)]

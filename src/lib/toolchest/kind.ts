@@ -24,6 +24,7 @@ import {
 	type ToolchestInstance
 } from '#lib/toolchest/models.ts';
 import {
+	MODELS_ROUTE,
 	ToolchestError,
 	hostOf,
 	toolchestJson,
@@ -62,7 +63,7 @@ const UPSCALERS: Record<GenerationKind, { kind: 'upscale' | 'vupscale'; api: str
 };
 
 /** The `/v1/models` route every toolchest build serves. */
-export const MODELS_ROUTE = '/v1/models';
+export { MODELS_ROUTE };
 
 /**
  * States an instance can make nothing in. Any other, `stopped` included, is

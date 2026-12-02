@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::hash_util::{hex, random_hex};
-use crate::remote::auth::token_matches;
+use crate::net_auth::token_matches;
 use crate::sync_util::LockExt;
 use crate::time_util::now_secs;
 

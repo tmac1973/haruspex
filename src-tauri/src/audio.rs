@@ -10,6 +10,33 @@ use std::sync::{Arc, Mutex};
 
 pub(crate) const WHISPER_SAMPLE_RATE: u32 = 16000;
 
+/// A PCM WAV's length in seconds.
+pub fn wav_seconds(wav: &[u8]) -> f64 {
+    fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+        let s = b.get(i..i + 4)?;
+        Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    }
+    let mut at = 12;
+    let (mut rate, mut block) = (0u32, 0u32);
+    while at + 8 <= wav.len() {
+        let size = u32_at(wav, at + 4).unwrap_or(0);
+        match &wav[at..at + 4] {
+            b"fmt " => {
+                rate = u32_at(wav, at + 12).unwrap_or(0);
+                block = wav
+                    .get(at + 20..at + 22)
+                    .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]) as u32);
+            }
+            b"data" if rate > 0 && block > 0 => {
+                return f64::from(size) / f64::from(rate * block);
+            }
+            _ => {}
+        }
+        at += 8 + size as usize + (size as usize & 1);
+    }
+    0.0
+}
+
 /// USB-switch / hot-plug hint appended to errors so the user knows the
 /// likely cause. The deeper libasound `dlopen` crash that can land here
 /// can't be caught from Rust, but most hot-swap failures cpal/alsa-rs

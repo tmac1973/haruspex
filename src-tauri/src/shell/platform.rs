@@ -66,22 +66,9 @@ pub fn parse_os_release_str(text: &str) -> OsRelease {
     out
 }
 
-/// Suppress the console window that would otherwise flash when we shell out
-/// (e.g. `cmd /c ver`, `wsl.exe -l -v`) from the GUI app.
+pub use crate::process_util::apply_no_window;
 #[cfg(windows)]
-pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Apply `CREATE_NO_WINDOW` to a command on Windows. The cross-platform
-/// no-op variant lets call sites compiled on every platform (the WSL and
-/// PowerShell probes) skip their own `#[cfg(windows)]` blocks.
-#[cfg(windows)]
-pub fn apply_no_window(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-pub fn apply_no_window(_cmd: &mut std::process::Command) {}
+pub use crate::process_util::CREATE_NO_WINDOW;
 
 /// Search PATH for `exe`, returning its full path if found.
 #[cfg(windows)]

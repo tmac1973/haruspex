@@ -242,7 +242,7 @@ fn set_aside(path: &Path, dir: &Path) -> Result<PathBuf, String> {
         n += 1;
     }
     if std::fs::rename(path, &to).is_err() {
-        crate::video::copy_file(path, &to).map_err(|e| e.to_string())?;
+        crate::file_util::copy_file(path, &to).map_err(|e| e.to_string())?;
         std::fs::remove_file(path).map_err(|e| {
             let _ = std::fs::remove_file(&to);
             e.to_string()

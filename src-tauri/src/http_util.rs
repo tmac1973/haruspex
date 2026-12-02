@@ -4,7 +4,21 @@
 
 use std::future::Future;
 use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
+
+/// Shared LAN/localhost HTTP client with no proxy and a 10s connect timeout.
+pub(crate) fn lan_client() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| {
+        reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .expect("a client with no proxy and a connect timeout builds")
+    })
+}
 
 /// Why a capped read failed.
 #[derive(Debug)]

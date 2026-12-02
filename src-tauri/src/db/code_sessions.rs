@@ -16,8 +16,8 @@
 //! index-keyed maps, and `compaction`'s cut. Everything else is passed through
 //! untouched.
 
+use super::types::CodeLocation;
 use super::*;
-use crate::code_tools::wsl::CodeLocation;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{Map, Value};
 
@@ -279,7 +279,7 @@ fn stored_root(location: &CodeLocation, what: &str) -> Result<String, String> {
         return Err(format!("{what} {root} is not a folder"));
     }
     // `C:\proj`, not `\\?\C:\proj`: the root reaches the prompt, links and git.
-    crate::fs_tools::path::strip_verbatim(&canonical)
+    crate::file_util::strip_verbatim(&canonical)
         .to_str()
         .map(str::to_string)
         .ok_or_else(|| format!("{what} {root} is not valid UTF-8"))

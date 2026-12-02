@@ -98,7 +98,7 @@ impl OwnerApi {
             std::net::Ipv4Addr::LOCALHOST.into(),
             std::net::Ipv6Addr::LOCALHOST.into(),
         ];
-        ips.extend(crate::remote::link::lan_address());
+        ips.extend(crate::net_auth::lan_address());
         tls::load_or_create(path, &names, &ips)
     }
 

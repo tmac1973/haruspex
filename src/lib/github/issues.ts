@@ -5,7 +5,7 @@
  * consent, so the server's tool switches (which govern the model) don't
  * apply. Tool names and arguments are github-mcp-server v1.12.0's.
  */
-import { callGitHubTool, issueOf, serverNotice } from '#lib/home/github.ts';
+import { callGitHubTool, issueOf, serverNotice } from '#lib/github/mcp.ts';
 import { persistItem } from '#lib/persist.ts';
 
 /** GitHub refuses an issue or comment body longer than this. */

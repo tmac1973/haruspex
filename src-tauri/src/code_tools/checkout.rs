@@ -3,7 +3,7 @@
 //! folders are the saved Code sessions' roots, newest first; the first whose
 //! `origin` remote names the repo wins.
 
-use crate::skills::origin::origin_url;
+use super::origin::origin_url;
 use std::path::Path;
 
 /// `owner/name` from a GitHub remote URL, lowercased: `git@github.com:o/n.git`,

@@ -18,6 +18,7 @@ pub mod git;
 pub mod github_pr;
 pub mod job;
 pub mod job_worktree;
+pub mod origin;
 pub mod rank;
 pub mod search;
 pub mod subtask_git;

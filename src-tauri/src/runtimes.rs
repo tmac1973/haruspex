@@ -86,13 +86,7 @@ impl RuntimeAvailability {
 }
 
 /// An executable's file name on this platform.
-pub(crate) fn exe_name(stem: &str) -> String {
-    if cfg!(windows) {
-        format!("{stem}.exe")
-    } else {
-        stem.to_string()
-    }
-}
+pub(crate) use crate::process_util::exe_name;
 
 /// The file name a tool is bundled under, from the name it is known by.
 ///
@@ -149,7 +143,7 @@ fn binary_in_source_tree(binaries_dir: &Path, stem: &str) -> Option<PathBuf> {
 /// there, and Node cannot start a script named that way — it lstats `C:` and
 /// dies with EISDIR before npm runs at all.
 fn npm_cli_under(node_modules_dir: &Path) -> Option<PathBuf> {
-    let candidate = crate::fs_tools::path::strip_verbatim(
+    let candidate = crate::file_util::strip_verbatim(
         &node_modules_dir.join("npm").join("bin").join("npm-cli.js"),
     );
     candidate.is_file().then_some(candidate)
@@ -322,7 +316,7 @@ pub fn npm_command(app: &AppHandle) -> Result<Command, String> {
     cmd.arg(npm_cli);
     // A console program started from the GUI app gets a console window of
     // its own, left on screen for as long as it runs.
-    crate::shell::platform::apply_no_window(cmd.as_std_mut());
+    crate::process_util::apply_no_window(cmd.as_std_mut());
     scrub_runtime_env(&mut cmd);
     if let Some(shim) = node_shim_dir(app) {
         prepend_path(&mut cmd, &shim);
@@ -333,7 +327,7 @@ pub fn npm_command(app: &AppHandle) -> Result<Command, String> {
 /// A command that runs the bundled `uv`. Callers append uv's own arguments.
 pub fn uv_command() -> Result<Command, String> {
     let mut cmd = Command::new(uv_path()?);
-    crate::shell::platform::apply_no_window(cmd.as_std_mut());
+    crate::process_util::apply_no_window(cmd.as_std_mut());
     scrub_runtime_env(&mut cmd);
     Ok(cmd)
 }

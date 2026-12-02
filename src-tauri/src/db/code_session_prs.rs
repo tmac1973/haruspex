@@ -2,9 +2,8 @@
 //! (`code_session_prs`). The rules (binding, polling, Auto-fix) are
 //! `code_tools/github_pr`'s; this only reads and writes the row.
 
+use super::types::{PrEvent, PrSnapshot, PrState, PrVia};
 use super::*;
-use crate::code_tools::github_pr::watch::PrEvent;
-use crate::code_tools::github_pr::{PrSnapshot, PrVia};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 
@@ -84,7 +83,7 @@ impl CodeSessionPr {
     pub fn is_open(&self) -> bool {
         self.snapshot
             .as_ref()
-            .is_none_or(|s| s.state == crate::code_tools::github_pr::PrState::Open)
+            .is_none_or(|s| s.state == PrState::Open)
     }
 }
 

@@ -9,8 +9,8 @@ import { renderResult, type BackgroundTask } from '#lib/tasks/types.ts';
 import { imageAnswerText, upscaleAnswerText } from '#lib/agent/tools/_imageAnswer.ts';
 import type { ImageTaskResult, ImageTaskSpec } from '#lib/agent/tools/_imageJob.ts';
 import { imageSrc } from '#lib/images/url.ts';
-import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicJob.ts';
-import { clipUrl, videoAnswerText, type VideoTaskResult } from '#lib/agent/tools/_videoJob.ts';
+import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicAnswer.ts';
+import { clipUrl, videoAnswerText, type VideoTaskResult } from '#lib/agent/tools/_videoAnswer.ts';
 
 function megabytes(bytes: number): string {
 	return bytes >= 1024 ** 3

@@ -2,8 +2,8 @@
 //! are memory-only, so a row holds what a restart needs: what the task is,
 //! where it got to, and whether its owner has heard.
 
+use super::types::BackgroundTask;
 use super::*;
-use crate::tasks::BackgroundTask;
 use rusqlite::params;
 
 /// An enum as its serde name: `"video_render"`, `"running"`, `"rust"`.

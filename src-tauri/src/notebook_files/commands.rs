@@ -1,14 +1,15 @@
 //! Tauri commands for notebooks. Each runs its database work off the main
 //! thread (`on_pool`). A stale `expected_version` fails with `"conflict"`.
 
-use super::commands::on_pool;
-use super::notebook_revisions::{CardHistoryEntry, CardSnapshot};
-use super::notebook_rows::RowOp;
-use super::notebook_search::NotebookSearchHit;
-use super::notebooks::{
+use crate::db::notebook_revisions::{CardHistoryEntry, CardSnapshot};
+use crate::db::notebook_rows::RowOp;
+use crate::db::notebook_search::NotebookSearchHit;
+use crate::db::notebooks::{
     NewCard, NotebookCard, NotebookDetail, NotebookRow, NotebookSummary, NotebookTrash,
 };
-use super::*;
+use crate::db::*;
+use crate::db_commands::on_pool;
+use serde::Serialize;
 
 type Db<'a> = tauri::State<'a, Database>;
 
@@ -284,7 +285,7 @@ pub async fn notebook_search(
             &query,
             limit as usize,
         ) {
-            Ok(sem) => Ok(super::notebook_semantic::merge_hits(
+            Ok(sem) => Ok(crate::db::notebook_semantic::merge_hits(
                 keyword,
                 sem,
                 limit as usize,

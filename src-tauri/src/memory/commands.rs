@@ -10,8 +10,8 @@
 //! The frontend never sees or supplies a vector. It sends text; Rust owns
 //! embed, store and search.
 
-use super::commands::on_pool;
-use super::*;
+use crate::db::*;
+use crate::db_commands::on_pool;
 use crate::memory::embedder;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};

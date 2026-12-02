@@ -252,6 +252,10 @@ jobs:
       # release-please-config.json; v0.1.53 once landed with a stale lock),
       # and it equally catches human PRs that bump a dep without committing
       # the lockfile.
+      - name: Check Rust module cycles and db leaf rule
+        run: |
+          node --test scripts/check-rust-cycles.test.mjs
+          node scripts/check-rust-cycles.mjs
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml

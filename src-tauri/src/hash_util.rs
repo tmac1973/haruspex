@@ -24,6 +24,11 @@ pub async fn sha256_file(path: &Path, mut on_progress: impl FnMut(u64)) -> std::
     Ok(hex(&hasher.finalize()))
 }
 
+/// Lower-case hex sha256 of an in-memory byte slice.
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
 /// Lower-case hex, two digits a byte. sha2 0.11's digest output no longer
 /// implements `LowerHex`, so `{:x}` on it doesn't compile.
 pub fn hex(bytes: &[u8]) -> String {

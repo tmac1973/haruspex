@@ -1,5 +1,5 @@
-use super::*;
 use crate::code_tools::git::{self, CodeForkMode};
+use crate::db::*;
 
 /// Run a database operation on the blocking thread pool.
 ///
@@ -7,7 +7,7 @@ use crate::code_tools::git::{self, CodeForkMode};
 /// work (worst case: deserializing a conversation's `steps` artifacts)
 /// stalls the webview. `Database` is a cloneable handle over the shared
 /// connection, so each command clones it and does the real work off-thread.
-pub(super) async fn on_pool<T, F>(db: Database, f: F) -> Result<T, String>
+pub(crate) async fn on_pool<T, F>(db: Database, f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce(Database) -> Result<T, String> + Send + 'static,
@@ -607,7 +607,7 @@ pub async fn code_session_fork(
     let wt = git::add_fork_worktree_in(
         &place,
         &source.root,
-        &code_sessions::fork_title(&source.title),
+        &crate::db::code_sessions::fork_title(&source.title),
     )
     .await?;
     let (root, path) = (wt.root.clone(), wt.path.clone());
@@ -934,17 +934,9 @@ pub async fn db_github_request_cursor_set(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::Connection;
-    use std::sync::{Arc, Mutex};
 
     fn test_db() -> Database {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-        let db = Database {
-            conn: Arc::new(Mutex::new(conn)),
-        };
-        db.migrate().unwrap();
-        db
+        Database::open_in_memory()
     }
 
     #[test]

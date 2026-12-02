@@ -154,11 +154,6 @@ pub async fn synthesize(
     }
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    b.get(at..at + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
-
 /// A WAV whose sizes match its bytes: a streamed answer may leave them as
 /// placeholders. Errors when it is not a PCM WAV at all.
 pub fn fix_wav(mut wav: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -169,28 +164,7 @@ pub fn fix_wav(mut wav: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(wav)
 }
 
-/// A PCM WAV's length in seconds.
-pub fn wav_seconds(wav: &[u8]) -> f64 {
-    let mut at = 12;
-    let (mut rate, mut block) = (0u32, 0u32);
-    while at + 8 <= wav.len() {
-        let size = u32_at(wav, at + 4).unwrap_or(0);
-        match &wav[at..at + 4] {
-            b"fmt " => {
-                rate = u32_at(wav, at + 12).unwrap_or(0);
-                block = wav
-                    .get(at + 20..at + 22)
-                    .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]) as u32);
-            }
-            b"data" if rate > 0 && block > 0 => {
-                return f64::from(size) / f64::from(rate * block);
-            }
-            _ => {}
-        }
-        at += 8 + size as usize + (size as usize & 1);
-    }
-    0.0
-}
+pub use crate::audio::wav_seconds;
 
 /// One take in the audio cache.
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -342,6 +316,11 @@ pub async fn speech_server_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+        b.get(at..at + 4)
+            .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    }
     use axum::http::{HeaderMap, StatusCode};
     use std::sync::{Arc, Mutex};
 

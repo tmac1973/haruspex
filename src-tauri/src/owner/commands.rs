@@ -82,7 +82,7 @@ fn status(api: &OwnerApi) -> OwnerApiStatus {
             bind_all: r.bind_all,
             hostname: super::trust::system_hostname(),
             address: Some(if r.bind_all {
-                crate::remote::link::lan_address()
+                crate::net_auth::lan_address()
                     .map(|ip| ip.to_string())
                     .unwrap_or_else(|| "127.0.0.1".into())
             } else {
@@ -108,33 +108,16 @@ fn set_engine(app: &AppHandle, on: bool) {
     }
 }
 
-/// Start, restart or stop the API to match `config`, and say over mDNS that
-/// it's here while it listens on every network (`peers/mdns.rs`).
-#[tauri::command]
-pub async fn owner_api_apply(
-    app: AppHandle,
+pub async fn apply_with_extra_host(
+    app: &AppHandle,
     config: OwnerApiConfig,
+    guest_extra_host: Option<String>,
 ) -> Result<OwnerApiStatus, String> {
-    let result = apply(&app, config).await;
-    let mdns = app.state::<crate::peers::mdns::Mdns>();
-    match result
-        .as_ref()
-        .ok()
-        .and_then(|s| s.port.filter(|_| s.bind_all))
-    {
-        Some(port) => mdns.advertise(&app.state::<OwnerApi>().identity(), port),
-        None => mdns.unadvertise(),
-    }
-    result
-}
-
-async fn apply(app: &AppHandle, config: OwnerApiConfig) -> Result<OwnerApiStatus, String> {
     let api = app.state::<OwnerApi>();
     // Who may connect changes in place: no restart, nobody dropped.
     api.trust.set(config.access.clone());
     let identity = if config.enabled {
-        let guest_chat = app.state::<crate::remote::RemoteServer>().trust().access();
-        let extras: Vec<&str> = [&config.access.extra_host, &guest_chat.extra_host]
+        let extras: Vec<&str> = [&config.access.extra_host, &guest_extra_host]
             .into_iter()
             .flatten()
             .map(String::as_str)

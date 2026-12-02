@@ -9,7 +9,6 @@ use super::{sweep_orphans, MAX_AUDIO_BYTES};
 use crate::blob_cache::{self, hash_bytes, is_valid_hash};
 use crate::db::{AudioRow, Database};
 use crate::http_util::{stream_to_file, DownloadError};
-use crate::video::binaries::{self, BinaryOverrides, Tool};
 use log::debug;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -51,7 +50,7 @@ pub async fn audio_store_url(
 ) -> Result<StoredAudio, String> {
     let dir = cache_dir(&app)?;
     let fetched = download(
-        crate::comfy::lan_client(),
+        crate::http_util::lan_client(),
         &url,
         api_key.as_deref().unwrap_or(""),
         &dir,
@@ -401,124 +400,8 @@ pub fn store_bytes_titled(
     })
 }
 
-/// Keep an audio file the user dropped on a composer, so a music tool can
-/// name it by its `haruspex-audio://` URL. The path is read here, not in
-/// the webview, and is not scoped to the working folder: the user chose the
-/// file. The type comes from the extension. WMA, M4A, AAC and Opus, which
-/// neither the webviews nor the music servers all read, are converted to
-/// FLAC (MP3 when that is too large) with the ffmpeg the video tools find
-/// (`overrides` are the paths in Settings → Video editing).
-#[tauri::command]
-pub async fn audio_store_dropped(
-    app: AppHandle,
-    db: State<'_, Database>,
-    path: String,
-    conversation_id: Option<String>,
-    code_session_id: Option<String>,
-    overrides: Option<BinaryOverrides>,
-) -> Result<StoredAudio, String> {
-    let dir = cache_dir(&app)?;
-    let path = Path::new(&path);
-    if !converts_on_drop(path) {
-        return store_dropped(
-            &db,
-            &dir,
-            path,
-            conversation_id.as_deref(),
-            code_session_id.as_deref(),
-        );
-    }
-    let found = binaries::resolve(&overrides.unwrap_or_default()).await;
-    let Some(ffmpeg) = found.get(Tool::Ffmpeg) else {
-        return Err(
-            "Converting this file needs ffmpeg, which was not found. See Settings → Video editing."
-                .into(),
-        );
-    };
-    let (bytes, mime) = convert_dropped(&ffmpeg.path, path, &dir, MAX_AUDIO_BYTES).await?;
-    store_bytes(
-        &db,
-        &dir,
-        &bytes,
-        mime,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
-    )
-}
-
-/// Whether a dropped file is one ffmpeg converts before it is stored.
-fn converts_on_drop(path: &Path) -> bool {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    CONVERTED_ON_DROP.contains(&ext.to_ascii_lowercase().as_str())
-}
-
-const CONVERTED_ON_DROP: [&str; 4] = ["wma", "m4a", "aac", "opus"];
-
-/// How long converting one dropped file may take.
-const CONVERT_TIMEOUT: Duration = Duration::from_secs(2 * 60);
-
-/// The 320 kbps MP3 a dropped file becomes when its FLAC is over the cache
-/// limit: about 2.4 MB a minute, against FLAC's 5 to 9.
-const MP3_FALLBACK: [&str; 6] = ["-c:a", "libmp3lame", "-b:a", "320k", "-f", "mp3"];
-
-/// `path` as stereo FLAC, or as MP3 when the FLAC is over `limit` bytes,
-/// with the type it is in.
-pub async fn convert_dropped(
-    ffmpeg: &str,
-    path: &Path,
-    dir: &Path,
-    limit: u64,
-) -> Result<(Vec<u8>, &'static str), String> {
-    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
-        return Err("The dropped file could not be found.".into());
-    }
-    let flac = run_ffmpeg(ffmpeg, path, dir, &["-c:a", "flac", "-f", "flac"]).await?;
-    if flac.len() as u64 <= limit {
-        return Ok((flac, "audio/flac"));
-    }
-    let mp3 = run_ffmpeg(ffmpeg, path, dir, &MP3_FALLBACK).await?;
-    Ok((mp3, "audio/mpeg"))
-}
-
-/// `path`'s first audio stream in stereo, encoded by `codec` (ffmpeg's
-/// arguments), by way of a file in `dir`: FLAC and MP3 written to a pipe
-/// lack their length, which the player then can't show.
-async fn run_ffmpeg(
-    ffmpeg: &str,
-    path: &Path,
-    dir: &Path,
-    codec: &[&str],
-) -> Result<Vec<u8>, String> {
-    let out = dir.join(temp_name());
-    let mut cmd = tokio::process::Command::new(ffmpeg);
-    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-map", "0:a:0", "-vn", "-ac", "2"])
-        .args(codec)
-        .arg("-y")
-        .arg(&out)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    crate::video::prepare_child(&mut cmd);
-    let run = tokio::time::timeout(CONVERT_TIMEOUT, cmd.output()).await;
-    let result = match run {
-        Err(_) => Err("Converting the file took too long.".to_string()),
-        Ok(Err(e)) => Err(format!("Could not run ffmpeg: {e}")),
-        Ok(Ok(o)) if !o.status.success() => {
-            let err = String::from_utf8_lossy(&o.stderr);
-            let line = err.lines().last().unwrap_or("").trim();
-            Err(format!("ffmpeg could not convert the file: {line}"))
-        }
-        Ok(Ok(_)) => {
-            std::fs::read(&out).map_err(|e| format!("Could not read the converted file: {e}"))
-        }
-    };
-    let _ = std::fs::remove_file(&out);
-    result
-}
-
 /// The audio type a dropped file's extension names, or None.
-fn dropped_mime(path: &Path) -> Option<&'static str> {
+pub(crate) fn dropped_mime(path: &Path) -> Option<&'static str> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
         "mp3" => Some("audio/mpeg"),
@@ -552,69 +435,6 @@ pub fn store_dropped(
     }
     let bytes = std::fs::read(path).map_err(|e| format!("Could not read the file: {e}"))?;
     store_bytes(db, dir, &bytes, mime, conversation_id, code_session_id)
-}
-
-/// A sound or video file in the working folder, kept in the audio cache and
-/// linked to the chat or Code session: what `generate_video` sends as a
-/// speaking clip's speech. A format the cache doesn't keep (`.m4a`, a
-/// video's sound) is converted to WAV first.
-#[tauri::command]
-pub async fn audio_cache_import(
-    app: AppHandle,
-    db: State<'_, Database>,
-    working_dir: String,
-    path: String,
-    conversation_id: Option<String>,
-    code_session_id: Option<String>,
-    overrides: crate::video::binaries::BinaryOverrides,
-) -> Result<StoredAudio, String> {
-    let file = crate::fs_tools::resolve_in_workdir(Path::new(&working_dir), &path)?;
-    if !file.is_file() {
-        return Err(format!(
-            "No file named {} in the working folder.",
-            path.trim()
-        ));
-    }
-    let dir = cache_dir(&app)?;
-    if dropped_mime(&file).is_some() {
-        return store_dropped(
-            &db,
-            &dir,
-            &file,
-            conversation_id.as_deref(),
-            code_session_id.as_deref(),
-        );
-    }
-    let found = crate::video::binaries::resolve(&overrides).await;
-    let ffmpeg = found.require(crate::video::binaries::Tool::Ffmpeg)?;
-    let temp = dir.join(temp_name());
-    let mut cmd = tokio::process::Command::new(ffmpeg);
-    cmd.args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
-        .arg(&file)
-        .args(["-vn", "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "wav"])
-        .arg(&temp)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true);
-    crate::video::prepare_child(&mut cmd);
-    let out = cmd
-        .output()
-        .await
-        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
-    if !out.status.success() {
-        let _ = std::fs::remove_file(&temp);
-        return Err(format!("{} has no sound Haruspex can read.", path.trim()));
-    }
-    store_file(
-        &db,
-        &dir,
-        &temp,
-        "audio/wav",
-        None,
-        None,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
-    )
-    .await
 }
 
 /// The audio a chat's or Code session's messages show by hash, linked to it
@@ -1039,65 +859,6 @@ mod tests {
         let folder = src.join("album.wav");
         std::fs::create_dir(&folder).unwrap();
         assert!(store_dropped(&db, &dir, &folder, None, None).is_err());
-    }
-
-    #[test]
-    fn only_formats_the_cache_cannot_play_are_converted() {
-        for name in ["a.wma", "b.M4A", "c.aac", "d.opus"] {
-            assert!(converts_on_drop(Path::new(name)), "{name}");
-        }
-        for name in ["a.mp3", "b.flac", "c.ogg", "d.wav", "notes.txt", "wma"] {
-            assert!(!converts_on_drop(Path::new(name)), "{name}");
-        }
-    }
-
-    /// Needs an ffmpeg on PATH; skipped where there is none.
-    #[tokio::test]
-    async fn a_dropped_aac_becomes_flac_or_mp3_when_that_is_too_large() {
-        let Some(ffmpeg) = binaries::resolve(&BinaryOverrides::default()).await.ffmpeg else {
-            return;
-        };
-        let (_db, dir) = setup("audio-convert");
-        let src = temp_dir("audio-convert-src");
-        // ADTS, not M4A: the bundled ffmpeg has no MP4 muxer.
-        let aac = src.join("tone.aac");
-        let made = tokio::process::Command::new(&ffmpeg.path)
-            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i"])
-            .args([
-                "sine=frequency=440:duration=1",
-                "-c:a",
-                "aac",
-                "-f",
-                "adts",
-                "-y",
-            ])
-            .arg(&aac)
-            .status()
-            .await
-            .unwrap();
-        assert!(made.success());
-        let (flac, mime) = convert_dropped(&ffmpeg.path, &aac, &dir, MAX_AUDIO_BYTES)
-            .await
-            .unwrap();
-        assert_eq!((&flac[..4], mime), (&b"fLaC"[..], "audio/flac"));
-        let (mp3, mime) = convert_dropped(&ffmpeg.path, &aac, &dir, 1000)
-            .await
-            .unwrap();
-        assert_eq!(mime, "audio/mpeg");
-        assert!(mp3.starts_with(b"ID3") || mp3[0] == 0xff, "an MP3");
-        assert!(mp3.len() < flac.len());
-        assert_eq!(files(&dir), 0, "no temp file left");
-
-        let text = src.join("notes.wma");
-        std::fs::write(&text, b"not audio").unwrap();
-        let max = MAX_AUDIO_BYTES;
-        assert!(convert_dropped(&ffmpeg.path, &text, &dir, max)
-            .await
-            .is_err());
-        let gone = src.join("gone.wma");
-        assert!(convert_dropped(&ffmpeg.path, &gone, &dir, max)
-            .await
-            .is_err());
     }
 
     #[tokio::test]

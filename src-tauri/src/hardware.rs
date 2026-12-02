@@ -152,26 +152,10 @@ fn tier_lookup<T: Copy>(table: &[(u64, T)], vram_mb: u64) -> T {
         .expect("tier table must end with a u64::MAX sentinel")
 }
 
+use crate::model_fit::memory_bytes;
 /// Installed system RAM in bytes. Cheap: reads memory counters only, unlike
 /// [`detect_hardware`], which also probes the GPU.
-pub fn total_ram_bytes() -> u64 {
-    memory_bytes().0
-}
-
-/// Installed and available RAM in bytes; zeros, as on a platform sysinfo
-/// can't read, when it can't be asked.
-fn memory_bytes() -> (u64, u64) {
-    match sysinfo::System::new() {
-        Ok(mut sys) => {
-            sys.refresh_memory();
-            (sys.total_memory(), sys.available_memory())
-        }
-        Err(e) => {
-            log::warn!("could not read system memory: {e}");
-            (0, 0)
-        }
-    }
-}
+pub use crate::model_fit::total_ram_bytes;
 
 /// What the hardware step recommends for one GPU.
 #[derive(Debug, PartialEq)]
@@ -779,7 +763,7 @@ fn get_windows_gpu_info() -> (Option<String>, Option<u64>) {
 fn run_powershell(script: &str) -> Option<std::process::Output> {
     let mut cmd = std::process::Command::new("powershell");
     cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
-    crate::shell::platform::apply_no_window(&mut cmd);
+    crate::process_util::apply_no_window(&mut cmd);
     cmd.output().ok()
 }
 
