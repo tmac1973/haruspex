@@ -818,7 +818,7 @@ const RAM_RESERVE_BYTES: u64 = 6 * 1024 * 1024 * 1024;
 /// `total_ram` bytes: everything but [`RAM_RESERVE_BYTES`] and the largest
 /// prompt cache we ever ask for.
 pub fn ram_offload_budget(total_ram: u64) -> u64 {
-    let cache = crate::server::CACHE_RAM_MAX_MIB as u64 * 1024 * 1024;
+    let cache = crate::model_fit::CACHE_RAM_MAX_MIB as u64 * 1024 * 1024;
     total_ram.saturating_sub(RAM_RESERVE_BYTES + cache)
 }
 
@@ -1750,11 +1750,13 @@ fn fit_options(
     kv_cache_quant: Option<String>,
 ) -> FitOptions {
     FitOptions {
-        parallel: parallel.unwrap_or(1).clamp(1, crate::server::MAX_PARALLEL),
+        parallel: parallel
+            .unwrap_or(1)
+            .clamp(1, crate::model_fit::MAX_PARALLEL),
         mtp_enabled: mtp.unwrap_or(true),
         mmproj_on_cpu: mmproj_on_cpu.unwrap_or(false),
         ram_budget_bytes: if ram_offload.unwrap_or(false) {
-            ram_offload_budget(crate::hardware::total_ram_bytes())
+            ram_offload_budget(crate::model_fit::total_ram_bytes())
         } else {
             0
         },
@@ -2040,21 +2042,6 @@ pub async fn whisper_vad_model_download(
         .await?;
     info!("Whisper VAD model downloaded");
     Ok(final_path.to_string_lossy().to_string())
-}
-
-/// Delete large-v3-turbo, stopping the video whisper-server first.
-#[tauri::command]
-pub async fn whisper_video_model_delete(
-    state: tauri::State<'_, ModelManager>,
-    video: tauri::State<'_, crate::whisper::VideoWhisper>,
-) -> Result<(), String> {
-    let _ = video.0.stop().await;
-    let path = state.models_dir().join("whisper").join(WHISPER_VIDEO_MODEL);
-    match fs::remove_file(&path).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Failed to delete the transcription model: {e}")),
-    }
 }
 
 #[cfg(test)]

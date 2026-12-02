@@ -2,7 +2,7 @@
 	/** Home's Weather card: now, today and tomorrow for one place, from Open-Meteo. */
 	import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
 	import { weatherLabel, type DayForecast, type WeatherResult } from '#lib/home/weather.ts';
-	import { getCardError } from '#lib/home/fetchedCards.svelte.ts';
+	import { getCardError } from '#lib/home/fetchedCardState.svelte.ts';
 
 	let { card }: { card: HomeCard } = $props();
 

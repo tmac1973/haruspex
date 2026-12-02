@@ -535,7 +535,7 @@ impl Database {
         })
     }
 
-    fn migrate(&self) -> Result<(), String> {
+    pub(crate) fn migrate(&self) -> Result<(), String> {
         let conn = self.conn();
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS conversations (
@@ -1491,8 +1491,7 @@ mod camera_events;
 mod code_checkpoints;
 mod code_notices;
 mod code_session_prs;
-mod code_sessions;
-mod commands;
+pub mod code_sessions;
 mod conversations;
 mod email_requests;
 mod github_requests;
@@ -1500,19 +1499,19 @@ mod home_cards;
 mod images;
 mod jobs;
 mod memories;
-mod memory_commands;
 mod notebook_backup;
-mod notebook_commands;
-mod notebook_revisions;
-mod notebook_rows;
-mod notebook_search;
-mod notebook_semantic;
-mod notebooks;
+pub mod notebook_revisions;
+pub mod notebook_rows;
+pub mod notebook_search;
+pub mod notebook_semantic;
+pub mod notebooks;
 mod peer_lists;
 mod prompts;
 mod runs;
 mod stats;
 mod tasks;
+pub mod types;
+pub mod vector;
 
 pub use api_key_refs::ApiKeyReference;
 pub use audio::AudioRow;
@@ -1521,16 +1520,13 @@ pub use code_checkpoints::{CheckpointBefore, CheckpointRow};
 pub use code_notices::StoredNotice;
 pub use code_session_prs::{CodeSessionPr, CodeSessionPrPatch};
 pub use code_sessions::{CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary};
-pub use commands::*;
 pub use email_requests::{EmailRequestPatch, EmailRequestRow, NewEmailRequest};
 pub use github_requests::{
     GitHubRequestPatch, GitHubRequestPruned, GitHubRequestRow, NewGitHubRequest,
 };
 pub use home_cards::{HomeCard, RecentRun};
 pub use images::ImageRow;
-pub use memory_commands::*;
 pub use notebook_backup::{BackupNotebook, RestoreCounts, RestoreMode};
-pub use notebook_commands::*;
 #[cfg(test)]
 pub use notebooks::NewCard;
 pub use peer_lists::PeerLists;

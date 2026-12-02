@@ -2,17 +2,6 @@
 import type { CheckState } from "./CheckState";
 
 /**
- * One check on the PR's head commit: a CI job (check run) or a commit
- * status. The newest run of each name only: a re-run replaces the old one.
+ * One check on the PR's head commit: a CI job (check run) or a commit status.
  */
-export type PrCheck = { name: string, state: CheckState, 
-/**
- * A required check of the base branch. Always false over MCP, whose
- * replies don't say.
- */
-required: boolean, 
-/**
- * The Actions run and job, for its log. None for a commit status or a
- * check from another app.
- */
-run_id: number | null, job_id: number | null, url: string | null, };
+export type PrCheck = { name: string, state: CheckState, required: boolean, run_id: number | null, job_id: number | null, url: string | null, };

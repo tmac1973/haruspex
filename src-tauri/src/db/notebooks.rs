@@ -852,7 +852,7 @@ impl Database {
     pub fn notebook_link_status_save(
         &self,
         notebook_id: &str,
-        results: &[crate::notebook_links::LinkStatus],
+        results: &[super::types::LinkStatus],
     ) -> Result<(), String> {
         let mut conn = self.conn();
         let tx = conn.transaction().map_err(db_err("Transaction"))?;
@@ -883,7 +883,7 @@ impl Database {
     pub fn notebook_link_status_get(
         &self,
         notebook_id: &str,
-    ) -> Result<Vec<crate::notebook_links::LinkStatus>, String> {
+    ) -> Result<Vec<super::types::LinkStatus>, String> {
         let conn = self.conn();
         let mut stmt = conn
             .prepare("SELECT url, ok, status FROM notebook_link_status WHERE notebook_id = ?1")
@@ -891,7 +891,7 @@ impl Database {
         let rows = stmt
             .query_map(params![notebook_id], |r| {
                 let ok: i64 = r.get(1)?;
-                Ok(crate::notebook_links::LinkStatus {
+                Ok(super::types::LinkStatus {
                     url: r.get(0)?,
                     state: match ok {
                         1 => "ok",

@@ -4,6 +4,29 @@
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
+/// Strip Windows's verbatim drive prefix (`\\?\C:\…` → `C:\…`) so paths
+/// canonicalized by `std::fs::canonicalize` stay readable and compare equal
+/// to user-supplied paths. No-op on non-verbatim and Unix paths.
+pub fn strip_verbatim(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Copy `from` to `to`, syncing to disk and removing a partial `to` on error.
+pub(crate) fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut src = std::fs::File::open(from)?;
+    let mut dst = std::fs::File::create(to)?;
+    let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
+    if copied.is_err() {
+        drop(dst);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
 /// Write `value` to `path` as JSON, atomically (see `write_atomic`). The error
 /// names the path, for the caller to log.
 pub fn save_json<T: Serialize + ?Sized>(

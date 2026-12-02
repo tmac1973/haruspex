@@ -132,18 +132,11 @@ const REJECTED_BODY_MAX: usize = 4000;
 /// The no-proxy LAN client, for other code that talks to the same servers
 /// (`audio_cache` downloads the songs a server made).
 pub(crate) fn lan_client() -> &'static reqwest::Client {
-    client()
+    crate::http_util::lan_client()
 }
 
 fn client() -> &'static reqwest::Client {
-    static C: OnceLock<reqwest::Client> = OnceLock::new();
-    C.get_or_init(|| {
-        reqwest::Client::builder()
-            .no_proxy()
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .expect("a client with no proxy and a connect timeout builds")
-    })
+    crate::http_util::lan_client()
 }
 
 /// In-flight calls and open sockets, by id, so either can be stopped.

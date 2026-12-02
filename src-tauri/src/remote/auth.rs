@@ -20,20 +20,7 @@ pub const TOKEN_QUERY_KEY: &str = "t";
 /// The realistic threat model here does not include a timing oracle on a LAN,
 /// but a token comparison is exactly the place where "realistically fine" ages
 /// badly, and the constant-time version is four lines.
-pub fn token_matches(expected: &str, provided: &str) -> bool {
-    let expected = expected.as_bytes();
-    let provided = provided.as_bytes();
-    // Length is not secret; comparing different-length inputs byte-wise below
-    // would read past the shorter one.
-    if expected.len() != provided.len() || expected.is_empty() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (a, b) in expected.iter().zip(provided.iter()) {
-        diff |= a ^ b;
-    }
-    diff == 0
-}
+pub use crate::net_auth::token_matches;
 
 /// The cookie a guest's browser keeps after opening a valid link, so the page
 /// still works from a bookmark or a home-screen shortcut, which never carry

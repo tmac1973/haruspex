@@ -4,13 +4,4 @@ import type { CommentKind } from "./CommentKind";
 /**
  * A comment someone left on the PR.
  */
-export type PrComment = { 
-/**
- * Its URL, which both backends give and which never changes; the two
- * backends' own ids differ.
- */
-id: string, 
-/**
- * The login, without the `[bot]` some replies add.
- */
-author: string, is_bot: boolean, body: string, url: string, created_at: string, kind: CommentKind, };
+export type PrComment = { id: string, author: string, is_bot: boolean, body: string, url: string, created_at: string, kind: CommentKind, };

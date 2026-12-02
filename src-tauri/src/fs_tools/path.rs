@@ -5,7 +5,7 @@
 //! commands, and the python-lint helper all consume the same primitive.
 
 use super::fuzzy::{apply_edit, EditResult};
-use crate::code_tools::wsl;
+use crate::wsl_path as wsl;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -196,13 +196,7 @@ fn resolve_in_scratch(rel_path: &str) -> Option<PathBuf> {
 /// (`\\?\C:\proj` → `C:\proj`), as people and tools spell it; what
 /// `std::fs::canonicalize` returns there. Anything else, and every path
 /// off Windows, is unchanged.
-pub fn strip_verbatim(path: &Path) -> PathBuf {
-    let s = path.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
-        _ => path.to_path_buf(),
-    }
-}
+pub use crate::file_util::strip_verbatim;
 
 /// Resolve a path whose trailing components may not exist yet.
 ///
@@ -257,7 +251,7 @@ pub(crate) fn workdir_path(workdir: &str) -> Result<PathBuf, String> {
 /// (and any missing ancestors) instead of erroring when it doesn't exist
 /// yet. A fresh chat's workdir is only materialized on first write, so
 /// every fs_write_* / download command starts here.
-pub(super) fn workdir_path_for_write(workdir: &str) -> Result<PathBuf, String> {
+pub(crate) fn workdir_path_for_write(workdir: &str) -> Result<PathBuf, String> {
     refuse_bare_linux_workdir(workdir)?;
     let path = PathBuf::from(workdir);
     // A WSL session's folder is the user's project: never conjured.
@@ -299,7 +293,7 @@ fn refuse_bare_linux_workdir(workdir: &str) -> Result<(), String> {
 /// tool result. The message is phrased so the model understands it's
 /// expected to stop and ask the user rather than silently retry with a
 /// different name.
-pub(super) fn refuse_if_exists(
+pub(crate) fn refuse_if_exists(
     resolved: &Path,
     overwrite: Option<bool>,
     rel_path: &str,
@@ -504,7 +498,7 @@ pub(super) async fn stat_within(
 ///
 /// Shared by every writer in this module (text, pdf, docx, xlsx, odt, pptx,
 /// odp), so the atomicity guarantee in [`write_atomic`] reaches all of them.
-pub(super) async fn write_bytes_to_workdir(resolved: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) async fn write_bytes_to_workdir(resolved: &Path, bytes: &[u8]) -> Result<(), String> {
     ensure_parent_dir(resolved).await?;
     write_atomic(resolved, bytes).await
 }

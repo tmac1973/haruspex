@@ -2,8 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({ call: vi.fn(), notice: vi.fn() }));
 
-vi.mock('#lib/home/github.ts', () => ({
+vi.mock('#lib/github/mcp.ts', () => ({
 	callGitHubTool: m.call,
+	issueOf: <T>(reply: unknown) => {
+		const wrapped = (reply as { issue?: unknown } | null)?.issue;
+		return (wrapped && typeof wrapped === 'object' ? wrapped : reply) as T;
+	},
 	serverNotice: m.notice
 }));
 

@@ -3,8 +3,8 @@
 //! Haruspex's own replies, holds a thread's history for follow-ups, and feeds
 //! Home's Email requests card.
 
+use super::types::AuthResults;
 use super::*;
-use crate::integrations::email::auth_results::AuthResults;
 use rusqlite::{params, OptionalExtension};
 
 /// The states a request moves through. Open ones are the first three.

@@ -28,13 +28,13 @@ import type {
 	MusicRequest,
 	MusicResult
 } from '#lib/music/types.ts';
-import { audioSrc } from '#lib/audio/url.ts';
 import { measureSong, type MeasureSong } from '#lib/agent/tools/_musicSource.ts';
 import type { StoredAudio } from '#lib/ipc/gen/StoredAudio.ts';
 import { taskOwner } from '#lib/tasks/notices.ts';
 import { upsertTask } from '#lib/tasks/store.svelte.ts';
 import type { BackgroundTask } from '#lib/tasks/types.ts';
-import { NOT_SAVED_LINE } from '#lib/agent/tools/_imageAnswer.ts';
+import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicAnswer.ts';
+export { musicAnswerText, songUrl, type MusicTaskResult };
 
 /** A `music` task's spec. Every song in `request` is named by its audio-cache hash. */
 export interface MusicTaskSpec {
@@ -46,23 +46,6 @@ export interface MusicTaskSpec {
 	save: SaveTarget | null;
 	conversationId: string | null;
 	codeSessionId: string | null;
-}
-
-/** A `music` task's result, from which its notice and its card are made. */
-export interface MusicTaskResult {
-	hash: string;
-	mime: string;
-	title: string;
-	durationSec: number;
-	seed: number;
-	model: string;
-	/** Which backend made it; absent from a task finished before it was kept. */
-	servedBy?: string;
-	bpm?: number;
-	key?: string;
-	notes: string[];
-	/** How saving went, as the answer says it; null when nothing was saved. */
-	saved: string | null;
 }
 
 export interface MusicJobEnv {
@@ -98,37 +81,6 @@ export async function measuredSong(
 				]
 			: []
 	};
-}
-
-/** What a song's answer says about it. */
-type SongFacts = Pick<MusicResult, 'durationSec' | 'bpm' | 'key' | 'seed'> & { servedBy?: string };
-
-/** What a song's answer says about it: its length, tempo, key, seed and backend. */
-function summary(made: SongFacts, title: string) {
-	const facts = [
-		`${Math.round(made.durationSec)} s`,
-		made.bpm ? `${made.bpm} bpm` : '',
-		made.key ?? '',
-		`seed ${made.seed}`,
-		made.servedBy ? `backend: ${made.servedBy}` : ''
-	].filter(Boolean);
-	return `Made "${title}" (${facts.join(', ')}).`;
-}
-
-/**
- * The answer for a finished song, the same from the tool and from a
- * background task's notice: what was made, the player line to place, how
- * saving went, and what was changed on the way.
- */
-export function musicAnswerText(o: {
-	made: SongFacts & Pick<MusicResult, 'url'>;
-	title: string;
-	saved: string | null;
-	notes: string[];
-}): string {
-	const lines = [summary(o.made, o.title), `Put ![${o.title}](${o.made.url}) in your answer.`];
-	lines.push(o.saved ?? NOT_SAVED_LINE);
-	return [...lines, ...o.notes].join(' ');
 }
 
 /** The answer's line for a save: written, or why not. */
@@ -205,10 +157,6 @@ export async function runMusicJob(
 }
 
 /** The URL a finished task's song plays from. */
-export function songUrl(r: MusicTaskResult): string {
-	return audioSrc(r.hash) ?? '';
-}
-
 /** A song named by hash, put in the audio cache first when it is still bytes. */
 export async function hashedSong(input: MusicInput, ctx: ToolContext): Promise<MusicInput> {
 	if ('hash' in input) return input;

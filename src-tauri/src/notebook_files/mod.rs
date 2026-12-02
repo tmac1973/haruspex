@@ -4,6 +4,7 @@
 //! of one refers to it; `sweep` removes the rest at startup.
 
 pub mod backup;
+pub mod commands;
 pub mod protocol;
 pub mod transfer;
 pub mod work;

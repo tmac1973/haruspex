@@ -400,6 +400,24 @@ pub async fn transcribe_audio(
     state.transcribe(audio).await
 }
 
+/// Delete large-v3-turbo, stopping the video whisper-server first.
+#[tauri::command]
+pub async fn whisper_video_model_delete(
+    state: tauri::State<'_, crate::models::ModelManager>,
+    video: tauri::State<'_, VideoWhisper>,
+) -> Result<(), String> {
+    let _ = video.0.stop().await;
+    let path = state
+        .models_dir()
+        .join("whisper")
+        .join(crate::models::WHISPER_VIDEO_MODEL);
+    match tokio::fs::remove_file(&path).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Failed to delete the transcription model: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -18,7 +18,6 @@
 //! exists but does not run (a wrong architecture, a broken symlink) is
 //! reported as not found, with a hint, rather than failing on first use.
 
-use crate::runtimes::exe_name;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -157,43 +156,9 @@ fn not_found(tool: Tool) -> String {
     )
 }
 
-/// Whether `path` is a file this user may run.
-fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        meta.is_file()
-    }
-}
-
-/// The first directory in `dirs` holding an executable `name`.
-fn which_in(dirs: impl IntoIterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
-    let file = exe_name(name);
-    dirs.into_iter()
-        .map(|dir| dir.join(&file))
-        .find(|candidate| is_executable(candidate))
-}
-
-/// The first of `names` found in `dirs`. Every directory is searched for one
-/// name before the next name is tried.
-pub(crate) fn which_any(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
-    names
-        .iter()
-        .find_map(|name| which_in(dirs.iter().cloned(), name))
-}
-
-pub(crate) fn path_dirs() -> Vec<PathBuf> {
-    std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default()
-}
+#[cfg(test)]
+use crate::process_util::{exe_name, which_in};
+pub(crate) use crate::process_util::{path_dirs, which_any};
 
 /// Where Shotcut and Kdenlive installs keep their binaries, beyond PATH.
 /// Flatpak and Snap installs aren't here: their melt only runs inside the

@@ -2,7 +2,6 @@
 //! get it onto a phone without typing it.
 
 use serde::Serialize;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 /// The address to put in the shareable link.
 ///
@@ -16,26 +15,7 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 /// beats walking every interface and guessing, which gets VPN adapters, Docker
 /// bridges and Hyper-V switches wrong in a way that is invisible until a guest
 /// says "it doesn't load".
-pub fn lan_address() -> Option<IpAddr> {
-    for probe in ["8.8.8.8:80", "1.1.1.1:80"] {
-        let Ok(socket) = UdpSocket::bind("0.0.0.0:0") else {
-            continue;
-        };
-        let Ok(target) = probe.parse::<SocketAddr>() else {
-            continue;
-        };
-        if socket.connect(target).is_err() {
-            continue;
-        }
-        if let Ok(addr) = socket.local_addr() {
-            let ip = addr.ip();
-            if !ip.is_loopback() && !ip.is_unspecified() {
-                return Some(ip);
-            }
-        }
-    }
-    None
-}
+pub use crate::net_auth::lan_address;
 
 /// A QR code as a square of dark/light modules.
 ///

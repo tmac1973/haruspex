@@ -31,16 +31,7 @@ pub mod transcribe;
 /// refuses chmod (TrueNAS NFS with an ACL, say) fails it with EPERM after the
 /// file is made, leaving an empty `to` — or, over an existing file, an emptied
 /// one. Episodes live on shares like that.
-pub(crate) fn copy_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    let mut src = std::fs::File::open(from)?;
-    let mut dst = std::fs::File::create(to)?;
-    let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());
-    if copied.is_err() {
-        drop(dst);
-        let _ = std::fs::remove_file(to);
-    }
-    copied
-}
+pub(crate) use crate::file_util::copy_file;
 
 /// Ready a spawned ffmpeg, ffprobe or melt: undo an AppImage's environment,
 /// whose bundled libraries stop the system ffmpeg starting; give a bundled
@@ -48,11 +39,7 @@ pub(crate) fn copy_file(from: &std::path::Path, to: &std::path::Path) -> std::io
 /// it can't take them away again); and hide the console window it would open
 /// on Windows. Every spawn of the three, cameras' and the audio cache's
 /// included, comes through here.
-pub(crate) fn prepare_child(cmd: &mut tokio::process::Command) {
-    crate::env_util::sanitize_appimage_env(cmd.as_std_mut());
-    crate::media_env::apply(cmd.as_std_mut());
-    crate::shell::platform::apply_no_window(cmd.as_std_mut());
-}
+pub(crate) use crate::media_env::prepare_child;
 
 /// A file's size and modification time in seconds (zeros when it can't be
 /// read), so a cache keyed on them misses once the file changes.

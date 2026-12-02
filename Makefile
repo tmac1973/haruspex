@@ -155,6 +155,8 @@ check: ## Run all checks (lint, format, typecheck, drift guards, test)
 	node scripts/check-ipc.mjs
 	node scripts/check-constants.mjs
 	node scripts/check-sidecar-coverage.mjs
+	node --test scripts/check-rust-cycles.test.mjs
+	node scripts/check-rust-cycles.mjs
 	npm run test
 	cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 	cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings

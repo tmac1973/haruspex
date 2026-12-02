@@ -10,8 +10,8 @@
 //! This module only ever sees vectors, which is what keeps `db` free of an
 //! ONNX dependency and lets every query here be tested with synthetic ones.
 
+use super::vector::{cosine_similarity, decode_embedding, encode_embedding, recency_factor};
 use super::*;
-use crate::memory::{cosine_similarity, decode_embedding, encode_embedding, recency_factor};
 use rusqlite::params;
 
 /// Columns every `MemoryMeta` read needs, in the order `read_meta` expects.

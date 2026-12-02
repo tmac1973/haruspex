@@ -1296,15 +1296,11 @@ pub async fn start_server(
     state.start(&app, &model_path, Some(config)).await
 }
 
-/// Most concurrent streams Settings offers.
-pub(crate) const MAX_PARALLEL: u32 = 4;
+/// Most concurrent streams Settings offers, and ceiling for the host-RAM prompt cache.
+pub(crate) use crate::model_fit::{CACHE_RAM_MAX_MIB, MAX_PARALLEL};
 
 /// `--n-gpu-layers` value that keeps every layer in VRAM.
 const ALL_GPU_LAYERS: i32 = 99;
-
-/// Ceiling for the host-RAM prompt cache. It only saves re-reading a prompt
-/// after switching between conversations, so it never earns more than this.
-pub(crate) const CACHE_RAM_MAX_MIB: u32 = 2048;
 
 /// RAM left to the OS, the webview and everything else before any goes to
 /// the prompt cache.

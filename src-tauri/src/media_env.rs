@@ -52,7 +52,7 @@ pub fn media_dir_for(binary: &Path) -> Option<PathBuf> {
 /// path handling (and MLT's) doesn't understand.
 fn dunce_canonical(p: &Path) -> PathBuf {
     match p.canonicalize() {
-        Ok(c) => crate::fs_tools::path::strip_verbatim(&c),
+        Ok(c) => crate::file_util::strip_verbatim(&c),
         Err(_) => p.to_path_buf(),
     }
 }
@@ -99,6 +99,15 @@ pub fn apply(cmd: &mut std::process::Command) {
             cmd.env(k, v);
         }
     }
+}
+
+/// Ready a spawned ffmpeg, ffprobe, melt, or LibreOffice child process: undo
+/// an AppImage's environment, apply the media bundle's libraries/plugins when
+/// running a bundled binary, and hide the console window on Windows.
+pub(crate) fn prepare_child(cmd: &mut tokio::process::Command) {
+    crate::env_util::sanitize_appimage_env(cmd.as_std_mut());
+    apply(cmd.as_std_mut());
+    crate::process_util::apply_no_window(cmd.as_std_mut());
 }
 
 /// The bundled tools the model's own commands may call.

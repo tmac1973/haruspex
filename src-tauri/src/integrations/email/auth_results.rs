@@ -6,39 +6,7 @@
 //! forgery. Nothing here decides whether a request is trusted: that is the
 //! Sent-copy check in `requests`.
 
-use serde::{Deserialize, Serialize};
-
-/// One method's outcome, as the card shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub enum AuthResult {
-    Pass,
-    /// Any result but pass or none: fail, softfail, neutral, temperror,
-    /// permerror, policy, or a DKIM pass for a domain other than the From's.
-    Fail,
-    /// The header says the method wasn't checked, or doesn't mention it.
-    None,
-    /// The message carries no `Authentication-Results` at all.
-    Absent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct AuthResults {
-    pub dkim: AuthResult,
-    pub spf: AuthResult,
-    pub dmarc: AuthResult,
-}
-
-impl AuthResults {
-    pub const ABSENT: AuthResults = AuthResults {
-        dkim: AuthResult::Absent,
-        spf: AuthResult::Absent,
-        dmarc: AuthResult::Absent,
-    };
-}
+pub use crate::db::types::{AuthResult, AuthResults};
 
 /// Parse the `Authentication-Results` values of one message, in the order
 /// they appear in it (topmost first), for a message whose From is in

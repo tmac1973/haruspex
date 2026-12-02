@@ -12,7 +12,7 @@
 		scopeLine,
 		type GitHubResult
 	} from '#lib/home/github.ts';
-	import { getCardError, getCardNotice } from '#lib/home/fetchedCards.svelte.ts';
+	import { getCardError, getCardNotice } from '#lib/home/fetchedCardState.svelte.ts';
 	import { lastActive } from '#lib/code/sessionList.ts';
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { askAbout } from '#lib/home/askAbout.ts';

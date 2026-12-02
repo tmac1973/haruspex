@@ -443,7 +443,7 @@ pub async fn audio_join(
     args.push(target.clone().into());
     ffmpeg_run(ffmpeg, &args, "Joining the speech").await?;
     let wav = std::fs::read(&target).map_err(|e| format!("Can't read the joined speech: {e}"))?;
-    Ok(crate::speech_server::wav_seconds(&wav))
+    Ok(crate::audio::wav_seconds(&wav))
 }
 
 /// The pauses in a sound file in the working folder, quieter than -35 dB

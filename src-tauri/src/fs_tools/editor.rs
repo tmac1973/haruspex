@@ -182,7 +182,7 @@ impl EditorWatches {
     /// watcher. Both feed the one debounce thread.
     fn watch_dir(&self, st: &mut State, dir: &Path) -> notify::Result<()> {
         let tx = self.events(st)?;
-        if crate::code_tools::wsl::parse_wsl_unc(&dir.to_string_lossy()).is_some() {
+        if crate::wsl_path::parse_wsl_unc(&dir.to_string_lossy()).is_some() {
             if st.poller.is_none() {
                 let config = notify::Config::default().with_poll_interval(POLL_INTERVAL);
                 st.poller = Some(PollWatcher::new(forwarder(tx), config)?);

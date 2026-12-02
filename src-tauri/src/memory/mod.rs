@@ -7,6 +7,7 @@
 //!
 //! See `plan/archive/agentic-memory/phase-01-rust-memory-core.md`.
 
+pub mod commands;
 pub mod embedder;
 
 /// Dimensionality of BGE-small-en-v1.5, the model `embedder` loads.
@@ -18,84 +19,15 @@ pub mod embedder;
 #[allow(dead_code)]
 pub const EMBEDDING_DIM: usize = 384;
 
-/// Encode a vector for the `memories.embedding` BLOB column.
-///
-/// Little-endian f32, no header: the row already records `embedding_model`,
-/// which is what tells a reader how to interpret the bytes.
-pub fn encode_embedding(v: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(v.len() * 4);
-    for f in v {
-        out.extend_from_slice(&f.to_le_bytes());
-    }
-    out
-}
-
-/// Decode a `memories.embedding` BLOB.
-///
-/// Returns None for a length that isn't a whole number of f32s — a truncated
-/// blob would otherwise decode to a shorter vector and silently score against
-/// everything as if it were a different fact.
-pub fn decode_embedding(bytes: &[u8]) -> Option<Vec<f32>> {
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    Some(
-        bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| f32::from_le_bytes(*c))
-            .collect(),
-    )
-}
-
-/// Cosine similarity, or None when the vectors can't be compared.
-///
-/// None rather than 0.0 for mismatched or zero-magnitude input: 0.0 is a
-/// legitimate score meaning "unrelated", and a caller filtering on a minimum
-/// score would silently treat corrupt rows as merely irrelevant.
-pub fn cosine_similarity(a: &[f32], b: &[f32]) -> Option<f32> {
-    if a.len() != b.len() || a.is_empty() {
-        return None;
-    }
-    let mut dot = 0.0f32;
-    let mut norm_a = 0.0f32;
-    let mut norm_b = 0.0f32;
-    for (x, y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        norm_a += x * x;
-        norm_b += y * y;
-    }
-    if norm_a <= 0.0 || norm_b <= 0.0 {
-        return None;
-    }
-    Some(dot / (norm_a.sqrt() * norm_b.sqrt()))
-}
-
-/// Milliseconds in a day, for the recency half-life below.
-const DAY_MS: f64 = 86_400_000.0;
-
-/// Half-life of the recency weighting, in days.
-const RECENCY_HALF_LIFE_DAYS: f64 = 90.0;
-
-/// Floor on the recency multiplier.
-const RECENCY_FLOOR: f64 = 0.5;
-
-/// How much a memory's age discounts its similarity score.
-///
-/// Decays from 1.0 to a floor of 0.5 with a 90-day half-life on
-/// `last_seen_at`. Recency should break ties between comparably relevant
-/// facts, never bury an old-but-true one — a floor of 0.5 means the oldest
-/// memory in the store still outranks anything half as relevant.
-pub fn recency_factor(last_seen_at_ms: i64, now_ms: i64) -> f32 {
-    let age_days = ((now_ms - last_seen_at_ms) as f64 / DAY_MS).max(0.0);
-    let decayed = 0.5f64.powf(age_days / RECENCY_HALF_LIFE_DAYS);
-    (RECENCY_FLOOR + (1.0 - RECENCY_FLOOR) * decayed) as f32
-}
+#[allow(unused_imports)]
+pub use crate::db::vector::{
+    cosine_similarity, decode_embedding, encode_embedding, recency_factor,
+};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::vector::DAY_MS;
 
     #[test]
     fn blob_codec_round_trips() {

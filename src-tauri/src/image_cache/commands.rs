@@ -511,7 +511,12 @@ pub async fn image_read_rgb(
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
     let bytes = read_cached(&db, &cache_dir(&app)?, &hash)?;
-    crate::image_engine::rgb_png(&bytes).map(tauri::ipc::Response::new)
+    {
+        use crate::image_gen::png;
+        let what = "picture to upscale";
+        png::encode_rgb(&png::decode(&bytes, what)?.to_rgb8(), what)
+    }
+    .map(tauri::ipc::Response::new)
 }
 
 /// A cached picture's bytes by hash, or why not.

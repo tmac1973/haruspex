@@ -118,7 +118,7 @@ pub(super) fn card_chunks(conn: &Connection, card_id: &str) -> Result<Vec<String
 }
 
 fn content_hash(chunks: &[String]) -> String {
-    crate::blob_cache::hash_bytes(chunks.join("\u{1e}").as_bytes())
+    crate::hash_util::sha256_bytes(chunks.join("\u{1e}").as_bytes())
 }
 
 impl Database {
@@ -198,7 +198,7 @@ impl Database {
                         i as i64,
                         notebook_id,
                         text,
-                        crate::memory::encode_embedding(v),
+                        super::vector::encode_embedding(v),
                         model,
                         hash
                     ],
@@ -255,10 +255,10 @@ impl Database {
         for row in rows {
             let (card_id, nb_id, nb_title, card_title, kind, text, blob) =
                 row.map_err(|e| format!("Search failed: {e}"))?;
-            let Some(v) = crate::memory::decode_embedding(&blob) else {
+            let Some(v) = super::vector::decode_embedding(&blob) else {
                 continue;
             };
-            let Some(sim) = crate::memory::cosine_similarity(&q, &v) else {
+            let Some(sim) = super::vector::cosine_similarity(&q, &v) else {
                 continue;
             };
             if sim < MIN_SIMILARITY {
@@ -348,7 +348,7 @@ mod tests {
                     if w.is_empty() {
                         continue;
                     }
-                    let h = crate::blob_cache::hash_bytes(w.as_bytes());
+                    let h = crate::hash_util::sha256_bytes(w.as_bytes());
                     let i = usize::from_str_radix(&h[..4], 16).unwrap() % 384;
                     v[i] += 1.0;
                 }

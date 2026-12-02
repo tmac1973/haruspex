@@ -10,7 +10,6 @@
 use crate::db::Database;
 use crate::proxy::{build_fetch_client, validate_url, with_cause, ProxyConfig};
 use futures_util::stream::{self, StreamExt};
-use serde::Serialize;
 use std::time::Duration;
 
 const PARALLEL: usize = 6;
@@ -29,14 +28,7 @@ pub enum Outcome {
     Network(String),
 }
 
-/// A link's verdict: `ok`, `broken` or `skipped`, and why.
-#[derive(Clone, Debug, PartialEq, Serialize, ts_rs::TS)]
-#[ts(export)]
-pub struct LinkStatus {
-    pub url: String,
-    pub state: String,
-    pub status: String,
-}
+pub use crate::db::types::LinkStatus;
 
 /// Turn an outcome into a verdict.
 pub fn classify(outcome: &Outcome) -> (&'static str, String) {

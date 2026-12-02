@@ -45,31 +45,7 @@ pub const MAX_SEEN_COMMENTS: usize = 500;
 
 // ── Events ──────────────────────────────────────────────────────────────
 
-/// Something about a PR that changed since the last poll.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PrEvent {
-    /// Checks that fail now and didn't on this head commit before.
-    ChecksFailed {
-        head_sha: String,
-        checks: Vec<PrCheck>,
-    },
-    /// Every check passed on the head commit.
-    ChecksPassed {
-        head_sha: String,
-    },
-    /// The PR now conflicts with its base.
-    Conflict {
-        head_sha: String,
-    },
-    /// Comments from anyone but the signed-in account, bots included.
-    Comments {
-        comments: Vec<PrComment>,
-    },
-    Merged,
-    Closed,
-}
+pub use crate::db::types::PrEvent;
 
 /// What the watcher has already reported for a PR (the row's `seen`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
