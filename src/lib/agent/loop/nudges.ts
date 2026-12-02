@@ -249,11 +249,11 @@ export class NudgeState {
 	 * thing looks like), and the answer is what was made, not claims to cite. A model asked to fetch
 	 * pages for one called the nudge unrelated to the request (#1317).
 	 */
-	needsDiversityNudge(usedTools: boolean): boolean {
+	needsDiversityNudge(usedTools: boolean, minPages = 2): boolean {
 		return (
 			usedTools &&
 			this.webSearchUsed &&
-			this.fetchedUrls.size <= 1 &&
+			this.fetchedUrls.size < minPages &&
 			!this.somethingMade &&
 			!this.diversityNudged
 		);

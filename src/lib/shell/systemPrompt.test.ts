@@ -166,3 +166,23 @@ describe("the terminal's live state", () => {
 		expect(shellTerminalNote({ currentCwd: null, recentHistory: [] })).toBeNull();
 	});
 });
+
+describe('shell system prompt — capability tier', () => {
+	const sessionContext = ctx('/bin/bash', 'bash');
+
+	it('keeps small-model search-first framing in small-lean tier', () => {
+		const prompt = String(
+			buildShellSystemPrompt({ sessionContext, capabilityTier: 'small-lean' }).content
+		);
+		expect(prompt).toContain('DEFAULT TO SEARCHING');
+		expect(prompt).toContain('you are a small model');
+	});
+
+	it('uses balanced verification framing in medium tier', () => {
+		const prompt = String(
+			buildShellSystemPrompt({ sessionContext, capabilityTier: 'medium' }).content
+		);
+		expect(prompt).toContain('SEARCH WHEN IT MATTERS');
+		expect(prompt).not.toContain('you are a small model');
+	});
+});

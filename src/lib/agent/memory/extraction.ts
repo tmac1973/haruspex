@@ -178,8 +178,10 @@ export async function extractMemories(conversationId: string): Promise<Extractio
 					contextSize: descriptor.contextSize,
 					visionSupported: false,
 					// Nobody is watching: an extraction that stopped to ask a
-					// question would park forever.
+					// question would park forever. Thinking adds latency without
+					// improving short JSON extraction.
 					interactive: false,
+					thinkingEnabled: false,
 					maxIterations: 2,
 					toolAllowlist: [SUBMIT_MEMORIES_TOOL],
 					forceFinalTool: SUBMIT_MEMORIES_TOOL,

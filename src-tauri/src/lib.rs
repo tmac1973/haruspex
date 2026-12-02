@@ -23,6 +23,7 @@ mod env_util;
 mod feedback;
 mod file_util;
 mod fs_tools;
+mod gguf;
 mod hardware;
 mod hash_util;
 mod host_util;

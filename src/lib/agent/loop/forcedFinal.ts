@@ -76,7 +76,10 @@ export async function forceFinalToolCall(
 	const reasoning =
 		getOpenRouterReasoningParam(ctx.descriptor, ctx.thinkingEnabled, ctx.reasoningEffort) ??
 		undefined;
-	const offered = tool ? [tool] : ctx.tools;
+	// Keep `ctx.tools` intact instead of narrowing to `[tool]`: `tool_choice`
+	// already forces the target tool, and shrinking `tools` alters the rendered
+	// system prompt at token 0 and invalidates 100% of KV cache at peak context.
+	const offered = ctx.tools;
 	const maxTokens = fitForCall(ctx, offered);
 
 	let response: ChatCompletionResponse;

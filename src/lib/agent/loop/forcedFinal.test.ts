@@ -108,7 +108,11 @@ describe('forceFinalToolCall', () => {
 
 		const [opts] = send.mock.calls[0];
 		expect(opts.tool_choice).toEqual({ type: 'function', function: { name: 'submit_findings' } });
-		expect(opts.tools.map((t: ToolDefinition) => t.function.name)).toEqual(['submit_findings']);
+		// Keeps the full tool list so the rendered prompt prefix stays cached.
+		expect(opts.tools.map((t: ToolDefinition) => t.function.name)).toEqual([
+			'read_file',
+			'submit_findings'
+		]);
 		expect(ctx.messages.at(-1)?.content).toContain('Call the submit_findings tool now');
 		expect(executeToolCalls).toHaveBeenCalledOnce();
 		expect(executeToolCalls.mock.calls[0][2]).toEqual([

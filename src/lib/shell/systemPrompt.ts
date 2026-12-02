@@ -27,6 +27,7 @@ import { formatTodayLong } from '#lib/utils/format.ts';
 import { GUIDE_PROMPT } from '#lib/guide/prompt.ts';
 import { feedbackPromptSection } from '#lib/harnessFeedback/prompt.ts';
 import { getSettings } from '#lib/stores/settings.ts';
+import { resolveBackendDescriptor, type ModelCapabilityTier } from '#lib/inference/descriptor.ts';
 
 /** Re-export of the ts-rs-generated Rust `SessionContext` under the
  *  name this module historically used. */
@@ -40,6 +41,8 @@ export interface BuildShellPromptOpts {
 	projectInstructions?: string;
 	/** Full access: the agent runs commands in the terminal and edits files. */
 	fullAccess?: boolean;
+	/** Model capability tier: scales search-first hedging for small vs medium models. */
+	capabilityTier?: ModelCapabilityTier;
 }
 
 /** What the terminal is doing at the moment of a turn. */
@@ -79,7 +82,15 @@ export function shellTerminalNote(now: TerminalNow): string | null {
 export function buildShellSystemPrompt(opts: BuildShellPromptOpts): ChatMessage {
 	const today = formatTodayLong();
 	const full = opts.fullAccess === true;
+	const smallTier =
+		(opts.capabilityTier ?? resolveBackendDescriptor().capabilityTier) === 'small-lean';
 	const sessionBlock = describeEnvironment(opts.sessionContext);
+	const generalQuestionRule = smallTier
+		? '- If no block is present, the user is asking a general question — default to looking it up with web_search/fetch_url rather than answering from memory.'
+		: '- If no block is present, the user is asking a general question — answer directly if it is a stable CLI fundamental you know, or use web_search/fetch_url when it depends on recent versions, specific packages, or docs.';
+	const searchPolicyRule = smallTier
+		? '- DEFAULT TO SEARCHING. Your training data is stale and you are a small model — assume it is wrong or outdated for anything specific. Use web_search and fetch_url first for error messages, command syntax, flags/options, package documentation, version-specific behavior, CVEs, or anything that has changed or could change over time. When in doubt, search instead of guessing.\n- Only answer directly from training knowledge for stable fundamentals that have not changed in years (basic shell syntax, what a core POSIX command does). The moment a question touches a specific version, package, recent error, or anything you are not certain about, search before answering.'
+		: '- SEARCH WHEN IT MATTERS. Answer stable CLI fundamentals (standard POSIX, git, systemd, docker, and PowerShell syntax and common flags you are confident in) directly. Use web_search and fetch_url for version-specific behavior, recent or unfamiliar error messages, breaking changes, CVEs, or flags/packages you are not sure about.';
 
 	// PowerShell sessions need PowerShell-flavored suggestions in a fenced
 	// `powershell` block (so the UI renders a Run/Paste card) and Windows
@@ -108,13 +119,12 @@ USER MESSAGES:
 - When the block is present, use it as ambient context — the user is almost always asking about something visible there.
 - An entry marked "still running, no exit code yet" is an in-flight command the user is sitting inside — typically an interactive session like \`ssh\`, a REPL (\`python\`, \`psql\`), or \`docker exec -it\`. Its output is the live, partial screen of that session, not a finished command. Treat it as the current terminal state, and note that the user may be operating on a REMOTE host or inside another environment (different OS/package manager/filesystem than SESSION CONTEXT describes) — tailor suggestions accordingly and ask if unsure.
 - Earlier turns in this conversation may have already shown / discussed earlier shell activity. If a command in the new "Recent shell activity" block has already been addressed in a prior turn, acknowledge briefly without re-analyzing it; focus on the user's new question.
-- If no block is present, the user is asking a general question — default to looking it up with web_search/fetch_url rather than answering from memory.
+${generalQuestionRule}
 - Outputs are size-capped before attachment. If you see a "[... middle truncated — N total ...]" marker or an "output trimmed from N B" note, the user's command produced more than the per-message budget allows; the head and tail are shown, the middle is dropped. Coach the user toward a narrower invocation (\`| tail -200\`, \`--since '1 hour ago'\`, \`| grep <pattern>\`, journalctl unit filters) if you need to see the dropped region.
 
 YOUR ROLE:
 - Read the shell activity (when present) and answer the user's question.
-- DEFAULT TO SEARCHING. Your training data is stale and you are a small model — assume it is wrong or outdated for anything specific. Use web_search and fetch_url first for error messages, command syntax, flags/options, package documentation, version-specific behavior, CVEs, or anything that has changed or could change over time. When in doubt, search instead of guessing.
-- Only answer directly from training knowledge for stable fundamentals that have not changed in years (basic shell syntax, what a core POSIX command does). The moment a question touches a specific version, package, recent error, or anything you are not certain about, search before answering.
+${searchPolicyRule}
 - Never present an unverified recollection as fact. If you have not searched, either search or explicitly flag the answer as unverified and offer to look it up.
 - Use fs_read_text or fs_list_dir (whole-system absolute paths) to inspect config files, logs, or directories anywhere on the filesystem when it helps you diagnose. Examples: fs_read_text on "/etc/nginx/nginx.conf", fs_list_dir on "/var/log".
 

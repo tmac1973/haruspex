@@ -538,16 +538,13 @@ function dropOldestTurns(
 	});
 	sanitizeOrphanToolResults(kept);
 
-	// Note the drop in the prompt. Crucially we must NOT introduce a second
-	// system message — some chat templates (e.g. Qwen) reject any system
-	// message that isn't the very first. So fold the note into the existing
-	// leading system message; only if there is none do we fall back to a
-	// standalone user message. Either way it goes in once: a later drop
-	// finds it already there.
+	// Note the drop without mutating `kept[0]` (the system prompt): editing the
+	// system prompt invalidates the entire cached prompt prefix (including tool
+	// schemas). Insert a single standalone user note right after the system
+	// prompt instead — never a second system message (which Qwen/vLLM reject).
 	if (kept.length > 0 && kept[0].role === 'system') {
-		const text = messageText(kept[0].content);
-		if (!text.includes(DROPPED_TURNS_NOTE)) {
-			kept[0] = { ...kept[0], content: `${text}\n\n${DROPPED_TURNS_NOTE}` };
+		if (kept[1]?.content !== DROPPED_TURNS_NOTE) {
+			kept.splice(1, 0, { role: 'user', content: DROPPED_TURNS_NOTE });
 		}
 	} else if (kept[0]?.content !== DROPPED_TURNS_NOTE) {
 		kept.unshift({ role: 'user', content: DROPPED_TURNS_NOTE });

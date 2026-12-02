@@ -4,7 +4,7 @@ import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 const client = vi.hoisted(() => ({ readSkillForTurn: vi.fn() }));
 vi.mock('#lib/skills/client.ts', () => client);
 
-import { gateNote, skillGate } from './_skillGate';
+import { gateNote, loadCoveringSkillsForTools, skillGate } from './_skillGate';
 import { coveredTools } from '#lib/skills/turn.ts';
 import type { ToolContext } from './types';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
@@ -74,5 +74,20 @@ describe('coveredTools', () => {
 		]);
 		expect(covers.get('edit_image')).toBe('a');
 		expect(covers.get('upscale_image')).toBe('b');
+	});
+});
+
+describe('loadCoveringSkillsForTools', () => {
+	it('deduplicates and marks covering skills loaded so the first tool call runs directly', async () => {
+		const c = ctx();
+		const blocks = await loadCoveringSkillsForTools(
+			['generate_image', 'edit_image', 'upscale_image'],
+			c
+		);
+		expect(blocks).toHaveLength(1);
+		expect(blocks[0]).toContain('<skill_content name="fix-picture">');
+		expect(client.readSkillForTurn).toHaveBeenCalledTimes(1);
+		expect(c.skills!.loaded.has('fix-picture')).toBe(true);
+		expect(await skillGate('edit_image', c)).toBeNull();
 	});
 });

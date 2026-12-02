@@ -13,6 +13,7 @@ import {
 	USE_TOOL_SCHEMA,
 	familyResult
 } from '#lib/agent/tools/_deferred.ts';
+import { loadCoveringSkillsForTools } from '#lib/agent/tools/_skillGate.ts';
 
 /** Where the user turns a family on, for a family this turn is not offered. */
 const TURN_ON: Record<string, string> = {
@@ -32,7 +33,15 @@ registerTool({
 	execute: async (args, ctx) => {
 		const id = typeof args.family === 'string' ? args.family.trim() : '';
 		const family = ctx.deferredTools?.find((f) => f.id === id);
-		if (family) return toolResult(familyResult(family));
+		if (family) {
+			const toolNames = family.schemas.map((s) => s.function.name);
+			const skillBlocks = await loadCoveringSkillsForTools(toolNames, ctx);
+			const body =
+				skillBlocks.length > 0
+					? `${familyResult(family)}\n\n${skillBlocks.join('\n\n')}`
+					: familyResult(family);
+			return toolResult(body);
+		}
 		const offered = ctx.deferredTools?.map((f) => f.id).join(', ') || 'none';
 		const mcpHint =
 			id.startsWith('mcp:') && ctx.interactive && !ctx.subtask && !(ctx.shellMode && !ctx.codeMode)

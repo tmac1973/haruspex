@@ -65,6 +65,7 @@ export type ResponseFormat = 'minimal' | 'standard' | 'rich';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type AccentColor = 'teal' | 'amber' | 'violet' | 'blue';
 export type SearchProvider = 'auto' | 'duckduckgo' | 'brave' | 'searxng' | 'browser';
+export type KvCacheQuant = 'q4_0' | 'q8_0' | 'f16';
 
 /**
  * A named API key in the shared key store. Keys are referenced by `id` from
@@ -662,6 +663,13 @@ export interface AppSettings {
 	 * `ServerConfig::build_args`.
 	 */
 	localParallelSlots: number;
+	/**
+	 * KV cache quantization passed to llama-server (`--cache-type-k` /
+	 * `--cache-type-v`). `q8_0` is the balanced default; `q4_0` roughly halves
+	 * KV VRAM (unlocking larger contexts on dense 24B–32B models at a small
+	 * precision trade-off); `f16` uses unquantized KV. Restarts the server.
+	 */
+	kvCacheQuant: KvCacheQuant;
 	/**
 	 * Raw arguments appended to the local llama-server's command line, after
 	 * Haruspex's own so they override them. Split by `splitServerArgs`.
@@ -1352,6 +1360,7 @@ const defaults: AppSettings = {
 	allowSpillToSystemRam: false,
 	visionProjectorInSystemRam: false,
 	localParallelSlots: 1,
+	kvCacheQuant: 'q8_0',
 	llamaServerExtraArgs: '',
 	maxResponseTokens: DEFAULT_MAX_RESPONSE_TOKENS,
 	maxResponseTokensFileWrite: DEFAULT_MAX_RESPONSE_TOKENS_FILE_WRITE,
@@ -1706,6 +1715,10 @@ function load(): AppSettings {
 				typeof rest.contextSize === 'number' && rest.contextSize < MIN_CONTEXT_SIZE
 					? MIN_CONTEXT_SIZE
 					: (rest.contextSize ?? defaults.contextSize);
+			const kvCacheQuant: KvCacheQuant =
+				rest.kvCacheQuant === 'q4_0' || rest.kvCacheQuant === 'q8_0' || rest.kvCacheQuant === 'f16'
+					? rest.kvCacheQuant
+					: defaults.kvCacheQuant;
 			// One additional system prompt used to cover Chat and Code; each
 			// now has its own, and both start from the old one. The Shell's
 			// step limit was Settings → Code's until it got its own.
@@ -1716,6 +1729,7 @@ function load(): AppSettings {
 				...defaults,
 				...rest,
 				contextSize,
+				kvCacheQuant,
 				codeCustomSystemPrompt,
 				shellFullAccessDefault,
 				reasoningEffort,

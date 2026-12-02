@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 /// The most a turn carries from these files.
-pub const MAX_BYTES: usize = 8 * 1024;
+pub const MAX_BYTES: usize = 16 * 1024;
 
 /// What a Code mode turn takes from the repo.
 #[derive(Clone, Debug, Serialize, PartialEq, ts_rs::TS)]

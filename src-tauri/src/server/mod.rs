@@ -88,6 +88,8 @@ pub struct ServerConfig {
     /// webview's, which calls it with `fetch`. `None` when the window's URL
     /// can't be read, which leaves the API key as the only guard.
     pub cors_origin: Option<String>,
+    /// KV-cache quantization (`"q4_0"`, `"q8_0"`, `"f16"`).
+    pub kv_cache_quant: String,
     pub extra_args: Vec<String>,
 }
 
@@ -107,6 +109,7 @@ impl Default for ServerConfig {
             mtp_draft_path: None,
             mmproj_on_cpu: false,
             cors_origin: None,
+            kv_cache_quant: crate::models::KvCacheQuant::Q8_0.as_str().to_string(),
             extra_args: Vec::new(),
         }
     }
@@ -114,6 +117,8 @@ impl Default for ServerConfig {
 
 impl ServerConfig {
     pub fn build_args(&self, model_path: &str) -> Vec<String> {
+        let kv_quant =
+            crate::models::KvCacheQuant::from_str_lossy(Some(&self.kv_cache_quant)).as_str();
         let mut args = vec![
             "--model".to_string(),
             model_path.to_string(),
@@ -124,9 +129,9 @@ impl ServerConfig {
             "--cache-ram".to_string(),
             self.cache_ram_mib.to_string(),
             "--cache-type-k".to_string(),
-            "q8_0".to_string(),
+            kv_quant.to_string(),
             "--cache-type-v".to_string(),
-            "q8_0".to_string(),
+            kv_quant.to_string(),
             // Pinned rather than left to llama.cpp's `auto` (4 slots sharing
             // one pool). By default Haruspex runs one conversation through
             // llama-server at a time; see below for more.
@@ -1061,9 +1066,9 @@ impl LlamaServer {
 
     fn spawn_health_poller(inner: Arc<Mutex<ServerInner>>, app: AppHandle, generation: u64) {
         tauri::async_runtime::spawn(async move {
-            let port = {
+            let (port, requested_ctx) = {
                 let state = inner.lock().await;
-                state.config.port
+                (state.config.port, state.config.ctx_size)
             };
             let url = sidecar_util::health_url(port);
 
@@ -1086,12 +1091,39 @@ impl LlamaServer {
             )
             .await;
 
+            // Reconcile actual n_ctx from `/props`: when `ram_offload` lets
+            // llama.cpp `--fit` run, the server can silently shrink `n_ctx`
+            // below what we asked for without failing health.
+            let actual_ctx = if ok {
+                probe_actual_ctx(port, &get_llama_api_key()).await
+            } else {
+                None
+            };
+
             let mut state = inner.lock().await;
             if state.generation != generation {
                 return; // stale poller; another start() has taken over
             }
             if ok {
                 if state.status == ServerStatus::Starting {
+                    if let Some(actual) = actual_ctx {
+                        if actual >= 2048 && actual < requested_ctx {
+                            warn!(
+                                "llama-server reconciled n_ctx from {} to {} via /props",
+                                requested_ctx, actual
+                            );
+                            state.config.ctx_size = actual;
+                            let _ = app.emit(
+                                "context-reconciled",
+                                ContextBackoffState {
+                                    from: requested_ctx,
+                                    to: actual,
+                                    reason: "llama-server reduced context to fit available memory."
+                                        .to_string(),
+                                },
+                            );
+                        }
+                    }
                     state.status = ServerStatus::Ready;
                     let _ = app.emit("server-status-changed", &ServerStatus::Ready);
                 }
@@ -1153,6 +1185,25 @@ impl LlamaServer {
     }
 }
 
+/// Query `GET /props` on the running local `llama-server` to read the effective
+/// per-slot context size (`default_generation_settings.n_ctx`). Best-effort:
+/// returns `None` if `/props` is unavailable or unparseable.
+async fn probe_actual_ctx(port: u16, api_key: &str) -> Option<u32> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let url = format!("http://127.0.0.1:{port}/props");
+    let resp = client.get(&url).bearer_auth(api_key).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = resp.json().await.ok()?;
+    body.pointer("/default_generation_settings/n_ctx")
+        .and_then(|v| v.as_u64())
+        .and_then(|n| u32::try_from(n).ok())
+}
+
 // Tauri commands
 
 // Each optional flag is its own IPC argument so the TS side can name them.
@@ -1178,6 +1229,8 @@ pub async fn start_server(
     ram_offload: Option<bool>,
     // Concurrent streams, 1-4. `None` means 1.
     parallel: Option<u32>,
+    // KV-cache quantization (`"q4_0"`, `"q8_0"`, `"f16"`). `None` means `"q8_0"`.
+    kv_cache_quant: Option<String>,
 ) -> Result<(), String> {
     let filename = Path::new(&model_path)
         .file_name()
@@ -1230,6 +1283,9 @@ pub async fn start_server(
         },
         cache_ram_mib: cache_ram_mib(crate::hardware::total_ram_bytes(), offloaded_bytes),
         parallel: parallel.unwrap_or(1).clamp(1, MAX_PARALLEL),
+        kv_cache_quant: crate::models::KvCacheQuant::from_str_lossy(kv_cache_quant.as_deref())
+            .as_str()
+            .to_string(),
         mtp: mtp_on,
         mtp_draft_path: if mtp_on { draft_path } else { None },
         mmproj_on_cpu: mmproj_on_cpu.unwrap_or(false),
@@ -1868,5 +1924,24 @@ mod tests {
             ),
             "old restarts expire once outside AUTO_RESTART_WINDOW"
         );
+    }
+
+    #[test]
+    fn build_args_passes_configured_kv_cache_quant() {
+        let config = ServerConfig {
+            kv_cache_quant: "q4_0".to_string(),
+            ..Default::default()
+        };
+        let args = config.build_args("/m.gguf");
+        let k_idx = args
+            .iter()
+            .position(|a| a == "--cache-type-k")
+            .expect("--cache-type-k present");
+        let v_idx = args
+            .iter()
+            .position(|a| a == "--cache-type-v")
+            .expect("--cache-type-v present");
+        assert_eq!(args[k_idx + 1], "q4_0");
+        assert_eq!(args[v_idx + 1], "q4_0");
     }
 }

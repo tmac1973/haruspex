@@ -15,6 +15,7 @@
  */
 
 import type { BackendOverride } from '#lib/api.ts';
+import { parseParamsB } from '#lib/agent/mcpBudget.ts';
 import { isOpenRouterUrl, type OpenRouterModel } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -35,6 +36,18 @@ import {
 } from '#lib/stores/settings.ts';
 
 export type BackendKind = 'local' | 'remote' | 'openrouter';
+
+/**
+ * Capability tier driving model-strength-sensitive defaults (skill autonomy,
+ * prompt strictness, search nudges) independently of local-vs-remote hosting.
+ *
+ * - `small-lean`: Lean Mode is on, or a small (<= 9B) model (e.g. Qwen 3.5 4B/9B,
+ *   8 GB card models) that benefits from tighter guardrails and tool budgets.
+ * - `medium`: > 9B local/remote models (Gemma 4 12B, Ternary Bonsai 27B Q2,
+ *   Qwen 3.6 35B-A3B, Qwen 3.8 27B) and unnumbered medium/frontier models
+ *   (Qwen 3.8 Flash, Claude, GPT).
+ */
+export type ModelCapabilityTier = 'small-lean' | 'medium';
 
 /**
  * How the backend's reasoning / "thinking" mode is driven on the wire.
@@ -109,6 +122,8 @@ const QWEN_38_EFFORT: EffortCaps = {
 
 export interface BackendDescriptor {
 	kind: BackendKind;
+	/** Capability tier used to scale prompts, nudges, and autonomous skills. */
+	capabilityTier: ModelCapabilityTier;
 	/** Base URL (no trailing slash, no /v1 suffix). Sidecar URL for local. */
 	baseUrl: string;
 	/** Resolved Bearer token (key-store reference wins over inline). */
@@ -322,6 +337,20 @@ function localParallelSlots(settings: AppSettings): number {
 	return Math.min(Math.max(Number.isFinite(n) ? n : 1, 1), 4);
 }
 
+/** Resolve whether a backend/model pair belongs to the small-lean or medium tier. */
+function resolveCapabilityTier(
+	settings: AppSettings,
+	kind: BackendKind,
+	modelIdentity: string | null | undefined
+): ModelCapabilityTier {
+	if (settings.leanMode) return 'small-lean';
+	const id = (modelIdentity ?? '').trim();
+	if (!id) return kind === 'local' ? 'small-lean' : 'medium';
+	const paramsB = parseParamsB(id);
+	if (paramsB !== null && paramsB <= 9) return 'small-lean';
+	return 'medium';
+}
+
 function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
 	const activeFile = getActiveLocalModelFilename();
 	const traits = modelTraitsFromId(activeFile || null);
@@ -336,6 +365,7 @@ function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
 	const hasTemplateThinking = traits !== null || isBootstrap;
 	return {
 		kind: 'local',
+		capabilityTier: resolveCapabilityTier(settings, 'local', activeFile),
 		baseUrl: baseUrl(PORTS.llama),
 		apiKey: localServerKey(),
 		// llama-server serves a single model and ignores the name.
@@ -446,8 +476,10 @@ function resolveRemoteDescriptor(
 		reasoningEffort = traits?.effort ?? null;
 	}
 
+	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
 	return {
-		kind: openrouter ? 'openrouter' : 'remote',
+		kind,
+		capabilityTier: resolveCapabilityTier(settings, kind, inf.remoteModelId),
 		baseUrl: remoteBase,
 		apiKey: resolveApiKey(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
 		apiKeyError: apiKeyError(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
@@ -585,8 +617,10 @@ function resolveOverrideDescriptor(
 	const facts = modelFacts(inf, base, modelId);
 	const keyId = override.apiKeyId || (override.apiKey?.trim() ? null : serverKeyId(inf, base));
 
+	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
 	return {
-		kind: openrouter ? 'openrouter' : 'remote',
+		kind,
+		capabilityTier: resolveCapabilityTier(settings, kind, modelId),
 		baseUrl: base,
 		apiKey: resolveApiKey(keyId, override.apiKey),
 		apiKeyError: apiKeyError(keyId, override.apiKey),

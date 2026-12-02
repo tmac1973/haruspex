@@ -33,6 +33,7 @@ Where the model runs, which model, and defaults.
 - **Context Size**: 32K (up to 256K).
 - **Let models use system RAM**: off.
 - **Parallel streams**: 1 (also 2 or 4).
+- **KV cache quantization**: `q8_0` (also `q4_0` or `f16`).
 - **Extra llama-server arguments**: empty; they override Haruspex's.
 - **Model defaults**: reasoning on, medium effort; replies to 8192 tokens, 65536 for a file.
 - **Server**: status, port, Restart Server; **Run Setup Wizard**.

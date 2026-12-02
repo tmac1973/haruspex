@@ -48,8 +48,10 @@ describe('recallBudgetTokens', () => {
 		expect(recallBudgetTokens(4_096)).toBe(81);
 	});
 
-	it('caps at the flat ceiling for a large window', () => {
-		expect(recallBudgetTokens(128_000)).toBe(500);
+	it('caps at 500 on 32K windows and scales up to 1000 on 64K+ windows', () => {
+		expect(recallBudgetTokens(32_768)).toBe(500);
+		expect(recallBudgetTokens(65_536)).toBe(1000);
+		expect(recallBudgetTokens(128_000)).toBe(1000);
 	});
 
 	it('falls back to the ceiling for an unknown window', () => {

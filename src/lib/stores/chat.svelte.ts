@@ -1417,6 +1417,7 @@ type AgentLoopCallbacks = Pick<
 	| 'onToolStart'
 	| 'onToolProgress'
 	| 'onToolEnd'
+	| 'onToolRoundStart'
 	| 'onStreamChunk'
 	| 'onComplete'
 	| 'onError'
@@ -1436,7 +1437,13 @@ function buildAgentLoopCallbacks(
 	turnStats: TurnStats,
 	exhaustive: boolean
 ): AgentLoopCallbacks {
-	const thinkState = createThinkStreamState();
+	let thinkState = createThinkStreamState();
+	let showingProvisional = false;
+	const clearProvisional = () => {
+		run.streamingContent = '';
+		thinkState = createThinkStreamState();
+		showingProvisional = false;
+	};
 	return {
 		onUsageUpdate: (u: Usage) => {
 			// The gauge shows the open conversation; a turn elsewhere only
@@ -1453,7 +1460,12 @@ function buildAgentLoopCallbacks(
 		onCallStats: (stats) => {
 			turnStats.lastCallStats = stats;
 		},
+		onToolRoundStart: () => {
+			clearProvisional();
+			showingProvisional = true;
+		},
 		onToolStart: (call) => {
+			if (showingProvisional) clearProvisional();
 			conversation.searchSteps = [...conversation.searchSteps, newRunningStep(call)];
 		},
 		onToolProgress: (call, status) => {
@@ -1470,7 +1482,12 @@ function buildAgentLoopCallbacks(
 				heroImage
 			);
 		},
-		onStreamChunk: (chunk) => {
+		onStreamChunk: (chunk, meta) => {
+			if (meta?.provisional) {
+				showingProvisional = true;
+			} else if (showingProvisional) {
+				clearProvisional();
+			}
 			run.streamingContent = appendStreamDelta(run.streamingContent, chunk.delta, thinkState);
 		},
 		onComplete: (meta) => {
@@ -1895,6 +1912,8 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 					),
 					onCheckpoint: (event) => run.awaitCheckpoint(event, signal),
 					contextSize: activeCtxSize,
+					scaleResponseToContext: true,
+					streamToolRounds: true,
 					deepResearch: exhaustive,
 					expectsFileOutput,
 					visionSupported,

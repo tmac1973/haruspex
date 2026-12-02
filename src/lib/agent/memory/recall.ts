@@ -27,11 +27,20 @@ import { isVerbosePayloads, logDebug } from '#lib/debugLog.ts';
  */
 const MIN_SIMILARITY = 0.55;
 
-/** Most memories to consider for one turn, before the token budget trims. */
+/** Most memories to consider for one turn on standard (<=32K) windows. */
 const MAX_MEMORIES = 6;
 
-/** Hard ceiling on the section, whatever the context window allows. */
+/** Most memories to consider on larger (>=64K) windows. */
+const MAX_MEMORIES_LARGE = 8;
+
+/** Context-window threshold above which memory recall scales up. */
+const LARGE_CONTEXT_THRESHOLD = 65_536;
+
+/** Hard ceiling on the section for standard (<=32K) windows. */
 const MAX_BUDGET_TOKENS = 500;
+
+/** Hard ceiling on the section for larger (>=64K) windows. */
+const MAX_BUDGET_TOKENS_LARGE = 1000;
 
 /**
  * Share of the context window the MEMORY section may take.
@@ -60,7 +69,13 @@ export interface RecalledMemory {
 
 export function recallBudgetTokens(contextSize: number): number {
 	if (contextSize <= 0) return MAX_BUDGET_TOKENS;
-	return Math.min(MAX_BUDGET_TOKENS, Math.floor(contextSize * BUDGET_CONTEXT_FRACTION));
+	const ceiling =
+		contextSize >= LARGE_CONTEXT_THRESHOLD ? MAX_BUDGET_TOKENS_LARGE : MAX_BUDGET_TOKENS;
+	return Math.min(ceiling, Math.floor(contextSize * BUDGET_CONTEXT_FRACTION));
+}
+
+function recallLimit(contextSize: number): number {
+	return contextSize >= LARGE_CONTEXT_THRESHOLD ? MAX_MEMORIES_LARGE : MAX_MEMORIES;
 }
 
 /**
@@ -123,7 +138,7 @@ export async function recallForTurn(opts: {
 
 		const hits = await invoke<MemoryHit[]>('memory_search', {
 			query: buildRecallQuery(opts.userMessage, opts.priorUserTurns),
-			k: MAX_MEMORIES,
+			k: recallLimit(opts.contextSize),
 			minSimilarity: MIN_SIMILARITY
 		});
 		const recalled = hits.map((h) => ({
