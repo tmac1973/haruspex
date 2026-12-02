@@ -170,6 +170,7 @@ struct Ticket {
 #[serde(rename_all = "camelCase")]
 pub struct TicketDto {
     pub id: String,
+    pub lane: String,
     pub consumer: Value,
     pub state: &'static str,
     pub priority: &'static str,
@@ -180,6 +181,7 @@ impl TicketDto {
     fn of(t: &Ticket) -> TicketDto {
         TicketDto {
             id: t.id.clone(),
+            lane: t.lane.clone(),
             consumer: t.consumer.clone(),
             state: t.state.as_str(),
             priority: t.priority.as_str(),

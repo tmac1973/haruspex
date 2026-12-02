@@ -1,0 +1,12 @@
+# Explicit command allowlist for Preview windows (preview-*).
+# New backend commands are DENIED by default here until explicitly added.
+
+# Shared detached-window bootstrap (hooks.client.ts / persist.ts / +layout.svelte)
+webview_store_load
+webview_store_seed
+webview_store_set
+inference_release_window
+
+# Preview toolbar actions
+preview_serve
+open_url

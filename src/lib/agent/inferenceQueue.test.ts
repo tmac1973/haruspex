@@ -280,13 +280,22 @@ describe('inferenceQueue client — snapshot mirror', () => {
 		expect(mocks.eventHandler).toBeDefined();
 		mocks.eventHandler!({
 			payload: [
-				{ id: 'main:1', consumer: 'chat', state: 'running', enqueuedAt: 1 },
-				{ id: 'win-2:1', consumer: 'shell', state: 'waiting', enqueuedAt: 2 }
+				{ id: 'main:1', lane: 'local', consumer: 'chat', state: 'running', enqueuedAt: 1 },
+				{
+					id: 'main:2',
+					lane: 'remote:https://openrouter.ai/api',
+					consumer: { kind: 'job', jobName: 'audit' },
+					state: 'running',
+					enqueuedAt: 2
+				},
+				{ id: 'win-2:1', lane: 'local', consumer: 'shell', state: 'waiting', enqueuedAt: 3 }
 			]
 		});
 
-		expect(getQueueSnapshot()).toHaveLength(2);
-		expect(getRunningCount()).toBe(1);
+		expect(getQueueSnapshot()).toHaveLength(3);
+		expect(getRunningCount()).toBe(2);
+		expect(getRunningCount('local')).toBe(1);
+		expect(getRunningCount('remote:https://openrouter.ai/api')).toBe(1);
 
 		admit('main:1');
 		await p;

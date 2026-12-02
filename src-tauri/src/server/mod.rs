@@ -4,7 +4,7 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_shell::ShellExt;
 use tokio::sync::Mutex;
@@ -97,8 +97,8 @@ impl Default for ServerConfig {
             port: ports::LLAMA,
             // Placeholder for the pre-start `LlamaServer::new()` state only;
             // every real `start_server` overrides this with the caller's
-            // value. The user-facing default lives in TS (`DEFAULT_CONTEXT_SIZE`).
-            ctx_size: 16384,
+            // value. Matches `MIN_CONTEXT` / `DEFAULT_CONTEXT_SIZE`.
+            ctx_size: crate::models::MIN_CONTEXT,
             n_gpu_layers: Some(ALL_GPU_LAYERS),
             cache_ram_mib: CACHE_RAM_MAX_MIB,
             flash_attn: true,
@@ -334,6 +334,28 @@ struct ServerInner {
     /// When the current child process was spawned — used to report uptime in
     /// crash telemetry (how long it survived before dying).
     started_at: Option<Instant>,
+    /// Recent mid-operation auto-restarts, bounded by `MAX_AUTO_RESTARTS` in
+    /// `AUTO_RESTART_WINDOW` so a repeatable crash cannot loop forever.
+    auto_restart_history: VecDeque<Instant>,
+}
+
+/// Maximum automatic restarts after `Ready`-state crashes within
+/// `AUTO_RESTART_WINDOW` before pausing auto-restart and surfacing an error.
+const MAX_AUTO_RESTARTS: usize = 3;
+const AUTO_RESTART_WINDOW: Duration = Duration::from_secs(300);
+
+fn allow_auto_restart(history: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while history
+        .front()
+        .is_some_and(|&t| now.saturating_duration_since(t) >= AUTO_RESTART_WINDOW)
+    {
+        history.pop_front();
+    }
+    if history.len() >= MAX_AUTO_RESTARTS {
+        return false;
+    }
+    history.push_back(now);
+    true
 }
 
 impl ServerInner {
@@ -416,6 +438,7 @@ impl LlamaServer {
                 ctx_alloc_error_reason: None,
                 generation: 0,
                 started_at: None,
+                auto_restart_history: VecDeque::new(),
             })),
         }
     }
@@ -467,6 +490,7 @@ impl LlamaServer {
             inner.mtp_fallback_attempted = false;
             inner.ctx_alloc_error_detected = false;
             inner.ctx_alloc_error_reason = None;
+            inner.auto_restart_history.clear();
         }
         // Banner clears as soon as a fresh start begins, regardless of
         // whether this attempt ultimately ends up on GPU or falls back
@@ -689,20 +713,37 @@ impl LlamaServer {
         }
 
         if Self::take_gpu_fallback(inner).await {
-            Self::respawn_cpu_fallback(inner, app, model_path, generation).await;
+            Self::respawn_cpu_fallback(inner, app, model_path).await;
             return;
         }
 
         // Crashed mid-operation: if the server was Ready and this wasn't a
-        // clean stop, attempt one auto-restart. This recovers from in-request
-        // crashes (e.g. image batch overflow during vision processing) without
-        // requiring the user to manually restart.
-        let should_auto_restart = {
-            let state = inner.lock().await;
-            matches!(state.status, ServerStatus::Ready)
+        // clean stop, attempt bounded auto-restart (at most MAX_AUTO_RESTARTS
+        // within AUTO_RESTART_WINDOW). Recovers from transient in-request
+        // crashes without crash-looping forever on deterministic faults.
+        let (was_ready, can_auto_restart) = {
+            let mut state = inner.lock().await;
+            let ready = matches!(state.status, ServerStatus::Ready);
+            let allowed =
+                ready && allow_auto_restart(&mut state.auto_restart_history, Instant::now());
+            (ready, allowed)
         };
-        if should_auto_restart {
-            Self::respawn_auto_restart(inner, app, model_path, generation).await;
+        if can_auto_restart {
+            Self::respawn_auto_restart(inner, app, model_path).await;
+            return;
+        }
+        if was_ready {
+            error!(
+                "llama-server crashed {} times within {}s — pausing auto-restart",
+                MAX_AUTO_RESTARTS,
+                AUTO_RESTART_WINDOW.as_secs()
+            );
+            let mut state = inner.lock().await;
+            state.status = ServerStatus::Error(
+                "Server crashed repeatedly — automatic restart paused. Check Logs or restart manually."
+                    .to_string(),
+            );
+            let _ = app.emit("server-status-changed", &state.status);
             return;
         }
 
@@ -931,30 +972,31 @@ impl LlamaServer {
     }
 
     /// Respawn on CPU (`--n-gpu-layers 0`) after a GPU-init failure and surface
-    /// the captured reason to the UI banner. The health poller is still running
-    /// and will pick up the new process, so we only spawn a fresh reader.
+    /// the captured reason to the UI banner. Bumps generation and starts a fresh
+    /// health poller so the CPU load gets a full timeout window rather than
+    /// sharing the exhausted GPU attempt's poller.
     async fn respawn_cpu_fallback(
         inner: &Arc<Mutex<ServerInner>>,
         app: &AppHandle,
         model_path: &str,
-        generation: u64,
     ) {
         warn!("Attempting CPU fallback (--n-gpu-layers 0)");
         let args = Self::build_llama_args(app, inner, model_path).await;
         match Self::spawn_llama(app, &args) {
             Ok((new_rx, new_child)) => {
-                let fallback_state = {
+                let (fallback_state, gen) = {
                     let mut state = inner.lock().await;
                     state.child = Some(new_child);
                     state.started_at = Some(Instant::now());
                     state.cpu_fallback_active = true;
+                    state.generation += 1;
                     // Reason was captured from the pre-abort stderr; if none
                     // was matched, fall back to a generic message so the banner
                     // still has something to display.
                     let reason = state.gpu_error_reason.clone().unwrap_or_else(|| {
                         "GPU initialization failed — running on CPU.".to_string()
                     });
-                    GpuFallbackState { reason }
+                    (GpuFallbackState { reason }, state.generation)
                 };
                 let _ = app.emit("gpu-fallback-active", &fallback_state);
                 Self::spawn_output_reader(
@@ -962,8 +1004,9 @@ impl LlamaServer {
                     app.clone(),
                     model_path.to_string(),
                     new_rx,
-                    generation,
+                    gen,
                 );
+                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
             }
             Err(e) => {
                 error!("CPU fallback failed: {}", e);
@@ -975,13 +1018,12 @@ impl LlamaServer {
     }
 
     /// Respawn after a mid-operation crash while `Ready`. Moves status back to
-    /// `Starting` and restarts both the reader and the health poller for the
-    /// new process.
+    /// `Starting`, bumps generation, and restarts both the reader and the
+    /// health poller for the new process.
     async fn respawn_auto_restart(
         inner: &Arc<Mutex<ServerInner>>,
         app: &AppHandle,
         model_path: &str,
-        generation: u64,
     ) {
         warn!("llama-server crashed while Ready — attempting auto-restart");
         {
@@ -992,19 +1034,21 @@ impl LlamaServer {
         let args = Self::build_llama_args(app, inner, model_path).await;
         match Self::spawn_llama(app, &args) {
             Ok((new_rx, new_child)) => {
-                {
+                let gen = {
                     let mut state = inner.lock().await;
                     state.child = Some(new_child);
                     state.started_at = Some(Instant::now());
-                }
+                    state.generation += 1;
+                    state.generation
+                };
                 Self::spawn_output_reader(
                     inner.clone(),
                     app.clone(),
                     model_path.to_string(),
                     new_rx,
-                    generation,
+                    gen,
                 );
-                Self::spawn_health_poller(inner.clone(), app.clone(), generation);
+                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
             }
             Err(e) => {
                 error!("Auto-restart failed: {}", e);
@@ -1306,6 +1350,7 @@ mod tests {
             ctx_alloc_error_reason: None,
             generation: 1,
             started_at: None,
+            auto_restart_history: VecDeque::new(),
         }))
     }
 
@@ -1393,7 +1438,7 @@ mod tests {
     fn default_config_values() {
         let config = ServerConfig::default();
         assert_eq!(config.port, 8765);
-        assert_eq!(config.ctx_size, 16384);
+        assert_eq!(config.ctx_size, crate::models::MIN_CONTEXT);
         assert_eq!(config.n_gpu_layers, Some(99));
         assert!(config.flash_attn);
         assert!(config.extra_args.is_empty());
@@ -1409,7 +1454,7 @@ mod tests {
         assert!(args.contains(&"--port".to_string()));
         assert!(args.contains(&"8765".to_string()));
         assert!(args.contains(&"--ctx-size".to_string()));
-        assert!(args.contains(&"16384".to_string()));
+        assert!(args.contains(&crate::models::MIN_CONTEXT.to_string()));
         assert!(args.contains(&"--n-gpu-layers".to_string()));
         assert!(args.contains(&"99".to_string()));
         assert!(args.contains(&"--flash-attn".to_string()));
@@ -1751,6 +1796,7 @@ mod tests {
             ctx_alloc_error_reason: None,
             generation: 0,
             started_at: None,
+            auto_restart_history: VecDeque::new(),
         };
 
         for i in 0..LOG_RING_BUFFER_SIZE + 100 {
@@ -1799,5 +1845,28 @@ mod tests {
     fn args_for_log_without_extra_args_is_unchanged() {
         let args = ServerConfig::default().build_args("/m.gguf");
         assert_eq!(args_for_log(&args, &[]), args);
+    }
+
+    #[test]
+    fn allow_auto_restart_caps_within_window_and_recovers_after() {
+        let mut history = VecDeque::new();
+        let start = Instant::now();
+        for i in 0..MAX_AUTO_RESTARTS {
+            assert!(
+                allow_auto_restart(&mut history, start + Duration::from_secs(i as u64)),
+                "restart {i} should be allowed"
+            );
+        }
+        assert!(
+            !allow_auto_restart(&mut history, start + Duration::from_secs(10)),
+            "exceeding MAX_AUTO_RESTARTS inside window must be refused"
+        );
+        assert!(
+            allow_auto_restart(
+                &mut history,
+                start + AUTO_RESTART_WINDOW + Duration::from_secs(1)
+            ),
+            "old restarts expire once outside AUTO_RESTART_WINDOW"
+        );
     }
 }

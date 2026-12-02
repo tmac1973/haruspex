@@ -7,6 +7,7 @@
 
 import { ApiError, type ChatCompletionResponse } from '#lib/api.ts';
 import { TOKEN_BYTES_RATIO } from '#lib/agent/contextBudget.ts';
+import { stripNonToolText } from '#lib/agent/parser.ts';
 import { stripThinkBlocks, stripToolCallArtifacts } from '#lib/markdown.ts';
 import { logDebug, privateTextForLog } from '#lib/debugLog.ts';
 import { urlForReport } from '#lib/utils/http.ts';
@@ -165,10 +166,11 @@ export function tryMalformedToolCall(
 	response: ChatCompletionResponse,
 	iteration: number
 ): IterationOutcome | null {
+	const visible = response.content ? stripNonToolText(response.content) : '';
 	if (
 		state.usedTools &&
-		response.content &&
-		(/<tool_call>/.test(response.content) || /<function=/.test(response.content))
+		visible.length > 0 &&
+		(/<tool_call>/.test(visible) || /<function=/.test(visible))
 	) {
 		if (!nudges.needsMalformedToolCallRetry()) {
 			logDebug('agent', `iteration ${iteration} branch=malformed-tool-call exhausted`, {
@@ -208,7 +210,7 @@ export function tryDegradedOutput(
 	iteration: number
 ): IterationOutcome | null {
 	if (!state.usedTools) return null;
-	const raw = (response.content || '').trim();
+	const raw = stripThinkBlocks(response.content).trim();
 	const isBareUrl = /^https?:\/\/\S+$/.test(raw);
 	const looksLikeNakedToolCall = /^(fetch_url|web_search|research_url|fs_[a-z_]+)\s*[:=(]/.test(
 		raw

@@ -175,6 +175,22 @@ describe('tryContinueOnLength', () => {
 		expect(nudges.lengthContinueRetryCount).toBe(1);
 	});
 
+	it('treats an unclosed <think> cut off by length as mid-reasoning rather than an empty echo', () => {
+		const { ctx, added } = fixture();
+		const nudges = new NudgeState();
+		const out = tryContinueOnLength(
+			ctx,
+			new LoopState(),
+			nudges,
+			res('<think>still reasoning when cut off', 'length'),
+			1
+		);
+		expect(out).toBe('continue');
+		expect(added).toHaveLength(1);
+		expect(added[0].role).toBe('user');
+		expect(added[0].content).toContain('4096-token limit while you were still thinking');
+	});
+
 	it('returns null once the reasoning-overrun retries are spent', () => {
 		const { ctx } = fixture();
 		const nudges = new NudgeState();
@@ -243,7 +259,13 @@ describe('tryMalformedToolCall', () => {
 	it.each<[string, LoopState, string | null]>([
 		['no tools used yet', new LoopState(), '<tool_call>{bad'],
 		['null content', usedTools(), null],
-		['plain prose', usedTools(), 'All done.']
+		['plain prose', usedTools(), 'All done.'],
+		['tool_call only inside <think>', usedTools(), '<think>maybe <tool_call>{bad</think>\nDone.'],
+		[
+			'tool_call quoted inside a fenced code block',
+			usedTools(),
+			'Example:\n```xml\n<tool_call>{bad\n```\n'
+		]
 	])('returns null for %s', (_label, state, content) => {
 		const { ctx, added } = fixture();
 		expect(tryMalformedToolCall(ctx, state, new NudgeState(), res(content), 1)).toBeNull();

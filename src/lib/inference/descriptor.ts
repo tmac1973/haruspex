@@ -185,6 +185,8 @@ export interface BackendDescriptor {
 /** What a recognized model identity implies. One entry per model shape. */
 interface ModelTraits {
 	family: QwenSamplingFamily;
+	/** True for Qwen-family models; false for non-Qwen families like Gemma 4. */
+	qwen: boolean;
 	/** Null when the model's template exposes no effort levels. */
 	effort: EffortCaps | null;
 }
@@ -205,16 +207,18 @@ function normalizeId(id: string): string {
  * Ordered: the dense-27B patterns must come before the generic family ones,
  * since `qwen38` is a prefix of `qwen3827b`.
  *
- * The dense 27B is the one model whose published thinking/general
+ * The dense 27B is the one Qwen model whose published thinking/general
  * presence_penalty differs (0.0 vs 1.5), so it gets its own profile;
- * everything else in the lineup (3.5 4B/9B, 3.6 35B-A3B) shares one.
+ * everything else in the Qwen lineup (3.5 4B/9B, 3.6 35B-A3B) shares one.
+ * Gemma 4 uses its own published profile (top_k=64, no presence_penalty).
  */
 const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
-	['qwen3827b', { family: 'qwen-dense-27b', effort: QWEN_38_EFFORT }],
-	['qwen3627b', { family: 'qwen-dense-27b', effort: null }],
-	['qwen38', { family: 'qwen3.5', effort: QWEN_38_EFFORT }],
-	['qwen36', { family: 'qwen3.5', effort: null }],
-	['qwen35', { family: 'qwen3.5', effort: null }]
+	['qwen3827b', { family: 'qwen-dense-27b', qwen: true, effort: QWEN_38_EFFORT }],
+	['qwen3627b', { family: 'qwen-dense-27b', qwen: true, effort: null }],
+	['qwen38', { family: 'qwen3.5', qwen: true, effort: QWEN_38_EFFORT }],
+	['qwen36', { family: 'qwen3.5', qwen: true, effort: null }],
+	['qwen35', { family: 'qwen3.5', qwen: true, effort: null }],
+	['gemma4', { family: 'gemma4', qwen: false, effort: null }]
 ];
 
 /**
@@ -319,26 +323,33 @@ function localParallelSlots(settings: AppSettings): number {
 }
 
 function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
-	const traits = modelTraitsFromId(getActiveLocalModelFilename() || null);
-	const family = traits?.family ?? LOCAL_DEFAULT_FAMILY;
+	const activeFile = getActiveLocalModelFilename();
+	const traits = modelTraitsFromId(activeFile || null);
+	// Before the first startup resolution sets `activeLocalModelFilename`, keep
+	// the default Qwen profile so the initial managed model behaves normally.
+	// Once a concrete filename is known, unrecognized (non-Qwen, non-Gemma 4)
+	// GGUFs get NO hardcoded Qwen sampling or `enable_thinking` kwarg so
+	// llama-server's own defaults apply cleanly.
+	const isBootstrap = activeFile.length === 0;
+	const family = traits?.family ?? (isBootstrap ? LOCAL_DEFAULT_FAMILY : null);
+	const qwenTuning = traits ? traits.qwen : isBootstrap;
+	const hasTemplateThinking = traits !== null || isBootstrap;
 	return {
 		kind: 'local',
 		baseUrl: baseUrl(PORTS.llama),
 		apiKey: localServerKey(),
 		// llama-server serves a single model and ignores the name.
 		modelId: 'default',
-		calibrationKey: `local:${getActiveLocalModelFilename() || ''}`,
+		calibrationKey: `local:${activeFile || ''}`,
 		contextSize: globalContextSize(settings),
 		vision: globalVision(settings),
-		qwenTuning: true,
+		qwenTuning,
 		samplingFamily: family,
 		discoveredSampling: null,
-		reasoningMode: { kind: 'template-kwarg', kwarg: 'enable_thinking' },
-		reasoningSupported: true,
-		// An unrecognized local GGUF keeps the default sampling family (see
-		// LOCAL_DEFAULT_FAMILY) but gets NO effort levels — a family is a guess
-		// about which tuned numbers fit, whereas an effort level is a string the
-		// model's template either accepts or throws on.
+		reasoningMode: hasTemplateThinking
+			? { kind: 'template-kwarg', kwarg: 'enable_thinking' }
+			: { kind: 'none' },
+		reasoningSupported: hasTemplateThinking,
 		reasoningEffort: traits?.effort ?? null,
 		// Settings → Inference → Parallel streams. Every stream has the full
 		// context, so a lane admitting this many never starves one.
@@ -444,7 +455,7 @@ function resolveRemoteDescriptor(
 		calibrationKey: `${remoteBase}|${inf.remoteModelId || 'default'}`,
 		contextSize: globalContextSize(settings),
 		vision: globalVision(settings),
-		qwenTuning: family !== null,
+		qwenTuning: traits?.qwen ?? false,
 		samplingFamily: family,
 		discoveredSampling: toolchest ? (inf.remoteSampling ?? null) : null,
 		reasoningMode,
@@ -583,7 +594,7 @@ function resolveOverrideDescriptor(
 		calibrationKey: `${base}|${modelId || 'default'}`,
 		contextSize: overrideContextSize(settings, override, facts),
 		vision: overrideVision(settings, override, facts),
-		qwenTuning: family !== null,
+		qwenTuning: traits?.qwen ?? false,
 		samplingFamily: family,
 		discoveredSampling: override.discovered?.sampling ?? null,
 		reasoningMode,

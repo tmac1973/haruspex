@@ -1505,6 +1505,45 @@ impl ModelManager {
                 .map_err(|e| format!("Failed to delete model: {}", e))?;
             info!("Deleted model: {}", filename);
         }
+
+        // Remove companion files (vision projector + sibling MTP drafter) when
+        // no other still-downloaded registry model shares them.
+        let registry = full_registry();
+        if let Some(deleted) = registry.iter().find(|m| m.filename == filename) {
+            let remaining: Vec<&ModelInfo> = registry
+                .iter()
+                .filter(|m| m.filename != filename && self.models_dir.join(&m.filename).exists())
+                .collect();
+
+            if let Some(mmproj) = &deleted.mmproj_filename {
+                let still_used = remaining
+                    .iter()
+                    .any(|m| m.mmproj_filename.as_deref() == Some(mmproj.as_str()));
+                if !still_used {
+                    let mmproj_path = self.models_dir.join(mmproj);
+                    if mmproj_path.exists() {
+                        let _ = fs::remove_file(&mmproj_path).await;
+                        info!("Deleted unreferenced mmproj: {}", mmproj);
+                    }
+                }
+            }
+
+            if let MtpSource::Sibling {
+                filename: draft, ..
+            } = &deleted.mtp
+            {
+                let still_used = remaining.iter().any(
+                    |m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == draft),
+                );
+                if !still_used {
+                    let draft_path = self.models_dir.join(draft);
+                    if draft_path.exists() {
+                        let _ = fs::remove_file(&draft_path).await;
+                        info!("Deleted unreferenced sibling MTP drafter: {}", draft);
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -2621,5 +2660,60 @@ mod tests {
             take_slot(&slot, "llm:qwen").is_ok(),
             "freed when the first ended"
         );
+    }
+
+    #[tokio::test]
+    async fn delete_model_cleans_unreferenced_mmproj_and_sibling_mtp_only() {
+        let dir = temp_dir("delete_model_companions");
+        let mgr = ModelManager {
+            models_dir: dir.clone(),
+            cancel_flag: Arc::new(Mutex::new(false)),
+            proxy: Arc::new(Mutex::new(None)),
+            active: Arc::new(std::sync::Mutex::new(None)),
+        };
+
+        // Gemma 4 12B has an exclusive mmproj and a sibling MTP drafter.
+        let gemma = full_registry()
+            .into_iter()
+            .find(|m| m.id == "gemma-4-12b-it-UD-Q6_K_XL")
+            .unwrap();
+        let gemma_mmproj = gemma.mmproj_filename.clone().unwrap();
+        let gemma_draft = match &gemma.mtp {
+            MtpSource::Sibling { filename, .. } => filename.clone(),
+            _ => panic!("expected Gemma 4 sibling MTP"),
+        };
+        fs::write(dir.join(&gemma.filename), b"m").await.unwrap();
+        fs::write(dir.join(&gemma_mmproj), b"p").await.unwrap();
+        fs::write(dir.join(&gemma_draft), b"d").await.unwrap();
+
+        mgr.delete_model(&gemma.filename).await.unwrap();
+        assert!(!dir.join(&gemma.filename).exists());
+        assert!(!dir.join(&gemma_mmproj).exists());
+        assert!(!dir.join(&gemma_draft).exists());
+
+        // Two Qwen 3.5 9B quants share one mmproj: deleting the first keeps it,
+        // deleting the second removes it.
+        let q1 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-IQ4_NL")
+            .unwrap();
+        let q2 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-UD-Q6_K_XL")
+            .unwrap();
+        let shared_mmproj = q1.mmproj_filename.clone().unwrap();
+        assert_eq!(q2.mmproj_filename.as_deref(), Some(shared_mmproj.as_str()));
+
+        fs::write(dir.join(&q1.filename), b"1").await.unwrap();
+        fs::write(dir.join(&q2.filename), b"2").await.unwrap();
+        fs::write(dir.join(&shared_mmproj), b"p").await.unwrap();
+
+        mgr.delete_model(&q1.filename).await.unwrap();
+        assert!(!dir.join(&q1.filename).exists());
+        assert!(dir.join(&shared_mmproj).exists());
+
+        mgr.delete_model(&q2.filename).await.unwrap();
+        assert!(!dir.join(&q2.filename).exists());
+        assert!(!dir.join(&shared_mmproj).exists());
     }
 }

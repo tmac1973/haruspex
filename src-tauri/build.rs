@@ -3,19 +3,28 @@ fn main() {
     github_oauth_client();
     shipped_skills();
     let commands = app_commands();
-    let withheld = withheld_from_agentless_windows(commands);
+    let editor_commands = allowed_commands_from("acl/editor-commands.txt", commands);
+    let preview_commands = allowed_commands_from("acl/preview-commands.txt", commands);
+    let print_commands = allowed_commands_from("acl/print-commands.txt", commands);
     write_command_set(
         "all-commands",
         "Every app command: for the windows that run agent turns.",
         commands.iter().copied(),
     );
     write_command_set(
-        "agentless-commands",
-        "Every app command but the ones withheld from windows that run no agent turn.",
-        commands
-            .iter()
-            .copied()
-            .filter(|c| !withheld.iter().any(|w| w == c)),
+        "editor-commands",
+        "Explicit allowlist of commands for editor-* windows.",
+        editor_commands.iter().map(String::as_str),
+    );
+    write_command_set(
+        "preview-commands",
+        "Explicit allowlist of commands for preview-* windows.",
+        preview_commands.iter().map(String::as_str),
+    );
+    write_command_set(
+        "print-commands",
+        "Explicit allowlist of commands for print-* windows.",
+        print_commands.iter().map(String::as_str),
     );
     let manifest = tauri_build::AppManifest::new().commands(commands);
     let mut attributes = tauri_build::Attributes::new().app_manifest(manifest);
@@ -84,29 +93,25 @@ fn app_commands() -> &'static [&'static str] {
     Box::leak(names.into_boxed_slice())
 }
 
-/// The commands `acl/withheld-from-agentless-windows.txt` names, each checked
-/// against `commands` so a rename can't leave one granted.
-///
-/// Withheld rather than denied: Tauri applies a `deny-*` to every window,
-/// whichever capability names it, so the only way to keep a command from some
-/// windows is to leave it out of what they are granted.
-fn withheld_from_agentless_windows(commands: &[&str]) -> Vec<String> {
-    let path = "acl/withheld-from-agentless-windows.txt";
+/// The commands an explicit secondary-window allowlist file names, each checked
+/// against `commands` so a rename fails at build time rather than silently
+/// breaking or mis-scoping a window.
+fn allowed_commands_from(path: &str, commands: &[&str]) -> Vec<String> {
     println!("cargo:rerun-if-changed={path}");
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
-    let withheld: Vec<String> = text
+    let allowed: Vec<String> = text
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(str::to_string)
         .collect();
-    for name in &withheld {
+    for name in &allowed {
         assert!(
             commands.contains(&name.as_str()),
             "{path} names {name}, which is not in generate_handler!"
         );
     }
-    withheld
+    allowed
 }
 
 /// `permissions/<id>.toml`: a set granting `commands`. Generated beside

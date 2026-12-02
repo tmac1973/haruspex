@@ -9,6 +9,7 @@ import { isToolImageMessage } from '#lib/agent/toolImageMessage.ts';
 import { TOKEN_BYTES_RATIO } from '#lib/agent/contextBudget.ts';
 import type { LoopContext } from '#lib/agent/loop/context.ts';
 import { imageHashFromUrl } from '#lib/images/url.ts';
+import { stripThinkBlocks } from '#lib/markdown.ts';
 
 /**
  * Decide whether the next completion should use the active model's
@@ -26,18 +27,62 @@ import { imageHashFromUrl } from '#lib/images/url.ts';
  * Any other exchange (web fetches, email, plain prose) returns false
  * and we use the general profile.
  */
+const CODE_FILE_EXTS = new Set([
+	'.py',
+	'.ts',
+	'.tsx',
+	'.js',
+	'.jsx',
+	'.mjs',
+	'.cjs',
+	'.svelte',
+	'.vue',
+	'.rs',
+	'.go',
+	'.c',
+	'.h',
+	'.cpp',
+	'.hpp',
+	'.cc',
+	'.java',
+	'.kt',
+	'.cs',
+	'.rb',
+	'.php',
+	'.sh',
+	'.bash',
+	'.zsh',
+	'.ps1',
+	'.sql',
+	'.css',
+	'.scss',
+	'.html',
+	'.zig',
+	'.lua',
+	'.swift',
+	'.r',
+	'.jl'
+]);
+
+function isCodeFilePath(path: string | undefined): boolean {
+	if (!path) return false;
+	const lower = path.toLowerCase();
+	const dot = lower.lastIndexOf('.');
+	return dot !== -1 && CODE_FILE_EXTS.has(lower.slice(dot));
+}
+
 /**
- * True if any of an assistant turn's tool calls is Python work: a run_python
- * call, or an fs_edit_text / fs_write_text against a `.py` path.
+ * True if any of an assistant turn's tool calls is code work: a run_python
+ * call, or an fs_edit_text / fs_write_text against a source-code path.
  */
-function assistantTouchesPython(toolCalls: NonNullable<ChatMessage['tool_calls']>): boolean {
+function assistantTouchesCode(toolCalls: NonNullable<ChatMessage['tool_calls']>): boolean {
 	for (const tc of toolCalls) {
 		const name = tc.function?.name;
 		if (name === 'run_python') return true;
 		if (name === 'fs_edit_text' || name === 'fs_write_text') {
 			try {
 				const args = JSON.parse(tc.function.arguments) as { path?: string };
-				if (args.path?.toLowerCase().endsWith('.py')) return true;
+				if (isCodeFilePath(args.path)) return true;
 			} catch {
 				// Unparseable arguments — treat as not-code-context.
 			}
@@ -69,7 +114,8 @@ export function looksLikeImageOnlyRequest(content: string): boolean {
  * `http://haruspex-img.localhost/` on Windows: a picture the model just drew.
  */
 export function wroteRemoteImageMarkdown(content: string | null | undefined): boolean {
-	for (const m of (content ?? '').matchAll(/!\[[^\]]*\]\(\s*(https?:[^)\s]*)/gi)) {
+	const visible = stripThinkBlocks(content);
+	for (const m of visible.matchAll(/!\[[^\]]*\]\(\s*(https?:[^)\s]*)/gi)) {
 		if (imageHashFromUrl(m[1]) === null) return true;
 	}
 	return false;
@@ -121,11 +167,12 @@ export function isCodeContext(messages: ChatMessage[]): boolean {
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const msg = messages[i];
 		if (msg.role === 'tool') {
-			if (/<diagnostics file="[^"]+\.py"/i.test(messageText(msg.content))) return true;
+			const diag = /<diagnostics file="([^"]+)"/i.exec(messageText(msg.content));
+			if (diag && isCodeFilePath(diag[1])) return true;
 			continue;
 		}
 		if (msg.role === 'assistant' && msg.tool_calls && msg.tool_calls.length > 0) {
-			return assistantTouchesPython(msg.tool_calls);
+			return assistantTouchesCode(msg.tool_calls);
 		}
 		if (msg.role === 'user' && !isToolImageMessage(msg)) return false;
 	}
@@ -157,7 +204,7 @@ export function looksLikeClarifyingQuestion(content: string): boolean {
  */
 export function hasNonThinkingContent(content: string | null | undefined): boolean {
 	if (!content) return false;
-	return content.replace(/<think>[\s\S]*?<\/think>/g, '').trim().length > 0;
+	return stripThinkBlocks(content).trim().length > 0;
 }
 
 /**

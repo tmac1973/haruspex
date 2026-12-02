@@ -75,7 +75,10 @@
 				mmprojOnCpu: projectorInRam,
 				ramOffload: allowSpill,
 				// Every stream holds the full context, so more streams lower it.
-				parallel: parallelSlots
+				parallel: parallelSlots,
+				// MTP reserves draft weights + overhead when enabled; passing
+				// the live setting avoids ghosting rungs after MTP is disabled.
+				mtp: getSettings().mtpEnabled
 			});
 		} catch {
 			ctxCeiling = null;

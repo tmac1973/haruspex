@@ -1,0 +1,31 @@
+# Explicit command allowlist for Editor windows (editor-*).
+# New backend commands are DENIED by default here until explicitly added.
+
+# Shared detached-window bootstrap (hooks.client.ts / persist.ts / +layout.svelte)
+webview_store_load
+webview_store_seed
+webview_store_set
+inference_release_window
+
+# File editor and file tree
+editor_read_file
+editor_save_file
+editor_unwatch_file
+editor_list_files
+editor_find_open
+fs_read_text_full
+fs_write_text
+fs_read_bytes
+
+# Media, video, audio, and transcript viewers inside editor windows
+media_root_register
+media_url
+media_root_release
+video_probe_file
+video_transcript_for
+video_transcribe
+voices_list
+audio_save_as
+
+# External links
+open_url

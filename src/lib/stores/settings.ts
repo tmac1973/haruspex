@@ -2390,7 +2390,7 @@ interface ModelSamplingProfiles {
  * is typed against this — the resolver in `#lib/inference/descriptor` is the
  * only code that maps model identities to a family.
  */
-export type QwenSamplingFamily = 'qwen3.5' | 'qwen-dense-27b';
+export type QwenSamplingFamily = 'qwen3.5' | 'qwen-dense-27b' | 'gemma4';
 
 /**
  * Recommended sampling parameters per model family. Values are taken
@@ -2435,6 +2435,17 @@ const SAMPLING_PROFILES: Record<QwenSamplingFamily, ModelSamplingProfiles> = {
 			coding: { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 }
 		},
 		nonThinking: QWEN_NONTHINKING
+	},
+	// Gemma 4 IT — published defaults (no presence_penalty, top_k=64).
+	gemma4: {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 64 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 64 }
+		},
+		nonThinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 64 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 64 }
+		}
 	}
 };
 

@@ -93,9 +93,7 @@ describe('hasNonThinkingContent', () => {
 	it.each([
 		'The answer is 42.',
 		'<think>hmm</think>The answer.',
-		'<think>a</think>\n\nB<think>c</think>',
-		// An unclosed block is not stripped, so it counts as content.
-		'<think>still reasoning'
+		'<think>a</think>\n\nB<think>c</think>'
 	])('true for %j', (s) => {
 		expect(hasNonThinkingContent(s)).toBe(true);
 	});
@@ -106,7 +104,9 @@ describe('hasNonThinkingContent', () => {
 		'',
 		'   ',
 		'<think>only reasoning</think>',
-		'<think>a</think>\n<think>b</think>  '
+		'<think>a</think>\n<think>b</think>  ',
+		// An unclosed <think> cut off at max_tokens is reasoning only, not answer text.
+		'<think>still reasoning'
 	])('false for %j', (s) => {
 		expect(hasNonThinkingContent(s)).toBe(false);
 	});
@@ -131,6 +131,19 @@ describe('isCodeContext', () => {
 		['run_python call', [user, assistantCalling(call('run_python', { code: 'print(1)' }))]],
 		['fs_write_text on .py', [user, assistantCalling(call('fs_write_text', { path: 'a/b.py' }))]],
 		['fs_edit_text on .PY', [user, assistantCalling(call('fs_edit_text', { path: 'MAIN.PY' }))]],
+		[
+			'fs_write_text on .ts',
+			[user, assistantCalling(call('fs_write_text', { path: 'src/app.ts' }))]
+		],
+		['fs_edit_text on .rs', [user, assistantCalling(call('fs_edit_text', { path: 'src/lib.rs' }))]],
+		[
+			'fs_write_text on .svelte',
+			[user, assistantCalling(call('fs_write_text', { path: 'App.svelte' }))]
+		],
+		[
+			'code diagnostics on .ts',
+			[user, { role: 'tool', content: '<diagnostics file="a.ts">', tool_call_id: 'x' }]
+		],
 		[
 			'any Python call among several',
 			[user, assistantCalling(call('web_search', { q: 'x' }), call('run_python', {}))]
@@ -170,8 +183,8 @@ describe('isCodeContext', () => {
 		['fs_write_text with no path', [user, assistantCalling(call('fs_write_text', {}))]],
 		['unparseable arguments', [user, assistantCalling(call('fs_edit_text', '{not json'))]],
 		[
-			'non-python diagnostics',
-			[user, { role: 'tool', content: '<diagnostics file="a.ts">', tool_call_id: 'x' }]
+			'non-code diagnostics',
+			[user, { role: 'tool', content: '<diagnostics file="notes.md">', tool_call_id: 'x' }]
 		],
 		[
 			'python work before the latest user message',

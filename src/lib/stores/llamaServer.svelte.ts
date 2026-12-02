@@ -313,7 +313,7 @@ export async function restartServerWhenIdle(
 	ctxSize: number,
 	reason: RestartReason
 ): Promise<boolean> {
-	if (getRunningCount() > 0) {
+	if (getRunningCount('local') > 0) {
 		pendingRestart = { modelPath, ctxSize, reason };
 		return false;
 	}
@@ -328,14 +328,14 @@ export async function restartServerWhenIdle(
 let flushing = false;
 
 /**
- * If a restart is queued and inference has gone idle, run it now. Called
+ * If a restart is queued and local inference has gone idle, run it now. Called
  * reactively from the root layout's effect; a no-op otherwise. Reads
- * `pendingRestart` and `getRunningCount()` synchronously so the calling
+ * `pendingRestart` and `getRunningCount('local')` synchronously so the calling
  * effect tracks both as dependencies.
  */
 export async function maybeFlushPendingRestart(): Promise<void> {
 	const pending = pendingRestart;
-	if (!pending || flushing || getRunningCount() > 0) return;
+	if (!pending || flushing || getRunningCount('local') > 0) return;
 	pendingRestart = null;
 	flushing = true;
 	try {

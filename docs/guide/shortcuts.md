@@ -19,7 +19,7 @@ Press **F1**, or click the **?** in the header, to see the shortcut list in the 
 | Ctrl / ⌘ + 1–6 | Switch to the Home, Chat, Notebooks, Jobs, Shell or Code tab (Chat and Jobs only in lean mode) |
 | Ctrl / ⌘ + + / − | Zoom the interface in / out |
 | Ctrl / ⌘ + 0 | Reset the zoom |
-| Ctrl + Shift + I / ⌘ + ⌥ + I | Open the web inspector (developer tools) |
+| Ctrl + Shift + I / ⌘ + ⌥ + I | Open the web inspector (developer tools, dev builds) |
 
 ## Chat
 

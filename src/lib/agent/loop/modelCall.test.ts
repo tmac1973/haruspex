@@ -1,9 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ChatMessage } from '#lib/api.ts';
+import { ApiError, chatCompletionStream, type ChatMessage, type StreamChunk } from '#lib/api.ts';
 import { resetTokenCalibration, type ContextManagedInfo } from '#lib/agent/contextBudget.ts';
 import type { LoopContext } from './context';
-import { promptCacheFigures, raceWithAbort, samplingOptionsFor } from './modelCall';
+import {
+	promptCacheFigures,
+	raceWithAbort,
+	samplingOptionsFor,
+	streamFinalSynthesis
+} from './modelCall';
 import { applyContextGuard } from './responseRoom';
+
+vi.mock('#lib/api.ts', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('#lib/api.ts')>();
+	return {
+		...actual,
+		chatCompletionStream: vi.fn(actual.chatCompletionStream)
+	};
+});
 
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
@@ -197,5 +210,96 @@ describe('promptCacheFigures', () => {
 	it('names no field with "token", which the log would redact', () => {
 		const figures = promptCacheFigures({ ...usage, prompt_tokens_details: { cached_tokens: 0 } });
 		expect(Object.keys(figures!).some((k) => /token/i.test(k))).toBe(false);
+	});
+});
+
+describe('streamFinalSynthesis — in-band errors and context overflow', () => {
+	const mockStream = vi.mocked(chatCompletionStream);
+
+	beforeEach(() => {
+		resetTokenCalibration();
+		mockStream.mockReset();
+	});
+
+	function synthesisCtx(messages: ChatMessage[], contextSize = 8192): LoopContext {
+		return ctxWith({
+			messages,
+			contextSize,
+			maxResponseTokens: 1024,
+			responseRoom: { limit: 1024, fullReserve: false },
+			thinkingEnabled: true,
+			reasoningEffort: null,
+			descriptor: {
+				kind: 'local',
+				calibrationKey: 'test-synth',
+				reasoningMode: { kind: 'none' },
+				reasoningSupported: false,
+				reasoningEffort: null,
+				samplingFamily: null,
+				discoveredSampling: null
+			},
+			options: {
+				onStreamChunk: vi.fn()
+			}
+		});
+	}
+
+	it('throws ApiError on an in-band chunk.error instead of falling back as empty', async () => {
+		mockStream.mockImplementation(async function* () {
+			yield {
+				delta: {},
+				finish_reason: null,
+				error: { message: 'Upstream provider error', code: 502 }
+			} as StreamChunk;
+		});
+
+		const ctx = synthesisCtx([{ role: 'user', content: 'hi' }]);
+		const tools = [
+			{
+				type: 'function' as const,
+				function: { name: 'web_search', description: '', parameters: {} }
+			}
+		];
+		await expect(streamFinalSynthesis(ctx, tools, {}, {}, true, true)).rejects.toThrow(ApiError);
+		// Must not retry with thinking=false or tools=undefined after an explicit error.
+		expect(mockStream).toHaveBeenCalledTimes(1);
+	});
+
+	it('recalibrates and retries once when final synthesis hits a context-overflow 400', async () => {
+		mockStream
+			.mockImplementationOnce(
+				() =>
+					({
+						[Symbol.asyncIterator]: () => ({
+							next: () =>
+								Promise.reject(
+									new ApiError(
+										'request (9500 tokens) exceeds the available context size (8192 tokens)',
+										400
+									)
+								)
+						})
+					}) as unknown as AsyncGenerator<StreamChunk>
+			)
+			.mockImplementationOnce(async function* () {
+				yield { delta: { content: 'Recovered answer.' }, finish_reason: 'stop' } as StreamChunk;
+			});
+
+		const managed: ContextManagedInfo[] = [];
+		const ctx = synthesisCtx(
+			[
+				{ role: 'system', content: 'sys' },
+				{ role: 'user', content: 'old question' },
+				{ role: 'assistant', content: 'x'.repeat(20_000) },
+				{ role: 'user', content: 'latest' }
+			],
+			8192
+		);
+		ctx.options.onContextManaged = (info) => managed.push(info);
+
+		const res = await streamFinalSynthesis(ctx, undefined, {}, {}, true, false);
+		expect(res.totalContent).toBe('Recovered answer.'.length);
+		expect(mockStream).toHaveBeenCalledTimes(2);
+		expect(managed.length).toBeGreaterThanOrEqual(1);
 	});
 });

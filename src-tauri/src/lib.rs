@@ -1139,6 +1139,7 @@ pub fn run() {
                     // after the window is gone is the kind of thing that makes
                     // the next launch fail to bind.
                     app.state::<RemoteServer>().shutdown().await;
+                    app.state::<owner::OwnerApi>().shutdown().await;
                     mcp.stop_all().await;
                     let _ = llama.stop().await;
                     let _ = whisper.stop().await;
