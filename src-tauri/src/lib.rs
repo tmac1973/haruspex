@@ -1,3 +1,7 @@
+pub use haruspex_core::{
+    db, file_util, gguf, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
+};
+
 mod ace;
 mod agent_feedback;
 mod app_log;
@@ -16,17 +20,13 @@ mod comfy;
 mod comfy_models;
 mod command_sandbox;
 mod command_scope;
-mod db;
 mod db_commands;
 mod desktop;
 mod engine;
 mod env_util;
 mod feedback;
-mod file_util;
 mod fs_tools;
-mod gguf;
 mod hardware;
-mod hash_util;
 mod host_util;
 mod http_util;
 mod image_cache;
@@ -45,9 +45,7 @@ mod media_commands;
 mod media_env;
 mod media_http;
 mod memory;
-mod model_fit;
 mod models;
-mod net_auth;
 mod net_commands;
 mod net_util;
 mod notebook_files;
@@ -63,6 +61,7 @@ mod protocol_util;
 mod proxy;
 mod remote;
 mod rerank;
+mod rpc_manifest;
 mod runtimes;
 mod sandbox_fetch;
 mod sandbox_save;
@@ -75,12 +74,9 @@ mod sidecar_process;
 mod sidecar_util;
 mod skills;
 mod speech_server;
-mod sync_util;
 mod tasks;
 #[cfg(test)]
 mod test_util;
-mod text_util;
-mod time_util;
 mod toolchest;
 mod tts;
 mod video;
@@ -236,7 +232,12 @@ pub fn run() {
                     .ok()
                     .map(|d| d.join("created_files.json")),
             ));
-            let database = Database::new(app.handle())
+            let db_path = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("Failed to resolve app data dir: {e}"))?
+                .join("haruspex.db");
+            let database = Database::open(&db_path)
                 .map_err(|e| format!("Failed to initialize database: {e}"))?;
             // The proxy records search stats through the StatSink trait
             // (audit A3); Database is a cloneable handle to one shared
@@ -390,7 +391,7 @@ pub fn run() {
             // shell window dying mid-turn can't deadlock the single slot.
             if let WindowEvent::Destroyed = event {
                 let queue = window.state::<InferenceQueue>();
-                queue.on_window_destroyed(window.app_handle(), window.label());
+                inference_queue::on_window_destroyed(&queue, window.app_handle(), window.label());
                 // An editor window's files stop being watched with it.
                 if let Some(watches) = window.try_state::<fs_tools::editor::EditorWatches>() {
                     watches.unwatch_label(window.label());

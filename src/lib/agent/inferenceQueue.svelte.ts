@@ -28,9 +28,9 @@
  * every window, not just this one.
  */
 
-import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { rpc } from '#lib/ipc/rpc.ts';
 
 import type { BackendOverride } from '#lib/api.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -240,9 +240,10 @@ function ensureSnapshotListener(): void {
 			unlisten = un;
 		})
 		.catch((e) => console.warn('Inference queue events are not reaching this window:', e));
-	void invoke<RawTicket[]>('inference_queue_snapshot')
+	void rpc
+		.inference_queue_snapshot()
 		.then((tickets) => {
-			if (!gotEvent) applySnapshot(tickets);
+			if (!gotEvent) applySnapshot(tickets as RawTicket[]);
 		})
 		.catch(() => {});
 }
@@ -261,7 +262,7 @@ function ensureSnapshotListener(): void {
  */
 export async function reclaimOwnWindowSlots(): Promise<void> {
 	try {
-		await invoke('inference_release_window', { windowLabel: getWindowLabel() });
+		await rpc.inference_release_window({ windowLabel: getWindowLabel() });
 	} catch {
 		// Non-Tauri context (tests / dev browser) — nothing to reclaim.
 	}
@@ -313,20 +314,20 @@ export async function withInferenceSlot<T>(
 
 	// Heartbeat from enqueue (covers the waiting period too).
 	const heartbeat = setInterval(() => {
-		void invoke('inference_heartbeat', { reqId: turn.reqId }).catch(() => {});
+		void rpc.inference_heartbeat({ reqId: turn.reqId }).catch(() => {});
 	}, HEARTBEAT_INTERVAL_MS);
 
 	let abortListener: (() => void) | null = null;
 	if (signal) {
 		abortListener = () => {
 			abortInitiated = true;
-			void invoke('inference_cancel', { reqId: turn.reqId }).catch(() => {});
+			void rpc.inference_cancel({ reqId: turn.reqId }).catch(() => {});
 		};
 		signal.addEventListener('abort', abortListener);
 	}
 
 	try {
-		await invoke('inference_acquire', {
+		await rpc.inference_acquire({
 			reqId: turn.reqId,
 			consumer,
 			lane,
@@ -353,7 +354,7 @@ export async function withInferenceSlot<T>(
 		clearInterval(heartbeat);
 		if (abortListener && signal) signal.removeEventListener('abort', abortListener);
 		// Harmless no-op server-side if the ticket was never admitted.
-		void invoke('inference_release', { reqId: turn.reqId }).catch(() => {});
+		void rpc.inference_release({ reqId: turn.reqId }).catch(() => {});
 	}
 }
 
@@ -394,7 +395,7 @@ function heldSlot(turn: TurnRequest, options: WithSlotOptions): HeldSlot {
 			options.onRequeue?.(ticket);
 		}, REQUEUE_NOTICE_MS);
 		try {
-			await invoke('inference_acquire', {
+			await rpc.inference_acquire({
 				reqId: turn.reqId,
 				consumer,
 				lane,
@@ -424,7 +425,7 @@ function heldSlot(turn: TurnRequest, options: WithSlotOptions): HeldSlot {
 			if (!turn.held || turn.finished) return;
 			turn.held = false;
 			// Keep the lane from card jobs while the tool runs.
-			void invoke('inference_release', { reqId: turn.reqId, reserve: true }).catch(() => {});
+			void rpc.inference_release({ reqId: turn.reqId, reserve: true }).catch(() => {});
 			logDebug('inference', 'slot released', { consumer });
 		},
 		reacquire() {

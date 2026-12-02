@@ -252,22 +252,24 @@ jobs:
       # release-please-config.json; v0.1.53 once landed with a stale lock),
       # and it equally catches human PRs that bump a dep without committing
       # the lockfile.
-      - name: Check Rust module cycles and db leaf rule
+      - name: Check Rust module cycles, db leaf rule, and RPC generator
         run: |
           node --test scripts/check-rust-cycles.test.mjs
+          node --test scripts/gen-ipc-rpc.test.mjs
           node scripts/check-rust-cycles.mjs
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core
+      - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
       # ts-rs bindings freshness (audit finding X3): the committed
-      # src/lib/ipc/gen/ types must match what the Rust structs generate.
-      # cargo test above already ran the export tests (into the gitignored
-      # default dir); this re-export targets the committed location.
+      # src/lib/ipc/gen/ types and src/lib/ipc/rpc.ts must match what the Rust
+      # structs and rpc_manifest.rs generate.
       - name: Check generated IPC types are current
         run: |
-          TS_RS_EXPORT_DIR="$PWD/src/lib/ipc/gen" cargo test --manifest-path src-tauri/Cargo.toml export_bindings
-          git diff --exit-code -- src/lib/ipc/gen || {
-            echo "::error::src/lib/ipc/gen is stale — run scripts/export-ipc-types.sh and commit the result."
+          TS_RS_EXPORT_DIR="$PWD/src/lib/ipc/gen" cargo test --manifest-path src-tauri/Cargo.toml --workspace export_bindings
+          node scripts/gen-ipc-rpc.mjs --check
+          git diff --exit-code -- src/lib/ipc/gen src/lib/ipc/rpc.ts || {
+            echo "::error::src/lib/ipc/gen or rpc.ts is stale — run scripts/export-ipc-types.sh and commit the result."
             exit 1
           }
 

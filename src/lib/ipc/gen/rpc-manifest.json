@@ -1,0 +1,57 @@
+{
+  "commands": [
+    {
+      "name": "inference_acquire",
+      "args": "InferenceAcquireArgs",
+      "channel": null,
+      "ret": "TicketDto",
+      "imports": [
+        "InferenceAcquireArgs",
+        "TicketDto"
+      ]
+    },
+    {
+      "name": "inference_cancel",
+      "args": "InferenceCancelArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "InferenceCancelArgs"
+      ]
+    },
+    {
+      "name": "inference_release",
+      "args": "InferenceReleaseArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "InferenceReleaseArgs"
+      ]
+    },
+    {
+      "name": "inference_release_window",
+      "args": "InferenceReleaseWindowArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "InferenceReleaseWindowArgs"
+      ]
+    },
+    {
+      "name": "inference_heartbeat",
+      "args": "InferenceHeartbeatArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "InferenceHeartbeatArgs"
+      ]
+    },
+    {
+      "name": "inference_queue_snapshot",
+      "args": null,
+      "channel": null,
+      "ret": "Array<TicketDto>",
+      "imports": []
+    }
+  ]
+}

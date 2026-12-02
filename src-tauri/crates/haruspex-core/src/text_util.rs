@@ -65,7 +65,7 @@ pub fn redacted(secret: &str) -> &'static str {
 /// data, and the app log goes into the feedback bundle users attach to public
 /// issues.
 pub fn url_for_log(url: &str) -> String {
-    match reqwest::Url::parse(url) {
+    match url::Url::parse(url) {
         Ok(u) => match u.host_str() {
             Some(host) => format!("{}://{host}", u.scheme()),
             None => format!("{}:", u.scheme()),
@@ -263,7 +263,7 @@ pub fn strip_url_queries(text: &str) -> String {
 /// One word, its URL's `?…` or `#…` dropped up to where the URL ends (a
 /// closing quote, backtick, bracket or comma, or the backslash of an escaped
 /// quote in a JSON string). Anything that isn't a URL comes back as it was.
-pub(crate) fn url_without_query(word: &str) -> String {
+pub fn url_without_query(word: &str) -> String {
     let Some(start) = word.find("://") else {
         return word.to_string();
     };

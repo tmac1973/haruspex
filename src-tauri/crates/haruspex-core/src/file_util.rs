@@ -16,7 +16,7 @@ pub fn strip_verbatim(path: &Path) -> PathBuf {
 }
 
 /// Copy `from` to `to`, syncing to disk and removing a partial `to` on error.
-pub(crate) fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+pub fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut src = std::fs::File::open(from)?;
     let mut dst = std::fs::File::create(to)?;
     let copied = std::io::copy(&mut src, &mut dst).and_then(|_| dst.sync_all());

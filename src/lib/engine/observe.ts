@@ -9,6 +9,7 @@
  * Rust and every window sees the same, so the main window answers those.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { listen } from '@tauri-apps/api/event';
 import { debugLogsSince } from '#lib/debugLog.ts';
 import type { BackgroundTask } from '#lib/tasks/types.ts';
@@ -45,7 +46,7 @@ export async function dispatchObserve(op: ObserveOp, label: string): Promise<unk
 			return { window: label, ...tail, lines: tail.lines.map(blankInline(inlineSecrets())) };
 		}
 		case 'inference.queue':
-			return invoke('inference_queue_snapshot');
+			return rpc.inference_queue_snapshot();
 		case 'tasks.list': {
 			const all = await invoke<BackgroundTask[]>('task_list');
 			return all.filter((t) => !op.owner || t.owner === op.owner).map(taskOut);

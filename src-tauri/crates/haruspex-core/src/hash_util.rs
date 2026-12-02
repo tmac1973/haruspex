@@ -65,12 +65,11 @@ mod tests {
     }
 
     use super::*;
-    use crate::test_util::temp_dir;
 
     #[tokio::test]
     async fn hashes_and_reports_progress() {
-        let dir = temp_dir("hash_util");
-        let path = dir.join("abc.bin");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("abc.bin");
         std::fs::write(&path, b"abc").unwrap();
         let mut seen = Vec::new();
         let hash = sha256_file(&path, |n| seen.push(n)).await.unwrap();
@@ -89,8 +88,8 @@ mod tests {
 
     #[tokio::test]
     async fn missing_file_is_an_error() {
-        let dir = temp_dir("hash_util_missing");
-        let path = dir.join("missing.bin");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.bin");
         assert!(sha256_file(&path, |_| {}).await.is_err());
     }
 }

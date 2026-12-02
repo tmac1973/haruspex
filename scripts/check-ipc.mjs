@@ -19,6 +19,7 @@
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { generateRpcSource } from './gen-ipc-rpc.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const write = process.argv.includes('--write');
@@ -75,6 +76,34 @@ if (write) {
 	}
 }
 
+// --- 2b. Generated rpc.ts freshness & typed command set --------------------
+const manifestPath = join(root, 'src/lib/ipc/gen/rpc-manifest.json');
+const rpcPath = join(root, 'src/lib/ipc/rpc.ts');
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+const typedCommands = new Set((manifest.commands ?? []).map((c) => c.name));
+for (const name of typedCommands) {
+	if (!commandSet.has(name)) {
+		console.error(`check-ipc: rpc-manifest.json lists '${name}', which is not in generate_handler![]`);
+		process.exit(1);
+	}
+}
+const expectedRpc = generateRpcSource(manifest);
+if (write) {
+	writeFileSync(rpcPath, expectedRpc);
+	console.log(`check-ipc: wrote ${typedCommands.size} typed RPC wrappers to src/lib/ipc/rpc.ts`);
+} else {
+	let currentRpc = '';
+	try {
+		currentRpc = readFileSync(rpcPath, 'utf8');
+	} catch {
+		// missing counts as stale
+	}
+	if (currentRpc !== expectedRpc) {
+		console.error('check-ipc: src/lib/ipc/rpc.ts is stale. Run `scripts/export-ipc-types.sh`.');
+		process.exit(1);
+	}
+}
+
 // --- 3. Scan TS/Svelte invoke literals -------------------------------------
 function* walk(dir) {
 	for (const entry of readdirSync(dir)) {
@@ -90,15 +119,21 @@ function* walk(dir) {
 
 const invokeRe = /invoke(?:<[^>(]*>)?\(\s*['"]([a-z][a-z0-9_]*)['"]/g;
 const problems = [];
+const untypedProblems = [];
 let literalCount = 0;
 for (const file of walk(join(root, 'src'))) {
-	if (file.endsWith('.test.ts')) continue; // tests mock invoke freely
+	if (file.endsWith('.test.ts') || file === rpcPath) continue; // tests mock invoke freely
 	const text = readFileSync(file, 'utf8');
 	for (const m of text.matchAll(invokeRe)) {
 		literalCount++;
 		if (!commandSet.has(m[1])) {
 			const line = text.slice(0, m.index).split('\n').length;
 			problems.push(`${file.replace(root + '/', '')}:${line} — unknown command '${m[1]}'`);
+		} else if (typedCommands.has(m[1])) {
+			const line = text.slice(0, m.index).split('\n').length;
+			untypedProblems.push(
+				`${file.replace(root + '/', '')}:${line} — raw invoke('${m[1]}') must use rpc.${m[1]}(...)`
+			);
 		}
 	}
 }
@@ -107,6 +142,13 @@ if (problems.length) {
 	console.error('check-ipc: TS invokes commands Rust does not register:\n' + problems.join('\n'));
 	process.exit(1);
 }
+if (untypedProblems.length) {
+	console.error(
+		'check-ipc: manifest-covered commands must be called via src/lib/ipc/rpc.ts:\n' +
+			untypedProblems.join('\n')
+	);
+	process.exit(1);
+}
 console.log(
-	`check-ipc: OK — ${literalCount} invoke literals checked against ${commandSet.size} Rust commands`
+	`check-ipc: OK — ${literalCount} invoke literals checked against ${commandSet.size} Rust commands (${typedCommands.size} typed RPC wrappers)`
 );

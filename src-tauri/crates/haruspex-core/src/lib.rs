@@ -1,0 +1,18 @@
+//! Tauri-free core library for Haruspex.
+//!
+//! Contains the pure Rust persistence layer (`db`), GGUF header reader
+//! (`gguf`), model-fit host memory helpers (`model_fit`), LAN/token auth
+//! helpers (`net_auth`), and leaf utilities (`time_util`, `sync_util`,
+//! `hash_util`, `text_util`, `file_util`). Must never depend on `tauri` or
+//! any `tauri-plugin-*` crate.
+
+pub mod db;
+pub mod file_util;
+pub mod gguf;
+pub mod hash_util;
+pub mod inference_queue;
+pub mod model_fit;
+pub mod net_auth;
+pub mod sync_util;
+pub mod text_util;
+pub mod time_util;

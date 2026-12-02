@@ -118,7 +118,6 @@ impl Database {
     }
 
     /// Give a session row another id, for tests that need known ids.
-    #[cfg(test)]
     pub fn rename_test_code_session(&self, id: &str, to: &str) {
         self.conn()
             .execute(
@@ -130,7 +129,6 @@ impl Database {
 
     /// A bare session row at `root` that has heard notices up to `seen`,
     /// for other modules' tests (their roots needn't exist).
-    #[cfg(test)]
     pub fn insert_test_code_session(&self, id: &str, root: &str, seen: i64) {
         self.conn()
             .execute(
