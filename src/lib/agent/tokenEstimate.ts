@@ -12,6 +12,9 @@ export const TOKEN_BYTES_RATIO = 3.5;
 // Per-message framing overhead (role tags, delimiters) the server adds
 // that isn't in the content itself.
 export const PER_MESSAGE_OVERHEAD_TOKENS = 4;
+// Conservative per-image token estimate for multimodal VLMs (Qwen VL, Gemma 4)
+// so image-heavy prompts don't estimate as 0 tokens and surprise-overflow.
+export const IMAGE_PART_TOKENS = 1024;
 
 const encoder = new TextEncoder();
 
@@ -27,7 +30,13 @@ export function estimateTokens(text: string): number {
 
 export function messageTokens(m: ChatMessage): number {
 	let t = estimateTokens(messageText(m.content)) + PER_MESSAGE_OVERHEAD_TOKENS;
+	if (Array.isArray(m.content)) {
+		for (const part of m.content) {
+			if (part.type === 'image_url') t += IMAGE_PART_TOKENS;
+		}
+	}
 	if (m.tool_calls) t += estimateTokens(JSON.stringify(m.tool_calls));
+	if (m.reasoning_details) t += estimateTokens(JSON.stringify(m.reasoning_details));
 	return t;
 }
 

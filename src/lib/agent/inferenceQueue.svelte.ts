@@ -63,6 +63,8 @@ export type InferenceConsumer =
 export interface InferenceTicket {
 	/** `<windowLabel>:<n>` — unique across windows. */
 	id: string;
+	/** Admission lane (`'local'`, `'remote:<url>'`, `'remote:<url>#<model>'`). */
+	lane?: string;
 	consumer: InferenceConsumer;
 	state: 'waiting' | 'running';
 	enqueuedAt: number;
@@ -201,6 +203,7 @@ export function laneKey(backend?: BackendOverride): string {
 
 interface RawTicket {
 	id: string;
+	lane?: string;
 	consumer: InferenceConsumer;
 	state: 'waiting' | 'running';
 	enqueuedAt: number;
@@ -214,6 +217,7 @@ let unlisten: UnlistenFn | null = null;
 function applySnapshot(tickets: RawTicket[]): void {
 	snapshot = tickets.map((t) => ({
 		id: t.id,
+		lane: t.lane,
 		consumer: t.consumer,
 		state: t.state,
 		enqueuedAt: t.enqueuedAt
@@ -267,8 +271,9 @@ export function getQueueSnapshot(): InferenceTicket[] {
 	return snapshot;
 }
 
-export function getRunningCount(): number {
-	return snapshot.filter((t) => t.state === 'running').length;
+export function getRunningCount(lane?: string): number {
+	return snapshot.filter((t) => t.state === 'running' && (lane === undefined || t.lane === lane))
+		.length;
 }
 
 // --- the gate -------------------------------------------------------------

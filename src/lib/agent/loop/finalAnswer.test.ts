@@ -150,6 +150,44 @@ describe('finalizeNoToolCalls', () => {
 		expect(lastAdded(out.added)).toContain(diversityNudgePrompt(1));
 	});
 
+	it('accepts one fetched page for medium models outside deep research, but still nudges at zero', async () => {
+		const mediumDesc = { capabilityTier: 'medium' } as LoopContext['descriptor'];
+		const { ctx: oneCtx, out: oneOut } = harness({
+			deepResearch: false,
+			descriptor: mediumDesc
+		});
+		const oneNudge = new NudgeState();
+		oneNudge.markWebSearchUsed();
+		oneNudge.recordFetchedUrl('https://a.example');
+		const oneState = new LoopState();
+		oneState.usedTools = true;
+		expect(await finalize(oneCtx, reply('Answer.'), oneNudge, oneState)).toBe('complete');
+		expect(oneOut.completed).toBe(1);
+
+		const { ctx: zeroCtx, out: zeroOut } = harness({
+			deepResearch: false,
+			descriptor: mediumDesc
+		});
+		const zeroNudge = new NudgeState();
+		zeroNudge.markWebSearchUsed();
+		const zeroState = new LoopState();
+		zeroState.usedTools = true;
+		expect(await finalize(zeroCtx, reply('Answer.'), zeroNudge, zeroState)).toBe('continue');
+		expect(lastAdded(zeroOut.added)).toContain(diversityNudgePrompt(0));
+
+		const { ctx: deepCtx, out: deepOut } = harness({
+			deepResearch: true,
+			descriptor: mediumDesc
+		});
+		const deepNudge = new NudgeState();
+		deepNudge.markWebSearchUsed();
+		deepNudge.recordFetchedUrl('https://a.example');
+		const deepState = new LoopState();
+		deepState.usedTools = true;
+		expect(await finalize(deepCtx, reply('Answer.'), deepNudge, deepState)).toBe('continue');
+		expect(lastAdded(deepOut.added)).toContain(diversityNudgePrompt(1));
+	});
+
 	it('skips the research gates on a turn that runs a skill', async () => {
 		const skill = renderSkillContent({
 			name: 'weather',

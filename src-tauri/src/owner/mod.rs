@@ -21,6 +21,7 @@ use tokio::sync::broadcast;
 use crate::db::{Database, ImageRow};
 use crate::engine::EngineHub;
 use crate::image_cache::protocol;
+use crate::sync_util::LockExt;
 use clients::Clients;
 use identity::InstanceIdentity;
 use pairing::PairingCodes;
@@ -99,6 +100,19 @@ impl OwnerApi {
         ];
         ips.extend(crate::remote::link::lan_address());
         tls::load_or_create(path, &names, &ips)
+    }
+
+    /// Stop the HTTPS listener and flush any pending device updates on app exit
+    /// so the port is released immediately rather than lingering across restarts.
+    pub async fn shutdown(&self) {
+        let running = self.running.lock_or_recover().take();
+        if let Some(r) = running {
+            r.shutdown().await;
+        }
+        *self.served.lock_or_recover() = None;
+        if let Ok(clients) = self.clients() {
+            clients.flush();
+        }
     }
 }
 

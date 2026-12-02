@@ -187,6 +187,23 @@ export async function initServerStore(): Promise<void> {
 			{ kind: 'info' }
 		);
 	});
+
+	// When `--fit` runs (system RAM offload), llama-server can silently shrink
+	// `n_ctx` below what we asked for while still reporting healthy. The Rust
+	// health poller probes `/props` once Ready and emits this event so the UI
+	// and token-budget guard agree with the real window size.
+	await listen<ContextBackoffState>('context-reconciled', (event) => {
+		const { from, to } = event.payload;
+		serverState.ctxBackoff = event.payload;
+		if (getSettings().contextSize === from) {
+			updateSettings({ contextSize: to });
+		}
+		setIndicatorContextSize(to);
+		showToast(
+			`llama-server adjusted context size from ${formatContextSize(from)} to ${formatContextSize(to)} to fit memory. Your context size setting was updated.`,
+			{ kind: 'info' }
+		);
+	});
 }
 
 export async function startServer(
@@ -217,7 +234,8 @@ export async function startServer(
 			// On: Rust omits --n-gpu-layers so llama.cpp's fit can place
 			// layers and MoE experts in system RAM.
 			ramOffload: settings.allowSpillToSystemRam,
-			parallel: settings.localParallelSlots
+			parallel: settings.localParallelSlots,
+			kvCacheQuant: settings.kvCacheQuant
 		});
 	} catch (e) {
 		setLocalStatus('error', errMessage(e));
@@ -282,7 +300,8 @@ export function localServerRunning(): boolean {
  * this — they act immediately and clear any pending restart.
  */
 /** What the user changed to need a restart — drives the banner copy. */
-export type RestartReason = 'model' | 'context' | 'projector' | 'memory' | 'parallel' | 'arguments';
+export type RestartReason =
+	'model' | 'context' | 'projector' | 'memory' | 'parallel' | 'kv' | 'arguments';
 
 export interface PendingRestart {
 	modelPath: string;
@@ -313,7 +332,7 @@ export async function restartServerWhenIdle(
 	ctxSize: number,
 	reason: RestartReason
 ): Promise<boolean> {
-	if (getRunningCount() > 0) {
+	if (getRunningCount('local') > 0) {
 		pendingRestart = { modelPath, ctxSize, reason };
 		return false;
 	}
@@ -328,14 +347,14 @@ export async function restartServerWhenIdle(
 let flushing = false;
 
 /**
- * If a restart is queued and inference has gone idle, run it now. Called
+ * If a restart is queued and local inference has gone idle, run it now. Called
  * reactively from the root layout's effect; a no-op otherwise. Reads
- * `pendingRestart` and `getRunningCount()` synchronously so the calling
+ * `pendingRestart` and `getRunningCount('local')` synchronously so the calling
  * effect tracks both as dependencies.
  */
 export async function maybeFlushPendingRestart(): Promise<void> {
 	const pending = pendingRestart;
-	if (!pending || flushing || getRunningCount() > 0) return;
+	if (!pending || flushing || getRunningCount('local') > 0) return;
 	pendingRestart = null;
 	flushing = true;
 	try {

@@ -197,12 +197,10 @@ fn recommend(gpu: &GpuInfo, total_ram_mb: u64, available_ram_mb: u64) -> Recomme
     let fast_apu = gpu.integrated && gpu.name.as_deref().is_some_and(is_fast_apu);
     let integrated_slow = gpu.integrated && !fast_apu;
     let unified = is_metal(gpu);
-    // Unified memory is the OS's and every other app's as well, so a Mac is
-    // sized to what is free now too, not only to what Metal would allow.
-    let memory_mb = match gpu.vram_mb {
-        Some(mb) if unified => Some(mb.min(available_ram_mb)),
-        other => other,
-    };
+    // Unified memory (Apple Silicon) already has `metal_working_set_mb`
+    // reserve 1/3–1/4 of RAM for macOS and open apps. Don't down-size the
+    // recommended model tier just because a browser was open at setup time.
+    let memory_mb = gpu.vram_mb;
     let quant = if integrated_slow || (gpu.name.is_none() && gpu.vram_mb.is_none()) {
         "Qwen3.5-4B-IQ4_NL"
     } else {
@@ -350,14 +348,36 @@ fn parse_vulkan_devices(output: &str) -> Vec<VulkanDevice> {
 /// there is nothing else, so that is the GPU that matters: a discrete one
 /// means not integrated, whatever the name check thought; only integrated
 /// ones mean integrated, with the memory Vulkan lets it use.
+/// Aggregate VRAM across peer discrete GPUs (each >= 50% of the largest
+/// card's VRAM so a tiny display-only GPU isn't summed into a primary card),
+/// subtracting a 512 MiB split overhead per additional card.
+fn aggregate_discrete_vram_mb(vrams_mb: &[u64]) -> Option<u64> {
+    let max_mb = vrams_mb.iter().copied().max().filter(|&m| m > 0)?;
+    let peers: Vec<u64> = vrams_mb
+        .iter()
+        .copied()
+        .filter(|&m| m * 2 >= max_mb)
+        .collect();
+    let total: u64 = peers.iter().sum();
+    let split_overhead = peers.len().saturating_sub(1) as u64 * 512;
+    Some(total.saturating_sub(split_overhead).max(max_mb))
+}
+
 fn with_vulkan_devices(mut gpu: GpuInfo, devices: &[VulkanDevice]) -> GpuInfo {
     if devices.is_empty() {
         return gpu;
     }
-    if let Some(discrete) = devices.iter().find(|d| !d.uma) {
+    let discretes: Vec<&VulkanDevice> = devices.iter().filter(|d| !d.uma).collect();
+    if let Some(primary) = discretes.first() {
         gpu.integrated = false;
         if gpu.name.is_none() {
-            gpu.name = Some(discrete.name.clone());
+            gpu.name = Some(primary.name.clone());
+        }
+        let vrams: Vec<u64> = discretes.iter().filter_map(|d| d.total_mb).collect();
+        if vrams.len() > 1 {
+            if let Some(combined) = aggregate_discrete_vram_mb(&vrams) {
+                gpu.vram_mb = Some(gpu.vram_mb.map_or(combined, |cur| cur.max(combined)));
+            }
         }
     } else {
         let igpu = &devices[0];
@@ -447,12 +467,21 @@ fn normalized_gpu_name(name: &str) -> String {
 }
 
 /// The APUs with memory bandwidth enough for a big model: AMD's Strix Halo
-/// (Radeon 8060S / 8050S / 8040S, up to 128 GB unified). Integrated, but
-/// recommended for like a card of the memory they may use.
+/// (Radeon 80x0S, up to 128 GB unified) and NVIDIA GB10 / Grace unified systems.
+/// Integrated, but recommended for like a card of the memory they may use.
 fn is_fast_apu(name: &str) -> bool {
     let n = normalized_gpu_name(name);
-    n.split(' ')
-        .any(|w| matches!(w, "8060s" | "8050s" | "8040s"))
+    if n.contains("strix halo") {
+        return true;
+    }
+    n.split(' ').any(|w| {
+        matches!(w, "8060s" | "8050s" | "8040s" | "8070s" | "8080s" | "gb10")
+            || (w.len() == 5
+                && w.starts_with("80")
+                && w.ends_with('s')
+                && w.as_bytes()[2].is_ascii_digit()
+                && w.as_bytes()[3] == b'0')
+    })
 }
 
 /// Whether a GPU's name reads as integrated graphics. The fallback for when
@@ -619,13 +648,40 @@ fn get_linux_nvidia_gpu() -> Option<(String, u64)> {
 /// comma in the device name can't corrupt the memory field.
 #[cfg(target_os = "linux")]
 fn parse_nvidia_smi(stdout: &str) -> Option<(String, u64)> {
-    let line = stdout.lines().next()?.trim();
-    let (name, mem) = line.rsplit_once(',')?;
-    let vram_mb = mem.trim().parse::<u64>().ok()?;
-    if vram_mb == 0 {
+    let mut gpus: Vec<(String, u64)> = Vec::new();
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, mem)) = line.rsplit_once(',') else {
+            continue;
+        };
+        let Ok(vram_mb) = mem.trim().parse::<u64>() else {
+            continue;
+        };
+        if vram_mb > 0 {
+            gpus.push((name.trim().to_string(), vram_mb));
+        }
+    }
+    if gpus.is_empty() {
         return None;
     }
-    Some((name.trim().to_string(), vram_mb))
+    let vrams: Vec<u64> = gpus.iter().map(|(_, m)| *m).collect();
+    let total_vram = aggregate_discrete_vram_mb(&vrams)?;
+    let max_mb = vrams.iter().copied().max().unwrap_or(0);
+    let peer_count = gpus.iter().filter(|(_, m)| m * 2 >= max_mb).count();
+    let primary_name = gpus
+        .iter()
+        .max_by_key(|(_, m)| *m)
+        .map(|(n, _)| n.clone())
+        .unwrap_or_default();
+    let display_name = if peer_count > 1 {
+        format!("{peer_count}× {primary_name}")
+    } else {
+        primary_name
+    };
+    Some((display_name, total_vram))
 }
 
 #[cfg(target_os = "linux")]
@@ -1050,10 +1106,12 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
 
     #[test]
     fn a_mac_gets_a_context_sized_to_its_memory_not_the_floor() {
-        // 24 GB Mac with 11 GB free: the free RAM caps Metal's 16 GB.
+        // 24 GB Mac with 11 GB momentarily free: Metal's working set (16 GB)
+        // already reserves a third of RAM for macOS + apps, so transient browser
+        // usage at first-run setup does not permanently down-size the tier.
         let rec = recommend(&mac(24_576), 24_576, 11_000);
-        assert_eq!(rec.memory_mb, Some(11_000));
-        assert_eq!(rec.quant, "Qwen3.5-9B-IQ4_NL");
+        assert_eq!(rec.memory_mb, Some(16_384));
+        assert_eq!(rec.quant, "gemma-4-12b-it-UD-Q6_K_XL");
         assert!(rec.context_size > crate::models::MIN_CONTEXT);
         // Unified memory has no "system RAM" to spill experts to.
         assert!(recommend(&mac(32_768), 32_768, 30_000)
@@ -1099,10 +1157,17 @@ ggml_vulkan: 1 = Intel(R) UHD Graphics 770 (Intel Corporation) | uma: 1 | fp16: 
             parse_nvidia_smi("NVIDIA GeForce RTX 5080, 16303\n"),
             Some(("NVIDIA GeForce RTX 5080".to_string(), 16303))
         );
-        // Extra GPUs on later lines are ignored (first card wins).
+        // A tiny secondary display GPU (< 50% of primary) is ignored.
         assert_eq!(
             parse_nvidia_smi("NVIDIA GeForce RTX 5080, 16303\nNVIDIA T1000, 4096\n"),
             Some(("NVIDIA GeForce RTX 5080".to_string(), 16303))
+        );
+        // Peer discrete GPUs are summed minus 512 MiB split overhead per extra card.
+        assert_eq!(
+            parse_nvidia_smi(
+                "NVIDIA GeForce RTX 4060 Ti, 16384\nNVIDIA GeForce RTX 4060 Ti, 16384\n"
+            ),
+            Some(("2× NVIDIA GeForce RTX 4060 Ti".to_string(), 32256))
         );
         // Empty / malformed output yields None so callers fall back to sysfs.
         assert_eq!(parse_nvidia_smi(""), None);

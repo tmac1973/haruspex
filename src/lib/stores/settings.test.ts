@@ -103,12 +103,16 @@ describe('sampling profile resolution', () => {
 		setActiveLocalModel('Qwen3.5-9B-Q4_K_M.gguf');
 	});
 
-	it('reports the default profile for an unknown local model', () => {
+	it('sends NO sampling overrides to an unrecognized local model', () => {
 		setActiveLocalModel('Mystery-Model.gguf');
-		// Locally-managed models are all from the Qwen lineup, so an
-		// unrecognized filename still gets the default (qwen3.5) profile.
 		updateSettings({ thinkingEnabled: false });
-		expect(sampling().presence_penalty).toBe(1.5);
+		expect(sampling()).toEqual({});
+	});
+
+	it('uses Gemma 4 sampling (top_k=64, no presence_penalty) for local Gemma 4', () => {
+		setActiveLocalModel('gemma-4-12b-it-UD-Q6_K_XL.gguf');
+		updateSettings({ thinkingEnabled: true });
+		expect(sampling()).toEqual({ temperature: 1.0, top_p: 0.95, top_k: 64 });
 	});
 
 	it('sends NO sampling overrides to an unrecognized remote model', () => {

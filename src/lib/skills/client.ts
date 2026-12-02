@@ -185,11 +185,12 @@ export function saveAgentsMd(cwd: string, text: string): Promise<string> {
 /**
  * Whether the model sees the skill list and may load a skill by itself on
  * `backend` (the turn's override, or Settings when absent). `auto` keeps it
- * off for the local model: "notice a skill applies, load it, then follow it"
- * is the multi-step shape a 9B model does only the first step of.
+ * off for the `small-lean` tier (Lean Mode or <= 9B models, where multi-step
+ * "notice, load, follow" struggles) and enables it for medium+ local and
+ * remote models (e.g. Gemma 4 12B, Bonsai 27B, Qwen 3.6 35B, Qwen 3.8 Flash).
  */
 export function skillsAutonomous(backend?: BackendOverride): boolean {
 	const setting = getSettings().skills.autonomous;
 	if (setting !== 'auto') return setting === 'on';
-	return resolveBackendDescriptor(backend).kind !== 'local';
+	return resolveBackendDescriptor(backend).capabilityTier !== 'small-lean';
 }

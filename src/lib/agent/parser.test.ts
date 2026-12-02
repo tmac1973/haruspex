@@ -564,3 +564,39 @@ describe('resolveToolCalls — truncated but parseable', () => {
 		expect(resolveToolCalls(empty, [WRITE_TOOL]).kind).toBe('rejected');
 	});
 });
+
+describe('resolveToolCalls — ignores <think> and quoted code fences', () => {
+	it('does not execute a <tool_call> rehearsed inside <think>', () => {
+		const r = resolveToolCalls({
+			content:
+				'<think>Maybe I should run <tool_call>{"name":"fs_delete","arguments":{"path":"a.txt"}}</tool_call> — actually no.</think>\n\nI left your file alone.',
+			tool_calls: [],
+			finish_reason: 'stop'
+		});
+		expect(r).toEqual({ kind: 'none' });
+	});
+
+	it('does not execute a <function=...> quoted inside a fenced code block', () => {
+		const r = resolveToolCalls({
+			content:
+				'Here is an example:\n```xml\n<tool_call>{"name":"web_search","arguments":{"query":"x"}}</tool_call>\n```\n',
+			tool_calls: [],
+			finish_reason: 'stop'
+		});
+		expect(r).toEqual({ kind: 'none' });
+	});
+
+	it('still parses a real <function=fs_write_text> whose payload contains fenced code blocks', () => {
+		const r = resolveToolCalls({
+			content:
+				'<function=fs_write_text><parameter=path>doc.md</parameter><parameter=content>\n```ts\nconst x = 1;\n```\n</parameter></function>',
+			tool_calls: [],
+			finish_reason: 'stop'
+		});
+		expect(r.kind).toBe('calls');
+		if (r.kind === 'calls') {
+			expect(r.calls[0].name).toBe('fs_write_text');
+			expect(String(r.calls[0].arguments.content)).toContain('const x = 1;');
+		}
+	});
+});

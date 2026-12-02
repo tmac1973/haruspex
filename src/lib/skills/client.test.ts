@@ -24,6 +24,7 @@ import {
 } from './client';
 import {
 	defaultSkills,
+	setActiveLocalModel,
 	updateInferenceBackend,
 	updateSettings,
 	updateSkills
@@ -173,8 +174,20 @@ describe('readSkillForTurn', () => {
 });
 
 describe('skillsAutonomous', () => {
-	it('auto is off for the local model and on for a remote one', () => {
+	it('auto tracks model capability tier: off for small-lean local models, on for medium+ local and remote models', () => {
+		// Unset/small local model (default bootstrap or <= 9B) stays off.
 		expect(skillsAutonomous()).toBe(false);
+		setActiveLocalModel('Qwen3.5-9B-IQ4_NL.gguf');
+		expect(skillsAutonomous()).toBe(false);
+		// Medium+ local models (Gemma 4 12B, Bonsai 27B Q2, Qwen 3.6 35B, Qwen 3.8 Flash) enable it.
+		setActiveLocalModel('Ternary-Bonsai-27B-Q2.gguf');
+		expect(skillsAutonomous()).toBe(true);
+		// Turning Lean Mode on forces small-lean even on a larger model.
+		updateSettings({ leanMode: true });
+		expect(skillsAutonomous()).toBe(false);
+		updateSettings({ leanMode: false });
+		setActiveLocalModel(null);
+
 		updateInferenceBackend({ mode: 'remote', remoteBaseUrl: 'http://compute:3000' });
 		expect(skillsAutonomous()).toBe(true);
 		// A job's own server decides, not the global one.

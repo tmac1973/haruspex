@@ -59,16 +59,31 @@ describe('resolveBackendDescriptor — local', () => {
 		expect(resolveBackendDescriptor().samplingFamily).toBe('qwen-dense-27b');
 	});
 
-	it('keeps the default Qwen tuning for an imported non-Qwen local model', () => {
-		// Pre-descriptor behavior preserved: local models are assumed to come
-		// from the managed Qwen lineup, so an unrecognized GGUF filename still
-		// gets the default profile + enable_thinking kwarg.
-		setActiveLocalModel('Mystery-Model.gguf');
+	it('uses Gemma 4 sampling without Qwen presence_penalty for local Gemma 4 models', () => {
+		setActiveLocalModel('gemma-4-12b-it-UD-Q6_K_XL.gguf');
 		const d = resolveBackendDescriptor();
 		expect(d.kind).toBe('local');
-		expect(d.qwenTuning).toBe(true);
-		expect(d.samplingFamily).toBe('qwen3.5');
+		expect(d.qwenTuning).toBe(false);
+		expect(d.samplingFamily).toBe('gemma4');
 		expect(d.reasoningMode).toEqual({ kind: 'template-kwarg', kwarg: 'enable_thinking' });
+		expect(d.reasoningSupported).toBe(true);
+		expect(getSamplingParams(d)).toEqual({
+			temperature: 1.0,
+			top_p: 0.95,
+			top_k: 64
+		});
+	});
+
+	it('does not apply Qwen tuning or enable_thinking to an unrecognized non-Qwen local model', () => {
+		setActiveLocalModel('Ternary-Bonsai-27B-Q2.gguf');
+		const d = resolveBackendDescriptor();
+		expect(d.kind).toBe('local');
+		expect(d.qwenTuning).toBe(false);
+		expect(d.samplingFamily).toBeNull();
+		expect(d.reasoningMode).toEqual({ kind: 'none' });
+		expect(d.reasoningSupported).toBe(false);
+		expect(getSamplingParams(d)).toEqual({});
+		expect(getChatTemplateKwargs(d)).toEqual({});
 	});
 
 	it('resolves as local when remote mode has a blank base URL', () => {

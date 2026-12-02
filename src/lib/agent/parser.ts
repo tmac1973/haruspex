@@ -1,4 +1,37 @@
 import type { ChatCompletionResponse, ToolDefinition } from '#lib/api.ts';
+import { stripThinkBlocks } from '#lib/markdown.ts';
+
+/**
+ * Strip `<think>` reasoning blocks and top-level fenced code blocks before
+ * scanning prose for fallback XML/function tool-call markup. Fences that appear
+ * *inside* an already-open `<tool_call>` or `<function=...>` call (e.g. a
+ * markdown file being written via `fs_write_text`) are preserved verbatim.
+ */
+export function stripNonToolText(content: string): string {
+	const withoutThink = stripThinkBlocks(content);
+	if (!withoutThink.includes('```') && !withoutThink.includes('~~~')) return withoutThink;
+	const out: string[] = [];
+	let fence: string | null = null;
+	let inCall = false;
+	for (const line of withoutThink.split('\n')) {
+		const trimmed = line.trimStart();
+		if (fence !== null) {
+			if (trimmed.startsWith(fence) && trimmed.slice(fence.length).trim() === '') fence = null;
+			continue;
+		}
+		if (!inCall) {
+			const m = /^(`{3,}|~{3,})/.exec(trimmed);
+			if (m) {
+				fence = m[1][0].repeat(m[1].length);
+				continue;
+			}
+		}
+		if (/<tool_call>|<function=[a-zA-Z_]/.test(line)) inCall = true;
+		if (/<\/tool_call>|<\/function>/.test(line)) inCall = false;
+		out.push(line);
+	}
+	return out.join('\n');
+}
 
 export interface ParsedToolCall {
 	name: string;
@@ -335,7 +368,22 @@ export function resolveToolCalls(
 	if (resolution.kind !== 'calls' || !tools?.some((t) => t.function.name === USE_TOOL)) {
 		return resolution;
 	}
-	return { kind: 'calls', calls: resolution.calls.map(unwrapUseTool) };
+	const calls = resolution.calls.map(unwrapUseTool);
+	if (wasTruncated(response)) {
+		for (const call of calls) {
+			if (!call.wire) continue;
+			const missing = missingRequiredArg(call, tools);
+			if (missing) {
+				return {
+					kind: 'rejected',
+					reason:
+						`the response hit its output limit while writing the "${missing}" argument ` +
+						`to ${call.name}, so the call arrived without it`
+				};
+			}
+		}
+	}
+	return { kind: 'calls', calls };
 }
 
 const USE_TOOL = 'use_tool';
@@ -386,13 +434,14 @@ function resolveRawToolCalls(
 	if (structured) return structured;
 
 	if (response.content) {
+		const visible = stripNonToolText(response.content);
 		// The text fallbacks below salvage a call out of prose using regexes
 		// that tolerate unclosed tags — a real emission shape for some models
 		// (see the loose-grammar cases in parser.test.ts), so we keep accepting
 		// it. But under a `length` finish an unclosed tag means the generation
 		// was cut, not that the model writes that way, and salvaging then
 		// manufactures a plausible-looking call out of a fragment. Refuse.
-		if (wasTruncated(response) && hasAnyToolCallSyntax(response.content)) {
+		if (wasTruncated(response) && hasAnyToolCallSyntax(visible)) {
 			return { kind: 'rejected', reason: 'response truncated mid tool call' };
 		}
 
@@ -401,8 +450,8 @@ function resolveRawToolCalls(
 		// with no body, or a malformed inner payload) so the next
 		// fallback gets a chance instead of the iteration loop tripping
 		// into malformed-tool-call recovery.
-		if (hasToolCalls(response.content)) {
-			const calls = extractToolCalls(response.content);
+		if (hasToolCalls(visible)) {
+			const calls = extractToolCalls(visible);
 			if (calls.length > 0) {
 				return {
 					kind: 'calls',
@@ -419,8 +468,8 @@ function resolveRawToolCalls(
 		// a remote server's chat template normalizes the model's
 		// native tool-call tokens into this Hermes-ish text form
 		// instead of into the OpenAI tool_calls JSON.
-		if (hasFunctionStyleToolCalls(response.content)) {
-			const result = parseFunctionStyleToolCalls(response.content);
+		if (hasFunctionStyleToolCalls(visible)) {
+			const result = parseFunctionStyleToolCalls(visible);
 			if (result.kind === 'rejected') return result;
 			return {
 				kind: 'calls',

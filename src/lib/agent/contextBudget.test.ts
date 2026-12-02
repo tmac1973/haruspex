@@ -59,6 +59,31 @@ describe('estimateMessagesTokens', () => {
 		];
 		expect(estimateMessagesTokens(msgs, tools)).toBeGreaterThan(estimateMessagesTokens(msgs));
 	});
+
+	it('counts image_url parts and reasoning_details instead of treating them as zero tokens', () => {
+		const textOnly = estimateMessagesTokens([user('describe this')]);
+		const withImages = estimateMessagesTokens([
+			{
+				role: 'user',
+				content: [
+					{ type: 'text', text: 'describe this' },
+					{ type: 'image_url', image_url: { url: 'data:image/png;base64,abc' } },
+					{ type: 'image_url', image_url: { url: 'data:image/png;base64,def' } }
+				]
+			}
+		]);
+		expect(withImages - textOnly).toBe(2048);
+
+		const plainAssistant = estimateMessagesTokens([asst('done')]);
+		const withReasoningDetails = estimateMessagesTokens([
+			{
+				role: 'assistant',
+				content: 'done',
+				reasoning_details: [{ type: 'reasoning.encrypted', data: 'x'.repeat(700) }]
+			}
+		]);
+		expect(withReasoningDetails).toBeGreaterThan(plainAssistant + 100);
+	});
 });
 
 describe('trimOldToolMessages', () => {
@@ -369,8 +394,14 @@ describe('fitMessagesToBudget', () => {
 		}
 		const info = fitMessagesToBudget(msgs, 32768, { reserveOutput: 16384 });
 		expect(info!.droppedTurns).toBeGreaterThan(0);
-		expect(msgs.filter((m) => m.role === 'user').map((m) => m.content)).toEqual([question]);
-		expect(msgs[1].content).toBe(question);
+		expect(
+			msgs
+				.filter((m) => m.role === 'user' && m.content !== DROPPED_TURNS_NOTE)
+				.map((m) => m.content)
+		).toEqual([question]);
+		expect(msgs[0].content).toBe('system prompt');
+		expect(msgs[1].content).toBe(DROPPED_TURNS_NOTE);
+		expect(msgs[2].content).toBe(question);
 	});
 
 	it('folds the drop note into the first message as user when there is no system message', () => {
@@ -421,13 +452,16 @@ describe('fitMessagesToBudget', () => {
 		};
 		for (let i = 0; i < 30; i++) turn(i);
 		fitMessagesToBudget(msgs, 32768, { reserveOutput: 8192 });
-		const afterFirst = msgs[0].content;
+		// System prompt stays untouched (preserves prompt KV cache); drop note sits right after it.
+		expect(msgs[0].content).toBe('system prompt');
+		expect(msgs[1].content).toBe(DROPPED_TURNS_NOTE);
 		// Enough new turns to need a second drop.
 		for (let i = 30; i < 50; i++) turn(i);
 		const second = fitMessagesToBudget(msgs, 32768, { reserveOutput: 8192 });
 		expect(second!.droppedTurns).toBeGreaterThan(0);
-		expect(msgs[0].content).toBe(afterFirst);
-		expect(String(msgs[0].content).split(DROPPED_TURNS_NOTE).length).toBe(2);
+		expect(msgs[0].content).toBe('system prompt');
+		expect(msgs[1].content).toBe(DROPPED_TURNS_NOTE);
+		expect(msgs.filter((m) => m.content === DROPPED_TURNS_NOTE)).toHaveLength(1);
 	});
 
 	it('keeps a single drop note when there is no system message to hold it', () => {

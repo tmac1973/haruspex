@@ -24,7 +24,8 @@
 		updateInferenceBackend,
 		setActiveLocalModel,
 		type InferenceBackendConfig,
-		type InferenceMode
+		type InferenceMode,
+		type KvCacheQuant
 	} from '#lib/stores/settings.ts';
 	import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 	import { setContextSize as setIndicatorContextSize } from '#lib/stores/context.svelte.ts';
@@ -46,6 +47,7 @@
 	let allowSpill = $state(getSettings().allowSpillToSystemRam);
 	let projectorInRam = $state(getSettings().visionProjectorInSystemRam);
 	let parallelSlots = $state(getSettings().localParallelSlots);
+	let kvCacheQuant = $state<KvCacheQuant>(getSettings().kvCacheQuant);
 	let extraArgs = $state(getSettings().llamaServerExtraArgs);
 	let inferenceBackend = $state<InferenceBackendConfig>(getSettings().inferenceBackend);
 
@@ -75,7 +77,11 @@
 				mmprojOnCpu: projectorInRam,
 				ramOffload: allowSpill,
 				// Every stream holds the full context, so more streams lower it.
-				parallel: parallelSlots
+				parallel: parallelSlots,
+				// MTP reserves draft weights + overhead when enabled; passing
+				// the live setting avoids ghosting rungs after MTP is disabled.
+				mtp: getSettings().mtpEnabled,
+				kvCacheQuant
 			});
 		} catch {
 			ctxCeiling = null;
@@ -172,6 +178,22 @@
 		await restartActiveModel('parallel');
 	}
 
+	async function setKvCacheQuant(next: KvCacheQuant) {
+		if (next === kvCacheQuant) return;
+		kvCacheQuant = next;
+		updateSettings({ kvCacheQuant: next });
+		await refreshCtxCeiling();
+		if (ctxCeiling !== null && contextSize > ctxCeiling) {
+			showToast(
+				`${formatContextSize(contextSize)} with ${next} KV cache doesn't fit — using ${formatContextSize(ctxCeiling)}.`,
+				{ kind: 'info' }
+			);
+			await setContextSize(ctxCeiling);
+			return;
+		}
+		await restartActiveModel('kv');
+	}
+
 	async function commitExtraArgs() {
 		const next = extraArgs.trim();
 		if (next === getSettings().llamaServerExtraArgs) return;
@@ -203,6 +225,7 @@
 		if (reason === 'projector') return 'Vision projector change';
 		if (reason === 'memory') return 'System RAM change';
 		if (reason === 'parallel') return 'Parallel streams change';
+		if (reason === 'kv') return 'KV cache quantization change';
 		if (reason === 'arguments') return 'Server arguments change';
 		return 'Context size change';
 	}
@@ -495,6 +518,30 @@
 						onclick={() => void setParallelSlots(n)}
 					>
 						<strong>{n}</strong>
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div
+			class="sub-setting"
+			title="Controls --cache-type-k and --cache-type-v on llama-server. q8_0 is the balanced default; q4_0 roughly halves context memory to unlock larger sizes on dense models with a small precision trade-off; f16 uses unquantized cache."
+		>
+			<span class="toggle-label">
+				KV cache quantization
+				<span class="toggle-sub">
+					Trades context memory against precision. q8_0 by default; restarts the server.
+				</span>
+			</span>
+			<div class="stream-options">
+				{#each [{ value: 'q4_0', label: 'q4_0', desc: 'Half memory' }, { value: 'q8_0', label: 'q8_0', desc: 'Balanced' }, { value: 'f16', label: 'f16', desc: 'Full precision' }] as opt (opt.value)}
+					<button
+						class="ctx-btn stream-btn"
+						class:selected={kvCacheQuant === opt.value}
+						onclick={() => void setKvCacheQuant(opt.value as KvCacheQuant)}
+					>
+						<strong>{opt.label}</strong>
+						<span>{opt.desc}</span>
 					</button>
 				{/each}
 			</div>

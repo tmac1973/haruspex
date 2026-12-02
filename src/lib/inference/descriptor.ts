@@ -15,6 +15,7 @@
  */
 
 import type { BackendOverride } from '#lib/api.ts';
+import { parseParamsB } from '#lib/agent/mcpBudget.ts';
 import { isOpenRouterUrl, type OpenRouterModel } from '#lib/openrouter.ts';
 import { PORTS, baseUrl } from '#lib/ports.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -35,6 +36,18 @@ import {
 } from '#lib/stores/settings.ts';
 
 export type BackendKind = 'local' | 'remote' | 'openrouter';
+
+/**
+ * Capability tier driving model-strength-sensitive defaults (skill autonomy,
+ * prompt strictness, search nudges) independently of local-vs-remote hosting.
+ *
+ * - `small-lean`: Lean Mode is on, or a small (<= 9B) model (e.g. Qwen 3.5 4B/9B,
+ *   8 GB card models) that benefits from tighter guardrails and tool budgets.
+ * - `medium`: > 9B local/remote models (Gemma 4 12B, Ternary Bonsai 27B Q2,
+ *   Qwen 3.6 35B-A3B, Qwen 3.8 27B) and unnumbered medium/frontier models
+ *   (Qwen 3.8 Flash, Claude, GPT).
+ */
+export type ModelCapabilityTier = 'small-lean' | 'medium';
 
 /**
  * How the backend's reasoning / "thinking" mode is driven on the wire.
@@ -109,6 +122,8 @@ const QWEN_38_EFFORT: EffortCaps = {
 
 export interface BackendDescriptor {
 	kind: BackendKind;
+	/** Capability tier used to scale prompts, nudges, and autonomous skills. */
+	capabilityTier: ModelCapabilityTier;
 	/** Base URL (no trailing slash, no /v1 suffix). Sidecar URL for local. */
 	baseUrl: string;
 	/** Resolved Bearer token (key-store reference wins over inline). */
@@ -185,6 +200,8 @@ export interface BackendDescriptor {
 /** What a recognized model identity implies. One entry per model shape. */
 interface ModelTraits {
 	family: QwenSamplingFamily;
+	/** True for Qwen-family models; false for non-Qwen families like Gemma 4. */
+	qwen: boolean;
 	/** Null when the model's template exposes no effort levels. */
 	effort: EffortCaps | null;
 }
@@ -205,16 +222,18 @@ function normalizeId(id: string): string {
  * Ordered: the dense-27B patterns must come before the generic family ones,
  * since `qwen38` is a prefix of `qwen3827b`.
  *
- * The dense 27B is the one model whose published thinking/general
+ * The dense 27B is the one Qwen model whose published thinking/general
  * presence_penalty differs (0.0 vs 1.5), so it gets its own profile;
- * everything else in the lineup (3.5 4B/9B, 3.6 35B-A3B) shares one.
+ * everything else in the Qwen lineup (3.5 4B/9B, 3.6 35B-A3B) shares one.
+ * Gemma 4 uses its own published profile (top_k=64, no presence_penalty).
  */
 const MODEL_TRAITS: readonly (readonly [string, ModelTraits])[] = [
-	['qwen3827b', { family: 'qwen-dense-27b', effort: QWEN_38_EFFORT }],
-	['qwen3627b', { family: 'qwen-dense-27b', effort: null }],
-	['qwen38', { family: 'qwen3.5', effort: QWEN_38_EFFORT }],
-	['qwen36', { family: 'qwen3.5', effort: null }],
-	['qwen35', { family: 'qwen3.5', effort: null }]
+	['qwen3827b', { family: 'qwen-dense-27b', qwen: true, effort: QWEN_38_EFFORT }],
+	['qwen3627b', { family: 'qwen-dense-27b', qwen: true, effort: null }],
+	['qwen38', { family: 'qwen3.5', qwen: true, effort: QWEN_38_EFFORT }],
+	['qwen36', { family: 'qwen3.5', qwen: true, effort: null }],
+	['qwen35', { family: 'qwen3.5', qwen: true, effort: null }],
+	['gemma4', { family: 'gemma4', qwen: false, effort: null }]
 ];
 
 /**
@@ -318,27 +337,49 @@ function localParallelSlots(settings: AppSettings): number {
 	return Math.min(Math.max(Number.isFinite(n) ? n : 1, 1), 4);
 }
 
+/** Resolve whether a backend/model pair belongs to the small-lean or medium tier. */
+function resolveCapabilityTier(
+	settings: AppSettings,
+	kind: BackendKind,
+	modelIdentity: string | null | undefined
+): ModelCapabilityTier {
+	if (settings.leanMode) return 'small-lean';
+	const id = (modelIdentity ?? '').trim();
+	if (!id) return kind === 'local' ? 'small-lean' : 'medium';
+	const paramsB = parseParamsB(id);
+	if (paramsB !== null && paramsB <= 9) return 'small-lean';
+	return 'medium';
+}
+
 function resolveLocalDescriptor(settings: AppSettings): BackendDescriptor {
-	const traits = modelTraitsFromId(getActiveLocalModelFilename() || null);
-	const family = traits?.family ?? LOCAL_DEFAULT_FAMILY;
+	const activeFile = getActiveLocalModelFilename();
+	const traits = modelTraitsFromId(activeFile || null);
+	// Before the first startup resolution sets `activeLocalModelFilename`, keep
+	// the default Qwen profile so the initial managed model behaves normally.
+	// Once a concrete filename is known, unrecognized (non-Qwen, non-Gemma 4)
+	// GGUFs get NO hardcoded Qwen sampling or `enable_thinking` kwarg so
+	// llama-server's own defaults apply cleanly.
+	const isBootstrap = activeFile.length === 0;
+	const family = traits?.family ?? (isBootstrap ? LOCAL_DEFAULT_FAMILY : null);
+	const qwenTuning = traits ? traits.qwen : isBootstrap;
+	const hasTemplateThinking = traits !== null || isBootstrap;
 	return {
 		kind: 'local',
+		capabilityTier: resolveCapabilityTier(settings, 'local', activeFile),
 		baseUrl: baseUrl(PORTS.llama),
 		apiKey: localServerKey(),
 		// llama-server serves a single model and ignores the name.
 		modelId: 'default',
-		calibrationKey: `local:${getActiveLocalModelFilename() || ''}`,
+		calibrationKey: `local:${activeFile || ''}`,
 		contextSize: globalContextSize(settings),
 		vision: globalVision(settings),
-		qwenTuning: true,
+		qwenTuning,
 		samplingFamily: family,
 		discoveredSampling: null,
-		reasoningMode: { kind: 'template-kwarg', kwarg: 'enable_thinking' },
-		reasoningSupported: true,
-		// An unrecognized local GGUF keeps the default sampling family (see
-		// LOCAL_DEFAULT_FAMILY) but gets NO effort levels — a family is a guess
-		// about which tuned numbers fit, whereas an effort level is a string the
-		// model's template either accepts or throws on.
+		reasoningMode: hasTemplateThinking
+			? { kind: 'template-kwarg', kwarg: 'enable_thinking' }
+			: { kind: 'none' },
+		reasoningSupported: hasTemplateThinking,
 		reasoningEffort: traits?.effort ?? null,
 		// Settings → Inference → Parallel streams. Every stream has the full
 		// context, so a lane admitting this many never starves one.
@@ -435,8 +476,10 @@ function resolveRemoteDescriptor(
 		reasoningEffort = traits?.effort ?? null;
 	}
 
+	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
 	return {
-		kind: openrouter ? 'openrouter' : 'remote',
+		kind,
+		capabilityTier: resolveCapabilityTier(settings, kind, inf.remoteModelId),
 		baseUrl: remoteBase,
 		apiKey: resolveApiKey(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
 		apiKeyError: apiKeyError(serverKeyId(inf, inf.remoteBaseUrl), inf.remoteApiKey),
@@ -444,7 +487,7 @@ function resolveRemoteDescriptor(
 		calibrationKey: `${remoteBase}|${inf.remoteModelId || 'default'}`,
 		contextSize: globalContextSize(settings),
 		vision: globalVision(settings),
-		qwenTuning: family !== null,
+		qwenTuning: traits?.qwen ?? false,
 		samplingFamily: family,
 		discoveredSampling: toolchest ? (inf.remoteSampling ?? null) : null,
 		reasoningMode,
@@ -574,8 +617,10 @@ function resolveOverrideDescriptor(
 	const facts = modelFacts(inf, base, modelId);
 	const keyId = override.apiKeyId || (override.apiKey?.trim() ? null : serverKeyId(inf, base));
 
+	const kind: BackendKind = openrouter ? 'openrouter' : 'remote';
 	return {
-		kind: openrouter ? 'openrouter' : 'remote',
+		kind,
+		capabilityTier: resolveCapabilityTier(settings, kind, modelId),
 		baseUrl: base,
 		apiKey: resolveApiKey(keyId, override.apiKey),
 		apiKeyError: apiKeyError(keyId, override.apiKey),
@@ -583,7 +628,7 @@ function resolveOverrideDescriptor(
 		calibrationKey: `${base}|${modelId || 'default'}`,
 		contextSize: overrideContextSize(settings, override, facts),
 		vision: overrideVision(settings, override, facts),
-		qwenTuning: family !== null,
+		qwenTuning: traits?.qwen ?? false,
 		samplingFamily: family,
 		discoveredSampling: override.discovered?.sampling ?? null,
 		reasoningMode,

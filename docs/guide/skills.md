@@ -52,7 +52,7 @@ Ask, for example, "save what we just did as a skill called deploy-check", or ask
 
 ## Repo instructions (AGENTS.md)
 
-In a git repo with an `AGENTS.md` at its root (or a `CLAUDE.md` if none), the Shell assistant reads it into every turn, in both modes. Outside a repo, the nearest folder with one (below your home folder) counts. A file in a subfolder nearer your current folder is read too. Up to 8 KB is read per turn; the badge warns when the file was cut.
+In a git repo with an `AGENTS.md` at its root (or a `CLAUDE.md` if none), the Shell assistant reads it into every turn, in both modes. Outside a repo, the nearest folder with one (below your home folder) counts. A file in a subfolder nearer your current folder is read too. Up to 16 KB is read per turn; the badge warns when the file was cut.
 
 A repo's instructions and skills come from whoever made it, so the first time Haruspex finds them it asks **Use this repo's instructions?**, with **Use them** or **Ignore them**. It asks again if a different repo appears in that folder, or the repo gains new skills.
 

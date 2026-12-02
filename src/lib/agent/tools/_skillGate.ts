@@ -43,3 +43,38 @@ export async function skillGate(tool: string, ctx: ToolContext): Promise<ToolExe
 		return null;
 	}
 }
+
+/**
+ * Load any unloaded covering skills for a batch of deferred tools (used by
+ * `load_tools` so the skill arrives alongside the schemas instead of bouncing
+ * the first `use_tool` call through an extra round trip).
+ */
+export async function loadCoveringSkillsForTools(
+	toolNames: readonly string[],
+	ctx: ToolContext
+): Promise<string[]> {
+	const skills = ctx.skills;
+	if (!skills?.covers) return [];
+	const toLoad: string[] = [];
+	const seen = new Set<string>();
+	for (const tool of toolNames) {
+		const skill = skills.covers.get(tool);
+		if (!skill || seen.has(skill) || skills.loaded.has(skill) || !skills.names.includes(skill)) {
+			continue;
+		}
+		seen.add(skill);
+		toLoad.push(skill);
+	}
+	const rendered: string[] = [];
+	for (const skill of toLoad) {
+		skills.loaded.add(skill);
+		try {
+			const doc = await readSkillForTurn(skill, skills.projectRoot);
+			rendered.push(renderSkillContent(doc));
+		} catch (e) {
+			skills.loaded.delete(skill);
+			console.warn(`Could not preload the ${skill} skill`, e);
+		}
+	}
+	return rendered;
+}

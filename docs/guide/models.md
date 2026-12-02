@@ -9,7 +9,7 @@ Haruspex runs a model on your GPU by default.
 
 ## Which model fits your hardware
 
-The first-run wizard reads your GPU's memory (VRAM) and recommends a model and context size. On a Mac it counts the GPU's share of memory, less what other apps hold. A model already on disk is marked "(downloaded)"; **Use This Model** skips the download.
+The wizard reads your GPU memory (VRAM) and recommends a model and context size; on a Mac it uses Metal's working set. Models on disk show "(downloaded)"; **Use This Model** skips downloading.
 
 | Your GPU | Recommended model | What to expect |
 |---|---|---|
@@ -39,13 +39,14 @@ To use a GGUF file you already have, run Settings → Inference → **Run Setup 
 Settings → Inference → Context Size sets how much of the conversation the model can see at once: 32K (the default), 64K, 128K or 256K. Bigger needs more VRAM, and changing it restarts the model once any reply finishes. Sizes your GPU cannot hold are greyed out.
 
 - **Let models use system RAM** (off by default) unlocks larger sizes. See below.
-- **Keep the vision projector in system RAM** (off by default) frees about 1 GB of VRAM, usually buying a longer conversation. Only messages with an image get slower.
+- **Keep the vision projector in system RAM** (off by default) frees ~1 GB of VRAM; only image turns slow down.
+- **KV cache quantization** (`q8_0` default): `q4_0` halves context memory for dense models; `f16` leaves it uncompressed.
 
 Haruspex summarises the older parts of long chats and Code sessions so they fit. If a new chat says the context is too small for its instructions and tools, raise it.
 
 ## Run a model bigger than your VRAM
 
-Turn on Settings → Inference → **Let models use system RAM**, or pick the larger model the setup wizard offers. Haruspex keeps what it can in VRAM and the rest in system RAM, so context can grow to what both hold. Replies slow down, least with Qwen 3.6 35B-A3B; dense models slow a lot. It doesn't help integrated graphics, which already use system RAM.
+Turn on Settings → Inference → **Let models use system RAM**, or pick the wizard's larger model. Haruspex spills overflow from VRAM to system RAM; Qwen 3.6 35B-A3B loses the least speed, while dense models slow heavily. No effect on integrated graphics.
 
 ## Response length
 

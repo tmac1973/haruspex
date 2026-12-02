@@ -147,8 +147,11 @@ function researchGates(
 		return pushNudge(ctx, response, researchNudgePrompt());
 	}
 
-	// Diversity gate.
-	if (nudges.needsDiversityNudge(usedTools)) {
+	// Diversity gate. Small/lean models and explicit Deep Research turns must
+	// corroborate across ≥2 pages; medium models on normal turns only get
+	// nudged if they ran web_search and opened zero pages.
+	const minPages = !ctx.deepResearch && ctx.descriptor?.capabilityTier === 'medium' ? 1 : 2;
+	if (nudges.needsDiversityNudge(usedTools, minPages)) {
 		const fetchedCount = nudges.consumeDiversityNudge();
 		logDebug('agent', `iteration ${iteration} branch=diversity-nudge`, {
 			fetchedCount

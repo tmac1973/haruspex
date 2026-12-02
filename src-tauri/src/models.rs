@@ -716,6 +716,46 @@ const MTP_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
 /// `context_ceiling_for(id, vram, true, false)` gives no hint which flag is
 /// which, and the two have opposite senses (MTP *costs* VRAM, a CPU-resident
 /// projector *frees* it).
+/// KV-cache quantization passed to `llama-server --cache-type-k / -v`.
+/// Base `ModelInfo::kv_bytes_per_token` values are measured at `q8_0` (34 bytes
+/// per 32 elements); `q4_0` packs 32 elements in 18 bytes (~half the KV VRAM,
+/// freeing huge context headroom on 8–16 GB cards for dense 27B Q2 models), and
+/// `f16` uses 64 bytes per 32 elements (full precision).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KvCacheQuant {
+    Q4_0,
+    #[default]
+    Q8_0,
+    F16,
+}
+
+impl KvCacheQuant {
+    pub fn from_str_lossy(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("q4_0") | Some("Q4_0") => Self::Q4_0,
+            Some("f16") | Some("F16") => Self::F16,
+            _ => Self::Q8_0,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Q4_0 => "q4_0",
+            Self::Q8_0 => "q8_0",
+            Self::F16 => "f16",
+        }
+    }
+
+    /// Scale a `q8_0` KV byte count to this quantization.
+    pub const fn scale_from_q8(self, q8_bytes: u64) -> u64 {
+        match self {
+            Self::Q4_0 => (q8_bytes * 18).div_ceil(34),
+            Self::Q8_0 => q8_bytes,
+            Self::F16 => (q8_bytes * 64).div_ceil(34),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FitOptions {
     /// `--spec-type draft-mtp` is on, so llama-server reserves a second
@@ -730,23 +770,26 @@ pub struct FitOptions {
     /// Concurrent streams. Each gets the full context, so the KV cache
     /// grows by this factor. 0 is treated as 1.
     pub parallel: u32,
+    /// KV-cache quantization (`q8_0` default, `q4_0` half-size, `f16` full).
+    pub kv_quant: KvCacheQuant,
 }
 
 impl FitOptions {
     /// KV-cache bytes per token of context across every stream.
     fn kv_bytes_per_context_token(self, model: &ModelInfo) -> u64 {
-        model.kv_bytes_per_token * self.parallel.max(1) as u64
+        self.kv_quant.scale_from_q8(model.kv_bytes_per_token) * self.parallel.max(1) as u64
     }
 }
 
 impl FitOptions {
-    /// Only the MTP preference, projector on the GPU.
+    /// Only the MTP preference, projector on the GPU, q8_0 KV cache.
     pub const fn with_mtp(mtp_enabled: bool) -> Self {
         Self {
             mtp_enabled,
             mmproj_on_cpu: false,
             ram_budget_bytes: 0,
             parallel: 1,
+            kv_quant: KvCacheQuant::Q8_0,
         }
     }
 }
@@ -796,6 +839,10 @@ pub fn ram_offload_budget(total_ram: u64) -> u64 {
 /// weights*. That last term is why this takes an [`MtpSource`] rather than a
 /// bool: `MTP_OVERHEAD_BYTES` covers only the second context llama-server
 /// builds, so for a separate drafter GGUF it under-counts by the whole file.
+/// Extra fixed state per additional parallel stream (hybrid linear-attention
+/// recurrent state + per-slot scratch buffers).
+const PER_EXTRA_SLOT_OVERHEAD_BYTES: u64 = 128 * 1024 * 1024;
+
 fn fixed_vram_bytes(model: &ModelInfo, opts: FitOptions) -> u64 {
     // Both have to agree, matching how `start_server` resolves the flag.
     let mtp_active = opts.mtp_enabled && model.mtp.is_supported();
@@ -811,13 +858,21 @@ fn fixed_vram_bytes(model: &ModelInfo, opts: FitOptions) -> u64 {
     } else {
         0
     };
-    model.size_bytes + mmproj_vram + VRAM_RESERVE_BYTES + COMPUTE_OVERHEAD_BYTES + mtp_vram
+    let extra_slot_vram = opts.parallel.saturating_sub(1) as u64 * PER_EXTRA_SLOT_OVERHEAD_BYTES;
+    model.size_bytes
+        + mmproj_vram
+        + VRAM_RESERVE_BYTES
+        + COMPUTE_OVERHEAD_BYTES
+        + mtp_vram
+        + extra_slot_vram
 }
 
-pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
-    let registry = full_registry();
-    let model = registry.iter().find(|m| m.id == model_id)?;
-    // 0 = architecture unknown (an imported model): can't predict, fail open.
+pub fn context_ceiling_for_model(
+    model: &ModelInfo,
+    vram_bytes: u64,
+    opts: FitOptions,
+) -> Option<u32> {
+    // 0 = architecture unknown (an imported model whose GGUF header lacked KV geometry): fail open.
     if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
         return None;
     }
@@ -840,6 +895,12 @@ pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) ->
             .copied()
             .unwrap_or(MIN_CONTEXT),
     )
+}
+
+pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
+    let registry = full_registry();
+    let model = registry.iter().find(|m| m.id == model_id)?;
+    context_ceiling_for_model(model, vram_bytes, opts)
 }
 
 /// [`context_ceiling_for`], but `None` when `model_id` doesn't fit in
@@ -970,6 +1031,54 @@ pub struct VerifiedFile<'a> {
     pub sha256: &'a str,
 }
 
+/// Build a [`ModelInfo`] for a user-imported `.gguf` on disk by reading its
+/// GGUF header metadata (architecture, KV geometry, bundled MTP).
+fn imported_model_info(path: &Path) -> ModelInfo {
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let id = filename
+        .strip_suffix(".gguf")
+        .or_else(|| filename.strip_suffix(".GGUF"))
+        .unwrap_or(&filename)
+        .to_string();
+    let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let meta = crate::gguf::read_metadata(path);
+    let (description, mtp, kv_bytes_per_token) = match meta {
+        Some(m) => (
+            m.summary_description(),
+            if m.has_mtp() {
+                MtpSource::Bundled
+            } else {
+                MtpSource::None
+            },
+            m.kv_bytes_per_token_q8().unwrap_or(KV_PER_TOKEN_UNKNOWN),
+        ),
+        None => (
+            "Imported model".to_string(),
+            MtpSource::None,
+            KV_PER_TOKEN_UNKNOWN,
+        ),
+    };
+    ModelInfo {
+        id,
+        filename,
+        url: String::new(),
+        sha256: String::new(),
+        size_bytes,
+        description,
+        downloaded: true,
+        legacy: false,
+        mmproj_filename: None,
+        mmproj_url: None,
+        mmproj_size_bytes: None,
+        mtp,
+        kv_bytes_per_token,
+        expert_bytes: None,
+    }
+}
+
 impl ModelManager {
     pub fn new(app: &AppHandle) -> Result<Self, String> {
         let models_dir = app
@@ -1006,9 +1115,9 @@ impl ModelManager {
             .map_err(|e| format!("Failed to create models directory: {}", e))
     }
 
-    /// The current lineup plus any legacy models the user still has on disk.
-    /// Legacy models that aren't downloaded are also included (so the UI can
-    /// offer to re-download them behind a "show legacy" affordance); the
+    /// The current lineup plus any legacy models and user-imported GGUFs on
+    /// disk. Legacy models that aren't downloaded are also included (so the UI
+    /// can offer to re-download them behind a "show legacy" affordance); the
     /// `legacy` and `downloaded` flags let the frontend decide what to show.
     pub async fn list_models(&self) -> Vec<ModelInfo> {
         let mut registry = full_registry();
@@ -1016,6 +1125,23 @@ impl ModelManager {
             let path = self.models_dir.join(&model.filename);
             model.downloaded = path.exists();
         }
+        // Surface user-imported standalone GGUFs with real header metadata so
+        // they appear in Settings → Models alongside catalog models.
+        let mut imported = Vec::new();
+        if let Ok(mut entries) = fs::read_dir(&self.models_dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let is_standalone = name.ends_with(".gguf")
+                    && !name.ends_with(".partial")
+                    && !name.contains("mmproj")
+                    && !is_sibling_drafter(&name);
+                if is_standalone && !registry.iter().any(|m| m.filename == name) {
+                    imported.push(imported_model_info(&entry.path()));
+                }
+            }
+        }
+        imported.sort_by(|a, b| a.filename.cmp(&b.filename));
+        registry.extend(imported);
         registry
     }
 
@@ -1477,23 +1603,7 @@ impl ModelManager {
 
         info!("Imported model: {}", filename);
 
-        Ok(ModelInfo {
-            id: filename.trim_end_matches(".gguf").to_string(),
-            filename,
-            url: String::new(),
-            sha256: String::new(),
-            size_bytes: fs::metadata(&dest).await.map(|m| m.len()).unwrap_or(0),
-            description: "Imported model".to_string(),
-            downloaded: true,
-            legacy: false,
-            mmproj_filename: None,
-            mmproj_url: None,
-            mmproj_size_bytes: None,
-            // Unknown architecture — nothing to predict a context fit from.
-            mtp: MtpSource::None,
-            kv_bytes_per_token: KV_PER_TOKEN_UNKNOWN,
-            expert_bytes: None,
-        })
+        Ok(imported_model_info(&dest))
     }
 
     #[allow(dead_code)]
@@ -1504,6 +1614,45 @@ impl ModelManager {
                 .await
                 .map_err(|e| format!("Failed to delete model: {}", e))?;
             info!("Deleted model: {}", filename);
+        }
+
+        // Remove companion files (vision projector + sibling MTP drafter) when
+        // no other still-downloaded registry model shares them.
+        let registry = full_registry();
+        if let Some(deleted) = registry.iter().find(|m| m.filename == filename) {
+            let remaining: Vec<&ModelInfo> = registry
+                .iter()
+                .filter(|m| m.filename != filename && self.models_dir.join(&m.filename).exists())
+                .collect();
+
+            if let Some(mmproj) = &deleted.mmproj_filename {
+                let still_used = remaining
+                    .iter()
+                    .any(|m| m.mmproj_filename.as_deref() == Some(mmproj.as_str()));
+                if !still_used {
+                    let mmproj_path = self.models_dir.join(mmproj);
+                    if mmproj_path.exists() {
+                        let _ = fs::remove_file(&mmproj_path).await;
+                        info!("Deleted unreferenced mmproj: {}", mmproj);
+                    }
+                }
+            }
+
+            if let MtpSource::Sibling {
+                filename: draft, ..
+            } = &deleted.mtp
+            {
+                let still_used = remaining.iter().any(
+                    |m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == draft),
+                );
+                if !still_used {
+                    let draft_path = self.models_dir.join(draft);
+                    if draft_path.exists() {
+                        let _ = fs::remove_file(&draft_path).await;
+                        info!("Deleted unreferenced sibling MTP drafter: {}", draft);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1598,6 +1747,7 @@ fn fit_options(
     mmproj_on_cpu: Option<bool>,
     ram_offload: Option<bool>,
     parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
 ) -> FitOptions {
     FitOptions {
         parallel: parallel.unwrap_or(1).clamp(1, crate::server::MAX_PARALLEL),
@@ -1608,6 +1758,7 @@ fn fit_options(
         } else {
             0
         },
+        kv_quant: KvCacheQuant::from_str_lossy(kv_cache_quant.as_deref()),
     }
 }
 
@@ -1630,8 +1781,9 @@ pub fn recommended_context_size(
     mmproj_on_cpu: Option<bool>,
     ram_offload: Option<bool>,
     parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
 ) -> u32 {
-    let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel);
+    let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel, kv_cache_quant);
     match vram_mb {
         Some(mb) => recommended_context_for(&model_id, mb * 1024 * 1024, opts),
         None => MIN_CONTEXT,
@@ -1642,20 +1794,30 @@ pub fn recommended_context_size(
 /// plus system RAM when offload is on. `None` means "don't restrict" — either
 /// VRAM is unknown or the model isn't one we can model — so the UI leaves
 /// every size selectable rather than ghosting choices we can't reason about.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn context_fit_ceiling(
+    state: tauri::State<'_, ModelManager>,
     model_id: String,
     vram_mb: Option<u64>,
     mtp: Option<bool>,
     mmproj_on_cpu: Option<bool>,
     ram_offload: Option<bool>,
     parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
 ) -> Option<u32> {
-    let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel);
-    match vram_mb {
-        Some(mb) => context_ceiling_for(&model_id, mb * 1024 * 1024, opts),
-        None => None,
+    let opts = fit_options(mtp, mmproj_on_cpu, ram_offload, parallel, kv_cache_quant);
+    let vram_bytes = vram_mb? * 1024 * 1024;
+    if let Some(ceiling) = context_ceiling_for(&model_id, vram_bytes, opts) {
+        return Some(ceiling);
     }
+    // Fall back to GGUF header metadata for user-imported models on disk.
+    let imported_path = state.models_dir.join(format!("{model_id}.gguf"));
+    if imported_path.is_file() {
+        let info = imported_model_info(&imported_path);
+        return context_ceiling_for_model(&info, vram_bytes, opts);
+    }
+    None
 }
 
 #[tauri::command]
@@ -2620,6 +2782,105 @@ mod tests {
         assert!(
             take_slot(&slot, "llm:qwen").is_ok(),
             "freed when the first ended"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_model_cleans_unreferenced_mmproj_and_sibling_mtp_only() {
+        let dir = temp_dir("delete_model_companions");
+        let mgr = ModelManager {
+            models_dir: dir.clone(),
+            cancel_flag: Arc::new(Mutex::new(false)),
+            proxy: Arc::new(Mutex::new(None)),
+            active: Arc::new(std::sync::Mutex::new(None)),
+        };
+
+        // Gemma 4 12B has an exclusive mmproj and a sibling MTP drafter.
+        let gemma = full_registry()
+            .into_iter()
+            .find(|m| m.id == "gemma-4-12b-it-UD-Q6_K_XL")
+            .unwrap();
+        let gemma_mmproj = gemma.mmproj_filename.clone().unwrap();
+        let gemma_draft = match &gemma.mtp {
+            MtpSource::Sibling { filename, .. } => filename.clone(),
+            _ => panic!("expected Gemma 4 sibling MTP"),
+        };
+        fs::write(dir.join(&gemma.filename), b"m").await.unwrap();
+        fs::write(dir.join(&gemma_mmproj), b"p").await.unwrap();
+        fs::write(dir.join(&gemma_draft), b"d").await.unwrap();
+
+        mgr.delete_model(&gemma.filename).await.unwrap();
+        assert!(!dir.join(&gemma.filename).exists());
+        assert!(!dir.join(&gemma_mmproj).exists());
+        assert!(!dir.join(&gemma_draft).exists());
+
+        // Two Qwen 3.5 9B quants share one mmproj: deleting the first keeps it,
+        // deleting the second removes it.
+        let q1 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-IQ4_NL")
+            .unwrap();
+        let q2 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-UD-Q6_K_XL")
+            .unwrap();
+        let shared_mmproj = q1.mmproj_filename.clone().unwrap();
+        assert_eq!(q2.mmproj_filename.as_deref(), Some(shared_mmproj.as_str()));
+
+        fs::write(dir.join(&q1.filename), b"1").await.unwrap();
+        fs::write(dir.join(&q2.filename), b"2").await.unwrap();
+        fs::write(dir.join(&shared_mmproj), b"p").await.unwrap();
+
+        mgr.delete_model(&q1.filename).await.unwrap();
+        assert!(!dir.join(&q1.filename).exists());
+        assert!(dir.join(&shared_mmproj).exists());
+
+        mgr.delete_model(&q2.filename).await.unwrap();
+        assert!(!dir.join(&q2.filename).exists());
+        assert!(!dir.join(&shared_mmproj).exists());
+    }
+
+    #[test]
+    fn kv_cache_quant_scales_context_ceiling() {
+        let model = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.8-27B-UD-IQ4_XS")
+            .unwrap();
+        // On a 24 GB card with a dense 27B model, q4_0 KV cache roughly doubles
+        // KV headroom vs q8_0 and f16 halves it, shifting the context ceiling
+        // across ladder rungs.
+        let vram_bytes = 24_576_u64 * 1024 * 1024;
+        let ceil_f16 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::F16,
+                ..Default::default()
+            },
+        );
+        let ceil_q8 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::Q8_0,
+                ..Default::default()
+            },
+        );
+        let ceil_q4 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::Q4_0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            ceil_q4 >= ceil_q8 && ceil_q8 >= ceil_f16,
+            "expected q4 ({ceil_q4:?}) >= q8 ({ceil_q8:?}) >= f16 ({ceil_f16:?})"
+        );
+        assert!(
+            ceil_q4 > ceil_f16,
+            "q4_0 should unlock strictly larger context than f16 on 24 GB ({ceil_q4:?} vs {ceil_f16:?})"
         );
     }
 }

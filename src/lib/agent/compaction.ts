@@ -2,11 +2,14 @@ import { messageText, type ChatMessage } from '#lib/api.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { answerForSummary, summarizeInChunks } from '#lib/agent/summarize.ts';
 import { SUMMARY_PREFIX, isSummaryMessage } from '#lib/agent/summaryMessage.ts';
+import { messageTokens } from '#lib/agent/tokenEstimate.ts';
 
 export { SUMMARY_PREFIX, isSummaryMessage };
 
 const COMPACTION_THRESHOLD = 0.8;
 const PROTECTED_TURNS = 4;
+/** Share of the context window kept verbatim on larger models (mirroring Code compaction). */
+const KEEP_RECENT_FRACTION = 0.25;
 
 // Scope note: this summary serves THIS conversation only. Facts worth
 // carrying into future ones are agentic memory's job (see agent/memory/), so
@@ -51,10 +54,34 @@ export async function compactConversation(
 	// Split into user/assistant messages only (tool messages should already be stripped)
 	const turns = messages.filter((m) => m.role === 'user' || m.role === 'assistant');
 
-	// Keep the last PROTECTED_TURNS pairs (up to PROTECTED_TURNS * 2 messages)
-	const protectedCount = PROTECTED_TURNS * 2;
-	if (turns.length <= protectedCount) {
+	// Keep at least the last PROTECTED_TURNS pairs, and on larger windows keep
+	// additional recent turns up to KEEP_RECENT_FRACTION of the context window
+	// (while always compacting at least one exchange so compaction progresses).
+	const minProtected = PROTECTED_TURNS * 2;
+	if (turns.length <= minProtected) {
 		return { summary: '', removedCount: 0 };
+	}
+
+	const contextSize = resolveBackendDescriptor().contextSize;
+	const totalTokens = turns.reduce((sum, m) => sum + messageTokens(m), 0);
+	const keepBudget =
+		contextSize > 0
+			? Math.min(Math.floor(contextSize * KEEP_RECENT_FRACTION), Math.floor(totalTokens * 0.35))
+			: 0;
+	let protectedCount = minProtected;
+	if (keepBudget > 0) {
+		let keptTokens = 0;
+		for (let i = turns.length - protectedCount; i < turns.length; i++) {
+			keptTokens += messageTokens(turns[i]);
+		}
+		while (turns.length - (protectedCount + 2) >= 2) {
+			const nextPairTokens =
+				messageTokens(turns[turns.length - protectedCount - 1]) +
+				messageTokens(turns[turns.length - protectedCount - 2]);
+			if (keptTokens + nextPairTokens > keepBudget) break;
+			keptTokens += nextPairTokens;
+			protectedCount += 2;
+		}
 	}
 
 	const compactable = turns.slice(0, turns.length - protectedCount);
@@ -72,7 +99,7 @@ export async function compactConversation(
 		previous: earlierSummary(messages),
 		parts,
 		backend: null,
-		contextSize: resolveBackendDescriptor().contextSize,
+		contextSize,
 		signal
 	});
 

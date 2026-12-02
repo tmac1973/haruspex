@@ -33,7 +33,10 @@ export const SHORTCUTS: ShortcutSection[] = [
 			},
 			{ keys: 'Ctrl / ⌘ + + / −', action: 'Zoom the UI in / out' },
 			{ keys: 'Ctrl / ⌘ + 0', action: 'Reset UI zoom' },
-			{ keys: 'Ctrl + Shift + I / ⌘ + ⌥ + I', action: 'Open the web inspector (devtools)' }
+			{
+				keys: 'Ctrl + Shift + I / ⌘ + ⌥ + I',
+				action: 'Open the web inspector (devtools, dev builds)'
+			}
 		]
 	},
 	{

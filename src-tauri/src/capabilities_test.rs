@@ -2,10 +2,10 @@
 //! this build (`gen/schemas/`): which windows may call which app commands.
 //!
 //! Windows that run agent turns (main, `shell-*`, `code-*`) get every
-//! command; windows that run none (`editor-*`, `print-*`, `preview-*`) get
-//! every command but those in `acl/withheld-from-agentless-windows.txt`, so a
-//! script that got into one can't read a secret, start a process, pair a
-//! computer or send mail. See `capabilities/` and `build.rs`.
+//! command; secondary windows (`editor-*`, `preview-*`, `print-*`) use
+//! explicit per-window allowlists in `acl/{editor,preview,print}-commands.txt`
+//! so every new backend command is denied by default there. See `capabilities/`
+//! and `build.rs`.
 //!
 //! The checks follow `RuntimeAuthority::resolve_access`, in particular that a
 //! deny applies to every window whichever capability names it.
@@ -115,29 +115,48 @@ fn windows_that_run_no_turn_cannot_reach_secrets_processes_or_mail() {
 }
 
 #[test]
-fn windows_that_run_no_turn_keep_everything_else() {
+fn windows_that_run_no_turn_keep_only_their_allowlist() {
     let r = resolved();
-    // What their pages and the root layout use.
+    // Each secondary window gets only what its own page and bootstrap use.
     for cmd in [
         "webview_store_load",
-        "editor_read_file",
-        "print_document",
-        "print_run",
-        "open_url",
-        "memory_count",
+        "webview_store_seed",
+        "webview_store_set",
+        "inference_release_window",
     ] {
+        for window in AGENTLESS_WINDOWS {
+            assert!(may_call(&r, cmd, window), "{window} can't call {cmd}");
+        }
+    }
+    assert!(may_call(&r, "editor_read_file", "editor-2"));
+    assert!(may_call(&r, "editor_save_file", "editor-2"));
+    assert!(!may_call(&r, "editor_read_file", "preview-9"));
+    assert!(!may_call(&r, "editor_read_file", "print-4"));
+
+    assert!(may_call(&r, "open_url", "preview-9"));
+    assert!(may_call(&r, "preview_serve", "preview-9"));
+    assert!(!may_call(&r, "fs_write_text", "preview-9"));
+    assert!(!may_call(&r, "fs_delete", "preview-9"));
+
+    assert!(may_call(&r, "print_document", "print-4"));
+    assert!(may_call(&r, "print_run", "print-4"));
+    assert!(!may_call(&r, "fs_write_text", "print-4"));
+    assert!(!may_call(&r, "open_url", "print-4"));
+
+    // Destructive or unrelated commands stay denied across all secondary windows.
+    for cmd in ["fs_delete", "video_render_start", "memory_count"] {
         if !app_commands().iter().any(|c| c == cmd) {
             continue;
         }
         for window in AGENTLESS_WINDOWS {
-            assert!(may_call(&r, cmd, window), "{window} can't call {cmd}");
+            assert!(!may_call(&r, cmd, window), "{window} can call {cmd}");
         }
     }
 }
 
 #[test]
 fn every_secret_command_is_denied_to_windows_that_run_no_turn() {
-    // A new command of these kinds belongs in acl/withheld-from-agentless-windows.txt.
+    // Allowlist-by-default guarantees every secret/control command stays denied.
     let r = resolved();
     let sensitive = [
         "secret_",
@@ -149,19 +168,9 @@ fn every_secret_command_is_denied_to_windows_that_run_no_turn() {
     for cmd in app_commands()
         .iter()
         .filter(|c| sensitive.iter().any(|s| c.starts_with(s)))
-        // Whether a store or a sign-in exists, never a value.
-        .filter(|c| {
-            ![
-                "secret_available",
-                "secret_store_kind",
-                "google_sign_in_available",
-            ]
-            .contains(&c.as_str())
-        })
     {
-        assert!(
-            !may_call(&r, cmd, "editor-1"),
-            "editor windows can call {cmd}"
-        );
+        for window in AGENTLESS_WINDOWS {
+            assert!(!may_call(&r, cmd, window), "{window} can call {cmd}");
+        }
     }
 }

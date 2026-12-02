@@ -183,6 +183,40 @@ type CompletionSender = (
 ) => Promise<ChatCompletionResponse>;
 
 /**
+ * If `e` is a context-overflow 400, learn the true token ratio from the server's
+ * count, refit `ctx.messages` harder, and return the new sent estimate for a
+ * single retry. Returns null when `e` is not an overflow error.
+ */
+function recalibrateOnOverflow(
+	ctx: LoopContext,
+	tools: ToolDefinition[] | undefined,
+	maxTokens: number,
+	sentEstimate: number,
+	e: unknown
+): number | null {
+	const overflow = e instanceof ApiError ? parseContextOverflow(e.message) : null;
+	if (!overflow) return null;
+	// vLLM only says "at least N", stopping at the limit, so pad that count:
+	// calibrating to the bare bound would refit to just under the wall.
+	const actual = overflow.lowerBound
+		? Math.ceil(overflow.promptTokens * LOWER_BOUND_PADDING)
+		: overflow.promptTokens;
+	recordTokenCalibration(sentEstimate, actual, ctx.descriptor.calibrationKey);
+	logDebug('agent', 'context overflow 400 — recalibrating and retrying', {
+		overflow,
+		calibration: getTokenCalibration(ctx.descriptor.calibrationKey)
+	});
+	const info = fitMessagesToBudget(ctx.messages, ctx.contextSize, {
+		reserveOutput: maxTokens,
+		tools,
+		calibrationKey: ctx.descriptor.calibrationKey,
+		archive: ctx.recallArchive
+	});
+	if (info) ctx.options.onContextManaged?.(info);
+	return estimateMessagesTokens(ctx.messages, tools);
+}
+
+/**
  * A completion with the full context defense:
  *   1. Pre-send guard shrinks the prompt to the calibrated budget.
  *   2. On success, feed the real `prompt_tokens` back into calibration so
@@ -212,28 +246,9 @@ async function sendGuardedCompletion(
 		noteResponseFinish(ctx, res.finish_reason);
 		return res;
 	} catch (e) {
-		const overflow = e instanceof ApiError ? parseContextOverflow(e.message) : null;
-		if (!overflow) throw e;
-		// The estimate was too optimistic and we hit the wall. Learn the true
-		// ratio from the server's exact count, then refit and retry once. vLLM
-		// only says "at least N", stopping at the limit, so pad that count:
-		// calibrating to the bare bound would refit to just under the wall.
-		const actual = overflow.lowerBound
-			? Math.ceil(overflow.promptTokens * LOWER_BOUND_PADDING)
-			: overflow.promptTokens;
-		recordTokenCalibration(sentEstimate, actual, ctx.descriptor.calibrationKey);
-		logDebug('agent', 'context overflow 400 — recalibrating and retrying', {
-			overflow,
-			calibration: getTokenCalibration(ctx.descriptor.calibrationKey)
-		});
-		const info = fitMessagesToBudget(ctx.messages, ctx.contextSize, {
-			reserveOutput: maxTokens,
-			tools,
-			calibrationKey: ctx.descriptor.calibrationKey,
-			archive: ctx.recallArchive
-		});
-		if (info) ctx.options.onContextManaged?.(info);
-		sentEstimate = estimateMessagesTokens(ctx.messages, tools);
+		const retryEstimate = recalibrateOnOverflow(ctx, tools, maxTokens, sentEstimate, e);
+		if (retryEstimate === null) throw e;
+		sentEstimate = retryEstimate;
 		const res = await send(
 			{ messages: ctx.messages, tools, backend, ...params, max_tokens: maxTokens },
 			ctx.signal
@@ -330,16 +345,16 @@ function answered(
 	return result.totalContent > 0 || result.lastFinish === 'length' || !!ctx.signal?.aborted;
 }
 
-async function streamSynthesisOnce(
+async function consumeSynthesisStream(
 	ctx: LoopContext,
 	tools: ToolDefinition[] | undefined,
 	sampling: ReturnType<typeof getSamplingParams>,
 	templateKwargs: ReturnType<typeof getChatTemplateKwargs>,
 	thinking: boolean | null,
-	answerOnly: boolean
+	answerOnly: boolean,
+	maxTokens: number,
+	sentEstimate: number
 ): Promise<{ lastFinish: string | null; totalChunks: number; totalContent: number }> {
-	const maxTokens = fitForCall(ctx, tools);
-	const sentEstimate = estimateMessagesTokens(ctx.messages, tools);
 	const reasoning =
 		getOpenRouterReasoningParam(ctx.descriptor, thinking, ctx.reasoningEffort) ?? undefined;
 	const stream = chatCompletionStream(
@@ -366,6 +381,13 @@ async function streamSynthesisOnce(
 	const thinkState = createThinkStreamState();
 	let accumulated = '';
 	for await (const chunk of stream) {
+		if (chunk.error) {
+			logDebug('agent', 'stream final synthesis: in-band error', {
+				chunks: totalChunks,
+				error: chunk.error
+			});
+			throw new ApiError(chunk.error.message ?? 'The model stream failed.', chunk.error.code);
+		}
 		totalChunks++;
 		if (chunk.delta.content) totalContent += chunk.delta.content.length;
 		accumulated = appendStreamDelta(accumulated, chunk.delta, thinkState);
@@ -385,6 +407,43 @@ async function streamSynthesisOnce(
 	});
 	noteResponseFinish(ctx, lastFinish);
 	return { lastFinish, totalChunks, totalContent };
+}
+
+async function streamSynthesisOnce(
+	ctx: LoopContext,
+	tools: ToolDefinition[] | undefined,
+	sampling: ReturnType<typeof getSamplingParams>,
+	templateKwargs: ReturnType<typeof getChatTemplateKwargs>,
+	thinking: boolean | null,
+	answerOnly: boolean
+): Promise<{ lastFinish: string | null; totalChunks: number; totalContent: number }> {
+	const maxTokens = fitForCall(ctx, tools);
+	const sentEstimate = estimateMessagesTokens(ctx.messages, tools);
+	try {
+		return await consumeSynthesisStream(
+			ctx,
+			tools,
+			sampling,
+			templateKwargs,
+			thinking,
+			answerOnly,
+			maxTokens,
+			sentEstimate
+		);
+	} catch (e) {
+		const retryEstimate = recalibrateOnOverflow(ctx, tools, maxTokens, sentEstimate, e);
+		if (retryEstimate === null) throw e;
+		return consumeSynthesisStream(
+			ctx,
+			tools,
+			sampling,
+			templateKwargs,
+			thinking,
+			answerOnly,
+			maxTokens,
+			retryEstimate
+		);
+	}
 }
 
 /** How a model call that offers tools is sent: streamed when the caller opted in. */

@@ -12,6 +12,6 @@
 		"core:window:allow-set-focus",
 		"core:window:allow-unminimize",
 		"core:webview:allow-set-webview-zoom",
-		"agentless-commands"
+		"preview-commands"
 	]
 }
