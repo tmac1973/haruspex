@@ -356,6 +356,15 @@ jobs:
             # CARGO_BUILD_JOBS=2: with all four of the runner's jobs, the
             # release compile of the app crate beside three others ran its
             # 16 GB out and rustc was killed (0.2.26, SIGKILL, no error).
+            # opt-level "s" for the app crate alone: at 3 its rustc peaks at
+            # about 25 GB on its own (0.2.27), in LLVM, on the one function
+            # generate_handler! makes of 600-odd commands, so neither jobs nor
+            # codegen units help. "s" peaks near 11 GB; dependencies stay at 3.
+            # Set in Cargo's user config, not Cargo.toml, so a rebuild of an
+            # older tag (workflow_dispatch) gets it too.
+            cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+            mkdir -p "$cargo_home"
+            printf '\n[profile.release.package.haruspex]\nopt-level = "s"\n' >> "$cargo_home/config.toml"
             CARGO_BUILD_JOBS=2 \
             APPIMAGE_EXTRACT_AND_RUN=1 \
             NO_STRIP=1 LD_LIBRARY_PATH="$PWD/src-tauri/binaries/libs:$PWD/src-tauri/binaries:$PWD/src-tauri/binaries/sd-libs:$PWD/src-tauri/binaries/media/lib" \
