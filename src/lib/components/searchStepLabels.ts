@@ -2,6 +2,8 @@
 // each agent tool step. Kept out of the .svelte component so they're unit-
 // testable and so adding a tool is a one-line map entry, not a switch arm.
 
+import { AGENT_CHECK_STEP } from '#lib/agent/steps.ts';
+
 /** Tools whose query is shown quoted (`<prefix>: "<query>"`). */
 const QUOTED_LABEL_PREFIX: Record<string, string> = {
 	web_search: 'Searching',
@@ -40,6 +42,7 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 
 /** Human-readable label for a running/done tool step. */
 export function stepLabel(toolName: string, query: string): string {
+	if (toolName === AGENT_CHECK_STEP) return query;
 	const quoted = QUOTED_LABEL_PREFIX[toolName];
 	if (quoted) return `${quoted}: "${query}"`;
 	const prefix = STEP_LABEL_PREFIX[toolName];
@@ -48,6 +51,7 @@ export function stepLabel(toolName: string, query: string): string {
 
 /** Emoji icon for a tool step. */
 export function stepIcon(toolName: string): string {
+	if (toolName === AGENT_CHECK_STEP) return '\u{1F504}'; // counterclockwise arrows
 	if (toolName === 'web_search') return '\u{1F50D}'; // magnifying glass
 	if (toolName === 'image_search') return '\u{1F5BC}️'; // framed picture
 	if (toolName === 'research_url') return '\u{1F9D0}'; // face with monocle

@@ -92,6 +92,8 @@ export class NudgeState {
 	private phantomImageNudged = false;
 	/** Distinct URLs fetched via fetch_url / research_url this turn. */
 	private fetchedUrls: Set<string> = new Set();
+	/** Real hero-image URLs surfaced by fetch_url / research_url this turn. */
+	private fetchedImageUrls: Set<string> = new Set();
 	/** Have we already pushed the diversity nudge this turn? */
 	private diversityNudged = false;
 	/**
@@ -129,6 +131,16 @@ export class NudgeState {
 	/** Record a successful fetch_url / research_url call by URL. */
 	recordFetchedUrl(url: string): void {
 		this.fetchedUrls.add(url);
+	}
+
+	/** Record a real `[Image: <url>]` surfaced by fetch_url / research_url. */
+	recordFetchedImage(url: string): void {
+		this.fetchedImageUrls.add(url);
+	}
+
+	/** Real image URLs produced by page fetches this turn (eligible without image_search). */
+	get knownImageUrls(): ReadonlySet<string> {
+		return this.fetchedImageUrls;
 	}
 
 	/**

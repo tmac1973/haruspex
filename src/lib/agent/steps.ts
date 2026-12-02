@@ -4,6 +4,9 @@ import { getDisplayLabel, type Artifact, type LintIssue } from '#lib/agent/tools
 import { gatedSkill } from '#lib/skills/content.ts';
 import { STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 
+/** Synthetic step toolName for an automatic post-response check/retry note. */
+export const AGENT_CHECK_STEP = 'agent_check';
+
 /**
  * Build the `SearchStep` for a tool call that just started. Shared by every
  * loop consumer (chat / shell / jobs) so the running-step shape stays

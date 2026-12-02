@@ -66,6 +66,17 @@ describe('wroteRemoteImageMarkdown', () => {
 	])('ignores %s', (s) => {
 		expect(wroteRemoteImageMarkdown(s)).toBe(false);
 	});
+
+	it('ignores remote image URLs that appear in allowedUrls, while still flagging unknown ones', () => {
+		const allowed = new Set(['https://example.com/hero.jpg']);
+		expect(wroteRemoteImageMarkdown('![hero](https://example.com/hero.jpg)', allowed)).toBe(false);
+		expect(
+			wroteRemoteImageMarkdown(
+				'![hero](https://example.com/hero.jpg) ![fake](https://evil.example/x.jpg)',
+				allowed
+			)
+		).toBe(true);
+	});
 });
 
 describe('looksLikeClarifyingQuestion', () => {

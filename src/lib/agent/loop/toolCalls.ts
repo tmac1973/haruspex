@@ -299,6 +299,7 @@ export async function executeToolCalls(
 				isBlockedWebRead = true;
 			} else if (url) {
 				nudges.recordFetchedUrl(url);
+				if (output.heroImage) nudges.recordFetchedImage(output.heroImage);
 				// The hero image goes on its own line beside the Source header,
 				// and the line is omitted entirely when the page declared none —
 				// an empty field is something a small model will try to fill in.

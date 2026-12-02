@@ -294,7 +294,8 @@ describe('executeToolCalls: web reads', () => {
 				: { result: 'body b' }
 		);
 		const ctx = makeCtx();
-		await executeToolCalls(ctx, new NudgeState(), [
+		const nudges = new NudgeState();
+		await executeToolCalls(ctx, nudges, [
 			call('fetch_url', { url: 'https://a.test' }),
 			call('research_url', { url: 'https://b.test' })
 		]);
@@ -302,6 +303,7 @@ describe('executeToolCalls: web reads', () => {
 			'[Source: https://a.test]\n[Image: https://a.test/hero.jpg]\n\nbody a',
 			'[Source: https://b.test]\n\nbody b'
 		]);
+		expect(nudges.knownImageUrls.has('https://a.test/hero.jpg')).toBe(true);
 	});
 
 	it('leaves a failed fetch bare and does not count it as a page read', async () => {

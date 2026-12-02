@@ -113,7 +113,9 @@ describe('finalizeNoToolCalls', () => {
 	});
 
 	it('sends the model back for real pictures when it invented image URLs', async () => {
+		const nudgeReasons: string[] = [];
 		const { ctx, out } = harness();
+		ctx.options.onNudge = (reason: string) => nudgeReasons.push(reason);
 		const nudges = new NudgeState();
 		const outcome = await finalize(
 			ctx,
@@ -122,11 +124,28 @@ describe('finalizeNoToolCalls', () => {
 		);
 		expect(outcome).toBe('continue');
 		expect(lastAdded(out.added)).toContain(phantomImageNudgePrompt());
+		expect(nudgeReasons).toEqual(['Finding real images']);
 		expect(out.completed).toBe(0);
 		// Once only: the second time the answer stands.
 		expect(await finalize(ctx, reply('![m](https://upload.wikimedia.org/x.jpg)'), nudges)).toBe(
 			'complete'
 		);
+	});
+
+	it('does not trigger phantom-image nudge for hero images returned by fetch_url', async () => {
+		const nudgeReasons: string[] = [];
+		const { ctx, out } = harness();
+		ctx.options.onNudge = (reason: string) => nudgeReasons.push(reason);
+		const nudges = new NudgeState();
+		nudges.recordFetchedImage('https://example.com/hero.jpg');
+		const outcome = await finalize(
+			ctx,
+			reply('Look at this: ![hero](https://example.com/hero.jpg)'),
+			nudges
+		);
+		expect(outcome).toBe('complete');
+		expect(out.completed).toBe(1);
+		expect(nudgeReasons).toEqual([]);
 	});
 
 	it('nudges a turn that only searched for a picture to research', async () => {

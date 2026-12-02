@@ -113,10 +113,13 @@ export function looksLikeImageOnlyRequest(content: string): boolean {
  * have found a picture on the web. Nor is our own image cache, which is
  * `http://haruspex-img.localhost/` on Windows: a picture the model just drew.
  */
-export function wroteRemoteImageMarkdown(content: string | null | undefined): boolean {
+export function wroteRemoteImageMarkdown(
+	content: string | null | undefined,
+	allowedUrls?: ReadonlySet<string>
+): boolean {
 	const visible = stripThinkBlocks(content);
 	for (const m of visible.matchAll(/!\[[^\]]*\]\(\s*(https?:[^)\s]*)/gi)) {
-		if (imageHashFromUrl(m[1]) === null) return true;
+		if (imageHashFromUrl(m[1]) === null && !allowedUrls?.has(m[1])) return true;
 	}
 	return false;
 }

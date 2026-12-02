@@ -295,6 +295,13 @@ export interface AgentLoopOptions {
 	 */
 	onToolRoundStart?: () => void;
 	/**
+	 * Fired when an automatic post-response check rejects a draft and starts a
+	 * follow-up round (e.g. searching for real images or additional sources),
+	 * carrying a short human-readable label so streaming UIs can explain why
+	 * the provisional text reset.
+	 */
+	onNudge?: (reason: string) => void;
+	/**
 	 * A tool call in a streamed tool round, each time the stream adds to it.
 	 * `index` is the call's position in the round.
 	 */
