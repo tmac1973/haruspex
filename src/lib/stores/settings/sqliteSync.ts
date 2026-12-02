@@ -1,0 +1,251 @@
+/**
+ * SQLite-backed settings synchronization via typed `rpc.settings_*` wrappers.
+ *
+ * Partitions `AppSettings` keys into the same 8 frontend domain sections as
+ * `haruspex_core::settings::section_for_app_key`, hydrates `localStorage` from
+ * SQLite on Tauri startup before routes load, and persists only dirty sections
+ * on every `commit()`.
+ */
+import { rpc } from '#lib/ipc/rpc.ts';
+import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
+
+export type FrontendSettingsSection =
+	'inference' | 'ui' | 'integrations' | 'media' | 'cameras' | 'remote' | 'code' | 'shell';
+
+const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
+	// inference
+	contextSize: 'inference',
+	allowSpillToSystemRam: 'inference',
+	visionProjectorInSystemRam: 'inference',
+	localParallelSlots: 'inference',
+	kvCacheQuant: 'inference',
+	llamaServerExtraArgs: 'inference',
+	maxResponseTokens: 'inference',
+	maxResponseTokensFileWrite: 'inference',
+	maxResponseTokensFileWriteDefaulted: 'inference',
+	keepRecentToolResults: 'inference',
+	activeLocalModelFilename: 'inference',
+	thinkingEnabled: 'inference',
+	mtpEnabled: 'inference',
+	reasoningEffort: 'inference',
+	reasoningEffortDefaulted: 'inference',
+	customSystemPrompt: 'inference',
+	inferenceBackend: 'inference',
+	// integrations
+	searchProvider: 'integrations',
+	braveApiKey: 'integrations',
+	braveApiKeySaved: 'integrations',
+	searxngUrl: 'integrations',
+	browserPath: 'integrations',
+	searchRecency: 'integrations',
+	apiKeys: 'integrations',
+	integrations: 'integrations',
+	proxy: 'integrations',
+	searchProxy: 'integrations',
+	memoryEnabled: 'integrations',
+	memoryConfirmWrites: 'integrations',
+	sandboxEnabled: 'integrations',
+	sandboxApproval: 'integrations',
+	sandboxTimeoutSeconds: 'integrations',
+	sandboxNetAccess: 'integrations',
+	// media
+	ttsVoice: 'media',
+	ttsReadTablesByColumn: 'media',
+	speechBackendKind: 'media',
+	speechServerBaseUrl: 'media',
+	speechServerApiKeyId: 'media',
+	speechServerModelId: 'media',
+	audioOutputDevice: 'media',
+	audioInputDevice: 'media',
+	speechModel: 'media',
+	musicBackendKind: 'media',
+	musicToolchestBaseUrl: 'media',
+	musicToolchestApiKeyId: 'media',
+	musicToolchestModelId: 'media',
+	musicAceBaseUrl: 'media',
+	musicAceModel: 'media',
+	musicDefaultDurationSec: 'media',
+	generationServers: 'media',
+	imageModels: 'media',
+	videoModels: 'media',
+	imageUpscalers: 'media',
+	videoUpscalers: 'media',
+	upscalersSeeded: 'media',
+	videoEditingEnabled: 'media',
+	videoFfmpegChoice: 'media',
+	videoMeltChoice: 'media',
+	videoFfmpegPath: 'media',
+	videoFfprobePath: 'media',
+	videoMeltPath: 'media',
+	videoPreset: 'media',
+	videoEditor: 'media',
+	videoIntroPath: 'media',
+	videoOutroPath: 'media',
+	videoEncoder: 'media',
+	// cameras
+	cameras: 'cameras',
+	cameraTrustedServers: 'cameras',
+	cameraEventRetentionDays: 'cameras',
+	cameraAlerts: 'cameras',
+	// remote
+	remoteAccessEnabled: 'remote',
+	remoteAccessPort: 'remote',
+	remoteAccessToken: 'remote',
+	remoteAccessTokenSaved: 'remote',
+	remoteAccessMode: 'remote',
+	remoteAccessTrustedHosts: 'remote',
+	remoteAccessLinkHost: 'remote',
+	ownerApiEnabled: 'remote',
+	ownerApiPort: 'remote',
+	ownerApiBindAll: 'remote',
+	ownerApiLinkBase: 'remote',
+	ownerApiAccess: 'remote',
+	ownerApiTrustedHosts: 'remote',
+	ownerApiTrustedSettings: 'remote',
+	peersEnabled: 'remote',
+	peers: 'remote',
+	refusedPeers: 'remote',
+	// code
+	codeCustomSystemPrompt: 'code',
+	skills: 'code',
+	codeAutoApprove: 'code',
+	codePrFixTries: 'code',
+	codeRunCommandTimeoutSecs: 'code',
+	codeCommandExec: 'code',
+	commandMemoryLimitPercent: 'code',
+	codeHelpers: 'code',
+	codeHelperConfig: 'code',
+	codeMaxIterations: 'code',
+	codeMaxIterationsEnabled: 'code',
+	codeBgLogCapMb: 'code',
+	codeSubtasks: 'code',
+	codeSubtaskMaxRounds: 'code',
+	codeStorePowershell: 'code',
+	codeLastRoot: 'code',
+	codeLastWslDistro: 'code',
+	codeNewWorktree: 'code',
+	codeSidebarWidth: 'code',
+	codeSidebarOpen: 'code',
+	// shell
+	shellBinary: 'shell',
+	shellSelection: 'shell',
+	shellHistoryTurnsForPrompt: 'shell',
+	shellIncludeHistoryFile: 'shell',
+	shellMaxBytesPerCapture: 'shell',
+	shellSidebarWidth: 'shell',
+	shellFullAccessDefault: 'shell',
+	shellMaxIterations: 'shell',
+	shellMaxIterationsEnabled: 'shell'
+};
+
+export function sectionForKey(key: string): FrontendSettingsSection {
+	return KEY_TO_SECTION[key] ?? 'ui';
+}
+
+function isTauri(): boolean {
+	return (globalThis as { isTauri?: boolean }).isTauri === true;
+}
+
+/** Partition a flat settings record into per-section payloads. */
+export function partitionSettings(
+	flat: Record<string, unknown>
+): Record<FrontendSettingsSection, Record<string, unknown>> {
+	const out: Record<FrontendSettingsSection, Record<string, unknown>> = {
+		inference: {},
+		ui: {},
+		integrations: {},
+		media: {},
+		cameras: {},
+		remote: {},
+		code: {},
+		shell: {}
+	};
+	for (const [k, v] of Object.entries(flat)) {
+		if (v !== undefined) out[sectionForKey(k)][k] = v;
+	}
+	return out;
+}
+
+const pendingSections = new Map<FrontendSettingsSection, Record<string, unknown>>();
+let flushing = false;
+
+async function flushSections(): Promise<void> {
+	if (flushing) return;
+	flushing = true;
+	try {
+		while (pendingSections.size > 0) {
+			const [section, payload] = pendingSections.entries().next().value as [
+				FrontendSettingsSection,
+				Record<string, unknown>
+			];
+			pendingSections.delete(section);
+			try {
+				await rpc.settings_update_section({
+					section: section as SettingsSection,
+					payload
+				});
+			} catch (e) {
+				console.warn(`Saving settings section '${section}' to SQLite failed:`, e);
+			}
+		}
+	} finally {
+		flushing = false;
+	}
+}
+
+/**
+ * Persist only the sections whose serialized payload changed between `prev`
+ * and `next` to SQLite `app_settings`.
+ */
+export function persistDirtySections(
+	prev: Record<string, unknown> | null,
+	next: Record<string, unknown>
+): void {
+	if (!isTauri()) return;
+	const nextParts = partitionSettings(next);
+	const prevParts = prev ? partitionSettings(prev) : null;
+	let queued = false;
+	for (const section of Object.keys(nextParts) as FrontendSettingsSection[]) {
+		const nextJson = JSON.stringify(nextParts[section]);
+		const prevJson = prevParts ? JSON.stringify(prevParts[section]) : null;
+		if (nextJson !== prevJson) {
+			pendingSections.set(section, nextParts[section]);
+			queued = true;
+		}
+	}
+	if (queued) void flushSections();
+}
+
+/**
+ * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
+ * startup before any Svelte route loads. No-op outside Tauri or if SQLite has
+ * no stored settings yet.
+ */
+export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'): Promise<void> {
+	if (!isTauri()) return;
+	try {
+		const snap = await rpc.settings_load_all();
+		const merged: Record<string, unknown> = {};
+		for (const payload of Object.values(snap.sections)) {
+			if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+				Object.assign(merged, payload);
+			}
+		}
+		if (Object.keys(merged).length > 0) {
+			localStorage.setItem(storageKey, JSON.stringify(merged));
+		}
+	} catch (e) {
+		console.warn('Could not hydrate settings from SQLite; falling back to localStorage:', e);
+	}
+}
+
+/** Reset all frontend-visible settings sections in SQLite back to defaults. */
+export async function resetSqliteSettings(): Promise<void> {
+	if (!isTauri()) return;
+	pendingSections.clear();
+	try {
+		await rpc.settings_reset_defaults();
+	} catch (e) {
+		console.warn('Resetting SQLite settings failed:', e);
+	}
+}

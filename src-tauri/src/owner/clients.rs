@@ -177,6 +177,7 @@ pub const TOKEN_PREFIX: &str = "hsx_";
 pub struct Clients {
     /// None in tests that don't care about the disk.
     path: Option<PathBuf>,
+    db: Option<crate::db::Database>,
     inner: Mutex<Inner>,
 }
 
@@ -195,6 +196,7 @@ impl Clients {
     /// Load from `path`, or start empty if there is no file yet. A file that
     /// can't be read is an error rather than an empty list: starting over
     /// would silently drop every device.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(path: PathBuf) -> Result<Self, String> {
         let clients = match std::fs::read(&path) {
             Ok(bytes) => {
@@ -205,17 +207,34 @@ impl Clients {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
-        Ok(Self::with(Some(path), clients))
+        Ok(Self::with(Some(path), None, clients))
+    }
+
+    /// Load from SQLite `app_settings` (`owner_clients` section).
+    pub fn load_from_db(db: crate::db::Database) -> Result<Self, String> {
+        let clients = match haruspex_core::settings::get_section_value(
+            &db,
+            haruspex_core::settings::SettingsSection::OwnerClients,
+        )? {
+            Some(val) => {
+                serde_json::from_value::<File>(val)
+                    .map_err(|e| format!("owner_clients: {e}"))?
+                    .clients
+            }
+            None => Vec::new(),
+        };
+        Ok(Self::with(None, Some(db), clients))
     }
 
     #[cfg(test)]
     pub fn in_memory() -> Self {
-        Self::with(None, Vec::new())
+        Self::with(None, None, Vec::new())
     }
 
-    fn with(path: Option<PathBuf>, clients: Vec<Stored>) -> Self {
+    fn with(path: Option<PathBuf>, db: Option<crate::db::Database>, clients: Vec<Stored>) -> Self {
         Clients {
             path,
+            db,
             inner: Mutex::new(Inner {
                 clients,
                 last_save: Instant::now(),
@@ -227,14 +246,21 @@ impl Clients {
     fn save(&self, inner: &mut Inner) -> Result<(), String> {
         inner.last_save = Instant::now();
         inner.dirty = false;
+        let payload = File {
+            version: 1,
+            clients: inner.clients.clone(),
+        };
+        if let Some(db) = &self.db {
+            return haruspex_core::settings::save_typed(
+                db,
+                haruspex_core::settings::SettingsSection::OwnerClients,
+                &payload,
+            );
+        }
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let body = serde_json::to_vec_pretty(&File {
-            version: 1,
-            clients: inner.clients.clone(),
-        })
-        .map_err(|e| e.to_string())?;
+        let body = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
         crate::file_util::write_private_atomic(path, &body)
     }
 

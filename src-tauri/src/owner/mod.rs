@@ -37,8 +37,10 @@ pub struct OwnerApi {
     pairing: Arc<PairingCodes>,
     /// Who may connect without a token; changed in place, no restart.
     trust: Arc<Trust>,
-    /// Where the HTTPS certificate is kept (`tls.rs`).
+    /// Where the HTTPS certificate is kept (`tls.rs`) when file-backed (tests).
     tls_path: Option<PathBuf>,
+    /// Unified SQLite settings handle when DB-backed (production).
+    db: Option<crate::db::Database>,
     /// The running server's certificate: its fingerprint and PEM.
     served: Mutex<Option<(String, String)>>,
     /// Which Haruspex this is, for `/api/v1/health` (`identity.rs`).
@@ -46,6 +48,7 @@ pub struct OwnerApi {
 }
 
 impl OwnerApi {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(dir: Option<PathBuf>) -> Self {
         let tls_path = dir.as_ref().map(|d| d.join("owner-tls.json"));
         let identity = Arc::new(InstanceIdentity::load(
@@ -64,6 +67,25 @@ impl OwnerApi {
             pairing: Arc::new(PairingCodes::default()),
             trust: Arc::new(Trust::default()),
             tls_path,
+            db: None,
+            served: Mutex::new(None),
+            identity,
+        }
+    }
+
+    pub fn from_db(db: crate::db::Database) -> Self {
+        let identity = Arc::new(InstanceIdentity::load_from_db(&db));
+        let clients = Clients::load_from_db(db.clone()).map(Arc::new);
+        if let Err(e) = &clients {
+            log::error!("[owner] devices unavailable: {e}");
+        }
+        OwnerApi {
+            running: Mutex::new(None),
+            clients,
+            pairing: Arc::new(PairingCodes::default()),
+            trust: Arc::new(Trust::default()),
+            tls_path: None,
+            db: Some(db),
             served: Mutex::new(None),
             identity,
         }
@@ -88,10 +110,6 @@ impl OwnerApi {
     /// sees the same fingerprint on the other; each server passes both link
     /// addresses, or starting one would drop the other's name.
     pub fn certificate(&self, extra_hosts: &[&str]) -> Result<tls::Identity, String> {
-        let path = self
-            .tls_path
-            .as_deref()
-            .ok_or("no app data folder for the HTTPS certificate")?;
         let hostname = trust::system_hostname();
         let names = tls::names_for(hostname.as_deref(), extra_hosts);
         let mut ips: Vec<std::net::IpAddr> = vec![
@@ -99,6 +117,13 @@ impl OwnerApi {
             std::net::Ipv6Addr::LOCALHOST.into(),
         ];
         ips.extend(crate::net_auth::lan_address());
+        if let Some(db) = &self.db {
+            return tls::load_or_create_from_db(db, &names, &ips);
+        }
+        let path = self
+            .tls_path
+            .as_deref()
+            .ok_or("no app data folder for the HTTPS certificate")?;
         tls::load_or_create(path, &names, &ips)
     }
 

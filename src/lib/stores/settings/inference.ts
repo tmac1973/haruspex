@@ -1,0 +1,393 @@
+// Inference backend, saved servers, reasoning effort, and sampling params.
+
+import type { BackendDescriptor, EffortCaps } from '#lib/inference/descriptor.ts';
+import {
+	withFacts,
+	withoutModel,
+	withoutServer,
+	withServer,
+	withServerKey,
+	withServerName,
+	type FactsHow,
+	type FactsUpdate
+} from '#lib/stores/savedServers.ts';
+import type {
+	AppSettings,
+	InferenceBackendConfig,
+	QwenSamplingFamily,
+	RemoteSamplingCaps,
+	RemoteSamplingParams,
+	SamplingOptions,
+	SamplingParams,
+	SavedServer
+} from '#lib/stores/settings/types.ts';
+import { clampStepLimit, defaults } from '#lib/stores/settings/defaults.ts';
+import { commit, getSettings } from '#lib/stores/settings/state.ts';
+
+/** Steps a Code-tab turn may take (`null` = unlimited). */
+export function codeTurnMaxIterations(
+	s: Pick<AppSettings, 'codeMaxIterations' | 'codeMaxIterationsEnabled'> = getSettings()
+): number | null {
+	if (!s.codeMaxIterationsEnabled) return null;
+	return clampStepLimit(s.codeMaxIterations, defaults.codeMaxIterations);
+}
+
+/** Steps a Shell-tab turn may take (`null` = unlimited). */
+export function shellTurnMaxIterations(
+	s: Pick<AppSettings, 'shellMaxIterations' | 'shellMaxIterationsEnabled'> = getSettings()
+): number | null {
+	if (!s.shellMaxIterationsEnabled) return null;
+	return clampStepLimit(s.shellMaxIterations, defaults.shellMaxIterations);
+}
+
+export function updateInferenceBackend(partial: Partial<InferenceBackendConfig>): void {
+	const current = getSettings().inferenceBackend;
+	commit({
+		...getSettings(),
+		inferenceBackend: { ...current, ...partial }
+	});
+}
+
+// --- Saved servers ---------------------------------------------------------
+// Setters over `stores/savedServers.ts`, which holds the rules.
+
+function changeServers(edit: (cfg: InferenceBackendConfig) => InferenceBackendConfig): void {
+	const next = edit(getSettings().inferenceBackend);
+	if (next !== getSettings().inferenceBackend) updateInferenceBackend(next);
+}
+
+/** Save the server at `url` (added when new), with `patch` applied. */
+export function upsertServer(
+	url: string,
+	patch: Partial<Pick<SavedServer, 'name' | 'apiKeyId' | 'hidden'>> = {}
+): void {
+	changeServers((cfg) => withServer(cfg, url, patch));
+}
+
+export function removeServer(url: string): void {
+	changeServers((cfg) => withoutServer(cfg, url));
+}
+
+export function renameServer(url: string, name: string): void {
+	changeServers((cfg) => withServerName(cfg, url, name));
+}
+
+export function setServerKey(url: string, apiKeyId: string | null): void {
+	changeServers((cfg) => withServerKey(cfg, url, apiKeyId));
+}
+
+/** Record a model's context size or vision; see `withFacts` for which wins. */
+export function recordFacts(url: string, modelId: string, facts: FactsUpdate, how: FactsHow): void {
+	changeServers((cfg) => withFacts(cfg, url, modelId, facts, how));
+}
+
+export function forgetModel(url: string, modelId: string): void {
+	changeServers((cfg) => withoutModel(cfg, url, modelId));
+}
+
+// --- API key store -------------------------------------------------------
+
+/**
+ * Returns chat_template_kwargs forwarded to the model's Jinja template.
+ * `enable_thinking` toggles the reasoning/<think> block — driven by the
+ * `thinkingEnabled` user setting (default on). Off skips the reasoning
+ * block to save tokens; on improves quality on code-heavy and multi-step
+ * tasks.
+ *
+ * Which kwarg (if any) applies is entirely the descriptor's business
+ * (`reasoningMode`): OpenRouter and unrecognized remote models get nothing,
+ * a toolchest backend gets its server-reported kwarg, local + recognized
+ * remote Qwen get `enable_thinking`.
+ *
+ * Models that expose an effort axis (Qwen 3.8's `reasoning_effort`) get a
+ * second key in the same object — the template reads it from inside its
+ * `enable_thinking` branch, so it is an addition to the thinking kwarg, not a
+ * replacement. Only levels the model advertises are ever sent; see
+ * `resolveEffort`.
+ *
+ * `thinkingOverride` lets a caller (e.g. the Code tab) force reasoning on/off
+ * for one turn regardless of the global setting, and `effortOverride` does the
+ * same for the level (a job carries its own). `null`/`undefined` uses the
+ * global `thinkingEnabled` / `reasoningEffort`.
+ */
+export function getChatTemplateKwargs(
+	descriptor: BackendDescriptor,
+	thinkingOverride?: boolean | null,
+	effortOverride?: string | null
+): Record<string, unknown> {
+	const mode = descriptor.reasoningMode;
+	if (mode.kind !== 'template-kwarg') return {};
+	const thinking = thinkingOverride ?? getSettings().thinkingEnabled;
+	const kwargs: Record<string, unknown> = { [mode.kwarg]: thinking };
+	// Effort lives inside the template's thinking branch — with reasoning off
+	// there is no block for it to shape, so sending it would be noise.
+	const caps = descriptor.reasoningEffort;
+	if (thinking && caps?.transport === 'template-kwarg' && caps.kwarg) {
+		const effort = resolveEffort(caps, effortOverride);
+		if (effort !== null) kwargs[caps.kwarg] = effort;
+	}
+	return kwargs;
+}
+
+/**
+ * The effort level to send, or `null` for "send nothing, model default".
+ *
+ * A stored level that isn't in `caps.levels` resolves to `null`. Vocabularies
+ * are per-model — Qwen 3.8 takes `low`/`medium`/`xhigh`, most OpenRouter
+ * models take `none`/`low`/`medium`/`high` — and Qwen 3.8's template calls
+ * `raise_exception` on an unknown value, which llama-server returns as a 500
+ * for the whole turn. Dropping an unusable level costs one setting; sending it
+ * costs the request.
+ */
+export function resolveEffort(caps: EffortCaps | null, override?: string | null): string | null {
+	if (!caps) return null;
+	const chosen = override ?? getSettings().reasoningEffort;
+	if (!chosen) return null;
+	return caps.levels.includes(chosen) ? chosen : null;
+}
+
+/**
+ * The OpenRouter reasoning effort for the descriptor's model, or `null`
+ * when the backend isn't OpenRouter / the model isn't reasoning-capable.
+ * Returns the `{ effort }` value that `api.ts` injects as
+ * `body.reasoning = { effort }` (the `reasoning` key is added by
+ * `buildRequestBody`).
+ *
+ * When the user has disabled reasoning (via the global `thinkingEnabled`
+ * toggle or a per-turn override) and the model is NOT `mandatory` reasoning,
+ * we send `{ effort: 'none' }` to turn it off. For mandatory models we always
+ * send the configured effort (the model rejects `'none'`).
+ *
+ * Note the asymmetry with `getChatTemplateKwargs`: with no level selected,
+ * that one omits the kwarg entirely while this one falls back to the catalog's
+ * `default_effort` (already resolved into `mode.effort`). Both preserve what
+ * each backend did before the effort selector existed; changing OpenRouter's
+ * wire shape here would be an unrelated behavior change.
+ */
+export function getOpenRouterReasoningParam(
+	descriptor: BackendDescriptor,
+	thinkingOverride?: boolean | null,
+	effortOverride?: string | null
+): { effort: string } | null {
+	const mode = descriptor.reasoningMode;
+	if (mode.kind !== 'openrouter-effort') return null;
+	const thinking = thinkingOverride ?? getSettings().thinkingEnabled;
+	if (!thinking && !mode.mandatory) {
+		return { effort: 'none' };
+	}
+	// A per-turn override (a job's own level) outranks what the descriptor
+	// resolved from the global setting; an unadvertised level falls back to it.
+	return { effort: resolveEffort(descriptor.reasoningEffort, effortOverride) ?? mode.effort };
+}
+
+/**
+ * Sampling overrides for a completion request. Every field is optional:
+ * `undefined` means "don't send this parameter", letting the serving
+ * backend's own default win (buildRequestBody omits undefined fields).
+ * Known model families get fully-populated card-recommended values;
+ * unrecognized remote models get none.
+ */
+
+interface SamplingProfile {
+	general: SamplingParams;
+	coding: SamplingParams;
+}
+
+interface ModelSamplingProfiles {
+	thinking: SamplingProfile;
+	nonThinking: SamplingProfile;
+}
+
+/**
+ * The tuned sampling-profile families we ship. `BackendDescriptor.samplingFamily`
+ * is typed against this — the resolver in `#lib/inference/descriptor` is the
+ * only code that maps model identities to a family.
+
+
+/**
+ * Recommended sampling parameters per model family. Values are taken
+ * verbatim from each model's published Unsloth/Qwen card ("We recommend the
+ * following set of sampling parameters"). Every card specifies `min_p=0.0`
+ * and `repetition_penalty=1.0` (disabled); we encode `min_p` explicitly and
+ * leave repetition_penalty unset (1.0 is the no-op default). Keep these in
+ * sync if a model is upgraded.
+ *
+ * The two-axis layout (thinking × {general, coding}) mirrors how the cards
+ * group their recommendations; the agent loop picks `coding` when the
+ * previous tool result indicates a code-editing context (a `<diagnostics>`
+ * block, or a tool call against a Python file). The cards publish no
+ * non-thinking *coding* profile, so that slot mirrors non-thinking general.
+ *
+ * Across the lineup the profiles are identical except the dense 27B, whose
+ * card uses `presence_penalty=0.0` (not 1.5) for thinking/general — hence the
+ * separate `qwen-dense-27b` family. Qwen 3.6 and 3.8 publish the same numbers
+ * there, so one family covers both; the name is deliberately version-free so
+ * the next dense 27B doesn't need a third one.
+ */
+// The published non-thinking profile is identical across the whole Qwen
+// lineup — shared so the two families can't drift apart silently.
+const QWEN_NONTHINKING: ModelSamplingProfiles['nonThinking'] = {
+	general: { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5 },
+	coding: { temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0, presence_penalty: 1.5 }
+};
+
+const SAMPLING_PROFILES: Record<QwenSamplingFamily, ModelSamplingProfiles> = {
+	// Qwen 3.5 4B/9B and Qwen 3.6 35B-A3B (sparse) — identical published profiles.
+	'qwen3.5': {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 1.5 },
+			coding: { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 }
+		},
+		nonThinking: QWEN_NONTHINKING
+	},
+	// Dense 27B (Qwen 3.6 and 3.8) — thinking/general uses presence_penalty 0.0.
+	'qwen-dense-27b': {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 },
+			coding: { temperature: 0.6, top_p: 0.95, top_k: 20, min_p: 0.0, presence_penalty: 0.0 }
+		},
+		nonThinking: QWEN_NONTHINKING
+	},
+	// Gemma 4 IT — published defaults (no presence_penalty, top_k=64).
+	gemma4: {
+		thinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 64 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 64 }
+		},
+		nonThinking: {
+			general: { temperature: 1.0, top_p: 0.95, top_k: 64 },
+			coding: { temperature: 1.0, top_p: 0.95, top_k: 64 }
+		}
+	}
+};
+
+/**
+ * Tell the getSettings() layer which local GGUF is currently loaded. Called
+ * from places that invoke `get_active_model_path` immediately before
+ * starting the local sidecar, and from the Models getSettings() card when
+ * the user clicks Use. Safe to call with null to clear.
+ *
+ * Persists the basename to localStorage as `activeLocalModelFilename`
+ * so the choice survives reloads — without this, the UI's "active"
+ * badge and the layout's auto-start fall back to whatever
+ * `find_any_model` returns from disk (effectively random), which is
+ * what users hit before this persisted.
+ */
+export function setActiveLocalModel(filenameOrPath: string | null): void {
+	if (!filenameOrPath) {
+		if (getSettings().activeLocalModelFilename !== '') {
+			commit({ ...getSettings(), activeLocalModelFilename: '' });
+		}
+		return;
+	}
+	// Accept either a bare filename or a full path; strip the directory.
+	const slash = Math.max(filenameOrPath.lastIndexOf('/'), filenameOrPath.lastIndexOf('\\'));
+	const basename = slash >= 0 ? filenameOrPath.slice(slash + 1) : filenameOrPath;
+	if (getSettings().activeLocalModelFilename !== basename) {
+		commit({ ...getSettings(), activeLocalModelFilename: basename });
+	}
+}
+
+/**
+ * Persisted filename (basename) of the model the user last activated.
+ * Empty string if no choice has been recorded yet — callers should
+ * fall back to a disk scan in that case. Also the resolver's input for
+ * local model-family detection (see `#lib/inference/descriptor`).
+ */
+export function getActiveLocalModelFilename(): string {
+	return getSettings().activeLocalModelFilename;
+}
+
+/**
+ * Whether the user has dismissed the "recommended models changed" notice.
+ * Shown in Settings → Models when their active model is a legacy one.
+ */
+
+function resolveThinking(override?: boolean | null): boolean {
+	return override ?? getSettings().thinkingEnabled;
+}
+
+/** Built-in family-based sampling — the fallback when the backend doesn't
+ * report its own recommendations (local mode, or any non-toolchest remote).
+ * A backend without a resolved family (an unrecognized remote model) gets NO
+ * sampling overrides — undefined fields are omitted from the request, so the
+ * serving backend's own defaults win instead of Qwen's card values
+ * (presence_penalty 1.5 et al.). The resolver maps unrecognized LOCAL models
+ * to the default family, since local models all come from the managed lineup. */
+function builtinSamplingParams(
+	descriptor: BackendDescriptor,
+	opts: SamplingOptions
+): SamplingParams {
+	if (descriptor.samplingFamily === null) {
+		return {};
+	}
+	const profiles = SAMPLING_PROFILES[descriptor.samplingFamily];
+	const mode = resolveThinking(opts.thinkingEnabled) ? profiles.thinking : profiles.nonThinking;
+	return opts.codeContext ? mode.coding : mode.general;
+}
+
+/**
+ * Pick the discovered toolchest preset that matches the current thinking /
+ * code context, layered over the model's resolved `default`. Returns the
+ * effective params, falling back to the built-in profile for any field the
+ * server left unspecified.
+ *
+ * Preset selection mirrors how the built-in profiles are keyed:
+ *   - thinking + code  → "thinking-coding" (then "thinking")
+ *   - thinking         → "thinking"
+ *   - non-thinking     → "non-thinking"
+ */
+function toolchestSamplingParams(
+	descriptor: BackendDescriptor,
+	caps: RemoteSamplingCaps,
+	opts: SamplingOptions
+): SamplingParams {
+	const byName = (name: string) => caps.presets.find((p) => p.name === name);
+	let preset: RemoteSamplingParams | undefined;
+	if (resolveThinking(opts.thinkingEnabled)) {
+		preset = (opts.codeContext ? byName('thinking-coding') : undefined) ?? byName('thinking');
+	} else {
+		preset = byName('non-thinking');
+	}
+	// Preset overrides the resolved default for whatever fields it carries.
+	const merged: RemoteSamplingParams = { ...caps.default, ...(preset ?? {}) };
+	const fallback = builtinSamplingParams(descriptor, opts);
+	return {
+		temperature: merged.temperature ?? fallback.temperature,
+		top_p: merged.top_p ?? fallback.top_p,
+		top_k: merged.top_k ?? fallback.top_k,
+		min_p: merged.min_p ?? fallback.min_p,
+		presence_penalty: merged.presence_penalty ?? fallback.presence_penalty
+	};
+}
+
+export function getSamplingParams(
+	descriptor: BackendDescriptor,
+	opts: SamplingOptions = {}
+): SamplingParams {
+	// 'server' short-circuits everything: an empty object means every field is
+	// omitted from the request body, so whatever the operator configured on
+	// the serving side stands. Nothing below can reintroduce a value.
+	if (opts.samplingSource === 'server') return {};
+	const base =
+		opts.samplingSource === 'custom'
+			? (opts.samplingParams ?? {})
+			: descriptor.discoveredSampling
+				? toolchestSamplingParams(descriptor, descriptor.discoveredSampling, opts)
+				: builtinSamplingParams(descriptor, opts);
+	// OpenRouter speaks OpenAI's param set: it accepts `temperature` and
+	// `top_p` but the docs don't guarantee `top_k` / `min_p` won't 400 on
+	// stricter upstream providers. Omit both for OpenRouter entirely (safe;
+	// the router supplies sensible defaults). `presence_penalty` is in the
+	// OpenAI param set and is kept — but only for recognized families,
+	// since `base` is already empty for unknown models. Applies to
+	// hand-entered custom values too: a user-typed top_k must not 400 a run.
+	if (descriptor.kind === 'openrouter') {
+		return {
+			temperature: base.temperature,
+			top_p: base.top_p,
+			presence_penalty: base.presence_penalty
+		};
+	}
+	return base;
+}

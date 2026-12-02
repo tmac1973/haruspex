@@ -13,6 +13,7 @@ pub mod hash_util;
 pub mod inference_queue;
 pub mod model_fit;
 pub mod net_auth;
+pub mod settings;
 pub mod sync_util;
 pub mod text_util;
 pub mod time_util;

@@ -39,6 +39,8 @@ export async function init(): Promise<void> {
 	// Settings shared by every build, into localStorage before any route (and
 	// the stores it imports) loads. See persist.ts.
 	await loadSavedItems();
+	const { hydrateSettingsFromSqlite } = await import('#lib/stores/settings/sqliteSync.ts');
+	await hydrateSettingsFromSqlite();
 	// Only now: importing the settings store loads the settings.
 	const { inlineSecrets } = await import('#lib/engine/settings.ts');
 	setInlineSecretsSource(inlineSecrets);

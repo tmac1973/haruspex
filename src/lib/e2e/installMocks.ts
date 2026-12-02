@@ -61,6 +61,10 @@ const TABLE: Record<string, Handler> = {
 	// Asked for on every chat request; unused in remote mode.
 	get_llama_api_key: () => 'e2e-key',
 	inference_release_window: none,
+	settings_load_all: () => ({ schemaVersion: 1, sections: {} }),
+	settings_get_section: none,
+	settings_update_section: none,
+	settings_reset_defaults: none,
 	power_inhibit_release: none,
 	power_inhibit_acquire: none,
 	shell_platform_supported: () => true,

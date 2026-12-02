@@ -8,6 +8,11 @@ import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceHeartbeatArgs } from '#lib/ipc/gen/InferenceHeartbeatArgs.ts';
 import type { InferenceReleaseArgs } from '#lib/ipc/gen/InferenceReleaseArgs.ts';
 import type { InferenceReleaseWindowArgs } from '#lib/ipc/gen/InferenceReleaseWindowArgs.ts';
+import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
+import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
+import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
+import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
+import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
@@ -28,5 +33,17 @@ export const rpc = {
 	},
 	inference_release_window(args: InferenceReleaseWindowArgs): Promise<void> {
 		return invoke<void>(IPC.inference_release_window, { ...args });
+	},
+	settings_get_section(args: SettingsGetSectionArgs): Promise<SettingsSectionPayload> {
+		return invoke<SettingsSectionPayload>(IPC.settings_get_section, { ...args });
+	},
+	settings_load_all(): Promise<SettingsSnapshot> {
+		return invoke<SettingsSnapshot>(IPC.settings_load_all);
+	},
+	settings_reset_defaults(): Promise<void> {
+		return invoke<void>(IPC.settings_reset_defaults);
+	},
+	settings_update_section(args: SettingsUpdateSectionArgs): Promise<void> {
+		return invoke<void>(IPC.settings_update_section, { ...args });
 	},
 } as const;
