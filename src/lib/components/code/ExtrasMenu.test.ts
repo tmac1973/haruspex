@@ -1,29 +1,76 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 
+import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
+
 const settings = vi.hoisted(() => ({
 	codeHelpers: {} as Record<string, boolean>,
-	codeHelperConfig: {} as Record<string, unknown>
+	codeHelperConfig: {} as Record<string, unknown>,
+	mcpServers: [] as McpServerConfig[]
+}));
+const mcpStatuses = vi.hoisted(() => ({
+	byId: {} as Record<string, { type: 'Stopped' | 'Starting' | 'Ready' | 'Error' }>
 }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, (real) => ({
 		overDefaults: true,
-		settings: () => settings,
-		getLiveSettings: () => ({ ...real.getSettings(), ...settings })
+		settings: () => ({
+			codeHelpers: settings.codeHelpers,
+			codeHelperConfig: settings.codeHelperConfig
+		}),
+		getLiveSettings: () => ({
+			...real.getSettings(),
+			codeHelpers: settings.codeHelpers,
+			codeHelperConfig: settings.codeHelperConfig
+		}),
+		startableMcpServers: () => settings.mcpServers.filter((s) => s.enabled && s.setupComplete)
 	}))
 );
+vi.mock('#lib/stores/mcpServers.svelte.ts', () => ({
+	mcpState: (id: string) => ({
+		status: mcpStatuses.byId[id] ?? { type: 'Ready' },
+		tools: [],
+		busy: false,
+		error: null,
+		signInNeeded: null,
+		connection: null,
+		companion: null
+	})
+}));
 const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
 
 import { helpers } from '#lib/helpers/registry.ts';
 import ExtrasMenu from './ExtrasMenu.svelte';
 
+function mcpServer(
+	id: string,
+	label: string,
+	over: Partial<McpServerConfig> = {}
+): McpServerConfig {
+	return {
+		id,
+		label,
+		enabled: true,
+		source: { kind: 'catalog', entryId: id },
+		secrets: {},
+		toolEnabled: {},
+		proxyUse: 'auto',
+		setupComplete: true,
+		addonProjects: [],
+		access: { chat: true, code: true, shell: false },
+		...over
+	};
+}
+
 function session<T extends Record<string, unknown>>(over: T = {} as T) {
 	return {
 		helpers: null as string[] | null,
+		mcpServers: null as string[] | null,
 		readOnly: false,
 		busy: false,
 		setSessionHelpers: vi.fn(async () => {}),
+		setSessionMcpServers: vi.fn(async () => {}),
 		...over
 	};
 }
@@ -33,11 +80,13 @@ function open(s: ReturnType<typeof session>) {
 	return fireEvent.click(screen.getByRole('button', { name: /Extras/ }));
 }
 
-const box = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+const box = (name: string | RegExp) => screen.getByLabelText(name) as HTMLInputElement;
 
 beforeEach(() => {
 	settings.codeHelpers = {};
 	settings.codeHelperConfig = {};
+	settings.mcpServers = [];
+	mcpStatuses.byId = {};
 	toasts.showToast.mockReset();
 });
 
@@ -176,5 +225,85 @@ describe('the Extras menu’s 3D delegate', () => {
 		);
 		const saved = s.setSessionHelperConfig.mock.calls[0][0];
 		expect(() => structuredClone(saved)).not.toThrow();
+	});
+});
+
+describe('the Extras menu’s MCP servers', () => {
+	it('lists master-enabled servers sorted by label, follows Code defaults, and counts combined extras', async () => {
+		settings.mcpServers = [
+			mcpServer('srv-gh', 'GitHub', { access: { chat: true, code: true, shell: false } }),
+			mcpServer('srv-bl', 'Blender', { access: { chat: false, code: false, shell: false } }),
+			mcpServer('srv-off', 'Disabled', { enabled: false }),
+			mcpServer('srv-inc', 'Incomplete', { setupComplete: false })
+		];
+		const s = session();
+		await open(s);
+
+		// 1 default helper (Web preview) + 1 default-on MCP server (GitHub) = 2
+		screen.getByRole('button', { name: /Extras: 2/ });
+		screen.getByText('MCP servers');
+		expect(box(/^Blender/).checked).toBe(false);
+		expect(box(/^GitHub/).checked).toBe(true);
+		expect(screen.queryByText('Disabled')).toBeNull();
+		expect(screen.queryByText('Incomplete')).toBeNull();
+		expect((screen.getByText('Use defaults') as HTMLButtonElement).disabled).toBe(true);
+
+		// Opting in an off-by-default server persists the full explicit list.
+		await fireEvent.click(box(/^Blender/));
+		expect(s.setSessionMcpServers).toHaveBeenCalledWith(['srv-bl', 'srv-gh']);
+	});
+
+	it('allows unchecking the last MCP server to an empty allowlist and resets both via Use defaults', async () => {
+		settings.mcpServers = [mcpServer('srv-gh', 'GitHub')];
+		const s = session({ helpers: ['3d'], mcpServers: ['srv-gh'] });
+		await open(s);
+		screen.getByRole('button', { name: /Extras: 2/ });
+
+		await fireEvent.click(box(/^GitHub/));
+		expect(s.setSessionMcpServers).toHaveBeenCalledWith([]);
+
+		await fireEvent.click(screen.getByText('Use defaults'));
+		await vi.waitFor(() => {
+			expect(s.setSessionHelpers).toHaveBeenCalledWith(null);
+			expect(s.setSessionMcpServers).toHaveBeenCalledWith(null);
+		});
+	});
+
+	it('shows subtle status and read-only hints without disabling toggles, and disables while busy', async () => {
+		settings.mcpServers = [
+			mcpServer('srv-stop', 'Blender'),
+			mcpServer('srv-start', 'Godot'),
+			mcpServer('srv-err', 'Sentry')
+		];
+		mcpStatuses.byId = {
+			'srv-stop': { type: 'Stopped' },
+			'srv-start': { type: 'Starting' },
+			'srv-err': { type: 'Error' }
+		};
+		const { unmount } = render(ExtrasMenu, {
+			props: { session: session({ readOnly: true }) as never }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: /Extras/ }));
+
+		expect(box(/^Blender/).disabled).toBe(false);
+		screen.getByText('stopped · read-only only');
+		screen.getByText('starting… · read-only only');
+		screen.getByText('failed · read-only only');
+		unmount();
+
+		await open(session({ busy: true, mcpServers: ['srv-stop'] }));
+		expect(box(/^Blender/).disabled).toBe(true);
+		expect((screen.getByText('Use defaults') as HTMLButtonElement).disabled).toBe(true);
+	});
+
+	it('toasts when saving MCP servers fails', async () => {
+		settings.mcpServers = [mcpServer('srv-gh', 'GitHub')];
+		const s = session({
+			setSessionMcpServers: vi.fn(async () => Promise.reject(new Error('disk full')))
+		});
+		await open(s);
+		await fireEvent.click(box(/^GitHub/));
+		await vi.waitFor(() => expect(toasts.showToast).toHaveBeenCalled());
+		expect(toasts.showToast.mock.calls[0][0]).toMatch(/Couldn't change MCP servers: disk full/);
 	});
 });

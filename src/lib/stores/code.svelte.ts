@@ -227,6 +227,8 @@ export class CodeSession implements CodeSessionView {
 	helpers = $state<string[] | null>(null);
 	/** Its own helper settings (the 3D delegate's model); null: Settings for all. */
 	helperConfig = $state<SessionHelperConfig | null>(null);
+	/** The MCP server ids it offers; null: the servers with Code enabled in Settings → MCP servers. */
+	mcpServers = $state<string[] | null>(null);
 
 	messages = $state<ChatMessage[]>([]);
 	/** Index-keyed sidecars, as the shell store keeps them. */
@@ -371,6 +373,7 @@ export class CodeSession implements CodeSessionView {
 		this.effort = record.reasoning_effort;
 		this.helpers = record.helpers;
 		this.helperConfig = record.helperConfig;
+		this.mcpServers = record.mcpServers;
 		// A new session, or a fork at its first message, stores an empty thread,
 		// which decodes as null: that is an empty session, not a broken one.
 		const thread = decodeCodeSession(record.thread);
@@ -831,6 +834,18 @@ export class CodeSession implements CodeSessionView {
 		}
 	};
 
+	/** Null puts the session back on the Code defaults in Settings → MCP servers. Applies from the next turn. */
+	setSessionMcpServers = async (ids: string[] | null): Promise<void> => {
+		const prev = this.mcpServers;
+		this.mcpServers = ids;
+		try {
+			await updateCodeSessionMeta(this.id, { mcpServers: ids });
+		} catch (e) {
+			this.mcpServers = prev;
+			throw e;
+		}
+	};
+
 	rename = async (title: string): Promise<void> => {
 		const next = title.trim();
 		if (!next || next === this.title) return;
@@ -1184,6 +1199,7 @@ export class CodeSession implements CodeSessionView {
 				helperConfig: this.helperConfig
 					? ($state.snapshot(this.helperConfig) as SessionHelperConfig)
 					: null,
+				mcpServers: this.mcpServers ? [...this.mcpServers] : null,
 				readOnly: this.readOnly,
 				remote: this.remote,
 				wslDistro: this.wslDistro,

@@ -98,6 +98,9 @@ pub struct CodeSessionRow {
     /// JSON object of this session's own helper settings, keyed by helper id
     /// (`{"3d":{"backend":…}}`); `null` means Settings → Code → Helpers.
     pub helper_config: Option<String>,
+    /// JSON array of MCP server ids this session offers; `null` means the
+    /// servers with Code enabled in Settings → MCP servers.
+    pub mcp_servers: Option<String>,
 }
 
 /// A header edit. Each field is three-state: absent leaves the column alone,
@@ -116,6 +119,8 @@ pub struct CodeSessionMetaPatch {
     pub helpers: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub helper_config: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    pub mcp_servers: Option<Option<String>>,
 }
 
 /// Marks a field that was present in the payload, `null` included, so
@@ -130,7 +135,7 @@ where
 
 const ROW_COLUMNS: &str = "id, title, root, backend, reasoning_effort, thread, \
      forked_from, forked_at, created_at, updated_at, read_only, worktree, \
-     notices_seen_at, agent_branch, wsl_distro, helpers, helper_config";
+     notices_seen_at, agent_branch, wsl_distro, helpers, helper_config, mcp_servers";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionRow> {
     Ok(CodeSessionRow {
@@ -151,6 +156,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodeSessionRow> {
         wsl_distro: row.get(14)?,
         helpers: row.get(15)?,
         helper_config: row.get(16)?,
+        mcp_servers: row.get(17)?,
     })
 }
 
@@ -371,6 +377,7 @@ impl Database {
             agent_branch: None,
             helpers: None,
             helper_config: None,
+            mcp_servers: None,
         };
         self.insert_code_session(&row)?;
         Ok(row)
@@ -381,7 +388,7 @@ impl Database {
         conn.execute(
             &format!(
                 "INSERT INTO code_sessions ({ROW_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)"
             ),
             params![
                 row.id,
@@ -400,7 +407,8 @@ impl Database {
                 row.agent_branch,
                 row.wsl_distro,
                 row.helpers,
-                row.helper_config
+                row.helper_config,
+                row.mcp_servers
             ],
         )
         .map_err(|e| format!("Code session create failed: {e}"))?;
@@ -458,7 +466,8 @@ impl Database {
                     backend = CASE WHEN ?3 THEN ?4 ELSE backend END,
                     reasoning_effort = CASE WHEN ?5 THEN ?6 ELSE reasoning_effort END,
                     helpers = CASE WHEN ?7 THEN ?8 ELSE helpers END,
-                    helper_config = CASE WHEN ?9 THEN ?10 ELSE helper_config END
+                    helper_config = CASE WHEN ?9 THEN ?10 ELSE helper_config END,
+                    mcp_servers = CASE WHEN ?11 THEN ?12 ELSE mcp_servers END
                  WHERE id = ?1",
                 params![
                     id,
@@ -470,7 +479,9 @@ impl Database {
                     patch.helpers.is_some(),
                     patch.helpers.clone().flatten(),
                     patch.helper_config.is_some(),
-                    patch.helper_config.clone().flatten()
+                    patch.helper_config.clone().flatten(),
+                    patch.mcp_servers.is_some(),
+                    patch.mcp_servers.clone().flatten()
                 ],
             )
             .map_err(|e| format!("Code session update failed: {e}"))?;
@@ -590,6 +601,7 @@ impl Database {
             agent_branch: None,
             helpers: source.helpers,
             helper_config: source.helper_config,
+            mcp_servers: source.mcp_servers,
         };
         self.insert_code_session(&row)?;
         self.copy_code_session_images(id, &row.id)?;

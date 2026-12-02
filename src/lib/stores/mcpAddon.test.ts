@@ -44,6 +44,7 @@ function config(over: Partial<McpServerConfig> = {}): McpServerConfig {
 		proxyUse: 'auto',
 		setupComplete: false,
 		addonProjects: [],
+		access: { chat: true, code: true, shell: false },
 		...over
 	};
 }

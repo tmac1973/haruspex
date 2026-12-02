@@ -45,7 +45,9 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 				secrets: {},
 				toolEnabled: {},
 				proxyUse: 'auto',
-				setupComplete: true
+				setupComplete: true,
+				addonProjects: [],
+				access: { chat: true, code: true, shell: false }
 			}
 		]
 	})

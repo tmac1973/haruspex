@@ -25,13 +25,18 @@ export type { CodeSessionSummary, CodeLocation };
  */
 export type SessionHelperConfig = Record<string, unknown>;
 
-/** A session row with its backend, helpers and helper settings decoded. */
-export type CodeSessionRecord = Omit<CodeSessionRow, 'backend' | 'helpers' | 'helper_config'> & {
+/** A session row with its backend, helpers, helper settings and MCP servers decoded. */
+export type CodeSessionRecord = Omit<
+	CodeSessionRow,
+	'backend' | 'helpers' | 'helper_config' | 'mcp_servers'
+> & {
 	backend: BackendOverride | null;
 	/** The helper ids it offers; null: the ones on in Settings → Code → Helpers. */
 	helpers: string[] | null;
 	/** Its own helper settings; null: Settings → Code → Helpers for every helper. */
 	helperConfig: SessionHelperConfig | null;
+	/** The MCP server ids it offers; null: the servers with Code enabled in Settings → MCP servers. */
+	mcpServers: string[] | null;
 };
 
 /**
@@ -46,6 +51,8 @@ export interface CodeSessionMetaPatch {
 	helpers?: string[] | null;
 	/** Null puts every helper back on its settings in Settings → Code → Helpers. */
 	helperConfig?: SessionHelperConfig | null;
+	/** Null puts the session back on the Code defaults in Settings → MCP servers. */
+	mcpServers?: string[] | null;
 }
 
 /** A stored backend that no longer parses falls back to the global one. */
@@ -88,12 +95,13 @@ function decodeHelperConfig(json: string | null | undefined): SessionHelperConfi
 }
 
 function toRecord(row: CodeSessionRow): CodeSessionRecord {
-	const { helper_config, ...rest } = row;
+	const { helper_config, mcp_servers, ...rest } = row;
 	return {
 		...rest,
 		backend: decodeBackend(row.backend),
 		helpers: decodeIds(row.helpers, 'helper'),
-		helperConfig: decodeHelperConfig(helper_config)
+		helperConfig: decodeHelperConfig(helper_config),
+		mcpServers: decodeIds(mcp_servers, 'MCP server')
 	};
 }
 
@@ -231,6 +239,9 @@ export function updateCodeSessionMeta(id: string, patch: CodeSessionMetaPatch): 
 	}
 	if (patch.helperConfig !== undefined) {
 		wire.helperConfig = patch.helperConfig === null ? null : JSON.stringify(patch.helperConfig);
+	}
+	if (patch.mcpServers !== undefined) {
+		wire.mcpServers = patch.mcpServers === null ? null : JSON.stringify(patch.mcpServers);
 	}
 	return invoke<void>('code_session_update_meta', { id, patch: wire });
 }

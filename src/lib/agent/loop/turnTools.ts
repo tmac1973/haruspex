@@ -42,6 +42,7 @@ export type TurnToolsInput = Pick<
 	| 'codeSessionId'
 	| 'codeHelpers'
 	| 'codeHelperConfig'
+	| 'codeMcpServers'
 	| 'conversationId'
 	| 'keepFamilies'
 	| 'backend'
@@ -70,6 +71,7 @@ export function resolveTurnTools(options: TurnToolsInput): TurnTools {
 		codeRemote: options.codeRemote ?? false,
 		codeHelpers: options.codeHelpers,
 		codeHelperConfig: options.codeHelperConfig,
+		codeMcpServers: options.codeMcpServers,
 		interactive: options.interactive ?? false,
 		subtask: options.subtask !== undefined,
 		subtaskHelpers: options.subtaskHelpers,

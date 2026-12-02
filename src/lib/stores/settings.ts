@@ -12,6 +12,7 @@ import type { OpenRouterModel, OpenRouterKeyStatus } from '#lib/openrouter.ts';
 import type { BackendDescriptor, EffortCaps } from '#lib/inference/descriptor.ts';
 
 import type { EmailAccount } from '#lib/ipc/gen/EmailAccount.ts';
+import type { McpServerAccess } from '#lib/ipc/gen/McpServerAccess.ts';
 import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 import type { ImageModelEntry } from '#lib/image/types.ts';
 import type { VideoModelEntry } from '#lib/videogen/types.ts';
@@ -1164,6 +1165,13 @@ export interface AppSettings {
 }
 
 /** Exported for the chat store's one-time legacy working-dir migration. */
+/** Default per-surface access for migrated and newly added MCP servers. */
+export const DEFAULT_MCP_ACCESS: Readonly<McpServerAccess> = Object.freeze({
+	chat: true,
+	code: true,
+	shell: false
+});
+
 export const SETTINGS_KEY = 'haruspex-settings';
 
 const defaultInferenceBackend: InferenceBackendConfig = {
@@ -1621,13 +1629,14 @@ function load(): AppSettings {
 					accounts: parsedIntegrations.email?.accounts ?? []
 				},
 				mcp: {
-					// `addonProjects` arrived after servers were already stored,
-					// and settings are parsed here rather than through Rust's
-					// serde defaults — so it is filled in once, here, instead of
-					// every reader having to remember it might be absent.
+					// `addonProjects` and `access` arrived after servers were already
+					// stored, and settings are parsed here rather than through Rust's
+					// serde defaults — so they are filled in once, here, instead of
+					// every reader having to remember they might be absent.
 					servers: (parsedIntegrations.mcp?.servers ?? []).map((server) => ({
 						...server,
-						addonProjects: server.addonProjects ?? []
+						addonProjects: server.addonProjects ?? [],
+						access: { ...DEFAULT_MCP_ACCESS, ...(server.access ?? {}) }
 					}))
 				},
 				dav: {

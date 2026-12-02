@@ -1049,6 +1049,7 @@ describe('MCP servers', () => {
 		proxyUse: 'auto',
 		setupComplete: true,
 		addonProjects: [],
+		access: { chat: true, code: true, shell: false },
 		...over
 	});
 
@@ -1097,6 +1098,33 @@ describe('MCP servers', () => {
 		const before = getSettings().integrations.email;
 		setMcpServers([server()]);
 		expect(getSettings().integrations.email).toEqual(before);
+	});
+
+	it('migrates legacy and partial MCP server records to default surface access', async () => {
+		const legacy = {
+			id: 'legacy-1',
+			label: 'GitHub',
+			enabled: true,
+			source: { kind: 'catalog', entryId: 'github' },
+			secrets: {},
+			toolEnabled: {},
+			proxyUse: 'auto',
+			setupComplete: true
+		};
+		const partial = {
+			...legacy,
+			id: 'partial-1',
+			access: { shell: true }
+		};
+		localStorage.setItem(
+			SETTINGS_KEY,
+			JSON.stringify({ integrations: { mcp: { servers: [legacy, partial] } } })
+		);
+		vi.resetModules();
+		const fresh = await import('#lib/stores/settings.ts');
+		const loaded = fresh.getSettings().integrations.mcp.servers;
+		expect(loaded[0].access).toEqual({ chat: true, code: true, shell: false });
+		expect(loaded[1].access).toEqual({ chat: true, code: true, shell: true });
 	});
 });
 

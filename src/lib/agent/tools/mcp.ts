@@ -144,7 +144,8 @@ export function registerMcpTools(
 			},
 			execute: (args, ctx) => executeMcpTool(name, args, ctx),
 			displayLabel: () => `${descriptor.title ?? descriptor.name} · ${serverLabel}`,
-			category: 'mcp'
+			category: 'mcp',
+			readOnly: descriptor.annotations?.readOnlyHint === true
 		});
 	}
 

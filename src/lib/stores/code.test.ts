@@ -102,6 +102,7 @@ const db = vi.hoisted(() => {
 					if ('backend' in patch) row.backend = patch.backend;
 					if ('effort' in patch) row.reasoning_effort = patch.effort;
 					if ('helpers' in patch) row.helpers = patch.helpers;
+					if ('mcpServers' in patch) row.mcp_servers = patch.mcpServers;
 					return undefined;
 				}
 				case 'code_bg_status':
@@ -816,6 +817,24 @@ describe('a Code session', () => {
 		]);
 		await s.setSessionHelpers(null);
 		expect(db.rows.get(s.id)!.helpers).toBeNull();
+	});
+
+	it('passes its own MCP servers, saves changes, and rolls back on failure', async () => {
+		const s = await newSession('/proj');
+		await s.setSessionMcpServers(['mcp-godot']);
+		expect(s.mcpServers).toEqual(['mcp-godot']);
+		expect(db.rows.get(s.id)!.mcp_servers).toBe('["mcp-godot"]');
+		await s.send('hi');
+		expect((mocks.runAgentLoop.mock.calls[0][0] as AgentLoopOptions).codeMcpServers).toEqual([
+			'mcp-godot'
+		]);
+		await s.setSessionMcpServers(null);
+		expect(s.mcpServers).toBeNull();
+		expect(db.rows.get(s.id)!.mcp_servers).toBeNull();
+
+		vi.mocked(invoke).mockRejectedValueOnce(new Error('db write failed'));
+		await expect(s.setSessionMcpServers(['mcp-1'])).rejects.toThrow('db write failed');
+		expect(s.mcpServers).toBeNull();
 	});
 
 	it('saves a turn as it goes, so an app closed mid-turn keeps it', async () => {

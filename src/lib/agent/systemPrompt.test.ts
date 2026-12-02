@@ -4,6 +4,7 @@ const settingsMock = vi.hoisted(() => ({ agentFeedbackEnabled: false }));
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, {
+		overDefaults: true,
 		settings: () => ({
 			customSystemPrompt: '',
 			sandboxEnabled: false,
@@ -25,7 +26,9 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 				secrets: {},
 				toolEnabled: {},
 				proxyUse: 'auto',
-				setupComplete: true
+				setupComplete: true,
+				addonProjects: [],
+				access: { chat: true, code: true, shell: false }
 			}
 		]
 	})
@@ -261,10 +264,16 @@ describe('buildSystemPrompt — connected integrations', () => {
 		// The registered name carries a server *id*, so without this the model
 		// has no way to tell which of its tools belong to GitHub.
 		registerMcpTools(SERVER, 'GitHub', [tool('list_pull_requests')], ['list_pull_requests']);
-		const schema = getToolSchemas({ hasWorkingDir: false }).find((s) =>
+		const schema = getToolSchemas({ hasWorkingDir: false, interactive: true }).find((s) =>
 			s.function.name.endsWith('__list_pull_requests')
 		);
 		expect(schema?.function.description).toContain('(via GitHub)');
+	});
+
+	it('omits servers whose tools are not offered on this turn', () => {
+		registerMcpTools(SERVER, 'GitHub', [tool('list_pull_requests')], ['list_pull_requests']);
+		const prompt = buildSystemPrompt(null, { offered: new Set() }).content as string;
+		expect(prompt).not.toContain('CONNECTED INTEGRATIONS');
 	});
 });
 

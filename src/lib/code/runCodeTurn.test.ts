@@ -111,6 +111,14 @@ describe('runCodeTurn', () => {
 		expect((mocks.runAgentLoop.mock.calls[1][0] as AgentLoopOptions).codeHelpers).toBeNull();
 	});
 
+	it("hands the session's MCP server allowlist to the loop", async () => {
+		mocks.runAgentLoop.mockImplementation(async (o: AgentLoopOptions) => o.onComplete());
+		await runCodeTurn(opts({ mcpServers: ['mcp-godot'] }));
+		expect(loopOptions().codeMcpServers).toEqual(['mcp-godot']);
+		await runCodeTurn(opts());
+		expect((mocks.runAgentLoop.mock.calls[1][0] as AgentLoopOptions).codeMcpServers).toBeNull();
+	});
+
 	it('runs the code profile in the project folder', async () => {
 		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => o.onComplete());
 		const backend = { baseUrl: 'http://remote', modelId: 'm' };

@@ -301,6 +301,10 @@ export interface ToolContext {
 	subtasksStartedThisTurn?: { count: number };
 	/** The Code session's own helper settings (`delegate_3d`'s model); null: Settings. */
 	codeHelperConfig?: SessionHelperConfig | null;
+	/** The Code session's MCP server allowlist; null: Code defaults in Settings → MCP servers. */
+	codeMcpServers?: string[] | null;
+	/** Explicit per-turn tool allowlist (jobs, remote guests); absent on normal turns. */
+	toolAllowlist?: ReadonlySet<string>;
 	/** The turn's messages so far: `haruspex_feedback` attaches the calls behind a report. */
 	transcript?: () => readonly ChatMessage[];
 	/** How many reports this turn has made; `haruspex_feedback` stops at a few. */
@@ -441,6 +445,8 @@ export interface ToolRegistration {
 		 *  tab, while Settings → General → Notebooks tab is on; never in lean mode. */
 		| 'notebooks';
 	requiresVision?: boolean;
+	/** True for MCP tools annotated `readOnlyHint: true` (allowed in read-only Code sessions). */
+	readOnly?: boolean;
 	/**
 	 * The schema as settings shape it for this turn, or null to leave the tool
 	 * out: the image tools' `model` choices and picture limit follow the image

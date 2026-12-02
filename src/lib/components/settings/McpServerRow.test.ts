@@ -29,6 +29,7 @@ function config(over: Partial<McpServerConfig> = {}): McpServerConfig {
 		proxyUse: 'auto',
 		setupComplete: true,
 		addonProjects: [],
+		access: { chat: true, code: true, shell: false },
 		...over
 	};
 }
@@ -213,12 +214,12 @@ describe('stopping and the Enabled switch', () => {
 		screen.getByRole('button', { name: 'Start' }).click();
 		await screen.findByRole('button', { name: 'Stop' });
 
-		screen.getByRole('checkbox').click();
+		screen.getByRole('checkbox', { name: 'Enabled' }).click();
 		await screen.findByRole('button', { name: 'Start' });
 		expect(onchange.mock.calls.at(-1)?.[0].enabled).toBe(false);
 
 		await rerender({ config: config({ id: 'row-toggle', enabled: false }) });
-		screen.getByRole('checkbox').click();
+		screen.getByRole('checkbox', { name: 'Enabled' }).click();
 		await screen.findByRole('button', { name: 'Stop' });
 		expect(onchange.mock.calls.at(-1)?.[0].enabled).toBe(true);
 	});
@@ -282,5 +283,62 @@ describe('what the card says', () => {
 		const start = screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement;
 		expect(start.disabled).toBe(true);
 		expect(start.title).toBe('Update to start it.');
+	});
+
+	it('renders Chat, Code and Shell (Full access) toggles and updates config.access', () => {
+		const onchange = vi.fn();
+		render(McpServerRow, {
+			props: { config: config(), entry: ENTRY, onchange, onremove: () => {} }
+		});
+		const chat = screen.getByLabelText('Chat') as HTMLInputElement;
+		const code = screen.getByLabelText('Code') as HTMLInputElement;
+		const shell = screen.getByLabelText('Shell (Full access)') as HTMLInputElement;
+		expect(chat.checked).toBe(true);
+		expect(code.checked).toBe(true);
+		expect(shell.checked).toBe(false);
+
+		chat.click();
+		expect(onchange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ access: { chat: false, code: true, shell: false } })
+		);
+		shell.click();
+		expect(onchange).toHaveBeenLastCalledWith(
+			expect.objectContaining({ access: { chat: true, code: true, shell: true } })
+		);
+	});
+
+	it('shows the Extras menu hint on all cards and the GitHub Home/PR note for GitHub catalog entries only', () => {
+		const { unmount } = render(McpServerRow, {
+			props: { config: config(), entry: ENTRY, onchange: () => {}, onremove: () => {} }
+		});
+		screen.getByText('Code sessions can override this in their Extras menu.');
+		expect(screen.queryByText(/Home cards and PR badges/)).toBeNull();
+		unmount();
+
+		render(McpServerRow, {
+			props: {
+				config: config({ label: 'GitHub', source: { kind: 'catalog', entryId: 'github' } }),
+				entry: { ...ENTRY, id: 'github', name: 'GitHub' },
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByText(
+			'Code sessions can override this in their Extras menu. Home cards and PR badges still use GitHub while this server is enabled.'
+		);
+	});
+
+	it('opens Tools for a Code-only or all-off server without crashing budget evaluation', async () => {
+		render(McpServerRow, {
+			props: {
+				config: config({ access: { chat: false, code: false, shell: false } }),
+				entry: ENTRY,
+				onchange: () => {},
+				onremove: () => {}
+			}
+		});
+		screen.getByRole('button', { name: 'Tools' }).click();
+		await tick();
+		screen.getByText(/No tools discovered yet/);
 	});
 });

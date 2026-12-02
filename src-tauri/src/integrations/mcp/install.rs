@@ -1157,6 +1157,7 @@ mod tests {
             proxy_use,
             addon_projects: Vec::new(),
             setup_complete: true,
+            access: Default::default(),
         }
     }
 

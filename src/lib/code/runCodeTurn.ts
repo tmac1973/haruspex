@@ -99,6 +99,8 @@ export interface CodeTurnOptions {
 	helpers?: string[] | null;
 	/** The session's own helper settings; null: Settings → Code → Helpers. */
 	helperConfig?: SessionHelperConfig | null;
+	/** The MCP server ids the session offers; null: the servers with Code enabled in Settings → MCP servers. */
+	mcpServers?: string[] | null;
 	/** May read, not write (`ToolContext.codeReadOnly`). */
 	readOnly?: boolean;
 	/** Started from another computer (Settings → Remote control): nothing that needs a person at this one, so no `open_in_shell`. */
@@ -250,6 +252,7 @@ export async function runCodeTurn(o: CodeTurnOptions): Promise<CodeTurnResult> {
 			codeSessionId: o.sessionId,
 			codeHelpers: o.helpers ?? null,
 			codeHelperConfig: o.helperConfig ?? null,
+			codeMcpServers: o.mcpServers ?? null,
 			visionSupported: descriptor.vision,
 			interactive: true,
 			backend
@@ -298,6 +301,7 @@ export async function runCodeTurn(o: CodeTurnOptions): Promise<CodeTurnResult> {
 					codeEffort: o.effort,
 					codeHelpers: o.helpers ?? null,
 					codeHelperConfig: o.helperConfig ?? null,
+					codeMcpServers: o.mcpServers ?? null,
 					onSubtaskUpdate: o.onSubtaskUpdate,
 					onSubtaskUsage: o.onSubtaskUsage,
 					subtaskStops: o.subtaskStops,

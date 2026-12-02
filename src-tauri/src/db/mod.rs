@@ -1268,6 +1268,7 @@ impl Database {
             // helper id (the 3D delegate's model); NULL means Settings → Code
             // → Helpers for all of them.
             "ALTER TABLE code_sessions ADD COLUMN helper_config TEXT",
+            "ALTER TABLE code_sessions ADD COLUMN mcp_servers TEXT",
             // Camera alerts (camera_events::): the judgement of an event,
             // 'normal', 'unusual' or 'urgent' (NULL until judged), why, and
             // when the user dismissed it, with their note.
