@@ -9,6 +9,7 @@ build/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/target-e2e/
+src-tauri/crates/*/bindings/
 
 # Model files (downloaded at runtime)
 checkpoints/

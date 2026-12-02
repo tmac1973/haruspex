@@ -321,7 +321,6 @@ impl Database {
     }
 
     /// [`Self::create_code_session_at`] for a host folder.
-    #[cfg(test)]
     pub fn create_code_session(
         &self,
         root: &str,

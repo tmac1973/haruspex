@@ -266,7 +266,10 @@ function walkRsFiles(rootDir, prefix = '', out = {}) {
 
 function main() {
 	const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-	const srcDirs = [path.join(repoRoot, 'src-tauri', 'src')];
+	const srcDirs = [
+		path.join(repoRoot, 'src-tauri', 'src'),
+		path.join(repoRoot, 'src-tauri', 'crates', 'haruspex-core', 'src')
+	];
 	const verbose = process.argv.includes('--verbose');
 
 	let failed = false;

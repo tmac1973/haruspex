@@ -10,9 +10,8 @@
 use log::info;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{AppHandle, Manager};
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct MessageInput {
@@ -470,8 +469,7 @@ pub struct Database {
 }
 
 impl Database {
-    /// An in-memory database with the schema applied, for other modules' tests.
-    #[cfg(test)]
+    /// An in-memory database with the schema applied, for tests.
     pub fn open_in_memory() -> Database {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
@@ -482,17 +480,16 @@ impl Database {
         db
     }
 
-    pub fn new(app: &AppHandle) -> Result<Self, String> {
-        let db_path = Self::db_path(app)?;
-
-        // Ensure parent directory exists
+    /// Open (or create) the SQLite database at `db_path` with WAL mode and
+    /// schema migrations applied.
+    pub fn open(db_path: &Path) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create database directory: {}", e))?;
         }
 
         let conn =
-            Connection::open(&db_path).map_err(|e| format!("Failed to open database: {}", e))?;
+            Connection::open(db_path).map_err(|e| format!("Failed to open database: {}", e))?;
 
         // Set pragmas for performance
         conn.execute_batch(
@@ -512,12 +509,17 @@ impl Database {
         Ok(db)
     }
 
-    fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
-        let data_dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("Failed to resolve app data dir: {}", e))?;
-        Ok(data_dir.join("haruspex.db"))
+    /// Run a blocking database closure on Tokio's blocking thread pool so
+    /// async callers never stall the runtime executor.
+    pub async fn run<F, T>(&self, f: F) -> Result<T, String>
+    where
+        F: FnOnce(&Database) -> Result<T, String> + Send + 'static,
+        T: Send + 'static,
+    {
+        let db = self.clone();
+        tokio::task::spawn_blocking(move || f(&db))
+            .await
+            .map_err(|e| format!("Database task failed: {e}"))?
     }
 
     /// Lock the connection, recovering from a poisoned mutex.
@@ -535,7 +537,7 @@ impl Database {
         })
     }
 
-    pub(crate) fn migrate(&self) -> Result<(), String> {
+    pub fn migrate(&self) -> Result<(), String> {
         let conn = self.conn();
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS conversations (
@@ -1527,7 +1529,6 @@ pub use github_requests::{
 pub use home_cards::{HomeCard, RecentRun};
 pub use images::ImageRow;
 pub use notebook_backup::{BackupNotebook, RestoreCounts, RestoreMode};
-#[cfg(test)]
 pub use notebooks::NewCard;
 pub use peer_lists::PeerLists;
 

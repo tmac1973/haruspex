@@ -46,7 +46,7 @@ pub fn cosine_similarity(a: &[f32], b: &[f32]) -> Option<f32> {
     Some(dot / (norm_a.sqrt() * norm_b.sqrt()))
 }
 
-pub(crate) const DAY_MS: f64 = 86_400_000.0;
+pub const DAY_MS: f64 = 86_400_000.0;
 const RECENCY_HALF_LIFE_DAYS: f64 = 90.0;
 const RECENCY_FLOOR: f64 = 0.5;
 

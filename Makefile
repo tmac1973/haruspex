@@ -155,17 +155,19 @@ check: ## Run all checks (lint, format, typecheck, drift guards, test)
 	node scripts/check-ipc.mjs
 	node scripts/check-constants.mjs
 	node scripts/check-sidecar-coverage.mjs
+	node --test scripts/gen-ipc-rpc.test.mjs
 	node --test scripts/check-rust-cycles.test.mjs
 	node scripts/check-rust-cycles.mjs
 	npm run test
-	cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-	cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
-	cargo test --manifest-path src-tauri/Cargo.toml
+	cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+	cargo check --manifest-path src-tauri/Cargo.toml -p haruspex-core
+	cargo clippy --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
+	cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
 .PHONY: fmt
 fmt: ## Auto-format all code
 	npm run format
-	cargo fmt --manifest-path src-tauri/Cargo.toml
+	cargo fmt --manifest-path src-tauri/Cargo.toml --all
 
 # ---- Clean ----
 

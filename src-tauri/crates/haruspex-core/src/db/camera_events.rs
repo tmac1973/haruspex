@@ -137,7 +137,7 @@ fn event_from_row(row: &rusqlite::Row) -> rusqlite::Result<CameraEvent> {
 /// `query` as an FTS5 expression: each word quoted (so `"`, `*`, `NEAR` and
 /// the like are only words) and matched as a prefix; every word must match.
 /// `None` when it has no words.
-pub(crate) fn fts_query(query: &str) -> Option<String> {
+pub fn fts_query(query: &str) -> Option<String> {
     let words: Vec<String> = query
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .map(|w| w.trim_matches('\''))

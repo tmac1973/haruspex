@@ -173,8 +173,7 @@ pub enum SearchFailureKind {
 }
 
 impl SearchFailureKind {
-    #[cfg(test)]
-    pub(crate) const ALL: &'static [SearchFailureKind] = &[
+    pub const ALL: &'static [SearchFailureKind] = &[
         SearchFailureKind::Http,
         SearchFailureKind::RateLimited,
         SearchFailureKind::Parse,

@@ -160,6 +160,14 @@ export default ts.config(
 		}
 	},
 	{
-		ignores: ['build/', '.svelte-kit/', 'dist/', 'node_modules/', 'src-tauri/', 'src/lib/ipc/gen/']
+		ignores: [
+			'build/',
+			'.svelte-kit/',
+			'dist/',
+			'node_modules/',
+			'src-tauri/',
+			'src/lib/ipc/gen/',
+			'src/lib/ipc/rpc.ts'
+		]
 	}
 );

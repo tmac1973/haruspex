@@ -1,5 +1,5 @@
 use super::*;
-use crate::proxy::stats::{EngineStatDelta, SearchFailureKind};
+use crate::db::types::{EngineStatDelta, SearchFailureKind};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
@@ -2473,20 +2473,28 @@ fn daily_stats_count_each_outcome_against_its_day() {
 /// A fresh, empty directory under the system temp dir, removed on drop.
 /// A folder as a session stores it: canonical, without `\\?\` on Windows.
 fn stored(path: &str) -> String {
-    crate::fs_tools::path::strip_verbatim(&std::fs::canonicalize(path).unwrap())
+    crate::file_util::strip_verbatim(&std::fs::canonicalize(path).unwrap())
         .to_string_lossy()
         .into_owned()
 }
 
 /// A scratch folder whose path the code-session APIs take as a `&str`.
-struct TempDir(crate::test_util::TestDir);
+struct TempDir {
+    _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
+}
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        TempDir(crate::test_util::temp_dir(&format!("code_session_{tag}")))
+        let dir = tempfile::Builder::new()
+            .prefix(&format!("haruspex_code_session_{tag}_"))
+            .tempdir()
+            .unwrap();
+        let path = crate::file_util::strip_verbatim(&dir.path().canonicalize().unwrap());
+        TempDir { _dir: dir, path }
     }
     fn path(&self) -> &str {
-        self.0.to_str().unwrap()
+        self.path.to_str().unwrap()
     }
 }
 
@@ -2829,7 +2837,7 @@ fn code_session_forks_are_read_only_in_place_or_writable_in_a_worktree() {
 fn a_new_code_session_can_start_in_a_worktree() {
     let db = test_db();
     let wt = TempDir::new("new-in-wt");
-    let location = crate::code_tools::wsl::CodeLocation {
+    let location = crate::db::types::CodeLocation {
         wsl_distro: None,
         root: wt.path().to_string(),
     };
@@ -2969,8 +2977,8 @@ fn code_session_seen_marks_fall_back_to_the_last_saved_turn() {
     assert_eq!(mark(&db), 7);
 }
 
-fn wsl(distro: &str, root: &str) -> crate::code_tools::wsl::CodeLocation {
-    crate::code_tools::wsl::CodeLocation {
+fn wsl(distro: &str, root: &str) -> crate::db::types::CodeLocation {
+    crate::db::types::CodeLocation {
         wsl_distro: Some(distro.to_string()),
         root: root.to_string(),
     }
@@ -3507,7 +3515,7 @@ fn email_request(job_id: i64, message_id: &str, thread_id: &str) -> NewEmailRequ
         subject: "ask haruspex: e-bikes".into(),
         state: "waiting_sent".into(),
         reason: None,
-        auth: Some(crate::integrations::email::auth_results::AuthResults::ABSENT),
+        auth: Some(crate::db::types::AuthResults::ABSENT),
         run_id: Some(7),
     }
 }
@@ -3535,10 +3543,7 @@ fn an_email_request_is_recorded_once() {
         .unwrap());
     let row = db.email_request_get(job, "a@x.example").unwrap().unwrap();
     assert_eq!(row.references, vec!["older@mail.example"]);
-    assert_eq!(
-        row.auth,
-        Some(crate::integrations::email::auth_results::AuthResults::ABSENT)
-    );
+    assert_eq!(row.auth, Some(crate::db::types::AuthResults::ABSENT));
     assert_eq!(row.state, "waiting_sent");
     assert_eq!(row.run_id, Some(7));
     assert!(db.email_request_get(job, "b@x.example").unwrap().is_none());
@@ -4064,7 +4069,7 @@ fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
 // ── code_session_prs ────────────────────────────────────────────────────
 
 fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {
-    use crate::code_tools::github_pr::{Mergeable, PrRef, PrSnapshot, PrState, PrVia};
+    use crate::db::types::{Mergeable, PrRef, PrSnapshot, PrState, PrVia};
     let snapshot = PrSnapshot {
         pr: PrRef {
             repo: "tmac1973/haruspex".into(),
@@ -4112,7 +4117,7 @@ fn code_session_pr_round_trips() {
     db.put_code_session_pr(&row).unwrap();
     let back = db.code_session_pr(&id).unwrap().unwrap();
     assert_eq!(back, row);
-    assert_eq!(back.via, crate::code_tools::github_pr::PrVia::Mcp);
+    assert_eq!(back.via, crate::db::types::PrVia::Mcp);
     assert!(back.is_open());
 }
 
@@ -4166,7 +4171,7 @@ fn code_session_pr_survives_bad_json() {
 
 #[test]
 fn open_code_session_prs_skips_merged_and_closed() {
-    use crate::code_tools::github_pr::PrState;
+    use crate::db::types::PrState;
     let db = test_db();
     let open = pr_session(&db);
     let unread = pr_session(&db);
@@ -4190,7 +4195,7 @@ fn open_code_session_prs_skips_merged_and_closed() {
 
 #[test]
 fn patch_code_session_pr_changes_only_what_it_names() {
-    use crate::code_tools::github_pr::PrVia;
+    use crate::db::types::PrVia;
     let db = test_db();
     let id = pr_session(&db);
     let mut row = pr_row(&id, 7);
