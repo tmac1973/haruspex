@@ -16,10 +16,12 @@
 		allVideoEntries,
 		moveVideoModel,
 		removeVideoModel,
+		saveVideoCaps,
 		setVideoModelEnabled
 	} from '#lib/videogen/entries.ts';
 	import { videoCapabilityLine } from '#lib/videogen/capabilityLine.ts';
-	import { videoBackendKinds } from '#lib/videogen/index.ts';
+	import { videoBackendForEntry, videoBackendKinds } from '#lib/videogen/index.ts';
+	import type { ProbeLike } from '#lib/generation/checkAll.ts';
 	import { invalidateTypeAvailability } from '#lib/agent/jobs/types/availability.svelte.ts';
 	import type { VideoModelEntry } from '#lib/videogen/types.ts';
 
@@ -45,6 +47,18 @@
 			: addVideoModel(videoBackendKinds().includes('comfyui') ? 'comfyui' : 'llama-toolchest');
 		refresh();
 		invalidateTypeAvailability();
+	}
+
+	/** One row for Check all: probe it, and keep what it can do when it answers. */
+	async function check(e: VideoModelEntry): Promise<ProbeLike> {
+		const b = videoBackendForEntry(e);
+		if (!b) return { ok: false, detail: `${VIDEO_BACKEND_LABEL[e.backend]} isn't in this build.` };
+		const result = await b.probe();
+		if (result.ok) {
+			saveVideoCaps(e.id, await b.capabilities());
+			refresh();
+		}
+		return result;
 	}
 
 	function remove(e: VideoModelEntry) {
@@ -77,6 +91,7 @@
 		onMove={(id, delta) => (moveVideoModel(id, delta), refresh())}
 		onEnable={(e, on) => (setVideoModelEnabled(e.id, on), refresh(), invalidateTypeAvailability())}
 		onRemove={remove}
+		{check}
 		bind:openId
 	>
 		{#snippet editor(e: VideoModelEntry)}

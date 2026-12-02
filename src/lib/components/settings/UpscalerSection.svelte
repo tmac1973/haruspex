@@ -17,7 +17,7 @@
 		allUpscalerEntries,
 		setUpscalerEnabled
 	} from '#lib/upscale/entries.ts';
-	import { upscalerCapsLine } from '#lib/upscale/toolchest.ts';
+	import { probeUpscaler, upscalerCapsLine } from '#lib/upscale/toolchest.ts';
 	import type { UpscalerEntry, UpscalerKind } from '#lib/upscale/types.ts';
 
 	interface Props {
@@ -59,6 +59,13 @@
 		refresh();
 	}
 
+	/** One row for Check all; the probe keeps what it can do. */
+	async function check(e: UpscalerEntry) {
+		const result = await probeUpscaler(kind, e);
+		if (result.ok) refresh();
+		return result;
+	}
+
 	function remove(e: UpscalerEntry) {
 		removeUpscaler(kind, e.id);
 		refresh();
@@ -80,6 +87,7 @@
 		onMove={(id, delta) => (moveUpscaler(kind, id, delta), refresh())}
 		onEnable={(e, on) => (setUpscalerEnabled(kind, e.id, on), refresh())}
 		onRemove={remove}
+		{check}
 		bind:openId
 	>
 		{#snippet editor(e: UpscalerEntry)}

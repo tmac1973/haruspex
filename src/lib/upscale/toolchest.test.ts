@@ -256,15 +256,14 @@ describe('probeUpscaler', () => {
 
 	it('wants a server address before asking anything', async () => {
 		const p = await probeUpscaler('image', entry({ url: '  ' }));
-		expect(p).toEqual({ ok: false, detail: 'No server address.', models: [] });
+		expect(p).toEqual({ ok: false, detail: 'No server address.' });
 	});
 
 	it('says the key is wrong on a 401', async () => {
 		fail({ kind: 'rejected', status: 401, body: '' });
 		expect(await probeUpscaler('image', entry())).toEqual({
 			ok: false,
-			detail: 'Wrong or missing API key.',
-			models: []
+			detail: 'Wrong or missing API key.'
 		});
 	});
 
@@ -272,8 +271,7 @@ describe('probeUpscaler', () => {
 		fail({ kind: 'unreachable', message: 'connection refused' });
 		expect(await probeUpscaler('image', entry())).toEqual({
 			ok: false,
-			detail: "Can't reach gpu.lan:3000.",
-			models: []
+			detail: "Can't reach gpu.lan:3000."
 		});
 	});
 
@@ -282,7 +280,7 @@ describe('probeUpscaler', () => {
 		const p = await probeUpscaler('image', entry());
 		expect(p.ok).toBe(false);
 		expect(p.detail).toContain('boom');
-		expect(p.models).toEqual([]);
+		expect(p.models).toBeUndefined();
 	});
 
 	it('says the server has no upscalers of the kind', async () => {

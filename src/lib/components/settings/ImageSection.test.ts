@@ -137,6 +137,23 @@ describe('the list of image models', () => {
 		expect(settings.imageModels.map((e) => e.id)).toEqual(['b']);
 	});
 
+	it('checks all, and offers to turn off the ones the server no longer has', async () => {
+		const tc = { backend: 'llama-toolchest' as const, url: 'http://box:3000' };
+		settings.imageModels = [
+			entry({ id: 'a', name: 'qwen', model: 'qwen-turbo-local', ...tc }),
+			entry({ id: 'b', name: 'gone', model: 'flux-removed', ...tc, disabled: true })
+		];
+		render(ImageSection);
+		await fireEvent.click(screen.getByRole('button', { name: 'Check all' }));
+		await screen.findByText('1 no longer on the server.');
+		screen.getByText('Not on the server any more.');
+		expect(settings.imageModels[0].caps).not.toBeNull();
+		// Already off, so there is nothing to turn off.
+		expect(
+			(screen.getByRole('button', { name: 'Turn them off' }) as HTMLButtonElement).disabled
+		).toBe(true);
+	});
+
 	it('keeps one editor open at a time', async () => {
 		settings.imageModels = [
 			entry({ id: 'a', name: 'one', backend: 'local' }),

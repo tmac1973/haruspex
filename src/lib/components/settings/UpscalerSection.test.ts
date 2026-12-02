@@ -56,7 +56,8 @@ beforeEach(() => {
 	vi.mocked(invoke).mockImplementation(
 		invokeRouter({
 			toolchest_json: (args) => {
-				const path = (args!.call as { path: string }).path;
+				const { path, base_url } = args!.call as { path: string; base_url: string };
+				if (base_url.includes('down')) throw { kind: 'unreachable', message: 'refused' };
 				if (path === '/v1/models') return vupscale;
 				throw { kind: 'rejected', status: 404, body: '{}' };
 			}
@@ -112,5 +113,31 @@ describe('the Upscalers list', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove seedvr2-3b' }));
 		expect(settings.videoUpscalers).toEqual([]);
 		screen.getByText('None yet.');
+	});
+
+	it('checks all, and turns off or removes the ones the server no longer has', async () => {
+		settings.videoUpscalers = [
+			entry('a', 'relayvsr-x2'),
+			entry('b', 'old-upscaler'),
+			entry('c', 'relayvsr-x4', 'http://down:3000')
+		];
+		render(UpscalerSection, { kind: 'video' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Check all' }));
+		await screen.findByText('1 no longer on the server, 1 with a problem.');
+		const rows = screen.getAllByRole('listitem');
+		within(rows[1]).getByText('Not on the server any more.');
+		within(rows[2]).getByText("Can't reach down:3000.");
+		expect(settings.videoUpscalers[0].caps).toMatchObject({ scale: 2 });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Turn them off' }));
+		expect(settings.videoUpscalers.map((e) => !!e.disabled)).toEqual([false, true, false]);
+		expect(
+			(screen.getByRole('button', { name: 'Turn them off' }) as HTMLButtonElement).disabled
+		).toBe(true);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove them' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+		expect(settings.videoUpscalers.map((e) => e.id)).toEqual(['a', 'c']);
+		expect(screen.queryByRole('button', { name: 'Remove them' })).toBeNull();
 	});
 });
