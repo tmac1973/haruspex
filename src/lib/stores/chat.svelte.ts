@@ -25,7 +25,12 @@ import {
 } from '#lib/agent/loop/turnTools.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { withoutRecalls } from '#lib/agent/recallArchive.ts';
-import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
+import {
+	AGENT_CHECK_STEP,
+	markStepDone,
+	markStepProgress,
+	newRunningStep
+} from '#lib/agent/steps.ts';
 import {
 	shouldCompact,
 	compactConversation,
@@ -1418,6 +1423,7 @@ type AgentLoopCallbacks = Pick<
 	| 'onToolProgress'
 	| 'onToolEnd'
 	| 'onToolRoundStart'
+	| 'onNudge'
 	| 'onStreamChunk'
 	| 'onComplete'
 	| 'onError'
@@ -1439,6 +1445,7 @@ function buildAgentLoopCallbacks(
 ): AgentLoopCallbacks {
 	let thinkState = createThinkStreamState();
 	let showingProvisional = false;
+	let nudgeSeq = 0;
 	const clearProvisional = () => {
 		run.streamingContent = '';
 		thinkState = createThinkStreamState();
@@ -1463,6 +1470,19 @@ function buildAgentLoopCallbacks(
 		onToolRoundStart: () => {
 			clearProvisional();
 			showingProvisional = true;
+		},
+		onNudge: (reason) => {
+			clearProvisional();
+			nudgeSeq += 1;
+			conversation.searchSteps = [
+				...conversation.searchSteps,
+				{
+					id: `agent-check-${run.currentTurnId}-${nudgeSeq}`,
+					toolName: AGENT_CHECK_STEP,
+					query: reason,
+					status: 'done' as const
+				}
+			];
 		},
 		onToolStart: (call) => {
 			if (showingProvisional) clearProvisional();

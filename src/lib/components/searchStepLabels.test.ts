@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { AGENT_CHECK_STEP } from '#lib/agent/steps.ts';
 import { stepLabel, stepIcon } from './searchStepLabels';
 
 describe('stepLabel', () => {
@@ -14,6 +15,11 @@ describe('stepLabel', () => {
 		expect(stepLabel('fs_read_xlsx', 'data.xlsx')).toBe('Reading xlsx: data.xlsx');
 		expect(stepLabel('fs_edit_text', 'a.txt')).toBe('Editing: a.txt');
 		expect(stepLabel('fetch_url_images', 'https://x')).toBe('Scanning page for images: https://x');
+	});
+
+	it('renders agent check labels without a tool prefix', () => {
+		expect(stepLabel(AGENT_CHECK_STEP, 'Finding real images')).toBe('Finding real images');
+		expect(stepIcon(AGENT_CHECK_STEP)).toBe('\u{1F504}');
 	});
 
 	it('falls back to "<tool>: <query>" for unknown tools', () => {

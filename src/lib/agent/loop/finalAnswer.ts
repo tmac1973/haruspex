@@ -43,12 +43,15 @@ export async function finalizeNoToolCalls(
 
 	// Phantom-image gate. First, because a turn that invented its image URLs
 	// has produced an answer promising pictures that cannot exist, and the
-	// other gates would let that stand.
-	if (nudges.needsPhantomImageNudge(wroteRemoteImageMarkdown(response.content))) {
+	// other gates would let that stand. Hero images returned by fetch_url /
+	// research_url are real and eligible, so they don't trigger this gate.
+	if (
+		nudges.needsPhantomImageNudge(wroteRemoteImageMarkdown(response.content, nudges.knownImageUrls))
+	) {
 		nudges.consumePhantomImageNudge();
 		logDebug('agent', `iteration ${iteration} branch=phantom-image-nudge`);
 		nudges.armNarrateRecovery();
-		return pushNudge(ctx, response, phantomImageNudgePrompt());
+		return pushNudge(ctx, response, phantomImageNudgePrompt(), false, false, 'Finding real images');
 	}
 
 	const researched = researchGates(ctx, nudges, response, state.usedTools, iteration);
@@ -144,7 +147,7 @@ function researchGates(
 		nudges.consumeResearchNudge();
 		logDebug('agent', `iteration ${iteration} branch=research-nudge`);
 		nudges.armNarrateRecovery();
-		return pushNudge(ctx, response, researchNudgePrompt());
+		return pushNudge(ctx, response, researchNudgePrompt(), false, false, 'Searching for sources');
 	}
 
 	// Diversity gate. Small/lean models and explicit Deep Research turns must
@@ -157,7 +160,14 @@ function researchGates(
 			fetchedCount
 		});
 		nudges.armNarrateRecovery();
-		return pushNudge(ctx, response, diversityNudgePrompt(fetchedCount));
+		return pushNudge(
+			ctx,
+			response,
+			diversityNudgePrompt(fetchedCount),
+			false,
+			false,
+			'Checking more sources'
+		);
 	}
 	return null;
 }

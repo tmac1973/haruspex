@@ -33,8 +33,10 @@ export function pushNudge(
 	response: ChatCompletionResponse,
 	nudge: string,
 	stripArtifacts = false,
-	stripThinking = false
+	stripThinking = false,
+	reason?: string
 ): IterationOutcome {
+	if (reason) ctx.options.onNudge?.(reason);
 	let content = response.content ?? '';
 	if (stripArtifacts) content = stripToolCallArtifacts(content);
 	// `stripThinking` is for echoes that will be re-sent to the model. Reasoning
@@ -191,7 +193,9 @@ export function tryMalformedToolCall(
 				'arguments and a properly closed <tool_call>...</tool_call> block. If you ' +
 				'meant to write a final answer, write it as plain prose without any ' +
 				'<tool_call> tags.',
-			true
+			true,
+			false,
+			'Retrying tool call'
 		);
 	}
 	nudges.resetMalformedToolCallRetries();
@@ -250,7 +254,10 @@ export function tryNarrateRecovery(
 			'STOP. Your previous response described what you would do next but did not ' +
 				'actually emit a tool_calls block. Do not reply with more text explaining ' +
 				'your plan — your NEXT output must be the tool_calls block that performs ' +
-				'the action you just described.'
+				'the action you just described.',
+			false,
+			false,
+			'Running the next step'
 		);
 	}
 	return null;
@@ -295,7 +302,9 @@ export function handleRejectedToolCall(
 				`at any file size.\n` +
 				`- To create a new file, write less content, or split the material across ` +
 				`separate files with different paths.`,
-			true
+			true,
+			false,
+			'Retrying incomplete tool call'
 		);
 	}
 
@@ -372,7 +381,10 @@ export function tryFileWriteRecovery(
 				'content as the `content` argument and a short relative path, as a ' +
 				'tool_calls block rather than a description of one. If the file is already ' +
 				'correct and genuinely needs no change, say so directly instead of ' +
-				'describing a write you did not make.'
+				'describing a write you did not make.',
+			false,
+			false,
+			'Saving the requested file'
 		);
 	}
 	return null;
