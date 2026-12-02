@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.28](https://github.com/tmac1973/haruspex/compare/v0.2.27...v0.2.28) (2026-12-02)
+
+
+### Features
+
+* **mcp:** per-surface defaults and per-session Code Extras access control ([#1513](https://github.com/tmac1973/haruspex/issues/1513)) ([1e8204a](https://github.com/tmac1973/haruspex/commit/1e8204aad09dcd10eed776a9267002c1ca9f312a))
+* **settings:** check all generation models against their servers ([#1517](https://github.com/tmac1973/haruspex/issues/1517)) ([fd4cc0c](https://github.com/tmac1973/haruspex/commit/fd4cc0c08e0b4a194a74c0a0667fb92a08abdd3a))
+
+
+### Bug Fixes
+
+* **log:** don't panic when stderr has no reader ([#1516](https://github.com/tmac1973/haruspex/issues/1516)) ([0533cab](https://github.com/tmac1973/haruspex/commit/0533cab9ddaf3439e8567d7be62f51ecf0c11b97))
+* **release:** build the app crate at opt-level s on Linux ([#1514](https://github.com/tmac1973/haruspex/issues/1514)) ([1cbc5c3](https://github.com/tmac1973/haruspex/commit/1cbc5c3635380eaaabfc1db99c2c906d11e32c60))
+
 ## [0.2.27](https://github.com/tmac1973/haruspex/compare/v0.2.26...v0.2.27) (2026-12-01)
 
 
