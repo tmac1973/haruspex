@@ -100,7 +100,7 @@ describe('chat store error recovery', () => {
 		(await serverState()).status = 'ready';
 
 		await chat.sendMessage('Hello');
-		expect(chat.getErrorMessage()).toBe('An unexpected error occurred.');
+		expect(chat.getErrorMessage()).toBe('boom');
 		expect(chat.getLastTurnFailed()).toBe(true);
 		const conv = chat.getActiveConversation()!;
 		expect(conv.messages.filter((m) => m.role === 'user')).toHaveLength(1);

@@ -16,7 +16,7 @@ haruspex/
 │   ├── lib/
 │   │   ├── agent/           # LLM agent — loop, tools, parser, system prompt
 │   │   ├── components/      # Reusable Svelte components
-│   │   ├── sandbox/         # Pyodide WASM sandbox for run_python
+│   │   ├── sandbox/         # Host-side uv Python sandbox frontend helpers
 │   │   ├── stores/          # Svelte 5 runes-based state (.svelte.ts)
 │   │   ├── api.ts           # Chat-completion HTTP client (llama-server)
 │   │   ├── markdown.ts      # Markdown → HTML rendering
@@ -40,7 +40,7 @@ haruspex/
 │       ├── audio.rs         # Mic capture for STT
 │       ├── db.rs            # SQLite conversation persistence
 │       ├── app_log.rs       # In-process tee sink (stderr + ring buffer)
-│       ├── sandbox_*.rs     # Pyodide proxy helpers (fetch/save/sync)
+│       ├── sandbox_*.rs     # Host Python sandbox helpers (fetch/save/sync)
 │       ├── links.rs         # OS open-file/url dispatcher
 │       ├── lint.rs          # Python AST lint (offered to run_python)
 │       └── lib.rs           # Tauri entry + command registration

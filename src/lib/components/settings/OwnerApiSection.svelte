@@ -247,247 +247,254 @@
 			<span>Let your other computers use this Haruspex</span>
 		</label>
 
-	{#if error}
-		<p class="error" role="alert">{error}</p>
-	{/if}
-
-	<div class="block">
-		<WhoCanConnect
-			modes={MODES}
-			{mode}
-			hosts={trustedHosts}
-			{found}
-			onmode={setMode}
-			onhosts={setHosts}
-		>
-			{#if mode !== 'tokens'}
-				<label
-					class="row trusted-settings"
-					title="Lets these computers read and change settings from a script (settings.get, settings.patch). Secrets, accounts, MCP servers, Remote control and Guest chat stay off limits. Off, they can do everything else; settings need a device token with the Settings permission."
-				>
-					<input type="checkbox" bind:checked={trustedSettings} onchange={apply} disabled={busy} />
-					Let them change settings
-				</label>
-			{/if}
-			{#if mode !== 'tokens' && pageUrl}
-				<div class="row open">
-					<span
-						class="label inline"
-						title="Open this in a browser on a computer allowed above. No token or link needed.{status?.hostname
-							? ` ${status.hostname}'s name may work in place of the address.`
-							: ''} {CERT_HINT}"
-					>
-						Open on your other computer
-					</span>
-					<code class="value">{pageUrl}</code>
-					<button class="btn btn-small" onclick={() => copy(pageUrl!, 'page')}>
-						{copied === 'page' ? 'Copied' : 'Copy'}
-					</button>
-				</div>
-			{/if}
-		</WhoCanConnect>
-	</div>
-
-	<div class="block">
-		<span
-			class="label"
-			title="Each device gets its own token and permissions, and can be revoked on its own. A browser signs in with a one-time link instead of the token."
-		>
-			Devices with a token
-		</span>
-		{#if devices.length > 0}
-			<ul class="list">
-				{#each devices as device (device.id)}
-					<li>
-						<span class="name">{device.name}</span>
-						<span class="meta">
-							{device.scopes.map((s) => SCOPE_LABELS[s].label).join(', ')} · {seen(device.lastSeen)}
-						</span>
-						<button
-							class="btn btn-small"
-							title="A new one-time link for this device. It also gets a new token, so anything using the old one must use the new one."
-							onclick={() => newLink(device)}
-						>
-							New link
-						</button>
-						<button
-							class="btn btn-small btn-danger"
-							title="Cut this device off now."
-							onclick={() => revoke(device)}
-						>
-							Revoke
-						</button>
-					</li>
-				{/each}
-			</ul>
+		{#if error}
+			<p class="error" role="alert">{error}</p>
 		{/if}
 
-		{#if shown}
-			<div class="made" role="status">
-				{#if shown.link}
-					<span
-						class="label"
-						title="Open it in a browser on {shown.name}. It works once, within 10 minutes; after that the browser stays signed in."
+		<div class="block">
+			<WhoCanConnect
+				modes={MODES}
+				{mode}
+				hosts={trustedHosts}
+				{found}
+				onmode={setMode}
+				onhosts={setHosts}
+			>
+				{#if mode !== 'tokens'}
+					<label
+						class="row trusted-settings"
+						title="Lets these computers read and change settings from a script (settings.get, settings.patch). Secrets, accounts, MCP servers, Remote control and Guest chat stay off limits. Off, they can do everything else; settings need a device token with the Settings permission."
 					>
-						Open this link on {shown.name}
-					</span>
-					<div class="row">
-						<code class="value">{shown.link}</code>
-						<button class="btn btn-small" onclick={() => copy(shown!.link!, 'link')}>
-							{copied === 'link' ? 'Copied' : 'Copy'}
-						</button>
-					</div>
-					{#if qr}
-						<svg
-							class="qr"
-							viewBox="-2 -2 {qr.size + 4} {qr.size + 4}"
-							role="img"
-							aria-label="QR code for the link"
-						>
-							<rect x="-2" y="-2" width={qr.size + 4} height={qr.size + 4} fill="#fff" />
-							<path d={qrPath(qr)} fill="#000" />
-						</svg>
-					{/if}
-				{:else}
-					<span class="label" title="The link needs an address to point at.">
-						Turn Remote control on to get a link
-					</span>
+						<input
+							type="checkbox"
+							bind:checked={trustedSettings}
+							onchange={apply}
+							disabled={busy}
+						/>
+						Let them change settings
+					</label>
 				{/if}
-				<details>
-					<summary
-						title="For a script or another program: send it as Authorization: Bearer <token>. Shown only now."
-					>
-						Token for a script
-					</summary>
-					<div class="row">
-						<code class="value">{shown.token}</code>
-						<button class="btn btn-small" onclick={() => copy(shown!.token, 'token')}>
-							{copied === 'token' ? 'Copied' : 'Copy'}
+				{#if mode !== 'tokens' && pageUrl}
+					<div class="row open">
+						<span
+							class="label inline"
+							title="Open this in a browser on a computer allowed above. No token or link needed.{status?.hostname
+								? ` ${status.hostname}'s name may work in place of the address.`
+								: ''} {CERT_HINT}"
+						>
+							Open on your other computer
+						</span>
+						<code class="value">{pageUrl}</code>
+						<button class="btn btn-small" onclick={() => copy(pageUrl!, 'page')}>
+							{copied === 'page' ? 'Copied' : 'Copy'}
 						</button>
 					</div>
-				</details>
-				<button class="btn btn-small" onclick={() => ((shown = null), (qr = null))}>Done</button>
-			</div>
-		{:else if adding}
-			<form
-				class="made"
-				onsubmit={(e) => {
-					e.preventDefault();
-					void add();
-				}}
+				{/if}
+			</WhoCanConnect>
+		</div>
+
+		<div class="block">
+			<span
+				class="label"
+				title="Each device gets its own token and permissions, and can be revoked on its own. A browser signs in with a one-time link instead of the token."
 			>
-				<div class="field">
-					<label for="owner-device-name" title="Only a label for this list.">Name</label>
-					<input
-						id="owner-device-name"
-						placeholder="e.g. Laptop"
-						maxlength="60"
-						bind:value={newName}
-					/>
-				</div>
-				<div class="row">
-					{#each ALL_SCOPES as scope (scope)}
-						<label class="scope" title={SCOPE_LABELS[scope].title}>
-							<input
-								type="checkbox"
-								checked={newScopes.includes(scope)}
-								onchange={(e) => toggleScope(scope, e.currentTarget.checked)}
-							/>
-							{SCOPE_LABELS[scope].label}
-						</label>
+				Devices with a token
+			</span>
+			{#if devices.length > 0}
+				<ul class="list">
+					{#each devices as device (device.id)}
+						<li>
+							<span class="name">{device.name}</span>
+							<span class="meta">
+								{device.scopes.map((s) => SCOPE_LABELS[s].label).join(', ')} · {seen(
+									device.lastSeen
+								)}
+							</span>
+							<button
+								class="btn btn-small"
+								title="A new one-time link for this device. It also gets a new token, so anything using the old one must use the new one."
+								onclick={() => newLink(device)}
+							>
+								New link
+							</button>
+							<button
+								class="btn btn-small btn-danger"
+								title="Cut this device off now."
+								onclick={() => revoke(device)}
+							>
+								Revoke
+							</button>
+						</li>
 					{/each}
-				</div>
-				<div class="row">
-					<button
-						class="btn btn-small btn-primary"
-						type="submit"
-						disabled={!newName.trim() || newScopes.length === 0}
-					>
-						Create link
-					</button>
-					<button class="btn btn-small" type="button" onclick={() => (adding = false)}>
-						Cancel
-					</button>
-				</div>
-			</form>
-		{:else}
-			<button
-				class="btn btn-small"
-				title="Make a one-time link (and a token) for a device that isn't trusted above."
-				onclick={() => (adding = true)}
-			>
-				Add a device…
-			</button>
-		{/if}
-	</div>
+				</ul>
+			{/if}
 
-	<div class="block">
-		<OtherComputers />
-	</div>
-
-	<details class="block">
-		<summary>Advanced</summary>
-		<div class="field">
-			<label
-				for="owner-port"
-				title="The port the page and the API answer on. 8788 unless something else uses it."
-			>
-				Port
-			</label>
-			<input
-				id="owner-port"
-				class="short"
-				type="number"
-				min="1024"
-				max="65535"
-				bind:value={port}
-				onchange={apply}
-				disabled={busy}
-			/>
-		</div>
-		<label
-			class="toggle-row"
-			title="On: other computers on your networks can reach the port (choosing These computers or My whole network turns it on). Off: only this computer, or a proxy running on it."
-		>
-			<input type="checkbox" bind:checked={bindAll} onchange={apply} disabled={busy} />
-			<span>Listen on all networks</span>
-		</label>
-		<div class="field">
-			<label
-				for="owner-link-base"
-				title="The address other computers use to reach this one, if it isn't the one shown in links (for example a name your router gives it, or a proxy's address). Links and QR codes use it, and the page accepts it as this computer's name."
-			>
-				Link address
-			</label>
-			<input
-				id="owner-link-base"
-				type="url"
-				placeholder={address ?? 'https://…'}
-				bind:value={linkBase}
-				onchange={apply}
-			/>
-		</div>
-		{#if status?.fingerprint}
-			<div class="field">
-				<span class="label" title={CERT_HINT}>Certificate</span>
-				<div class="row">
-					<code class="value fingerprint" title="SHA-256 fingerprint">{status.fingerprint}</code>
-					<button class="btn btn-small" onclick={() => copy(status!.fingerprint!, 'cert')}>
-						{copied === 'cert' ? 'Copied' : 'Copy'}
-					</button>
-					{#if status.certificate}
-						<button
-							class="btn btn-small"
-							title="The certificate itself (PEM), for a script to trust: save it to a file and pass it to curl --cacert."
-							onclick={() => copy(status!.certificate!, 'pem')}
+			{#if shown}
+				<div class="made" role="status">
+					{#if shown.link}
+						<span
+							class="label"
+							title="Open it in a browser on {shown.name}. It works once, within 10 minutes; after that the browser stays signed in."
 						>
-							{copied === 'pem' ? 'Copied' : 'Copy certificate'}
-						</button>
+							Open this link on {shown.name}
+						</span>
+						<div class="row">
+							<code class="value">{shown.link}</code>
+							<button class="btn btn-small" onclick={() => copy(shown!.link!, 'link')}>
+								{copied === 'link' ? 'Copied' : 'Copy'}
+							</button>
+						</div>
+						{#if qr}
+							<svg
+								class="qr"
+								viewBox="-2 -2 {qr.size + 4} {qr.size + 4}"
+								role="img"
+								aria-label="QR code for the link"
+							>
+								<rect x="-2" y="-2" width={qr.size + 4} height={qr.size + 4} fill="#fff" />
+								<path d={qrPath(qr)} fill="#000" />
+							</svg>
+						{/if}
+					{:else}
+						<span class="label" title="The link needs an address to point at.">
+							Turn Remote control on to get a link
+						</span>
 					{/if}
+					<details>
+						<summary
+							title="For a script or another program: send it as Authorization: Bearer <token>. Shown only now."
+						>
+							Token for a script
+						</summary>
+						<div class="row">
+							<code class="value">{shown.token}</code>
+							<button class="btn btn-small" onclick={() => copy(shown!.token, 'token')}>
+								{copied === 'token' ? 'Copied' : 'Copy'}
+							</button>
+						</div>
+					</details>
+					<button class="btn btn-small" onclick={() => ((shown = null), (qr = null))}>Done</button>
 				</div>
+			{:else if adding}
+				<form
+					class="made"
+					onsubmit={(e) => {
+						e.preventDefault();
+						void add();
+					}}
+				>
+					<div class="field">
+						<label for="owner-device-name" title="Only a label for this list.">Name</label>
+						<input
+							id="owner-device-name"
+							placeholder="e.g. Laptop"
+							maxlength="60"
+							bind:value={newName}
+						/>
+					</div>
+					<div class="row">
+						{#each ALL_SCOPES as scope (scope)}
+							<label class="scope" title={SCOPE_LABELS[scope].title}>
+								<input
+									type="checkbox"
+									checked={newScopes.includes(scope)}
+									onchange={(e) => toggleScope(scope, e.currentTarget.checked)}
+								/>
+								{SCOPE_LABELS[scope].label}
+							</label>
+						{/each}
+					</div>
+					<div class="row">
+						<button
+							class="btn btn-small btn-primary"
+							type="submit"
+							disabled={!newName.trim() || newScopes.length === 0}
+						>
+							Create link
+						</button>
+						<button class="btn btn-small" type="button" onclick={() => (adding = false)}>
+							Cancel
+						</button>
+					</div>
+				</form>
+			{:else}
+				<button
+					class="btn btn-small"
+					title="Make a one-time link (and a token) for a device that isn't trusted above."
+					onclick={() => (adding = true)}
+				>
+					Add a device…
+				</button>
+			{/if}
+		</div>
+
+		<div class="block">
+			<OtherComputers />
+		</div>
+
+		<details class="block">
+			<summary>Advanced</summary>
+			<div class="field">
+				<label
+					for="owner-port"
+					title="The port the page and the API answer on. 8788 unless something else uses it."
+				>
+					Port
+				</label>
+				<input
+					id="owner-port"
+					class="short"
+					type="number"
+					min="1024"
+					max="65535"
+					bind:value={port}
+					onchange={apply}
+					disabled={busy}
+				/>
 			</div>
-		{/if}
-	</details>
+			<label
+				class="toggle-row"
+				title="On: other computers on your networks can reach the port (choosing These computers or My whole network turns it on). Off: only this computer, or a proxy running on it."
+			>
+				<input type="checkbox" bind:checked={bindAll} onchange={apply} disabled={busy} />
+				<span>Listen on all networks</span>
+			</label>
+			<div class="field">
+				<label
+					for="owner-link-base"
+					title="The address other computers use to reach this one, if it isn't the one shown in links (for example a name your router gives it, or a proxy's address). Links and QR codes use it, and the page accepts it as this computer's name."
+				>
+					Link address
+				</label>
+				<input
+					id="owner-link-base"
+					type="url"
+					placeholder={address ?? 'https://…'}
+					bind:value={linkBase}
+					onchange={apply}
+				/>
+			</div>
+			{#if status?.fingerprint}
+				<div class="field">
+					<span class="label" title={CERT_HINT}>Certificate</span>
+					<div class="row">
+						<code class="value fingerprint" title="SHA-256 fingerprint">{status.fingerprint}</code>
+						<button class="btn btn-small" onclick={() => copy(status!.fingerprint!, 'cert')}>
+							{copied === 'cert' ? 'Copied' : 'Copy'}
+						</button>
+						{#if status.certificate}
+							<button
+								class="btn btn-small"
+								title="The certificate itself (PEM), for a script to trust: save it to a file and pass it to curl --cacert."
+								onclick={() => copy(status!.certificate!, 'pem')}
+							>
+								{copied === 'pem' ? 'Copied' : 'Copy certificate'}
+							</button>
+						{/if}
+					</div>
+				</div>
+			{/if}
+		</details>
 	{/if}
 </section>
 

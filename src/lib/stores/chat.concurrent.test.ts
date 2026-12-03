@@ -434,14 +434,14 @@ describe('concurrent chat conversations', () => {
 
 		const a = chat.createConversation();
 		await chat.sendMessage('first');
-		expect(chat.getErrorMessage()).toBe('An unexpected error occurred.');
+		expect(chat.getErrorMessage()).toBe('boom');
 
 		const b = chat.createConversation();
 		expect(chat.getActiveConversationId()).toBe(b);
 		expect(chat.getErrorMessage()).toBeNull();
 
 		await chat.setActiveConversation(a);
-		expect(chat.getErrorMessage()).toBe('An unexpected error occurred.');
+		expect(chat.getErrorMessage()).toBe('boom');
 		expect(chat.getLastTurnFailed()).toBe(true);
 	});
 
