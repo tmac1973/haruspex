@@ -683,7 +683,12 @@ pub async fn handle_rpc(
             {
                 return resp;
             }
-            if let Some(resp) = crate::http_api::rpc_code::dispatch(&state, cmd.as_str(), args) {
+            if let Some(resp) =
+                crate::http_api::rpc_code::dispatch(&state, cmd.as_str(), args.clone())
+            {
+                return resp;
+            }
+            if let Some(resp) = crate::http_api::rpc_shell::dispatch(&state, cmd.as_str(), args) {
                 return resp;
             }
             (

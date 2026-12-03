@@ -172,6 +172,14 @@ pub async fn apply_with_extra_host(
             .inner()
             .clone(),
     )
+    .with_shell(
+        app.state::<Arc<haruspex_core::shell::ShellTurnService>>()
+            .inner()
+            .clone(),
+    )
+    .with_shell_pty(Arc::new(
+        crate::shell::remote_bridge::TauriShellPtyBridge::new(app.clone()),
+    ))
     .with_media(Arc::new(super::AppCoreMedia(app.clone())))
     .with_secure_cookies(true);
     if let Some(spa_dir) = super::unified_spa_dir(app) {

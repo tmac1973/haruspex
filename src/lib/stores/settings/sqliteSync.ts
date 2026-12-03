@@ -102,6 +102,7 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	ownerApiAccess: 'remote',
 	ownerApiTrustedHosts: 'remote',
 	ownerApiTrustedSettings: 'remote',
+	ownerApiAllowShell: 'remote',
 	peersEnabled: 'remote',
 	peers: 'remote',
 	refusedPeers: 'remote',

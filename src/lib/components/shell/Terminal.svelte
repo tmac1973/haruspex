@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { onMount } from 'svelte';
-	import { invoke } from '@tauri-apps/api/core';
 	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { Terminal, type IBufferCell } from '@xterm/xterm';
 	import { FitAddon } from '@xterm/addon-fit';
 	import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -164,6 +165,17 @@
 	}
 
 	async function wirePtyEvents(t: Terminal, id: number) {
+		if (!isTauriRuntime()) {
+			const sid = String(id);
+			const off = registerCoreEventListener((event) => {
+				if (event.type === 'shellOutput' && event.session_id === sid) {
+					t.write(base64ToBytes(event.base64));
+				} else if (event.type === 'shellExit' && event.session_id === sid) {
+					t.write('\r\n\x1b[33m[shell exited]\x1b[0m\r\n');
+				}
+			});
+			return [off, () => {}] as const;
+		}
 		const off1 = await listen<OutputEvent>('shell://output', (event) => {
 			if (event.payload.session_id !== id) return;
 			t.write(base64ToBytes(event.payload.base64));
@@ -185,7 +197,7 @@
 			if (el.offsetWidth === 0 || el.offsetHeight === 0) return;
 			fit.fit();
 			if (t.cols === 0 || t.rows === 0) return;
-			void invoke('shell_resize', { sessionId: id, cols: t.cols, rows: t.rows }).catch((e) =>
+			void callRpc('shell_resize', { sessionId: id, cols: t.cols, rows: t.rows }).catch((e) =>
 				console.error('shell_resize failed', e)
 			);
 		});
@@ -351,7 +363,7 @@
 			// and output capture is marker-based, so it isn't corrupted. The
 			// "agent running" badge signals that takeover.
 			if (isInputBlocked?.()) return;
-			void invoke('shell_write', { sessionId, data }).catch((e) =>
+			void callRpc('shell_write', { sessionId, data }).catch((e) =>
 				console.error('shell_write failed', e)
 			);
 		});
@@ -363,7 +375,7 @@
 		// spawn→attach gap. Until this fires, startup terminal queries (e.g.
 		// fish's Primary Device Attributes probe) would be dropped and go
 		// unanswered, stalling the shell on a compatibility check.
-		await invoke('shell_mark_ready', { sessionId: newSessionId }).catch((e) =>
+		await callRpc('shell_mark_ready', { sessionId: newSessionId }).catch((e) =>
 			console.error('shell_mark_ready failed', e)
 		);
 		onReady?.(buildHandle(context));
@@ -375,16 +387,16 @@
 	// / running processes are already intact — only the painted history was
 	// lost with the old webview.
 	async function attachExisting(t: Terminal, fit: FitAddon, id: number) {
-		const ctxRes = await invoke<ShellContextResponse>('shell_get_context', { sessionId: id });
+		const ctxRes = await callRpc<ShellContextResponse>('shell_get_context', { sessionId: id });
 		// Prefer the serialized grid snapshot the source window stashed — it
 		// repaints cleanly at any width. Fall back to the raw output ring only
 		// if no snapshot is present (e.g. source terminal wasn't ready).
 		try {
-			const snapshot = await invoke<string | null>('shell_take_scrollback', { sessionId: id });
+			const snapshot = await callRpc<string | null>('shell_take_scrollback', { sessionId: id });
 			if (snapshot) {
 				t.write(snapshot);
 			} else {
-				const b64 = await invoke<string>('shell_get_scrollback', { sessionId: id });
+				const b64 = await callRpc<string>('shell_get_scrollback', { sessionId: id });
 				if (b64) t.write(base64ToBytes(b64));
 			}
 		} catch (e) {
@@ -414,7 +426,7 @@
 		// Restart keeps the original start directory rather than jumping to
 		// $HOME: the user restarts to pick up a different shell binary or a
 		// refreshed integration script, not to move.
-		const spawn = await invoke<ShellSpawnResult>('shell_restart', {
+		const spawn = await callRpc<ShellSpawnResult>('shell_restart', {
 			sessionId: oldId,
 			cols: term.cols,
 			rows: term.rows,
@@ -450,7 +462,7 @@
 
 			const shellOverride = getSettings().shellBinary.trim() || null;
 			const selection = tabSelection ?? getSettings().shellSelection ?? null;
-			const spawn = await invoke<ShellSpawnResult>('shell_spawn', {
+			const spawn = await callRpc<ShellSpawnResult>('shell_spawn', {
 				cols: t.cols,
 				rows: t.rows,
 				shellOverride,
@@ -460,7 +472,7 @@
 			});
 
 			if (cancelled) {
-				await invoke('shell_kill', { sessionId: spawn.sessionId }).catch((e) =>
+				await callRpc('shell_kill', { sessionId: spawn.sessionId }).catch((e) =>
 					console.error('shell_kill failed', e)
 				);
 				t.dispose();

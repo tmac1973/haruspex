@@ -6,6 +6,7 @@ pub(crate) mod kind;
 // `platform` and `wsl_distros` are also used by code_tools (WSL sessions).
 pub(crate) mod platform;
 mod pty;
+pub(crate) mod remote_bridge;
 mod session;
 mod winps;
 mod wsl;

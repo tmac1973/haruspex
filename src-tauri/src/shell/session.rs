@@ -8,7 +8,7 @@ use base64::engine::general_purpose;
 use base64::Engine;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::context::SessionContext;
 use super::integration::{CapturedRegion, Integration};
@@ -262,11 +262,19 @@ impl Session {
             return;
         }
         if !r.buffer.is_empty() {
+            let b64 = general_purpose::STANDARD.encode(&r.buffer);
             let evt = OutputEvent {
                 session_id: id,
-                base64: general_purpose::STANDARD.encode(&r.buffer),
+                base64: b64.clone(),
             };
             let _ = app.emit("shell://output", evt);
+            if let Some(core) = app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>() {
+                core.events
+                    .publish(haruspex_core::events::CoreEvent::ShellOutput {
+                        session_id: id.to_string(),
+                        base64: b64,
+                    });
+            }
             r.buffer.clear();
         }
         r.ready = true;
@@ -451,10 +459,20 @@ fn spawn_reader_thread(
                     if !emit_live {
                         continue;
                     }
+                    let b64 = general_purpose::STANDARD.encode(&buf[..n]);
                     let evt = OutputEvent {
                         session_id: id,
-                        base64: general_purpose::STANDARD.encode(&buf[..n]),
+                        base64: b64.clone(),
                     };
+                    if let Some(core) =
+                        app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                    {
+                        core.events
+                            .publish(haruspex_core::events::CoreEvent::ShellOutput {
+                                session_id: id.to_string(),
+                                base64: b64,
+                            });
+                    }
                     if app.emit("shell://output", evt).is_err() {
                         break;
                     }
@@ -464,6 +482,12 @@ fn spawn_reader_thread(
                     break;
                 }
             }
+        }
+        if let Some(core) = app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>() {
+            core.events
+                .publish(haruspex_core::events::CoreEvent::ShellExit {
+                    session_id: id.to_string(),
+                });
         }
         let _ = app.emit("shell://exit", ExitEvent { session_id: id });
     });

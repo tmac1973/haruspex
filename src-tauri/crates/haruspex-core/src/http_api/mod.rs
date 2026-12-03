@@ -8,6 +8,7 @@ pub mod rpc_code;
 pub mod rpc_dispatch;
 pub mod rpc_jobs;
 pub mod rpc_notebooks;
+pub mod rpc_shell;
 pub mod sse;
 pub mod static_spa;
 pub mod web_interaction;
@@ -18,5 +19,6 @@ pub use auth::{
 };
 pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
+pub use rpc_shell::ShellPtyBridge;
 pub use sse::event_visible_to_role;
 pub use web_interaction::WebInteractionDelegate;

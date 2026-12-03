@@ -29,7 +29,9 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
             CoreEvent::ResyncRequired { .. } => true,
             CoreEvent::JobProgress { .. }
             | CoreEvent::DownloadProgress { .. }
-            | CoreEvent::SettingsChanged { .. } => false,
+            | CoreEvent::SettingsChanged { .. }
+            | CoreEvent::ShellOutput { .. }
+            | CoreEvent::ShellExit { .. } => false,
         },
     }
 }

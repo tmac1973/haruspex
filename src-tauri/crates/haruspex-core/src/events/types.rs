@@ -110,6 +110,10 @@ pub enum CoreEvent {
     },
     /// A settings section was updated in SQLite `app_settings`.
     SettingsChanged { section: String },
+    /// Interactive Shell PTY output bytes (base64-encoded), Owner-only.
+    ShellOutput { session_id: String, base64: String },
+    /// Interactive Shell PTY exited, Owner-only.
+    ShellExit { session_id: String },
     /// Emitted to a lagging subscriber when events were dropped from the bounded ring.
     ResyncRequired {
         #[ts(type = "number")]

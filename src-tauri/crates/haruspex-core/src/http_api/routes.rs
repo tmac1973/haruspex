@@ -18,10 +18,12 @@ use crate::core::HaruspexCore;
 use crate::http_api::auth::{build_clear_session_cookie, build_session_cookie, AuthConfig};
 use crate::http_api::media::{get_media, EmptyMediaResolver, MediaResolver};
 use crate::http_api::rpc_dispatch::handle_rpc;
+use crate::http_api::rpc_shell::ShellPtyBridge;
 use crate::http_api::sse::event_stream;
 use crate::http_api::web_interaction::WebInteractionDelegate;
 use crate::jobs::JobRunner;
 use crate::services::home::build_home_snapshot;
+use crate::shell::ShellTurnService;
 use crate::tools::HeadlessInteractionDelegate;
 
 #[derive(Clone)]
@@ -29,6 +31,8 @@ pub struct HttpApiState {
     pub core: Arc<HaruspexCore>,
     pub chat: Arc<ChatTurnService>,
     pub code: Option<Arc<CodeTurnService>>,
+    pub shell: Option<Arc<ShellTurnService>>,
+    pub shell_pty: Option<Arc<dyn ShellPtyBridge>>,
     pub jobs: Arc<JobRunner>,
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
@@ -49,6 +53,8 @@ impl HttpApiState {
             core,
             chat,
             code: None,
+            shell: None,
+            shell_pty: None,
             jobs,
             auth,
             web_interaction,
@@ -60,6 +66,16 @@ impl HttpApiState {
 
     pub fn with_code(mut self, code: Arc<CodeTurnService>) -> Self {
         self.code = Some(code);
+        self
+    }
+
+    pub fn with_shell(mut self, shell: Arc<ShellTurnService>) -> Self {
+        self.shell = Some(shell);
+        self
+    }
+
+    pub fn with_shell_pty(mut self, pty: Arc<dyn ShellPtyBridge>) -> Self {
+        self.shell_pty = Some(pty);
         self
     }
 

@@ -515,6 +515,8 @@ export interface AppSettings {
 	 * permission, but settings need a device whose token has them.
 	 */
 	ownerApiTrustedSettings: boolean;
+	/** Allow remote browsers to use the Shell tab (interactive PTY + Shell AI) on this host. */
+	ownerApiAllowShell: boolean;
 	/**
 	 * Settings → Remote control → Other computers (plan/archive/instance-sync/): show
 	 * the owner's other computers' sessions and chats here, through their

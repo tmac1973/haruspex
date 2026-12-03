@@ -17,6 +17,7 @@
  */
 
 import { prepareTurnSkills, skillsPromptSection, type TurnSkills } from '#lib/skills/turn.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import { knownShellProject, setRepoTrusted, shellProject } from '#lib/skills/project.ts';
 import { renderSlashMessage } from '#lib/skills/content.ts';
@@ -433,7 +434,7 @@ export class ShellSession {
 			return;
 		}
 		try {
-			const res = await invoke<ShellContextResponse>('shell_get_context', {
+			const res = await callRpc<ShellContextResponse>('shell_get_context', {
 				sessionId: this.activeSession.sessionId
 			});
 			this.integrationMarkerCount = res.marker_count;
@@ -537,14 +538,14 @@ export class ShellSession {
 		nestedSession: NestedSession | null;
 	} | null> => {
 		if (!this.activeSession) return null;
-		const ctxRes = await invoke<ShellContextResponse>('shell_get_context', {
+		const ctxRes = await callRpc<ShellContextResponse>('shell_get_context', {
 			sessionId: this.activeSession.sessionId
 		});
 		// The shell *history file* (~/.bash_history etc.) spans other terminals
 		// and previous sessions, so it's gated behind a Settings → Shell switch
 		// (on by default; the sidebar disclosure shows exactly what was sent).
 		const history = getSettings().shellIncludeHistoryFile
-			? await invoke<string[]>('shell_get_recent_history', {
+			? await callRpc<string[]>('shell_get_recent_history', {
 					sessionId: this.activeSession.sessionId,
 					limit: 10
 				})
@@ -553,7 +554,7 @@ export class ShellSession {
 		// cwd above froze at whatever the local shell last reported and the file
 		// tools no longer describe what the terminal shows. The prompt has to say
 		// so, so classify the in-flight command every turn.
-		const pending = await invoke<string | null>('shell_pending_command', {
+		const pending = await callRpc<string | null>('shell_pending_command', {
 			sessionId: this.activeSession.sessionId
 		}).catch(() => null);
 		return {
@@ -599,7 +600,7 @@ export class ShellSession {
 	): Promise<CapturedRegion[]> => {
 		if (!enabled) return [];
 		const { resumePending = true } = options;
-		const regions = await invoke<CapturedRegion[]>('shell_get_recent_commands', {
+		const regions = await callRpc<CapturedRegion[]>('shell_get_recent_commands', {
 			sessionId,
 			limit: count,
 			pendingFrom: resumePending ? this.lastPendingOutputEnd : 0
@@ -1184,7 +1185,7 @@ export function closeShellSession(id: string): void {
 	if (ptyId != null) {
 		clearWatchesForSession(ptyId);
 		forgetUnwatchedForSession(ptyId);
-		void invoke('shell_kill', { sessionId: ptyId }).catch(() => {});
+		void callRpc('shell_kill', { sessionId: ptyId }).catch(() => {});
 	}
 	dropSession(idx, id);
 }
@@ -1222,7 +1223,7 @@ export function reattachShellSession(
 	if (sessions.some((s) => s.attachPtyId === ptyId || s.boundSessionId === ptyId)) return null;
 	const num = nextSessionNum++;
 	const session = new ShellSession(`shell-${num}`, name || `Shell ${num}`, ptyId, fullAccess);
-	void invoke<string | null>('shell_take_chat', { sessionId: ptyId })
+	void callRpc<string | null>('shell_take_chat', { sessionId: ptyId })
 		.then((json) => session.hydrateChat(json))
 		.catch(() => {});
 	sessions.push(session);

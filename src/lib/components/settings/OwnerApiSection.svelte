@@ -84,6 +84,7 @@
 	let mode = $state<AccessMode>(getSettings().ownerApiAccess);
 	let trustedHosts = $state<string[]>([...getSettings().ownerApiTrustedHosts]);
 	let trustedSettings = $state(getSettings().ownerApiTrustedSettings);
+	let allowShell = $state(getSettings().ownerApiAllowShell);
 
 	let status = $state<OwnerApiStatus | null>(null);
 	let devices = $state<OwnerClient[]>([]);
@@ -140,7 +141,8 @@
 			ownerApiLinkBase: linkBase.trim(),
 			ownerApiAccess: mode,
 			ownerApiTrustedHosts: [...trustedHosts],
-			ownerApiTrustedSettings: trustedSettings
+			ownerApiTrustedSettings: trustedSettings,
+			ownerApiAllowShell: allowShell
 		});
 		try {
 			status = await applyOwnerApi();
@@ -245,6 +247,14 @@
 		>
 			<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
 			<span>Let your other computers use this Haruspex</span>
+		</label>
+
+		<label
+			class="toggle-row"
+			title="Lets remote browsers open interactive terminals and run Shell AI turns on this computer. Off by default for safety."
+		>
+			<input type="checkbox" bind:checked={allowShell} onchange={apply} disabled={busy} />
+			<span>Allow remote shell access</span>
 		</label>
 
 		{#if error}

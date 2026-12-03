@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import Terminal, { type TerminalHandle } from '#lib/components/shell/Terminal.svelte';
 	import {
@@ -229,7 +230,7 @@
 	 */
 	async function bracketedPasteSafe(sessionId: number): Promise<boolean> {
 		try {
-			return (await invoke<string | null>('shell_pending_command', { sessionId })) == null;
+			return (await callRpc<string | null>('shell_pending_command', { sessionId })) == null;
 		} catch (e) {
 			console.error('shell_pending_command failed', e);
 			return true;
@@ -243,7 +244,7 @@
 		const sessionId = handle.sessionId;
 		const bracketed = await bracketedPasteSafe(sessionId);
 		try {
-			await invoke('shell_write', {
+			await callRpc('shell_write', {
 				sessionId,
 				data: toPtyPaste(cleaned, { bracketed })
 			});
@@ -300,7 +301,7 @@
 			// command(s) literally (no quote/highlight mangling) then runs.
 			const sessionId = handle.sessionId;
 			const bracketed = await bracketedPasteSafe(sessionId);
-			await invoke('shell_write', {
+			await callRpc('shell_write', {
 				sessionId,
 				data: toPtyPaste(cleaned, { execute: true, bracketed })
 			});
