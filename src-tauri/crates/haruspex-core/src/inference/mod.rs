@@ -11,9 +11,10 @@ pub use tokio_util::sync::CancellationToken;
 
 pub use client::{ChatRequest, InferenceClient, InferenceTlsMode};
 pub use descriptor::{
-    is_openrouter_url, parse_params_b, resolve_backend_descriptor, BackendDescriptor, BackendKind,
-    BackendOverride, DiscoveredCaps, EffortCaps, ModelCapabilityTier, OpenRouterReasoningInfo,
-    ReasoningMode, RemoteReasoningCaps, ResolveDescriptorInput, DEFAULT_LOCAL_LLAMA_URL,
+    is_openrouter_url, parse_params_b, resolve_backend_descriptor, resolve_descriptor_from_db,
+    BackendDescriptor, BackendKind, BackendOverride, DiscoveredCaps, EffortCaps,
+    ModelCapabilityTier, OpenRouterReasoningInfo, ReasoningMode, RemoteReasoningCaps,
+    ResolveDescriptorInput, DEFAULT_LOCAL_LLAMA_URL,
 };
 pub use errors::{extract_error_message, parse_context_overflow, InferenceError};
 pub use sampling::{

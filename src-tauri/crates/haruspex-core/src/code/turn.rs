@@ -11,7 +11,7 @@ use crate::chat::ActiveChatTurns;
 use crate::code::subtasks::SubtaskManager;
 use crate::code::write_guard::CodeWriteGuard;
 use crate::core::HaruspexCore;
-use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
 use crate::sync_util::LockExt;
 use crate::tools::{
@@ -106,8 +106,7 @@ impl CodeTurnService {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        let input = ResolveDescriptorInput::default();
-        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+        crate::inference::resolve_descriptor_from_db(&self.core.db, self.core.secrets.as_ref())
     }
 
     pub fn send_turn(

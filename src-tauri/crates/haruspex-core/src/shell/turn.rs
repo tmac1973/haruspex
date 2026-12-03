@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentTurnConfig, ChatMessage};
 use crate::core::HaruspexCore;
-use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::inference::BackendDescriptor;
 use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
 use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
@@ -116,8 +116,7 @@ impl ShellTurnService {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        let input = ResolveDescriptorInput::default();
-        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+        crate::inference::resolve_descriptor_from_db(&self.core.db, self.core.secrets.as_ref())
     }
 
     pub fn send_turn(

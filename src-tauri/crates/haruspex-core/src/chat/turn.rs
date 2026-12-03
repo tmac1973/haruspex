@@ -11,7 +11,7 @@ use crate::agent::{AgentTurnConfig, ChatMessage};
 use crate::chat::steering::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::db::MessageInput;
-use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler};
 use crate::prompts::{build_chat_system_prompt, ChatPromptContext};
 use crate::sync_util::LockExt;
@@ -83,44 +83,7 @@ impl ChatTurnService {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        let inference_val = crate::settings::get_section_value(
-            &self.core.db,
-            crate::settings::SettingsSection::Inference,
-        )
-        .ok()
-        .flatten();
-        let mode = inference_val
-            .as_ref()
-            .and_then(|v| v.get("mode"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("local")
-            .to_string();
-        let remote_base_url = inference_val
-            .as_ref()
-            .and_then(|v| v.get("remoteBaseUrl"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let remote_model_id = inference_val
-            .as_ref()
-            .and_then(|v| v.get("remoteModelId"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let context_size = inference_val
-            .as_ref()
-            .and_then(|v| v.get("contextSize"))
-            .and_then(|v| v.as_u64())
-            .map(|n| n as u32)
-            .unwrap_or(32_768);
-        let input = ResolveDescriptorInput {
-            mode,
-            remote_base_url,
-            remote_model_id,
-            context_size,
-            ..Default::default()
-        };
-        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+        crate::inference::resolve_descriptor_from_db(&self.core.db, self.core.secrets.as_ref())
     }
 
     /// Start an asynchronous Chat turn on `req.conversation_id`, returning `ChatTurnAck`
@@ -132,14 +95,25 @@ impl ChatTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
     ) -> Result<ChatTurnAck, String> {
         let conv_id = req.conversation_id.clone();
-        // Ensure conversation exists before saving the user message.
-        if self.core.db.get_conversation(&conv_id).is_err() {
-            let title: String = req.content.chars().take(60).collect();
-            self.core.db.create_conversation(&conv_id, &title)?;
+        // Ensure conversation exists before saving the user message, avoiding
+        // duplicate user rows when the caller already persisted the turn.
+        let already_saved = match self.core.db.get_conversation(&conv_id) {
+            Ok(existing) => existing
+                .messages
+                .last()
+                .map(|m| m.role == "user" && m.content == req.content)
+                .unwrap_or(false),
+            Err(_) => {
+                let title: String = req.content.chars().take(60).collect();
+                self.core.db.create_conversation(&conv_id, &title)?;
+                false
+            }
+        };
+        if !already_saved {
+            self.core
+                .db
+                .save_message(&conv_id, "user", &req.content, None, None, None)?;
         }
-        self.core
-            .db
-            .save_message(&conv_id, "user", &req.content, None, None, None)?;
 
         let turn_id = format!("turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&conv_id, turn_id.clone());

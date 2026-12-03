@@ -57,7 +57,14 @@ export function renderStreamingHtml(text: string): string {
 }
 
 export function handleTurnError(run: ChatRun, e: unknown): void {
-	run.fail(e instanceof ApiError ? e.message : 'An unexpected error occurred.', run.currentTurnId);
+	const msg =
+		e instanceof ApiError
+			? e.message
+			: e instanceof Error && e.message
+				? e.message
+				: 'An unexpected error occurred.';
+	logDebug('chat', 'turn error', { error: msg });
+	run.fail(msg, run.currentTurnId);
 }
 
 /** The subset of AgentLoopOptions wired up per turn by sendMessage. */
