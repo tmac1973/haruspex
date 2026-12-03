@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Tools hosted outside Rust (e.g. JS office/PDF builders, Three.js 3D checks).
+/// Tools hosted outside Rust (e.g. JS office/PDF builders, Three.js 3D checks, media generation).
 pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "fs_write_document",
     "fs_write_spreadsheet",
@@ -20,6 +20,15 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "build_docx",
     "build_odt",
     "render_3d_preview",
+    "generate_image",
+    "edit_image",
+    "upscale_image",
+    "generate_music",
+    "edit_music",
+    "generate_speech",
+    "generate_video",
+    "upscale_video",
+    "save_generated",
 ];
 
 /// Outcome of executing a tool (either native Rust or external delegate).
