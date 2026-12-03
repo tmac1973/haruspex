@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::db::{EmailRequestPatch, NewEmailRequest};
 use crate::jobs::output::JobRunOutput;
+use crate::jobs::pipelines::mail_html::{render_email_html, render_email_plain};
 use crate::jobs::pipelines::PipelineContext;
 use crate::tools::native::email::{configured_email_accounts, EmailReplyRequest};
 
@@ -32,27 +33,6 @@ fn strip_phrase(subject: &str, phrase: &str) -> String {
     } else {
         subject.trim().to_string()
     }
-}
-
-fn plain_html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-fn markdown_to_simple_html(md: &str) -> String {
-    let mut html = String::from("<div style=\"font-family:sans-serif;line-height:1.5;\">");
-    for para in md.split("\n\n") {
-        let trimmed = para.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        html.push_str("<p>");
-        html.push_str(&plain_html_escape(trimmed).replace('\n', "<br>"));
-        html.push_str("</p>");
-    }
-    html.push_str("</div>");
-    html
 }
 
 fn new_reply_message_id(email_address: &str) -> String {
@@ -257,8 +237,8 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             request_message_id: cand.message_id.clone(),
             references: cand.references.clone(),
             subject: cand.subject.clone(),
-            text: answer.clone(),
-            html: markdown_to_simple_html(&answer),
+            text: render_email_plain(&answer),
+            html: render_email_html(&answer),
         };
         match ctx.core.email.request_reply(acct.clone(), reply_req).await {
             Ok(()) => {

@@ -8,6 +8,7 @@ pub mod email_digest;
 pub mod email_research;
 pub mod github_requests;
 pub mod guided_planning;
+pub mod mail_html;
 pub mod model_generation;
 pub mod news_digest;
 pub mod notebook_refresh;
