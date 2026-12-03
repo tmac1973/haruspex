@@ -67,6 +67,7 @@ pub fn configured_email_accounts(db: &crate::db::Database) -> Vec<Value> {
         .and_then(|v| {
             v.get("integrations")
                 .and_then(|i| i.get("email"))
+                .or_else(|| v.get("email"))
                 .and_then(|e| e.get("accounts"))
                 .and_then(|a| a.as_array())
                 .cloned()

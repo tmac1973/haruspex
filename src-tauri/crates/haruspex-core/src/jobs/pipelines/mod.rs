@@ -130,6 +130,7 @@ impl PipelineContext {
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
         cfg.max_iterations = 1;
+        cfg.thinking_enabled = false;
         cfg.override_tools = Some(Vec::new());
 
         self.core
@@ -147,22 +148,45 @@ impl PipelineContext {
     }
 }
 
-/// Extract a JSON object `{"items":[...]}` from a model reply (stripping optional markdown fences).
-pub(crate) fn extract_picked_items(raw: &str) -> Vec<Value> {
-    let trimmed = raw.trim();
-    let candidate = if let Some(start) = trimmed.find('{') {
-        if let Some(end) = trimmed.rfind('}') {
-            &trimmed[start..=end]
+/// Strip `<think>...</think>` blocks that reasoning models may emit in content.
+fn strip_think_blocks(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<think>") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "<think>".len()..];
+        if let Some(end) = after.find("</think>") {
+            rest = &after[end + "</think>".len()..];
         } else {
-            trimmed
+            return out;
         }
-    } else {
-        trimmed
-    };
-    serde_json::from_str::<Value>(candidate)
-        .ok()
-        .and_then(|v| v.get("items").and_then(|a| a.as_array()).cloned())
-        .unwrap_or_default()
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Extract a JSON object `{"items":[...]}` from a model reply (stripping thinking blocks,
+/// markdown code fences, and surrounding prose).
+pub(crate) fn extract_picked_items(raw: &str) -> Vec<Value> {
+    let cleaned = strip_think_blocks(raw);
+    let trimmed = cleaned.trim();
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        if let Some(arr) = v.get("items").and_then(|a| a.as_array()) {
+            return arr.clone();
+        }
+    }
+    for (idx, ch) in trimmed.char_indices() {
+        if ch != '{' {
+            continue;
+        }
+        let mut de = serde_json::Deserializer::from_str(&trimmed[idx..]).into_iter::<Value>();
+        if let Some(Ok(v)) = de.next() {
+            if let Some(arr) = v.get("items").and_then(|a| a.as_array()) {
+                return arr.clone();
+            }
+        }
+    }
+    Vec::new()
 }
 
 pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<JobRunOutput, String> {

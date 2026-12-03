@@ -117,6 +117,12 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     }
 
     if candidates.is_empty() {
+        log::info!(
+            "email_digest: job={} 0 candidates (account_ids={:?}, configured_accounts={})",
+            ctx.job.id,
+            account_ids,
+            configured.len()
+        );
         let summary = if notes.is_empty() {
             "No unread mail to pick from.".into()
         } else {
@@ -154,13 +160,24 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     );
 
     let reply = ctx.run_toolless_turn("pick", SYSTEM_PROMPT, prompt).await?;
+    let picked_raw = extract_picked_items(&reply);
+    log::info!(
+        "email_digest: job={} candidates={} picked_raw={}",
+        ctx.job.id,
+        candidates.len(),
+        picked_raw.len()
+    );
+    if picked_raw.is_empty() && !reply.trim().is_empty() {
+        let preview: String = reply.chars().take(240).collect();
+        log::warn!("email_digest: 0 items parsed from reply preview: {preview:?}");
+    }
     let by_id: HashMap<&str, &EmailCandidate> =
         candidates.iter().map(|c| (c.id.as_str(), c)).collect();
     let mut seen = HashSet::new();
     let mut items: Vec<Value> = Vec::new();
     let mut md_lines = Vec::new();
 
-    for picked in extract_picked_items(&reply) {
+    for picked in picked_raw {
         if items.len() >= max {
             break;
         }
