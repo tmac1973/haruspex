@@ -6,6 +6,7 @@ pub mod media;
 pub mod routes;
 pub mod rpc_dispatch;
 pub mod sse;
+pub mod static_spa;
 pub mod web_interaction;
 
 pub use auth::{build_clear_session_cookie, build_session_cookie, AuthConfig, Role};

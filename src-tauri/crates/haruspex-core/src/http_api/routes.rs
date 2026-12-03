@@ -32,6 +32,7 @@ pub struct HttpApiState {
     pub web_interaction: WebInteractionDelegate,
     pub media: Arc<dyn MediaResolver>,
     pub secure_cookies: bool,
+    pub spa_dir: Option<std::path::PathBuf>,
 }
 
 impl HttpApiState {
@@ -50,6 +51,7 @@ impl HttpApiState {
             web_interaction,
             media: Arc::new(EmptyMediaResolver),
             secure_cookies: false,
+            spa_dir: None,
         }
     }
 
@@ -60,6 +62,11 @@ impl HttpApiState {
 
     pub fn with_secure_cookies(mut self, secure: bool) -> Self {
         self.secure_cookies = secure;
+        self
+    }
+
+    pub fn with_spa_dir(mut self, spa_dir: std::path::PathBuf) -> Self {
+        self.spa_dir = Some(spa_dir);
         self
     }
 }
@@ -398,6 +405,18 @@ async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> im
     event_stream(state.core.events.clone(), role, last_id).into_response()
 }
 
+async fn spa_fallback(
+    State(state): State<HttpApiState>,
+    uri: axum::http::Uri,
+) -> impl IntoResponse {
+    match &state.spa_dir {
+        Some(dir) => crate::http_api::static_spa::serve_spa_request(dir, uri)
+            .await
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "Not found").into_response(),
+    }
+}
+
 /// Build the unified Axum HTTP/SSE router directly over `HttpApiState`.
 pub fn build_router(state: HttpApiState) -> Router {
     Router::new()
@@ -417,5 +436,6 @@ pub fn build_router(state: HttpApiState) -> Router {
         .route("/api/v1/settings", get(get_settings))
         .route("/api/v1/peer/turn", post(peer_turn))
         .route("/api/v1/events", get(sse_events))
+        .fallback(spa_fallback)
         .with_state(state)
 }

@@ -150,8 +150,18 @@ async fn spawn_api_node(
     auth.add_owner_token("owner-tok-123");
     auth.add_guest_token("guest-tok-456", "guest-conv", vec!["web_search".into()]);
 
+    let spa_dir = dir.path().join("spa");
+    std::fs::create_dir_all(spa_dir.join("assets")).unwrap();
+    std::fs::write(
+        spa_dir.join("index.html"),
+        "<!doctype html><div id=app></div>",
+    )
+    .unwrap();
+    std::fs::write(spa_dir.join("assets/app.js"), "console.log('haruspex');").unwrap();
+
     let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone())
-        .with_media(Arc::new(StubMediaResolver));
+        .with_media(Arc::new(StubMediaResolver))
+        .with_spa_dir(spa_dir);
     let router = build_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -378,4 +388,38 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         .await
         .unwrap();
     assert_eq!(guest_owner_img.status(), StatusCode::FORBIDDEN);
+
+    // 4. Unified SvelteKit SPA static serving + client-route fallback + /api/ 404.
+    let index_resp = client.get(format!("{api_url}/")).send().await.unwrap();
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    assert!(index_resp.text().await.unwrap().contains("id=app"));
+
+    let asset_resp = client
+        .get(format!("{api_url}/assets/app.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(asset_resp.status(), StatusCode::OK);
+    assert!(asset_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("javascript"));
+
+    let spa_route = client
+        .get(format!("{api_url}/chat/guest-conv"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(spa_route.status(), StatusCode::OK);
+    assert!(spa_route.text().await.unwrap().contains("id=app"));
+
+    let api_missing = client
+        .get(format!("{api_url}/api/v1/does-not-exist"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(api_missing.status(), StatusCode::NOT_FOUND);
 }

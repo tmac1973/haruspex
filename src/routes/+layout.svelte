@@ -95,7 +95,11 @@
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
+	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
+	import RemoteAuthGate from '#lib/components/RemoteAuthGate.svelte';
+	import RemoteGuestShell from '#lib/components/RemoteGuestShell.svelte';
 	import { syncRemoteServer } from '#lib/remote/service.ts';
 	import '#lib/styles/app.css';
 	import { startEngine } from '#lib/engine/index.ts';
@@ -257,9 +261,14 @@
 
 	// Other clients' way into this window's Code sessions (plan/archive/remote-api/).
 	// Does nothing outside the main and Code windows, or while Rust has it off.
+	let sessionRole = $derived(getSessionRole());
+
 	onMount(() => void startEngine());
 	onMount(() => void initWebviewExecutor());
 	onMount(() => {
+		if (!isTauriRuntime()) {
+			void resolveSessionRole();
+		}
 		if (typeof window !== 'undefined' && !('__e2e' in window)) {
 			void startCoreEventBridge();
 		}
@@ -874,7 +883,12 @@
 	<UserQuestionModal />
 {/snippet}
 
-{#if detached}
+{#if !isTauriRuntime() && sessionRole.status === 'unauthenticated'}
+	<RemoteAuthGate />
+{:else if !isTauriRuntime() && sessionRole.status === 'guest'}
+	<RemoteGuestShell conversationId={sessionRole.conversationId} />
+	<UserQuestionModal />
+{:else if detached}
 	{@render children()}
 	<!-- Detached Code and Shell windows run turns, so they ask their own
 	     approvals: each window has its own approval stores. -->
