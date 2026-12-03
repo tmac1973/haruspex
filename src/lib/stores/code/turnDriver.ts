@@ -14,6 +14,8 @@ import {
 import { takeNotices } from '#lib/tasks/notices.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta, type SessionHelperConfig } from '#lib/code/db.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import { runCodeTurn, type CodeTurnResult } from '#lib/code/runCodeTurn.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -296,6 +298,7 @@ async function executeSessionTurn(
 			started = false;
 			return false;
 		}
+		if (isCoreCutoverActive()) return (await runLiveCoreCodeTurn(host, abort.signal), true);
 		const notice = await takeSessionNotice(host);
 		const result = await runCodeTurn({
 			sessionId: host.id,

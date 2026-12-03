@@ -69,6 +69,9 @@ import {
 	resetSessionApproval,
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { runShellTurn } from '#lib/shell/runShellTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
@@ -998,6 +1001,33 @@ export class ShellSession {
 		const turnStartedAt = Date.now();
 
 		try {
+			if (isCoreCutoverActive()) {
+				const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
+				const streamed = await awaitCoreTurn({
+					sessionId,
+					signal,
+					startTurn: async () => {
+						const ack = await rpc.shell_send_turn({
+							req: {
+								sessionId,
+								content: payload.body,
+								cwd: payload.currentCwd ?? '',
+								osName: typeof navigator !== 'undefined' ? navigator.platform : 'linux',
+								shellKind: 'bash',
+								fullAccess: this.fullAccess,
+								terminalState: null
+							}
+						});
+						return ack.turnId;
+					},
+					cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
+					onDelta: (full) => (this.streamingContent = full)
+				});
+				if (streamed) {
+					this.messages = [...this.messages, { role: 'assistant', content: streamed }];
+				}
+				return;
+			}
 			const result = await runShellTurn({
 				messages: turnMessages,
 				contextSize,

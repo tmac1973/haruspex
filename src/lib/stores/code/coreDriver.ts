@@ -16,6 +16,7 @@ import {
 	registerCoreEventListener,
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
+import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 
 export interface CoreSessionTurnState {
 	busy: boolean;
@@ -179,5 +180,42 @@ export class CoreShellCodeDriver {
 	private update(sessionId: string, next: CoreSessionTurnState): void {
 		this.states.set(sessionId, next);
 		this.callbacks.onStateChange(sessionId, next);
+	}
+}
+
+export async function runLiveCoreCodeTurn(
+	host: {
+		id: string;
+		root: string;
+		effort?: string | null;
+		live: { streamingContent: string };
+		messages: Array<{ role: string; content: unknown }>;
+	},
+	signal: AbortSignal
+): Promise<void> {
+	const last = host.messages.at(-1);
+	const content = last && typeof last.content === 'string' ? last.content : '';
+	const streamed = await awaitCoreTurn({
+		sessionId: host.id,
+		signal,
+		startTurn: async () => {
+			const ack = await rpc.code_send_turn({
+				req: {
+					sessionId: host.id,
+					repoRoot: host.root,
+					content,
+					thinkingEnabled: null,
+					reasoningEffort: host.effort ?? null
+				}
+			});
+			return ack.turnId;
+		},
+		cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
+		onDelta: (full) => {
+			host.live.streamingContent = full;
+		}
+	});
+	if (streamed) {
+		host.messages = [...host.messages, { role: 'assistant', content: streamed }];
 	}
 }

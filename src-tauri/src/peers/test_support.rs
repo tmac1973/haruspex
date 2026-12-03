@@ -110,6 +110,7 @@ impl Other {
                 id: ID.into(),
                 name: "desk-pc".into(),
             }),
+            core_api: None,
         };
         let running = start(services, self.port, false, self.tls.clone())
             .await

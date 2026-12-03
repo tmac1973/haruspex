@@ -11,6 +11,8 @@
  * registered pipeline (./types). Nothing here branches on job_type.
  */
 
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact, LintIssue } from '#lib/agent/tools/index.ts';
 import type { CallStats, SearchStep } from '#lib/agent/loop.ts';
@@ -748,6 +750,14 @@ export async function enqueue(
 	jobId: number,
 	trigger: RunTrigger = 'manual'
 ): Promise<number | null> {
+	if (isCoreCutoverActive()) {
+		try {
+			return await rpc.jobs_run_now({ jobId });
+		} catch (e) {
+			logDebug('jobs', 'core jobs_run_now failed', { jobId, trigger, error: String(e) });
+			return null;
+		}
+	}
 	const job = await getJob(jobId);
 	if (!job) {
 		logDebug('jobs', 'enqueue failed: job not found', { jobId, trigger });
@@ -1246,6 +1256,10 @@ async function reflectOnRun(
 }
 
 export function cancel(runId: number): void {
+	if (isCoreCutoverActive()) {
+		void rpc.jobs_cancel_run({ runId }).catch(() => {});
+		return;
+	}
 	if (!isRunRunning(runId)) return;
 	aborts.get(runId)?.abort();
 }

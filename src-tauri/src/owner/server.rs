@@ -124,6 +124,9 @@ pub struct Services {
     pub trust: Arc<Trust>,
     /// Which Haruspex this is, answered by health (`identity.rs`).
     pub identity: Arc<InstanceIdentity>,
+    /// Unified `haruspex-core` HTTP/SSE/SPA state (when `Some`, serves the
+    /// unified SvelteKit SPA and `/api/v1/rpc/*`, `/api/v1/auth/*`, `/api/v1/media/*`).
+    pub core_api: Option<haruspex_core::http_api::HttpApiState>,
 }
 
 #[derive(Clone)]
@@ -172,6 +175,7 @@ pub async fn start(
     bind_all: bool,
     tls: Arc<rustls::ServerConfig>,
 ) -> Result<Running, String> {
+    let core_api = services.core_api;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -186,6 +190,17 @@ pub async fn start(
             own_name: super::trust::system_hostname().map(Arc::from),
             identity: services.identity,
         };
+        if let Some(core_state) = core_api {
+            let legacy_meta = Router::new()
+                .route("/api/v1/health", get(health))
+                .route("/api/v1/pair", post(pair))
+                .route("/api/v1/logout", post(logout))
+                .with_state(state);
+            return haruspex_core::http_api::build_router(core_state)
+                .merge(legacy_meta)
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+                .layer(axum::middleware::map_response(no_referrer));
+        }
         Router::new()
             .route("/", get(to_app))
             .route("/app", get(to_app))
@@ -1073,6 +1088,7 @@ mod tests {
             web_root: Some(web.to_path_buf()),
             trust: trust.clone(),
             identity: identity.clone(),
+            core_api: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1806,6 +1822,7 @@ mod tests {
             web_root: None,
             trust: h.trust.clone(),
             identity: h.identity.clone(),
+            core_api: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());

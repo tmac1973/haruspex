@@ -1,3 +1,5 @@
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -238,7 +240,26 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
 
 	try {
-		await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
+		if (isCoreCutoverActive()) {
+			const s = getSettings();
+			const reply = await runLiveCoreChatTurn({
+				conversationId: conversation.id,
+				content: lastUserText(conversation),
+				workdir: getWorkingDirFor(conversation.id) ?? null,
+				thinkingEnabled: s.thinkingEnabled ?? null,
+				reasoningEffort: s.reasoningEffort ?? null,
+				customInstructions: null,
+				signal,
+				onDelta: (text) => {
+					run.streamingContent = text;
+				},
+				onContextNotice: (detail) => (run.contextNotice = detail)
+			});
+			if (reply)
+				conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
+		} else {
+			await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
+		}
 	} catch (e) {
 		if (isAbortError(e)) {
 			commitPartialOnAbort(conversation, run, turnStats);

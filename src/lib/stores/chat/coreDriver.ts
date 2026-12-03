@@ -198,3 +198,96 @@ export class CoreChatDriver {
 		this.callbacks.onStateChange(sessionId, next);
 	}
 }
+
+export interface AwaitCoreTurnOptions {
+	sessionId: string;
+	signal: AbortSignal;
+	startTurn: () => Promise<string>;
+	cancelTurn: () => Promise<boolean>;
+	onDelta: (fullText: string) => void;
+	onStep?: (label: string | null) => void;
+	onContextNotice?: (detail: string) => void;
+}
+
+/**
+ * Execute a single Rust-core turn and resolve when `turnComplete` or
+ * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
+ */
+export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
+	let fullText = '';
+	const onAbort = () => {
+		void opts.cancelTurn().catch(() => {});
+	};
+	opts.signal.addEventListener('abort', onAbort, { once: true });
+
+	return new Promise<string>((resolve, reject) => {
+		let settled = false;
+		const unsub = registerCoreEventListener((event) => {
+			if (settled) return;
+			if (!('session_id' in event) || event.session_id !== opts.sessionId) return;
+			if (event.type === 'tokenDelta') {
+				fullText += event.delta;
+				opts.onDelta(fullText);
+			} else if (event.type === 'toolStep') {
+				opts.onStep?.(event.label ?? event.tool_name);
+			} else if (event.type === 'contextManaged') {
+				opts.onContextNotice?.(event.detail);
+			} else if (event.type === 'turnComplete') {
+				settled = true;
+				cleanup();
+				resolve(fullText);
+			} else if (event.type === 'turnError') {
+				settled = true;
+				cleanup();
+				reject(new Error(event.message));
+			}
+		});
+		const cleanup = () => {
+			unsub();
+			opts.signal.removeEventListener('abort', onAbort);
+		};
+		void opts.startTurn().catch((err) => {
+			if (!settled) {
+				settled = true;
+				cleanup();
+				reject(err);
+			}
+		});
+	});
+}
+
+export async function runLiveCoreChatTurn(args: {
+	conversationId: string;
+	content: string;
+	workdir: string | null;
+	thinkingEnabled: boolean | null;
+	reasoningEffort: string | null;
+	customInstructions: string | null;
+	signal: AbortSignal;
+	onDelta: (text: string) => void;
+	onContextNotice: (detail: string) => void;
+}): Promise<string> {
+	const fullText = await awaitCoreTurn({
+		sessionId: args.conversationId,
+		signal: args.signal,
+		startTurn: async () => {
+			const ack = await rpc.chat_send_turn({
+				req: {
+					conversationId: args.conversationId,
+					content: args.content,
+					workdir: args.workdir,
+					thinkingEnabled: args.thinkingEnabled,
+					reasoningEffort: args.reasoningEffort,
+					customInstructions: args.customInstructions
+				}
+			});
+			return ack.turnId;
+		},
+		cancelTurn: () => rpc.chat_cancel_turn({ conversationId: args.conversationId }),
+		onDelta: args.onDelta,
+		onContextNotice: args.onContextNotice
+	});
+	const reloaded = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
+	const lastMsg = reloaded?.messages.at(-1);
+	return lastMsg?.role === 'assistant' ? lastMsg.content : fullText;
+}
