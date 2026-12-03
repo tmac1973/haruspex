@@ -5,7 +5,7 @@ use std::sync::Arc;
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnService};
 
 #[tauri::command]
-pub fn shell_send_turn(
+pub async fn shell_send_turn(
     service: tauri::State<'_, Arc<ShellTurnService>>,
     req: ShellSendTurnRequest,
 ) -> Result<ShellTurnAck, String> {

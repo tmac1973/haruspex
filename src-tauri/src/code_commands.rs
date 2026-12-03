@@ -5,7 +5,7 @@ use std::sync::Arc;
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnService};
 
 #[tauri::command]
-pub fn code_send_turn(
+pub async fn code_send_turn(
     service: tauri::State<'_, Arc<CodeTurnService>>,
     req: CodeSendTurnRequest,
 ) -> Result<CodeTurnAck, String> {

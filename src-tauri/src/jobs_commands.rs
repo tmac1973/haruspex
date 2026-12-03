@@ -7,7 +7,7 @@ use haruspex_core::tools::HeadlessInteractionDelegate;
 use haruspex_core::HaruspexCore;
 
 #[tauri::command]
-pub fn jobs_run_now(
+pub async fn jobs_run_now(
     core: tauri::State<'_, Arc<HaruspexCore>>,
     runner: tauri::State<'_, Arc<JobRunner>>,
     job_id: i64,

@@ -9,7 +9,7 @@ use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck, ChatTurnService};
 use crate::webview_delegates::{WebViewExternalToolDelegate, WebViewInteractionDelegate};
 
 #[tauri::command]
-pub fn chat_send_turn(
+pub async fn chat_send_turn(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     req: ChatSendTurnRequest,
 ) -> Result<ChatTurnAck, String> {
@@ -42,7 +42,7 @@ pub async fn chat_compact(
 }
 
 #[tauri::command]
-pub fn notebook_chat_send(
+pub async fn notebook_chat_send(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     notebook_id: String,
     content: String,
