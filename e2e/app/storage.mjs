@@ -21,6 +21,7 @@ export async function replaceSavedItems(items) {
 	for (const [key, value] of Object.entries(items)) {
 		await invoke('webview_store_set', { key, value });
 	}
+	await invoke('settings_reset_defaults');
 	localStorage.clear();
 	for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
 	location.replace('/');

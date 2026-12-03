@@ -216,23 +216,49 @@ export function persistDirtySections(
 	if (queued) void flushSections();
 }
 
+const FRONTEND_SECTIONS = new Set<string>([
+	'inference',
+	'ui',
+	'integrations',
+	'media',
+	'cameras',
+	'remote',
+	'code',
+	'shell'
+]);
+
 /**
  * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
- * startup before any Svelte route loads. No-op outside Tauri or if SQLite has
- * no stored settings yet.
+ * startup before any Svelte route loads. Merges SQLite sections on top of any
+ * existing `localStorage` object so partial SQLite updates never wipe out
+ * keys from sections not yet written to SQLite. No-op outside Tauri or if
+ * SQLite has no stored frontend keys yet.
  */
 export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'): Promise<void> {
 	if (!isTauri()) return;
 	try {
 		const snap = await rpc.settings_load_all();
 		const merged: Record<string, unknown> = {};
-		for (const payload of Object.values(snap.sections)) {
+		for (const [section, payload] of Object.entries(snap.sections)) {
+			if (!FRONTEND_SECTIONS.has(section)) continue;
 			if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
 				Object.assign(merged, payload);
 			}
 		}
 		if (Object.keys(merged).length > 0) {
-			localStorage.setItem(storageKey, JSON.stringify(merged));
+			let existing: Record<string, unknown> = {};
+			try {
+				const raw = localStorage.getItem(storageKey);
+				if (raw) {
+					const parsed: unknown = JSON.parse(raw);
+					if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+						existing = parsed as Record<string, unknown>;
+					}
+				}
+			} catch {
+				// ignore malformed localStorage cache
+			}
+			localStorage.setItem(storageKey, JSON.stringify({ ...existing, ...merged }));
 		}
 	} catch (e) {
 		console.warn('Could not hydrate settings from SQLite; falling back to localStorage:', e);
