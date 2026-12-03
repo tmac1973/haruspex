@@ -1,6 +1,6 @@
-import { isTauri } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -22,29 +22,6 @@ let unlistenFns: UnlistenFn[] = [];
 
 async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 	try {
-		if (req.toolName === 'run_python') {
-			const { runPython } = await import('#lib/sandbox/sandbox.ts');
-			const code = typeof req.args.code === 'string' ? req.args.code : '';
-			const res = await runPython(code, req.sessionId);
-			const text = [res.stdout, res.stderr, res.error].filter(Boolean).join('\n') || '(no output)';
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: !res.error,
-				content: text,
-				images: []
-			});
-			return;
-		}
-		if (req.toolName === 'reset_python') {
-			const { resetSandbox } = await import('#lib/sandbox/sandbox.ts');
-			await resetSandbox(req.sessionId);
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: true,
-				content: 'Python sandbox reset.'
-			});
-			return;
-		}
 		if (req.toolName === 'render_3d_preview') {
 			const spec = req.args.spec ?? req.args;
 			await rpc.core_external_tool_reply({
@@ -112,7 +89,7 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
  * Safe to call multiple times; no-op outside real Tauri.
  */
 export async function initWebviewExecutor(): Promise<void> {
-	if (initialized || !isTauri() || (typeof window !== 'undefined' && '__e2e' in window)) {
+	if (initialized || !isTauriRuntime() || (typeof window !== 'undefined' && '__e2e' in window)) {
 		return;
 	}
 	initialized = true;

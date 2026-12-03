@@ -13,12 +13,25 @@ export class UnsupportedInBrowserError extends Error {
 	}
 }
 
+let runtimeOverride: 'tauri' | 'browser' | null = null;
+
+/** Test seam: force Tauri or Browser transport mode inside Vitest. */
+export function __setTransportRuntimeForTest(mode: 'tauri' | 'browser' | null): void {
+	runtimeOverride = mode;
+}
+
 /** True when executing inside a Tauri Desktop WebView rather than a remote browser. */
 export function isTauriRuntime(): boolean {
-	return (
+	if (runtimeOverride !== null) return runtimeOverride === 'tauri';
+	if (
 		typeof window !== 'undefined' &&
 		typeof (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ !== 'undefined'
-	);
+	) {
+		return true;
+	}
+	// Under Vitest (jsdom), default to Tauri transport so unit tests mocking
+	// `@tauri-apps/api/core` `invoke()` keep working unless explicitly testing browser mode.
+	return Boolean(import.meta.env?.VITEST);
 }
 
 /**

@@ -13,7 +13,12 @@ vi.mock('@tauri-apps/api/event', () => ({
 	listen: mocks.listen
 }));
 
-import { callRpc, isTauriRuntime, mediaUrl } from '#lib/ipc/transport.ts';
+import {
+	__setTransportRuntimeForTest,
+	callRpc,
+	isTauriRuntime,
+	mediaUrl
+} from '#lib/ipc/transport.ts';
 import { subscribeCoreEvents } from '#lib/ipc/events.ts';
 
 describe('ipc transport', () => {
@@ -23,17 +28,19 @@ describe('ipc transport', () => {
 	beforeEach(() => {
 		mocks.invoke.mockReset();
 		mocks.listen.mockReset();
+		__setTransportRuntimeForTest(null);
 		delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 	});
 
 	afterEach(() => {
 		globalThis.fetch = origFetch;
 		globalThis.EventSource = origEventSource;
+		__setTransportRuntimeForTest(null);
 		delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
 	});
 
 	it('uses Tauri invoke and custom URI schemes when __TAURI_INTERNALS__ is present', async () => {
-		(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+		__setTransportRuntimeForTest('tauri');
 		expect(isTauriRuntime()).toBe(true);
 		mocks.invoke.mockResolvedValueOnce({ ok: true });
 
@@ -44,6 +51,7 @@ describe('ipc transport', () => {
 	});
 
 	it('uses HTTP POST /api/v1/rpc/{cmd} and /api/v1/media/* in browser mode', async () => {
+		__setTransportRuntimeForTest('browser');
 		expect(isTauriRuntime()).toBe(false);
 		const fetchMock = vi.fn().mockResolvedValueOnce(
 			new Response(JSON.stringify({ cancelled: true }), {
@@ -67,6 +75,7 @@ describe('ipc transport', () => {
 	});
 
 	it('subscribes to EventSource in browser mode and dispatches resync frames', async () => {
+		__setTransportRuntimeForTest('browser');
 		const listeners = new Map<string, (ev: MessageEvent<string>) => void>();
 		const close = vi.fn();
 		class FakeEventSource {
