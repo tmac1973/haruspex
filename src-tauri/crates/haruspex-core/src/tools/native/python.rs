@@ -3,10 +3,10 @@
 //! isolation, env scrubbing, secret redaction, timeout/output caps, and
 //! network-policy enforcement.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -249,15 +249,34 @@ impl UvPythonSandboxRunner {
             .cloned()
     }
 
-    fn list_files_snapshot(dir: &Path) -> HashSet<String> {
-        let mut out = HashSet::new();
+    fn list_files_snapshot(dir: &Path) -> HashMap<String, Option<SystemTime>> {
+        let mut out = HashMap::new();
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
                 if let Some(name) = entry.file_name().to_str() {
                     if !name.starts_with(".haruspex_") {
-                        out.insert(name.to_string());
+                        let mtime = entry.metadata().ok().and_then(|m| m.modified().ok());
+                        out.insert(name.to_string(), mtime);
                     }
                 }
+            }
+        }
+        out
+    }
+
+    fn diff_new_or_modified(
+        dir: &Path,
+        before: &HashMap<String, Option<SystemTime>>,
+        after: &HashMap<String, Option<SystemTime>>,
+    ) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for (name, after_mtime) in after {
+            let changed = match before.get(name) {
+                None => true,
+                Some(before_mtime) => before_mtime != after_mtime,
+            };
+            if changed {
+                out.push(dir.join(name));
             }
         }
         out
@@ -320,23 +339,52 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         } else {
             None
         };
-        let script_path = scratch.join(format!(".haruspex_run_{}.py", uuid::Uuid::new_v4()));
+        let run_id = uuid::Uuid::new_v4().simple().to_string();
+        let script_path = scratch.join(format!(".haruspex_run_{run_id}.py"));
 
-        // Auto-save any open matplotlib figures to scratch on exit so charts surface as artifacts.
+        // Auto-save matplotlib figures both on `plt.show()` AND at process exit so
+        // charts surface as inline artifacts even when scripts call `plt.show(); plt.close()`.
         let scratch_json = serde_json::to_string(&scratch.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "\"\"".into());
         let mpl_hook = format!(
-            "import atexit as _hs_atexit, os as _hs_os, sys as _hs_sys\n\
-             def _hs_save_figs():\n\
-             \x20   _plt = _hs_sys.modules.get('matplotlib.pyplot')\n\
+            "import atexit as _hs_atexit, builtins as _hs_builtins, os as _hs_os, sys as _hs_sys\n\
+             _hs_fig_idx = 0\n\
+             _hs_saved_figs = set()\n\
+             def _hs_save_open_figs(_plt=None):\n\
+             \x20   global _hs_fig_idx\n\
+             \x20   if _plt is None:\n\
+             \x20       _plt = _hs_sys.modules.get('matplotlib.pyplot')\n\
              \x20   if _plt is None:\n\
              \x20       return\n\
-             \x20   for _i, _num in enumerate(_plt.get_fignums(), 1):\n\
+             \x20   for _num in list(_plt.get_fignums()):\n\
+             \x20       _fig = _plt.figure(_num)\n\
+             \x20       if id(_fig) in _hs_saved_figs:\n\
+             \x20           continue\n\
+             \x20       _hs_fig_idx += 1\n\
              \x20       try:\n\
-             \x20           _plt.figure(_num).savefig(_hs_os.path.join({scratch_json}, f'_haruspex_chart_{{_i}}.png'), dpi=150, bbox_inches='tight')\n\
+             \x20           _fig.savefig(_hs_os.path.join({scratch_json}, f'_haruspex_chart_{run_id}_{{_hs_fig_idx}}.png'), dpi=150, bbox_inches='tight')\n\
+             \x20           _hs_saved_figs.add(id(_fig))\n\
              \x20       except Exception:\n\
              \x20           pass\n\
-             _hs_atexit.register(_hs_save_figs)\n"
+             def _hs_patch_plt(_plt):\n\
+             \x20   if getattr(_plt, '_hs_patched', False):\n\
+             \x20       return\n\
+             \x20   _orig_show = getattr(_plt, 'show', None)\n\
+             \x20   def _hs_show(*a, **k):\n\
+             \x20       _hs_save_open_figs(_plt)\n\
+             \x20       if _orig_show is not None:\n\
+             \x20           return _orig_show(*a, **k)\n\
+             \x20   _plt.show = _hs_show\n\
+             \x20   _plt._hs_patched = True\n\
+             _hs_orig_import = _hs_builtins.__import__\n\
+             def _hs_import(name, globals=None, locals=None, fromlist=(), level=0):\n\
+             \x20   _mod = _hs_orig_import(name, globals, locals, fromlist, level)\n\
+             \x20   _plt = _hs_sys.modules.get('matplotlib.pyplot')\n\
+             \x20   if _plt is not None:\n\
+             \x20       _hs_patch_plt(_plt)\n\
+             \x20   return _mod\n\
+             _hs_builtins.__import__ = _hs_import\n\
+             _hs_atexit.register(_hs_save_open_figs)\n"
         );
         // Enforce network-disabled policy inside Python when allow_network is false.
         // Subclass `socket.socket` rather than replacing it with a function so modules
@@ -413,15 +461,11 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         };
 
         let after_scratch = Self::list_files_snapshot(&scratch);
-        let mut created_paths: Vec<PathBuf> = after_scratch
-            .difference(&before_scratch)
-            .map(|name| scratch.join(name))
-            .collect();
+        let mut created_paths: Vec<PathBuf> =
+            Self::diff_new_or_modified(&scratch, &before_scratch, &after_scratch);
         if let Some(before_c) = &before_cwd {
             let after_c = Self::list_files_snapshot(&cwd);
-            for name in after_c.difference(before_c) {
-                created_paths.push(cwd.join(name));
-            }
+            created_paths.extend(Self::diff_new_or_modified(&cwd, before_c, &after_c));
         }
         created_paths.sort();
 
