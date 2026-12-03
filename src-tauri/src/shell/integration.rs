@@ -253,12 +253,14 @@ impl Integration {
     }
 
     fn handle_7(&mut self, rest: &str) {
-        // rest looks like "file://hostname/path/to/dir"
+        // rest looks like "file://hostname/path/to/dir" (RFC 8089, percent-encoded)
         let Some(after_scheme) = rest.strip_prefix("file://") else {
             return;
         };
         if let Some(slash) = after_scheme.find('/') {
-            self.current_cwd = Some(normalize_cwd(&after_scheme[slash..]));
+            let raw = &after_scheme[slash..];
+            let decoded = urlencoding::decode(raw).unwrap_or(std::borrow::Cow::Borrowed(raw));
+            self.current_cwd = Some(normalize_cwd(&decoded));
         }
     }
 
@@ -861,6 +863,27 @@ mod tests {
         let mut integ = Integration::new();
         integ.ingest(b"\x1B]7;file://WINTEST/C:/Users/tim/test\x07");
         assert_eq!(integ.current_cwd(), Some("C:\\Users\\tim\\test"));
+    }
+
+    #[test]
+    fn osc_7_percent_decodes_spaces_and_special_chars() {
+        let mut integ = Integration::new();
+        // Fish/bash/zsh emit RFC 8089 percent-encoded paths in OSC 7.
+        integ.ingest(
+            b"\x1B]7;file://myhost/netstuff/media/audio/100%20Hits%20From%20The%20Crooners\x07",
+        );
+        assert_eq!(
+            integ.current_cwd(),
+            Some("/netstuff/media/audio/100 Hits From The Crooners")
+        );
+
+        // Literal '+' must stay '+' (not become space), and UTF-8 / '&' must decode.
+        integ.ingest(b"\x1B]7;file://myhost/tmp/c++%20%26%20music%20%E2%80%94%202026\x07");
+        assert_eq!(integ.current_cwd(), Some("/tmp/c++ & music — 2026"));
+
+        // Windows drive path with spaces.
+        integ.ingest(b"\x1B]7;file://WINTEST/C:/Users/tim/My%20Music\x07");
+        assert_eq!(integ.current_cwd(), Some("C:\\Users\\tim\\My Music"));
     }
 
     #[test]
