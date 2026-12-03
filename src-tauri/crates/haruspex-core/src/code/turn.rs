@@ -1,0 +1,167 @@
+//! Code tab turn orchestrator on [`HaruspexCore`] with `AGENTS.md` (16 KB cap),
+//! `CodeWriteGuard` folder serialization, steering, and subtask cancellation.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::chat::ActiveChatTurns;
+use crate::code::subtasks::SubtaskManager;
+use crate::code::write_guard::CodeWriteGuard;
+use crate::core::HaruspexCore;
+use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::prompts::{build_code_system_prompt, CodePromptContext};
+use crate::sync_util::LockExt;
+use crate::tools::{
+    ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
+};
+
+pub const AGENTS_MD_MAX_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSendTurnRequest {
+    pub session_id: String,
+    pub repo_root: String,
+    pub content: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub thinking_enabled: Option<bool>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeTurnAck {
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+/// Read `AGENTS.md` from `repo_root` if present, capped at `AGENTS_MD_MAX_BYTES` (16 KB)
+/// on a valid UTF-8 boundary.
+pub fn load_agents_md(repo_root: &Path) -> Option<String> {
+    let path = repo_root.join("AGENTS.md");
+    let raw = std::fs::read_to_string(&path).ok()?;
+    if raw.len() <= AGENTS_MD_MAX_BYTES {
+        return Some(raw);
+    }
+    let mut end = AGENTS_MD_MAX_BYTES;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    Some(format!("{}\n\n[AGENTS.md truncated at 16 KB]", &raw[..end]))
+}
+
+/// Orchestrates Code tab turns and subtasks backed by [`HaruspexCore`].
+pub struct CodeTurnService {
+    core: Arc<HaruspexCore>,
+    active: ActiveChatTurns,
+    write_guard: CodeWriteGuard,
+    subtasks: SubtaskManager,
+    test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
+}
+
+impl CodeTurnService {
+    pub fn new(core: Arc<HaruspexCore>) -> Self {
+        Self {
+            core,
+            active: ActiveChatTurns::new(),
+            write_guard: CodeWriteGuard::new(),
+            subtasks: SubtaskManager::new(),
+            test_descriptor_override: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
+        *self.test_descriptor_override.lock_or_recover() = descriptor;
+    }
+
+    pub fn subtasks(&self) -> &SubtaskManager {
+        &self.subtasks
+    }
+
+    pub fn write_guard(&self) -> &CodeWriteGuard {
+        &self.write_guard
+    }
+
+    pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
+        self.active.steer(session_id, message)
+    }
+
+    pub fn cancel_turn(&self, session_id: &str) -> bool {
+        self.active.cancel(session_id)
+    }
+
+    pub fn cancel_subtask(&self, subtask_id: &str) -> bool {
+        self.subtasks.cancel_subtask(subtask_id)
+    }
+
+    fn resolve_descriptor(&self) -> BackendDescriptor {
+        if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
+            return d;
+        }
+        let input = ResolveDescriptorInput::default();
+        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+    }
+
+    pub fn send_turn(
+        &self,
+        req: CodeSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+    ) -> Result<CodeTurnAck, String> {
+        let turn_id = format!("code-turn-{}", uuid::Uuid::new_v4());
+        let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
+
+        let descriptor = self.resolve_descriptor();
+        let repo_path = PathBuf::from(&req.repo_root);
+        let agents_md = load_agents_md(&repo_path);
+        let system_prompt = build_code_system_prompt(&CodePromptContext {
+            tier: descriptor.capability_tier,
+            repo_root: req.repo_root.clone(),
+            agents_md,
+        });
+
+        let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
+        cfg.profile = ToolModeProfile::Code;
+        cfg.workdir = Some(repo_path.clone());
+        cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
+        if let Some(eff) = req.reasoning_effort {
+            cfg.reasoning_effort = eff;
+        }
+        cfg.steering = steering;
+
+        let messages = vec![
+            ChatMessage::system(system_prompt),
+            ChatMessage::user(req.content),
+        ];
+
+        let delegate = interaction
+            .or_else(|| self.core.desktop_interaction_delegate())
+            .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
+        let core = self.core.clone();
+        let active = self.active.clone();
+        let write_guard = self.write_guard.clone();
+        let sid = req.session_id.clone();
+        let tid = turn_id.clone();
+
+        tokio::spawn(async move {
+            let _folder_lock = write_guard.acquire(&repo_path).await;
+            let _ = core
+                .run_agent_turn(cfg, messages, delegate, external, cancel)
+                .await;
+            active.finish(&sid, &tid);
+        });
+
+        Ok(CodeTurnAck {
+            session_id: req.session_id,
+            turn_id,
+        })
+    }
+}

@@ -1,0 +1,347 @@
+//! Integration tests for `haruspex-core::shell` and `haruspex-core::code`
+//! against a local mock `axum` SSE server.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+use haruspex_core::code::{run_check_3d, CodeSendTurnRequest, CodeTurnService};
+use haruspex_core::db::Database;
+use haruspex_core::events::CoreEvent;
+use haruspex_core::inference::{
+    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
+};
+use haruspex_core::shell::{ShellSendTurnRequest, ShellTerminalState, ShellTurnService};
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
+    FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,
+    ReviewEditorRequest, ReviewEditorResponse, ToolOutput, UserQuestionRequest,
+};
+use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+
+type ScriptFn = Arc<dyn Fn(usize, &Value) -> String + Send + Sync>;
+
+#[derive(Clone)]
+struct MockState {
+    calls: Arc<AtomicUsize>,
+    recorded: Arc<Mutex<Vec<Value>>>,
+    script: ScriptFn,
+}
+
+async fn mock_handler(
+    State(state): State<MockState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
+    state.recorded.lock().unwrap().push(body.clone());
+    let sse = (state.script)(idx, &body);
+    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
+}
+
+async fn spawn_mock_llm(
+    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let state = MockState {
+        calls: Arc::new(AtomicUsize::new(0)),
+        recorded: recorded.clone(),
+        script: Arc::new(script),
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(mock_handler))
+        .with_state(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), recorded)
+}
+
+fn sse_text(text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 15, "completion_tokens": 8, "total_tokens": 23 } })
+    )
+}
+
+fn sse_tool(id: &str, name: &str, args: Value) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
+    )
+}
+
+fn mock_descriptor(base_url: String) -> BackendDescriptor {
+    BackendDescriptor {
+        kind: BackendKind::Remote,
+        capability_tier: ModelCapabilityTier::Medium,
+        base_url,
+        api_key: None,
+        api_key_error: None,
+        model_id: "mock-shell-code".into(),
+        calibration_key: Some("mock-sc".into()),
+        context_size: 32_768,
+        vision: false,
+        qwen_tuning: false,
+        sampling_family: None,
+        discovered_sampling: None,
+        reasoning_mode: ReasoningMode::None,
+        reasoning_supported: false,
+        reasoning_effort: None,
+        allow_parallel: true,
+        parallel_slots: Some(4),
+        lane_model: None,
+    }
+}
+
+struct ApprovalMockDelegate {
+    approve: bool,
+    seen_commands: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl InteractionDelegate for ApprovalMockDelegate {
+    async fn ask_user(
+        &self,
+        _: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        Ok("yes".into())
+    }
+    async fn request_approval(
+        &self,
+        req: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        self.seen_commands.lock().unwrap().push(req.detail);
+        if self.approve {
+            Ok(ApprovalDecision::Approved)
+        } else {
+            Ok(ApprovalDecision::Denied {
+                reason: Some("nope".into()),
+            })
+        }
+    }
+    async fn show_preview(&self, _: PreviewRequest) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _: FileConflictRequest,
+        _: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::Overwrite)
+    }
+    async fn propose_job(
+        &self,
+        _: JobProposalRequest,
+        _: CancellationToken,
+    ) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+struct Mock3dDelegate;
+
+#[async_trait]
+impl ExternalToolDelegate for Mock3dDelegate {
+    fn supports(&self, tool_name: &str) -> bool {
+        tool_name == "render_3d_preview"
+    }
+    async fn execute(
+        &self,
+        _session_id: &str,
+        _tool_name: &str,
+        args: Value,
+        _cancel: CancellationToken,
+    ) -> Result<ToolOutput, String> {
+        Ok(ToolOutput::ok(format!("3d-rendered:{args}")))
+    }
+}
+
+#[tokio::test]
+async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool("sc1", "run_command", json!({ "command": "ls -la" })),
+        _ => sse_text("Listed directory."),
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("shell.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = ShellTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(
+        ShellSendTurnRequest {
+            session_id: "sh-1".into(),
+            content: "list files".into(),
+            cwd: dir.path().to_string_lossy().into_owned(),
+            os_name: "linux".into(),
+            shell_kind: "fish".into(),
+            full_access: true,
+            terminal_state: Some(ShellTerminalState {
+                cwd: Some("/srv".into()),
+                foreground_process: Some("ssh prod".into()),
+                last_exit_code: Some(0),
+                ..Default::default()
+            }),
+        },
+        Some(Arc::new(ApprovalMockDelegate {
+            approve: true,
+            seen_commands: seen.clone(),
+        })),
+    )
+    .unwrap();
+
+    // Wait for TurnComplete.
+    let mut done = false;
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "sh-1")
+            {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(done);
+    assert_eq!(seen.lock().unwrap().as_slice(), &["ls -la"]);
+
+    let req0 = &recorded.lock().unwrap()[0];
+    let sys = req0["messages"][0]["content"].as_str().unwrap();
+    let usr = req0["messages"][1]["content"].as_str().unwrap();
+    assert!(sys.contains("set VAR val"));
+    assert!(usr.contains("[Terminal state]"));
+    assert!(usr.contains("nested_session: ssh"));
+    // Nested ssh must exclude fs_write_text from offered tools.
+    let tool_names: Vec<&str> = req0["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["function"]["name"].as_str())
+        .collect();
+    assert!(tool_names.contains(&"run_command"));
+    assert!(!tool_names.contains(&"fs_write_text"));
+}
+
+#[tokio::test]
+async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Code analysis complete.")).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let desc = mock_descriptor(base_url);
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(desc.clone()));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(
+        CodeSendTurnRequest {
+            session_id: "code-1".into(),
+            repo_root: dir.path().to_string_lossy().into_owned(),
+            content: "inspect repo".into(),
+            thinking_enabled: Some(false),
+            reasoning_effort: None,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+
+    let mut done = false;
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "code-1")
+            {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(done);
+    let sys = recorded.lock().unwrap()[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(sys.contains("Always run cargo test."));
+
+    // Parallel subtask execution.
+    let sub_out = svc
+        .subtasks()
+        .run_subtask(
+            &core,
+            "sub-1".into(),
+            desc,
+            Some(dir.path().to_path_buf()),
+            "summarize".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sub_out, "Code analysis complete.");
+
+    // delegate_3d / check_3d invokes ExternalToolDelegate("render_3d_preview").
+    let preview = run_check_3d(
+        &Mock3dDelegate,
+        "code-1",
+        json!({ "mesh": "cube" }),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert!(preview.content.contains("3d-rendered"));
+}

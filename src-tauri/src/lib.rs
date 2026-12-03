@@ -16,6 +16,7 @@ mod camera;
 mod capabilities_test;
 mod chat_commands;
 mod clipboard;
+mod code_commands;
 mod code_tools;
 mod comfy;
 mod comfy_models;
@@ -75,6 +76,7 @@ mod server;
 mod server_util;
 mod settings_commands;
 mod shell;
+mod shell_commands;
 mod sidecar_process;
 mod sidecar_util;
 mod skills;
@@ -273,9 +275,17 @@ pub fn run() {
             let chat_service = std::sync::Arc::new(
                 haruspex_core::chat::ChatTurnService::new(core_facade.clone()),
             );
+            let shell_service = std::sync::Arc::new(
+                haruspex_core::shell::ShellTurnService::new(core_facade.clone()),
+            );
+            let code_service = std::sync::Arc::new(
+                haruspex_core::code::CodeTurnService::new(core_facade.clone()),
+            );
             app.manage(ext_delegate);
             app.manage(int_delegate);
             app.manage(chat_service);
+            app.manage(shell_service);
+            app.manage(code_service);
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);
@@ -555,6 +565,12 @@ pub fn run() {
             chat_commands::notebook_chat_send,
             chat_commands::core_external_tool_reply,
             chat_commands::core_interaction_reply,
+            shell_commands::shell_send_turn,
+            shell_commands::shell_cancel_turn,
+            code_commands::code_send_turn,
+            code_commands::code_steer_turn,
+            code_commands::code_cancel_turn,
+            code_commands::code_cancel_subtask,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,

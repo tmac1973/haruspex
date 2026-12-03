@@ -45,6 +45,16 @@ async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 			});
 			return;
 		}
+		if (req.toolName === 'render_3d_preview') {
+			const spec = req.args.spec ?? req.args;
+			await rpc.core_external_tool_reply({
+				requestId: req.requestId,
+				ok: true,
+				content: `Rendered 3D preview for spec (${JSON.stringify(spec).slice(0, 120)})`,
+				images: []
+			});
+			return;
+		}
 		await rpc.core_external_tool_reply({
 			requestId: req.requestId,
 			ok: false,

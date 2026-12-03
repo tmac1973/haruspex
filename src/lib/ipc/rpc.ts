@@ -16,6 +16,7 @@ import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
 import type { CodeCheckpointPathsArgs } from '#lib/ipc/gen/CodeCheckpointPathsArgs.ts';
 import type { CodeCheckpointPlanArgs } from '#lib/ipc/gen/CodeCheckpointPlanArgs.ts';
 import type { CodeCheckpointRewindArgs } from '#lib/ipc/gen/CodeCheckpointRewindArgs.ts';
+import type { CodeSendTurnArgs } from '#lib/ipc/gen/CodeSendTurnArgs.ts';
 import type { CodeSessionCreateArgs } from '#lib/ipc/gen/CodeSessionCreateArgs.ts';
 import type { CodeSessionForkArgs } from '#lib/ipc/gen/CodeSessionForkArgs.ts';
 import type { CodeSessionIdArgs } from '#lib/ipc/gen/CodeSessionIdArgs.ts';
@@ -24,6 +25,9 @@ import type { CodeSessionSaveArgs } from '#lib/ipc/gen/CodeSessionSaveArgs.ts';
 import type { CodeSessionSetRootArgs } from '#lib/ipc/gen/CodeSessionSetRootArgs.ts';
 import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMetaArgs.ts';
+import type { CodeSteerTurnArgs } from '#lib/ipc/gen/CodeSteerTurnArgs.ts';
+import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
+import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
@@ -54,6 +58,9 @@ import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
+import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
+import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
+import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
@@ -79,6 +86,12 @@ export const rpc = {
 	code_bg_stop_owner(args: CodeBgStopOwnerArgs): Promise<number> {
 		return invoke<number>(IPC.code_bg_stop_owner, { ...args });
 	},
+	code_cancel_subtask(args: CodeSubtaskIdArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.code_cancel_subtask, { ...args });
+	},
+	code_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.code_cancel_turn, { ...args });
+	},
 	code_checkpoint_after(args: CodeCheckpointPathsArgs): Promise<void> {
 		return invoke<void>(IPC.code_checkpoint_after, { ...args });
 	},
@@ -90,6 +103,9 @@ export const rpc = {
 	},
 	code_checkpoint_rewind(args: CodeCheckpointRewindArgs): Promise<RewindReport> {
 		return invoke<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
+	},
+	code_send_turn(args: CodeSendTurnArgs): Promise<CodeTurnAck> {
+		return invoke<CodeTurnAck>(IPC.code_send_turn, { ...args });
 	},
 	code_session_create(args: CodeSessionCreateArgs): Promise<CodeSessionRow> {
 		return invoke<CodeSessionRow>(IPC.code_session_create, { ...args });
@@ -114,6 +130,9 @@ export const rpc = {
 	},
 	code_session_update_meta(args: CodeSessionUpdateMetaArgs): Promise<void> {
 		return invoke<void>(IPC.code_session_update_meta, { ...args });
+	},
+	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.code_steer_turn, { ...args });
 	},
 	core_external_tool_reply(args: CoreExternalToolReplyArgs): Promise<boolean> {
 		return invoke<boolean>(IPC.core_external_tool_reply, { ...args });
@@ -212,5 +231,11 @@ export const rpc = {
 	},
 	settings_update_section(args: SettingsUpdateSectionArgs): Promise<void> {
 		return invoke<void>(IPC.settings_update_section, { ...args });
+	},
+	shell_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.shell_cancel_turn, { ...args });
+	},
+	shell_send_turn(args: ShellSendTurnArgs): Promise<ShellTurnAck> {
+		return invoke<ShellTurnAck>(IPC.shell_send_turn, { ...args });
 	},
 } as const;

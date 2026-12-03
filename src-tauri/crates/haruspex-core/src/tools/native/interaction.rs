@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::tools::delegates::{ToolOutput, UserQuestionRequest};
+use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput, UserQuestionRequest};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 pub struct AskUserQuestionTool;
@@ -113,6 +113,68 @@ impl NativeTool for CaptureScreenTool {
                 is_blocked_web_read: false,
             },
             Err(e) => ToolOutput::err(format!("Error: {e}")),
+        }
+    }
+}
+
+/// Native `run_command` tool for Shell turns, gated by `InteractionDelegate::request_approval`.
+pub struct ShellRunCommandTool;
+
+#[async_trait]
+impl NativeTool for ShellRunCommandTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "run_command",
+            "Run a shell command in the active working directory after user approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "Shell command to run" }
+                },
+                "required": ["command"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "run_command".into(),
+            family: "shell".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let cmd = match args.get("command").and_then(|v| v.as_str()) {
+            Some(c) if !c.trim().is_empty() => c.trim().to_string(),
+            _ => return ToolOutput::err("Error: missing required argument 'command'"),
+        };
+        let decision = ctx
+            .interaction
+            .request_approval(
+                ApprovalRequest {
+                    session_id: ctx.session_id.clone(),
+                    kind: "shell_command".into(),
+                    title: "Run shell command".into(),
+                    detail: cmd.clone(),
+                    payload: json!({ "command": cmd }),
+                },
+                ctx.cancel.clone(),
+            )
+            .await;
+
+        match decision {
+            Ok(ApprovalDecision::Approved) => {
+                ToolOutput::ok(format!("Approved and dispatched command: {cmd}"))
+            }
+            Ok(ApprovalDecision::Denied { reason }) => ToolOutput::err(format!(
+                "Command denied by user{}",
+                reason.map(|r| format!(": {r}")).unwrap_or_default()
+            )),
+            Ok(ApprovalDecision::TimedOut) => ToolOutput::err("Command approval timed out"),
+            Err(e) => ToolOutput::err(format!("Approval error: {e}")),
         }
     }
 }
