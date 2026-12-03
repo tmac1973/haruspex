@@ -71,7 +71,16 @@ impl NativeTool for AskUserQuestionTool {
         };
         match ctx.interaction.ask_user(req, ctx.cancel.clone()).await {
             Ok(answer) => ToolOutput::ok(answer),
-            Err(e) => ToolOutput::err(format!("Error: {e}")),
+            Err(e) => {
+                // Clicking "Cancel this session" / Esc / × in UserQuestionModal rejects
+                // with DOMException('Aborted', 'AbortError') (or "Cancelled"). Cancel the
+                // active turn token so the agent loop stops immediately instead of continuing.
+                let lower = e.to_ascii_lowercase();
+                if lower.contains("abort") || lower.contains("cancel") {
+                    ctx.cancel.cancel();
+                }
+                ToolOutput::err(format!("Error: {e}"))
+            }
         }
     }
 }
