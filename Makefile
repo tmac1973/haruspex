@@ -78,13 +78,13 @@ ensure-node-modules: ## Install npm deps when package-lock.json is newer than th
 	fi
 
 .PHONY: ensure-web-client
-ensure-web-client: ensure-node-modules ## Build the web client (Settings → Remote control's page) when its sources changed
-	@out=src-tauri/web-client/index.html; \
-	if [ ! -f $$out ] || [ -n "$$(find src/web src/lib vite.web.config.ts package-lock.json -newer $$out -print -quit)" ]; then \
-		echo ">> Web client out of date — running npm run build:web..."; \
-		npm run build:web; \
+ensure-web-client: ensure-node-modules ## Build the unified SvelteKit SPA (build/) served by Remote control
+	@out=build/index.html; \
+	if [ ! -f $$out ] || [ -n "$$(find src/routes src/lib package-lock.json -newer $$out -print -quit)" ]; then \
+		echo ">> Unified SPA out of date — running npm run build..."; \
+		npm run build; \
 	else \
-		echo ">> Web client up to date"; \
+		echo ">> Unified SPA up to date"; \
 	fi
 
 .PHONY: app
