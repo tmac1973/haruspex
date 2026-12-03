@@ -11,9 +11,10 @@ use crate::webview_delegates::{WebViewExternalToolDelegate, WebViewInteractionDe
 #[tauri::command]
 pub async fn chat_send_turn(
     service: tauri::State<'_, Arc<ChatTurnService>>,
+    external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     req: ChatSendTurnRequest,
 ) -> Result<ChatTurnAck, String> {
-    service.send_turn(req, None, None)
+    service.send_turn(req, None, Some(external.inner().clone()))
 }
 
 #[tauri::command]
@@ -44,10 +45,11 @@ pub async fn chat_compact(
 #[tauri::command]
 pub async fn notebook_chat_send(
     service: tauri::State<'_, Arc<ChatTurnService>>,
+    external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     notebook_id: String,
     content: String,
 ) -> Result<ChatTurnAck, String> {
-    service.send_notebook_turn(&notebook_id, content, None, None)
+    service.send_notebook_turn(&notebook_id, content, None, Some(external.inner().clone()))
 }
 
 #[tauri::command]

@@ -14,7 +14,8 @@ use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::types::{
-    AgentTurnConfig, ChatMessage, PersistedToolStep, WireToolCall, WireToolCallFunction,
+    AgentTurnConfig, ChatMessage, PersistedArtifact, PersistedToolStep, WireToolCall,
+    WireToolCallFunction,
 };
 use crate::events::CoreEvent;
 use crate::text_util::truncate_with_note;
@@ -130,6 +131,7 @@ pub async fn execute_tool_batch(
                     status: "running".into(),
                     label: Some(label),
                     detail: None,
+                    images: None,
                 });
                 registry.execute(&tool_name, args, exec_ctx).await
             }
@@ -149,6 +151,7 @@ pub async fn execute_tool_batch(
                 status: "running".into(),
                 label: Some(label),
                 detail: None,
+                images: None,
             });
             let args = Value::Object(call.arguments.clone());
             let out = if call.name == LOAD_TOOLS_NAME {
@@ -196,6 +199,35 @@ pub async fn execute_tool_batch(
             .unwrap_or_else(|| scrubbed_content.clone());
         let detail_redacted = exec_ctx.redactor.redact(&detail_text);
         let status_str = if out.is_error { "error" } else { "done" };
+        let step_images = if out.images.is_empty() {
+            None
+        } else {
+            Some(out.images.clone())
+        };
+        let step_artifacts = if out.images.is_empty() {
+            None
+        } else {
+            Some(
+                out.images
+                    .iter()
+                    .enumerate()
+                    .map(|(i, data_url)| {
+                        let mime = data_url
+                            .strip_prefix("data:")
+                            .and_then(|s| s.split(';').next())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("image/png")
+                            .to_string();
+                        PersistedArtifact {
+                            kind: "image".into(),
+                            mime,
+                            data_url: data_url.clone(),
+                            alt: Some(format!("plot {}", i + 1)),
+                        }
+                    })
+                    .collect(),
+            )
+        };
         exec_ctx.bus.publish(CoreEvent::ToolStep {
             session_id: config.session_id.clone(),
             turn_id: config.turn_id.clone(),
@@ -204,6 +236,7 @@ pub async fn execute_tool_batch(
             status: status_str.into(),
             label: Some(label.clone()),
             detail: Some(detail_redacted.clone()),
+            images: step_images,
         });
         state.tool_steps.push(PersistedToolStep {
             id: call.id.clone(),
@@ -212,6 +245,7 @@ pub async fn execute_tool_batch(
             status: "done".into(),
             result: Some(detail_redacted),
             args: Some(Value::Object(call.arguments.clone())),
+            artifacts: step_artifacts,
         });
 
         state.messages.push(ChatMessage::tool(&call.id, annotated));

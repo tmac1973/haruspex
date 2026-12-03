@@ -276,49 +276,113 @@ impl ToolRegistry {
 }
 
 /// Register the standard Desktop-only external WebView-hosted tool schemas
-/// (`build_pptx`, `build_docx`, `build_odt`, `render_3d_preview`).
+/// (`fs_write_document`, `fs_write_spreadsheet`, `fs_write_slides`, `render_3d_preview`).
 pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
-    for (name, desc, skill) in [
-        (
-            "build_pptx",
-            "Build a PowerPoint (.pptx) presentation from a slide spec.",
-            Some("slides"),
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "fs_write_document",
+            "Create a Word (.docx), PDF (.pdf), or LibreOffice (.odt) document from markdown. The path's extension picks the format; use .odt only when asked.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path ending in .docx, .pdf, or .odt." },
+                    "content": { "type": "string", "description": "Full document as markdown (# / ## / ### headings, paragraphs, tables, lists, code, bold/italic, links, images)." },
+                    "page_size": { "type": "string", "enum": ["letter", "a4", "legal"], "description": "Optional page size." },
+                    "style": { "type": "string", "enum": ["plain", "report", "letter"], "description": "Document style: plain (default), report (blue headings), or letter (wide margins)." },
+                    "title": { "type": "string", "description": "Optional title printed at the top." },
+                    "toc": { "type": "boolean", "description": "Include a table of contents page." }
+                },
+                "required": ["path", "content"]
+            }),
         ),
-        (
-            "build_docx",
-            "Build a Word (.docx) document from structured blocks.",
-            Some("documents"),
+        ToolMeta {
+            name: "fs_write_document".into(),
+            family: "documents".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "fs_write_spreadsheet",
+            "Create an Excel (.xlsx) or LibreOffice (.ods) spreadsheet from structured sheet rows. The path's extension picks the format.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path ending in .xlsx or .ods." },
+                    "sheets": {
+                        "type": "array",
+                        "description": "Sheets to write, each with a name and 2D array of cell rows.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "rows": { "type": "array", "items": { "type": "array" } }
+                            },
+                            "required": ["name", "rows"]
+                        }
+                    }
+                },
+                "required": ["path", "sheets"]
+            }),
         ),
-        (
-            "build_odt",
-            "Build an OpenDocument (.odt) text document from structured blocks.",
-            Some("documents"),
+        ToolMeta {
+            name: "fs_write_spreadsheet".into(),
+            family: "documents".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "fs_write_slides",
+            "Create a PowerPoint (.pptx) or LibreOffice (.odp) slide deck from structured slides. The path's extension picks the format.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path ending in .pptx or .odp." },
+                    "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+                    "theme": { "type": "string", "enum": ["light", "dark", "bold", "warm", "calm"] },
+                    "slides": {
+                        "type": "array",
+                        "description": "Ordered slides with title, subtitle, layout, bullets, table, chart, or image.",
+                        "items": { "type": "object" }
+                    }
+                },
+                "required": ["path", "slides"]
+            }),
         ),
-        (
+        ToolMeta {
+            name: "fs_write_slides".into(),
+            family: "documents".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
             "render_3d_preview",
             "Render a Three.js 3D preview image of a scene or model.",
-            Some("3d-models"),
+            json!({
+                "type": "object",
+                "properties": {
+                    "spec": { "type": "object", "description": "Structured builder specification" }
+                },
+                "required": ["spec"]
+            }),
         ),
-    ] {
-        registry.register_external_schema(
-            ToolDefinition::function(
-                name,
-                desc,
-                json!({
-                    "type": "object",
-                    "properties": {
-                        "spec": { "type": "object", "description": "Structured builder specification" }
-                    },
-                    "required": ["spec"]
-                }),
-            ),
-            ToolMeta {
-                name: name.into(),
-                family: "office-3d".into(),
-                deferred_on_lean: true,
-                covering_skill: skill.map(String::from),
-                parallel_safe: false,
-            },
-        );
-    }
+        ToolMeta {
+            name: "render_3d_preview".into(),
+            family: "office-3d".into(),
+            deferred_on_lean: true,
+            covering_skill: Some("3d-models".into()),
+            parallel_safe: false,
+        },
+    );
 }

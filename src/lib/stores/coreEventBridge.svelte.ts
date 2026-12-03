@@ -3,6 +3,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 
 export type CoreEventListener = (event: CoreEvent, seq: number) => void;
@@ -36,29 +37,59 @@ export function registerResyncListener(listener: ResyncListener): () => void {
 	};
 }
 
-async function handleBrowserPrompt(
-	event: Extract<CoreEvent, { type: 'promptRequest' }>
+async function handleBrowserAskUser(
+	promptId: string,
+	payload: Record<string, unknown>
 ): Promise<void> {
-	if (isTauriRuntime()) return;
-	if (event.kind !== 'ask_user') return;
-	const payload =
-		typeof event.payload === 'object' && event.payload !== null
-			? (event.payload as Record<string, unknown>)
-			: {};
 	const question = typeof payload.question === 'string' ? payload.question : '';
 	const options = Array.isArray(payload.options)
 		? payload.options.filter((v): v is string => typeof v === 'string')
 		: [];
+	const answer = await askUserQuestion({
+		question,
+		options: options.map((label) => ({ label }))
+	});
+	await rpc.core_interaction_reply({
+		requestId: promptId,
+		ok: true,
+		payload: { answer: answer ?? '' }
+	});
+}
+
+async function handleBrowserApproval(
+	promptId: string,
+	sessionId: string,
+	payload: Record<string, unknown>
+): Promise<void> {
+	const detail = typeof payload.detail === 'string' && payload.detail ? payload.detail : null;
+	const title = typeof payload.title === 'string' && payload.title ? payload.title : null;
+	const choice = await askCommandApproval({
+		command: detail ?? title ?? 'Run command',
+		reasons: [],
+		requester: title ?? 'Agent',
+		sessionId
+	});
+	await rpc.core_interaction_reply({
+		requestId: promptId,
+		ok: true,
+		payload: choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved'
+	});
+}
+
+async function handleBrowserPrompt(
+	event: Extract<CoreEvent, { type: 'promptRequest' }>
+): Promise<void> {
+	if (isTauriRuntime()) return;
+	const payload =
+		typeof event.payload === 'object' && event.payload !== null
+			? (event.payload as Record<string, unknown>)
+			: {};
 	try {
-		const answer = await askUserQuestion({
-			question,
-			options: options.map((label) => ({ label }))
-		});
-		await rpc.core_interaction_reply({
-			requestId: event.prompt_id,
-			ok: true,
-			payload: { answer: answer ?? '' }
-		});
+		if (event.kind === 'ask_user') {
+			await handleBrowserAskUser(event.prompt_id, payload);
+		} else if (event.kind === 'request_approval') {
+			await handleBrowserApproval(event.prompt_id, event.session_id, payload);
+		}
 	} catch (e) {
 		await rpc.core_interaction_reply({
 			requestId: event.prompt_id,

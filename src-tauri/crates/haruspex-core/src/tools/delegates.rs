@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Tools hosted outside Rust (e.g. Pyodide, JS office builders, Three.js 3D checks).
+/// Tools hosted outside Rust (e.g. JS office/PDF builders, Three.js 3D checks).
 pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
-    "run_python",
-    "reset_python",
+    "fs_write_document",
+    "fs_write_spreadsheet",
+    "fs_write_slides",
     "build_pptx",
     "build_docx",
     "build_odt",

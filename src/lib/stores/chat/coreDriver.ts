@@ -9,6 +9,7 @@
 
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { SearchStep } from '#lib/agent/loop.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import {
 	registerCoreEventListener,
@@ -205,29 +206,35 @@ export interface CoreToolStepUpdate {
 	status: string;
 	label: string | null;
 	detail: string | null;
+	images?: string[] | null;
 }
 
-export function applyCoreToolStep<
-	T extends {
-		id: string;
-		toolName: string;
-		query: string;
-		status: 'running' | 'done';
-		result?: string;
-	}
->(steps: T[], step: CoreToolStepUpdate): T[] {
+function mimeFromDataUrl(dataUrl: string): string {
+	const match = /^data:([^;,]+)[;,]/.exec(dataUrl);
+	return match?.[1] ?? 'image/png';
+}
+
+export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate): SearchStep[] {
 	const idx = steps.findIndex((x) => x.id === step.stepId);
 	const isRunning = step.status === 'running';
-	const next = {
+	const artifacts =
+		!isRunning && step.images && step.images.length > 0
+			? step.images.map((dataUrl, i) => ({
+					kind: 'image' as const,
+					mime: mimeFromDataUrl(dataUrl),
+					dataUrl,
+					alt: `plot ${i + 1}`
+				}))
+			: undefined;
+	const next: SearchStep = {
 		id: step.stepId,
 		toolName: step.toolName,
 		query: step.label ?? step.toolName,
-		status: (isRunning ? 'running' : 'done') as 'running' | 'done',
-		...(isRunning || !step.detail ? {} : { result: step.detail })
+		status: isRunning ? 'running' : 'done',
+		...(isRunning || !step.detail ? {} : { result: step.detail }),
+		...(artifacts ? { artifacts } : {})
 	};
-	return idx >= 0
-		? steps.map((x, i) => (i === idx ? { ...x, ...next } : x))
-		: [...steps, next as T];
+	return idx >= 0 ? steps.map((x, i) => (i === idx ? { ...x, ...next } : x)) : [...steps, next];
 }
 
 export interface AwaitCoreTurnOptions {
@@ -239,6 +246,17 @@ export interface AwaitCoreTurnOptions {
 	onStep?: (label: string | null) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
+}
+
+function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): CoreToolStepUpdate {
+	return {
+		stepId: event.step_id,
+		toolName: event.tool_name,
+		status: event.status,
+		label: event.label ?? null,
+		detail: event.detail ?? null,
+		images: event.images ?? null
+	};
 }
 
 /**
@@ -262,13 +280,7 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 				opts.onDelta(fullText);
 			} else if (event.type === 'toolStep') {
 				opts.onStep?.(event.label ?? event.tool_name);
-				opts.onToolStep?.({
-					stepId: event.step_id,
-					toolName: event.tool_name,
-					status: event.status,
-					label: event.label ?? null,
-					detail: event.detail ?? null
-				});
+				opts.onToolStep?.(toCoreToolStepUpdate(event));
 			} else if (event.type === 'contextManaged') {
 				opts.onContextNotice?.(event.detail);
 			} else if (event.type === 'turnComplete') {

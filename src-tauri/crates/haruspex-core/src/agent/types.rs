@@ -245,6 +245,17 @@ impl AgentTurnConfig {
     }
 }
 
+/// Persisted visual artifact on a tool step (matches frontend `Artifact` image variant).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedArtifact {
+    pub kind: String,
+    pub mime: String,
+    pub data_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+}
+
 /// Persisted tool-execution step matching the frontend `SearchStep` schema.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -257,6 +268,8 @@ pub struct PersistedToolStep {
     pub result: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub args: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifacts: Option<Vec<PersistedArtifact>>,
 }
 
 /// Outcome returned by [`super::loop_driver::run_agent_loop`].

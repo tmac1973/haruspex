@@ -1,8 +1,21 @@
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { executeTool } from '#lib/agent/tools/index.ts';
+import { isToolErrorResult } from '#lib/agent/tools/_toolResult.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
+
+const DOCUMENT_EXTERNAL_TOOLS = new Set([
+	'fs_write_document',
+	'fs_write_spreadsheet',
+	'fs_write_slides',
+	'build_docx',
+	'build_pptx',
+	'build_odt'
+]);
 
 interface ExternalToolRequest {
 	requestId: string;
@@ -22,6 +35,27 @@ let unlistenFns: UnlistenFn[] = [];
 
 async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 	try {
+		if (DOCUMENT_EXTERNAL_TOOLS.has(req.toolName)) {
+			const out = await executeTool(req.toolName, req.args, {
+				workingDir: getWorkingDirFor(req.sessionId),
+				conversationId: req.sessionId,
+				pendingImages: [],
+				deepResearch: false,
+				filesWrittenThisTurn: new Set(),
+				shellMode: false,
+				codeMode: false,
+				codeAutoApprove: false,
+				interactive: true
+			});
+			const images = out.thumbDataUrl ? [out.thumbDataUrl] : [];
+			await rpc.core_external_tool_reply({
+				requestId: req.requestId,
+				ok: !isToolErrorResult(out.result),
+				content: out.result,
+				images
+			});
+			return;
+		}
 		if (req.toolName === 'render_3d_preview') {
 			const spec = req.args.spec ?? req.args;
 			await rpc.core_external_tool_reply({
@@ -61,6 +95,28 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
 				requestId: req.requestId,
 				ok: true,
 				payload: { answer: answer ?? '' }
+			});
+			return;
+		}
+		if (req.kind === 'request_approval') {
+			const command =
+				typeof req.payload.detail === 'string' && req.payload.detail
+					? req.payload.detail
+					: typeof req.payload.title === 'string'
+						? req.payload.title
+						: 'Run command';
+			const requester = typeof req.payload.title === 'string' ? req.payload.title : 'Agent';
+			const sessionId = typeof req.payload.session_id === 'string' ? req.payload.session_id : null;
+			const choice = await askCommandApproval({
+				command,
+				reasons: [],
+				requester,
+				sessionId
+			});
+			await rpc.core_interaction_reply({
+				requestId: req.requestId,
+				ok: true,
+				payload: choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved'
 			});
 			return;
 		}

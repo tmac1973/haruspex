@@ -225,7 +225,9 @@ pub fn run() {
             ));
             let mut python_cfg =
                 haruspex_core::tools::native::python::PythonSandboxConfig::for_data_dir(&data_dir);
-            python_cfg.uv_path = runtimes::uv_path().ok();
+            python_cfg.uv_path = runtimes::uv_path()
+                .ok()
+                .or_else(haruspex_core::tools::native::python::discover_uv_binary);
             let core_python: std::sync::Arc<
                 dyn haruspex_core::tools::native::python::PythonSandboxRunner,
             > = std::sync::Arc::new(

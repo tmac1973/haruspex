@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::process::Command;
@@ -60,6 +61,8 @@ pub struct PythonExecutionResult {
     pub stderr: String,
     pub exit_code: i32,
     pub created_files: Vec<String>,
+    #[serde(default)]
+    pub image_data_urls: Vec<String>,
 }
 
 /// Pluggable OS-sandboxed Python executor. `haruspex-core` provides a default
@@ -99,6 +102,27 @@ impl PythonSandboxConfig {
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
     }
+}
+
+/// Discover a `uv` binary on `PATH` or common user install locations (`~/.local/bin/uv`, `~/.cargo/bin/uv`).
+pub fn discover_uv_binary() -> Option<PathBuf> {
+    if std::process::Command::new("uv")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return Some(PathBuf::from("uv"));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for rel in [".local/bin/uv", ".cargo/bin/uv"] {
+            let cand = PathBuf::from(&home).join(rel);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
 }
 
 /// Managed `uv` virtual-environment Python runner with lazy bootstrap.
@@ -159,7 +183,8 @@ impl UvPythonSandboxRunner {
                     return Ok(venv_py);
                 }
                 if let Some(uv) = &self.cfg.uv_path {
-                    if uv.is_file() {
+                    let uv_ok = uv.is_file() || uv.as_os_str() == "uv";
+                    if uv_ok {
                         if let Some(parent) = self.cfg.venv_dir.parent() {
                             let _ = tokio::fs::create_dir_all(parent).await;
                         }
@@ -215,6 +240,24 @@ impl UvPythonSandboxRunner {
         out
     }
 
+    fn encode_image_artifact(path: &Path) -> Option<String> {
+        const MAX_IMAGE_BYTES: u64 = 2 * 1024 * 1024;
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            _ => return None,
+        };
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMAGE_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(path).ok()?;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Some(format!("data:{mime};base64,{b64}"))
+    }
+
     fn truncate_output(raw: &[u8], cap: usize) -> String {
         if raw.len() <= cap {
             String::from_utf8_lossy(raw).into_owned()
@@ -240,11 +283,40 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             .await
             .map_err(|e| format!("failed to create python scratch dir: {e}"))?;
 
-        let before = Self::list_files_snapshot(&scratch);
+        let cwd = req
+            .workdir
+            .as_deref()
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| scratch.clone());
+
+        let before_scratch = Self::list_files_snapshot(&scratch);
+        let before_cwd = if cwd != scratch {
+            Some(Self::list_files_snapshot(&cwd))
+        } else {
+            None
+        };
         let script_path = scratch.join(format!(".haruspex_run_{}.py", uuid::Uuid::new_v4()));
 
+        // Auto-save any open matplotlib figures to scratch on exit so charts surface as artifacts.
+        let scratch_json = serde_json::to_string(&scratch.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "\"\"".into());
+        let mpl_hook = format!(
+            "import atexit as _hs_atexit, os as _hs_os, sys as _hs_sys\n\
+             def _hs_save_figs():\n\
+             \x20   _plt = _hs_sys.modules.get('matplotlib.pyplot')\n\
+             \x20   if _plt is None:\n\
+             \x20       return\n\
+             \x20   for _i, _num in enumerate(_plt.get_fignums(), 1):\n\
+             \x20       try:\n\
+             \x20           _plt.figure(_num).savefig(_hs_os.path.join({scratch_json}, f'_haruspex_chart_{{_i}}.png'), dpi=150, bbox_inches='tight')\n\
+             \x20       except Exception:\n\
+             \x20           pass\n\
+             _hs_atexit.register(_hs_save_figs)\n"
+        );
         // Enforce network-disabled policy inside Python when allow_network is false.
-        let prelude = if req.allow_network {
+        let net_block = if req.allow_network {
             String::new()
         } else {
             "import socket as _hs_sock\n\
@@ -253,18 +325,10 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
              _hs_sock.create_connection = _hs_block\n"
                 .to_string()
         };
-        let full_source = format!("{prelude}{}\n", req.code);
+        let full_source = format!("{mpl_hook}{net_block}{}\n", req.code);
         tokio::fs::write(&script_path, &full_source)
             .await
             .map_err(|e| format!("failed to write python script: {e}"))?;
-
-        let cwd = req
-            .workdir
-            .as_deref()
-            .filter(|p| !p.trim().is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(|| scratch.clone());
 
         let mut cmd = Command::new(&python);
         cmd.arg("-I")
@@ -307,12 +371,32 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             }
         };
 
-        let after = Self::list_files_snapshot(&scratch);
-        let mut created: Vec<String> = after
-            .difference(&before)
-            .map(|name| scratch.join(name).to_string_lossy().into_owned())
+        let after_scratch = Self::list_files_snapshot(&scratch);
+        let mut created_paths: Vec<PathBuf> = after_scratch
+            .difference(&before_scratch)
+            .map(|name| scratch.join(name))
             .collect();
-        created.sort();
+        if let Some(before_c) = &before_cwd {
+            let after_c = Self::list_files_snapshot(&cwd);
+            for name in after_c.difference(before_c) {
+                created_paths.push(cwd.join(name));
+            }
+        }
+        created_paths.sort();
+
+        let mut image_data_urls = Vec::new();
+        for p in &created_paths {
+            if image_data_urls.len() >= 6 {
+                break;
+            }
+            if let Some(data_url) = Self::encode_image_artifact(p) {
+                image_data_urls.push(data_url);
+            }
+        }
+        let created: Vec<String> = created_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect();
 
         let stdout = redactor.redact(&Self::truncate_output(
             &output.stdout,
@@ -330,6 +414,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             stderr,
             exit_code,
             created_files: created,
+            image_data_urls,
         })
     }
 
@@ -425,7 +510,7 @@ impl NativeTool for RunPythonTool {
                         text.push('\n');
                     }
                 }
-                if res.ok {
+                let mut out = if res.ok {
                     ToolOutput::ok(if text.is_empty() {
                         "(no output)".into()
                     } else {
@@ -437,7 +522,9 @@ impl NativeTool for RunPythonTool {
                     } else {
                         text
                     })
-                }
+                };
+                out.images = res.image_data_urls;
+                out
             }
             Err(e) => ToolOutput::err(e),
         }

@@ -38,6 +38,9 @@ pub enum CoreEvent {
         label: Option<String>,
         #[ts(optional = nullable)]
         detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        images: Option<Vec<String>>,
     },
     /// Loop recovery / self-check nudge notice.
     Nudge {
