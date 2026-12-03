@@ -9,40 +9,42 @@ The 3D helper gives the Code tab's agent `check_3d`. The agent writes code that 
 
 ## What the agent writes
 
-A **build module** is a `.js` file whose default export is `build(THREE, kit)`. It imports nothing, since it runs alone in a hidden sandbox, and returns one Three.js object (or `{ object, animations }` with clips). Units are metres, y is up, the front faces +z, and every mesh is named.
+A **build module** is a `.js` or `.mjs` file. It can export `default function build(THREE, kit)`, or be a normal ES module using `import * as THREE from 'three'`, bundled Three.js addons (`RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry`, `BufferGeometryUtils`) and relative project imports (`./...`). It returns an `Object3D`, `{ object, animations }` or `{ scene, animations }` (or exports an `Object3D`); pass `export` for another named export. Units are metres, y is up, front faces +z, every mesh is named.
 
-`kit` adds `mergeGeometries` (it says why a merge fails), `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry`, seeded `createNoise(seed)` → `{ noise2, noise3 }` and `random(seed)`, and `texture('textures/bark.png')`, which loads a PNG beside the file. Write texture paths in full; up to 8 PNGs of 4 MB each.
+`kit` adds `mergeGeometries`, `mergeVertices`, `RoundedBoxGeometry`, `ConvexGeometry`, `ParametricGeometry`, `createNoise(seed)` → `{ noise2, noise3 }`, `random(seed)` and `texture('textures/bark.png')` (up to 8 PNGs of 4 MB each, path written in full).
 
-An **animation module** keeps clips in a file of their own. Its `animate(THREE, object, kit)` gets the built model and returns an array of clips. Clips turn or move named nodes, usually pivots placed at the joints (`Hip_L > Knee_L`). A track naming a node that doesn't exist is dropped, and the report lists it.
+An **animation module** keeps clips in its own file: `animate(THREE, object, kit)` returns an array of clips on named pivots (`Hip_L > Knee_L`). Missing-node tracks are dropped and listed.
 
 ## Arguments
 
-| Argument        | What it does                                                |
-| --------------- | ----------------------------------------------------------- |
-| `path`          | the build module, or a `.glb`/`.gltf` to check (required)   |
-| `anim`          | an animation module to run with the build module            |
-| `out`           | where to save the `.glb`; a module defaults to its own name |
-| `clip`          | show that clip moving instead of the still views            |
-| `clips`         | per clip `loop` and `airborne`, overriding the name         |
-| `view`          | show one part close up: a mesh or pivot name, or `head`     |
-| `height`        | scale the model to this many metres tall                    |
-| `spec_height`   | warn when the model is over 10% off this height             |
-| `ground`        | put the feet on the floor, centred                          |
-| `max_triangles` | warn above this many triangles                              |
+| Argument | What it does |
+| --- | --- |
+| `path` | `.js`/`.mjs` module, or `.glb`/`.gltf` to check (required) |
+| `anim` | animation module to run with the module |
+| `out` | where to save the `.glb`; defaults to the module's stem |
+| `glb` | `false` to inspect live Three.js directly (no `.glb`, no glTF check) |
+| `export` | named function or `Object3D` export instead of `default`/`build` |
+| `clip` | show that clip moving instead of the still views |
+| `clips` | per clip `loop` and `airborne`, overriding the name |
+| `view` | show one part close up: a mesh or pivot name, or `head` |
+| `height` | scale to this many metres tall (`.glb` mode only) |
+| `spec_height` | warn when over 10% off this height |
+| `ground` | put feet on the floor, centred (`.glb` mode only) |
+| `max_triangles` | warn above this many triangles |
 
-Checking a `.glb` writes nothing unless `height` or `ground` asks for a copy at `out`.
+Checking a `.glb` writes nothing unless `height` or `ground` asks for a copy at `out`. With `glb: false` (for Three.js games), nothing is written, glTF validation and unnamed-material warnings are skipped, and native Three.js features (`ShaderMaterial`, `MeshToonMaterial`, `Points`, `Lines`, `InstancedMesh`) render directly.
 
 ## What it checks
 
-A build error stops the check and is reported with its line and file. So is a clip track whose values don't match its times. Otherwise:
+Build errors and mismatched clip tracks stop the check with line and file. Otherwise:
 
-- **Problems**: no meshes, zero size, broken vertex positions.
-- **Warnings**: missing normals, faces that vanish from behind, faces pointing inward, textures over 2048 px, more triangles than `max_triangles`, a height off `spec_height`.
-- **In a game**: over 32 draw calls when merging meshes that share a material and move together would save a quarter, materials with no name, and a front that seems to face away from +z, read from parts named like eyes, a nose or toes.
-- **Parts**: floating free, hidden inside another part, or tiny next to the rest.
-- **glTF validation**: the Khronos glTF Validator's errors, one line per kind, such as rotation keys that aren't unit quaternions. three.js draws these anyway; other engines may not.
+- **Problems**: no geometry, zero size, NaN vertices.
+- **Warnings**: missing normals, open one-sided or inward-facing meshes, textures over 2048 px, over `max_triangles`, off `spec_height`.
+- **In a game**: over 32 draw calls when merging saves a quarter, unnamed materials (`.glb` only), front facing away from +z.
+- **Parts**: floating, buried inside another part, or tiny outliers.
+- **glTF validation** (`.glb` only): Khronos glTF Validator errors, one line per kind.
 
-Vertex colours outside 0–1 are clamped in the `.glb`; the report says how many.
+Vertex colours outside 0–1 are clamped in `.glb` exports; the report says how many.
 
 Each clip is sampled at 16 frames. Idle, Walk, Run, Swim and flight (Fly, Hover, Glide, Soar) loop; runs, jumps and flight may leave the floor, unless `clips` says otherwise. A walk or run plays in place, since the game moves the model; its line gives that speed. Each clip reports:
 

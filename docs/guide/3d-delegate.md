@@ -23,17 +23,17 @@ With the 3D helper on, a session's **Extras** menu shows its **3D delegate**. **
 
 ## Ask for an asset
 
-Ask as usual: "make a goblin with a walk cycle for assets/goblin.glb". The agent calls `delegate_3d` with:
+Ask as usual: "make a goblin with a walk cycle for assets/goblin.glb" (for a `.glb`), or "build a hero module at src/models/hero.js" (for native Three.js without a `.glb`). The agent calls `delegate_3d` with:
 
-| Argument | What it does                                                                    |
-| -------- | ------------------------------------------------------------------------------- |
-| `path`   | where the `.glb` goes (required)                                                |
-| `task`   | what to make: size in metres, style, engine, clips, what it must fit (required) |
-| `images` | up to 3 reference pictures in the project: PNG, JPEG or WebP, 8 MB each         |
-| `label`  | the card's name; otherwise "3D: " and the file name                             |
-| `wait`   | wait for the report in the same turn, when the next step needs the `.glb`       |
+| Argument | What it does                                                                                 |
+| -------- | -------------------------------------------------------------------------------------------- |
+| `path`   | where the `.glb` goes, or a `.js`/`.mjs` path for a native Three.js module (required)        |
+| `task`   | what to make: size in metres, style, engine, clips, what it must fit (required)              |
+| `images` | up to 3 reference pictures in the project: PNG, JPEG or WebP, 8 MB each                      |
+| `label`  | the card's name; otherwise "3D: " and the file name                                          |
+| `wait`   | wait for the report in the same turn, when the next step needs the finished asset            |
 
-The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. It writes only three files: the build module and animation module beside the `.glb` (`goblin.js`, `goblin.anim.js`) and the `.glb` itself; any other write is refused. It has no shell, web or subtasks.
+The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. With a `.glb` path, it writes only three files: the build module and animation module beside the `.glb` (`goblin.js`, `goblin.anim.js`) and the `.glb` itself. With a `.js`/`.mjs` path, it runs in native Three.js mode (`check_3d` with `glb: false`) and writes only two files (`hero.js` and `hero.anim.js`), with no `.glb`. Any other write is refused. It has no shell, web or subtasks.
 
 It runs in the background: the agent's turn goes on, or ends, and you can keep talking to it. The report arrives as a new turn, shown as **Subtask finished**, which the agent answers. While it runs, its three files belong to it: the agent, other sessions on the folder, and a second `delegate_3d` call can't write them.
 
