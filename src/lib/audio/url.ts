@@ -7,7 +7,7 @@
 
 import { mediaUrls } from '#lib/utils/mediaUrl.ts';
 
-const urls = mediaUrls('haruspex-audio', '/api/v1/audio/');
+const urls = mediaUrls('haruspex-audio', '/api/v1/media/audio/');
 
 /** Either platform's form of a cached-audio URL, with the hash captured. */
 export const LOCAL_AUDIO_URL = urls.pattern;

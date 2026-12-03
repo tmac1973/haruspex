@@ -16,7 +16,7 @@
 
 import { mediaUrls } from '#lib/utils/mediaUrl.ts';
 
-const urls = mediaUrls('haruspex-img', '/api/v1/image/', { acceptWebRoute: true });
+const urls = mediaUrls('haruspex-img', '/api/v1/media/images/', { acceptWebRoute: true });
 
 /**
  * URL for a cached image, or `null` if the hash is not the shape the protocol

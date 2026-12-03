@@ -8,13 +8,22 @@ import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
-const DOCUMENT_EXTERNAL_TOOLS = new Set([
+const WEBVIEW_EXTERNAL_TOOLS = new Set([
 	'fs_write_document',
 	'fs_write_spreadsheet',
 	'fs_write_slides',
 	'build_docx',
 	'build_pptx',
-	'build_odt'
+	'build_odt',
+	'generate_image',
+	'edit_image',
+	'upscale_image',
+	'generate_music',
+	'edit_music',
+	'generate_speech',
+	'generate_video',
+	'upscale_video',
+	'save_generated'
 ]);
 
 interface ExternalToolRequest {
@@ -35,7 +44,7 @@ let unlistenFns: UnlistenFn[] = [];
 
 async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 	try {
-		if (DOCUMENT_EXTERNAL_TOOLS.has(req.toolName)) {
+		if (WEBVIEW_EXTERNAL_TOOLS.has(req.toolName)) {
 			const out = await executeTool(req.toolName, req.args, {
 				workingDir: getWorkingDirFor(req.sessionId),
 				conversationId: req.sessionId,

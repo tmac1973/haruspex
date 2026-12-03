@@ -462,4 +462,249 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
             parallel_safe: false,
         },
     );
+
+    register_media_external_schemas(registry);
+}
+
+fn register_media_external_schemas(registry: &mut ToolRegistry) {
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "generate_image",
+            "Generate a picture from a description using the image generation backend configured in Settings -> Image. Use when the user asks you to draw, paint, illustrate, or generate an image.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "What to draw: subject, setting, style." },
+                    "shape": { "type": "string", "enum": ["square", "landscape", "portrait"], "description": "Aspect shape. Default square." },
+                    "transparent": { "type": "boolean", "description": "Transparent background for isolated objects. Default false." },
+                    "path": { "type": "string", "description": "Optional relative path in the working folder ending in .png." },
+                    "overwrite": { "type": "boolean", "description": "Replace existing file. Default false." },
+                    "background": { "type": "boolean", "description": "Run in background and deliver via notification." },
+                    "model": { "type": "string", "description": "Optional configured image model name." }
+                },
+                "required": ["prompt"]
+            }),
+        ),
+        ToolMeta {
+            name: "generate_image".into(),
+            family: "media".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "edit_image",
+            "Edit an existing image from this conversation or working folder using the configured image generation backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "prompt": { "type": "string", "description": "Describe the edit to make." },
+                    "path": { "type": "string", "description": "Optional relative path to save the edited .png." },
+                    "overwrite": { "type": "boolean" },
+                    "model": { "type": "string" }
+                },
+                "required": ["source", "prompt"]
+            }),
+        ),
+        ToolMeta {
+            name: "edit_image".into(),
+            family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "upscale_image",
+            "Upscale an existing image from this conversation or working folder to higher resolution.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "scale": { "type": "integer", "enum": [2, 4], "description": "Upscale factor (2 or 4)." },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["source"]
+            }),
+        ),
+        ToolMeta {
+            name: "upscale_image".into(),
+            family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "generate_music",
+            "Make a song or instrumental from a description using the music generation backend in Settings -> Music generation.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "caption": { "type": "string", "description": "Genre, mood, instruments, and tempo feel as comma-separated tags." },
+                    "lyrics": { "type": "string", "description": "Optional song lyrics with [verse]/[chorus] tags. Omit for instrumental." },
+                    "instrumental": { "type": "boolean", "description": "No vocals. Default true without lyrics." },
+                    "duration_seconds": { "type": "number", "description": "Length in seconds (5 to 240)." },
+                    "bpm": { "type": "integer" },
+                    "key": { "type": "string" },
+                    "language": { "type": "string" },
+                    "format": { "type": "string", "enum": ["mp3", "wav"] },
+                    "title": { "type": "string" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" },
+                    "style_reference": { "type": "string" }
+                },
+                "required": ["caption"]
+            }),
+        ),
+        ToolMeta {
+            name: "generate_music".into(),
+            family: "media".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "edit_music",
+            "Edit, repaint, cover, or extract stems from an existing song using the configured music backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "Audio source: 'attached', a haruspex-audio:// URL, or a file path." },
+                    "task": { "type": "string", "description": "Edit operation (e.g. cover, repaint, extract_instrument, lego)." },
+                    "caption": { "type": "string" },
+                    "lyrics": { "type": "string" },
+                    "title": { "type": "string" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["source"]
+            }),
+        ),
+        ToolMeta {
+            name: "edit_music".into(),
+            family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "generate_speech",
+            "Speak text aloud into an audio file using the configured local voice (Kokoro or llama.cpp speech server).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "description": "Plain text to speak aloud." },
+                    "lines": { "type": "array", "items": { "type": "object" }, "description": "Optional multi-line script with per-line voices." },
+                    "voice": { "type": "string" },
+                    "speed": { "type": "number" },
+                    "seed": { "type": "integer" },
+                    "title": { "type": "string" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                }
+            }),
+        ),
+        ToolMeta {
+            name: "generate_speech".into(),
+            family: "media".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "generate_video",
+            "Make a short video clip from a description (and optional start/end/reference images or speech audio) using Settings -> Video generation.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "What happens in the clip: subject, action, camera, and style." },
+                    "negative_prompt": { "type": "string" },
+                    "seconds": { "type": "number" },
+                    "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+                    "start_image": { "type": "string" },
+                    "end_image": { "type": "string" },
+                    "reference_images": { "type": "array", "items": { "type": "string" } },
+                    "audio": { "type": "string" },
+                    "sound": { "type": "boolean" },
+                    "model": { "type": "string" },
+                    "seed": { "type": "integer" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["prompt"]
+            }),
+        ),
+        ToolMeta {
+            name: "generate_video".into(),
+            family: "media".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "upscale_video",
+            "Upscale an existing generated video clip to higher resolution.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "Video source: haruspex-video:// URL or relative file path." },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["source"]
+            }),
+        ),
+        ToolMeta {
+            name: "upscale_video".into(),
+            family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "save_generated",
+            "Save a previously generated image, audio, or video from this conversation into the working folder.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "haruspex-img://, haruspex-audio://, or haruspex-video:// URL." },
+                    "path": { "type": "string", "description": "Destination relative path in the working folder." },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["source", "path"]
+            }),
+        ),
+        ToolMeta {
+            name: "save_generated".into(),
+            family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
 }
