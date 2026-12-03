@@ -158,6 +158,31 @@ pub async fn power_inhibit_release(state: State<'_, PowerInhibitor>) -> Result<(
     state.send(Cmd::Release)
 }
 
+/// [`haruspex_core::keep_awake::KeepAwakeGuard`] adapter backed by a shared [`PowerInhibitor`].
+pub struct OsKeepAwakeGuard {
+    inhibitor: std::sync::Arc<PowerInhibitor>,
+}
+
+impl OsKeepAwakeGuard {
+    pub fn new(inhibitor: std::sync::Arc<PowerInhibitor>) -> Self {
+        Self { inhibitor }
+    }
+}
+
+#[async_trait::async_trait]
+impl haruspex_core::keep_awake::KeepAwakeGuard for OsKeepAwakeGuard {
+    async fn acquire(&self) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.inhibitor.send(Cmd::Acquire(tx))?;
+        rx.await
+            .map_err(|_| "the power inhibitor thread stopped".to_string())?
+    }
+
+    async fn release(&self) -> Result<(), String> {
+        self.inhibitor.send(Cmd::Release)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

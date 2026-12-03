@@ -3,6 +3,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { IPC } from '#lib/ipc/commands.ts';
+import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
@@ -38,6 +39,8 @@ import type { InferenceReleaseWindowArgs } from '#lib/ipc/gen/InferenceReleaseWi
 import type { InferenceResolveDescriptorArgs } from '#lib/ipc/gen/InferenceResolveDescriptorArgs.ts';
 import type { InferenceStreamCancelArgs } from '#lib/ipc/gen/InferenceStreamCancelArgs.ts';
 import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStartArgs.ts';
+import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
+import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
@@ -157,6 +160,18 @@ export const rpc = {
 		const channel = new Channel<StreamChunk>();
 		channel.onmessage = onEvent;
 		return invoke<void>(IPC.inference_stream_start, { ...args, onChunk: channel });
+	},
+	jobs_cancel_run(args: JobsCancelRunArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.jobs_cancel_run, { ...args });
+	},
+	jobs_list_active(): Promise<Array<ActiveJobRun>> {
+		return invoke<Array<ActiveJobRun>>(IPC.jobs_list_active);
+	},
+	jobs_run_now(args: JobsRunNowArgs): Promise<number> {
+		return invoke<number>(IPC.jobs_run_now, { ...args });
+	},
+	jobs_scheduler_sync(): Promise<void> {
+		return invoke<void>(IPC.jobs_scheduler_sync);
 	},
 	settings_get_section(args: SettingsGetSectionArgs): Promise<SettingsSectionPayload> {
 		return invoke<SettingsSectionPayload>(IPC.settings_get_section, { ...args });

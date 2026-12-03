@@ -24,6 +24,7 @@ import {
 	type JobSummary
 } from '#lib/stores/jobs.svelte.ts';
 import { enqueue } from '#lib/agent/jobs/runner.svelte.ts';
+import { shouldUseRustJobRunner } from '#lib/agent/jobs/rustBridge.ts';
 import { cardUsesExistingJob, getHomeCards, loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { getJobType } from '#lib/agent/jobs/types/index.ts';
@@ -77,6 +78,9 @@ export async function tick(): Promise<void> {
 }
 
 async function processDueJob(job: JobSummary, now: number): Promise<void> {
+	// In desktop Tauri, the 8 migrated unattended job types are scheduled directly
+	// by `haruspex-core::jobs::JobScheduler` so TS never double-fires them.
+	if (shouldUseRustJobRunner(job.job_type)) return;
 	// Interactive types open with an interview. Firing one unattended parks
 	// the run on a question modal with nobody there to answer it, holding the
 	// runner while every other run queues behind it. The editor hides the

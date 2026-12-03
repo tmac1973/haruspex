@@ -16,6 +16,7 @@ use haruspex_core::db::{
     ConversationWithMessages, MessageInput,
 };
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
+use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use serde::Serialize;
 use serde_json::Value;
@@ -475,6 +476,25 @@ macro_rules! typed_commands {
     };
 }
 
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct JobsRunNowArgs {
+    #[ts(type = "number")]
+    pub job_id: i64,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub trigger: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct JobsCancelRunArgs {
+    #[ts(type = "number")]
+    pub run_id: i64,
+}
+
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -516,6 +536,10 @@ typed_commands! {
     inference_stream_start(InferenceStreamStartArgs, onChunk: Channel<StreamChunk>) -> ();
     inference_stream_cancel(InferenceStreamCancelArgs) -> ();
     inference_resolve_descriptor(InferenceResolveDescriptorArgs) -> BackendDescriptor;
+    jobs_run_now(JobsRunNowArgs) -> f64;
+    jobs_cancel_run(JobsCancelRunArgs) -> bool;
+    jobs_list_active() -> Vec<ActiveJobRun>;
+    jobs_scheduler_sync() -> ();
 }
 
 #[cfg(test)]

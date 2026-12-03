@@ -371,6 +371,40 @@
         "BackendDescriptor",
         "InferenceResolveDescriptorArgs"
       ]
+    },
+    {
+      "name": "jobs_run_now",
+      "args": "JobsRunNowArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "JobsRunNowArgs"
+      ]
+    },
+    {
+      "name": "jobs_cancel_run",
+      "args": "JobsCancelRunArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "JobsCancelRunArgs"
+      ]
+    },
+    {
+      "name": "jobs_list_active",
+      "args": null,
+      "channel": null,
+      "ret": "Array<ActiveJobRun>",
+      "imports": [
+        "ActiveJobRun"
+      ]
+    },
+    {
+      "name": "jobs_scheduler_sync",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
     }
   ]
 }

@@ -38,6 +38,7 @@ mod inference_commands;
 mod inference_queue;
 mod integrations;
 mod ipc_util;
+mod jobs_commands;
 mod lemonade;
 mod links;
 mod lint;
@@ -231,6 +232,9 @@ pub fn run() {
             app.manage(model_manager);
             let core_redactor = haruspex_core::secrets::SecretRedactor::new();
             core_redactor.register_all(secrets::known_values());
+            let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
+                std::sync::Arc::new(PowerInhibitor::new()),
+            ));
             let core_facade = std::sync::Arc::new(haruspex_core::HaruspexCore::new(
                 haruspex_core::HaruspexCoreConfig {
                     db: std::sync::Arc::new(database.clone()),
@@ -242,10 +246,23 @@ pub fn run() {
                     secrets: std::sync::Arc::new(secrets::AppSecretStore),
                     redactor: core_redactor,
                     screen: std::sync::Arc::new(screen_service::TauriScreenCaptureService),
+                    keep_awake: core_keep_awake,
                     tools: None,
                 },
             ));
+            let job_runner =
+                std::sync::Arc::new(haruspex_core::jobs::JobRunner::new(core_facade.clone()));
+            let job_scheduler = std::sync::Arc::new(haruspex_core::jobs::JobScheduler::new(
+                core_facade.clone(),
+                job_runner.clone(),
+            ));
+            let sched_boot = job_scheduler.clone();
+            tauri::async_runtime::spawn(async move {
+                sched_boot.start();
+            });
             app.manage(core_facade);
+            app.manage(job_runner);
+            app.manage(job_scheduler);
             // Other clients' way into Code sessions (plan/archive/remote-api/): the
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");
@@ -495,6 +512,10 @@ pub fn run() {
             inference_commands::inference_stream_start,
             inference_commands::inference_stream_cancel,
             inference_commands::inference_resolve_descriptor,
+            jobs_commands::jobs_run_now,
+            jobs_commands::jobs_cancel_run,
+            jobs_commands::jobs_list_active,
+            jobs_commands::jobs_scheduler_sync,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,
