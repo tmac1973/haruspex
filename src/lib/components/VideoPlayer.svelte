@@ -10,6 +10,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { save } from '@tauri-apps/plugin-dialog';
 	import { isWebClient } from '#lib/buildFlags.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { videoHashFromUrl } from '#lib/videogen/url.ts';
 	import { clipFileName, playableClip } from '#lib/videogen/playable.ts';
@@ -42,7 +43,7 @@
 	async function saveAs() {
 		if (!hash || !loaded) return;
 		const name = clipFileName(title, mime);
-		if (isWebClient) {
+		if (isWebClient || !isTauriRuntime()) {
 			const a = document.createElement('a');
 			a.href = loaded;
 			a.download = name;

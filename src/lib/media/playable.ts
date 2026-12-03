@@ -9,6 +9,7 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { isWebClient } from '#lib/buildFlags.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 export interface PlayableMedia {
 	url: string;
@@ -34,7 +35,7 @@ export function createPlayableCache(
 	const cache = new Map<string, Promise<PlayableMedia>>();
 
 	async function readBytes(hash: string): Promise<ArrayBuffer> {
-		if (!isWebClient) return invoke<ArrayBuffer>('audio_read_bytes', { hash });
+		if (!isWebClient && isTauriRuntime()) return invoke<ArrayBuffer>('audio_read_bytes', { hash });
 		const r = await fetch(options.webSrc(hash) ?? '', { credentials: 'same-origin' });
 		if (!r.ok) throw new Error(`${options.label} not found (${r.status})`);
 		return r.arrayBuffer();

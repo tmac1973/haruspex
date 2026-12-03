@@ -6,6 +6,7 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 const WEBVIEW_EXTERNAL_TOOLS = new Set([
@@ -23,7 +24,8 @@ const WEBVIEW_EXTERNAL_TOOLS = new Set([
 	'generate_speech',
 	'generate_video',
 	'upscale_video',
-	'save_generated'
+	'save_generated',
+	'haruspex_feedback'
 ]);
 
 interface ExternalToolRequest {
@@ -57,6 +59,9 @@ async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 				interactive: true
 			});
 			const images = out.thumbDataUrl ? [out.thumbDataUrl] : [];
+			if (out.artifacts && out.artifacts.length > 0) {
+				recordExternalStepArtifacts(req.toolName, out.artifacts);
+			}
 			await rpc.core_external_tool_reply({
 				requestId: req.requestId,
 				ok: !isToolErrorResult(out.result),

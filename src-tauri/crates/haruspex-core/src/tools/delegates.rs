@@ -29,6 +29,7 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "generate_video",
     "upscale_video",
     "save_generated",
+    "haruspex_feedback",
 ];
 
 /// Outcome of executing a tool (either native Rust or external delegate).

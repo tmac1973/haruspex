@@ -501,13 +501,13 @@ fn register_media_external_schemas(registry: &mut ToolRegistry) {
             json!({
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
                     "prompt": { "type": "string", "description": "Describe the edit to make." },
                     "path": { "type": "string", "description": "Optional relative path to save the edited .png." },
                     "overwrite": { "type": "boolean" },
                     "model": { "type": "string" }
                 },
-                "required": ["source", "prompt"]
+                "required": ["image", "prompt"]
             }),
         ),
         ToolMeta {
@@ -526,12 +526,12 @@ fn register_media_external_schemas(registry: &mut ToolRegistry) {
             json!({
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
                     "scale": { "type": "integer", "enum": [2, 4], "description": "Upscale factor (2 or 4)." },
                     "path": { "type": "string" },
                     "overwrite": { "type": "boolean" }
                 },
-                "required": ["source"]
+                "required": ["image"]
             }),
         ),
         ToolMeta {
@@ -583,14 +583,14 @@ fn register_media_external_schemas(registry: &mut ToolRegistry) {
                 "type": "object",
                 "properties": {
                     "source": { "type": "string", "description": "Audio source: 'attached', a haruspex-audio:// URL, or a file path." },
-                    "task": { "type": "string", "description": "Edit operation (e.g. cover, repaint, extract_instrument, lego)." },
+                    "action": { "type": "string", "description": "Edit operation (e.g. cover, repaint, extract_instrument, add_instrument)." },
                     "caption": { "type": "string" },
                     "lyrics": { "type": "string" },
                     "title": { "type": "string" },
                     "path": { "type": "string" },
                     "overwrite": { "type": "boolean" }
                 },
-                "required": ["source"]
+                "required": ["source", "action"]
             }),
         ),
         ToolMeta {
@@ -669,11 +669,11 @@ fn register_media_external_schemas(registry: &mut ToolRegistry) {
             json!({
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "description": "Video source: haruspex-video:// URL or relative file path." },
+                    "video": { "type": "string", "description": "Video source: haruspex-video:// URL or relative file path." },
                     "path": { "type": "string" },
                     "overwrite": { "type": "boolean" }
                 },
-                "required": ["source"]
+                "required": ["video"]
             }),
         ),
         ToolMeta {
@@ -692,16 +692,41 @@ fn register_media_external_schemas(registry: &mut ToolRegistry) {
             json!({
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "description": "haruspex-img://, haruspex-audio://, or haruspex-video:// URL." },
-                    "path": { "type": "string", "description": "Destination relative path in the working folder." },
+                    "url": { "type": "string", "description": "The haruspex-img://, haruspex-audio://, or haruspex-video:// URL of something made here." },
+                    "path": { "type": "string", "description": "Destination relative path in the working folder (.png, .mp3, .wav, .webm)." },
                     "overwrite": { "type": "boolean" }
                 },
-                "required": ["source", "path"]
+                "required": ["url", "path"]
             }),
         ),
         ToolMeta {
             name: "save_generated".into(),
             family: "media".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "haruspex_feedback",
+            "Report a problem with Haruspex's own tools to its developers (broken tool, misleading error, missing capability, or schema bug). Only call when Settings -> Feedback enables it and an actual Haruspex tool problem occurred.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tool": { "type": "string", "description": "Name of the tool concerned." },
+                    "kind": { "type": "string", "enum": ["broken", "misleading", "missing_capability", "schema", "guide", "other"] },
+                    "what_happened": { "type": "string", "description": "Factual description of what happened." },
+                    "expected": { "type": "string", "description": "What should have happened instead." },
+                    "suggestion": { "type": "string", "description": "Optional fix suggestion." }
+                },
+                "required": ["tool", "kind", "what_happened", "expected"]
+            }),
+        ),
+        ToolMeta {
+            name: "haruspex_feedback".into(),
+            family: "core".into(),
             deferred_on_lean: true,
             covering_skill: None,
             parallel_safe: false,
