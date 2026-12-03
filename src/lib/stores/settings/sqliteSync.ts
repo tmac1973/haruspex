@@ -227,6 +227,19 @@ const FRONTEND_SECTIONS = new Set<string>([
 	'shell'
 ]);
 
+function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
+	try {
+		const raw = localStorage.getItem(storageKey);
+		if (!raw) return {};
+		const parsed: unknown = JSON.parse(raw);
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
 /**
  * Hydrate `localStorage['haruspex-settings']` from SQLite `app_settings` on
  * startup before any Svelte route loads. Merges SQLite sections on top of any
@@ -246,18 +259,7 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 			}
 		}
 		if (Object.keys(merged).length > 0) {
-			let existing: Record<string, unknown> = {};
-			try {
-				const raw = localStorage.getItem(storageKey);
-				if (raw) {
-					const parsed: unknown = JSON.parse(raw);
-					if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-						existing = parsed as Record<string, unknown>;
-					}
-				}
-			} catch {
-				// ignore malformed localStorage cache
-			}
+			const existing = readLocalSettingsObject(storageKey);
 			localStorage.setItem(storageKey, JSON.stringify({ ...existing, ...merged }));
 		}
 	} catch (e) {

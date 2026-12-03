@@ -160,6 +160,22 @@ export default ts.config(
 		}
 	},
 	{
+		// Refactored God-file directories: enforce line and complexity budgets as
+		// errors so these modules cannot regrow into monoliths (Phase 04).
+		files: [
+			'src/lib/stores/settings/**/*.ts',
+			'src/lib/stores/chat/**/*.ts',
+			'src/lib/stores/code/**/*.ts',
+			'src/lib/agent/tools/registry/**/*.ts'
+		],
+		ignores: ['**/*.test.ts'],
+		rules: {
+			complexity: ['error', 15],
+			'max-lines-per-function': ['error', { max: 80, skipBlankLines: true, skipComments: true }],
+			'max-lines': ['error', { max: 400, skipBlankLines: true, skipComments: true }]
+		}
+	},
+	{
 		ignores: [
 			'build/',
 			'.svelte-kit/',

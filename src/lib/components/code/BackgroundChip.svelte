@@ -4,6 +4,7 @@
 	 * them with their output and a Stop button each.
 	 */
 	import { invoke } from '@tauri-apps/api/core';
+	import { rpc } from '#lib/ipc/rpc.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { stripAnsi } from '#lib/code/commandResult.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
@@ -54,7 +55,7 @@
 				await session.stopBackground(p.id);
 				return;
 			}
-			await invoke('code_bg_stop', { id: p.id });
+			await rpc.code_bg_stop({ id: p.id });
 			await session.refreshBackground();
 		} catch (e) {
 			showToast(`Couldn't stop it: ${errMessage(e)}`, { kind: 'error' });

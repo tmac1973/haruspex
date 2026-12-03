@@ -1,0 +1,168 @@
+import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
+import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
+import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
+import type {
+	AgentStopReason,
+	CheckpointEvent,
+	SearchStep,
+	SteeringMessage
+} from '#lib/agent/loop.ts';
+import type { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
+import type { SubtaskStops } from '#lib/code/subtask.ts';
+import type { BackgroundSubtasks, CompletedSubtask } from '#lib/code/backgroundSubtasks.ts';
+import type { SessionHelperConfig } from '#lib/code/db.ts';
+import type { CodeCompaction, CodeSessionState } from '#lib/code/session.ts';
+import type { LiveTurn } from '#lib/code/liveTurn.svelte.ts';
+import type { SessionUsage } from '#lib/code/usageTotals.ts';
+import type { ShellWait } from '#lib/code/shellBridge.ts';
+import type { Prefill } from '#lib/code/fork.ts';
+import type { GitStatus } from '#lib/code/git.ts';
+import type { TurnWriteGuard } from '#lib/code/folders.ts';
+import type { SessionPr } from '#lib/code/pr.svelte.ts';
+import type { MessageStats } from '#lib/stores/chat.svelte.ts';
+
+export type CodeSessionStatus = 'idle' | 'queued' | 'running' | 'waiting-shell';
+
+/** A steering message the model was given, after the first `at` of the turn's steps. */
+export interface DeliveredSteering {
+	steer: SteeringMessage;
+	at: number;
+}
+
+/** One thing a Code session left running beside its turns. */
+export interface BackgroundWork {
+	sessionId: string;
+	kind: 'process' | 'subtask';
+	id: string;
+	label: string;
+	stop: () => void;
+}
+
+export interface ToldState {
+	openingAt: number;
+	since: number;
+	branch: string | null | undefined;
+	notes: { text: string; at: number }[];
+}
+
+export const BG_POLL_MS = 3000;
+export const BG_TOOLS = new Set(['run_command', 'command_stop']);
+export const CLEANUP_WAIT_MS = 10_000;
+
+/** Wait for `work`, but no longer than `ms` or until `cut` settles. */
+export async function waitAtMost(
+	work: Promise<unknown>,
+	ms: number,
+	cut: Promise<void>
+): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<false>((resolve) => {
+		timer = setTimeout(() => resolve(false), ms);
+	});
+	try {
+		return await Promise.race([
+			work.then(
+				() => true,
+				() => true
+			),
+			late,
+			cut.then(() => false)
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+export function imagesOf(m: ChatMessage): string[] {
+	if (typeof m.content === 'string') return [];
+	return m.content.flatMap((p) => (p.type === 'image_url' ? [p.image_url.url] : []));
+}
+
+export function userMessage(body: string, images: string[]): ChatMessage {
+	if (images.length === 0) return { role: 'user', content: body };
+	return {
+		role: 'user',
+		content: [
+			...(body ? [{ type: 'text' as const, text: body }] : []),
+			...images.map((url) => ({ type: 'image_url' as const, image_url: { url } }))
+		]
+	};
+}
+
+/** Internal mutable host interface shared between `CodeSession` and its helper modules. */
+export interface CodeSessionHost {
+	readonly id: string;
+	root: string;
+	wslDistro: string | null;
+	readonly readOnly: boolean;
+	remote: boolean;
+	worktree: string | null;
+	readonly forkedFrom: string | null;
+	forkSource: string | null | undefined;
+	folderMissing: boolean;
+	title: string;
+	backend: BackendOverride | null;
+	effort: string | null;
+	helpers: string[] | null;
+	helperConfig: SessionHelperConfig | null;
+	mcpServers: string[] | null;
+	messages: ChatMessage[];
+	messageSteps: Record<number, SearchStep[]>;
+	messageStats: Record<number, MessageStats>;
+	messageStops: Record<number, AgentStopReason>;
+	messageHistorySent: Record<number, string[]>;
+	compaction: CodeCompaction | null;
+	compacting: boolean;
+	rewinding: boolean;
+	status: CodeSessionStatus;
+	ticket: InferenceTicket | null;
+	pauseCheckpoint: CheckpointEvent | null;
+	readonly checkpointGate: CheckpointGate;
+	steering: SteeringMessage[];
+	steeringDelivered: DeliveredSteering[];
+	returnedSteering: string[];
+	returnedImages: string[];
+	background: BgProcess[];
+	shellWait: ShellWait | null;
+	prefill: Prefill | null;
+	readonly live: LiveTurn;
+	searchSteps: SearchStep[];
+	lastError: string | null;
+	saveError: string | null;
+	contextNotice: string | null;
+	usage: { promptTokens: number; completionTokens: number; contextSize: number } | null;
+	totals: SessionUsage;
+	agentsMd: AgentsMd | null;
+	projectRoot: string | null;
+	git: GitStatus | null;
+	readonly pr: SessionPr;
+	fileNotes: { text: string; at: number }[];
+	noticesSince: number;
+	branchSeenByAgent: string | null | undefined;
+	prEndTold: string | null;
+	abortController: AbortController | null;
+	readonly subtaskStops: SubtaskStops;
+	backgroundSubtasks: BackgroundSubtasks;
+	completedSubtasks: CompletedSubtask[];
+	turnGuard: TurnWriteGuard | null;
+	backgroundSubtaskCount: number;
+	saving: Promise<void>;
+	pendingCheckpoint: ChatMessage[] | null;
+	turnDone: Promise<void> | null;
+	cutCleanup: (() => void) | null;
+	named: boolean;
+	closed: boolean;
+	flushing: boolean;
+	noticesHeld: boolean;
+	bgTimer: ReturnType<typeof setTimeout> | null;
+	readonly busy: boolean;
+	snapshot(): CodeSessionState;
+	snapshotPlain<T>(value: T): T;
+	persist(): Promise<void>;
+	refreshGit(): Promise<void>;
+	refreshBackground(): Promise<void>;
+	checkFolder(): Promise<boolean>;
+	flushWatchNotifications(): Promise<void>;
+	countCall(usage: Usage, subagent?: boolean, ownModel?: boolean): void;
+}

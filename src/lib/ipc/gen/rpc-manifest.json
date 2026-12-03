@@ -51,7 +51,9 @@
       "args": null,
       "channel": null,
       "ret": "Array<TicketDto>",
-      "imports": []
+      "imports": [
+        "TicketDto"
+      ]
     },
     {
       "name": "settings_load_all",
@@ -69,7 +71,6 @@
       "ret": "SettingsSectionPayload",
       "imports": [
         "SettingsGetSectionArgs",
-        "SettingsSection",
         "SettingsSectionPayload"
       ]
     },
@@ -79,7 +80,6 @@
       "channel": null,
       "ret": "void",
       "imports": [
-        "SettingsSection",
         "SettingsUpdateSectionArgs"
       ]
     },
@@ -89,6 +89,246 @@
       "channel": null,
       "ret": "void",
       "imports": []
+    },
+    {
+      "name": "db_list_conversations",
+      "args": null,
+      "channel": null,
+      "ret": "Array<ConversationSummary>",
+      "imports": [
+        "ConversationSummary"
+      ]
+    },
+    {
+      "name": "db_search_conversations",
+      "args": "DbSearchConversationsArgs",
+      "channel": null,
+      "ret": "Array<string>",
+      "imports": [
+        "DbSearchConversationsArgs"
+      ]
+    },
+    {
+      "name": "db_get_conversation",
+      "args": "DbConversationIdArgs",
+      "channel": null,
+      "ret": "ConversationWithMessages",
+      "imports": [
+        "ConversationWithMessages",
+        "DbConversationIdArgs"
+      ]
+    },
+    {
+      "name": "db_create_conversation",
+      "args": "DbConversationTitleArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbConversationTitleArgs"
+      ]
+    },
+    {
+      "name": "db_save_message",
+      "args": "DbSaveMessageArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "DbSaveMessageArgs"
+      ]
+    },
+    {
+      "name": "db_update_last_message_steps",
+      "args": "DbUpdateLastMessageStepsArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbUpdateLastMessageStepsArgs"
+      ]
+    },
+    {
+      "name": "db_rename_conversation",
+      "args": "DbConversationTitleArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbConversationTitleArgs"
+      ]
+    },
+    {
+      "name": "db_delete_conversation",
+      "args": "DbConversationIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbConversationIdArgs"
+      ]
+    },
+    {
+      "name": "db_clear_all_conversations",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
+    },
+    {
+      "name": "db_replace_messages",
+      "args": "DbReplaceMessagesArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbReplaceMessagesArgs"
+      ]
+    },
+    {
+      "name": "db_truncate_messages",
+      "args": "DbTruncateMessagesArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "DbTruncateMessagesArgs"
+      ]
+    },
+    {
+      "name": "code_session_list",
+      "args": null,
+      "channel": null,
+      "ret": "Array<CodeSessionSummary>",
+      "imports": [
+        "CodeSessionSummary"
+      ]
+    },
+    {
+      "name": "code_session_create",
+      "args": "CodeSessionCreateArgs",
+      "channel": null,
+      "ret": "CodeSessionRow",
+      "imports": [
+        "CodeSessionCreateArgs",
+        "CodeSessionRow"
+      ]
+    },
+    {
+      "name": "code_session_load",
+      "args": "CodeSessionIdArgs",
+      "channel": null,
+      "ret": "CodeSessionRow",
+      "imports": [
+        "CodeSessionIdArgs",
+        "CodeSessionRow"
+      ]
+    },
+    {
+      "name": "code_session_save",
+      "args": "CodeSessionSaveArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeSessionSaveArgs"
+      ]
+    },
+    {
+      "name": "code_session_set_root",
+      "args": "CodeSessionSetRootArgs",
+      "channel": null,
+      "ret": "CodeSessionRow",
+      "imports": [
+        "CodeSessionRow",
+        "CodeSessionSetRootArgs"
+      ]
+    },
+    {
+      "name": "code_session_update_meta",
+      "args": "CodeSessionUpdateMetaArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeSessionUpdateMetaArgs"
+      ]
+    },
+    {
+      "name": "code_session_delete",
+      "args": "CodeSessionIdArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeSessionIdArgs"
+      ]
+    },
+    {
+      "name": "code_session_fork",
+      "args": "CodeSessionForkArgs",
+      "channel": null,
+      "ret": "CodeSessionRow",
+      "imports": [
+        "CodeSessionForkArgs",
+        "CodeSessionRow"
+      ]
+    },
+    {
+      "name": "code_checkpoint_before",
+      "args": "CodeCheckpointPathsArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeCheckpointPathsArgs"
+      ]
+    },
+    {
+      "name": "code_checkpoint_after",
+      "args": "CodeCheckpointPathsArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeCheckpointPathsArgs"
+      ]
+    },
+    {
+      "name": "code_checkpoint_plan",
+      "args": "CodeCheckpointPlanArgs",
+      "channel": null,
+      "ret": "Array<RewindFile>",
+      "imports": [
+        "CodeCheckpointPlanArgs",
+        "RewindFile"
+      ]
+    },
+    {
+      "name": "code_checkpoint_rewind",
+      "args": "CodeCheckpointRewindArgs",
+      "channel": null,
+      "ret": "RewindReport",
+      "imports": [
+        "CodeCheckpointRewindArgs",
+        "RewindReport"
+      ]
+    },
+    {
+      "name": "code_bg_status",
+      "args": "CodeBgStatusArgs",
+      "channel": null,
+      "ret": "Array<BgProcess>",
+      "imports": [
+        "BgProcess",
+        "CodeBgStatusArgs"
+      ]
+    },
+    {
+      "name": "code_bg_stop",
+      "args": "CodeBgStopArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CodeBgStopArgs"
+      ]
+    },
+    {
+      "name": "code_bg_stop_owner",
+      "args": "CodeBgStopOwnerArgs",
+      "channel": null,
+      "ret": "number",
+      "imports": [
+        "CodeBgStopOwnerArgs"
+      ]
     }
   ]
 }

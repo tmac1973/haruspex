@@ -196,217 +196,217 @@ function resolveLoadedStepLimits(rest: Record<string, unknown>, migrated: boolea
 	};
 }
 
+function loadInferenceAndKeys(parsed: Record<string, unknown>): {
+	inferenceBackend: InferenceBackendConfig;
+	apiKeys: StoredApiKey[];
+} {
+	const {
+		openrouterCatalog: legacyCatalog,
+		openrouterCatalogAt: legacyCatalogAt,
+		...storedInference
+	} = (parsed.inferenceBackend ?? {}) as Partial<InferenceBackendConfig> & {
+		openrouterCatalog?: OpenRouterModel[] | null;
+		openrouterCatalogAt?: number | null;
+	};
+	let merged: InferenceBackendConfig = { ...defaultInferenceBackend, ...storedInference };
+	if (Array.isArray(legacyCatalog) && getOpenRouterCatalog() === null) {
+		setOpenRouterCatalog(legacyCatalog, legacyCatalogAt ?? 0);
+	}
+	const parsedApiKeys: StoredApiKey[] = (parsed.apiKeys as StoredApiKey[] | undefined) ?? [];
+	let apiKeys = parsedApiKeys;
+	const legacyKeyId = (merged as Partial<LegacyRemoteFields>).remoteApiKeyId;
+	const activeKeyId = legacyKeyId ?? serverKeyId(merged, merged.remoteBaseUrl);
+	if (merged.remoteApiKey && !activeKeyId && merged.remoteBaseUrl) {
+		const migratedId = `key_migrated_${Date.now().toString(36)}`;
+		apiKeys = [...parsedApiKeys, { id: migratedId, name: 'Migrated', value: merged.remoteApiKey }];
+		merged = withServerKey(merged, merged.remoteBaseUrl, migratedId);
+	}
+	merged = migrateLegacyRemote(merged);
+	if (merged.remoteBaseUrl) merged = withServer(merged, merged.remoteBaseUrl);
+	return { inferenceBackend: merged, apiKeys };
+}
+
+function loadIntegrations(raw: unknown): IntegrationsConfig {
+	const parsed = (raw ?? {}) as Partial<IntegrationsConfig>;
+	return {
+		email: { accounts: parsed.email?.accounts ?? [] },
+		mcp: {
+			servers: (parsed.mcp?.servers ?? []).map((server) => ({
+				...server,
+				addonProjects: server.addonProjects ?? [],
+				access: { ...DEFAULT_MCP_ACCESS, ...(server.access ?? {}) }
+			}))
+		},
+		dav: { accounts: parsed.dav?.accounts ?? [] }
+	};
+}
+
+function loadProxyConfigs(parsed: Record<string, unknown>): {
+	proxy: ProxyConfig;
+	searchProxy: SearchProxyConfig;
+} {
+	const storedProxy: ProxyConfig = {
+		...defaultProxy,
+		...((parsed.proxy ?? {}) as Partial<ProxyConfig>)
+	};
+	const splitNow = parsed.searchProxy === undefined && storedProxy.mode === 'manual';
+	const proxy: ProxyConfig = splitNow ? { ...storedProxy, mode: 'none' } : storedProxy;
+	const searchProxy: SearchProxyConfig = splitNow
+		? { mode: 'manual', url: storedProxy.url, bypass: storedProxy.bypass }
+		: { ...defaultSearchProxy, ...((parsed.searchProxy ?? {}) as Partial<SearchProxyConfig>) };
+	return { proxy, searchProxy };
+}
+
+function resolveReasoningAndFileWrite(
+	parsed: Record<string, unknown>,
+	inferenceBackend: InferenceBackendConfig
+) {
+	const storedEffort =
+		(parsed.reasoningEffort as string | null | undefined) ??
+		inferenceBackend.openrouterReasoningEffort ??
+		null;
+	const reasoningEffort =
+		parsed.reasoningEffortDefaulted === true || storedEffort !== null
+			? storedEffort
+			: defaults.reasoningEffort;
+	const storedFileWrite = parsed.maxResponseTokensFileWrite as number | undefined;
+	const maxResponseTokensFileWrite =
+		parsed.maxResponseTokensFileWriteDefaulted !== true &&
+		storedFileWrite === LEGACY_MAX_RESPONSE_TOKENS_FILE_WRITE
+			? defaults.maxResponseTokensFileWrite
+			: (storedFileWrite ?? defaults.maxResponseTokensFileWrite);
+	return {
+		reasoningEffort,
+		reasoningEffortDefaulted: true,
+		maxResponseTokensFileWrite,
+		maxResponseTokensFileWriteDefaulted: true
+	};
+}
+
+function loadScalarMigrations(
+	rest: Record<string, unknown>,
+	parsed: Record<string, unknown>,
+	inferenceBackend: InferenceBackendConfig,
+	shellCodeModeDefault: unknown
+) {
+	const shellFullAccessDefault =
+		(rest.shellFullAccessDefault as boolean | undefined) ??
+		(typeof shellCodeModeDefault === 'boolean'
+			? shellCodeModeDefault
+			: defaults.shellFullAccessDefault);
+	const contextSize =
+		typeof rest.contextSize === 'number' && rest.contextSize < MIN_CONTEXT_SIZE
+			? MIN_CONTEXT_SIZE
+			: ((rest.contextSize as number | undefined) ?? defaults.contextSize);
+	const kvCacheQuant: KvCacheQuant =
+		rest.kvCacheQuant === 'q4_0' || rest.kvCacheQuant === 'q8_0' || rest.kvCacheQuant === 'f16'
+			? rest.kvCacheQuant
+			: defaults.kvCacheQuant;
+	const codeCustomSystemPrompt =
+		(rest.codeCustomSystemPrompt as string | undefined) ??
+		(rest.customSystemPrompt as string | undefined) ??
+		defaults.codeCustomSystemPrompt;
+	return {
+		contextSize,
+		kvCacheQuant,
+		codeCustomSystemPrompt,
+		shellFullAccessDefault,
+		...resolveReasoningAndFileWrite(parsed, inferenceBackend),
+		...resolveLoadedStepLimits(rest, parsed.stepLimitsMigrated === true)
+	};
+}
+
+function stringList(value: unknown): string[] {
+	return Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : [];
+}
+
+function loadMediaAndCollections(
+	rest: Record<string, unknown>,
+	parsed: Record<string, unknown>,
+	legacyVideo: {
+		videoGenBackendKind?: unknown;
+		videoGenToolchestBaseUrl?: unknown;
+		videoGenToolchestApiKeyId?: unknown;
+		videoGenToolchestModelId?: unknown;
+	}
+) {
+	const upscalersSeeded = rest.upscalersSeeded as { image?: boolean; video?: boolean } | undefined;
+	const skillsRaw = (parsed.skills ?? {}) as Partial<AppSettings['skills']>;
+	return {
+		generationServers: Array.isArray(rest.generationServers)
+			? rest.generationServers
+			: seedGenerationServers(parsed),
+		imageModels: Array.isArray(rest.imageModels)
+			? rest.imageModels
+			: imageModelsFromFields(rest as LegacyImageFields),
+		videoModels: Array.isArray(rest.videoModels)
+			? rest.videoModels
+			: videoModelsFromFields(legacyVideo as LegacyVideoFields),
+		imageUpscalers: Array.isArray(rest.imageUpscalers) ? rest.imageUpscalers : [],
+		videoUpscalers: Array.isArray(rest.videoUpscalers) ? rest.videoUpscalers : [],
+		upscalersSeeded: {
+			image: upscalersSeeded?.image === true,
+			video: upscalersSeeded?.video === true
+		},
+		codeHelpers: booleanRecord(rest.codeHelpers),
+		codeHelperConfig: jsonRecord(rest.codeHelperConfig),
+		cameras: storedCameras(rest.cameras),
+		cameraAlerts: normalizeCameraAlerts(rest.cameraAlerts),
+		videoFfmpegChoice: storedFfmpegChoice(rest),
+		videoMeltChoice: storedMeltChoice(rest),
+		videoEditor: (rest.videoEditor === 'kdenlive' ? 'kdenlive' : 'shotcut') as
+			'kdenlive' | 'shotcut',
+		cameraTrustedServers: stringList(rest.cameraTrustedServers),
+		peers: storedPeers(rest.peers),
+		refusedPeers: stringList(rest.refusedPeers),
+		cameraEventRetentionDays:
+			typeof rest.cameraEventRetentionDays === 'number' && rest.cameraEventRetentionDays >= 1
+				? rest.cameraEventRetentionDays
+				: defaults.cameraEventRetentionDays,
+		skills: {
+			...defaultSkills,
+			...skillsRaw,
+			trustedRepos: migrateTrustedRepos(skillsRaw.trustedRepos ?? {})
+		}
+	};
+}
+
 export function load(): AppSettings {
 	try {
 		const raw = localStorage.getItem(SETTINGS_KEY);
-		if (raw) {
-			const parsed = JSON.parse(raw);
-			// Deep-merge the inference backend sub-object so upgrading
-			// users don't lose their other settings when we add new
-			// fields to InferenceBackendConfig.
-			const {
-				openrouterCatalog: legacyCatalog,
-				openrouterCatalogAt: legacyCatalogAt,
-				...storedInference
-			} = (parsed.inferenceBackend ?? {}) as Partial<InferenceBackendConfig> & {
-				openrouterCatalog?: OpenRouterModel[] | null;
-				openrouterCatalogAt?: number | null;
-			};
-			let mergedInference: InferenceBackendConfig = {
-				...defaultInferenceBackend,
-				...storedInference
-			};
-			// The OpenRouter catalog used to be cached in here, so every save
-			// wrote a few hundred KB. It has its own store now; hand an old
-			// copy over rather than refetching, and the next save drops it.
-			if (Array.isArray(legacyCatalog) && getOpenRouterCatalog() === null) {
-				setOpenRouterCatalog(legacyCatalog, legacyCatalogAt ?? 0);
-			}
-			// Migrate a legacy inline remoteApiKey into the key store. If
-			// the user had a key saved before the key-store refactor and the
-			// active server has no key yet, create a "Migrated" entry and wire
-			// it up so the backend keeps working without re-entry.
-			const parsedApiKeys: StoredApiKey[] = parsed.apiKeys ?? [];
-			let apiKeys = parsedApiKeys;
-			const legacyKeyId = (mergedInference as Partial<LegacyRemoteFields>).remoteApiKeyId;
-			const activeKeyId =
-				legacyKeyId ?? serverKeyId(mergedInference, mergedInference.remoteBaseUrl);
-			if (mergedInference.remoteApiKey && !activeKeyId && mergedInference.remoteBaseUrl) {
-				const migratedId = `key_migrated_${Date.now().toString(36)}`;
-				apiKeys = [
-					...parsedApiKeys,
-					{ id: migratedId, name: 'Migrated', value: mergedInference.remoteApiKey }
-				];
-				mergedInference = withServerKey(mergedInference, mergedInference.remoteBaseUrl, migratedId);
-			}
-			// The per-config URL list, key, context and vision move into the
-			// saved-server list; then the active server is always in it, so
-			// list readers (the Jobs tab's server menu) see it.
-			mergedInference = migrateLegacyRemote(mergedInference);
-			if (mergedInference.remoteBaseUrl) {
-				mergedInference = withServer(mergedInference, mergedInference.remoteBaseUrl);
-			}
-			// Deep-merge integrations so upgrading users keep their
-			// other settings when new integration types are added.
-			const parsedIntegrations = (parsed.integrations ?? {}) as Partial<IntegrationsConfig>;
-			const mergedIntegrations: IntegrationsConfig = {
-				email: {
-					accounts: parsedIntegrations.email?.accounts ?? []
-				},
-				mcp: {
-					// `addonProjects` and `access` arrived after servers were already
-					// stored, and settings are parsed here rather than through Rust's
-					// serde defaults — so they are filled in once, here, instead of
-					// every reader having to remember they might be absent.
-					servers: (parsedIntegrations.mcp?.servers ?? []).map((server) => ({
-						...server,
-						addonProjects: server.addonProjects ?? [],
-						access: { ...DEFAULT_MCP_ACCESS, ...(server.access ?? {}) }
-					}))
-				},
-				dav: {
-					accounts: parsedIntegrations.dav?.accounts ?? []
-				}
-			};
-			const storedProxy: ProxyConfig = {
-				...defaultProxy,
-				...(parsed.proxy ?? {})
-			};
-			// One proxy used to cover everything, though it was meant for
-			// search. Installs from before the split move it to the search
-			// proxy and leave the network proxy off (its URL kept, for a
-			// user who did mean it for everything to switch back on).
-			const splitNow = parsed.searchProxy === undefined && storedProxy.mode === 'manual';
-			const mergedProxy: ProxyConfig = splitNow ? { ...storedProxy, mode: 'none' } : storedProxy;
-			const mergedSearchProxy: SearchProxyConfig = splitNow
-				? { mode: 'manual', url: storedProxy.url, bypass: storedProxy.bypass }
-				: { ...defaultSearchProxy, ...(parsed.searchProxy ?? {}) };
-			// Effort used to be OpenRouter-only, stored inside the backend
-			// config. One selector now covers every backend that publishes
-			// levels, so adopt the old value rather than silently resetting an
-			// OpenRouter user to their model's default.
-			//
-			// A stored `null` is ambiguous — it means both "never touched" and
-			// "chose Model default" — so `reasoningEffortDefaulted` marks which
-			// installs have already seen the `medium` default. Installs that
-			// predate the flag and hold no level adopt it once; a level the
-			// user actually picked (including `null` after this migration) is
-			// left alone.
-			const storedEffort: string | null =
-				parsed.reasoningEffort ?? mergedInference.openrouterReasoningEffort ?? null;
-			const alreadyDefaulted = parsed.reasoningEffortDefaulted === true;
-			const reasoningEffort =
-				alreadyDefaulted || storedEffort !== null ? storedEffort : defaults.reasoningEffort;
-			// Installs still sitting on the old file-write ceiling adopt the new
-			// one, once. A user who deliberately picks 32768 AFTER this ships
-			// keeps it, because the flag is already set by then.
-			const fileWriteDefaulted = parsed.maxResponseTokensFileWriteDefaulted === true;
-			const storedFileWrite = parsed.maxResponseTokensFileWrite;
-			const maxResponseTokensFileWrite =
-				!fileWriteDefaulted && storedFileWrite === LEGACY_MAX_RESPONSE_TOKENS_FILE_WRITE
-					? defaults.maxResponseTokensFileWrite
-					: (storedFileWrite ?? defaults.maxResponseTokensFileWrite);
-			// The Shell's Code mode became Full access, and its default was
-			// renamed with it; an install that had turned it on keeps it on.
-			// Settings → Video generation's single-instance fields seed the list
-			// once, then go.
-			const {
-				shellCodeModeDefault,
+		if (!raw) return { ...defaults };
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
+		const { inferenceBackend, apiKeys } = loadInferenceAndKeys(parsed);
+		const integrations = loadIntegrations(parsed.integrations);
+		const { proxy, searchProxy } = loadProxyConfigs(parsed);
+		const {
+			shellCodeModeDefault,
+			videoGenBackendKind,
+			videoGenToolchestBaseUrl,
+			videoGenToolchestApiKeyId,
+			videoGenToolchestModelId,
+			...rest
+		} = parsed;
+		delete rest.specialists;
+		return {
+			...defaults,
+			...rest,
+			...loadScalarMigrations(rest, parsed, inferenceBackend, shellCodeModeDefault),
+			inferenceBackend,
+			apiKeys,
+			integrations,
+			proxy,
+			searchProxy,
+			...loadMediaAndCollections(rest, parsed, {
 				videoGenBackendKind,
 				videoGenToolchestBaseUrl,
 				videoGenToolchestApiKeyId,
-				videoGenToolchestModelId,
-				...rest
-			} = parsed;
-			// Specialists were removed; an old list is dropped on the next save.
-			delete rest.specialists;
-			const shellFullAccessDefault: boolean =
-				rest.shellFullAccessDefault ??
-				(typeof shellCodeModeDefault === 'boolean'
-					? shellCodeModeDefault
-					: defaults.shellFullAccessDefault);
-			// 8K and 16K were offered once and could not hold a first message;
-			// an install still on one moves to the smallest size that can.
-			const contextSize =
-				typeof rest.contextSize === 'number' && rest.contextSize < MIN_CONTEXT_SIZE
-					? MIN_CONTEXT_SIZE
-					: (rest.contextSize ?? defaults.contextSize);
-			const kvCacheQuant: KvCacheQuant =
-				rest.kvCacheQuant === 'q4_0' || rest.kvCacheQuant === 'q8_0' || rest.kvCacheQuant === 'f16'
-					? rest.kvCacheQuant
-					: defaults.kvCacheQuant;
-			// One additional system prompt used to cover Chat and Code; each
-			// now has its own, and both start from the old one. The Shell's
-			// step limit was Settings → Code's until it got its own.
-			const codeCustomSystemPrompt: string =
-				rest.codeCustomSystemPrompt ?? rest.customSystemPrompt ?? defaults.codeCustomSystemPrompt;
-			const stepLimits = resolveLoadedStepLimits(rest, parsed.stepLimitsMigrated === true);
-			return {
-				...defaults,
-				...rest,
-				contextSize,
-				kvCacheQuant,
-				codeCustomSystemPrompt,
-				shellFullAccessDefault,
-				reasoningEffort,
-				reasoningEffortDefaulted: true,
-				maxResponseTokensFileWrite,
-				maxResponseTokensFileWriteDefaulted: true,
-				inferenceBackend: mergedInference,
-				apiKeys,
-				integrations: mergedIntegrations,
-				...stepLimits,
-				proxy: mergedProxy,
-				searchProxy: mergedSearchProxy,
-				generationServers: Array.isArray(rest.generationServers)
-					? rest.generationServers
-					: seedGenerationServers(parsed),
-				imageModels: Array.isArray(rest.imageModels)
-					? rest.imageModels
-					: imageModelsFromFields(rest as LegacyImageFields),
-				videoModels: Array.isArray(rest.videoModels)
-					? rest.videoModels
-					: videoModelsFromFields({
-							videoGenBackendKind,
-							videoGenToolchestBaseUrl,
-							videoGenToolchestApiKeyId,
-							videoGenToolchestModelId
-						}),
-				imageUpscalers: Array.isArray(rest.imageUpscalers) ? rest.imageUpscalers : [],
-				videoUpscalers: Array.isArray(rest.videoUpscalers) ? rest.videoUpscalers : [],
-				upscalersSeeded: {
-					image: rest.upscalersSeeded?.image === true,
-					video: rest.upscalersSeeded?.video === true
-				},
-				codeHelpers: booleanRecord(rest.codeHelpers),
-				codeHelperConfig: jsonRecord(rest.codeHelperConfig),
-				cameras: storedCameras(rest.cameras),
-				cameraAlerts: normalizeCameraAlerts(rest.cameraAlerts),
-				videoFfmpegChoice: storedFfmpegChoice(rest),
-				videoMeltChoice: storedMeltChoice(rest),
-				videoEditor: rest.videoEditor === 'kdenlive' ? 'kdenlive' : 'shotcut',
-				cameraTrustedServers: Array.isArray(rest.cameraTrustedServers)
-					? rest.cameraTrustedServers.filter((u: unknown) => typeof u === 'string')
-					: [],
-				peers: storedPeers(rest.peers),
-				refusedPeers: Array.isArray(rest.refusedPeers)
-					? rest.refusedPeers.filter((id: unknown) => typeof id === 'string')
-					: [],
-				cameraEventRetentionDays:
-					typeof rest.cameraEventRetentionDays === 'number' && rest.cameraEventRetentionDays >= 1
-						? rest.cameraEventRetentionDays
-						: defaults.cameraEventRetentionDays,
-				skills: {
-					...defaultSkills,
-					...(parsed.skills ?? {}),
-					trustedRepos: migrateTrustedRepos(parsed.skills?.trustedRepos ?? {})
-				}
-			};
-		}
+				videoGenToolchestModelId
+			})
+		} as AppSettings;
 	} catch {
-		// ignore
+		return { ...defaults };
 	}
-	return { ...defaults };
 }
 
 /** The trusted computers as stored, dropping any entry missing a field Rust needs. */

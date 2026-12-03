@@ -7,7 +7,14 @@
 //! manifest so frontend callers use end-to-end typed `rpc.<cmd>(...)` calls
 //! instead of untyped `invoke('...')`.
 
+use crate::code_tools::background::BgProcess;
+use crate::code_tools::checkpoints::{RewindFile, RewindReport};
+use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
+use haruspex_core::db::{
+    CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
+    ConversationWithMessages, MessageInput,
+};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use serde::Serialize;
 use serde_json::Value;
@@ -101,6 +108,208 @@ pub struct SettingsUpdateSectionArgs {
 #[allow(dead_code)]
 pub struct SettingsSectionPayload(#[ts(type = "Record<string, unknown> | null")] pub Option<Value>);
 
+// ---- Conversation & message DB command argument types ---------------------
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbSearchConversationsArgs {
+    pub query: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbConversationIdArgs {
+    pub id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbConversationTitleArgs {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbSaveMessageArgs {
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    #[ts(optional = nullable)]
+    pub tool_calls: Option<String>,
+    #[ts(optional = nullable)]
+    pub tool_call_id: Option<String>,
+    #[ts(optional = nullable)]
+    pub steps: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbUpdateLastMessageStepsArgs {
+    pub conversation_id: String,
+    #[ts(optional = nullable)]
+    pub steps: Option<String>,
+}
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct DbReplaceMessagesArgs {
+    #[ts(rename = "conversationId")]
+    pub conversation_id: String,
+    pub messages: Vec<MessageInput>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct DbTruncateMessagesArgs {
+    pub conversation_id: String,
+    #[ts(type = "number")]
+    pub keep: i64,
+}
+
+// ---- Code session, checkpoint & background process argument types ---------
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeSessionCreateArgs {
+    pub root: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+    #[ts(optional = nullable)]
+    pub backend: Option<String>,
+    #[ts(optional = nullable)]
+    pub effort: Option<String>,
+    #[ts(optional)]
+    pub worktree: Option<bool>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeSessionIdArgs {
+    pub id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeSessionSaveArgs {
+    pub id: String,
+    pub thread: String,
+    #[ts(optional = nullable)]
+    pub title: Option<String>,
+    #[ts(optional = nullable, type = "number | null")]
+    pub notices_seen_at: Option<i64>,
+    #[ts(optional = nullable)]
+    pub agent_branch: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeSessionSetRootArgs {
+    pub id: String,
+    pub root: String,
+    #[ts(optional = nullable)]
+    pub wsl_distro: Option<String>,
+}
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct CodeSessionUpdateMetaArgs {
+    pub id: String,
+    pub patch: CodeSessionMetaPatch,
+}
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct CodeSessionForkArgs {
+    pub id: String,
+    pub at: usize,
+    pub mode: CodeForkMode,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeCheckpointPathsArgs {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub turn_at: i64,
+    pub workdir: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeCheckpointPlanArgs {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub at: i64,
+    pub workdir: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeCheckpointRewindArgs {
+    pub session_id: String,
+    #[ts(type = "number")]
+    pub at: i64,
+    pub workdir: String,
+    pub restore: bool,
+    pub overwrite: Vec<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeBgStatusArgs {
+    #[ts(optional = nullable)]
+    pub owner: Option<String>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeBgStopArgs {
+    pub id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct CodeBgStopOwnerArgs {
+    pub owner: String,
+}
+
 // ---- Manifest representation & macro --------------------------------------
 
 #[derive(Debug, Serialize)]
@@ -138,23 +347,22 @@ fn ts_type_name<T: ts_rs::TS>() -> String {
 
 #[allow(dead_code)]
 fn collect_named_imports<T: ts_rs::TS + 'static>(out: &mut Vec<String>) {
-    let cfg = ts_rs::Config::default();
-    if let Some(path) = T::output_path() {
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            let name = stem.to_string();
-            if !out.contains(&name) {
-                out.push(name);
+    struct Collector<'a>(&'a mut Vec<String>);
+    impl ts_rs::TypeVisitor for Collector<'_> {
+        fn visit<U: ts_rs::TS + 'static + ?Sized>(&mut self) {
+            if let Some(path) = U::output_path() {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    let name = stem.to_string();
+                    if !self.0.contains(&name) {
+                        self.0.push(name);
+                    }
+                }
             }
+            U::visit_generics(self);
         }
     }
-    for dep in T::dependencies(&cfg) {
-        if let Some(stem) = dep.output_path.file_stem().and_then(|s| s.to_str()) {
-            let name = stem.to_string();
-            if !out.contains(&name) {
-                out.push(name);
-            }
-        }
-    }
+    use ts_rs::TypeVisitor;
+    Collector(out).visit::<T>();
 }
 
 /// Declare typed Tauri commands for `rpc-manifest.json` generation.
@@ -216,6 +424,32 @@ typed_commands! {
     settings_get_section(SettingsGetSectionArgs) -> SettingsSectionPayload;
     settings_update_section(SettingsUpdateSectionArgs) -> ();
     settings_reset_defaults() -> ();
+    db_list_conversations() -> Vec<ConversationSummary>;
+    db_search_conversations(DbSearchConversationsArgs) -> Vec<String>;
+    db_get_conversation(DbConversationIdArgs) -> ConversationWithMessages;
+    db_create_conversation(DbConversationTitleArgs) -> ();
+    db_save_message(DbSaveMessageArgs) -> f64;
+    db_update_last_message_steps(DbUpdateLastMessageStepsArgs) -> ();
+    db_rename_conversation(DbConversationTitleArgs) -> ();
+    db_delete_conversation(DbConversationIdArgs) -> ();
+    db_clear_all_conversations() -> ();
+    db_replace_messages(DbReplaceMessagesArgs) -> ();
+    db_truncate_messages(DbTruncateMessagesArgs) -> ();
+    code_session_list() -> Vec<CodeSessionSummary>;
+    code_session_create(CodeSessionCreateArgs) -> CodeSessionRow;
+    code_session_load(CodeSessionIdArgs) -> CodeSessionRow;
+    code_session_save(CodeSessionSaveArgs) -> ();
+    code_session_set_root(CodeSessionSetRootArgs) -> CodeSessionRow;
+    code_session_update_meta(CodeSessionUpdateMetaArgs) -> ();
+    code_session_delete(CodeSessionIdArgs) -> ();
+    code_session_fork(CodeSessionForkArgs) -> CodeSessionRow;
+    code_checkpoint_before(CodeCheckpointPathsArgs) -> ();
+    code_checkpoint_after(CodeCheckpointPathsArgs) -> ();
+    code_checkpoint_plan(CodeCheckpointPlanArgs) -> Vec<RewindFile>;
+    code_checkpoint_rewind(CodeCheckpointRewindArgs) -> RewindReport;
+    code_bg_status(CodeBgStatusArgs) -> Vec<BgProcess>;
+    code_bg_stop(CodeBgStopArgs) -> ();
+    code_bg_stop_owner(CodeBgStopOwnerArgs) -> u32;
 }
 
 #[cfg(test)]
