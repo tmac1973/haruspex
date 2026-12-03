@@ -206,6 +206,35 @@ impl Trust {
         ips
     }
 
+    /// Synchronous check against `AccessMode::Lan` and cached/literal `AccessMode::Trusted` hosts.
+    pub fn trusts_cached(&self, peer: IpAddr) -> bool {
+        let access = self.access();
+        let peer = match peer {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(peer),
+            v4 => v4,
+        };
+        match access.mode {
+            AccessMode::Tokens => false,
+            AccessMode::Lan => is_local_network(peer),
+            AccessMode::Trusted => {
+                let resolved = self.resolved.lock_or_recover();
+                for host in &access.trusted_hosts {
+                    let h = host.trim();
+                    if let Ok(ip) = h.parse::<IpAddr>() {
+                        if ip == peer {
+                            return true;
+                        }
+                    } else if let Some((_, ips)) = resolved.get(h) {
+                        if ips.contains(&peer) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
+    }
+
     /// Whether `peer` may connect without a token.
     pub async fn trusts(&self, peer: IpAddr) -> bool {
         let access = self.access();

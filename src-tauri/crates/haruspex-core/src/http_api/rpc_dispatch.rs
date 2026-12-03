@@ -120,11 +120,15 @@ fn require_owner(role: &Role) -> Result<(), axum::response::Response> {
 /// Dispatch `POST /api/v1/rpc/{cmd}` with strict Owner/Guest RBAC enforcement.
 pub async fn handle_rpc(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(cmd): Path<String>,
     Json(args): Json<Value>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };

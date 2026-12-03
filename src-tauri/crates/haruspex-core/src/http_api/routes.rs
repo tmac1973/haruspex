@@ -90,9 +90,9 @@ async fn auth_create_session(
     Json(body): Json<AuthSessionBody>,
 ) -> impl IntoResponse {
     let token = body.token.trim();
-    match state.auth.authenticate_token(token) {
-        Some(role) => {
-            let cookie = build_session_cookie(token, state.secure_cookies);
+    match state.auth.redeem_or_authenticate(token) {
+        Some((session_token, role)) => {
+            let cookie = build_session_cookie(&session_token, state.secure_cookies);
             (
                 StatusCode::OK,
                 [(axum::http::header::SET_COOKIE, cookie)],
@@ -118,15 +118,29 @@ async fn auth_logout(State(state): State<HttpApiState>) -> impl IntoResponse {
         .into_response()
 }
 
-async fn get_session(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    match state.auth.authenticate_headers(&headers) {
+async fn get_session(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
         Err(code) => (code, Json(json!({ "error": "Unauthorized" }))).into_response(),
     }
 }
 
-async fn get_home(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn get_home(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -393,8 +407,15 @@ async fn peer_turn(
     }
 }
 
-async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn sse_events(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -403,6 +424,14 @@ async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> im
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok());
     event_stream(state.core.events.clone(), role, last_id).into_response()
+}
+
+async fn redirect_app_to_root(uri: axum::http::Uri) -> impl IntoResponse {
+    let target = match uri.query() {
+        Some(q) if !q.is_empty() => format!("/?{q}"),
+        _ => "/".to_string(),
+    };
+    (StatusCode::FOUND, [(axum::http::header::LOCATION, target)]).into_response()
 }
 
 async fn spa_fallback(
@@ -420,6 +449,8 @@ async fn spa_fallback(
 /// Build the unified Axum HTTP/SSE router directly over `HttpApiState`.
 pub fn build_router(state: HttpApiState) -> Router {
     Router::new()
+        .route("/app", get(redirect_app_to_root))
+        .route("/app/", get(redirect_app_to_root))
         .route("/api/v1/session", get(get_session))
         .route("/api/v1/auth/session", post(auth_create_session))
         .route("/api/v1/auth/logout", post(auth_logout))

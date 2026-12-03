@@ -191,6 +191,77 @@ pub async fn start(
             identity: services.identity,
         };
         if let Some(core_state) = core_api {
+            struct OwnerTrustChecker {
+                trust: Arc<Trust>,
+                own_name: Option<Arc<str>>,
+            }
+            impl haruspex_core::http_api::PeerTrustChecker for OwnerTrustChecker {
+                fn is_trusted_peer(&self, peer_ip: IpAddr, headers: &HeaderMap) -> bool {
+                    if !self.trust.trusts_cached(peer_ip) {
+                        return false;
+                    }
+                    let host = headers
+                        .get(HOST)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let extra = self.trust.access().extra_host;
+                    host_is_ours(host, self.own_name.as_deref(), extra.as_deref())
+                }
+            }
+            struct OwnerTokenValidator {
+                clients: Arc<Clients>,
+            }
+            impl haruspex_core::http_api::TokenValidator for OwnerTokenValidator {
+                fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+                    self.clients
+                        .authenticate(candidate)
+                        .map(|_| haruspex_core::http_api::Role::Owner)
+                }
+            }
+            struct OwnerPairingRedeemer {
+                pairing: Arc<PairingCodes>,
+            }
+            impl haruspex_core::http_api::TokenRedeemer for OwnerPairingRedeemer {
+                fn redeem(
+                    &self,
+                    candidate: &str,
+                ) -> Option<(String, haruspex_core::http_api::Role)> {
+                    self.pairing
+                        .redeem(candidate)
+                        .map(|tok| (tok, haruspex_core::http_api::Role::Owner))
+                }
+            }
+
+            core_state
+                .auth
+                .set_peer_trust(Some(Arc::new(OwnerTrustChecker {
+                    trust: state.trust.clone(),
+                    own_name: state.own_name.clone(),
+                })));
+            core_state
+                .auth
+                .set_token_validator(Some(Arc::new(OwnerTokenValidator {
+                    clients: state.clients.clone(),
+                })));
+            core_state
+                .auth
+                .set_token_redeemer(Some(Arc::new(OwnerPairingRedeemer {
+                    pairing: state.pairing.clone(),
+                })));
+
+            async fn inject_peer_ip(
+                mut req: axum::extract::Request,
+                next: axum::middleware::Next,
+            ) -> Response {
+                if let Some(ConnectInfo(PeerAddr(addr))) =
+                    req.extensions().get::<ConnectInfo<PeerAddr>>().copied()
+                {
+                    req.extensions_mut()
+                        .insert(haruspex_core::http_api::PeerIp(addr.ip()));
+                }
+                next.run(req).await
+            }
+
             let legacy_meta = Router::new()
                 .route("/api/v1/health", get(health))
                 .route("/api/v1/pair", post(pair))
@@ -198,6 +269,7 @@ pub async fn start(
                 .with_state(state);
             return haruspex_core::http_api::build_router(core_state)
                 .merge(legacy_meta)
+                .layer(axum::middleware::from_fn(inject_peer_ip))
                 .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
                 .layer(axum::middleware::map_response(no_referrer));
         }

@@ -115,7 +115,7 @@
 
 	const CERT_HINT =
 		'Haruspex made its own certificate, so a browser warns the first time. Continue if the fingerprint it shows matches Settings → Remote control → Advanced → Certificate.';
-	const pageUrl = $derived(base ? `${base.replace(/\/+$/, '')}/app/` : null);
+	const pageUrl = $derived(base ? `${base.replace(/\/+$/, '')}/` : null);
 
 	async function refresh(): Promise<void> {
 		try {

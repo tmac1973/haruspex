@@ -94,5 +94,5 @@ export function ownerTrustedHosts(): Promise<TrustedHost[]> {
  * the address the API listens on.
  */
 export function pairingLink(base: string, code: string): string {
-	return `${base.replace(/\/+$/, '')}/app/#pair=${code}`;
+	return `${base.replace(/\/+$/, '')}/#pair=${code}`;
 }

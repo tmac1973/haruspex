@@ -88,6 +88,21 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 			await authenticateRemoteToken(invite);
 			return roleState;
 		}
+		const hash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity
+		const hashParams = new URLSearchParams(hash);
+		const pair = hashParams.get('pair');
+		if (pair) {
+			hashParams.delete('pair');
+			const nextHash = hashParams.toString();
+			window.history.replaceState(
+				{},
+				'',
+				url.pathname + url.search + (nextHash ? `#${nextHash}` : '')
+			);
+			await authenticateRemoteToken(pair);
+			return roleState;
+		}
 	}
 	try {
 		const res = await fetch('/api/v1/session', { credentials: 'same-origin' });
