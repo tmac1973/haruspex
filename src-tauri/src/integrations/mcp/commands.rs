@@ -69,8 +69,10 @@ pub async fn mcp_start_server(
 #[tauri::command]
 pub async fn mcp_stop_server(
     supervisor: State<'_, McpSupervisor>,
+    bridge: State<'_, std::sync::Arc<super::core_bridge::SupervisorMcpBridge>>,
     id: String,
 ) -> Result<(), String> {
+    bridge.clear_server(&id);
     supervisor.stop(&id).await
 }
 
@@ -96,9 +98,12 @@ pub async fn mcp_connection_info(
 #[tauri::command]
 pub async fn mcp_list_tools(
     supervisor: State<'_, McpSupervisor>,
+    bridge: State<'_, std::sync::Arc<super::core_bridge::SupervisorMcpBridge>>,
     id: String,
 ) -> Result<Vec<McpToolDescriptor>, String> {
-    supervisor.list_tools(&id).await
+    let tools = supervisor.list_tools(&id).await?;
+    bridge.set_server_tools(&id, &tools);
+    Ok(tools)
 }
 
 /// One `tools/call` round trip.

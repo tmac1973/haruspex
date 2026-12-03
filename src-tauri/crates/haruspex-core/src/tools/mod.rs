@@ -12,6 +12,6 @@ pub use delegates::{
     EXTERNAL_TOOL_NAMES,
 };
 pub use registry::{
-    register_default_external_schemas, NativeTool, ToolDefinition, ToolExecContext,
+    register_default_external_schemas, McpToolBridge, NativeTool, ToolDefinition, ToolExecContext,
     ToolFunctionDef, ToolMeta, ToolModeProfile, ToolPolicy, ToolRegistry,
 };

@@ -375,7 +375,7 @@ pub fn run() {
             // AppHandle, which is what lets it be driven in tests; resolving it
             // needs the handle, so it is managed here rather than in the
             // builder chain.
-            app.manage(
+            let mcp_supervisor =
                 McpSupervisor::new(orphans::registry_path(app.handle(), orphans::MCP).ok())
                     // A server may add or remove tools while it is running — Godot
                     // reveals a whole toolset when the model enables one — and the
@@ -383,8 +383,14 @@ pub fn run() {
                     // invisible until a restart.
                     .on_tools_changed(integrations::mcp::commands::spawn_tools_changed_bridge(
                         app.handle().clone(),
-                    )),
-            );
+                    ));
+            let mcp_bridge =
+                integrations::mcp::core_bridge::SupervisorMcpBridge::new(app.handle().clone());
+            app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                .tools
+                .set_mcp_bridge(mcp_bridge.clone());
+            app.manage(mcp_bridge);
+            app.manage(mcp_supervisor);
 
             // Backstop reclaim of inference slots whose holder window hung
             // without releasing or heartbeating.

@@ -84,6 +84,16 @@ pub trait NativeTool: Send + Sync {
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput;
 }
 
+/// Host-supplied bridge exposing connected MCP server tools (`mcp__<server>__<tool>`)
+/// to `haruspex-core` agent turns without coupling `haruspex-core` to Tauri or `rmcp`.
+#[async_trait]
+pub trait McpToolBridge: Send + Sync {
+    /// Synchronously return the cached tool definitions for all currently connected MCP servers.
+    fn list_tools_sync(&self) -> Vec<ToolDefinition>;
+    /// Invoke a prefixed MCP tool (`mcp__<server>__<tool>`).
+    async fn call_tool(&self, prefixed_name: &str, args: Value) -> ToolOutput;
+}
+
 /// Mode profile controlling which tool families are offered on a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -120,16 +130,27 @@ impl Default for ToolPolicy {
     }
 }
 
-/// Central registry of native Rust tools and external tool schemas.
+/// Central registry of native Rust tools, external tool schemas, and optional MCP bridge.
 #[derive(Default)]
 pub struct ToolRegistry {
     native: BTreeMap<String, Arc<dyn NativeTool>>,
     external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
+    mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_mcp_bridge(&self, bridge: Arc<dyn McpToolBridge>) {
+        if let Ok(mut guard) = self.mcp.write() {
+            *guard = Some(bridge);
+        }
+    }
+
+    fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
+        self.mcp.read().ok().and_then(|g| g.clone())
     }
 
     pub fn register_native(&mut self, tool: Arc<dyn NativeTool>) {
@@ -185,6 +206,21 @@ impl ToolRegistry {
                 }
             }
         }
+        if matches!(
+            policy.profile,
+            ToolModeProfile::Chat | ToolModeProfile::Code | ToolModeProfile::Shell
+        ) {
+            if let Some(mcp) = self.mcp_bridge() {
+                for def in mcp.list_tools_sync() {
+                    if let Some(allow) = &policy.allowlist {
+                        if !allow.contains(&def.function.name) {
+                            continue;
+                        }
+                    }
+                    out.push(def);
+                }
+            }
+        }
         out
     }
 
@@ -233,6 +269,12 @@ impl ToolRegistry {
     pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
         let mut output = if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
+        } else if name.starts_with("mcp__") {
+            if let Some(mcp) = self.mcp_bridge() {
+                mcp.call_tool(name, args).await
+            } else {
+                ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'"))
+            }
         } else if let Some(ext) = &ctx.external {
             if ext.supports(name) {
                 match ext

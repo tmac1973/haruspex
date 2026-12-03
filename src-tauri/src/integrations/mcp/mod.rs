@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod client;
 pub mod commands;
 pub mod companion;
+pub mod core_bridge;
 pub mod http;
 pub mod install;
 pub mod manifest;
