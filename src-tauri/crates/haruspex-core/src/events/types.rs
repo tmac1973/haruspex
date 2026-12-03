@@ -1,0 +1,125 @@
+//! Typed domain events emitted by `haruspex-core` onto the unified [`super::EventBus`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Every event published onto [`super::EventBus`], serialized with a `"type"` tag.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CoreEvent {
+    /// Assistant content token delta streamed during a turn.
+    TokenDelta {
+        session_id: String,
+        turn_id: String,
+        delta: String,
+        provisional: bool,
+    },
+    /// Assistant reasoning / thinking delta streamed during a turn.
+    ReasoningDelta {
+        session_id: String,
+        turn_id: String,
+        delta: String,
+    },
+    /// A new tool-calling round is starting within a turn.
+    ToolRoundStart {
+        session_id: String,
+        turn_id: String,
+        round: u32,
+    },
+    /// Tool execution lifecycle update (`running`, `progress`, `done`, `error`).
+    ToolStep {
+        session_id: String,
+        turn_id: String,
+        step_id: String,
+        tool_name: String,
+        status: String,
+        #[ts(optional = nullable)]
+        label: Option<String>,
+        #[ts(optional = nullable)]
+        detail: Option<String>,
+    },
+    /// Loop recovery / self-check nudge notice.
+    Nudge {
+        session_id: String,
+        turn_id: String,
+        reason: String,
+    },
+    /// Interactive prompt (command approval, checkpoint, user question) waiting on a client.
+    PromptRequest {
+        session_id: String,
+        prompt_id: String,
+        kind: String,
+        #[ts(type = "unknown")]
+        payload: Value,
+    },
+    /// Interactive prompt resolved by a client.
+    PromptResolved {
+        session_id: String,
+        prompt_id: String,
+    },
+    /// A turn completed (either normally or with a system stop reason).
+    TurnComplete {
+        session_id: String,
+        turn_id: String,
+        #[ts(optional = nullable)]
+        stop_reason: Option<String>,
+    },
+    /// A turn failed with a scrubbed error message.
+    TurnError {
+        session_id: String,
+        turn_id: String,
+        message: String,
+    },
+    /// Token usage update reported by the inference backend.
+    UsageUpdate {
+        session_id: String,
+        prompt_tokens: u32,
+        completion_tokens: u32,
+        total_tokens: u32,
+    },
+    /// Context trimming or compaction occurred.
+    ContextManaged {
+        session_id: String,
+        kind: String,
+        detail: String,
+    },
+    /// Background job progress update.
+    JobProgress {
+        #[ts(type = "number")]
+        job_id: i64,
+        #[ts(type = "number")]
+        run_id: i64,
+        status: String,
+        #[ts(optional = nullable)]
+        detail: Option<String>,
+    },
+    /// Local model download progress (replaces direct `AppHandle::emit("download-progress")`).
+    DownloadProgress {
+        id: String,
+        #[ts(type = "number")]
+        downloaded_bytes: u64,
+        #[ts(type = "number")]
+        total_bytes: u64,
+        percent: f64,
+        #[ts(optional = nullable)]
+        file: Option<String>,
+    },
+    /// A settings section was updated in SQLite `app_settings`.
+    SettingsChanged { section: String },
+    /// Emitted to a lagging subscriber when events were dropped from the bounded ring.
+    ResyncRequired {
+        #[ts(type = "number")]
+        last_seq: u64,
+    },
+}
+
+/// Envelope carrying a monotonically increasing sequence number alongside a [`CoreEvent`].
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct SequencedEvent {
+    #[ts(type = "number")]
+    pub seq: u64,
+    pub event: CoreEvent,
+}

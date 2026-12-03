@@ -3109,10 +3109,13 @@ dependencies = [
 name = "haruspex-core"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "base64 0.23.1",
  "chrono",
+ "futures-util",
  "log",
  "quick-xml 0.42.0",
+ "reqwest 0.13.5",
  "ring",
  "rusqlite",
  "serde",
@@ -3121,6 +3124,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "tokio",
+ "tokio-util",
  "ts-rs",
  "url",
  "uuid",

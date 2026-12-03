@@ -34,6 +34,7 @@ mod image_engine;
 mod image_gen;
 mod image_models;
 mod inference;
+mod inference_commands;
 mod inference_queue;
 mod integrations;
 mod ipc_util;
@@ -220,7 +221,11 @@ pub fn run() {
             app.manage(std::sync::Arc::new(webview_store::WebviewStore::new(
                 app.handle(),
             )));
-            app.manage(ModelManager::new(app.handle())?);
+            let event_bus = haruspex_core::events::EventBus::default();
+            inference_commands::spawn_event_bus_bridge(app.handle().clone(), event_bus.clone());
+            app.manage(event_bus.clone());
+            app.manage(inference_commands::InferenceRuntime::new());
+            app.manage(ModelManager::with_bus(app.handle(), event_bus)?);
             // Other clients' way into Code sessions (plan/archive/remote-api/): the
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");
@@ -466,6 +471,10 @@ pub fn run() {
             settings_commands::settings_get_section,
             settings_commands::settings_update_section,
             settings_commands::settings_reset_defaults,
+            inference_commands::inference_complete,
+            inference_commands::inference_stream_start,
+            inference_commands::inference_stream_cancel,
+            inference_commands::inference_resolve_descriptor,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,

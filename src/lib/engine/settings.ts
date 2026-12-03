@@ -31,6 +31,8 @@ export const SECRET_FIELDS = new Set([
 	'password',
 	// A ComfyUI call's key.
 	'api_key',
+	// A backend descriptor or per-request override's Bearer API key.
+	'apiKey',
 	// A paired client's token. An ONVIF preset's `token` is only its id, but
 	// it shares the name, and blanking it hides nothing anyone needs.
 	'token'
@@ -42,6 +44,12 @@ export const NOT_SECRETS = new Set([
 	'apiKeys',
 	// A number.
 	'maxResponseTokens',
+	// LLM token counts on stream usage and context-overflow errors, not auth tokens.
+	'prompt_tokens',
+	'completion_tokens',
+	'total_tokens',
+	'actual_tokens',
+	'limit_tokens',
 	// Names an ONVIF media profile.
 	'profileToken',
 	// An MCP server's secrets map (`SECRET_MAPS`), and the names of the ones

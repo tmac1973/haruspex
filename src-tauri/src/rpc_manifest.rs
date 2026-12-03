@@ -15,9 +15,11 @@ use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
 };
+use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 // ---- Inference queue command argument types -------------------------------
 
@@ -310,6 +312,66 @@ pub struct CodeBgStopOwnerArgs {
     pub owner: String,
 }
 
+// ---- Rust HTTP/SSE inference command argument types -----------------------
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct InferenceCompleteArgs {
+    #[ts(optional = nullable, rename = "requestId")]
+    pub request_id: Option<String>,
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    #[ts(type = "Record<string, unknown>")]
+    pub body: Value,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    #[ts(optional = nullable, rename = "tlsMode")]
+    pub tls_mode: Option<InferenceTlsMode>,
+    #[ts(optional = nullable, rename = "maxRetries")]
+    pub max_retries: Option<u32>,
+}
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct InferenceStreamStartArgs {
+    #[ts(rename = "streamId")]
+    pub stream_id: String,
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    #[ts(type = "Record<string, unknown>")]
+    pub body: Value,
+    #[ts(optional = nullable)]
+    pub model: Option<String>,
+    #[ts(optional = nullable, rename = "tlsMode")]
+    pub tls_mode: Option<InferenceTlsMode>,
+    #[ts(optional = nullable, rename = "maxRetries")]
+    pub max_retries: Option<u32>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct InferenceStreamCancelArgs {
+    pub stream_id: String,
+}
+
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct InferenceResolveDescriptorArgs {
+    #[ts(type = "Record<string, unknown>")]
+    pub input: Value,
+}
+
+/// Raw OpenAI-compatible JSON completion response returned by `inference_complete`.
+#[derive(ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct InferenceCompleteResponse(#[ts(type = "Record<string, unknown>")] pub Value);
+
 // ---- Manifest representation & macro --------------------------------------
 
 #[derive(Debug, Serialize)]
@@ -450,6 +512,10 @@ typed_commands! {
     code_bg_status(CodeBgStatusArgs) -> Vec<BgProcess>;
     code_bg_stop(CodeBgStopArgs) -> ();
     code_bg_stop_owner(CodeBgStopOwnerArgs) -> u32;
+    inference_complete(InferenceCompleteArgs) -> InferenceCompleteResponse;
+    inference_stream_start(InferenceStreamStartArgs, onChunk: Channel<StreamChunk>) -> ();
+    inference_stream_cancel(InferenceStreamCancelArgs) -> ();
+    inference_resolve_descriptor(InferenceResolveDescriptorArgs) -> BackendDescriptor;
 }
 
 #[cfg(test)]

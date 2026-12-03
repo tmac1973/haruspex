@@ -1,6 +1,12 @@
 // llama-server OpenAI-compatible API client wrapper
 import { isGeminiModel, wrapToolResultsForGemini } from '#lib/inference/geminiToolResults.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import {
+	mapInferenceError,
+	rpcChatCompleteAttempt,
+	rpcChatStreamAttempt,
+	shouldUseRustInference
+} from '#lib/inference/rpcTransport.ts';
 import type { RemoteReasoningCaps, RemoteSamplingCaps } from '#lib/stores/settings.ts';
 import { logDebug, isVerbosePayloads, previewPayload } from '#lib/debugLog.ts';
 import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
@@ -808,6 +814,52 @@ async function tryChatRequest(
  * pictures cut to that cap, which is remembered under `limitKey` for the
  * requests after it (see `imageLimit.ts`).
  */
+interface RetryState {
+	retries: number;
+	rateLimitWaits: number;
+	waitedMs: number;
+}
+
+async function waitBeforeRetry(
+	error: ApiError,
+	retryAfterMs: number | undefined,
+	state: RetryState,
+	signal: AbortSignal | undefined,
+	reqId: number,
+	label: string,
+	pinnedProvider?: string
+): Promise<void> {
+	if (pinnedProvider && error.statusCode === 429) {
+		const delay = pinnedRateLimitDelay(state.rateLimitWaits, retryAfterMs);
+		if (delay === null) {
+			throw new ApiError(rateLimitGiveUpMessage(pinnedProvider, state.waitedMs), 429);
+		}
+		state.rateLimitWaits++;
+		state.waitedMs += delay;
+		logDebug('api', `${label} request #${reqId} waiting ${delay}ms on ${pinnedProvider}`, {
+			wait: state.rateLimitWaits,
+			retryAfterMs
+		});
+		notifyRateLimitWait({
+			provider: pinnedProvider,
+			delayMs: delay,
+			wait: state.rateLimitWaits,
+			waits: PINNED_RATE_LIMIT_DELAYS_MS.length
+		});
+		await abortableDelay(delay, signal);
+		return;
+	}
+	if (state.retries >= MAX_TRANSIENT_RETRIES) throw error;
+	state.retries++;
+	const delay = RETRY_BASE_DELAY_MS * 2 ** (state.retries - 1);
+	logDebug(
+		'api',
+		`${label} request #${reqId} retry ${state.retries}/${MAX_TRANSIENT_RETRIES} after ${delay}ms`,
+		{ reason: error.message }
+	);
+	await abortableDelay(delay, signal);
+}
+
 async function sendChatRequest(
 	url: string,
 	headers: HeadersInit,
@@ -819,9 +871,7 @@ async function sendChatRequest(
 	pinnedProvider?: string
 ): Promise<Response> {
 	let init: RequestInit = { method: 'POST', headers, body: JSON.stringify(body), signal };
-	let retries = 0;
-	let rateLimitWaits = 0;
-	let waitedMs = 0;
+	const state: RetryState = { retries: 0, rateLimitWaits: 0, waitedMs: 0 };
 	let imagesCapped = false;
 	for (let attempt = 0; ; attempt++) {
 		let result: ChatTry;
@@ -838,38 +888,121 @@ async function sendChatRequest(
 			continue;
 		}
 		if ('response' in result) return result.response;
-
-		if (pinnedProvider && result.error.statusCode === 429) {
-			const delay = pinnedRateLimitDelay(rateLimitWaits, result.retryAfterMs);
-			if (delay === null) {
-				throw new ApiError(rateLimitGiveUpMessage(pinnedProvider, waitedMs), 429);
-			}
-			rateLimitWaits++;
-			waitedMs += delay;
-			logDebug('api', `${label} request #${reqId} waiting ${delay}ms on ${pinnedProvider}`, {
-				wait: rateLimitWaits,
-				retryAfterMs: result.retryAfterMs
-			});
-			notifyRateLimitWait({
-				provider: pinnedProvider,
-				delayMs: delay,
-				wait: rateLimitWaits,
-				waits: PINNED_RATE_LIMIT_DELAYS_MS.length
-			});
-			await abortableDelay(delay, signal); // rejects on abort → propagates out
-			continue;
-		}
-
-		// Exhausted all attempts on a transient failure.
-		if (retries >= MAX_TRANSIENT_RETRIES) throw result.error;
-		retries++;
-		const delay = RETRY_BASE_DELAY_MS * 2 ** (retries - 1);
-		logDebug(
-			'api',
-			`${label} request #${reqId} retry ${retries}/${MAX_TRANSIENT_RETRIES} after ${delay}ms`,
-			{ reason: result.error.message }
+		await waitBeforeRetry(
+			result.error,
+			result.retryAfterMs,
+			state,
+			signal,
+			reqId,
+			label,
+			pinnedProvider
 		);
-		await abortableDelay(delay, signal); // rejects on abort → propagates out
+	}
+}
+
+async function sendChatJsonRpc(
+	url: string,
+	headers: Record<string, string>,
+	body: Record<string, unknown>,
+	model: string | undefined,
+	signal: AbortSignal | undefined,
+	reqId: number,
+	limitKey: string,
+	pinnedProvider?: string
+): Promise<unknown> {
+	let currentBody = body;
+	const state: RetryState = { retries: 0, rateLimitWaits: 0, waitedMs: 0 };
+	let imagesCapped = false;
+	for (let attempt = 0; ; attempt++) {
+		try {
+			return await rpcChatCompleteAttempt({
+				requestId: `req-${reqId}-${attempt}`,
+				url,
+				headers,
+				body: currentBody,
+				model,
+				signal
+			});
+		} catch (e) {
+			const mapped = mapInferenceError(e);
+			if (mapped.abort) throw new DOMException('Aborted', 'AbortError');
+			const apiErr = new ApiError(mapped.message, mapped.statusCode);
+			const capped = imagesCapped ? null : withImageLimit(apiErr, currentBody, limitKey);
+			if (capped) {
+				imagesCapped = true;
+				currentBody = capped;
+				logDebug('api', `non-stream request #${reqId} resent with fewer pictures`, {
+					limit: knownImageLimit(limitKey)
+				});
+				continue;
+			}
+			if (!mapped.retriable) throw apiErr;
+			await waitBeforeRetry(
+				apiErr,
+				mapped.retryAfterMs,
+				state,
+				signal,
+				reqId,
+				'non-stream',
+				pinnedProvider
+			);
+		}
+	}
+}
+
+async function* sendChatStreamRpc(
+	url: string,
+	headers: Record<string, string>,
+	body: Record<string, unknown>,
+	model: string | undefined,
+	signal: AbortSignal | undefined,
+	reqId: number,
+	limitKey: string,
+	pinnedProvider?: string
+): AsyncGenerator<StreamChunk> {
+	let currentBody = body;
+	const state: RetryState = { retries: 0, rateLimitWaits: 0, waitedMs: 0 };
+	let imagesCapped = false;
+	for (let attempt = 0; ; attempt++) {
+		let yieldedAny = false;
+		try {
+			for await (const chunk of rpcChatStreamAttempt({
+				requestId: `stream-${reqId}-${attempt}`,
+				url,
+				headers,
+				body: currentBody,
+				model,
+				signal
+			})) {
+				yieldedAny = true;
+				yield chunk as StreamChunk;
+			}
+			return;
+		} catch (e) {
+			const mapped = mapInferenceError(e);
+			if (mapped.abort) throw new DOMException('Aborted', 'AbortError');
+			const apiErr = new ApiError(mapped.message, mapped.statusCode);
+			if (yieldedAny) throw apiErr;
+			const capped = imagesCapped ? null : withImageLimit(apiErr, currentBody, limitKey);
+			if (capped) {
+				imagesCapped = true;
+				currentBody = capped;
+				logDebug('api', `stream request #${reqId} resent with fewer pictures`, {
+					limit: knownImageLimit(limitKey)
+				});
+				continue;
+			}
+			if (!mapped.retriable) throw apiErr;
+			await waitBeforeRetry(
+				apiErr,
+				mapped.retryAfterMs,
+				state,
+				signal,
+				reqId,
+				'stream',
+				pinnedProvider
+			);
+		}
 	}
 }
 
@@ -921,21 +1054,35 @@ export async function* chatCompletionStream(
 		summarizeRequestBody(body)
 	);
 
-	const response = await sendChatRequest(
-		endpoint.url,
-		endpoint.headers,
-		body,
-		signal,
-		reqId,
-		'stream',
-		imageLimitKey(endpoint.url, endpoint.model),
-		pin?.name
-	);
-
-	if (!response.body) {
-		logDebug('api', `stream request #${reqId} no response body`);
-		throw new ApiError('No response body received');
-	}
+	const model = endpoint.isOpenRouter ? endpoint.model : undefined;
+	const streamSource = shouldUseRustInference()
+		? sendChatStreamRpc(
+				endpoint.url,
+				endpoint.headers,
+				body,
+				model,
+				signal,
+				reqId,
+				imageLimitKey(endpoint.url, endpoint.model),
+				pin?.name
+			)
+		: await (async () => {
+				const response = await sendChatRequest(
+					endpoint.url,
+					endpoint.headers,
+					body,
+					signal,
+					reqId,
+					'stream',
+					imageLimitKey(endpoint.url, endpoint.model),
+					pin?.name
+				);
+				if (!response.body) {
+					logDebug('api', `stream request #${reqId} no response body`);
+					throw new ApiError('No response body received');
+				}
+				return parseSSE(response, model);
+			})();
 
 	let chunkCount = 0;
 	let contentLen = 0;
@@ -945,8 +1092,7 @@ export async function* chatCompletionStream(
 	let lastTimings: PromptTimings | undefined;
 	let provider: string | undefined;
 	try {
-		const model = endpoint.isOpenRouter ? endpoint.model : undefined;
-		for await (const chunk of parseSSE(response, model)) {
+		for await (const chunk of streamSource) {
 			chunkCount++;
 			if (chunk.delta.content) contentLen += chunk.delta.content.length;
 			if (chunk.delta.tool_calls && chunk.delta.tool_calls.length > 0) toolCallChunks++;
@@ -1006,18 +1152,30 @@ async function chatCompletionOnce(
 		summarizeRequestBody(body)
 	);
 
-	const response = await sendChatRequest(
-		endpoint.url,
-		endpoint.headers,
-		body,
-		signal,
-		reqId,
-		'non-stream',
-		imageLimitKey(endpoint.url, endpoint.model),
-		pin?.name
-	);
-
-	const data = await response.json();
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	const data: any = shouldUseRustInference()
+		? await sendChatJsonRpc(
+				endpoint.url,
+				endpoint.headers,
+				body,
+				endpoint.isOpenRouter ? endpoint.model : undefined,
+				signal,
+				reqId,
+				imageLimitKey(endpoint.url, endpoint.model),
+				pin?.name
+			)
+		: await (
+				await sendChatRequest(
+					endpoint.url,
+					endpoint.headers,
+					body,
+					signal,
+					reqId,
+					'non-stream',
+					imageLimitKey(endpoint.url, endpoint.model),
+					pin?.name
+				)
+			).json();
 	const choice = data.choices?.[0];
 
 	if (!choice) {

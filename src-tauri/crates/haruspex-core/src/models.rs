@@ -1,0 +1,2645 @@
+use crate::events::{CoreEvent, EventBus};
+use crate::sync_util::LockExt;
+use futures_util::StreamExt;
+use log::info;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::fs;
+use tokio::sync::Mutex;
+
+const GGUF_MAGIC: [u8; 4] = [0x47, 0x47, 0x55, 0x46]; // "GGUF"
+                                                      // Reserved for future use when implementing chunked progress
+#[allow(dead_code)]
+const DOWNLOAD_CHUNK_SIZE: usize = 64 * 1024;
+
+/// Where a model's multi-token-prediction head comes from. Distinguishing
+/// these matters for VRAM: a bundled head is already inside `size_bytes`,
+/// while a sibling drafter is a whole extra file that has to be downloaded
+/// and loaded on top of the target model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum MtpSource {
+    /// No head. `--spec-type draft-mtp` must not be passed — llama-server
+    /// fails the start rather than degrading.
+    #[default]
+    None,
+    /// The head ships inside the weights file. llama-server drafts against
+    /// the target model itself, so there is no second file and no extra
+    /// weights to account for.
+    Bundled,
+    /// The head ships as a separate drafter GGUF (Unsloth publishes these
+    /// under `MTP/` for the models whose main quants don't carry one). It has
+    /// to be downloaded alongside the weights and passed via `--model-draft`,
+    /// and its weights are VRAM *on top of* `size_bytes`.
+    ///
+    /// Gemma 4 12B is the one lineup model that uses this. The drafter is
+    /// fetched with the weights, but a model downloaded before it was wired
+    /// up won't have the file — `find_mtp_draft_for_model` then returns
+    /// `None` and the server starts without the flag rather than failing.
+    Sibling {
+        filename: String,
+        url: String,
+        size_bytes: u64,
+        sha256: String,
+    },
+}
+
+impl MtpSource {
+    /// Whether `--spec-type draft-mtp` can be driven for this model at all.
+    pub fn is_supported(&self) -> bool {
+        !matches!(self, MtpSource::None)
+    }
+
+    /// VRAM the drafter's own weights occupy on top of the target model.
+    /// Zero for a bundled head, which `ModelInfo::size_bytes` already covers
+    /// — the distinction the flat `MTP_OVERHEAD_BYTES` estimate misses.
+    pub fn draft_weight_bytes(&self) -> u64 {
+        match self {
+            MtpSource::Sibling { size_bytes, .. } => *size_bytes,
+            _ => 0,
+        }
+    }
+}
+
+/// Keeps the wire shape at `mtp: boolean` while Rust carries the richer
+/// [`MtpSource`], so the frontend contract is unchanged.
+fn serialize_mtp_supported<S: serde::Serializer>(
+    source: &MtpSource,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(source.is_supported())
+}
+
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct ModelInfo {
+    pub id: String,
+    pub filename: String,
+    pub url: String,
+    pub sha256: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    pub description: String,
+    pub downloaded: bool,
+    /// True for models that are no longer part of the recommended lineup but
+    /// remain supported: still listed (when on disk), switchable, and
+    /// re-downloadable. New installs never see these unless they kept one
+    /// from a previous version.
+    pub legacy: bool,
+    /// Optional multimodal projector filename (e.g. "mmproj-F16.gguf").
+    /// When present, it is downloaded alongside the main weights and passed
+    /// to llama-server via --mmproj to enable vision support.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mmproj_filename: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mmproj_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub mmproj_size_bytes: Option<u64>,
+    /// Where this model's multi-token-prediction head comes from, if it has
+    /// one — see [`MtpSource`].
+    ///
+    /// Verified per file by reading the GGUF metadata for `blk.N.nextn.*`
+    /// tensors — the HF config declaring `mtp_num_hidden_layers` is NOT
+    /// sufficient. Qwen 3.5 9B and Qwen 3.6 27B both declare one upstream and
+    /// neither Unsloth GGUF carries it; only the 3.8 27B does (65 blocks to
+    /// the 3.6's 64).
+    ///
+    /// Serialized as the plain `mtp: boolean` it has always been: the
+    /// frontend only needs to know whether the MTP toggle applies to the
+    /// active model, not where the head lives.
+    #[serde(serialize_with = "serialize_mtp_supported")]
+    #[ts(type = "boolean")]
+    pub mtp: MtpSource,
+    /// Per-token KV-cache growth in bytes (q8_0) for this model's
+    /// full-attention layers — see the derivation note above
+    /// [`CONTEXT_LADDER`]. Declared per entry rather than matched from the
+    /// id: a new model version that matches no arm used to silently return
+    /// `None`, which disables the whole context-fit prediction.
+    ///
+    /// Rust-internal — skipped from both the wire shape and the generated TS
+    /// type, so the frontend contract is unchanged.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub kv_bytes_per_token: u64,
+    /// Bytes of MoE expert weights (`ffn_*_exps` tensors) in the GGUF, for a
+    /// mixture-of-experts model; `None` for a dense one. These are what
+    /// llama.cpp's fit moves to system RAM first, and only a few experts run
+    /// per token, so a MoE whose *other* weights fit in VRAM still runs at a
+    /// usable speed with the rest in RAM. Measured from each file's tensor
+    /// table. Rust-internal, like `kv_bytes_per_token`.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub expert_bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct DownloadProgress {
+    #[ts(type = "number")]
+    pub downloaded: u64,
+    #[ts(type = "number")]
+    pub total: u64,
+    #[ts(type = "number")]
+    pub speed_bps: u64,
+    /// Human-readable label for the current download stage
+    /// (e.g. "Downloading model", "Downloading vision projector").
+    pub stage: String,
+}
+
+// mmproj sizes and hashes from the HuggingFace API (F16 variant) —
+// the LFS oid of each file IS its sha256.
+const QWEN_4B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf";
+const QWEN_4B_MMPROJ_SIZE: u64 = 672_423_616;
+const QWEN_4B_MMPROJ_SHA256: &str =
+    "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864";
+const QWEN_9B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/mmproj-F16.gguf";
+const QWEN_9B_MMPROJ_SIZE: u64 = 918_166_080;
+const QWEN_9B_MMPROJ_SHA256: &str =
+    "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f";
+const QWEN_35B_A3B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf";
+const QWEN_35B_A3B_MMPROJ_SIZE: u64 = 899_283_680;
+const QWEN_35B_A3B_MMPROJ_SHA256: &str =
+    "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f";
+const QWEN_27B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/mmproj-F16.gguf";
+const QWEN_27B_MMPROJ_SIZE: u64 = 927_607_360;
+const QWEN_27B_MMPROJ_SHA256: &str =
+    "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45";
+// The Qwen 3.8 27B projector is a DIFFERENT file from the 3.6 one despite
+// landing within 128 bytes of the same size — reusing the constants above
+// would fail the sha check on download.
+const QWEN_38_27B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf";
+const QWEN_38_27B_MMPROJ_SIZE: u64 = 927_607_488;
+const QWEN_38_27B_MMPROJ_SHA256: &str =
+    "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e";
+
+const GEMMA4_12B_MMPROJ_URL: &str =
+    "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/mmproj-F16.gguf";
+const GEMMA4_12B_MMPROJ_SIZE: u64 = 175_115_840;
+const GEMMA4_12B_MMPROJ_SHA256: &str =
+    "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e";
+
+// The Gemma 4 12B MTP drafter, the one sibling head in the lineup. Unsloth
+// publishes three precisions under `MTP/`; Q8_0 is both the smallest and the
+// one mirrored at the repo root for `-hf` auto-discovery, which we can't use
+// (we pass local `--model` paths), so the explicit `MTP/` path is what gets
+// downloaded. A drafter is quality-tolerant — a bad draft token is rejected
+// and costs throughput, not correctness — so on a tier this VRAM-tight the
+// 465 MB Q8_0 is the right trade over the 862 MB F16/BF16.
+const GEMMA4_12B_MTP_URL: &str = "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/MTP/mtp-gemma-4-12b-it-Q8_0.gguf";
+const GEMMA4_12B_MTP_SIZE: u64 = 465_109_248;
+const GEMMA4_12B_MTP_SHA256: &str =
+    "145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b";
+
+/// sha256 for the mmproj at `url`. Keyed by URL rather than stored per
+/// registry entry because several models share one projector file.
+pub fn mmproj_sha256_for_url(url: &str) -> Option<&'static str> {
+    match url {
+        QWEN_4B_MMPROJ_URL => Some(QWEN_4B_MMPROJ_SHA256),
+        QWEN_9B_MMPROJ_URL => Some(QWEN_9B_MMPROJ_SHA256),
+        QWEN_35B_A3B_MMPROJ_URL => Some(QWEN_35B_A3B_MMPROJ_SHA256),
+        QWEN_27B_MMPROJ_URL => Some(QWEN_27B_MMPROJ_SHA256),
+        QWEN_38_27B_MMPROJ_URL => Some(QWEN_38_27B_MMPROJ_SHA256),
+        GEMMA4_12B_MMPROJ_URL => Some(GEMMA4_12B_MMPROJ_SHA256),
+        _ => None,
+    }
+}
+
+fn qwen_4b_mmproj_filename() -> String {
+    "Qwen3.5-4B-mmproj-F16.gguf".to_string()
+}
+
+fn qwen_9b_mmproj_filename() -> String {
+    "Qwen3.5-9B-mmproj-F16.gguf".to_string()
+}
+
+fn qwen_35b_a3b_mmproj_filename() -> String {
+    "Qwen3.6-35B-A3B-mmproj-F16.gguf".to_string()
+}
+
+fn qwen_27b_mmproj_filename() -> String {
+    "Qwen3.6-27B-mmproj-F16.gguf".to_string()
+}
+
+fn qwen_38_27b_mmproj_filename() -> String {
+    "Qwen3.8-27B-mmproj-F16.gguf".to_string()
+}
+
+fn gemma4_12b_mmproj_filename() -> String {
+    "Gemma4-12B-mmproj-F16.gguf".to_string()
+}
+
+/// Local name for the drafter. Normalised the same way as the projectors
+/// above: the models dir is flat, and the upstream `MTP/` prefix is lost on
+/// download, so the file is stored under a name that says which model it
+/// belongs to.
+fn gemma4_12b_mtp_filename() -> String {
+    "Gemma4-12B-MTP-Q8_0.gguf".to_string()
+}
+
+// Per-token KV-cache growth (bytes, q8_0) by model shape. Full derivation in
+// the note above `CONTEXT_LADDER`; every registry entry declares one of these.
+/// 4B and 9B: 8 full-attention layers × 4 KV heads.
+const KV_PER_TOKEN_SMALL: u64 = 17_408;
+/// Dense 27B (3.6 and 3.8 alike): 16 full-attention layers × 4 KV heads.
+const KV_PER_TOKEN_DENSE_27B: u64 = 34_816;
+/// 35B-A3B sparse MoE: 10 full-attention layers × 2 KV heads.
+const KV_PER_TOKEN_35B_A3B: u64 = 10_880;
+/// Gemma 4 12B: 48 layers, of which only 8 are full attention (the other 40
+/// are sliding-window 1024). Those 8 use a single KV head at head_dim 512:
+/// 8 × 2 × 1 × 512 = 8192 elements × 34/32 = 8704 — half the 9B's per-token
+/// cost, which is why this tier reaches the top of the context ladder.
+///
+/// NOT counted here: the sliding-window layers hold a fixed ~178 MB pool
+/// (40 × 2 × 8 × 256 × 1.0625 × 1024 window) that doesn't grow with context.
+/// It's absorbed by COMPUTE_OVERHEAD_BYTES rather than modelled per-token,
+/// which would over-charge long contexts by an order of magnitude.
+const KV_PER_TOKEN_GEMMA4_12B: u64 = 8_704;
+/// Architecture unknown — a model the user imported themselves. Makes
+/// `context_ceiling_for` report "can't predict" so the Settings cap fails open.
+const KV_PER_TOKEN_UNKNOWN: u64 = 0;
+
+/// The current recommended lineup — one model per VRAM tier, all Unsloth
+/// dynamic quants. The 16 GB and 24 GB tiers each offer two: the first entry
+/// is the tier's default (what `hardware::QUANT_BY_VRAM_MB` recommends) and
+/// the second is an opt-in alternative with a different trade.
+pub fn model_registry() -> Vec<ModelInfo> {
+    vec![
+        // < 8 GB VRAM — lightweight 4B for integrated graphics / low VRAM
+        ModelInfo {
+            id: "Qwen3.5-4B-IQ4_NL".to_string(),
+            filename: "Qwen3.5-4B-IQ4_NL.gguf".to_string(),
+            url:
+                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-IQ4_NL.gguf"
+                    .to_string(),
+            sha256: "ff5c3e9740a5aa53f04fdf3b0b8cc75da556bf8948cdb19d61c512d3a43465d9".to_string(),
+            size_bytes: 2_579_944_608,
+            description: "Qwen 3.5 4B — for integrated graphics or under 8 GB VRAM (~2.6 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_4b_mmproj_filename()),
+            mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        // 8 GB VRAM — the default recommendation
+        ModelInfo {
+            id: "Qwen3.5-9B-IQ4_NL".to_string(),
+            filename: "Qwen3.5-9B-IQ4_NL.gguf".to_string(),
+            url:
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-IQ4_NL.gguf"
+                    .to_string(),
+            sha256: "12fd6b43e298ae4c8d374e64e8c2406c252d109ead47dffb46e75be3566ed0e5".to_string(),
+            size_bytes: 5_371_028_704,
+            description: "Qwen 3.5 9B — recommended for 8 GB VRAM (~5.4 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        // 12 GB VRAM — the mid 9B, for cards that can't hold Q8
+        ModelInfo {
+            id: "Qwen3.5-9B-UD-Q6_K_XL".to_string(),
+            filename: "Qwen3.5-9B-UD-Q6_K_XL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-UD-Q6_K_XL.gguf"
+                .to_string(),
+            sha256: "33b0050fb9c19abcf815647a78464dad959a06dadaecb0b96af798669f9074d4".to_string(),
+            size_bytes: 8_756_929_760,
+            description: "Qwen 3.5 9B Q6 — recommended for 12 GB VRAM (~8.8 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        // 16 GB VRAM — Gemma 4 12B at Q6. Replaced a dense 27B at IQ3_XXS and
+        // a 26B-A4B MoE, both of which spent the tier's whole VRAM budget on
+        // parameters and left the context window starved: the 27B's KV costs
+        // 34,816 bytes/token, so it topped out at 64k even with the projector
+        // moved to system RAM. The 12B is a quarter of that per token and its
+        // projector is 175 MB rather than 1.19 GB, so this reaches the top of
+        // the context ladder with ~2.2 GB still free for the desktop.
+        ModelInfo {
+            id: "gemma-4-12b-it-UD-Q6_K_XL".to_string(),
+            filename: "gemma-4-12b-it-UD-Q6_K_XL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-UD-Q6_K_XL.gguf"
+                .to_string(),
+            sha256: "70d04059c74be85c5e709921f05acac412b8b8f24f3ee7dd07e91ddc5f4d4de8".to_string(),
+            size_bytes: 10_685_012_800,
+            description: "Gemma 4 12B Q6 — recommended for 16 GB VRAM (~11 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(gemma4_12b_mmproj_filename()),
+            mmproj_url: Some(GEMMA4_12B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(GEMMA4_12B_MMPROJ_SIZE),
+            // Verified per file: the main GGUF carries no `blk.N.nextn.*`
+            // tensors, so the head comes from Unsloth's separate drafter —
+            // the lineup's only sibling. Costs `MTP_OVERHEAD_BYTES` for the
+            // draft context plus its own 465 MB of weights when the user has
+            // MTP on, which this tier absorbs: 262144 either way, with the
+            // ~2.2 GB spare above dropping to ~1.2 GB.
+            mtp: MtpSource::Sibling {
+                filename: gemma4_12b_mtp_filename(),
+                url: GEMMA4_12B_MTP_URL.to_string(),
+                size_bytes: GEMMA4_12B_MTP_SIZE,
+                sha256: GEMMA4_12B_MTP_SHA256.to_string(),
+            },
+            kv_bytes_per_token: KV_PER_TOKEN_GEMMA4_12B,
+            expert_bytes: None,
+        },
+        // 24 GB VRAM — sparse MoE, the recommended large model
+        ModelInfo {
+            id: "Qwen3.6-35B-A3B-UD-IQ4_NL".to_string(),
+            filename: "Qwen3.6-35B-A3B-UD-IQ4_NL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-IQ4_NL.gguf"
+                .to_string(),
+            sha256: "0d17e255dc257a11f398ed4bc8d62412d8ce9ca24b3fce2947d962e4bfed5758".to_string(),
+            size_bytes: 18_040_888_288,
+            description: "Qwen 3.6 35B-A3B — fast sparse MoE, recommended for 24 GB VRAM (~18 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_35b_a3b_mmproj_filename()),
+            mmproj_url: Some(QWEN_35B_A3B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_35B_A3B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
+            expert_bytes: Some(15_474_884_608),
+        },
+        // 24 GB VRAM — dense alternative for those who want it. Was
+        // `Qwen3.8-27B-IQ4_NL` until Unsloth dropped that quant from the
+        // repo, at which point the download started 404ing; UD-IQ4_XS is the
+        // nearest surviving file and carries the same bundled MTP head.
+        ModelInfo {
+            id: "Qwen3.8-27B-UD-IQ4_XS".to_string(),
+            filename: "Qwen3.8-27B-UD-IQ4_XS.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-IQ4_XS.gguf"
+                .to_string(),
+            sha256: "40fac4050e940397dbf13087afd50f4734a11805bf9d65ef8ddd7483470e6199".to_string(),
+            size_bytes: 14_252_845_984,
+            description: "Qwen 3.8 27B — dense model for 24 GB VRAM, advanced (~14 GB)".to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
+            mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
+            expert_bytes: None,
+        },
+        // 32 GB VRAM — the same sparse MoE the 24 GB tier defaults to, but at
+        // Q5 instead of IQ4. A 32 GB card was previously handed the 24 GB pick
+        // and left ~11 GB idle; spending it on quant fidelity of the larger
+        // model beats re-quantising the smaller dense one.
+        ModelInfo {
+            id: "Qwen3.6-35B-A3B-UD-Q5_K_XL".to_string(),
+            filename: "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf"
+                .to_string(),
+            sha256: "25233af7642e3a91bd52cc4aeefdbd4a117479088e06cf1aea5b6bedb443c506".to_string(),
+            size_bytes: 26_592_508_896,
+            description: "Qwen 3.6 35B-A3B Q5 — sparse MoE, recommended for 32 GB VRAM (~27 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_35b_a3b_mmproj_filename()),
+            mmproj_url: Some(QWEN_35B_A3B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_35B_A3B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
+            expert_bytes: Some(23_903_338_496),
+        },
+        // 32 GB VRAM — dense alternative. Q4_K_XL needs this tier to breathe:
+        // on a 24 GB card it reaches the same 128k rung as UD-IQ4_XS with only
+        // ~80 MB to spare, which the backoff ladder eats on the first machine
+        // whose compute buffers run over the flat estimate.
+        ModelInfo {
+            id: "Qwen3.8-27B-UD-Q4_K_XL".to_string(),
+            filename: "Qwen3.8-27B-UD-Q4_K_XL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf"
+                .to_string(),
+            sha256: "3f227079003add2511437e5b1e94812e363385225bf6a9b47b0054a72bc8b01e".to_string(),
+            size_bytes: 17_559_178_144,
+            description: "Qwen 3.8 27B Q4 — dense model for 32 GB VRAM, advanced (~18 GB)"
+                .to_string(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
+            mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
+            expert_bytes: None,
+        },
+    ]
+}
+
+/// Models retired from the recommended lineup. Kept (with valid URLs/hashes)
+/// so users who downloaded one before upgrading keep it working, can switch
+/// back to it, and — if they delete it — can still re-download it. New
+/// installs never download these; they only surface when already on disk.
+///
+/// One exception to the "valid URL" rule is called out inline below: the
+/// Qwen 3.8 27B IQ4_NL entry's upstream file no longer exists, so it is kept
+/// only to keep an already-downloaded copy usable.
+fn legacy_registry() -> Vec<ModelInfo> {
+    vec![
+        ModelInfo {
+            id: "Qwen3.5-4B-Q4_K_M".to_string(),
+            filename: "Qwen3.5-4B-Q4_K_M.gguf".to_string(),
+            url:
+                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+                    .to_string(),
+            sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4".to_string(),
+            size_bytes: 2_740_937_888,
+            description: "Qwen 3.5 4B Q4 — legacy (~2.7 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_4b_mmproj_filename()),
+            mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        ModelInfo {
+            id: "Qwen3.5-4B-Q6_K".to_string(),
+            filename: "Qwen3.5-4B-Q6_K.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q6_K.gguf"
+                .to_string(),
+            sha256: "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66".to_string(),
+            size_bytes: 3_525_956_768,
+            description: "Qwen 3.5 4B Q6 — legacy (~3.5 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_4b_mmproj_filename()),
+            mmproj_url: Some(QWEN_4B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_4B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        ModelInfo {
+            id: "Qwen3.5-9B-Q4_K_M".to_string(),
+            filename: "Qwen3.5-9B-Q4_K_M.gguf".to_string(),
+            url:
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+                    .to_string(),
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8".to_string(),
+            size_bytes: 5_680_522_464,
+            description: "Qwen 3.5 9B Q4 — legacy (~5.7 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        ModelInfo {
+            id: "Qwen3.5-9B-Q5_K_M".to_string(),
+            filename: "Qwen3.5-9B-Q5_K_M.gguf".to_string(),
+            url:
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q5_K_M.gguf"
+                    .to_string(),
+            sha256: "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c".to_string(),
+            size_bytes: 6_577_841_376,
+            description: "Qwen 3.5 9B Q5 — legacy (~6.6 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        ModelInfo {
+            id: "Qwen3.5-9B-Q6_K".to_string(),
+            filename: "Qwen3.5-9B-Q6_K.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q6_K.gguf"
+                .to_string(),
+            sha256: "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59".to_string(),
+            size_bytes: 7_458_301_152,
+            description: "Qwen 3.5 9B Q6 — legacy (~7.5 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        ModelInfo {
+            id: "Qwen3.5-9B-Q8_0".to_string(),
+            filename: "Qwen3.5-9B-Q8_0.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q8_0.gguf"
+                .to_string(),
+            sha256: "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4".to_string(),
+            size_bytes: 9_527_502_048,
+            description: "Qwen 3.5 9B Q8 — legacy (~9.5 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        // Superseded at the 16 GB tier by the dense Qwen 3.8 27B, which
+        // fits three times the parameters in less VRAM. Kept so an existing
+        // download stays usable and switchable.
+        ModelInfo {
+            id: "Qwen3.5-9B-UD-Q8_K_XL".to_string(),
+            filename: "Qwen3.5-9B-UD-Q8_K_XL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-UD-Q8_K_XL.gguf"
+                .to_string(),
+            sha256: "2c4e08e0e72c68d8c1835a26f5be4075894df9ea5be9cc20a246517afd6a0cb6".to_string(),
+            size_bytes: 12_974_040_288,
+            description: "Qwen 3.5 9B Q8 — legacy (~13 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_9b_mmproj_filename()),
+            mmproj_url: Some(QWEN_9B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_9B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_SMALL,
+            expert_bytes: None,
+        },
+        // DEAD URL — Unsloth removed this quant from the repo, so the
+        // download 404s. Unlike every other legacy entry it cannot be
+        // re-downloaded; it stays listed purely so a user who got it while
+        // it existed (it shipped in the lineup from #199) keeps a working,
+        // switchable model. Superseded by `Qwen3.8-27B-UD-IQ4_XS`.
+        ModelInfo {
+            id: "Qwen3.8-27B-IQ4_NL".to_string(),
+            filename: "Qwen3.8-27B-IQ4_NL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-IQ4_NL.gguf"
+                .to_string(),
+            sha256: "466c6714b0eca21c032690c801391a3c1e8f464ef01bbf420b70840027590c38".to_string(),
+            size_bytes: 16_337_628_128,
+            description: "Qwen 3.8 27B IQ4_NL — legacy (~16 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_38_27b_mmproj_filename()),
+            mmproj_url: Some(QWEN_38_27B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_38_27B_MMPROJ_SIZE),
+            mtp: MtpSource::Bundled,
+            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
+            expert_bytes: None,
+        },
+        // Superseded by Qwen 3.8 27B, which is the same architecture at a
+        // near-identical footprint. Kept so a 16 GB download isn't lost.
+        ModelInfo {
+            id: "Qwen3.6-27B-IQ4_NL".to_string(),
+            filename: "Qwen3.6-27B-IQ4_NL.gguf".to_string(),
+            url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-IQ4_NL.gguf"
+                .to_string(),
+            sha256: "239658ade790aa63812407ad91f6365d845e689009f70d302a59d65e9eec584e".to_string(),
+            size_bytes: 16_071_772_384,
+            description: "Qwen 3.6 27B — legacy (~16 GB)".to_string(),
+            downloaded: false,
+            legacy: true,
+            mmproj_filename: Some(qwen_27b_mmproj_filename()),
+            mmproj_url: Some(QWEN_27B_MMPROJ_URL.to_string()),
+            mmproj_size_bytes: Some(QWEN_27B_MMPROJ_SIZE),
+            mtp: MtpSource::None,
+            kv_bytes_per_token: KV_PER_TOKEN_DENSE_27B,
+            expert_bytes: None,
+        },
+    ]
+}
+
+/// The recommended lineup plus retired models, for lookups (download,
+/// mmproj resolution) that must still resolve a legacy model by id/filename.
+pub fn full_registry() -> Vec<ModelInfo> {
+    let mut all = model_registry();
+    all.extend(legacy_registry());
+    all
+}
+
+/// Where the GGUF named `filename` gets its MTP head. Unknown filenames —
+/// anything the user imported themselves — return [`MtpSource::None`]:
+/// passing `--spec-type draft-mtp` to a model with no head fails the
+/// server's start, and we know nothing about a stranger's file.
+pub fn mtp_source_for(filename: &str) -> MtpSource {
+    full_registry()
+        .iter()
+        .find(|m| m.filename == filename)
+        .map(|m| m.mtp.clone())
+        .unwrap_or(MtpSource::None)
+}
+
+/// Whether `filename` is a sibling MTP drafter belonging to some registry
+/// entry. Matched against the registry rather than by a substring on the
+/// name, so a user's own model that happens to contain "mtp" isn't hidden.
+fn is_sibling_drafter(filename: &str) -> bool {
+    full_registry()
+        .iter()
+        .any(|m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == filename))
+}
+
+// --- Context-size recommendation ----------------------------------------
+//
+// Qwen 3.5 / 3.6 are *hybrid* attention models: per their config.json only
+// one layer in four (`full_attention_interval: 4`) is full attention with a
+// KV cache that grows with context; the other three are linear-attention
+// layers that keep a small fixed-size recurrent state. So the KV cache
+// scales with context far more slowly than a pure transformer, and the rate
+// differs per model. We pre-compute the per-token cost from each model's
+// architecture rather than parsing GGUF headers at runtime, since the set of
+// offered models is small and fixed.
+//
+// These are architecture-derived *estimates* (q8_0 KV cache — the server
+// always passes --cache-type-k/v q8_0, see `ServerConfig::build_args` —
+// batch 1). They should be calibrated against the VRAM llama-server
+// actually reports for these models; the safety margins below exist to
+// absorb that uncertainty plus the linear-attention state and
+// compute/graph buffers.
+
+/// Standard context sizes we'll recommend, ascending. 262144 is the
+/// architectural ceiling of the Qwen 3.5 / 3.6 models we ship. Also the
+/// rungs the server supervisor walks down when a start attempt fails on
+/// context/KV allocation (see `server::mod` context backoff).
+///
+/// Nothing below 32K: the system prompt and tool schemas alone take several
+/// thousand tokens, and the agent reserves up to half the window for the
+/// reply, so 8K could not hold a first message and 16K barely more. A model
+/// that can't fit 32K is better off falling back to the CPU than running in
+/// a window that refuses every turn.
+pub const CONTEXT_LADDER: &[u32] = &[32768, 65536, 131072, 262144];
+/// Floor: never recommend below this even on tight VRAM.
+pub const MIN_CONTEXT: u32 = 32768;
+/// VRAM left free for the display/compositor, driver, and fragmentation.
+const VRAM_RESERVE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Non-KV runtime cost: compute/graph buffers plus the linear-attention
+/// recurrent state (a few hundred MB across the linear layers).
+const COMPUTE_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
+/// Extra VRAM llama-server reserves for the MTP draft context when
+/// `--spec-type draft-mtp` is on. It builds a second context against the
+/// target model (`server-context.cpp`, "creating MTP draft context against
+/// the target model") and reserves for it before fitting the target.
+///
+/// Covers the draft *context* only. A sibling drafter's weights are counted
+/// separately via [`MtpSource::draft_weight_bytes`] — folding them into this
+/// constant would over-charge every bundled-head model by half a gigabyte.
+///
+/// UNCALIBRATED — a conservative placeholder, in the same spirit as the KV
+/// estimates above. Measure the reported buffer sizes with and without the
+/// flag on a 24 GB card and correct this, recording the measurement here.
+/// Erring high costs some context; erring low means recommending a size that
+/// no longer fits, which shows up as a silent walk down the backoff ladder.
+const MTP_OVERHEAD_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Optional runtime toggles that change how much VRAM is left over for the
+/// KV cache. Grouped into a struct rather than passed as positional bools:
+/// `context_ceiling_for(id, vram, true, false)` gives no hint which flag is
+/// which, and the two have opposite senses (MTP *costs* VRAM, a CPU-resident
+/// projector *frees* it).
+/// KV-cache quantization passed to `llama-server --cache-type-k / -v`.
+/// Base `ModelInfo::kv_bytes_per_token` values are measured at `q8_0` (34 bytes
+/// per 32 elements); `q4_0` packs 32 elements in 18 bytes (~half the KV VRAM,
+/// freeing huge context headroom on 8–16 GB cards for dense 27B Q2 models), and
+/// `f16` uses 64 bytes per 32 elements (full precision).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KvCacheQuant {
+    Q4_0,
+    #[default]
+    Q8_0,
+    F16,
+}
+
+impl KvCacheQuant {
+    pub fn from_str_lossy(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("q4_0") | Some("Q4_0") => Self::Q4_0,
+            Some("f16") | Some("F16") => Self::F16,
+            _ => Self::Q8_0,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Q4_0 => "q4_0",
+            Self::Q8_0 => "q8_0",
+            Self::F16 => "f16",
+        }
+    }
+
+    /// Scale a `q8_0` KV byte count to this quantization.
+    pub const fn scale_from_q8(self, q8_bytes: u64) -> u64 {
+        match self {
+            Self::Q4_0 => (q8_bytes * 18).div_ceil(34),
+            Self::Q8_0 => q8_bytes,
+            Self::F16 => (q8_bytes * 64).div_ceil(34),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FitOptions {
+    /// `--spec-type draft-mtp` is on, so llama-server reserves a second
+    /// draft context against the target model.
+    pub mtp_enabled: bool,
+    /// `--no-mmproj-offload` is on: the vision projector loads onto the CPU
+    /// backend, so its weights never occupy VRAM.
+    pub mmproj_on_cpu: bool,
+    /// System RAM llama.cpp's fit may fill with weights when the user lets
+    /// models use system RAM; 0 when they don't. See [`ram_offload_budget`].
+    pub ram_budget_bytes: u64,
+    /// Concurrent streams. Each gets the full context, so the KV cache
+    /// grows by this factor. 0 is treated as 1.
+    pub parallel: u32,
+    /// KV-cache quantization (`q8_0` default, `q4_0` half-size, `f16` full).
+    pub kv_quant: KvCacheQuant,
+}
+
+impl FitOptions {
+    /// KV-cache bytes per token of context across every stream.
+    fn kv_bytes_per_context_token(self, model: &ModelInfo) -> u64 {
+        self.kv_quant.scale_from_q8(model.kv_bytes_per_token) * self.parallel.max(1) as u64
+    }
+}
+
+impl FitOptions {
+    /// Only the MTP preference, projector on the GPU, q8_0 KV cache.
+    pub const fn with_mtp(mtp_enabled: bool) -> Self {
+        Self {
+            mtp_enabled,
+            mmproj_on_cpu: false,
+            ram_budget_bytes: 0,
+            parallel: 1,
+            kv_quant: KvCacheQuant::Q8_0,
+        }
+    }
+}
+
+// Per-token KV-cache growth in bytes (q8_0) for a model's full-attention
+// layers. Element count comes from config.json as
+// `full_attn_layers × 2 (K+V) × n_kv_head × head_dim`; q8_0 packs 32
+// elements into 34 bytes (32 one-byte quants + one f16 scale), i.e.
+// 1.0625 bytes per element:
+//   4B / 9B : 8 × 2 × 4 × 256 = 16384 elements × 34/32 = 17408
+//   27B     : 16 × 2 × 4 × 256 = 32768 elements × 34/32 = 34816
+//   35B-A3B : 10 × 2 × 2 × 256 = 10240 elements × 34/32 = 10880
+// The dense 27B figures hold for Qwen 3.8 as well as 3.6 — same 64 layers,
+// same `full_attention_interval: 4`, same 4 KV heads at head_dim 256.
+//
+// Each registry entry declares its own value (`ModelInfo::kv_bytes_per_token`,
+// one of the `KV_PER_TOKEN_*` constants). This used to be a substring match on
+// the model id, which returned `None` for any model whose version string
+// wasn't in the list — silently disabling the context-fit prediction for the
+// next model added.
+
+/// RAM kept back from offloaded weights for the OS, the app and its webview.
+const RAM_RESERVE_BYTES: u64 = 6 * 1024 * 1024 * 1024;
+
+/// System RAM llama.cpp's fit may fill with weights on a machine with
+/// `total_ram` bytes: everything but [`RAM_RESERVE_BYTES`] and the largest
+/// prompt cache we ever ask for.
+pub fn ram_offload_budget(total_ram: u64) -> u64 {
+    let cache = crate::model_fit::CACHE_RAM_MAX_MIB as u64 * 1024 * 1024;
+    total_ram.saturating_sub(RAM_RESERVE_BYTES + cache)
+}
+
+/// Largest ladder rung that fits for `model_id` in `vram_bytes` plus, when
+/// offload is on, `opts.ram_budget_bytes` of system RAM, or `None` when we
+/// can't model the fit
+/// (the model isn't in the registry, or its architecture is unknown). Accounts
+/// for the weights, vision projector, per-token KV growth, and fixed runtime
+/// overhead.
+///
+/// The predictive context cap in Settings needs to tell "doesn't fit" apart
+/// from "can't predict" so it can fail open on unknown models — hence the
+/// `Option`, unlike [`recommended_context_for`], which floors both cases to
+/// [`MIN_CONTEXT`].
+/// Everything that occupies VRAM before the first KV token: weights, the
+/// projector (unless it's pinned to the CPU), the fixed runtime reserve, and
+/// — when MTP is active — the draft context *plus a sibling drafter's own
+/// weights*. That last term is why this takes an [`MtpSource`] rather than a
+/// bool: `MTP_OVERHEAD_BYTES` covers only the second context llama-server
+/// builds, so for a separate drafter GGUF it under-counts by the whole file.
+/// Extra fixed state per additional parallel stream (hybrid linear-attention
+/// recurrent state + per-slot scratch buffers).
+const PER_EXTRA_SLOT_OVERHEAD_BYTES: u64 = 128 * 1024 * 1024;
+
+fn fixed_vram_bytes(model: &ModelInfo, opts: FitOptions) -> u64 {
+    // Both have to agree, matching how `start_server` resolves the flag.
+    let mtp_active = opts.mtp_enabled && model.mtp.is_supported();
+    // A projector pinned to the CPU backend holds no VRAM at all, so its
+    // whole footprint (0.9-1.2 GB for the models we ship) becomes KV budget.
+    let mmproj_vram = if opts.mmproj_on_cpu {
+        0
+    } else {
+        model.mmproj_size_bytes.unwrap_or(0)
+    };
+    let mtp_vram = if mtp_active {
+        MTP_OVERHEAD_BYTES + model.mtp.draft_weight_bytes()
+    } else {
+        0
+    };
+    let extra_slot_vram = opts.parallel.saturating_sub(1) as u64 * PER_EXTRA_SLOT_OVERHEAD_BYTES;
+    model.size_bytes
+        + mmproj_vram
+        + VRAM_RESERVE_BYTES
+        + COMPUTE_OVERHEAD_BYTES
+        + mtp_vram
+        + extra_slot_vram
+}
+
+pub fn context_ceiling_for_model(
+    model: &ModelInfo,
+    vram_bytes: u64,
+    opts: FitOptions,
+) -> Option<u32> {
+    // 0 = architecture unknown (an imported model whose GGUF header lacked KV geometry): fail open.
+    if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
+        return None;
+    }
+    let kv_per_tok = opts.kv_bytes_per_context_token(model);
+    let fixed = fixed_vram_bytes(model, opts);
+    // With offload on, llama.cpp's fit moves MoE experts first and then whole
+    // layers, each taking its share of the KV cache with it. So what bounds
+    // the context is the two pools together; how fast it runs is the user's
+    // trade, which they made by opting in.
+    let budget = vram_bytes + opts.ram_budget_bytes;
+    if budget <= fixed {
+        return Some(MIN_CONTEXT);
+    }
+    let max_ctx_fit = ((budget - fixed) / kv_per_tok) as u32;
+    Some(
+        CONTEXT_LADDER
+            .iter()
+            .rev()
+            .find(|&&rung| rung <= max_ctx_fit)
+            .copied()
+            .unwrap_or(MIN_CONTEXT),
+    )
+}
+
+pub fn context_ceiling_for(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
+    let registry = full_registry();
+    let model = registry.iter().find(|m| m.id == model_id)?;
+    context_ceiling_for_model(model, vram_bytes, opts)
+}
+
+/// [`context_ceiling_for`], but `None` when `model_id` doesn't fit in
+/// `vram_bytes` with even [`MIN_CONTEXT`] (or can't be sized), rather than
+/// flooring to it: for offering a model only where it will load.
+pub fn context_if_fits(model_id: &str, vram_bytes: u64, opts: FitOptions) -> Option<u32> {
+    let registry = full_registry();
+    let model = registry.iter().find(|m| m.id == model_id)?;
+    if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN {
+        return None;
+    }
+    let need =
+        fixed_vram_bytes(model, opts) + MIN_CONTEXT as u64 * opts.kv_bytes_per_context_token(model);
+    if vram_bytes < need {
+        return None;
+    }
+    context_ceiling_for(model_id, vram_bytes, opts)
+}
+
+/// Largest ladder rung at which MoE `model_id` runs with *only its experts*
+/// in system RAM: everything else — attention, shared weights, projector, KV
+/// cache — stays in `vram_bytes`, and the experts fit in `ram_budget_bytes`.
+/// That is the layout where offload costs little speed, since each token
+/// reads only a few experts. `None` for a dense or unknown model, or when
+/// either pool is too small for even [`MIN_CONTEXT`].
+pub fn expert_offload_context(
+    model_id: &str,
+    vram_bytes: u64,
+    ram_budget_bytes: u64,
+    opts: FitOptions,
+) -> Option<u32> {
+    let registry = full_registry();
+    let model = registry.iter().find(|m| m.id == model_id)?;
+    let experts = model.expert_bytes?;
+    if model.kv_bytes_per_token == KV_PER_TOKEN_UNKNOWN || experts > ram_budget_bytes {
+        return None;
+    }
+    let fixed = fixed_vram_bytes(model, opts).saturating_sub(experts);
+    let max_ctx_fit = vram_bytes.saturating_sub(fixed) / opts.kv_bytes_per_context_token(model);
+    CONTEXT_LADDER
+        .iter()
+        .rev()
+        .find(|&&rung| rung as u64 <= max_ctx_fit)
+        .copied()
+}
+
+/// Largest standard context size for `model_id` that should fit in
+/// `vram_bytes`. Returns [`MIN_CONTEXT`] when the model is unknown or VRAM is
+/// too tight to model meaningfully.
+pub fn recommended_context_for(model_id: &str, vram_bytes: u64, opts: FitOptions) -> u32 {
+    context_ceiling_for(model_id, vram_bytes, opts).unwrap_or(MIN_CONTEXT)
+}
+
+pub struct ModelManager {
+    models_dir: PathBuf,
+    cancel_flag: Arc<Mutex<bool>>,
+    /// What is downloading now, if anything. See [`ModelManager::begin_download`].
+    active: Arc<std::sync::Mutex<Option<String>>>,
+    bus: EventBus,
+}
+
+/// Optional progress sink called alongside [`EventBus`] publication.
+pub type ProgressSink<'a> = &'a (dyn Fn(DownloadProgress) + Send + Sync);
+
+fn publish_progress(
+    bus: Option<&EventBus>,
+    sink: Option<ProgressSink<'_>>,
+    id: &str,
+    file: Option<&str>,
+    progress: DownloadProgress,
+) {
+    if let Some(bus) = bus {
+        let percent = if progress.total > 0 {
+            (progress.downloaded as f64 / progress.total as f64) * 100.0
+        } else {
+            0.0
+        };
+        bus.publish(CoreEvent::DownloadProgress {
+            id: id.to_string(),
+            downloaded_bytes: progress.downloaded,
+            total_bytes: progress.total,
+            percent,
+            file: file.map(str::to_string),
+        });
+    }
+    if let Some(sink) = sink {
+        sink(progress);
+    }
+}
+
+/// Holds the download slot; frees it when dropped — done, failed or cancelled.
+pub struct ActiveDownload {
+    slot: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl Drop for ActiveDownload {
+    fn drop(&mut self) {
+        *self.slot.lock_or_recover() = None;
+    }
+}
+
+/// Take the one download slot for `key`, or say what holds it.
+///
+/// One download at a time: the cancel flag and the progress events are shared,
+/// so two at once could not be told apart or cancelled separately — and two of
+/// the SAME model would both append to one `.partial`, corrupting it. That
+/// happened as soon as Settings could be left and reopened mid-download, which
+/// forgets the first and offers the button again.
+fn take_slot(
+    slot: &Arc<std::sync::Mutex<Option<String>>>,
+    key: &str,
+) -> Result<ActiveDownload, String> {
+    let mut held = slot.lock_or_recover();
+    if let Some(other) = held.as_deref() {
+        return Err(if other == key {
+            "This model is already downloading.".to_string()
+        } else {
+            format!("Another download is running ({other}) — wait for it or cancel it.")
+        });
+    }
+    *held = Some(key.to_string());
+    Ok(ActiveDownload {
+        slot: Arc::clone(slot),
+    })
+}
+
+/// Total expected size for a (possibly resumed) download. When resuming, the
+/// server's `Content-Length` covers only the *remaining* bytes, so add what's
+/// already on disk; fall back to the registry's expected size when the server
+/// omits `Content-Length`.
+fn resume_total_size(existing_size: u64, content_length: Option<u64>, expected_size: u64) -> u64 {
+    if existing_size > 0 {
+        existing_size + content_length.unwrap_or(expected_size.saturating_sub(existing_size))
+    } else {
+        content_length.unwrap_or(expected_size)
+    }
+}
+
+/// Bytes/sec for the current session — excludes the pre-existing resumed
+/// bytes so a resumed download doesn't report an inflated initial speed.
+fn download_speed_bps(downloaded: u64, existing_size: u64, elapsed_secs: f64) -> u64 {
+    if elapsed_secs > 0.0 {
+        (downloaded.saturating_sub(existing_size) as f64 / elapsed_secs) as u64
+    } else {
+        0
+    }
+}
+
+/// One file of a [`ModelManager::download_set`]: where it comes from, where
+/// it goes, and what it must hash to.
+pub struct VerifiedFile<'a> {
+    pub url: &'a str,
+    pub dir: &'a Path,
+    pub filename: &'a str,
+    pub size_bytes: u64,
+    pub sha256: &'a str,
+}
+
+/// Build a [`ModelInfo`] for a user-imported `.gguf` on disk by reading its
+/// GGUF header metadata (architecture, KV geometry, bundled MTP).
+pub fn imported_model_info(path: &Path) -> ModelInfo {
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let id = filename
+        .strip_suffix(".gguf")
+        .or_else(|| filename.strip_suffix(".GGUF"))
+        .unwrap_or(&filename)
+        .to_string();
+    let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    let meta = crate::gguf::read_metadata(path);
+    let (description, mtp, kv_bytes_per_token) = match meta {
+        Some(m) => (
+            m.summary_description(),
+            if m.has_mtp() {
+                MtpSource::Bundled
+            } else {
+                MtpSource::None
+            },
+            m.kv_bytes_per_token_q8().unwrap_or(KV_PER_TOKEN_UNKNOWN),
+        ),
+        None => (
+            "Imported model".to_string(),
+            MtpSource::None,
+            KV_PER_TOKEN_UNKNOWN,
+        ),
+    };
+    ModelInfo {
+        id,
+        filename,
+        url: String::new(),
+        sha256: String::new(),
+        size_bytes,
+        description,
+        downloaded: true,
+        legacy: false,
+        mmproj_filename: None,
+        mmproj_url: None,
+        mmproj_size_bytes: None,
+        mtp,
+        kv_bytes_per_token,
+        expert_bytes: None,
+    }
+}
+
+impl ModelManager {
+    pub fn new(models_dir: PathBuf, bus: EventBus) -> Self {
+        Self {
+            models_dir,
+            cancel_flag: Arc::new(Mutex::new(false)),
+            active: Arc::new(std::sync::Mutex::new(None)),
+            bus,
+        }
+    }
+
+    pub fn event_bus(&self) -> &EventBus {
+        &self.bus
+    }
+
+    /// Take the download slot for `key` (`llm:<id>`, `image:<id>`, `comfy:<family>`).
+    pub fn begin_download(&self, key: &str) -> Result<ActiveDownload, String> {
+        take_slot(&self.active, key)
+    }
+
+    /// What is downloading now, for a screen opened after the download began.
+    pub fn active_download(&self) -> Option<String> {
+        self.active.lock_or_recover().clone()
+    }
+
+    pub fn models_dir(&self) -> &Path {
+        &self.models_dir
+    }
+
+    pub async fn ensure_models_dir(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.models_dir)
+            .await
+            .map_err(|e| format!("Failed to create models directory: {}", e))
+    }
+
+    /// The current lineup plus any legacy models and user-imported GGUFs on
+    /// disk. Legacy models that aren't downloaded are also included (so the UI
+    /// can offer to re-download them behind a "show legacy" affordance); the
+    /// `legacy` and `downloaded` flags let the frontend decide what to show.
+    pub async fn list_models(&self) -> Vec<ModelInfo> {
+        let mut registry = full_registry();
+        for model in &mut registry {
+            let path = self.models_dir.join(&model.filename);
+            model.downloaded = path.exists();
+        }
+        // Surface user-imported standalone GGUFs with real header metadata so
+        // they appear in Settings → Models alongside catalog models.
+        let mut imported = Vec::new();
+        if let Ok(mut entries) = fs::read_dir(&self.models_dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let is_standalone = name.ends_with(".gguf")
+                    && !name.ends_with(".partial")
+                    && !name.contains("mmproj")
+                    && !is_sibling_drafter(&name);
+                if is_standalone && !registry.iter().any(|m| m.filename == name) {
+                    imported.push(imported_model_info(&entry.path()));
+                }
+            }
+        }
+        imported.sort_by(|a, b| a.filename.cmp(&b.filename));
+        registry.extend(imported);
+        registry
+    }
+
+    #[allow(dead_code)]
+    pub async fn list_downloaded(&self) -> Vec<String> {
+        let mut downloaded = Vec::new();
+        if let Ok(mut entries) = fs::read_dir(&self.models_dir).await {
+            while let Ok(Some(entry)) = entries.next_entry().await {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.ends_with(".gguf") {
+                    downloaded.push(name);
+                }
+            }
+        }
+        downloaded
+    }
+
+    #[allow(dead_code)]
+    pub fn get_model_path(&self, filename: &str) -> PathBuf {
+        self.models_dir.join(filename)
+    }
+
+    pub fn find_any_model(&self) -> Option<PathBuf> {
+        if let Ok(entries) = std::fs::read_dir(&self.models_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                // Skip partial downloads, mmproj files, and MTP drafters —
+                // none are standalone models. `read_dir` order is arbitrary,
+                // so without the drafter check this could hand back a 465 MB
+                // draft head as "the model" and start the server on it.
+                if name.ends_with(".gguf")
+                    && !name.ends_with(".partial")
+                    && !name.contains("mmproj")
+                    && !is_sibling_drafter(&name)
+                {
+                    return Some(entry.path());
+                }
+            }
+        }
+        None
+    }
+
+    /// Given a path to a downloaded model weights file, return the path to
+    /// its multimodal projector file if one exists on disk. Returns None if
+    /// the model has no mmproj or the mmproj file is not present.
+    pub fn find_mmproj_for_model(&self, model_path: &Path) -> Option<PathBuf> {
+        let model_filename = model_path.file_name()?.to_string_lossy().to_string();
+        let registry = full_registry();
+        let entry = registry.iter().find(|m| m.filename == model_filename)?;
+        let mmproj_filename = entry.mmproj_filename.as_ref()?;
+        let mmproj_path = self.models_dir.join(mmproj_filename);
+        if mmproj_path.exists() {
+            Some(mmproj_path)
+        } else {
+            None
+        }
+    }
+
+    /// Path to the sibling MTP drafter for `model_path`, when the model uses
+    /// one and it's actually on disk. `None` for a bundled head (nothing to
+    /// pass) and for a model whose drafter hasn't been downloaded — the
+    /// caller must then leave `--spec-type draft-mtp` off, since llama.cpp
+    /// only auto-discovers the sibling for `-hf` downloads, never for the
+    /// local `--model` paths we pass.
+    pub fn find_mtp_draft_for_model(&self, model_path: &Path) -> Option<PathBuf> {
+        let model_filename = model_path.file_name()?.to_string_lossy().to_string();
+        let MtpSource::Sibling { filename, .. } = mtp_source_for(&model_filename) else {
+            return None;
+        };
+        let draft_path = self.models_dir.join(filename);
+        draft_path.exists().then_some(draft_path)
+    }
+
+    /// Core resumable download: streams `url` into `partial_path` (resuming from
+    /// any bytes already there when the server honors a `Range` request), emits
+    /// throttled `download-progress` events tagged `stage_label`, optionally
+    /// verifies a SHA-256 over the completed file, then atomically renames it to
+    /// `final_path`.
+    ///
+    /// Callers own the "already downloaded" short-circuit, creating the
+    /// destination directory, and resetting `cancel_flag` before the call.
+    /// `sha_check`, when `Some((hex, ui_label))`, is verified *before* the
+    /// rename so a corrupt partial is never promoted to the final path.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn download_to_partial(
+        &self,
+        client: &reqwest::Client,
+        sink: Option<ProgressSink<'_>>,
+        url: &str,
+        partial_path: &Path,
+        final_path: &Path,
+        expected_size: u64,
+        stage_label: &str,
+        sha_check: Option<(&str, &str)>,
+    ) -> Result<(), String> {
+        let existing_size = if partial_path.exists() {
+            fs::metadata(partial_path)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+
+        info!("{}: resume from {} bytes", stage_label, existing_size);
+
+        let mut request = client.get(url);
+        if existing_size > 0 {
+            request = request.header("Range", format!("bytes={}-", existing_size));
+        }
+
+        let response = request
+            .send()
+            .await
+            .map_err(|e| format!("Download failed: {}", e))?;
+
+        if !response.status().is_success() && response.status().as_u16() != 206 {
+            return Err(format!(
+                "Download failed with status: {}",
+                response.status()
+            ));
+        }
+
+        // Only treat this as a resume when the server actually honored the
+        // Range header (206). A 200 means it's sending the whole file —
+        // appending that to the partial would silently corrupt it (and the
+        // corrupt file would pass the 4-byte GGUF magic check).
+        let resumed = existing_size > 0 && response.status().as_u16() == 206;
+        if existing_size > 0 && !resumed {
+            info!(
+                "{}: server ignored Range (status {}), restarting from zero",
+                stage_label,
+                response.status()
+            );
+        }
+        let base_offset = if resumed { existing_size } else { 0 };
+
+        let total_size = resume_total_size(base_offset, response.content_length(), expected_size);
+
+        let mut open_opts = tokio::fs::OpenOptions::new();
+        open_opts.create(true);
+        if resumed {
+            open_opts.append(true);
+        } else {
+            open_opts.write(true).truncate(true);
+        }
+        let mut file = open_opts
+            .open(partial_path)
+            .await
+            .map_err(|e| format!("Failed to open file: {}", e))?;
+
+        let mut downloaded = base_offset;
+        let start_time = std::time::Instant::now();
+        let mut last_progress_time = start_time;
+
+        let download_id = self
+            .active_download()
+            .unwrap_or_else(|| stage_label.to_string());
+        let file_name = final_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string());
+
+        use tokio::io::AsyncWriteExt;
+        let mut stream = response.bytes_stream();
+
+        while let Some(chunk_result) = StreamExt::next(&mut stream).await {
+            {
+                let cancel = self.cancel_flag.lock().await;
+                if *cancel {
+                    drop(file);
+                    info!("{}: cancelled", stage_label);
+                    return Err("Download cancelled".to_string());
+                }
+            }
+
+            let chunk = chunk_result.map_err(|e| format!("Download error: {}", e))?;
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| format!("Write error: {}", e))?;
+
+            downloaded += chunk.len() as u64;
+
+            let now = std::time::Instant::now();
+            if now.duration_since(last_progress_time).as_millis() >= 100 {
+                let elapsed = now.duration_since(start_time).as_secs_f64();
+                publish_progress(
+                    Some(&self.bus),
+                    sink,
+                    &download_id,
+                    file_name.as_deref(),
+                    DownloadProgress {
+                        downloaded,
+                        total: total_size,
+                        speed_bps: download_speed_bps(downloaded, base_offset, elapsed),
+                        stage: stage_label.to_string(),
+                    },
+                );
+                last_progress_time = now;
+            }
+        }
+
+        file.flush()
+            .await
+            .map_err(|e| format!("Flush error: {}", e))?;
+        drop(file);
+
+        let elapsed = start_time.elapsed().as_secs_f64();
+        publish_progress(
+            Some(&self.bus),
+            sink,
+            &download_id,
+            file_name.as_deref(),
+            DownloadProgress {
+                downloaded,
+                total: total_size,
+                speed_bps: download_speed_bps(downloaded, base_offset, elapsed),
+                stage: stage_label.to_string(),
+            },
+        );
+
+        if let Some((expected_sha, verify_label)) = sha_check {
+            info!("{}: verifying SHA256...", stage_label);
+            verify_sha256(
+                partial_path,
+                expected_sha,
+                Some(&self.bus),
+                sink,
+                &download_id,
+                file_name.as_deref(),
+                verify_label,
+            )
+            .await?;
+        }
+
+        fs::rename(partial_path, final_path)
+            .await
+            .map_err(|e| format!("Failed to finalize download: {}", e))?;
+
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_file(
+        &self,
+        client: &reqwest::Client,
+        sink: Option<ProgressSink<'_>>,
+        url: &str,
+        filename: &str,
+        expected_size: u64,
+        stage_label: &str,
+    ) -> Result<(PathBuf, bool), String> {
+        self.ensure_models_dir().await?;
+        let final_path = self.models_dir.join(filename);
+        let partial_path = self.models_dir.join(format!("{}.partial", filename));
+
+        if final_path.exists() {
+            info!("{} already downloaded: {}", stage_label, filename);
+            return Ok((final_path, false));
+        }
+
+        self.download_to_partial(
+            client,
+            sink,
+            url,
+            &partial_path,
+            &final_path,
+            expected_size,
+            stage_label,
+            None,
+        )
+        .await?;
+
+        info!("{} download complete: {}", stage_label, filename);
+        Ok((final_path, true))
+    }
+
+    pub async fn download_model(
+        &self,
+        client: &reqwest::Client,
+        sink: Option<ProgressSink<'_>>,
+        model_id: &str,
+    ) -> Result<PathBuf, String> {
+        let registry = full_registry();
+        let model = registry
+            .iter()
+            .find(|m| m.id == model_id)
+            .ok_or_else(|| format!("Unknown model: {}", model_id))?
+            .clone();
+
+        self.reset_cancel().await;
+        let dl_key = format!("llm:{model_id}");
+
+        let (final_path, fetched) = self
+            .download_file(
+                client,
+                sink,
+                &model.url,
+                &model.filename,
+                model.size_bytes,
+                "Downloading model",
+            )
+            .await?;
+
+        if fetched && !model.sha256.is_empty() {
+            info!("Verifying SHA256...");
+            verify_sha256(
+                &final_path,
+                &model.sha256,
+                Some(&self.bus),
+                sink,
+                &dl_key,
+                Some(&model.filename),
+                "Verifying model",
+            )
+            .await?;
+        }
+
+        if let (Some(mmproj_url), Some(mmproj_filename), Some(mmproj_size)) = (
+            model.mmproj_url.as_ref(),
+            model.mmproj_filename.as_ref(),
+            model.mmproj_size_bytes,
+        ) {
+            let (mmproj_path, fetched) = self
+                .download_file(
+                    client,
+                    sink,
+                    mmproj_url,
+                    mmproj_filename,
+                    mmproj_size,
+                    "Downloading vision projector",
+                )
+                .await?;
+            if let Some(expected) = mmproj_sha256_for_url(mmproj_url).filter(|_| fetched) {
+                info!("Verifying mmproj SHA256...");
+                verify_sha256(
+                    &mmproj_path,
+                    expected,
+                    Some(&self.bus),
+                    sink,
+                    &dl_key,
+                    Some(mmproj_filename),
+                    "Verifying vision projector",
+                )
+                .await?;
+            }
+        }
+
+        if let MtpSource::Sibling {
+            filename,
+            url,
+            size_bytes,
+            sha256,
+        } = &model.mtp
+        {
+            let (draft_path, fetched) = self
+                .download_file(
+                    client,
+                    sink,
+                    url,
+                    filename,
+                    *size_bytes,
+                    "Downloading MTP drafter",
+                )
+                .await?;
+            if fetched && !sha256.is_empty() {
+                info!("Verifying MTP drafter SHA256...");
+                verify_sha256(
+                    &draft_path,
+                    sha256,
+                    Some(&self.bus),
+                    sink,
+                    &dl_key,
+                    Some(filename),
+                    "Verifying MTP drafter",
+                )
+                .await?;
+            }
+        }
+
+        Ok(final_path)
+    }
+
+    pub async fn reset_cancel(&self) {
+        *self.cancel_flag.lock().await = false;
+    }
+
+    pub async fn download_set(
+        &self,
+        client: &reqwest::Client,
+        sink: Option<ProgressSink<'_>>,
+        key: &str,
+        files: &[VerifiedFile<'_>],
+    ) -> Result<(), String> {
+        let _slot = self.begin_download(key)?;
+        self.reset_cancel().await;
+        let count = files.len();
+        for (i, f) in files.iter().enumerate() {
+            let of = format!("{} of {count}: {}", i + 1, f.filename);
+            self.download_into(
+                client,
+                sink,
+                f.url,
+                f.dir,
+                f.filename,
+                f.size_bytes,
+                f.sha256,
+                &format!("Downloading {of}"),
+                &format!("Verifying {of}"),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn download_into(
+        &self,
+        client: &reqwest::Client,
+        sink: Option<ProgressSink<'_>>,
+        url: &str,
+        dir: &Path,
+        filename: &str,
+        expected_size: u64,
+        sha256: &str,
+        stage_label: &str,
+        verify_label: &str,
+    ) -> Result<PathBuf, String> {
+        let final_path = dir.join(filename);
+        if final_path.exists() {
+            return Ok(final_path);
+        }
+        let partial_path = dir.join(format!("{filename}.partial"));
+        self.download_to_partial(
+            client,
+            sink,
+            url,
+            &partial_path,
+            &final_path,
+            expected_size,
+            stage_label,
+            Some((sha256, verify_label)),
+        )
+        .await?;
+        Ok(final_path)
+    }
+
+    pub async fn cancel_download(&self) {
+        let mut cancel = self.cancel_flag.lock().await;
+        *cancel = true;
+    }
+
+    pub async fn import_model(&self, source_path: &str) -> Result<ModelInfo, String> {
+        let source = Path::new(source_path);
+
+        if !source.exists() {
+            return Err("File not found".to_string());
+        }
+
+        // Validate GGUF magic bytes
+        validate_gguf(source).await?;
+
+        let filename = source
+            .file_name()
+            .ok_or("Invalid filename")?
+            .to_string_lossy()
+            .to_string();
+
+        self.ensure_models_dir().await?;
+        let dest = self.models_dir.join(&filename);
+
+        // Copy file to models dir
+        fs::copy(source, &dest)
+            .await
+            .map_err(|e| format!("Failed to copy model: {}", e))?;
+
+        info!("Imported model: {}", filename);
+
+        Ok(imported_model_info(&dest))
+    }
+
+    #[allow(dead_code)]
+    pub async fn delete_model(&self, filename: &str) -> Result<(), String> {
+        let path = self.models_dir.join(filename);
+        if path.exists() {
+            fs::remove_file(&path)
+                .await
+                .map_err(|e| format!("Failed to delete model: {}", e))?;
+            info!("Deleted model: {}", filename);
+        }
+
+        // Remove companion files (vision projector + sibling MTP drafter) when
+        // no other still-downloaded registry model shares them.
+        let registry = full_registry();
+        if let Some(deleted) = registry.iter().find(|m| m.filename == filename) {
+            let remaining: Vec<&ModelInfo> = registry
+                .iter()
+                .filter(|m| m.filename != filename && self.models_dir.join(&m.filename).exists())
+                .collect();
+
+            if let Some(mmproj) = &deleted.mmproj_filename {
+                let still_used = remaining
+                    .iter()
+                    .any(|m| m.mmproj_filename.as_deref() == Some(mmproj.as_str()));
+                if !still_used {
+                    let mmproj_path = self.models_dir.join(mmproj);
+                    if mmproj_path.exists() {
+                        let _ = fs::remove_file(&mmproj_path).await;
+                        info!("Deleted unreferenced mmproj: {}", mmproj);
+                    }
+                }
+            }
+
+            if let MtpSource::Sibling {
+                filename: draft, ..
+            } = &deleted.mtp
+            {
+                let still_used = remaining.iter().any(
+                    |m| matches!(&m.mtp, MtpSource::Sibling { filename: f, .. } if f == draft),
+                );
+                if !still_used {
+                    let draft_path = self.models_dir.join(draft);
+                    if draft_path.exists() {
+                        let _ = fs::remove_file(&draft_path).await;
+                        info!("Deleted unreferenced sibling MTP drafter: {}", draft);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Streaming hash — model files run to ~38 GB, far too large for the
+/// previous read-whole-file-into-memory approach.
+///
+/// When `app` is provided, emits throttled `download-progress` events tagged
+/// with `stage_label` so the UI shows movement during the (multi-GB, tens of
+/// seconds) verification pass instead of looking frozen after the download
+/// bar hits 100%.
+async fn compute_sha256(
+    path: &Path,
+    bus: Option<&EventBus>,
+    sink: Option<ProgressSink<'_>>,
+    id: &str,
+    file: Option<&str>,
+    stage_label: &str,
+) -> Result<String, String> {
+    let total = fs::metadata(path).await.map(|m| m.len()).unwrap_or(0);
+    let start = std::time::Instant::now();
+    let mut last_emit = start;
+
+    let emit = |downloaded: u64, speed_bps: u64| {
+        publish_progress(
+            bus,
+            sink,
+            id,
+            file,
+            DownloadProgress {
+                downloaded,
+                total,
+                speed_bps,
+                stage: stage_label.to_string(),
+            },
+        );
+    };
+    emit(0, 0);
+
+    crate::hash_util::sha256_file(path, |hashed| {
+        let now = std::time::Instant::now();
+        if now.duration_since(last_emit).as_millis() >= 100 {
+            let elapsed = now.duration_since(start).as_secs_f64();
+            let speed = if elapsed > 0.0 {
+                (hashed as f64 / elapsed) as u64
+            } else {
+                0
+            };
+            emit(hashed, speed);
+            last_emit = now;
+        }
+    })
+    .await
+    .map_err(|e| format!("Failed to read file for hashing: {}", e))
+}
+
+async fn verify_sha256(
+    path: &Path,
+    expected: &str,
+    bus: Option<&EventBus>,
+    sink: Option<ProgressSink<'_>>,
+    id: &str,
+    file: Option<&str>,
+    stage_label: &str,
+) -> Result<(), String> {
+    let hash = compute_sha256(path, bus, sink, id, file, stage_label).await?;
+    if !hash.eq_ignore_ascii_case(expected) {
+        fs::remove_file(path).await.ok();
+        return Err("Download verification failed: SHA256 mismatch".to_string());
+    }
+    Ok(())
+}
+
+async fn validate_gguf(path: &Path) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| format!("Failed to read file: {}", e))?;
+    let mut magic = [0u8; 4];
+    if file.read_exact(&mut magic).await.is_err() {
+        return Err("File too small to be a valid GGUF".to_string());
+    }
+    if magic != GGUF_MAGIC {
+        return Err("Not a valid GGUF file (wrong magic bytes)".to_string());
+    }
+    Ok(())
+}
+
+/// The fit commands' optional flags resolved to [`FitOptions`], reading
+/// installed RAM only when offload is on.
+pub fn fit_options(
+    mtp: Option<bool>,
+    mmproj_on_cpu: Option<bool>,
+    ram_offload: Option<bool>,
+    parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
+) -> FitOptions {
+    FitOptions {
+        parallel: parallel
+            .unwrap_or(1)
+            .clamp(1, crate::model_fit::MAX_PARALLEL),
+        mtp_enabled: mtp.unwrap_or(true),
+        mmproj_on_cpu: mmproj_on_cpu.unwrap_or(false),
+        ram_budget_bytes: if ram_offload.unwrap_or(false) {
+            ram_offload_budget(crate::model_fit::total_ram_bytes())
+        } else {
+            0
+        },
+        kv_quant: KvCacheQuant::from_str_lossy(kv_cache_quant.as_deref()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(prefix: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("haruspex-core-{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn resume_total_size_fresh_download_uses_content_length() {
+        assert_eq!(resume_total_size(0, Some(1000), 5000), 1000);
+        assert_eq!(resume_total_size(0, None, 5000), 5000);
+    }
+
+    #[test]
+    fn resume_total_size_resumed_adds_existing_to_remaining() {
+        // Server reports only the remaining 600 bytes; 400 already on disk.
+        assert_eq!(resume_total_size(400, Some(600), 1000), 1000);
+        // No Content-Length → expected(1000) - existing(400) = 600 remaining.
+        assert_eq!(resume_total_size(400, None, 1000), 1000);
+    }
+
+    #[test]
+    fn resume_total_size_existing_beyond_expected_saturates() {
+        assert_eq!(resume_total_size(1200, None, 1000), 1200);
+    }
+
+    #[test]
+    fn download_speed_bps_basics() {
+        assert_eq!(download_speed_bps(1000, 0, 0.0), 0); // no elapsed time
+                                                         // 500 new bytes (downloaded 900, resumed-from 400) over 0.5s = 1000 B/s.
+        assert_eq!(download_speed_bps(900, 400, 0.5), 1000);
+    }
+
+    /// No tier default may land on the context floor. A model whose weights
+    /// crowd out the KV cache still "fits" as far as the picker is concerned,
+    /// it just silently runs at 8k — which is the failure mode that makes a
+    /// bigger model at a lower quant a bad trade.
+    #[test]
+    fn every_tier_default_clears_the_context_floor() {
+        // (VRAM the tier targets, its default model) — cards report a little
+        // under nominal, so use the same short values as the tier table.
+        let tiers = [
+            (8188u64, "Qwen3.5-9B-IQ4_NL"),
+            (12038, "Qwen3.5-9B-UD-Q6_K_XL"),
+            (16303, "gemma-4-12b-it-UD-Q6_K_XL"),
+            (24110, "Qwen3.6-35B-A3B-UD-IQ4_NL"),
+            (32510, "Qwen3.6-35B-A3B-UD-Q5_K_XL"),
+        ];
+        for (vram_mb, id) in tiers {
+            let ctx = recommended_context_for(
+                id,
+                vram_mb * 1024 * 1024,
+                FitOptions::with_mtp(true), // the shipped default
+            );
+            assert!(
+                ctx >= 32768,
+                "{id} at {vram_mb} MB recommends only {ctx} — too tight for the tier"
+            );
+        }
+
+        // The opt-in alternatives have to clear it too, or picking one
+        // quietly halves the window. Each is paired with the tier it belongs
+        // to, since that's the only VRAM it's offered at.
+        let alternatives = [
+            ("Qwen3.8-27B-UD-IQ4_XS", 24110u64),
+            ("Qwen3.8-27B-UD-Q4_K_XL", 32510),
+        ];
+        for (id, vram_mb) in alternatives {
+            let ctx =
+                recommended_context_for(id, vram_mb * 1024 * 1024, FitOptions::with_mtp(true));
+            assert!(ctx >= 32768, "{id} at {vram_mb} MB recommends only {ctx}");
+        }
+    }
+
+    /// Every lineup URL still resolves upstream, at exactly the byte count
+    /// the registry declares. Network-dependent, so `#[ignore]`d — run with
+    /// `cargo test -- --ignored registry_urls`.
+    ///
+    /// This is the check that would have caught Unsloth dropping the
+    /// `Qwen3.8-27B-IQ4_NL` quant from its repo: the dense 24 GB pick 404'd
+    /// for months and `model_registry_urls_are_valid` never noticed, because
+    /// it only asserts the URL starts with huggingface.co.
+    #[tokio::test]
+    #[ignore]
+    async fn registry_urls_resolve_at_the_declared_size() {
+        // Knowingly dead: kept only so an existing download stays usable.
+        const DEAD: &[&str] = &["Qwen3.8-27B-IQ4_NL"];
+
+        let client = reqwest::Client::new();
+        let mut checked = std::collections::HashSet::new();
+        let mut failures = Vec::new();
+
+        for model in full_registry() {
+            if DEAD.contains(&model.id.as_str()) {
+                continue;
+            }
+            let mut targets = vec![(model.url.clone(), model.size_bytes)];
+            if let (Some(url), Some(size)) = (model.mmproj_url, model.mmproj_size_bytes) {
+                targets.push((url, size));
+            }
+            // A drafter that 404s or changed size fails the download the same
+            // way the weights would, so it needs the same guard.
+            if let MtpSource::Sibling {
+                url, size_bytes, ..
+            } = &model.mtp
+            {
+                targets.push((url.clone(), *size_bytes));
+            }
+            for (url, expected) in targets {
+                if !checked.insert(url.clone()) {
+                    continue; // several models share one projector
+                }
+                let resp = match client.head(&url).send().await {
+                    Ok(r) => r,
+                    Err(e) => {
+                        failures.push(format!("{}: request failed: {e}", url));
+                        continue;
+                    }
+                };
+                if !resp.status().is_success() {
+                    failures.push(format!("{}: HTTP {}", url, resp.status()));
+                    continue;
+                }
+                // `content_length()` is None for a HEAD response, so read the
+                // header. HF also exposes `x-linked-size` for LFS objects.
+                let header = |name: &str| {
+                    resp.headers()
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.parse::<u64>().ok())
+                };
+                let actual = header("x-linked-size")
+                    .or_else(|| header("content-length"))
+                    .unwrap_or(0);
+                if actual != expected {
+                    failures.push(format!("{}: declared {expected}, upstream {actual}", url));
+                }
+            }
+        }
+
+        assert!(
+            failures.is_empty(),
+            "registry drift:\n  {}",
+            failures.join("\n  ")
+        );
+    }
+
+    #[test]
+    fn model_registry_has_expected_entries() {
+        let models = model_registry();
+        assert_eq!(models.len(), 8);
+
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert!(ids.contains(&"Qwen3.5-4B-IQ4_NL"));
+        assert!(ids.contains(&"Qwen3.5-9B-IQ4_NL"));
+        assert!(ids.contains(&"Qwen3.5-9B-UD-Q6_K_XL"));
+        assert!(ids.contains(&"gemma-4-12b-it-UD-Q6_K_XL"));
+        // 24 GB: sparse default plus the dense opt-in.
+        assert!(ids.contains(&"Qwen3.6-35B-A3B-UD-IQ4_NL"));
+        assert!(ids.contains(&"Qwen3.8-27B-UD-IQ4_XS"));
+        // 32 GB: same again, one quant up each.
+        assert!(ids.contains(&"Qwen3.6-35B-A3B-UD-Q5_K_XL"));
+        assert!(ids.contains(&"Qwen3.8-27B-UD-Q4_K_XL"));
+
+        // None of the current lineup is flagged legacy.
+        assert!(models.iter().all(|m| !m.legacy));
+    }
+
+    /// The Qwen 3.6 27B was retired when 3.8 landed, but a user who already
+    /// downloaded 16 GB of it keeps it: still listed, still switchable, still
+    /// re-downloadable.
+    #[test]
+    fn retired_dense_27b_is_still_resolvable() {
+        let all = full_registry();
+        let retired = all
+            .iter()
+            .find(|m| m.id == "Qwen3.6-27B-IQ4_NL")
+            .expect("Qwen 3.6 27B must remain in the full registry");
+        assert!(retired.legacy);
+        assert!(!retired.url.is_empty() && !retired.sha256.is_empty());
+        assert!(!model_registry()
+            .iter()
+            .any(|m| m.id == "Qwen3.6-27B-IQ4_NL"));
+    }
+
+    /// The guard that earns the declared `kv_bytes_per_token` field: an entry
+    /// added without one used to fall through the old substring match to
+    /// `None`, which silently disabled context-fit prediction for that model.
+    #[test]
+    fn every_registry_entry_declares_kv_cost() {
+        for model in full_registry() {
+            assert_ne!(
+                model.kv_bytes_per_token, KV_PER_TOKEN_UNKNOWN,
+                "{} declares no per-token KV cost",
+                model.id
+            );
+        }
+    }
+
+    /// Where each lineup model's MTP head comes from. Verified by reading the
+    /// GGUF metadata of every lineup file for `blk.N.nextn.*` tensors: only
+    /// the dense Qwen 3.8 27B quants carry one inline. The 9B quants, the 3.6
+    /// 27B and the 35B-A3B carry none even though several of their HF configs
+    /// declare `mtp_num_hidden_layers` / `nextn_predict_layers`, so a blanket
+    /// `--spec-type draft-mtp` would fail the server's start on them.
+    ///
+    /// Gemma 4 12B carries none inline either, but Unsloth publishes a
+    /// drafter as a separate file that fits inside the 16 GB tier's headroom
+    /// — the lineup's one `Sibling`.
+    #[test]
+    fn mtp_head_source_is_declared_per_file() {
+        const BUNDLED: &[&str] = &[
+            "Qwen3.8-27B-UD-IQ4_XS",
+            "Qwen3.8-27B-UD-Q4_K_XL",
+            "Qwen3.8-27B-IQ4_NL", // legacy, but the head is still in the file
+        ];
+        const SIBLING: &[&str] = &["gemma-4-12b-it-UD-Q6_K_XL"];
+        for model in full_registry() {
+            let id = model.id.as_str();
+            if BUNDLED.contains(&id) {
+                assert_eq!(model.mtp, MtpSource::Bundled, "{id} should be bundled");
+            } else if SIBLING.contains(&id) {
+                assert!(
+                    matches!(model.mtp, MtpSource::Sibling { .. }),
+                    "{id} should carry a sibling drafter"
+                );
+            } else {
+                assert_eq!(model.mtp, MtpSource::None, "unexpected mtp source on {id}");
+            }
+        }
+        assert!(mtp_source_for("Qwen3.8-27B-UD-IQ4_XS.gguf").is_supported());
+        assert!(mtp_source_for("gemma-4-12b-it-UD-Q6_K_XL.gguf").is_supported());
+        assert!(!mtp_source_for("Qwen3.6-27B-IQ4_NL.gguf").is_supported());
+        assert!(!mtp_source_for("Qwen3.5-9B-IQ4_NL.gguf").is_supported());
+        // A GGUF the user dropped in themselves: we know nothing about it.
+        assert!(!mtp_source_for("Some-Imported-Model.gguf").is_supported());
+    }
+
+    /// The drafter is a whole extra file in the 16 GB tier's headroom, so the
+    /// thing to guard is that turning MTP on doesn't quietly cost a rung of
+    /// context — the trade that made this tier pick a 12B in the first place.
+    #[test]
+    fn the_gemma_drafter_fits_without_costing_context() {
+        let id = "gemma-4-12b-it-UD-Q6_K_XL";
+        let vram = 16303 * 1024 * 1024u64; // a "16 GB" card, reported short
+        let on = context_ceiling_for(id, vram, FitOptions::with_mtp(true)).unwrap();
+        let off = context_ceiling_for(id, vram, FitOptions::default()).unwrap();
+        assert_eq!(off, 262144, "the 12B should reach the top of the ladder");
+        assert_eq!(on, off, "the drafter must not cost a rung of context");
+
+        // And it is genuinely being charged for — an equality that held
+        // because the weights were never counted would be worthless.
+        let MtpSource::Sibling { size_bytes, .. } =
+            mtp_source_for("gemma-4-12b-it-UD-Q6_K_XL.gguf")
+        else {
+            panic!("the 12B should carry a sibling drafter");
+        };
+        assert_eq!(size_bytes, GEMMA4_12B_MTP_SIZE);
+        let registry = full_registry();
+        let model = registry.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(
+            fixed_vram_bytes(model, FitOptions::with_mtp(true))
+                - fixed_vram_bytes(model, FitOptions::default()),
+            MTP_OVERHEAD_BYTES + GEMMA4_12B_MTP_SIZE
+        );
+    }
+
+    /// A drafter sitting in the models dir is not a model. `read_dir` order is
+    /// arbitrary, so first-run autodetect could otherwise start the server on
+    /// a 465 MB draft head.
+    #[test]
+    fn drafter_files_are_not_mistaken_for_models() {
+        assert!(is_sibling_drafter(&gemma4_12b_mtp_filename()));
+        assert!(!is_sibling_drafter("gemma-4-12b-it-UD-Q6_K_XL.gguf"));
+        assert!(!is_sibling_drafter("My-Own-mtp-Finetune.gguf"));
+    }
+
+    /// llama-server reserves a second context for the MTP draft before fitting
+    /// the target, so the same VRAM buys less context with the flag on. Not
+    /// modelling that would recommend a size that no longer fits, which shows
+    /// up as a silent walk down the context-backoff ladder on every start.
+    #[test]
+    fn mtp_costs_context_only_for_the_model_that_uses_it() {
+        let vram = 24 * 1024 * 1024 * 1024;
+        let with =
+            context_ceiling_for("Qwen3.8-27B-IQ4_NL", vram, FitOptions::with_mtp(true)).unwrap();
+        let without =
+            context_ceiling_for("Qwen3.8-27B-IQ4_NL", vram, FitOptions::default()).unwrap();
+        assert!(
+            with <= without,
+            "MTP must not increase the predicted ceiling ({with} > {without})"
+        );
+
+        // A model with no head is unaffected by the preference either way.
+        for id in ["Qwen3.6-35B-A3B-UD-IQ4_NL", "Qwen3.5-9B-UD-Q6_K_XL"] {
+            assert_eq!(
+                context_ceiling_for(id, vram, FitOptions::with_mtp(true)),
+                context_ceiling_for(id, vram, FitOptions::default()),
+                "{} has no MTP head and must not pay for one",
+                id
+            );
+        }
+    }
+
+    /// Both dense 27Bs share an architecture, so both must predict a real
+    /// context — the 3.8 id matched none of the old substring arms.
+    #[test]
+    fn dense_27b_context_ceiling_is_predictable() {
+        let vram = 24 * 1024 * 1024 * 1024;
+        for id in ["Qwen3.8-27B-IQ4_NL", "Qwen3.6-27B-IQ4_NL"] {
+            let ceiling = context_ceiling_for(id, vram, FitOptions::default());
+            assert!(ceiling.is_some(), "{} should predict a context ceiling", id);
+            assert!(ceiling.unwrap() > MIN_CONTEXT, "{} floored at MIN", id);
+        }
+    }
+
+    #[test]
+    fn legacy_registry_is_marked_and_disjoint() {
+        let current = model_registry();
+        let legacy = legacy_registry();
+        assert!(legacy.iter().all(|m| m.legacy));
+        // No id appears in both lists.
+        for l in &legacy {
+            assert!(
+                !current.iter().any(|c| c.id == l.id),
+                "legacy id {} also in current registry",
+                l.id
+            );
+        }
+        // full_registry is the union with no duplicate ids.
+        let all = full_registry();
+        assert_eq!(all.len(), current.len() + legacy.len());
+    }
+
+    #[test]
+    fn recommended_context_grows_with_vram_and_clamps() {
+        let gb = 1024 * 1024 * 1024u64;
+        let id = "Qwen3.5-9B-IQ4_NL";
+
+        // Too little to hold weights + overhead → floor.
+        assert_eq!(
+            recommended_context_for(id, 4 * gb, FitOptions::default()),
+            MIN_CONTEXT
+        );
+
+        // More VRAM never recommends a smaller context.
+        let c8 = recommended_context_for(id, 8 * gb, FitOptions::default());
+        let c16 = recommended_context_for(id, 16 * gb, FitOptions::default());
+        let c24 = recommended_context_for(id, 24 * gb, FitOptions::default());
+        assert!(c8 <= c16 && c16 <= c24, "{c8} {c16} {c24}");
+
+        // Results are real ladder rungs, never above the cap.
+        for c in [c8, c16, c24] {
+            assert!(CONTEXT_LADDER.contains(&c) || c == MIN_CONTEXT);
+            assert!(c <= 262144);
+        }
+
+        // Unknown model → floor, not a panic.
+        assert_eq!(
+            recommended_context_for("nope", 24 * gb, FitOptions::default()),
+            MIN_CONTEXT
+        );
+    }
+
+    #[test]
+    fn context_ceiling_distinguishes_cant_predict_from_doesnt_fit() {
+        let gb = 1024 * 1024 * 1024u64;
+        let id = "Qwen3.5-9B-UD-Q8_K_XL";
+
+        // Unknown model → None ("can't predict" → UI leaves every size on).
+        assert_eq!(
+            context_ceiling_for("nope", 24 * gb, FitOptions::default()),
+            None
+        );
+
+        // Known model, tight VRAM → Some(floor), NOT None. This is the case
+        // that must ghost the big rungs rather than fail open.
+        assert_eq!(
+            context_ceiling_for(id, 4 * gb, FitOptions::default()),
+            Some(MIN_CONTEXT)
+        );
+
+        // Known model, roomy VRAM → Some(rung) that's a real ladder entry and
+        // at least as large as the tight-VRAM ceiling.
+        let tight = context_ceiling_for(id, 12 * gb, FitOptions::default()).unwrap();
+        let roomy = context_ceiling_for(id, 32 * gb, FitOptions::default()).unwrap();
+        assert!(roomy >= tight, "{roomy} >= {tight}");
+        assert!(CONTEXT_LADDER.contains(&roomy) || roomy == MIN_CONTEXT);
+
+        // Ceiling and the recommendation stay in lockstep (one wraps the other).
+        assert_eq!(
+            recommended_context_for(id, 16 * gb, FitOptions::default()),
+            context_ceiling_for(id, 16 * gb, FitOptions::default()).unwrap()
+        );
+    }
+
+    /// Moving the vision projector to the CPU hands its whole footprint back
+    /// to the KV cache, so the ceiling can only go up — never down.
+    #[test]
+    fn mmproj_on_cpu_never_lowers_the_ceiling() {
+        let gb = 1024 * 1024 * 1024u64;
+        let on_cpu = FitOptions {
+            mmproj_on_cpu: true,
+            ..Default::default()
+        };
+        for model in full_registry() {
+            for vram in [8 * gb, 12 * gb, 16 * gb, 24 * gb] {
+                let (Some(gpu), Some(cpu)) = (
+                    context_ceiling_for(&model.id, vram, FitOptions::default()),
+                    context_ceiling_for(&model.id, vram, on_cpu),
+                ) else {
+                    continue;
+                };
+                assert!(
+                    cpu >= gpu,
+                    "{} at {} GB: projector on CPU gave {cpu}, on GPU gave {gpu}",
+                    model.id,
+                    vram / gb
+                );
+            }
+        }
+    }
+
+    /// A ModelInfo with the shape of a real lineup entry, for exercising the
+    /// VRAM arithmetic against cases the registry doesn't hold yet.
+    fn synthetic_model(mtp: MtpSource) -> ModelInfo {
+        ModelInfo {
+            id: "Synthetic-26B".to_string(),
+            filename: "Synthetic-26B.gguf".to_string(),
+            url: String::new(),
+            sha256: String::new(),
+            size_bytes: 13_597_177_568,
+            description: String::new(),
+            downloaded: false,
+            legacy: false,
+            mmproj_filename: None,
+            mmproj_url: None,
+            mmproj_size_bytes: Some(1_193_058_784),
+            mtp,
+            kv_bytes_per_token: KV_PER_TOKEN_35B_A3B,
+            expert_bytes: None,
+        }
+    }
+
+    /// The bug this enum exists to fix: `MTP_OVERHEAD_BYTES` covers the draft
+    /// *context*, so a drafter that ships as its own GGUF used to cost
+    /// nothing in the fit — under-counting by the size of the whole file.
+    #[test]
+    fn sibling_drafter_weights_count_against_the_fit() {
+        let draft_bytes = 461_766_816;
+        let on = FitOptions::with_mtp(true);
+
+        let bundled = fixed_vram_bytes(&synthetic_model(MtpSource::Bundled), on);
+        let sibling = fixed_vram_bytes(
+            &synthetic_model(MtpSource::Sibling {
+                filename: "mtp.gguf".to_string(),
+                url: String::new(),
+                size_bytes: draft_bytes,
+                sha256: String::new(),
+            }),
+            on,
+        );
+
+        assert_eq!(
+            sibling - bundled,
+            draft_bytes,
+            "a sibling drafter costs its own weights on top of the draft context"
+        );
+
+        // And a bundled head still costs only the draft context, so counting
+        // the sibling didn't over-charge everything else.
+        let off = fixed_vram_bytes(&synthetic_model(MtpSource::Bundled), FitOptions::default());
+        assert_eq!(bundled - off, MTP_OVERHEAD_BYTES);
+    }
+
+    /// With MTP off nothing is loaded, so where the head lives is irrelevant.
+    #[test]
+    fn mtp_source_is_free_when_the_preference_is_off() {
+        let off = FitOptions::default();
+        let sibling = MtpSource::Sibling {
+            filename: "mtp.gguf".to_string(),
+            url: String::new(),
+            size_bytes: 461_766_816,
+            sha256: String::new(),
+        };
+        assert_eq!(
+            fixed_vram_bytes(&synthetic_model(sibling), off),
+            fixed_vram_bytes(&synthetic_model(MtpSource::None), off)
+        );
+    }
+
+    /// An imported model is a stranger's file: never claim it has a head.
+    #[test]
+    fn unknown_filenames_report_no_mtp_head() {
+        assert_eq!(
+            mtp_source_for("something-the-user-imported.gguf"),
+            MtpSource::None
+        );
+        assert_eq!(
+            mtp_source_for("Qwen3.8-27B-IQ4_NL.gguf"),
+            MtpSource::Bundled
+        );
+    }
+
+    /// The 8 GB tier is the one that gains most: the 9B's 0.9 GB projector is
+    /// worth a full rung of context there. Guards the wiring end to end —
+    /// a flag that silently didn't reach `fixed` would leave these equal.
+    #[test]
+    fn mmproj_on_cpu_buys_context_on_the_default_tier() {
+        let vram = 8188 * 1024 * 1024u64; // a "8 GB" card, reported short
+        let id = "Qwen3.5-9B-IQ4_NL";
+        let gpu = context_ceiling_for(id, vram, FitOptions::default()).unwrap();
+        let cpu = context_ceiling_for(
+            id,
+            vram,
+            FitOptions {
+                mmproj_on_cpu: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(cpu > gpu, "expected a bigger ceiling, got {cpu} vs {gpu}");
+    }
+
+    /// Expert sizes are measured per file; a MoE entry without one can't be
+    /// offered as an offload alternative, so catch the omission here.
+    #[test]
+    fn moe_entries_declare_their_expert_bytes() {
+        for model in full_registry() {
+            let moe = model.id.contains("-A3B");
+            assert_eq!(model.expert_bytes.is_some(), moe, "{}", model.id);
+            if let Some(experts) = model.expert_bytes {
+                assert!(experts < model.size_bytes, "{}", model.id);
+            }
+        }
+    }
+
+    #[test]
+    fn expert_offload_context_needs_a_moe_and_room_for_the_experts() {
+        let gb = 1024 * 1024 * 1024u64;
+        let moe = "Qwen3.6-35B-A3B-UD-IQ4_NL";
+        let opts = FitOptions::default();
+        // Dense: nothing to offload by expert.
+        assert_eq!(
+            expert_offload_context("Qwen3.8-27B-UD-IQ4_XS", 16 * gb, 24 * gb, opts),
+            None
+        );
+        // 15.5 GB of experts don't fit in a 10 GB budget.
+        assert_eq!(expert_offload_context(moe, 12 * gb, 10 * gb, opts), None);
+        // An 8 GB card holds the 2.6 GB of non-expert weights, the projector
+        // and a long KV cache: this model's KV is small (10 KB per token).
+        let ctx = expert_offload_context(moe, 8 * gb, 24 * gb, opts).unwrap();
+        assert!(ctx >= 65536, "got {ctx}");
+        // A 4 GB card can't hold even the non-expert part with the projector.
+        assert_eq!(expert_offload_context(moe, 4 * gb, 24 * gb, opts), None);
+    }
+
+    /// Every stream holds the full context, so two streams need twice the
+    /// KV cache: the ceiling can only drop, by at most one rung per doubling.
+    #[test]
+    fn parallel_streams_share_the_kv_budget() {
+        let gb = 1024 * 1024 * 1024u64;
+        let id = "Qwen3.5-9B-UD-Q6_K_XL";
+        let one = context_ceiling_for(id, 12 * gb, FitOptions::default()).unwrap();
+        let two = context_ceiling_for(
+            id,
+            12 * gb,
+            FitOptions {
+                parallel: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(two < one, "expected {two} < {one}");
+        assert!(two >= one / 2 || two == MIN_CONTEXT, "{two} vs {one}");
+    }
+
+    #[test]
+    fn ram_offload_budget_keeps_the_reserve_and_cache() {
+        let gib = 1024 * 1024 * 1024u64;
+        // 6 GiB reserve + 2 GiB prompt cache come off the top.
+        assert_eq!(ram_offload_budget(32 * gib), 24 * gib);
+        assert_eq!(ram_offload_budget(8 * gib), 0);
+        assert_eq!(ram_offload_budget(4 * gib), 0);
+    }
+
+    /// Letting models use system RAM can only add room.
+    #[test]
+    fn ram_offload_never_lowers_the_ceiling() {
+        let gb = 1024 * 1024 * 1024u64;
+        let offload = FitOptions {
+            ram_budget_bytes: 24 * gb,
+            ..Default::default()
+        };
+        for model in full_registry() {
+            for vram in [8 * gb, 12 * gb, 16 * gb, 24 * gb] {
+                let (Some(vram_only), Some(with_ram)) = (
+                    context_ceiling_for(&model.id, vram, FitOptions::default()),
+                    context_ceiling_for(&model.id, vram, offload),
+                ) else {
+                    continue;
+                };
+                assert!(with_ram >= vram_only, "{} at {vram}", model.id);
+            }
+        }
+    }
+
+    /// The case offload exists for: the 18 GB MoE on a 12 GB card. VRAM alone
+    /// can't hold the weights, so it floors; with 24 GB of RAM to spill into
+    /// it reaches the 256K architectural limit.
+    #[test]
+    fn ram_offload_opens_the_moe_on_a_12gb_card() {
+        let gb = 1024 * 1024 * 1024u64;
+        let id = "Qwen3.6-35B-A3B-UD-IQ4_NL";
+        assert_eq!(
+            context_ceiling_for(id, 12 * gb, FitOptions::default()),
+            Some(MIN_CONTEXT)
+        );
+        let offload = FitOptions {
+            ram_budget_bytes: 24 * gb,
+            ..Default::default()
+        };
+        assert_eq!(context_ceiling_for(id, 12 * gb, offload), Some(262144));
+    }
+
+    #[test]
+    fn model_registry_urls_are_valid() {
+        for model in full_registry() {
+            assert!(
+                model.url.starts_with("https://huggingface.co/"),
+                "Invalid URL for {}: {}",
+                model.id,
+                model.url
+            );
+            assert!(
+                model.url.ends_with(".gguf"),
+                "URL should end with .gguf for {}",
+                model.id
+            );
+        }
+    }
+
+    #[test]
+    fn model_registry_sizes_reasonable() {
+        for model in model_registry() {
+            assert!(
+                model.size_bytes > 1_000_000_000,
+                "Model {} size too small: {}",
+                model.id,
+                model.size_bytes
+            );
+            assert!(
+                model.size_bytes < 40_000_000_000,
+                "Model {} size too large: {}",
+                model.id,
+                model.size_bytes
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn validate_gguf_rejects_invalid_file() {
+        let dir = temp_dir("gguf");
+
+        let bad_file = dir.join("bad.gguf");
+        fs::write(&bad_file, b"not a gguf file").await.unwrap();
+
+        let result = validate_gguf(&bad_file).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("wrong magic bytes"));
+    }
+
+    #[tokio::test]
+    async fn validate_gguf_accepts_valid_magic() {
+        let dir = temp_dir("gguf_valid");
+
+        let good_file = dir.join("good.gguf");
+        let mut data = GGUF_MAGIC.to_vec();
+        data.extend_from_slice(&[0u8; 100]); // pad with zeros
+        fs::write(&good_file, &data).await.unwrap();
+
+        let result = validate_gguf(&good_file).await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn validate_gguf_rejects_too_small() {
+        let dir = temp_dir("gguf_small");
+
+        let small_file = dir.join("tiny.gguf");
+        fs::write(&small_file, b"GG").await.unwrap();
+
+        let result = validate_gguf(&small_file).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("too small"));
+    }
+
+    #[tokio::test]
+    async fn compute_sha256_works() {
+        let dir = temp_dir("sha256");
+
+        let file = dir.join("test.bin");
+        fs::write(&file, b"hello world").await.unwrap();
+
+        let hash = compute_sha256(&file, None, None, "", None, "")
+            .await
+            .unwrap();
+        assert_eq!(
+            hash,
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
+    }
+
+    #[test]
+    fn one_download_at_a_time_and_the_slot_frees_itself() {
+        let slot = Arc::new(std::sync::Mutex::new(None));
+        let held = take_slot(&slot, "image:ming").unwrap();
+        assert_eq!(
+            take_slot(&slot, "image:ming").err().unwrap(),
+            "This model is already downloading."
+        );
+        assert!(take_slot(&slot, "llm:qwen")
+            .err()
+            .unwrap()
+            .contains("Another download is running (image:ming)"));
+        drop(held);
+        assert!(
+            take_slot(&slot, "llm:qwen").is_ok(),
+            "freed when the first ended"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_model_cleans_unreferenced_mmproj_and_sibling_mtp_only() {
+        let dir = temp_dir("delete_model_companions");
+        let mgr = ModelManager {
+            models_dir: dir.clone(),
+            cancel_flag: Arc::new(Mutex::new(false)),
+            bus: EventBus::default(),
+            active: Arc::new(std::sync::Mutex::new(None)),
+        };
+
+        // Gemma 4 12B has an exclusive mmproj and a sibling MTP drafter.
+        let gemma = full_registry()
+            .into_iter()
+            .find(|m| m.id == "gemma-4-12b-it-UD-Q6_K_XL")
+            .unwrap();
+        let gemma_mmproj = gemma.mmproj_filename.clone().unwrap();
+        let gemma_draft = match &gemma.mtp {
+            MtpSource::Sibling { filename, .. } => filename.clone(),
+            _ => panic!("expected Gemma 4 sibling MTP"),
+        };
+        fs::write(dir.join(&gemma.filename), b"m").await.unwrap();
+        fs::write(dir.join(&gemma_mmproj), b"p").await.unwrap();
+        fs::write(dir.join(&gemma_draft), b"d").await.unwrap();
+
+        mgr.delete_model(&gemma.filename).await.unwrap();
+        assert!(!dir.join(&gemma.filename).exists());
+        assert!(!dir.join(&gemma_mmproj).exists());
+        assert!(!dir.join(&gemma_draft).exists());
+
+        // Two Qwen 3.5 9B quants share one mmproj: deleting the first keeps it,
+        // deleting the second removes it.
+        let q1 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-IQ4_NL")
+            .unwrap();
+        let q2 = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.5-9B-UD-Q6_K_XL")
+            .unwrap();
+        let shared_mmproj = q1.mmproj_filename.clone().unwrap();
+        assert_eq!(q2.mmproj_filename.as_deref(), Some(shared_mmproj.as_str()));
+
+        fs::write(dir.join(&q1.filename), b"1").await.unwrap();
+        fs::write(dir.join(&q2.filename), b"2").await.unwrap();
+        fs::write(dir.join(&shared_mmproj), b"p").await.unwrap();
+
+        mgr.delete_model(&q1.filename).await.unwrap();
+        assert!(!dir.join(&q1.filename).exists());
+        assert!(dir.join(&shared_mmproj).exists());
+
+        mgr.delete_model(&q2.filename).await.unwrap();
+        assert!(!dir.join(&q2.filename).exists());
+        assert!(!dir.join(&shared_mmproj).exists());
+    }
+
+    #[test]
+    fn kv_cache_quant_scales_context_ceiling() {
+        let model = full_registry()
+            .into_iter()
+            .find(|m| m.id == "Qwen3.8-27B-UD-IQ4_XS")
+            .unwrap();
+        // On a 24 GB card with a dense 27B model, q4_0 KV cache roughly doubles
+        // KV headroom vs q8_0 and f16 halves it, shifting the context ceiling
+        // across ladder rungs.
+        let vram_bytes = 24_576_u64 * 1024 * 1024;
+        let ceil_f16 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::F16,
+                ..Default::default()
+            },
+        );
+        let ceil_q8 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::Q8_0,
+                ..Default::default()
+            },
+        );
+        let ceil_q4 = context_ceiling_for_model(
+            &model,
+            vram_bytes,
+            FitOptions {
+                kv_quant: KvCacheQuant::Q4_0,
+                ..Default::default()
+            },
+        );
+        assert!(
+            ceil_q4 >= ceil_q8 && ceil_q8 >= ceil_f16,
+            "expected q4 ({ceil_q4:?}) >= q8 ({ceil_q8:?}) >= f16 ({ceil_f16:?})"
+        );
+        assert!(
+            ceil_q4 > ceil_f16,
+            "q4_0 should unlock strictly larger context than f16 on 24 GB ({ceil_q4:?} vs {ceil_f16:?})"
+        );
+    }
+}

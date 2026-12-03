@@ -329,6 +329,48 @@
       "imports": [
         "CodeBgStopOwnerArgs"
       ]
+    },
+    {
+      "name": "inference_complete",
+      "args": "InferenceCompleteArgs",
+      "channel": null,
+      "ret": "InferenceCompleteResponse",
+      "imports": [
+        "InferenceCompleteArgs",
+        "InferenceCompleteResponse"
+      ]
+    },
+    {
+      "name": "inference_stream_start",
+      "args": "InferenceStreamStartArgs",
+      "channel": {
+        "param": "onChunk",
+        "item": "StreamChunk"
+      },
+      "ret": "void",
+      "imports": [
+        "InferenceStreamStartArgs",
+        "StreamChunk"
+      ]
+    },
+    {
+      "name": "inference_stream_cancel",
+      "args": "InferenceStreamCancelArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "InferenceStreamCancelArgs"
+      ]
+    },
+    {
+      "name": "inference_resolve_descriptor",
+      "args": "InferenceResolveDescriptorArgs",
+      "channel": null,
+      "ret": "BackendDescriptor",
+      "imports": [
+        "BackendDescriptor",
+        "InferenceResolveDescriptorArgs"
+      ]
     }
   ]
 }

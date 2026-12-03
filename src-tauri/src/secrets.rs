@@ -605,6 +605,35 @@ pub fn seed_for_test(key: &str, value: &str) {
         .insert(key.to_string(), value.to_string());
 }
 
+/// Desktop [`haruspex_core::secrets::SecretStore`] backed by OS keychain + encrypted file fallback.
+#[derive(Clone, Default)]
+pub struct AppSecretStore;
+
+impl haruspex_core::secrets::SecretStore for AppSecretStore {
+    fn get_secret(&self, key: &str) -> Result<Option<String>, String> {
+        get_blocking(key)
+    }
+
+    fn set_secret(&self, key: &str, value: &str) -> Result<(), String> {
+        remember(value);
+        store().set(key, value)?;
+        cache()
+            .lock_or_recover()
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn delete_secret(&self, key: &str) -> Result<(), String> {
+        store().delete(key)?;
+        cache().lock_or_recover().remove(key);
+        Ok(())
+    }
+
+    fn known_secret_values(&self) -> Vec<String> {
+        known_values()
+    }
+}
+
 /// [`get`], for a secret a setting says exists: missing is an error naming
 /// what to re-enter.
 pub async fn require(key: &str, what: &str) -> Result<String, String> {
