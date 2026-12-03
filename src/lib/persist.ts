@@ -74,12 +74,20 @@ async function hydrate(): Promise<void> {
 	}
 }
 
-/** Copy the shared file into `localStorage`. Called once, by the `init` hook. */
-export async function loadSavedItems(): Promise<void> {
-	await hydrate();
-	// What this page started from, before any store changed it: the real-app
-	// tests' seeding (e2e/app/storage.mjs) checks it got what was seeded.
+/**
+ * Snapshot what this page started from, before any store changes it: the
+ * real-app tests' seeding (`e2e/app/storage.mjs`) checks it got what was seeded.
+ */
+export function markSavedItemsLoaded(): void {
 	(globalThis as { __haruspexSavedLoaded?: Items }).__haruspexSavedLoaded = localItems();
+}
+
+/** Copy the shared file into `localStorage`. Called once, by the `init` hook. */
+export async function loadSavedItems(options?: { markLoaded?: boolean }): Promise<void> {
+	await hydrate();
+	if (options?.markLoaded !== false) {
+		markSavedItemsLoaded();
+	}
 }
 
 // Writes waiting for the file, newest value per key; null removes the key.

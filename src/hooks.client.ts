@@ -16,7 +16,7 @@ import {
 	setInlineSecretsSource,
 	startDebugLogFile
 } from '#lib/debugLog.ts';
-import { loadSavedItems } from '#lib/persist.ts';
+import { loadSavedItems, markSavedItemsLoaded } from '#lib/persist.ts';
 
 /**
  * What SvelteKit does when no hook is given: log it. Exported because the
@@ -38,9 +38,10 @@ export async function init(): Promise<void> {
 	}
 	// Settings shared by every build, into localStorage before any route (and
 	// the stores it imports) loads. See persist.ts.
-	await loadSavedItems();
+	await loadSavedItems({ markLoaded: false });
 	const { hydrateSettingsFromSqlite } = await import('#lib/stores/settings/sqliteSync.ts');
 	await hydrateSettingsFromSqlite();
+	markSavedItemsLoaded();
 	// Only now: importing the settings store loads the settings.
 	const { inlineSecrets } = await import('#lib/engine/settings.ts');
 	setInlineSecretsSource(inlineSecrets);
