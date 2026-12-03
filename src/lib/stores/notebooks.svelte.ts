@@ -19,6 +19,7 @@ import type {
 	RowOp
 } from '#lib/notebooks/api.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
+import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { forwardToMain, listenForNotebookChanges } from '#lib/notebooks/windowSync.ts';
 import { localBackend, onlyThere, type NotebookBackend } from '#lib/notebooks/backend.svelte.ts';
 import { countTags, type TagCount } from '#lib/notebooks/tags.ts';
@@ -487,9 +488,35 @@ export function emitNotebookChanged(notebookId: string, cardIds: string[] = []):
 	forwardToMain({ notebookId, cardIds });
 }
 
-/** Main window only: refresh for changes other windows make. */
-export function listenForOtherWindowsNotebookChanges(): Promise<() => void> {
-	return listenForNotebookChanges((c) => noteChangeHere(c.notebookId, c.cardIds));
+const NOTEBOOK_WRITE_TOOLS = new Set([
+	'notebook_create',
+	'notebook_add_card',
+	'notebook_edit_card',
+	'notebook_delete_card',
+	'notebook_table_rows',
+	'notebook_table_columns',
+	'notebook_move_card'
+]);
+
+/** Main window / remote browser: refresh when other windows or Rust core tools change a notebook. */
+export async function listenForOtherWindowsNotebookChanges(): Promise<() => void> {
+	const offCore = registerCoreEventListener((event) => {
+		if (
+			event.type === 'toolStep' &&
+			event.status === 'done' &&
+			NOTEBOOK_WRITE_TOOLS.has(event.tool_name)
+		) {
+			if (openId && backend.kind === 'local') void reloadOpen();
+			if (listLoaded) void loadNotebookList();
+		}
+	});
+	const offTauri = await listenForNotebookChanges((c) =>
+		noteChangeHere(c.notebookId, c.cardIds)
+	).catch(() => () => {});
+	return () => {
+		offCore();
+		offTauri();
+	};
 }
 
 function noteChangeHere(notebookId: string, cardIds: string[]): void {
