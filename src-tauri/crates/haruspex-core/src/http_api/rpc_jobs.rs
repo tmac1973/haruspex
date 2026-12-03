@@ -2,28 +2,12 @@
 
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::Json;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::db::{JobInput, JobStepInput, StepStats};
 use crate::http_api::routes::{redacted_error, HttpApiState};
-
-fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(json!({ "error": format!("Invalid RPC arguments: {err}") })),
-    )
-        .into_response()
-}
-
-fn ok_json<T: serde::Serialize>(val: T) -> axum::response::Response {
-    (StatusCode::OK, Json(json!(val))).into_response()
-}
-
-fn err_500(state: &HttpApiState, err: &str) -> axum::response::Response {
-    redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, err).into_response()
-}
+use crate::http_api::rpc_util::{bad_args, err_500, ok_json};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -18,6 +18,7 @@ import type {
 	NotebookTrash,
 	RowOp
 } from '#lib/notebooks/api.ts';
+import { logDebug } from '#lib/debugLog.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { forwardToMain, listenForNotebookChanges } from '#lib/notebooks/windowSync.ts';
@@ -109,7 +110,7 @@ export async function checkOpenLinks(quiet = false): Promise<void> {
 		}
 	} catch (e) {
 		if (!quiet) fail('Checking links', e);
-		else console.warn('notebooks: link check failed', e);
+		else logDebug('notebooks', 'link check failed', { error: errMessage(e) });
 	} finally {
 		checkingLinks = false;
 	}
@@ -123,10 +124,12 @@ async function linksOnOpen(nb: NotebookDetail): Promise<void> {
 		const kept = await linkStatuses(nb.notebook.id);
 		if (openId === nb.notebook.id) links = Object.fromEntries(kept.map((l) => [l.url, l]));
 	} catch (e) {
-		console.warn('notebooks: reading link status failed', e);
+		logDebug('notebooks', 'reading link status failed', { error: errMessage(e) });
 	}
 	if (shouldAutoCheck(nb.notebook, collectLinks(nb.cards).length > 0)) {
-		void checkOpenLinks(true).catch((e) => console.warn('notebooks: link check failed', e));
+		void checkOpenLinks(true).catch((e) =>
+			logDebug('notebooks', 'link check failed', { error: errMessage(e) })
+		);
 	}
 }
 
@@ -145,7 +148,7 @@ export function setTagFilter(tag: string | null): void {
 export const tagCounts = (): TagCount[] => countTags(list.map((n) => n.tags));
 
 function fail(what: string, e: unknown): void {
-	console.warn(`notebooks: ${what} failed`, e);
+	logDebug('notebooks', `${what} failed`, { error: errMessage(e) });
 	showToast(`${what} failed: ${errMessage(e)}`, { kind: 'error' });
 }
 
@@ -164,7 +167,7 @@ async function reloadOpen(): Promise<void> {
 		open = await backend.get(openId);
 	} catch (e) {
 		// Deleted elsewhere: close it.
-		console.warn('notebooks: open notebook is gone', e);
+		logDebug('notebooks', 'open notebook is gone', { error: errMessage(e) });
 		open = null;
 		openId = null;
 	}
@@ -215,7 +218,7 @@ export async function openNotebookOn(
 		void linksOnOpen(open);
 	} catch (e) {
 		if (seq !== openSeq) return false;
-		console.warn('notebooks: open failed', e);
+		logDebug('notebooks', 'open failed', { error: errMessage(e) });
 		closeNotebook();
 		showToast('That notebook was deleted.', { kind: 'error' });
 		return false;
@@ -526,7 +529,7 @@ function noteChangeHere(notebookId: string, cardIds: string[]): void {
 		try {
 			fn(notebookId, cardIds);
 		} catch (e) {
-			console.warn('notebooks: change listener failed', e);
+			logDebug('notebooks', 'change listener failed', { error: errMessage(e) });
 		}
 	}
 }

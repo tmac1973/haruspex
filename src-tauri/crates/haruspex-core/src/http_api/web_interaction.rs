@@ -15,11 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::events::{CoreEvent, EventBus};
 use crate::sync_util::LockExt;
-use crate::tools::{
-    ApprovalDecision, ApprovalRequest, FileConflictDecision, FileConflictRequest,
-    InteractionDelegate, JobProposalRequest, PreviewRequest, ReviewEditorRequest,
-    ReviewEditorResponse, UserQuestionRequest,
-};
+use crate::tools::{ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQuestionRequest};
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -115,36 +111,5 @@ impl InteractionDelegate for WebInteractionDelegate {
             .ask_web(&req.session_id, "request_approval", json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid approval reply: {e}"))
-    }
-
-    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
-        Ok(())
-    }
-
-    async fn open_review_editor(
-        &self,
-        req: ReviewEditorRequest,
-        _cancel: CancellationToken,
-    ) -> Result<ReviewEditorResponse, String> {
-        Ok(ReviewEditorResponse {
-            accepted: false,
-            payload: req.payload,
-        })
-    }
-
-    async fn resolve_file_conflict(
-        &self,
-        _req: FileConflictRequest,
-        _cancel: CancellationToken,
-    ) -> Result<FileConflictDecision, String> {
-        Ok(FileConflictDecision::KeepExisting)
-    }
-
-    async fn propose_job(
-        &self,
-        _req: JobProposalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(false)
     }
 }

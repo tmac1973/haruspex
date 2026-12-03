@@ -213,9 +213,14 @@ pub async fn start(
             }
             impl haruspex_core::http_api::TokenValidator for OwnerTokenValidator {
                 fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
-                    self.clients
-                        .authenticate(candidate)
-                        .map(|_| haruspex_core::http_api::Role::Owner)
+                    self.clients.authenticate(candidate).and_then(|client| {
+                        // Only grant Owner role on the unified HTTP API when the paired device
+                        // carries Drive scope; Read-only tokens cannot invoke write/exec RPCs.
+                        client
+                            .scopes
+                            .contains(&super::clients::Scope::Drive)
+                            .then_some(haruspex_core::http_api::Role::Owner)
+                    })
                 }
             }
             struct OwnerPairingRedeemer {

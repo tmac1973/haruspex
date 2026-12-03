@@ -9,7 +9,8 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::http_api::routes::{redacted_error, HttpApiState};
+use crate::http_api::routes::HttpApiState;
+use crate::http_api::rpc_util::{bad_args, err_500, ok_json};
 use crate::settings::SettingsSection;
 use crate::shell::ShellSendTurnRequest;
 
@@ -19,22 +20,6 @@ use crate::shell::ShellSendTurnRequest;
 pub trait ShellPtyBridge: Send + Sync {
     /// Dispatch a `shell_*` PTY command. Returns `Ok(None)` if `cmd` is unknown.
     fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String>;
-}
-
-fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(json!({ "error": format!("Invalid RPC arguments: {err}") })),
-    )
-        .into_response()
-}
-
-fn ok_json<T: serde::Serialize>(val: T) -> axum::response::Response {
-    (StatusCode::OK, Json(json!(val))).into_response()
-}
-
-fn err_500(state: &HttpApiState, err: &str) -> axum::response::Response {
-    redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, err).into_response()
 }
 
 /// Check `app_settings` (`remote.ownerApiAllowShell`), defaulting to `false`.

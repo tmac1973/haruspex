@@ -428,12 +428,20 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                 "SSL_CERT_DIR",
                 "REQUESTS_CA_BUNDLE",
                 "CURL_CA_BUNDLE",
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
                 "NO_PROXY",
             ] {
                 if let Ok(val) = std::env::var(var) {
                     cmd.env(var, val);
+                }
+            }
+            for var in ["HTTP_PROXY", "HTTPS_PROXY"] {
+                if let Ok(val) = std::env::var(var) {
+                    // Never forward embedded proxy credentials (`user:pass@host`) into
+                    // agent-executed Python scripts where `os.environ` can read them.
+                    let scrubbed = strip_proxy_userinfo(&val);
+                    if !scrubbed.is_empty() {
+                        cmd.env(var, scrubbed);
+                    }
                 }
             }
         }
@@ -512,6 +520,27 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         }
         Ok(())
     }
+}
+
+/// Strip any embedded `user:pass@` credentials from a proxy URL before exposing it
+/// to sandboxed Python code via `HTTP_PROXY` / `HTTPS_PROXY`.
+fn strip_proxy_userinfo(url: &str) -> String {
+    let trimmed = url.trim();
+    let Some(scheme_end) = trimmed.find("://") else {
+        return trimmed.to_string();
+    };
+    let after_scheme = &trimmed[scheme_end + 3..];
+    let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    let Some(at) = authority.rfind('@') else {
+        return trimmed.to_string();
+    };
+    format!(
+        "{}{}{}",
+        &trimmed[..scheme_end + 3],
+        &authority[at + 1..],
+        &after_scheme[authority_end..]
+    )
 }
 
 /// Native `run_python` tool executing inside [`PythonSandboxRunner`].

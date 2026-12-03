@@ -219,7 +219,7 @@ pub fn run() {
             let models_dir = model_manager.models_dir().to_path_buf();
             app.manage(model_manager);
             let core_redactor = haruspex_core::secrets::SecretRedactor::new();
-            core_redactor.register_all(secrets::known_values());
+            secrets::attach_core_redactor(core_redactor.clone());
             let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
                 std::sync::Arc::new(PowerInhibitor::new()),
             ));

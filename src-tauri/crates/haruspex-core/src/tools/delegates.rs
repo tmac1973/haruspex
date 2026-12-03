@@ -172,54 +172,6 @@ pub trait InteractionDelegate: Send + Sync {
         cancel: CancellationToken,
     ) -> Result<ApprovalDecision, String>;
 
-    async fn show_preview(&self, req: PreviewRequest) -> Result<(), String>;
-
-    async fn open_review_editor(
-        &self,
-        req: ReviewEditorRequest,
-        cancel: CancellationToken,
-    ) -> Result<ReviewEditorResponse, String>;
-
-    async fn resolve_file_conflict(
-        &self,
-        req: FileConflictRequest,
-        cancel: CancellationToken,
-    ) -> Result<FileConflictDecision, String>;
-
-    async fn propose_job(
-        &self,
-        req: JobProposalRequest,
-        cancel: CancellationToken,
-    ) -> Result<bool, String>;
-}
-
-/// Default non-interactive delegate used by unattended background jobs and headless tests.
-#[derive(Clone, Debug, Default)]
-pub struct HeadlessInteractionDelegate;
-
-#[async_trait]
-impl InteractionDelegate for HeadlessInteractionDelegate {
-    async fn ask_user(
-        &self,
-        req: UserQuestionRequest,
-        _cancel: CancellationToken,
-    ) -> Result<String, String> {
-        Err(format!(
-            "Interactive user question '{}' is unavailable in headless mode",
-            req.question
-        ))
-    }
-
-    async fn request_approval(
-        &self,
-        _req: ApprovalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<ApprovalDecision, String> {
-        Ok(ApprovalDecision::Denied {
-            reason: Some("Approval unavailable in headless mode".into()),
-        })
-    }
-
     async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
         Ok(())
     }
@@ -249,6 +201,34 @@ impl InteractionDelegate for HeadlessInteractionDelegate {
         _cancel: CancellationToken,
     ) -> Result<bool, String> {
         Ok(false)
+    }
+}
+
+/// Default non-interactive delegate used by unattended background jobs and headless tests.
+#[derive(Clone, Debug, Default)]
+pub struct HeadlessInteractionDelegate;
+
+#[async_trait]
+impl InteractionDelegate for HeadlessInteractionDelegate {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Err(format!(
+            "Interactive user question '{}' is unavailable in headless mode",
+            req.question
+        ))
+    }
+
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Denied {
+            reason: Some("Approval unavailable in headless mode".into()),
+        })
     }
 }
 

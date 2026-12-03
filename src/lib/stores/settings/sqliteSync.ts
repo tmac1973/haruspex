@@ -6,8 +6,10 @@
  * SQLite on Tauri startup before routes load, and persists only dirty sections
  * on every `commit()`.
  */
+import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 export type FrontendSettingsSection =
 	'inference' | 'ui' | 'integrations' | 'media' | 'cameras' | 'remote' | 'code' | 'shell';
@@ -188,7 +190,10 @@ async function flushSections(): Promise<void> {
 					payload
 				});
 			} catch (e) {
-				console.warn(`Saving settings section '${section}' to SQLite failed:`, e);
+				logDebug('settings', 'Saving settings section to SQLite failed', {
+					section,
+					error: errMessage(e)
+				});
 			}
 		}
 	} finally {
@@ -266,7 +271,9 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 			localStorage.setItem(storageKey, JSON.stringify({ ...existing, ...merged }));
 		}
 	} catch (e) {
-		console.warn('Could not hydrate settings from SQLite; falling back to localStorage:', e);
+		logDebug('settings', 'Could not hydrate settings from SQLite; falling back to localStorage', {
+			error: errMessage(e)
+		});
 	}
 }
 
@@ -277,6 +284,6 @@ export async function resetSqliteSettings(): Promise<void> {
 	try {
 		await rpc.settings_reset_defaults();
 	} catch (e) {
-		console.warn('Resetting SQLite settings failed:', e);
+		logDebug('settings', 'Resetting SQLite settings failed', { error: errMessage(e) });
 	}
 }

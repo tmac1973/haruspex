@@ -9,6 +9,7 @@ pub mod rpc_dispatch;
 pub mod rpc_jobs;
 pub mod rpc_notebooks;
 pub mod rpc_shell;
+pub(crate) mod rpc_util;
 pub mod sse;
 pub mod static_spa;
 pub mod web_interaction;

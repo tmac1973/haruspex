@@ -543,9 +543,26 @@ fn seen() -> &'static Mutex<HashSet<String>> {
     SEEN.get_or_init(Default::default)
 }
 
+fn core_redactor() -> &'static Mutex<Option<haruspex_core::secrets::SecretRedactor>> {
+    static CORE_REDACTOR: OnceLock<Mutex<Option<haruspex_core::secrets::SecretRedactor>>> =
+        OnceLock::new();
+    CORE_REDACTOR.get_or_init(Default::default)
+}
+
+/// Bind `HaruspexCore`'s `SecretRedactor` so every secret read or written during
+/// the session is automatically registered for redaction across HTTP responses,
+/// tool outputs, and job errors.
+pub fn attach_core_redactor(redactor: haruspex_core::secrets::SecretRedactor) {
+    redactor.register_all(known_values());
+    *core_redactor().lock_or_recover() = Some(redactor);
+}
+
 fn remember(value: &str) {
     if !value.is_empty() {
         seen().lock_or_recover().insert(value.to_string());
+        if let Some(ref redactor) = *core_redactor().lock_or_recover() {
+            redactor.register(value);
+        }
     }
 }
 
