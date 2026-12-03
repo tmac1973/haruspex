@@ -8,9 +8,10 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
-use crate::jobs::pipelines::is_rust_owned_job_type;
+use crate::jobs::pipelines::supports_unattended_schedule;
 use crate::jobs::runner::JobRunner;
 use crate::time_util::now_ms;
+use crate::tools::HeadlessInteractionDelegate;
 
 const TICK_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -99,8 +100,8 @@ impl JobScheduler {
         };
         let mut enqueued = 0usize;
         for job in due {
-            // Only schedule the 8 Rust-owned types so the TS scheduler never double-fires.
-            if !is_rust_owned_job_type(&job.job_type) {
+            // Scheduled runs always use HeadlessInteractionDelegate and skip interactive-only types.
+            if !supports_unattended_schedule(&job.job_type) {
                 continue;
             }
             let next = compute_next_due_at(
@@ -110,7 +111,11 @@ impl JobScheduler {
                 now_ms,
             );
             let _ = self.core.db.set_job_next_due_at(job.id, next);
-            if self.runner.run_now(job.id, "scheduled").is_ok() {
+            if self
+                .runner
+                .run_now_with_delegate(job.id, "scheduled", Arc::new(HeadlessInteractionDelegate))
+                .is_ok()
+            {
                 enqueued += 1;
             }
         }

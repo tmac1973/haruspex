@@ -22,7 +22,7 @@ use crate::inference::{
 use crate::jobs::pipelines::{dispatch_pipeline, is_rust_owned_job_type, PipelineContext};
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
-use crate::tools::HeadlessInteractionDelegate;
+use crate::tools::{HeadlessInteractionDelegate, InteractionDelegate};
 
 /// Snapshot of an in-flight (queued or running) Rust-owned job run.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
@@ -114,8 +114,18 @@ impl JobRunner {
         }
     }
 
-    /// Enqueue and spawn a Rust-owned job run, returning its `run_id`.
+    /// Enqueue and spawn a Rust-owned job run using [`HeadlessInteractionDelegate`].
     pub fn run_now(&self, job_id: i64, trigger: &str) -> Result<i64, String> {
+        self.run_now_with_delegate(job_id, trigger, Arc::new(HeadlessInteractionDelegate))
+    }
+
+    /// Enqueue and spawn a Rust-owned job run with an explicit per-run [`InteractionDelegate`].
+    pub fn run_now_with_delegate(
+        &self,
+        job_id: i64,
+        trigger: &str,
+        interaction: Arc<dyn InteractionDelegate>,
+    ) -> Result<i64, String> {
         let job = self.core.db.get_job(job_id)?;
         if !is_rust_owned_job_type(&job.job_type) {
             return Err(format!(
@@ -171,7 +181,17 @@ impl JobRunner {
         let test_desc = self.test_descriptor_override.clone();
 
         tokio::spawn(async move {
-            execute_run_task(core, active, serialize_all, test_desc, job, run_id, cancel).await;
+            execute_run_task(
+                core,
+                active,
+                serialize_all,
+                test_desc,
+                job,
+                run_id,
+                interaction,
+                cancel,
+            )
+            .await;
         });
 
         Ok(run_id)
@@ -269,6 +289,7 @@ fn can_start_now(
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn execute_run_task(
     core: Arc<HaruspexCore>,
     active: Arc<Mutex<HashMap<i64, ActiveEntry>>>,
@@ -276,6 +297,7 @@ async fn execute_run_task(
     test_override: Arc<Mutex<Option<BackendDescriptor>>>,
     job: JobWithSteps,
     run_id: i64,
+    interaction: Arc<dyn InteractionDelegate>,
     cancel: CancellationToken,
 ) {
     let descriptor = resolve_job_descriptor(&job, &core, &test_override);
@@ -350,7 +372,7 @@ async fn execute_run_task(
         run_id,
         descriptor,
         workdir: (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir)),
-        interaction: Arc::new(HeadlessInteractionDelegate),
+        interaction,
         cancel: cancel.clone(),
     };
 

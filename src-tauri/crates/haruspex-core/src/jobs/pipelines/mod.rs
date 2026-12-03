@@ -1,13 +1,18 @@
-//! The 8 unattended/scheduled job pipelines ported to `haruspex-core`.
+//! All 13 job pipelines ported to `haruspex-core` (8 unattended + 5 heavy multi-stage).
 
+pub mod asset_generation;
 pub mod audit;
+pub mod autonomous_coding;
 pub mod camera_digest;
 pub mod email_digest;
 pub mod email_research;
 pub mod github_requests;
+pub mod guided_planning;
+pub mod model_generation;
 pub mod news_digest;
 pub mod notebook_refresh;
 pub mod research;
+pub mod video_sequence;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +28,7 @@ use crate::inference::BackendDescriptor;
 use crate::jobs::output::JobRunOutput;
 use crate::tools::{InteractionDelegate, ToolModeProfile};
 
-/// The 8 unattended/scheduled job types executed by the Rust job runner & scheduler.
+/// All 13 job types executed by the Rust job runner.
 pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "research",
     "email_digest",
@@ -33,7 +38,17 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "github_requests",
     "notebook_refresh",
     "audit",
+    "autonomous_coding",
+    "guided_planning",
+    "asset_generation",
+    "model_generation",
+    "video_sequence",
 ];
+
+/// Interactive-only job types that open with a Q&A interview and must not fire unattended on a schedule.
+pub fn supports_unattended_schedule(job_type: &str) -> bool {
+    is_rust_owned_job_type(job_type) && job_type != "guided_planning"
+}
 
 pub fn is_rust_owned_job_type(job_type: &str) -> bool {
     RUST_OWNED_JOB_TYPES.contains(&job_type)
@@ -111,6 +126,11 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<JobRunOutput, St
         "github_requests" => github_requests::run(ctx).await,
         "notebook_refresh" => notebook_refresh::run(ctx).await,
         "audit" => audit::run(ctx).await,
+        "autonomous_coding" => autonomous_coding::run(ctx).await,
+        "guided_planning" => guided_planning::run(ctx).await,
+        "asset_generation" => asset_generation::run(ctx).await,
+        "model_generation" => model_generation::run(ctx).await,
+        "video_sequence" => video_sequence::run(ctx).await,
         other => Err(format!("Unsupported Rust job pipeline: {other}")),
     }
 }
