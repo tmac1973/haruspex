@@ -192,13 +192,18 @@ impl ChatTurnService {
 
             if let Ok(turn_res) = result {
                 if !turn_res.final_answer.is_empty() {
+                    let steps_json = if turn_res.tool_steps.is_empty() {
+                        None
+                    } else {
+                        serde_json::to_string(&turn_res.tool_steps).ok()
+                    };
                     let _ = core.db.save_message(
                         &conv_id_clone,
                         "assistant",
                         &turn_res.final_answer,
                         None,
                         None,
-                        None,
+                        steps_json.as_deref(),
                     );
                     if mem_enabled {
                         let transcript =

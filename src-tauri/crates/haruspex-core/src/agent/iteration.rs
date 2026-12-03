@@ -13,8 +13,11 @@ use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
-use crate::agent::types::{AgentTurnConfig, ChatMessage, WireToolCall, WireToolCallFunction};
+use crate::agent::types::{
+    AgentTurnConfig, ChatMessage, PersistedToolStep, WireToolCall, WireToolCallFunction,
+};
 use crate::events::CoreEvent;
+use crate::text_util::truncate_with_note;
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
 /// Mutable per-turn state updated across tool rounds.
@@ -25,6 +28,49 @@ pub struct ToolBatchState<'a> {
     pub archive: &'a mut RecallArchive,
     pub loaded_families: &'a mut HashSet<String>,
     pub skill_gate: &'a mut SkillGate,
+    pub tool_steps: &'a mut Vec<PersistedToolStep>,
+}
+
+/// Human-readable display label (query / URL / path / command) for a tool step.
+pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Value>) -> String {
+    let pick = |key: &str| -> Option<String> {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(160).collect())
+    };
+    match tool_name {
+        "web_search" => pick("query"),
+        "fetch_url" => pick("url"),
+        "fs_move" => match (
+            pick("from").or_else(|| pick("src")),
+            pick("to").or_else(|| pick("dst")),
+        ) {
+            (Some(a), Some(b)) => Some(format!("{a} → {b}")),
+            (Some(a), None) => Some(a),
+            _ => None,
+        },
+        "run_python" => pick("code").map(|c| {
+            c.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with('#'))
+                .unwrap_or("python")
+                .chars()
+                .take(120)
+                .collect()
+        }),
+        "load_tools" => pick("family").or_else(|| pick("name")),
+        "recall_result" => pick("id").or_else(|| pick("call_id")),
+        _ => pick("query")
+            .or_else(|| pick("url"))
+            .or_else(|| pick("path"))
+            .or_else(|| pick("command"))
+            .or_else(|| pick("pattern"))
+            .or_else(|| pick("glob"))
+            .or_else(|| pick("name")),
+    }
+    .unwrap_or_else(|| tool_name.to_string())
 }
 
 /// Append the assistant tool-call message, execute all calls (parallelizing
@@ -71,6 +117,9 @@ pub async fn execute_tool_batch(
         let futs = calls.iter().map(|call| {
             let step_id = call.id.clone();
             let tool_name = call.name.clone();
+            let label = exec_ctx
+                .redactor
+                .redact(&format_tool_step_label(&call.name, &call.arguments));
             let args = Value::Object(call.arguments.clone());
             async move {
                 exec_ctx.bus.publish(CoreEvent::ToolStep {
@@ -79,7 +128,7 @@ pub async fn execute_tool_batch(
                     step_id: step_id.clone(),
                     tool_name: tool_name.clone(),
                     status: "running".into(),
-                    label: Some(tool_name.clone()),
+                    label: Some(label),
                     detail: None,
                 });
                 registry.execute(&tool_name, args, exec_ctx).await
@@ -89,13 +138,16 @@ pub async fn execute_tool_batch(
     } else {
         let mut outs = Vec::with_capacity(calls.len());
         for call in calls {
+            let label = exec_ctx
+                .redactor
+                .redact(&format_tool_step_label(&call.name, &call.arguments));
             exec_ctx.bus.publish(CoreEvent::ToolStep {
                 session_id: config.session_id.clone(),
                 turn_id: config.turn_id.clone(),
                 step_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 status: "running".into(),
-                label: Some(call.name.clone()),
+                label: Some(label),
                 detail: None,
             });
             let args = Value::Object(call.arguments.clone());
@@ -137,15 +189,29 @@ pub async fn execute_tool_batch(
             out.is_blocked_web_read,
         );
 
-        let preview: String = scrubbed_content.chars().take(200).collect();
+        let label = exec_ctx
+            .redactor
+            .redact(&format_tool_step_label(&call.name, &call.arguments));
+        let detail_text = truncate_with_note(&scrubbed_content, 16_000)
+            .unwrap_or_else(|| scrubbed_content.clone());
+        let detail_redacted = exec_ctx.redactor.redact(&detail_text);
+        let status_str = if out.is_error { "error" } else { "done" };
         exec_ctx.bus.publish(CoreEvent::ToolStep {
             session_id: config.session_id.clone(),
             turn_id: config.turn_id.clone(),
             step_id: call.id.clone(),
             tool_name: call.name.clone(),
-            status: if out.is_error { "error" } else { "done" }.into(),
-            label: Some(call.name.clone()),
-            detail: Some(exec_ctx.redactor.redact(&preview)),
+            status: status_str.into(),
+            label: Some(label.clone()),
+            detail: Some(detail_redacted.clone()),
+        });
+        state.tool_steps.push(PersistedToolStep {
+            id: call.id.clone(),
+            tool_name: call.name.clone(),
+            query: label,
+            status: "done".into(),
+            result: Some(detail_redacted),
+            args: Some(Value::Object(call.arguments.clone())),
         });
 
         state.messages.push(ChatMessage::tool(&call.id, annotated));

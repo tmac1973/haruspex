@@ -104,6 +104,7 @@ pub async fn run_agent_loop(
     let mut last_usage = None;
     let mut final_answer = String::new();
     let mut stop_reason: Option<String> = None;
+    let mut tool_steps = Vec::new();
 
     let exec_ctx = ToolExecContext {
         session_id: config.session_id.clone(),
@@ -206,6 +207,7 @@ pub async fn run_agent_loop(
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
                     skill_gate: &mut skill_gate,
+                    tool_steps: &mut tool_steps,
                 };
                 let count = execute_tool_batch(
                     &config,
@@ -301,6 +303,7 @@ pub async fn run_agent_loop(
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
                     skill_gate: &mut skill_gate,
+                    tool_steps: &mut tool_steps,
                 };
                 tool_calls_executed += execute_tool_batch(
                     &config,
@@ -341,5 +344,6 @@ pub async fn run_agent_loop(
         tool_calls_executed,
         stop_reason,
         last_usage,
+        tool_steps,
     })
 }

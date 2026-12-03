@@ -1,5 +1,5 @@
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
-import { runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
+import { applyCoreToolStep, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -254,22 +254,17 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 					run.streamingContent = text;
 				},
 				onToolStep: (step) => {
-					const idx = conversation.searchSteps.findIndex((x) => x.id === step.stepId);
-					const next = {
-						id: step.stepId,
-						toolName: step.toolName,
-						query: step.label ?? step.detail ?? step.toolName,
-						status: (step.status === 'running' ? 'running' : 'done') as 'running' | 'done'
-					};
-					conversation.searchSteps =
-						idx >= 0
-							? conversation.searchSteps.map((x, i) => (i === idx ? { ...x, ...next } : x))
-							: [...conversation.searchSteps, next];
+					conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
 				},
 				onContextNotice: (detail) => (run.contextNotice = detail)
 			});
-			if (reply)
+			if (reply) {
+				const completedSteps = conversation.searchSteps.filter((st) => st.status === 'done');
+				if (completedSteps.length > 0)
+					conversation.messageSteps[conversation.messages.length] = completedSteps;
 				conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
+				conversation.searchSteps = [];
+			}
 		} else {
 			await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
 		}

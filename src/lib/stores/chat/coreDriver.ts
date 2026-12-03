@@ -207,6 +207,29 @@ export interface CoreToolStepUpdate {
 	detail: string | null;
 }
 
+export function applyCoreToolStep<
+	T extends {
+		id: string;
+		toolName: string;
+		query: string;
+		status: 'running' | 'done';
+		result?: string;
+	}
+>(steps: T[], step: CoreToolStepUpdate): T[] {
+	const idx = steps.findIndex((x) => x.id === step.stepId);
+	const isRunning = step.status === 'running';
+	const next = {
+		id: step.stepId,
+		toolName: step.toolName,
+		query: step.label ?? step.toolName,
+		status: (isRunning ? 'running' : 'done') as 'running' | 'done',
+		...(isRunning || !step.detail ? {} : { result: step.detail })
+	};
+	return idx >= 0
+		? steps.map((x, i) => (i === idx ? { ...x, ...next } : x))
+		: [...steps, next as T];
+}
+
 export interface AwaitCoreTurnOptions {
 	sessionId: string;
 	signal: AbortSignal;

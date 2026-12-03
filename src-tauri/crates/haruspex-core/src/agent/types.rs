@@ -245,6 +245,20 @@ impl AgentTurnConfig {
     }
 }
 
+/// Persisted tool-execution step matching the frontend `SearchStep` schema.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedToolStep {
+    pub id: String,
+    pub tool_name: String,
+    pub query: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub args: Option<Value>,
+}
+
 /// Outcome returned by [`super::loop_driver::run_agent_loop`].
 #[derive(Clone, Debug)]
 pub struct AgentTurnResult {
@@ -254,4 +268,5 @@ pub struct AgentTurnResult {
     pub tool_calls_executed: u32,
     pub stop_reason: Option<String>,
     pub last_usage: Option<StreamUsage>,
+    pub tool_steps: Vec<PersistedToolStep>,
 }
