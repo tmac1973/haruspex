@@ -38,11 +38,12 @@ export async function loadGlb(
 /** Free a loaded scene's geometry, materials and textures. */
 export function disposeTree(root: Object3D): void {
 	root.traverse((o) => {
-		const mesh = o as Mesh;
-		if (!mesh.isMesh) return;
-		mesh.geometry.dispose();
-		const mats: Material[] = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+		const r = o as Mesh & { geometry?: { dispose(): void }; material?: Material | Material[] };
+		r.geometry?.dispose?.();
+		if (!r.material) return;
+		const mats: Material[] = Array.isArray(r.material) ? r.material : [r.material];
 		for (const m of mats) {
+			if (!m) continue;
 			for (const value of Object.values(m)) {
 				if ((value as Texture | null)?.isTexture) (value as Texture).dispose();
 			}

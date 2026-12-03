@@ -26,7 +26,7 @@ export const MODULE_NEVER_WRITTEN = 'The module was never written.';
  * scaled, grounded GLB nor fails a clip the delegate marked airborne. `clip`
  * and `view` only pick what the sheet shows, and are left out.
  */
-const KEPT_OPTIONS = ['height', 'ground', 'clips', 'max_triangles', 'spec_height'];
+const KEPT_OPTIONS = ['height', 'ground', 'clips', 'max_triangles', 'spec_height', 'export'];
 
 const samePath = (a: unknown, b: string) =>
 	typeof a === 'string' &&
@@ -62,10 +62,18 @@ export async function finalCheck3d(
 		return { ok: false, text: MODULE_NEVER_WRITTEN, problems: [`- ${MODULE_NEVER_WRITTEN}`] };
 	}
 	const anim = (await exists(paths.anim)) ? paths.anim : undefined;
-	const reply = await runCheck3d(
-		{ ...options, path: paths.module, ...(anim ? { anim } : {}), out: paths.glb },
-		host
-	);
+	const checkArgs =
+		paths.glb === null
+			? {
+					...Object.fromEntries(
+						Object.entries(options).filter(([k]) => k !== 'height' && k !== 'ground')
+					),
+					path: paths.module,
+					...(anim ? { anim } : {}),
+					glb: false
+				}
+			: { ...options, path: paths.module, ...(anim ? { anim } : {}), out: paths.glb };
+	const reply = await runCheck3d(checkArgs, host);
 	if ('error' in reply) return { ok: false, text: reply.error, problems: [`- ${reply.error}`] };
 	return {
 		ok: reply.ok,

@@ -19,6 +19,7 @@ export function defaultGlbPath(modulePath: string): string {
 export function check3dFile(args: Record<string, unknown> | undefined): string | null {
 	const path = typeof args?.path === 'string' ? args.path.trim() : '';
 	const out = typeof args?.out === 'string' ? args.out.trim() : '';
+	if (args?.glb === false && MODULE_FILE.test(path)) return path;
 	if (out && /\.glb$/i.test(out)) return out;
 	if (MODULE_FILE.test(path)) return defaultGlbPath(path);
 	if (MODEL_FILE.test(path)) return path;

@@ -11,6 +11,7 @@ import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js'
 import { ParametricGeometry } from 'three/examples/jsm/geometries/ParametricGeometry.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { inspectObject3d, type ObjectCheckOptions } from '#lib/glb/inspectObject.ts';
 import { checkedMergeGeometries } from '#lib/helpers/three/merge.ts';
 import { createNoise, random } from '#lib/helpers/three/noise.ts';
 
@@ -44,6 +45,11 @@ export const kit = {
 	THREE,
 	GLTFExporter,
 	kit,
+	inspectObject: (
+		object: THREE.Object3D,
+		animations: THREE.AnimationClip[],
+		opts?: ObjectCheckOptions
+	) => inspectObject3d(THREE, { scene: object, animations }, { ...opts, native: true }),
 	setTextures: (map: Record<string, THREE.Texture>) => {
 		textures.clear();
 		for (const [path, t] of Object.entries(map)) textures.set(path, t);

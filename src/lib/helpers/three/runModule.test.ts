@@ -367,4 +367,55 @@ describe('runBuildModule', () => {
 		await run;
 		expect((settled() as Error).name).toBe('AbortError');
 	});
+
+	it('resolves with checked when hx-checked arrives (native mode)', async () => {
+		const checked = {
+			report: { animations: [] },
+			text: 'Size: 1 m',
+			png: 'data:image/png;base64,AA',
+			clipProblems: []
+		};
+		const { run, f } = await start({ inspect: { native: true } });
+		f.send({ t: 'hx-checked', result: checked });
+		await vi.advanceTimersByTimeAsync(LATE_MS);
+		expect(await run).toEqual({
+			glb: null,
+			checked,
+			errors: [],
+			missingTracks: [],
+			clamped: null
+		});
+	});
+});
+
+describe('runner native mode and named exports', () => {
+	it('calls kit.inspectObject instead of GLTFExporter when __hxInspect is set', async () => {
+		const { posted, named, run } = runner();
+		const w = window as unknown as Record<string, unknown>;
+		const inspectObject = vi.fn(() => ({ text: 'ok', png: null, clipProblems: [], report: {} }));
+		(w.HaruspexThreeKit as Record<string, unknown>).inspectObject = inspectObject;
+		w.__hxInspect = { maxTriangles: 5000 };
+		w.__hxExport = 'createHero';
+		try {
+			await run({ createHero: () => ({ scene: named('Hero'), animations: [] }) });
+		} finally {
+			w.__hxInspect = null;
+			w.__hxExport = null;
+		}
+		expect(inspectObject).toHaveBeenCalledTimes(1);
+		expect(posted.some((m) => m.t === 'exported')).toBe(false);
+		expect(posted.find((m) => m.t === 'hx-checked')).toBeTruthy();
+	});
+
+	it('auto-picks a sole named export and errors cleanly when multiple exist', async () => {
+		const { posted, named, run } = runner();
+		await run({ createTree: () => named('Tree') });
+		expect(posted.some((m) => m.t === 'exported')).toBe(true);
+
+		posted.length = 0;
+		await run({ createTree: () => named('Tree'), createRock: () => named('Rock') });
+		expect(posted.find((m) => m.t === 'hx-err')?.message).toBe(
+			'The module has no default or build export. Pass export with one of: createTree, createRock.'
+		);
+	});
 });

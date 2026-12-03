@@ -18,10 +18,23 @@ describe('delegate3dFiles', () => {
 		});
 	});
 
-	it('refuses anything but a .glb', () => {
+	it('accepts .js and .mjs paths for native Three.js mode (glb: null)', () => {
+		expect(delegate3dFiles('src/models/hero.js')).toEqual({
+			module: 'src/models/hero.js',
+			anim: 'src/models/hero.anim.js',
+			glb: null
+		});
+		expect(delegate3dFiles('src/models/hero.mjs')).toEqual({
+			module: 'src/models/hero.mjs',
+			anim: 'src/models/hero.anim.mjs',
+			glb: null
+		});
+	});
+
+	it('refuses anything but .glb, .js or .mjs', () => {
 		expect(delegate3dFiles('assets/goblin.png')).toBeNull();
-		expect(delegate3dFiles('assets/goblin.js')).toBeNull();
 		expect(delegate3dFiles('assets/.glb')).toBeNull();
+		expect(delegate3dFiles('assets/.js')).toBeNull();
 		expect(delegate3dFiles('')).toBeNull();
 	});
 });
@@ -57,6 +70,15 @@ describe('delegate3dSystemPrompt', () => {
 		}
 		expect(prompt).not.toContain('run_command');
 		expect(prompt).not.toContain('delegate(');
+	});
+
+	it('switches to native Three.js instructions when native is true', () => {
+		const nativePrompt = delegate3dSystemPrompt(true);
+		expect(nativePrompt).toContain('native Three.js');
+		expect(nativePrompt).toContain('glb: false');
+		expect(nativePrompt).toContain('You may write only two files');
+		expect(nativePrompt).toContain("import * as THREE from 'three'");
+		expect(nativePrompt).not.toContain('You may write only three files');
 	});
 });
 
@@ -103,6 +125,13 @@ describe('delegate3dFirstMessage', () => {
 		expect(text).toContain('assets/goblin.js exists');
 		expect(text).not.toContain('assets/goblin.anim.js exists');
 		expect(text).not.toContain('Reference images');
+	});
+
+	it('omits the GLB line and names native mode when glb is null', () => {
+		const text = delegate3dFirstMessage({ ...base, glb: null });
+		expect(text).toContain('- Three.js module: assets/goblin.js');
+		expect(text).toContain('Mode: native Three.js (no .glb — pass glb: false to check_3d).');
+		expect(text).not.toContain('- GLB:');
 	});
 });
 
