@@ -19,6 +19,7 @@ use haruspex_core::db::{
 };
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
+use haruspex_core::services::home::HomeDashboardSnapshot;
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
@@ -662,6 +663,7 @@ typed_commands! {
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
     core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;
     core_reset_python(CoreResetPythonArgs) -> ();
+    home_snapshot() -> HomeDashboardSnapshot;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;

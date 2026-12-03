@@ -332,6 +332,7 @@ export const IPC = {
 	google_sign_out: 'google_sign_out',
 	hardware_detect: 'hardware_detect',
 	has_any_model: 'has_any_model',
+	home_snapshot: 'home_snapshot',
 	image_check: 'image_check',
 	image_clear_canvas: 'image_clear_canvas',
 	image_contact_sheet: 'image_contact_sheet',

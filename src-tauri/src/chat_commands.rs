@@ -98,3 +98,10 @@ pub async fn core_reset_python(
 ) -> Result<(), String> {
     core.python.reset_session(&session_id).await
 }
+
+#[tauri::command]
+pub fn home_snapshot(
+    core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
+) -> Result<haruspex_core::services::home::HomeDashboardSnapshot, String> {
+    haruspex_core::services::home::build_home_snapshot(&core.db)
+}

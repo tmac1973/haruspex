@@ -552,6 +552,7 @@ pub fn run() {
             chat_commands::core_interaction_reply,
             chat_commands::core_run_python,
             chat_commands::core_reset_python,
+            chat_commands::home_snapshot,
             shell_commands::shell_send_turn,
             shell_commands::shell_cancel_turn,
             code_commands::code_send_turn,

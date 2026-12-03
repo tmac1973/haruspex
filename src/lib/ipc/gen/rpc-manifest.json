@@ -491,6 +491,15 @@
       ]
     },
     {
+      "name": "home_snapshot",
+      "args": null,
+      "channel": null,
+      "ret": "HomeDashboardSnapshot",
+      "imports": [
+        "HomeDashboardSnapshot"
+      ]
+    },
+    {
       "name": "shell_send_turn",
       "args": "ShellSendTurnArgs",
       "channel": null,

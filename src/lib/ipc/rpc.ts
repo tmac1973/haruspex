@@ -42,6 +42,7 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
 import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceCompleteArgs } from '#lib/ipc/gen/InferenceCompleteArgs.ts';
@@ -182,6 +183,9 @@ export const rpc = {
 	},
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
+	},
+	home_snapshot(): Promise<HomeDashboardSnapshot> {
+		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);
 	},
 	inference_acquire(args: InferenceAcquireArgs): Promise<TicketDto> {
 		return callRpc<TicketDto>(IPC.inference_acquire, { ...args });

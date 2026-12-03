@@ -304,13 +304,13 @@ pub async fn handle_rpc(
             let ok = state.jobs.cancel_run(parsed.run_id);
             (StatusCode::OK, Json(json!(ok))).into_response()
         }
-        "jobs_active_runs" => {
+        "jobs_active_runs" | "jobs_list_active" => {
             if let Err(resp) = require_owner(&role) {
                 return resp;
             }
             (StatusCode::OK, Json(json!(state.jobs.list_active()))).into_response()
         }
-        "settings_get_all" => {
+        "settings_get_all" | "settings_load_all" => {
             if let Err(resp) = require_owner(&role) {
                 return resp;
             }
@@ -321,6 +321,73 @@ pub async fn handle_rpc(
                     let val: Value = serde_json::from_str(&scrubbed).unwrap_or(json!({}));
                     (StatusCode::OK, Json(val)).into_response()
                 }
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "settings_reset_defaults" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            match crate::settings::reset_frontend_defaults(&state.core.db) {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "code_session_list" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            match state.core.db.list_code_sessions() {
+                Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "code_session_load" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state.core.db.load_code_session(&parsed.id) {
+                Ok(row) => (StatusCode::OK, Json(json!(row))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
+            }
+        }
+        "core_run_python" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let req: crate::tools::native::python::PythonExecutionRequest =
+                match serde_json::from_value(args) {
+                    Ok(v) => v,
+                    Err(e) => return bad_args(e),
+                };
+            match state.core.run_python(req).await {
+                Ok(res) => (StatusCode::OK, Json(json!(res))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "core_reset_python" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct SessionArgs {
+                session_id: String,
+            }
+            let parsed: SessionArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state.core.python.reset_session(&parsed.session_id).await {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
