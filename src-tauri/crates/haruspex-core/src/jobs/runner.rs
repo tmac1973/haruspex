@@ -206,34 +206,6 @@ fn resolve_job_descriptor(
     if let Some(desc) = test_override.lock_or_recover().clone() {
         return desc;
     }
-    let inference_val =
-        crate::settings::get_section_value(&core.db, crate::settings::SettingsSection::Inference)
-            .ok()
-            .flatten();
-    let mode = inference_val
-        .as_ref()
-        .and_then(|v| v.get("mode"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("local")
-        .to_string();
-    let remote_base_url = inference_val
-        .as_ref()
-        .and_then(|v| v.get("remoteBaseUrl"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let remote_model_id = inference_val
-        .as_ref()
-        .and_then(|v| v.get("remoteModelId"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let context_size = inference_val
-        .as_ref()
-        .and_then(|v| v.get("contextSize"))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as u32)
-        .unwrap_or(32_768);
 
     let per_job_override = job.model_remote_base_url.as_ref().and_then(|url| {
         let trimmed = url.trim();
@@ -252,15 +224,15 @@ fn resolve_job_descriptor(
         }
     });
 
-    let input = ResolveDescriptorInput {
-        mode,
-        remote_base_url,
-        remote_model_id,
-        context_size,
-        r#override: per_job_override,
-        ..Default::default()
-    };
-    resolve_backend_descriptor(&input, Some(core.secrets.as_ref()))
+    if let Some(ov) = per_job_override {
+        let input = ResolveDescriptorInput {
+            r#override: Some(ov),
+            ..Default::default()
+        };
+        return resolve_backend_descriptor(&input, Some(core.secrets.as_ref()));
+    }
+
+    crate::inference::resolve_descriptor_from_db(&core.db, core.secrets.as_ref())
 }
 
 fn can_start_now(
