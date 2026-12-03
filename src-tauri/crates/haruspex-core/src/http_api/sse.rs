@@ -1,0 +1,87 @@
+//! `/api/v1/events` SSE stream with role-based event filtering and `Last-Event-ID` resync.
+
+use std::convert::Infallible;
+
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::stream::Stream;
+
+use crate::events::{CoreEvent, EventBus};
+use crate::http_api::auth::Role;
+
+/// True if `event` is permitted to be delivered to a client with `role`.
+pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
+    match role {
+        Role::Owner => true,
+        Role::Guest {
+            conversation_id, ..
+        } => match event {
+            CoreEvent::TokenDelta { session_id, .. }
+            | CoreEvent::ReasoningDelta { session_id, .. }
+            | CoreEvent::ToolRoundStart { session_id, .. }
+            | CoreEvent::ToolStep { session_id, .. }
+            | CoreEvent::Nudge { session_id, .. }
+            | CoreEvent::PromptRequest { session_id, .. }
+            | CoreEvent::PromptResolved { session_id, .. }
+            | CoreEvent::TurnComplete { session_id, .. }
+            | CoreEvent::TurnError { session_id, .. }
+            | CoreEvent::UsageUpdate { session_id, .. }
+            | CoreEvent::ContextManaged { session_id, .. } => session_id == conversation_id,
+            CoreEvent::ResyncRequired { .. } => true,
+            CoreEvent::JobProgress { .. }
+            | CoreEvent::DownloadProgress { .. }
+            | CoreEvent::SettingsChanged { .. } => false,
+        },
+    }
+}
+
+/// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
+/// `resync` event if the client's `last_event_id` is behind the current sequence.
+pub fn event_stream(
+    bus: EventBus,
+    role: Role,
+    last_event_id: Option<u64>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = bus.subscribe();
+    let current = bus.last_seq();
+    let needs_initial_resync = last_event_id.map(|id| id < current).unwrap_or(false);
+
+    let stream = async_stream(rx, role, needs_initial_resync, current);
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+fn async_stream(
+    rx: crate::events::EventReceiver,
+    role: Role,
+    emit_initial_resync: bool,
+    initial_seq: u64,
+) -> impl Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
+        (rx, role, emit_initial_resync, initial_seq),
+        |(mut rx, role, emit_resync, seq)| async move {
+            if emit_resync {
+                let ev = Event::default()
+                    .event("resync")
+                    .id(seq.to_string())
+                    .data(format!(r#"{{"lastSeq":{seq}}}"#));
+                return Some((Ok(ev), (rx, role, false, seq)));
+            }
+            loop {
+                let next = rx.recv().await?;
+                if !event_visible_to_role(&next.event, &role) {
+                    continue;
+                }
+                let ev_name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
+                    "resync"
+                } else {
+                    "core-event"
+                };
+                let data = serde_json::to_string(&next).unwrap_or_else(|_| "{}".into());
+                let ev = Event::default()
+                    .event(ev_name)
+                    .id(next.seq.to_string())
+                    .data(data);
+                return Some((Ok(ev), (rx, role, false, next.seq)));
+            }
+        },
+    )
+}

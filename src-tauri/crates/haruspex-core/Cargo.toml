@@ -8,6 +8,7 @@ description = "Tauri-free core library for Haruspex (SQLite database, GGUF metad
 
 [dependencies]
 async-trait = "0.1.92"
+axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
 chrono = "0.4.45"
 futures-util = "0.3.32"
@@ -32,5 +33,4 @@ url = "2.5.8"
 uuid = { version = "1.28", features = ["v4"] }
 
 [dev-dependencies]
-axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tempfile = "3"
