@@ -1,0 +1,152 @@
+//! Background job scheduler inside `haruspex-core` for the 8 Rust-owned unattended job types.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+use crate::core::HaruspexCore;
+use crate::jobs::pipelines::is_rust_owned_job_type;
+use crate::jobs::runner::JobRunner;
+use crate::time_util::now_ms;
+
+const TICK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Compute the next due timestamp (epoch ms) for a scheduled job, stepping past `now_ms`.
+pub fn compute_next_due_at(
+    schedule_kind: &str,
+    schedule_config: Option<&str>,
+    prev_due_ms: Option<i64>,
+    now_ms: i64,
+) -> Option<i64> {
+    let cfg: Value = schedule_config
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    match schedule_kind {
+        "interval" => {
+            let minutes = cfg
+                .get("everyMinutes")
+                .or_else(|| cfg.get("minutes"))
+                .and_then(|v| v.as_i64())
+                .or_else(|| {
+                    cfg.get("everyHours")
+                        .or_else(|| cfg.get("hours"))
+                        .and_then(|v| v.as_i64())
+                        .map(|h| h * 60)
+                })?;
+            if minutes <= 0 {
+                return None;
+            }
+            let step_ms = minutes * 60 * 1000;
+            let mut next = prev_due_ms.unwrap_or(now_ms) + step_ms;
+            if next <= now_ms {
+                let behind = now_ms - next;
+                let jumps = (behind / step_ms) + 1;
+                next += jumps * step_ms;
+            }
+            Some(next)
+        }
+        "daily" => {
+            let day_ms = 24 * 60 * 60 * 1000i64;
+            let mut next = prev_due_ms.unwrap_or(now_ms) + day_ms;
+            while next <= now_ms {
+                next += day_ms;
+            }
+            Some(next)
+        }
+        _ => None,
+    }
+}
+
+/// Polls SQLite for due Rust-owned jobs every 30s (or immediately when [`JobScheduler::sync`]
+/// is called after a schedule edit) and dispatches them to [`JobRunner`].
+pub struct JobScheduler {
+    core: Arc<HaruspexCore>,
+    runner: Arc<JobRunner>,
+    notify: Arc<Notify>,
+    cancel: CancellationToken,
+}
+
+impl JobScheduler {
+    pub fn new(core: Arc<HaruspexCore>, runner: Arc<JobRunner>) -> Self {
+        Self {
+            core,
+            runner,
+            notify: Arc::new(Notify::new()),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// Wake the scheduler loop immediately after a job schedule is edited or toggled.
+    pub fn sync(&self) {
+        self.notify.notify_one();
+    }
+
+    pub fn stop(&self) {
+        self.cancel.cancel();
+    }
+
+    /// Run one scheduler tick at `now_ms`, returning the number of jobs enqueued.
+    pub fn tick_at(&self, now_ms: i64) -> usize {
+        let due = match self.core.db.list_due_jobs(now_ms) {
+            Ok(list) => list,
+            Err(e) => {
+                log::warn!("jobs::scheduler: list_due_jobs failed: {e}");
+                return 0;
+            }
+        };
+        let mut enqueued = 0usize;
+        for job in due {
+            // Only schedule the 8 Rust-owned types so the TS scheduler never double-fires.
+            if !is_rust_owned_job_type(&job.job_type) {
+                continue;
+            }
+            let next = compute_next_due_at(
+                &job.schedule_kind,
+                job.schedule_config.as_deref(),
+                job.next_due_at,
+                now_ms,
+            );
+            let _ = self.core.db.set_job_next_due_at(job.id, next);
+            if self.runner.run_now(job.id, "scheduled").is_ok() {
+                enqueued += 1;
+            }
+        }
+        enqueued
+    }
+
+    /// Start the background 30s ticker task on the current Tokio runtime.
+    pub fn start(self: &Arc<Self>) {
+        let sched = self.clone();
+        tokio::spawn(async move {
+            loop {
+                sched.tick_at(now_ms());
+                tokio::select! {
+                    _ = sched.cancel.cancelled() => break,
+                    _ = sched.notify.notified() => continue,
+                    _ = tokio::time::sleep(TICK_INTERVAL) => continue,
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_interval_next_due_stepping_past_now() {
+        let next = compute_next_due_at(
+            "interval",
+            Some(r#"{"everyMinutes": 15}"#),
+            Some(1_000_000),
+            10_000_000,
+        )
+        .unwrap();
+        assert!(next > 10_000_000);
+        assert_eq!((next - 1_000_000) % (15 * 60 * 1000), 0);
+    }
+}

@@ -16,6 +16,8 @@ pub mod guide;
 pub mod hash_util;
 pub mod inference;
 pub mod inference_queue;
+pub mod jobs;
+pub mod keep_awake;
 pub mod model_fit;
 pub mod models;
 pub mod net_auth;

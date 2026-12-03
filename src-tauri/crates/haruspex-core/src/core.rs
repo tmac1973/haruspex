@@ -15,6 +15,7 @@ use crate::db::Database;
 use crate::events::EventBus;
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
+use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
 use crate::tools::native::default_tool_registry;
@@ -32,6 +33,7 @@ pub struct HaruspexCoreConfig {
     pub secrets: Arc<dyn SecretStore>,
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
+    pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub tools: Option<ToolRegistry>,
 }
 
@@ -46,6 +48,7 @@ impl HaruspexCoreConfig {
             secrets: Arc::new(MemorySecretStore::default()),
             redactor: SecretRedactor::new(),
             screen: Arc::new(NoopScreenCaptureService),
+            keep_awake: Arc::new(NoopKeepAwakeGuard),
             tools: None,
         }
     }
@@ -63,6 +66,7 @@ pub struct HaruspexCore {
     pub secrets: Arc<dyn SecretStore>,
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
+    pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
@@ -83,6 +87,7 @@ impl HaruspexCore {
             secrets: cfg.secrets,
             redactor: cfg.redactor,
             screen: cfg.screen,
+            keep_awake: cfg.keep_awake,
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),
