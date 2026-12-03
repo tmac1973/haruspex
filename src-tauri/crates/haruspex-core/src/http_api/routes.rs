@@ -14,7 +14,9 @@ use serde_json::{json, Value};
 use crate::agent::AgentTurnConfig;
 use crate::chat::{ChatSendTurnRequest, ChatTurnService};
 use crate::core::HaruspexCore;
-use crate::http_api::auth::AuthConfig;
+use crate::http_api::auth::{build_clear_session_cookie, build_session_cookie, AuthConfig};
+use crate::http_api::media::{get_media, EmptyMediaResolver, MediaResolver};
+use crate::http_api::rpc_dispatch::handle_rpc;
 use crate::http_api::sse::event_stream;
 use crate::http_api::web_interaction::WebInteractionDelegate;
 use crate::jobs::JobRunner;
@@ -28,6 +30,8 @@ pub struct HttpApiState {
     pub jobs: Arc<JobRunner>,
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
+    pub media: Arc<dyn MediaResolver>,
+    pub secure_cookies: bool,
 }
 
 impl HttpApiState {
@@ -44,12 +48,67 @@ impl HttpApiState {
             jobs,
             auth,
             web_interaction,
+            media: Arc::new(EmptyMediaResolver),
+            secure_cookies: false,
         }
+    }
+
+    pub fn with_media(mut self, media: Arc<dyn MediaResolver>) -> Self {
+        self.media = media;
+        self
+    }
+
+    pub fn with_secure_cookies(mut self, secure: bool) -> Self {
+        self.secure_cookies = secure;
+        self
     }
 }
 
-fn redacted_error(core: &HaruspexCore, status: StatusCode, msg: &str) -> (StatusCode, Json<Value>) {
+pub(crate) fn redacted_error(
+    core: &HaruspexCore,
+    status: StatusCode,
+    msg: &str,
+) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "error": core.redactor.redact(msg) })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthSessionBody {
+    token: String,
+}
+
+async fn auth_create_session(
+    State(state): State<HttpApiState>,
+    Json(body): Json<AuthSessionBody>,
+) -> impl IntoResponse {
+    let token = body.token.trim();
+    match state.auth.authenticate_token(token) {
+        Some(role) => {
+            let cookie = build_session_cookie(token, state.secure_cookies);
+            (
+                StatusCode::OK,
+                [(axum::http::header::SET_COOKIE, cookie)],
+                Json(json!(role)),
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Invalid token" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn auth_logout(State(state): State<HttpApiState>) -> impl IntoResponse {
+    let cookie = build_clear_session_cookie(state.secure_cookies);
+    (
+        StatusCode::OK,
+        [(axum::http::header::SET_COOKIE, cookie)],
+        Json(json!({ "ok": true })),
+    )
+        .into_response()
 }
 
 async fn get_session(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
@@ -343,6 +402,10 @@ async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> im
 pub fn build_router(state: HttpApiState) -> Router {
     Router::new()
         .route("/api/v1/session", get(get_session))
+        .route("/api/v1/auth/session", post(auth_create_session))
+        .route("/api/v1/auth/logout", post(auth_logout))
+        .route("/api/v1/rpc/{cmd}", post(handle_rpc))
+        .route("/api/v1/media/{kind}/{id}", get(get_media))
         .route("/api/v1/home", get(get_home))
         .route("/api/v1/conversations", get(list_conversations))
         .route("/api/v1/conversations/{id}", get(get_conversation))

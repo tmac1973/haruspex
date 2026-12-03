@@ -2,11 +2,14 @@
 //! Guest-scoped Web UI, and 2-hop Rust↔Rust peer routing.
 
 pub mod auth;
+pub mod media;
 pub mod routes;
+pub mod rpc_dispatch;
 pub mod sse;
 pub mod web_interaction;
 
-pub use auth::{AuthConfig, Role};
+pub use auth::{build_clear_session_cookie, build_session_cookie, AuthConfig, Role};
+pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
 pub use sse::event_visible_to_role;
 pub use web_interaction::WebInteractionDelegate;

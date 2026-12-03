@@ -69,6 +69,13 @@ impl AuthConfig {
         }
     }
 
+    pub fn remove_guest_token(&self, token: &str) -> bool {
+        if let Ok(mut g) = self.guest_tokens.write() {
+            return g.remove(token).is_some();
+        }
+        false
+    }
+
     pub fn authenticate_token(&self, candidate: &str) -> Option<Role> {
         if candidate.is_empty() {
             return None;
@@ -116,5 +123,23 @@ impl AuthConfig {
             }
         }
         Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+/// Format the `Set-Cookie` header value for an authenticated session.
+pub fn build_session_cookie(token: &str, secure: bool) -> String {
+    if secure {
+        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
+    } else {
+        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/")
+    }
+}
+
+/// Format the `Set-Cookie` header value that clears `haruspex_session`.
+pub fn build_clear_session_cookie(secure: bool) -> String {
+    if secure {
+        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure".to_string()
+    } else {
+        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_string()
     }
 }

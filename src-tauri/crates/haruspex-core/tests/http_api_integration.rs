@@ -114,6 +114,22 @@ fn mock_descriptor(base_url: String) -> BackendDescriptor {
     }
 }
 
+struct StubMediaResolver;
+
+impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
+    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
+        match (kind, id) {
+            ("images", "owner-img") => Some((b"OWNER-PNG".to_vec(), "image/png".into())),
+            ("images", "guest-img") => Some((b"GUEST-PNG".to_vec(), "image/png".into())),
+            _ => None,
+        }
+    }
+
+    fn guest_can_access(&self, conversation_id: &str, kind: &str, id: &str) -> bool {
+        conversation_id == "guest-conv" && kind == "images" && id == "guest-img"
+    }
+}
+
 async fn spawn_api_node(
     llm_url: &str,
 ) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
@@ -134,7 +150,8 @@ async fn spawn_api_node(
     auth.add_owner_token("owner-tok-123");
     auth.add_guest_token("guest-tok-456", "guest-conv", vec!["web_search".into()]);
 
-    let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone());
+    let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone())
+        .with_media(Arc::new(StubMediaResolver));
     let router = build_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -273,4 +290,92 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
         .await
         .unwrap();
     assert!(peer_resp["answer"].as_str().unwrap().contains("hello peer"));
+}
+
+#[tokio::test]
+async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, _auth) = spawn_api_node(&llm_url).await;
+    let client = reqwest::Client::new();
+
+    // 1. Exchange Owner token for HttpOnly SameSite=Strict session cookie.
+    let login_owner = client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "owner-tok-123" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login_owner.status(), StatusCode::OK);
+    let owner_cookie = login_owner
+        .headers()
+        .get(reqwest::header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(owner_cookie.contains("haruspex_session=owner-tok-123"));
+    assert!(owner_cookie.contains("HttpOnly"));
+    assert!(owner_cookie.contains("SameSite=Strict"));
+
+    // 2. Owner calls /api/v1/rpc/home_snapshot and /api/v1/media/images/owner-img via cookie.
+    let home_rpc = client
+        .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(home_rpc.status(), StatusCode::OK);
+    let owner_img = client
+        .get(format!("{api_url}/api/v1/media/images/owner-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(owner_img.status(), StatusCode::OK);
+    assert_eq!(owner_img.bytes().await.unwrap().as_ref(), b"OWNER-PNG");
+
+    // 3. Guest cookie can read own conversation + own image, but gets 403 on owner RPCs & owner image.
+    let guest_conv = client
+        .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .json(&json!({ "id": "guest-conv" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_conv.status(), StatusCode::OK);
+
+    let guest_other = client
+        .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .json(&json!({ "id": "owner-conv" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_other.status(), StatusCode::FORBIDDEN);
+
+    let guest_settings = client
+        .post(format!("{api_url}/api/v1/rpc/settings_get_all"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_settings.status(), StatusCode::FORBIDDEN);
+
+    let guest_own_img = client
+        .get(format!("{api_url}/api/v1/media/images/guest-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_own_img.status(), StatusCode::OK);
+
+    let guest_owner_img = client
+        .get(format!("{api_url}/api/v1/media/images/owner-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_owner_img.status(), StatusCode::FORBIDDEN);
 }
