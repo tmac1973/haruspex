@@ -367,15 +367,14 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
              \x20       except Exception:\n\
              \x20           pass\n\
              def _hs_patch_plt(_plt):\n\
-             \x20   if getattr(_plt, '_hs_patched', False):\n\
-             \x20       return\n\
              \x20   _orig_show = getattr(_plt, 'show', None)\n\
+             \x20   if _orig_show is None or getattr(_orig_show, '_hs_wrapped', False):\n\
+             \x20       return\n\
              \x20   def _hs_show(*a, **k):\n\
              \x20       _hs_save_open_figs(_plt)\n\
-             \x20       if _orig_show is not None:\n\
-             \x20           return _orig_show(*a, **k)\n\
+             \x20       return _orig_show(*a, **k)\n\
+             \x20   _hs_show._hs_wrapped = True\n\
              \x20   _plt.show = _hs_show\n\
-             \x20   _plt._hs_patched = True\n\
              _hs_orig_import = _hs_builtins.__import__\n\
              def _hs_import(name, globals=None, locals=None, fromlist=(), level=0):\n\
              \x20   _mod = _hs_orig_import(name, globals, locals, fromlist, level)\n\
@@ -416,6 +415,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             .env("PYTHONNOUSERSITE", "1")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("MPLBACKEND", "Agg")
+            .env("MPLCONFIGDIR", &scratch)
             .kill_on_drop(true);
         if let Ok(path_env) = std::env::var("PATH") {
             cmd.env("PATH", path_env);

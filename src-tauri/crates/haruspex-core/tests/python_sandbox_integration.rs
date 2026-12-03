@@ -72,6 +72,31 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
         .unwrap_err();
     assert!(timeout_err.contains("timed out"));
 
-    // 4. Reset cleans scratch dir.
+    // 4. Matplotlib plt.show() + plt.close() auto-captures PNG data URL artifact.
+    let mpl_res = runner
+        .run(
+            PythonExecutionRequest {
+                session_id: "sess-1".into(),
+                code: "import matplotlib.pyplot as plt\nplt.plot([1, 2, 3])\nplt.show()\nplt.close()\n".into(),
+                workdir: None,
+                timeout_secs: Some(15),
+                allow_network: false,
+            },
+            &redactor,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    if mpl_res.ok {
+        assert_eq!(
+            mpl_res.image_data_urls.len(),
+            1,
+            "expected 1 captured PNG from plt.show()+plt.close(), created={:?}",
+            mpl_res.created_files
+        );
+        assert!(mpl_res.image_data_urls[0].starts_with("data:image/png;base64,"));
+    }
+
+    // 5. Reset cleans scratch dir.
     runner.reset_session("sess-1").await.unwrap();
 }
