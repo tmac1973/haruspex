@@ -142,8 +142,10 @@ export function sectionForKey(key: string): FrontendSettingsSection {
 	return KEY_TO_SECTION[key] ?? 'ui';
 }
 
-function isTauri(): boolean {
-	return (globalThis as { isTauri?: boolean }).isTauri === true;
+function canSyncSqlite(): boolean {
+	if ((globalThis as { isTauri?: boolean }).isTauri === true) return true;
+	if (import.meta.env?.VITEST) return false;
+	return typeof window !== 'undefined' && !('__e2e' in window);
 }
 
 /** Partition a flat settings record into per-section payloads. */
@@ -201,7 +203,7 @@ export function persistDirtySections(
 	prev: Record<string, unknown> | null,
 	next: Record<string, unknown>
 ): void {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
 	let queued = false;
@@ -248,7 +250,7 @@ function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
  * SQLite has no stored frontend keys yet.
  */
 export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'): Promise<void> {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
 	try {
 		const snap = await rpc.settings_load_all();
 		const merged: Record<string, unknown> = {};
@@ -269,7 +271,7 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 
 /** Reset all frontend-visible settings sections in SQLite back to defaults. */
 export async function resetSqliteSettings(): Promise<void> {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
 	pendingSections.clear();
 	try {
 		await rpc.settings_reset_defaults();

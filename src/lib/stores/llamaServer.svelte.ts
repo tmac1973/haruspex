@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { ContextBackoffState } from '#lib/ipc/gen/ContextBackoffState.ts';
 import { PORTS } from '#lib/ports.ts';
@@ -119,6 +120,15 @@ function setLocalStatus(status: ServerStatusType, errorMessage?: string): void {
 let listenerInitialized = false;
 
 export async function initServerStore(): Promise<void> {
+	if (!isTauriRuntime()) {
+		const backend = getSettings().inferenceBackend;
+		if (backend.mode === 'remote' && backend.remoteBaseUrl) {
+			enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
+		} else {
+			serverState.status = 'ready';
+		}
+		return;
+	}
 	if (listenerInitialized) return;
 	listenerInitialized = true;
 

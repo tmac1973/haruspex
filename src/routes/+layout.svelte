@@ -98,6 +98,8 @@
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
+	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
+	import { reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
 	import RemoteAuthGate from '#lib/components/RemoteAuthGate.svelte';
 	import RemoteGuestShell from '#lib/components/RemoteGuestShell.svelte';
 	import { syncRemoteServer } from '#lib/remote/service.ts';
@@ -262,6 +264,24 @@
 	// Other clients' way into this window's Code sessions (plan/archive/remote-api/).
 	// Does nothing outside the main and Code windows, or while Rust has it off.
 	let sessionRole = $derived(getSessionRole());
+
+	let remoteHydrated = false;
+	$effect(() => {
+		if (isTauriRuntime() || remoteHydrated || sessionRole.status !== 'owner') return;
+		remoteHydrated = true;
+		void (async () => {
+			await hydrateSettingsFromSqlite();
+			reloadSettingsFromStorage();
+			const backend = getSettings().inferenceBackend;
+			if (backend.mode === 'remote' && backend.remoteBaseUrl) {
+				enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
+			} else {
+				void initServerStore();
+			}
+			void initChatStore();
+			void startCoreEventBridge();
+		})();
+	});
 
 	onMount(() => void startEngine());
 	onMount(() => void initWebviewExecutor());
