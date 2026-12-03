@@ -310,11 +310,23 @@ impl EmailWatch {
         self.emit(app);
     }
 
-    /// Tell the frontend a request candidate arrived, unless replaced.
+    /// Tell the frontend a request candidate arrived, unless replaced, and
+    /// directly trigger `haruspex_core::jobs::JobRunner` so tray mode (with
+    /// the WebView destroyed) still answers requests on arrival.
     fn hit(&self, app: &tauri::AppHandle, job_id: i64, generation: u64) {
-        use tauri::Emitter;
+        use tauri::{Emitter, Manager};
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
             return;
+        }
+        if let Some(runner) = app.try_state::<std::sync::Arc<haruspex_core::jobs::JobRunner>>() {
+            match runner.run_now(job_id, "watch") {
+                Ok(run_id) => {
+                    log::info!("email_watch: triggered job {job_id} (run {run_id}) directly in haruspex-core");
+                }
+                Err(e) => {
+                    log::warn!("email_watch: failed to trigger job {job_id}: {e}");
+                }
+            }
         }
         let _ = app.emit("email://watch-hit", EmailWatchHit { job_id });
     }
