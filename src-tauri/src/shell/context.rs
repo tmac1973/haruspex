@@ -177,24 +177,37 @@ fn read_history_from(path: &Path, shell_name: &str, n: usize) -> Vec<String> {
         _ => text.lines().filter(|l| !l.is_empty()).collect(),
     };
     let start = lines.len().saturating_sub(n);
-    lines[start..].iter().map(|s| s.to_string()).collect()
+    let known = crate::secrets::known_values();
+    lines[start..]
+        .iter()
+        .map(|s| crate::text_util::redact_secrets(s, &known))
+        .collect()
 }
 
 fn history_path(shell_name: &str) -> Option<PathBuf> {
-    // Honor the standard env vars first.
+    let home = std::env::var("HOME").ok()?;
+    let home_dir = PathBuf::from(&home);
+    // Honor HISTFILE only when it resolves to an existing regular file under $HOME.
     if let Ok(h) = std::env::var("HISTFILE") {
         if !h.is_empty() {
-            return Some(PathBuf::from(h));
+            let candidate = PathBuf::from(h);
+            if let (Ok(canon_home), Ok(canon_file)) = (
+                std::fs::canonicalize(&home_dir),
+                std::fs::canonicalize(&candidate),
+            ) {
+                if canon_file.starts_with(&canon_home) && canon_file.is_file() {
+                    return Some(canon_file);
+                }
+            }
         }
     }
-    let home = std::env::var("HOME").ok()?;
     let file = match shell_name {
         "bash" => ".bash_history",
         "zsh" => ".zsh_history",
-        "fish" => return Some(PathBuf::from(home).join(".local/share/fish/fish_history")),
+        "fish" => return Some(home_dir.join(".local/share/fish/fish_history")),
         _ => return None,
     };
-    Some(PathBuf::from(home).join(file))
+    Some(home_dir.join(file))
 }
 
 /// zsh history lines optionally start with `: <timestamp>:<duration>;<cmd>`.

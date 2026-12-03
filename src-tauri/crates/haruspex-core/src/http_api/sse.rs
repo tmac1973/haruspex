@@ -38,17 +38,33 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
 
 /// Build an SSE stream over `bus` filtered by `role`, emitting an immediate
 /// `resync` event if the client's `last_event_id` is behind the current sequence.
+/// `shell_allowed` checks whether `CoreEvent::ShellOutput`/`ShellExit` may be streamed.
 pub fn event_stream(
     bus: EventBus,
     role: Role,
     last_event_id: Option<u64>,
+    db: Option<std::sync::Arc<crate::db::Database>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let rx = bus.subscribe();
     let current = bus.last_seq();
     let needs_initial_resync = last_event_id.map(|id| id < current).unwrap_or(false);
 
-    let stream = async_stream(rx, role, needs_initial_resync, current);
+    let stream = async_stream(rx, role, needs_initial_resync, current, db);
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+fn remote_shell_enabled(db: &Option<std::sync::Arc<crate::db::Database>>) -> bool {
+    let Some(db) = db else {
+        return false;
+    };
+    crate::settings::get_section_value(db, crate::settings::SettingsSection::Remote)
+        .ok()
+        .flatten()
+        .and_then(|v| {
+            v.get("ownerApiAllowShell")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .unwrap_or(false)
 }
 
 fn async_stream(
@@ -56,20 +72,28 @@ fn async_stream(
     role: Role,
     emit_initial_resync: bool,
     initial_seq: u64,
+    db: Option<std::sync::Arc<crate::db::Database>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     futures_util::stream::unfold(
-        (rx, role, emit_initial_resync, initial_seq),
-        |(mut rx, role, emit_resync, seq)| async move {
+        (rx, role, emit_initial_resync, initial_seq, db),
+        |(mut rx, role, emit_resync, seq, db)| async move {
             if emit_resync {
                 let ev = Event::default()
                     .event("resync")
                     .id(seq.to_string())
                     .data(format!(r#"{{"lastSeq":{seq}}}"#));
-                return Some((Ok(ev), (rx, role, false, seq)));
+                return Some((Ok(ev), (rx, role, false, seq, db)));
             }
             loop {
                 let next = rx.recv().await?;
                 if !event_visible_to_role(&next.event, &role) {
+                    continue;
+                }
+                if matches!(
+                    next.event,
+                    CoreEvent::ShellOutput { .. } | CoreEvent::ShellExit { .. }
+                ) && !remote_shell_enabled(&db)
+                {
                     continue;
                 }
                 let ev_name = if matches!(next.event, CoreEvent::ResyncRequired { .. }) {
@@ -82,7 +106,7 @@ fn async_stream(
                     .event(ev_name)
                     .id(next.seq.to_string())
                     .data(data);
-                return Some((Ok(ev), (rx, role, false, next.seq)));
+                return Some((Ok(ev), (rx, role, false, next.seq, db)));
             }
         },
     )

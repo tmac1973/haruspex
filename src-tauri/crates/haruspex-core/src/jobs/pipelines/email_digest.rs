@@ -168,8 +168,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         picked_raw.len()
     );
     if picked_raw.is_empty() && !reply.trim().is_empty() {
-        let preview: String = reply.chars().take(240).collect();
-        log::warn!("email_digest: 0 items parsed from reply preview: {preview:?}");
+        log::warn!(
+            "email_digest: 0 items parsed from non-empty reply ({} chars)",
+            reply.len()
+        );
     }
     let by_id: HashMap<&str, &EmailCandidate> =
         candidates.iter().map(|c| (c.id.as_str(), c)).collect();

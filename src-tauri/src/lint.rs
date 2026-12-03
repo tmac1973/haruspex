@@ -43,7 +43,7 @@ async fn run_ruff(app: &tauri::AppHandle, args: &[&str]) -> Option<Vec<u8>> {
     match output {
         Ok(out) => Some(out.stdout),
         Err(e) => {
-            log::debug!("ruff invocation failed: {}", e);
+            log::warn!("ruff invocation failed: {}", e);
             None
         }
     }

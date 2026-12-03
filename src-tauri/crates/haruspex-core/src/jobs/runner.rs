@@ -375,16 +375,17 @@ async fn execute_run_task(
             finish_run(&core, &active, job.id, run_id, "succeeded", None).await;
         }
         Err(err) if cancel.is_cancelled() || err.contains("Cancelled") => {
+            let scrubbed = core.redactor.redact(&err);
             let _ = core.db.mark_run_step_finished(
                 run_id,
                 0,
                 "cancelled",
                 None,
-                Some(&err),
+                Some(&scrubbed),
                 now_ms(),
                 None,
             );
-            finish_run(&core, &active, job.id, run_id, "cancelled", Some(&err)).await;
+            finish_run(&core, &active, job.id, run_id, "cancelled", Some(&scrubbed)).await;
         }
         Err(err) => {
             let scrubbed = core.redactor.redact(&err);

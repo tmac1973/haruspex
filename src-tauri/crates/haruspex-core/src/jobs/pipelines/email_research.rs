@@ -108,10 +108,9 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         .request_scan(acct.clone(), phrase, since_ms)
         .await?;
     log::info!(
-        "email_research: job={} scanned {} candidate(s) for phrase {:?}",
+        "email_research: job={} scanned {} candidate(s)",
         ctx.job.id,
         candidates.len(),
-        phrase
     );
 
     let mut items: Vec<Value> = Vec::new();
@@ -140,10 +139,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             .await
             .unwrap_or(false);
         if !in_sent {
-            log::info!(
-                "email_research: skipping {:?} (no matching Sent copy yet)",
-                cand.subject
-            );
+            log::info!("email_research: skipping candidate message (no matching Sent copy yet)");
             continue;
         }
 
@@ -257,7 +253,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
                 log_lines.push(format!("- {display_subject}: answered and emailed reply."));
             }
             Err(e) => {
-                log::warn!("email_research: failed to send reply for {display_subject}: {e}");
+                log::warn!(
+                    "email_research: failed to send reply for row {}: {e}",
+                    row.id
+                );
                 let _ = ctx.core.db.email_request_update(
                     row.id,
                     &EmailRequestPatch {

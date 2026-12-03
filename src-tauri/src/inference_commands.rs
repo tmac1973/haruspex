@@ -7,13 +7,13 @@ use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter};
 
+use crate::sync_util::LockExt;
 use haruspex_core::events::EventBus;
 use haruspex_core::inference::{
     resolve_backend_descriptor, BackendDescriptor, CancellationToken, ChatRequest, InferenceClient,
     InferenceError, InferenceTlsMode, ResolveDescriptorInput, StreamChunk,
 };
 use haruspex_core::secrets::SecretRedactor;
-use haruspex_core::sync_util::LockExt;
 
 /// Managed Tauri state for in-flight inference requests and secret redaction.
 #[derive(Default)]

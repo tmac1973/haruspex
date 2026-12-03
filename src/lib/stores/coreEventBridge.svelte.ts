@@ -5,6 +5,7 @@ import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 export type CoreEventListener = (event: CoreEvent, seq: number) => void;
 export type ResyncListener = (lastSeq: number) => void;
@@ -95,7 +96,7 @@ async function handleBrowserPrompt(
 			requestId: event.prompt_id,
 			ok: false,
 			payload: null,
-			error: e instanceof Error ? e.message : String(e)
+			error: errMessage(e)
 		});
 	}
 }

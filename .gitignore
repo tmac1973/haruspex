@@ -96,13 +96,19 @@ Desktop.ini
 .claude/worktrees/
 .claude/settings.local.json
 
-# Editor
+# Editor & local credentials
 *.swp
 *.swo
 *~
 .idea/
 .vscode/*
 !.vscode/extensions.json
+.cursor/
+.windsurf/
+.npmrc
+.pypirc
+*.p8
+*.kdbx
 
 # Test coverage
 coverage/

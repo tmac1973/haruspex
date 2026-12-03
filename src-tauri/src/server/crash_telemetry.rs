@@ -199,10 +199,13 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
         "config     : n_gpu_layers={} ctx_size={} flash_attn={} cpu_fallback={}\n",
         report.n_gpu_layers, report.ctx_size, report.flash_attn, report.cpu_fallback_active
     ));
-    if let Some(h) = &hint {
-        block.push_str(&format!("likely cause: {}\n", h));
-    }
     let known = crate::secrets::known_values();
+    if let Some(h) = &hint {
+        block.push_str(&format!(
+            "likely cause: {}\n",
+            crate::text_util::redact_secrets(h, &known)
+        ));
+    }
     block.push_str("---- last log lines ----\n");
     for line in &report.recent_log {
         block.push_str(&crate::text_util::redact_secrets(line, &known));
@@ -227,7 +230,7 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
             if let Err(e) = f.write_all(block.as_bytes()) {
                 warn!("crash telemetry: failed to write {}: {}", path.display(), e);
             } else {
-                warn!("llama-server crash recorded to {}", path.display());
+                log::info!("llama-server crash recorded to {}", path.display());
             }
         }
         Err(e) => warn!("crash telemetry: failed to open {}: {}", path.display(), e),

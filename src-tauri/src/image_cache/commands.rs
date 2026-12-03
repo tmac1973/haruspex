@@ -103,7 +103,7 @@ pub async fn image_resolve(
 
             let hash = hash_bytes(&fetched.bytes);
             if let Err(e) = write_bytes(&dir, &hash, &fetched.bytes) {
-                debug!(
+                log::warn!(
                     "image not cached {}: {}",
                     crate::text_util::url_for_log(&req.url),
                     e

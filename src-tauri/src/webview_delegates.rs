@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 
 use haruspex_core::inference::CancellationToken;
 
-use haruspex_core::sync_util::LockExt;
+use crate::sync_util::LockExt;
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
     FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,

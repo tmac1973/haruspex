@@ -463,10 +463,11 @@ unsafe fn become_init() -> Result<(), Failure> {
 /// never returns. Run from `main` before anything else starts a thread.
 #[cfg(target_os = "linux")]
 pub fn helper_main(args: Vec<OsString>) -> ! {
+    use std::io::Write;
     use std::os::unix::process::CommandExt;
     let mut args = args.into_iter().skip_while(|a| a == "--");
     let Some(program) = args.next() else {
-        eprintln!("Network sandbox: no command to run.");
+        let _ = writeln!(std::io::stderr(), "Network sandbox: no command to run.");
         std::process::exit(125);
     };
     let env = scrubbed_env(std::env::vars_os());
@@ -478,7 +479,7 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
     let prepared = prepare(home.as_deref(), &cwd);
     // SAFETY: nothing else runs in this process yet.
     if let Err(f) = unsafe { enter(&prepared).and_then(|()| become_init()) } {
-        eprintln!("{}", f.message());
+        let _ = writeln!(std::io::stderr(), "{}", f.message());
         std::process::exit(125);
     }
     let error = std::process::Command::new(&program)
@@ -486,7 +487,8 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
         .env_clear()
         .envs(env)
         .exec();
-    eprintln!(
+    let _ = writeln!(
+        std::io::stderr(),
         "Network sandbox: couldn't run {}: {error}",
         program.to_string_lossy()
     );

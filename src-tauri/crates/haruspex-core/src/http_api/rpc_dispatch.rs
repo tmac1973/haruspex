@@ -18,6 +18,12 @@ use crate::settings::SettingsSection;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct SessionIdArgs {
+    session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ConvIdArgs {
     conversation_id: String,
 }
@@ -572,29 +578,6 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
-        "code_session_list" => {
-            if let Err(resp) = require_owner(&role) {
-                return resp;
-            }
-            match state.core.db.list_code_sessions() {
-                Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
-                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
-                    .into_response(),
-            }
-        }
-        "code_session_load" => {
-            if let Err(resp) = require_owner(&role) {
-                return resp;
-            }
-            let parsed: DbIdArgs = match serde_json::from_value(args) {
-                Ok(v) => v,
-                Err(e) => return bad_args(e),
-            };
-            match state.core.db.load_code_session(&parsed.id) {
-                Ok(row) => (StatusCode::OK, Json(json!(row))).into_response(),
-                Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
-            }
-        }
         "core_run_python" => {
             if let Err(resp) = require_owner(&role) {
                 return resp;
@@ -614,12 +597,7 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner(&role) {
                 return resp;
             }
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct SessionArgs {
-                session_id: String,
-            }
-            let parsed: SessionArgs = match serde_json::from_value(args) {
+            let parsed: SessionIdArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
@@ -637,12 +615,20 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
+            if !parsed.section.is_frontend() {
+                return forbidden();
+            }
             match crate::settings::get_section_value(&state.core.db, parsed.section) {
-                Ok(val) => (
-                    StatusCode::OK,
-                    Json(json!({ "section": parsed.section, "value": val })),
-                )
-                    .into_response(),
+                Ok(mut val) => {
+                    if let Some(ref mut inner) = val {
+                        redact_json_value(&state.core.redactor, inner);
+                    }
+                    (
+                        StatusCode::OK,
+                        Json(json!({ "section": parsed.section, "value": val })),
+                    )
+                        .into_response()
+                }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
@@ -655,6 +641,12 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
+            if !parsed.section.is_frontend() {
+                return forbidden();
+            }
+            if !parsed.value.is_object() {
+                return bad_args("settings section payload must be a JSON object");
+            }
             match crate::settings::put_section_value(&state.core.db, parsed.section, &parsed.value)
             {
                 Ok(()) => {

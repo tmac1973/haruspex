@@ -32,20 +32,20 @@ export class CoreJobsHomeDriver {
 		this.unsubEvents = registerCoreEventListener((event) => {
 			if (event.type === 'jobProgress') {
 				this.callbacks.onJobProgress?.(event);
-				void this.refreshActiveRuns();
+				void this.refreshActiveRuns().catch(() => {});
 				if (
 					event.status === 'completed' ||
 					event.status === 'failed' ||
 					event.status === 'cancelled'
 				) {
-					void this.refreshHome();
+					void this.refreshHome().catch(() => {});
 				}
 			} else if (event.type === 'turnComplete') {
-				void this.refreshHome();
+				void this.refreshHome().catch(() => {});
 			}
 		});
 		this.unsubResync = registerResyncListener(() => {
-			void this.refreshAll();
+			void this.refreshAll().catch(() => {});
 		});
 	}
 

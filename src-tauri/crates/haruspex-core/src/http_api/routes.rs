@@ -185,9 +185,13 @@ async fn get_home(
 
 async fn list_conversations(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -207,10 +211,14 @@ async fn list_conversations(
 
 async fn get_conversation(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -232,10 +240,14 @@ struct WebChatSendBody {
 
 async fn chat_send(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<WebChatSendBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -270,10 +282,14 @@ struct WebChatCancelBody {
 
 async fn chat_cancel(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<WebChatCancelBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -294,10 +310,14 @@ struct PromptReplyBody {
 
 async fn prompt_reply(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<PromptReplyBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -310,8 +330,15 @@ async fn prompt_reply(
     (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response()
 }
 
-async fn list_jobs(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn list_jobs(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -332,10 +359,14 @@ async fn list_jobs(State(state): State<HttpApiState>, headers: HeaderMap) -> imp
 
 async fn run_job(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -352,8 +383,15 @@ async fn run_job(
     }
 }
 
-async fn get_settings(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn get_settings(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -389,10 +427,14 @@ pub struct PeerTurnRequest {
 /// Direct 2-hop Rust↔Rust peer turn endpoint (no WebView hops).
 async fn peer_turn(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<PeerTurnRequest>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -447,7 +489,13 @@ async fn sse_events(
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok());
-    event_stream(state.core.events.clone(), role, last_id).into_response()
+    event_stream(
+        state.core.events.clone(),
+        role,
+        last_id,
+        Some(state.core.db.clone()),
+    )
+    .into_response()
 }
 
 async fn redirect_app_to_root(uri: axum::http::Uri) -> impl IntoResponse {

@@ -4,7 +4,7 @@
  * it's due an automatic check (opened a week or more after the last), and
  * running the check through the app's proxy (`notebook_links.rs`).
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { Marked, type Token } from 'marked';
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard, NotebookSummary } from '#lib/notebooks/api.ts';
@@ -69,7 +69,7 @@ export function shouldAutoCheck(nb: NotebookSummary, hasLinks: boolean, now = Da
 }
 
 export function checkLinks(notebookId: string, urls: string[]): Promise<LinkStatus[]> {
-	return invoke<LinkStatus[]>('notebook_links_check', {
+	return callRpc<LinkStatus[]>('notebook_links_check', {
 		notebookId,
 		urls,
 		proxy: getSettings().proxy ?? null
@@ -77,5 +77,5 @@ export function checkLinks(notebookId: string, urls: string[]): Promise<LinkStat
 }
 
 export function linkStatuses(notebookId: string): Promise<LinkStatus[]> {
-	return invoke<LinkStatus[]>('notebook_link_status_get', { notebookId });
+	return callRpc<LinkStatus[]>('notebook_link_status_get', { notebookId });
 }

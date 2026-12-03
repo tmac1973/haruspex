@@ -5,6 +5,7 @@
 
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { Artifact, InstallPhase, ToolResult } from '#lib/sandbox/protocol.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 export interface RunOptions {
 	timeoutMs?: number;
@@ -65,7 +66,7 @@ export async function runPython(
 			duration_ms: Date.now() - started
 		};
 	} catch (e) {
-		return makeErrorResult(e instanceof Error ? e.message : String(e), started);
+		return makeErrorResult(errMessage(e), started);
 	}
 }
 

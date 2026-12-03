@@ -5,14 +5,14 @@
 //! the newest user message, and gates shell command execution behind
 //! `InteractionDelegate::request_approval`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::chat::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
@@ -93,7 +93,7 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
 /// Orchestrates Shell tab turns backed by [`HaruspexCore`].
 pub struct ShellTurnService {
     core: Arc<HaruspexCore>,
-    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    active: ActiveChatTurns,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
 }
 
@@ -101,7 +101,7 @@ impl ShellTurnService {
     pub fn new(core: Arc<HaruspexCore>) -> Self {
         Self {
             core,
-            active: Arc::new(Mutex::new(HashMap::new())),
+            active: ActiveChatTurns::new(),
             test_descriptor_override: Arc::new(Mutex::new(None)),
         }
     }
@@ -111,12 +111,7 @@ impl ShellTurnService {
     }
 
     pub fn cancel_turn(&self, session_id: &str) -> bool {
-        if let Some(tok) = self.active.lock_or_recover().remove(session_id) {
-            tok.cancel();
-            true
-        } else {
-            false
-        }
+        self.active.cancel(session_id)
     }
 
     fn resolve_descriptor(&self) -> BackendDescriptor {
@@ -132,14 +127,7 @@ impl ShellTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
     ) -> Result<ShellTurnAck, String> {
         let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
-        let cancel = CancellationToken::new();
-        if let Some(prev) = self
-            .active
-            .lock_or_recover()
-            .insert(req.session_id.clone(), cancel.clone())
-        {
-            prev.cancel();
-        }
+        let (cancel, _steering) = self.active.register(&req.session_id, turn_id.clone());
 
         let descriptor = self.resolve_descriptor();
         let nested = req
@@ -201,12 +189,13 @@ impl ShellTurnService {
         let core = self.core.clone();
         let active = self.active.clone();
         let sid = req.session_id.clone();
+        let tid = turn_id.clone();
 
         tokio::spawn(async move {
             let _ = core
                 .run_agent_turn(cfg, messages, delegate, None, cancel)
                 .await;
-            active.lock_or_recover().remove(&sid);
+            active.finish(&sid, &tid);
         });
 
         Ok(ShellTurnAck {
