@@ -673,6 +673,19 @@ pub async fn handle_rpc(
             if !role.is_owner() {
                 return forbidden();
             }
+            if let Some(resp) =
+                crate::http_api::rpc_jobs::dispatch(&state, cmd.as_str(), args.clone())
+            {
+                return resp;
+            }
+            if let Some(resp) =
+                crate::http_api::rpc_notebooks::dispatch(&state, cmd.as_str(), args.clone())
+            {
+                return resp;
+            }
+            if let Some(resp) = crate::http_api::rpc_code::dispatch(&state, cmd.as_str(), args) {
+                return resp;
+            }
             (
                 StatusCode::NOT_FOUND,
                 Json(json!({ "error": format!("Unknown RPC command: {cmd}") })),

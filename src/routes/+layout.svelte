@@ -118,7 +118,8 @@
 		syncEmailWatch
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
 	import { syncGitHubRequestsWatch } from '#lib/agent/jobs/types/github-requests/watch.svelte.ts';
-	import { getJobs } from '#lib/stores/jobs.svelte.ts';
+	import { getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
+	import { loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 	import { watchCameraWatchers } from '#lib/stores/cameraActivity.svelte.ts';
 	import { messageText, type ChatMessage } from '#lib/api.ts';
 	import { installMarkdownActions } from '#lib/markdownActions.ts';
@@ -279,6 +280,8 @@
 				void initServerStore();
 			}
 			void initChatStore();
+			void loadJobs();
+			void loadHomeCards();
 			void startCoreEventBridge();
 		})();
 	});

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::agent::AgentTurnConfig;
 use crate::chat::{ChatSendTurnRequest, ChatTurnService};
+use crate::code::CodeTurnService;
 use crate::core::HaruspexCore;
 use crate::http_api::auth::{build_clear_session_cookie, build_session_cookie, AuthConfig};
 use crate::http_api::media::{get_media, EmptyMediaResolver, MediaResolver};
@@ -27,6 +28,7 @@ use crate::tools::HeadlessInteractionDelegate;
 pub struct HttpApiState {
     pub core: Arc<HaruspexCore>,
     pub chat: Arc<ChatTurnService>,
+    pub code: Option<Arc<CodeTurnService>>,
     pub jobs: Arc<JobRunner>,
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
@@ -46,6 +48,7 @@ impl HttpApiState {
         Self {
             core,
             chat,
+            code: None,
             jobs,
             auth,
             web_interaction,
@@ -53,6 +56,11 @@ impl HttpApiState {
             secure_cookies: false,
             spa_dir: None,
         }
+    }
+
+    pub fn with_code(mut self, code: Arc<CodeTurnService>) -> Self {
+        self.code = Some(code);
+        self
     }
 
     pub fn with_media(mut self, media: Arc<dyn MediaResolver>) -> Self {

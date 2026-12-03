@@ -14,6 +14,7 @@
  * webview.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { CodeWriteGuard } from '#lib/agent/tools/types.ts';
 import type { FileNotice } from '#lib/ipc/gen/FileNotice.ts';
 import type { FileNotices } from '#lib/ipc/gen/FileNotices.ts';
@@ -67,7 +68,7 @@ export function createWriteGuard(opts: {
 			: turnCheckpoints(opts.sessionId, opts.checkpointAt, ioRoot(opts.root, wslDistro));
 	return {
 		async acquire() {
-			if (held) return null;
+			if (held || !isTauriRuntime()) return null;
 			try {
 				const holder = await invoke<string | null>('code_lease_take', {
 					folder: opts.root,
@@ -89,6 +90,11 @@ export function createWriteGuard(opts: {
 		},
 		...(checkpoints ?? {}),
 		async finish() {
+			if (!isTauriRuntime()) {
+				files.clear();
+				held = false;
+				return;
+			}
 			try {
 				if (files.size > 0) {
 					await invoke('code_notice_record', {
@@ -114,6 +120,7 @@ export function createWriteGuard(opts: {
 
 /** Give back a session's lease outside a turn (closing it). */
 export async function releaseFolder(sessionId: string): Promise<void> {
+	if (!isTauriRuntime()) return;
 	await invoke('code_lease_release', { sessionId }).catch(() => {});
 }
 

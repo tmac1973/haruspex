@@ -167,6 +167,11 @@ pub async fn apply_with_extra_host(
             .inner()
             .clone(),
     )
+    .with_code(
+        app.state::<Arc<haruspex_core::code::CodeTurnService>>()
+            .inner()
+            .clone(),
+    )
     .with_media(Arc::new(super::AppCoreMedia(app.clone())))
     .with_secure_cookies(true);
     if let Some(spa_dir) = super::unified_spa_dir(app) {

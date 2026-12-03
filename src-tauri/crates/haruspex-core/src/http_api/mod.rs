@@ -4,7 +4,10 @@
 pub mod auth;
 pub mod media;
 pub mod routes;
+pub mod rpc_code;
 pub mod rpc_dispatch;
+pub mod rpc_jobs;
+pub mod rpc_notebooks;
 pub mod sse;
 pub mod static_spa;
 pub mod web_interaction;

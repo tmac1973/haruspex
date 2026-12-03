@@ -1,0 +1,230 @@
+//! Owner-only HTTP RPC handlers for Code sessions and Code agent turns.
+
+use std::sync::Arc;
+
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::code::CodeSendTurnRequest;
+use crate::db::types::CodeLocation;
+use crate::db::CodeSessionMetaPatch;
+use crate::http_api::routes::{redacted_error, HttpApiState};
+
+fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "error": format!("Invalid RPC arguments: {err}") })),
+    )
+        .into_response()
+}
+
+fn ok_json<T: serde::Serialize>(val: T) -> axum::response::Response {
+    (StatusCode::OK, Json(json!(val))).into_response()
+}
+
+fn err_500(state: &HttpApiState, err: &str) -> axum::response::Response {
+    redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, err).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionIdArgs {
+    session_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CodeSteerArgs {
+    session_id: String,
+    #[serde(alias = "content")]
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateSessionArgs {
+    root: String,
+    #[serde(default)]
+    wsl_distro: Option<String>,
+    #[serde(default)]
+    backend: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveSessionArgs {
+    id: String,
+    thread: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    notices_seen_at: Option<i64>,
+    #[serde(default)]
+    agent_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetRootArgs {
+    id: String,
+    root: String,
+    #[serde(default)]
+    wsl_distro: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateMetaArgs {
+    id: String,
+    patch: CodeSessionMetaPatch,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForkArgs {
+    id: String,
+    at: usize,
+}
+
+/// Dispatch Code Owner RPCs. Returns `None` if `cmd` is not a code command.
+pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+    let db = &state.core.db;
+    let resp = match cmd {
+        "code_session_list" => match db.list_code_sessions() {
+            Ok(v) => ok_json(v),
+            Err(e) => err_500(state, &e),
+        },
+        "code_session_load" => {
+            let a: IdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.load_code_session(&a.id) {
+                Ok(v) => ok_json(v),
+                Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
+            }
+        }
+        "code_session_create" => {
+            let a: CreateSessionArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            let loc = CodeLocation {
+                wsl_distro: a.wsl_distro,
+                root: a.root,
+            };
+            match db.create_code_session_at(&loc, a.backend.as_deref(), a.effort.as_deref()) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_session_save" => {
+            let a: SaveSessionArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            if let Err(e) = db.save_code_session(&a.id, &a.thread, a.title.as_deref()) {
+                return Some(err_500(state, &e));
+            }
+            if a.notices_seen_at.is_some() || a.agent_branch.is_some() {
+                if let Err(e) =
+                    db.set_code_session_seen(&a.id, a.notices_seen_at, a.agent_branch.as_deref())
+                {
+                    return Some(err_500(state, &e));
+                }
+            }
+            ok_json(Value::Null)
+        }
+        "code_session_set_root" => {
+            let a: SetRootArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            let loc = CodeLocation {
+                wsl_distro: a.wsl_distro,
+                root: a.root,
+            };
+            match db.set_code_session_location(&a.id, &loc) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_session_update_meta" => {
+            let a: UpdateMetaArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.update_code_session_meta(&a.id, &a.patch) {
+                Ok(()) => ok_json(Value::Null),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_session_delete" => {
+            let a: IdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.delete_code_session(&a.id) {
+                Ok(()) => ok_json(Value::Null),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_session_fork" => {
+            let a: ForkArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.fork_code_session(&a.id, a.at) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_send_turn" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let inner = args.get("req").cloned().unwrap_or(args);
+            let req: CodeSendTurnRequest = match serde_json::from_value(inner) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match code_svc.send_turn(req, Some(Arc::new(state.web_interaction.clone())), None) {
+                Ok(ack) => ok_json(ack),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "code_cancel_turn" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: SessionIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(code_svc.cancel_turn(&a.session_id))
+        }
+        "code_steer_turn" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: CodeSteerArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(code_svc.steer_turn(&a.session_id, a.message))
+        }
+        _ => return None,
+    };
+    Some(resp)
+}

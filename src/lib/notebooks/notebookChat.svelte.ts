@@ -7,7 +7,7 @@
  * (`runEphemeralTurn` in an inference slot, the history compacted to fit),
  * so a turn keeps going while you look at another tab.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
@@ -110,7 +110,7 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 	const s = state(notebookId);
 	if (s.loaded || s.busy) return;
 	try {
-		s.conversationId = await invoke<string>('notebook_conversation', { notebookId });
+		s.conversationId = await callRpc<string>('notebook_conversation', { notebookId });
 		s.messages = visibleMessages(await dbLoadMessages(s.conversationId));
 		s.loaded = true;
 	} catch (e) {
