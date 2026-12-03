@@ -31,6 +31,7 @@ pub const CORE_PYTHON_PACKAGES: &[&str] = &[
     "pillow",
     "openpyxl",
     "python-docx",
+    "requests",
 ];
 
 /// Default execution timeout (seconds) for a single `run_python` call.
@@ -179,7 +180,26 @@ impl UvPythonSandboxRunner {
         self.python_bin
             .get_or_try_init(|| async {
                 let venv_py = Self::venv_python_path(&self.cfg.venv_dir);
+                let marker = self.cfg.venv_dir.join(".haruspex_packages_v2");
                 if venv_py.is_file() {
+                    if self.cfg.install_core_packages && !marker.is_file() {
+                        if let Some(uv) = &self.cfg.uv_path {
+                            let uv_ok = uv.is_file() || uv.as_os_str() == "uv";
+                            if uv_ok {
+                                let status = Command::new(uv)
+                                    .arg("pip")
+                                    .arg("install")
+                                    .arg("--python")
+                                    .arg(&venv_py)
+                                    .args(CORE_PYTHON_PACKAGES)
+                                    .status()
+                                    .await;
+                                if matches!(status, Ok(s) if s.success()) {
+                                    let _ = tokio::fs::write(&marker, b"ok").await;
+                                }
+                            }
+                        }
+                    }
                     return Ok(venv_py);
                 }
                 if let Some(uv) = &self.cfg.uv_path {
@@ -195,7 +215,7 @@ impl UvPythonSandboxRunner {
                             .await;
                         if matches!(venv_status, Ok(s) if s.success()) && venv_py.is_file() {
                             if self.cfg.install_core_packages {
-                                let _ = Command::new(uv)
+                                let status = Command::new(uv)
                                     .arg("pip")
                                     .arg("install")
                                     .arg("--python")
@@ -203,6 +223,9 @@ impl UvPythonSandboxRunner {
                                     .args(CORE_PYTHON_PACKAGES)
                                     .status()
                                     .await;
+                                if matches!(status, Ok(s) if s.success()) {
+                                    let _ = tokio::fs::write(&marker, b"ok").await;
+                                }
                             }
                             return Ok(venv_py);
                         }
@@ -316,12 +339,16 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
              _hs_atexit.register(_hs_save_figs)\n"
         );
         // Enforce network-disabled policy inside Python when allow_network is false.
+        // Subclass `socket.socket` rather than replacing it with a function so modules
+        // like `ssl` / `urllib3` that subclass `socket.socket` can still be imported.
         let net_block = if req.allow_network {
             String::new()
         } else {
             "import socket as _hs_sock\n\
+             class _HsBlockedSocket(_hs_sock.socket):\n\
+             \x20   def __init__(self, *a, **k): raise PermissionError('Network access is disabled in Python sandbox')\n\
              def _hs_block(*a, **k): raise PermissionError('Network access is disabled in Python sandbox')\n\
-             _hs_sock.socket = _hs_block\n\
+             _hs_sock.socket = _HsBlockedSocket\n\
              _hs_sock.create_connection = _hs_block\n"
                 .to_string()
         };
@@ -347,6 +374,20 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         }
         if !req.allow_network {
             cmd.env("HARUSPEX_NO_NETWORK", "1");
+        } else {
+            for var in [
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "REQUESTS_CA_BUNDLE",
+                "CURL_CA_BUNDLE",
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "NO_PROXY",
+            ] {
+                if let Ok(val) = std::env::var(var) {
+                    cmd.env(var, val);
+                }
+            }
         }
 
         let timeout = Duration::from_secs(req.timeout_secs.unwrap_or(self.cfg.timeout_secs).max(1));
@@ -471,7 +512,25 @@ impl NativeTool for RunPythonTool {
         let Some(code) = args.get("code").and_then(|v| v.as_str()) else {
             return ToolOutput::err("missing required argument: code");
         };
-        let timeout_secs = args.get("timeout_secs").and_then(|v| v.as_u64());
+        let integrations = ctx.db.as_ref().and_then(|db| {
+            crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
+                .ok()
+                .flatten()
+        });
+        let allow_network = integrations
+            .as_ref()
+            .and_then(|v| v.get("sandboxNetAccess"))
+            .and_then(|v| v.as_str())
+            .map(|mode| !matches!(mode, "none" | "off" | "disabled"))
+            .unwrap_or(true);
+        let configured_timeout = integrations
+            .as_ref()
+            .and_then(|v| v.get("sandboxTimeoutSeconds"))
+            .and_then(|v| v.as_u64());
+        let timeout_secs = args
+            .get("timeout_secs")
+            .and_then(|v| v.as_u64())
+            .or(configured_timeout);
         let req = PythonExecutionRequest {
             session_id: ctx.session_id.clone(),
             code: code.to_string(),
@@ -480,7 +539,7 @@ impl NativeTool for RunPythonTool {
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned()),
             timeout_secs,
-            allow_network: false,
+            allow_network,
         };
         match self
             .runner

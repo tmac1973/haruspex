@@ -167,7 +167,68 @@ impl NativeTool for ShellRunCommandTool {
 
         match decision {
             Ok(ApprovalDecision::Approved) => {
-                ToolOutput::ok(format!("Approved and dispatched command: {cmd}"))
+                let mut command = {
+                    #[cfg(windows)]
+                    {
+                        let mut c = tokio::process::Command::new("cmd");
+                        c.arg("/C").arg(&cmd);
+                        c
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        let mut c = tokio::process::Command::new("sh");
+                        c.arg("-c").arg(&cmd);
+                        c
+                    }
+                };
+                if let Some(wd) = &ctx.workdir {
+                    if wd.is_dir() {
+                        command.current_dir(wd);
+                    }
+                }
+                command.kill_on_drop(true);
+                let out_res = tokio::select! {
+                    _ = ctx.cancel.cancelled() => {
+                        return ToolOutput::err("Command cancelled");
+                    }
+                    res = tokio::time::timeout(std::time::Duration::from_secs(60), command.output()) => res,
+                };
+                match out_res {
+                    Ok(Ok(output)) => {
+                        let stdout = String::from_utf8_lossy(&output.stdout);
+                        let stderr = String::from_utf8_lossy(&output.stderr);
+                        let mut combined = String::new();
+                        if !stdout.is_empty() {
+                            combined.push_str(&stdout);
+                        }
+                        if !stderr.is_empty() {
+                            if !combined.is_empty() {
+                                combined.push('\n');
+                            }
+                            combined.push_str("stderr:\n");
+                            combined.push_str(&stderr);
+                        }
+                        let scrubbed = ctx.redactor.redact(&combined);
+                        let truncated = crate::text_util::truncate_with_note(&scrubbed, 16_000)
+                            .unwrap_or(scrubbed);
+                        if output.status.success() {
+                            ToolOutput::ok(if truncated.is_empty() {
+                                "(no output)".into()
+                            } else {
+                                truncated
+                            })
+                        } else {
+                            let code = output.status.code().unwrap_or(-1);
+                            ToolOutput::err(if truncated.is_empty() {
+                                format!("Command exited with code {code}")
+                            } else {
+                                format!("Command exited with code {code}:\n{truncated}")
+                            })
+                        }
+                    }
+                    Ok(Err(e)) => ToolOutput::err(format!("Failed to run command: {e}")),
+                    Err(_) => ToolOutput::err("Command timed out after 60s"),
+                }
             }
             Ok(ApprovalDecision::Denied { reason }) => ToolOutput::err(format!(
                 "Command denied by user{}",
