@@ -1,6 +1,9 @@
-//! The webview's saved keys (the settings blob, MCP always-allow, the active
-//! tab, …), kept in a file in the app data directory so every build shares
-//! them.
+//! Legacy webview key store (`webview-store.json`).
+//!
+//! As of Phase 03, `haruspex-settings` is migrated into SQLite `app_settings`
+//! and persisted via `rpc.settings_update_section`. This file remains only for
+//! lightweight non-settings UI keys (e.g. active tab, MCP always-allow) until
+//! Phase 12 removes the webview bridge.
 //!
 //! `localStorage` alone is per origin, and each build loads the frontend from
 //! a different one: `http://localhost:1420` under `tauri dev`,

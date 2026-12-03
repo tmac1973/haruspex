@@ -287,7 +287,7 @@ describe('which fields are secrets', () => {
 	/** Every field name the settings' types declare: the store's own and the Rust structs it holds. */
 	const declaredFields = (() => {
 		const sources = Object.values(
-			import.meta.glob<string>(['../stores/settings.ts', '../ipc/gen/*.ts'], {
+			import.meta.glob<string>(['../stores/settings/*.ts', '../ipc/gen/*.ts'], {
 				query: '?raw',
 				import: 'default',
 				eager: true

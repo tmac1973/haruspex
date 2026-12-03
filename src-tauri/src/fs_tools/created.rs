@@ -26,9 +26,10 @@ const PRUNE_ABOVE: usize = 5000;
 
 type Store = HashMap<String, HashMap<String, String>>;
 
-/// The record, loaded from disk on first use.
+/// The record, loaded on first use from SQLite (production) or JSON (tests).
 pub struct CreatedFiles {
     file: Option<PathBuf>,
+    db: Option<crate::db::Database>,
     store: Mutex<Option<Store>>,
 }
 
@@ -79,9 +80,19 @@ fn key_of(path: &Path) -> Result<String, String> {
 }
 
 impl CreatedFiles {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn new(file: Option<PathBuf>) -> Self {
         Self {
             file,
+            db: None,
+            store: Mutex::new(None),
+        }
+    }
+
+    pub fn from_db(db: crate::db::Database) -> Self {
+        Self {
+            file: None,
+            db: Some(db),
             store: Mutex::new(None),
         }
     }
@@ -89,6 +100,15 @@ impl CreatedFiles {
     fn with<T>(&self, f: impl FnOnce(&mut Store) -> T) -> T {
         let mut guard = self.store.lock_or_recover();
         let store = guard.get_or_insert_with(|| {
+            if let Some(db) = &self.db {
+                return haruspex_core::settings::load_typed::<
+                    haruspex_core::settings::CreatedFilesRecord,
+                >(
+                    db, haruspex_core::settings::SettingsSection::CreatedFiles
+                )
+                .map(|r| r.scopes)
+                .unwrap_or_default();
+            }
             self.file
                 .as_ref()
                 .and_then(|f| std::fs::read_to_string(f).ok())
@@ -99,6 +119,18 @@ impl CreatedFiles {
     }
 
     fn save(&self, store: &Store) {
+        if let Some(db) = &self.db {
+            if let Err(e) = haruspex_core::settings::save_typed(
+                db,
+                haruspex_core::settings::SettingsSection::CreatedFiles,
+                &haruspex_core::settings::CreatedFilesRecord {
+                    scopes: store.clone(),
+                },
+            ) {
+                log::warn!("could not save the created-files record to SQLite: {e}");
+            }
+            return;
+        }
         let Some(file) = &self.file else { return };
         // A lost record takes away delete and move on the files it lists, so
         // say when it can't be kept.

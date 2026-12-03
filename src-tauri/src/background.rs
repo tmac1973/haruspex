@@ -58,17 +58,34 @@ pub struct BackgroundState {
 
 pub struct Background {
     path: Option<PathBuf>,
+    db: Option<crate::db::Database>,
     tray: AtomicBool,
     /// Set by Quit, so the close that follows is let through.
     quitting: AtomicBool,
 }
 
 impl Background {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(data_dir: Option<PathBuf>) -> Self {
         let path = data_dir.map(|d| d.join(FILE_NAME));
         let prefs = path.as_deref().map(read).unwrap_or_default();
         Self {
             path,
+            db: None,
+            tray: AtomicBool::new(prefs.tray),
+            quitting: AtomicBool::new(false),
+        }
+    }
+
+    pub fn from_db(db: crate::db::Database) -> Self {
+        let prefs: haruspex_core::settings::BackgroundPrefs = haruspex_core::settings::load_typed(
+            &db,
+            haruspex_core::settings::SettingsSection::Background,
+        )
+        .unwrap_or_default();
+        Self {
+            path: None,
+            db: Some(db),
             tray: AtomicBool::new(prefs.tray),
             quitting: AtomicBool::new(false),
         }
@@ -84,7 +101,13 @@ impl Background {
     }
 
     fn set_tray(&self, on: bool) -> Result<(), String> {
-        if let Some(path) = &self.path {
+        if let Some(db) = &self.db {
+            haruspex_core::settings::save_typed(
+                db,
+                haruspex_core::settings::SettingsSection::Background,
+                &haruspex_core::settings::BackgroundPrefs { tray: on },
+            )?;
+        } else if let Some(path) = &self.path {
             write(path, &Prefs { tray: on })?;
         }
         self.tray.store(on, Ordering::SeqCst);

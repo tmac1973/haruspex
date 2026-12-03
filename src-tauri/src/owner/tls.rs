@@ -64,8 +64,42 @@ impl Identity {
     }
 }
 
+/// The certificate in SQLite `app_settings` (`owner_tls`), or a new one when
+/// missing, unreadable, near its end, or missing any of `names`.
+pub fn load_or_create_from_db(
+    db: &crate::db::Database,
+    names: &[String],
+    ips: &[IpAddr],
+) -> Result<Identity, String> {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    if let Some((kept, wrapped)) =
+        haruspex_core::settings::load_owner_tls_bytes(db).and_then(from_disk)
+    {
+        if kept.fits(names, now) {
+            if !wrapped {
+                if let Err(e) = save_to_db(db, &kept) {
+                    log::warn!("[owner] could not rewrite the HTTPS certificate: {e}");
+                }
+            }
+            return Ok(kept);
+        }
+        log::info!("[owner] replacing the HTTPS certificate (expiring or new names)");
+    }
+    let made = generate(names, ips, OffsetDateTime::now_utc())?;
+    save_to_db(db, &made)?;
+    Ok(made)
+}
+
+fn save_to_db(db: &crate::db::Database, identity: &Identity) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(identity).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let json = crate::secrets::dpapi::protect(&json)?;
+    haruspex_core::settings::save_owner_tls_bytes(db, &json)
+}
+
 /// The certificate in `path`, or a new one there when it is missing,
 /// unreadable, near its end, or doesn't cover `names`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn load_or_create(path: &Path, names: &[String], ips: &[IpAddr]) -> Result<Identity, String> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
     if let Some((kept, wrapped)) = std::fs::read(path).ok().and_then(from_disk) {

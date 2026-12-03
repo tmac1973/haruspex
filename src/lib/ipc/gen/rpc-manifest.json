@@ -52,6 +52,43 @@
       "channel": null,
       "ret": "Array<TicketDto>",
       "imports": []
+    },
+    {
+      "name": "settings_load_all",
+      "args": null,
+      "channel": null,
+      "ret": "SettingsSnapshot",
+      "imports": [
+        "SettingsSnapshot"
+      ]
+    },
+    {
+      "name": "settings_get_section",
+      "args": "SettingsGetSectionArgs",
+      "channel": null,
+      "ret": "SettingsSectionPayload",
+      "imports": [
+        "SettingsGetSectionArgs",
+        "SettingsSection",
+        "SettingsSectionPayload"
+      ]
+    },
+    {
+      "name": "settings_update_section",
+      "args": "SettingsUpdateSectionArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "SettingsSection",
+        "SettingsUpdateSectionArgs"
+      ]
+    },
+    {
+      "name": "settings_reset_defaults",
+      "args": null,
+      "channel": null,
+      "ret": "void",
+      "imports": []
     }
   ]
 }

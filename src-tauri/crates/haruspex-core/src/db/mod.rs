@@ -1152,6 +1152,18 @@ impl Database {
             -- is a row with its row_id.
             CREATE VIRTUAL TABLE IF NOT EXISTS notebooks_fts USING fts5(
                 text, notebook_id UNINDEXED, card_id UNINDEXED, row_id UNINDEXED
+            );
+
+            -- Unified versioned application settings (Phase 03): one row per
+            -- domain section (`inference`, `ui`, `integrations`, `media`,
+            -- `cameras`, `remote`, `code`, `shell`) or operational Rust store
+            -- (`background`, `owner_clients`, `owner_tls`, `instance_identity`,
+            -- `created_files`).
+            CREATE TABLE IF NOT EXISTS app_settings (
+                section TEXT PRIMARY KEY,
+                schema_version INTEGER NOT NULL,
+                payload TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
             );",
         )
         .map_err(|e| format!("Migration failed: {}", e))?;
@@ -1510,6 +1522,7 @@ pub mod notebooks;
 mod peer_lists;
 mod prompts;
 mod runs;
+pub mod settings;
 mod stats;
 mod tasks;
 pub mod types;

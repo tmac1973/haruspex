@@ -28,9 +28,37 @@ pub struct InstanceIdentity {
 impl InstanceIdentity {
     /// Read the id kept at `path`, or make and keep a new one. A file that
     /// can't be read or written still yields an id, for this run only.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn load(path: Option<&Path>) -> Self {
         InstanceIdentity {
             id: path.map(load_or_create_id).unwrap_or_else(new_id),
+            name: short_name(system_hostname().as_deref()),
+        }
+    }
+
+    /// Read the id kept in SQLite `app_settings` (`instance_identity`), or
+    /// generate and persist a new UUIDv4.
+    pub fn load_from_db(db: &crate::db::Database) -> Self {
+        let id =
+            haruspex_core::settings::load_typed::<haruspex_core::settings::InstanceIdentityRecord>(
+                db,
+                haruspex_core::settings::SettingsSection::InstanceIdentity,
+            )
+            .and_then(|rec| uuid::Uuid::parse_str(rec.id.trim()).ok())
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| {
+                let id = new_id();
+                if let Err(e) = haruspex_core::settings::save_typed(
+                    db,
+                    haruspex_core::settings::SettingsSection::InstanceIdentity,
+                    &haruspex_core::settings::InstanceIdentityRecord { id: id.clone() },
+                ) {
+                    log::warn!("[owner] could not save instance id to SQLite: {e}");
+                }
+                id
+            });
+        InstanceIdentity {
+            id,
             name: short_name(system_hostname().as_deref()),
         }
     }

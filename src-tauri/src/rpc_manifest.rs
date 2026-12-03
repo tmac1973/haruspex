@@ -8,6 +8,7 @@
 //! instead of untyped `invoke('...')`.
 
 use crate::inference_queue::TicketDto;
+use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -71,6 +72,34 @@ pub struct InferenceReleaseWindowArgs {
 pub struct InferenceHeartbeatArgs {
     pub req_id: String,
 }
+
+// ---- Unified SQLite settings command argument types -----------------------
+
+/// Arguments for `settings_get_section`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SettingsGetSectionArgs {
+    pub section: SettingsSection,
+}
+
+/// Arguments for `settings_update_section`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct SettingsUpdateSectionArgs {
+    pub section: SettingsSection,
+    #[ts(type = "Record<string, unknown>")]
+    pub payload: Value,
+}
+
+/// Optional JSON object returned by `settings_get_section`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[allow(dead_code)]
+pub struct SettingsSectionPayload(#[ts(type = "Record<string, unknown> | null")] pub Option<Value>);
 
 // ---- Manifest representation & macro --------------------------------------
 
@@ -183,6 +212,10 @@ typed_commands! {
     inference_release_window(InferenceReleaseWindowArgs) -> ();
     inference_heartbeat(InferenceHeartbeatArgs) -> ();
     inference_queue_snapshot() -> Vec<TicketDto>;
+    settings_load_all() -> SettingsSnapshot;
+    settings_get_section(SettingsGetSectionArgs) -> SettingsSectionPayload;
+    settings_update_section(SettingsUpdateSectionArgs) -> ();
+    settings_reset_defaults() -> ();
 }
 
 #[cfg(test)]

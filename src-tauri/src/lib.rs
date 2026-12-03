@@ -69,6 +69,7 @@ mod sandbox_sync;
 mod secrets;
 mod server;
 mod server_util;
+mod settings_commands;
 mod shell;
 mod sidecar_process;
 mod sidecar_util;
@@ -199,14 +200,23 @@ pub fn run() {
             }));
             // A failure here ends startup with the reason in the log, rather
             // than a panic backtrace.
-            if let Ok(dir) = app.path().app_data_dir() {
-                secrets::init(dir);
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+            secrets::init(data_dir.clone());
+            let db_path = data_dir.join("haruspex.db");
+            let database = Database::open(&db_path)
+                .map_err(|e| format!("Failed to initialize database: {e}"))?;
+            if let Err(e) = haruspex_core::settings::migrate_legacy_files(&data_dir, &database) {
+                log::warn!("[settings] legacy settings migration warning: {e}");
             }
             // The main window starts hidden (tauri.conf.json); this shows it,
             // unless a login start can stay in the tray. See background.
-            app.manage(background::Background::load(app.path().app_data_dir().ok()));
+            app.manage(background::Background::from_db(database.clone()));
             background::on_startup(app.handle(), background::started_hidden(std::env::args()));
-            // Settings every build shares; see webview_store.
+            // Legacy webview key store (non-settings UI keys only; settings live
+            // in SQLite `app_settings`).
             app.manage(std::sync::Arc::new(webview_store::WebviewStore::new(
                 app.handle(),
             )));
@@ -215,7 +225,7 @@ pub fn run() {
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");
             app.manage(engine::EngineHub::new(e2e));
-            app.manage(owner::OwnerApi::load(app.path().app_data_dir().ok()));
+            app.manage(owner::OwnerApi::from_db(database.clone()));
             app.manage(peers::manager::PeerManager::default());
             app.manage(peers::mdns::Mdns::default());
             // Files open in editor windows; nothing is watched until one opens.
@@ -226,19 +236,7 @@ pub fn run() {
             app.state::<preview::PreviewServer>()
                 .on_served(move |session, file| hook.watch(session, file));
             app.manage(preview_watches);
-            app.manage(fs_tools::created::CreatedFiles::new(
-                app.path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|d| d.join("created_files.json")),
-            ));
-            let db_path = app
-                .path()
-                .app_data_dir()
-                .map_err(|e| format!("Failed to resolve app data dir: {e}"))?
-                .join("haruspex.db");
-            let database = Database::open(&db_path)
-                .map_err(|e| format!("Failed to initialize database: {e}"))?;
+            app.manage(fs_tools::created::CreatedFiles::from_db(database.clone()));
             // The proxy records search stats through the StatSink trait
             // (audit A3); Database is a cloneable handle to one shared
             // connection, so both managed states hit the same SQLite file.
@@ -464,6 +462,10 @@ pub fn run() {
         // the runner asks; see power.rs.
         .manage(PowerInhibitor::new())
         .invoke_handler(tauri::generate_handler![
+            settings_commands::settings_load_all,
+            settings_commands::settings_get_section,
+            settings_commands::settings_update_section,
+            settings_commands::settings_reset_defaults,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,
