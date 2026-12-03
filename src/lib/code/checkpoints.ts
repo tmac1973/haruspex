@@ -11,7 +11,7 @@
  *
  * Commands' own changes are never recorded, so they are not undone.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -32,9 +32,9 @@ export function turnCheckpoints(
 		if (paths.length === 0) return;
 		try {
 			if (command === 'code_checkpoint_before') {
-				await invoke('code_checkpoint_before', { sessionId, turnAt, workdir, paths });
+				await rpc.code_checkpoint_before({ sessionId, turnAt, workdir, paths });
 			} else {
-				await invoke('code_checkpoint_after', { sessionId, turnAt, workdir, paths });
+				await rpc.code_checkpoint_after({ sessionId, turnAt, workdir, paths });
 			}
 		} catch (e) {
 			// A checkpoint must never stop a write.
@@ -49,7 +49,7 @@ export function turnCheckpoints(
 
 /** What rewinding to message `at` would do to the files. Throws when it can't tell. */
 export function planRewind(sessionId: string, at: number, workdir: string): Promise<RewindFile[]> {
-	return invoke<RewindFile[]>('code_checkpoint_plan', { sessionId, at, workdir });
+	return rpc.code_checkpoint_plan({ sessionId, at, workdir });
 }
 
 /**
@@ -64,7 +64,7 @@ export function rewindFiles(
 	restore: boolean,
 	overwrite: string[] = []
 ): Promise<RewindReport> {
-	return invoke<RewindReport>('code_checkpoint_rewind', {
+	return rpc.code_checkpoint_rewind({
 		sessionId,
 		at,
 		workdir,

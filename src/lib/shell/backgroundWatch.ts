@@ -21,6 +21,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import { formatDuration } from '#lib/utils/format.ts';
@@ -321,7 +322,7 @@ async function tickCodeBg(running: CodeBgWatch[]): Promise<void> {
 	if (running.length === 0) return;
 	let procs: BgProcess[];
 	try {
-		procs = await invoke<BgProcess[]>('code_bg_status', { owner: null });
+		procs = await rpc.code_bg_status({ owner: null });
 	} catch {
 		return;
 	}

@@ -3,19 +3,122 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { IPC } from '#lib/ipc/commands.ts';
+import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
+import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
+import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
+import type { CodeCheckpointPathsArgs } from '#lib/ipc/gen/CodeCheckpointPathsArgs.ts';
+import type { CodeCheckpointPlanArgs } from '#lib/ipc/gen/CodeCheckpointPlanArgs.ts';
+import type { CodeCheckpointRewindArgs } from '#lib/ipc/gen/CodeCheckpointRewindArgs.ts';
+import type { CodeSessionCreateArgs } from '#lib/ipc/gen/CodeSessionCreateArgs.ts';
+import type { CodeSessionForkArgs } from '#lib/ipc/gen/CodeSessionForkArgs.ts';
+import type { CodeSessionIdArgs } from '#lib/ipc/gen/CodeSessionIdArgs.ts';
+import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
+import type { CodeSessionSaveArgs } from '#lib/ipc/gen/CodeSessionSaveArgs.ts';
+import type { CodeSessionSetRootArgs } from '#lib/ipc/gen/CodeSessionSetRootArgs.ts';
+import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
+import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMetaArgs.ts';
+import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
+import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
+import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
+import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
+import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
+import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
+import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
+import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
 import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceHeartbeatArgs } from '#lib/ipc/gen/InferenceHeartbeatArgs.ts';
 import type { InferenceReleaseArgs } from '#lib/ipc/gen/InferenceReleaseArgs.ts';
 import type { InferenceReleaseWindowArgs } from '#lib/ipc/gen/InferenceReleaseWindowArgs.ts';
+import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
+import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
-import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
+	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
+		return invoke<Array<BgProcess>>(IPC.code_bg_status, { ...args });
+	},
+	code_bg_stop(args: CodeBgStopArgs): Promise<void> {
+		return invoke<void>(IPC.code_bg_stop, { ...args });
+	},
+	code_bg_stop_owner(args: CodeBgStopOwnerArgs): Promise<number> {
+		return invoke<number>(IPC.code_bg_stop_owner, { ...args });
+	},
+	code_checkpoint_after(args: CodeCheckpointPathsArgs): Promise<void> {
+		return invoke<void>(IPC.code_checkpoint_after, { ...args });
+	},
+	code_checkpoint_before(args: CodeCheckpointPathsArgs): Promise<void> {
+		return invoke<void>(IPC.code_checkpoint_before, { ...args });
+	},
+	code_checkpoint_plan(args: CodeCheckpointPlanArgs): Promise<Array<RewindFile>> {
+		return invoke<Array<RewindFile>>(IPC.code_checkpoint_plan, { ...args });
+	},
+	code_checkpoint_rewind(args: CodeCheckpointRewindArgs): Promise<RewindReport> {
+		return invoke<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
+	},
+	code_session_create(args: CodeSessionCreateArgs): Promise<CodeSessionRow> {
+		return invoke<CodeSessionRow>(IPC.code_session_create, { ...args });
+	},
+	code_session_delete(args: CodeSessionIdArgs): Promise<void> {
+		return invoke<void>(IPC.code_session_delete, { ...args });
+	},
+	code_session_fork(args: CodeSessionForkArgs): Promise<CodeSessionRow> {
+		return invoke<CodeSessionRow>(IPC.code_session_fork, { ...args });
+	},
+	code_session_list(): Promise<Array<CodeSessionSummary>> {
+		return invoke<Array<CodeSessionSummary>>(IPC.code_session_list);
+	},
+	code_session_load(args: CodeSessionIdArgs): Promise<CodeSessionRow> {
+		return invoke<CodeSessionRow>(IPC.code_session_load, { ...args });
+	},
+	code_session_save(args: CodeSessionSaveArgs): Promise<void> {
+		return invoke<void>(IPC.code_session_save, { ...args });
+	},
+	code_session_set_root(args: CodeSessionSetRootArgs): Promise<CodeSessionRow> {
+		return invoke<CodeSessionRow>(IPC.code_session_set_root, { ...args });
+	},
+	code_session_update_meta(args: CodeSessionUpdateMetaArgs): Promise<void> {
+		return invoke<void>(IPC.code_session_update_meta, { ...args });
+	},
+	db_clear_all_conversations(): Promise<void> {
+		return invoke<void>(IPC.db_clear_all_conversations);
+	},
+	db_create_conversation(args: DbConversationTitleArgs): Promise<void> {
+		return invoke<void>(IPC.db_create_conversation, { ...args });
+	},
+	db_delete_conversation(args: DbConversationIdArgs): Promise<void> {
+		return invoke<void>(IPC.db_delete_conversation, { ...args });
+	},
+	db_get_conversation(args: DbConversationIdArgs): Promise<ConversationWithMessages> {
+		return invoke<ConversationWithMessages>(IPC.db_get_conversation, { ...args });
+	},
+	db_list_conversations(): Promise<Array<ConversationSummary>> {
+		return invoke<Array<ConversationSummary>>(IPC.db_list_conversations);
+	},
+	db_rename_conversation(args: DbConversationTitleArgs): Promise<void> {
+		return invoke<void>(IPC.db_rename_conversation, { ...args });
+	},
+	db_replace_messages(args: DbReplaceMessagesArgs): Promise<void> {
+		return invoke<void>(IPC.db_replace_messages, { ...args });
+	},
+	db_save_message(args: DbSaveMessageArgs): Promise<number> {
+		return invoke<number>(IPC.db_save_message, { ...args });
+	},
+	db_search_conversations(args: DbSearchConversationsArgs): Promise<Array<string>> {
+		return invoke<Array<string>>(IPC.db_search_conversations, { ...args });
+	},
+	db_truncate_messages(args: DbTruncateMessagesArgs): Promise<void> {
+		return invoke<void>(IPC.db_truncate_messages, { ...args });
+	},
+	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
+		return invoke<void>(IPC.db_update_last_message_steps, { ...args });
+	},
 	inference_acquire(args: InferenceAcquireArgs): Promise<TicketDto> {
 		return invoke<TicketDto>(IPC.inference_acquire, { ...args });
 	},

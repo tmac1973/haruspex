@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
@@ -61,7 +61,7 @@ export async function initDb(): Promise<{
 	summaries: DbConversationSummary[];
 }> {
 	try {
-		const summaries = await invoke<DbConversationSummary[]>('db_list_conversations');
+		const summaries = await rpc.db_list_conversations();
 		available = true;
 		return { available: true, summaries };
 	} catch (e) {

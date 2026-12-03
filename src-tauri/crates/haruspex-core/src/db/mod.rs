@@ -13,13 +13,15 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, ts_rs::TS)]
+#[ts(export)]
 pub struct MessageInput {
     pub role: String,
     pub content: String,
     pub tool_calls: Option<String>,
     pub tool_call_id: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub steps: Option<String>,
 }
 

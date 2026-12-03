@@ -11,6 +11,8 @@
  * `#lib/code/session.ts`'s to encode and decode.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import type { CodeSessionMetaPatch as WireCodeSessionMetaPatch } from '#lib/ipc/gen/CodeSessionMetaPatch.ts';
 import type { BackendOverride } from '#lib/api.ts';
 import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
 import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
@@ -107,7 +109,7 @@ function toRecord(row: CodeSessionRow): CodeSessionRecord {
 
 /** Summaries for the sidebar, newest first. Never includes threads. */
 export function listCodeSessions(): Promise<CodeSessionSummary[]> {
-	return invoke<CodeSessionSummary[]>('code_session_list');
+	return rpc.code_session_list();
 }
 
 /**
@@ -126,7 +128,7 @@ export async function createCodeSession(
 		worktree?: boolean;
 	} = {}
 ): Promise<CodeSessionRecord> {
-	const row = await invoke<CodeSessionRow>('code_session_create', {
+	const row = await rpc.code_session_create({
 		root,
 		wslDistro: opts.wslDistro ?? null,
 		backend: opts.backend ? JSON.stringify(opts.backend) : null,
@@ -137,7 +139,7 @@ export async function createCodeSession(
 }
 
 export async function loadCodeSession(id: string): Promise<CodeSessionRecord> {
-	return toRecord(await invoke<CodeSessionRow>('code_session_load', { id }));
+	return toRecord(await rpc.code_session_load({ id }));
 }
 
 /**
@@ -172,7 +174,7 @@ export function saveCodeSession(
 	title?: string,
 	seen?: CodeSessionSeen
 ): Promise<void> {
-	return invoke<void>('code_session_save', {
+	return rpc.code_session_save({
 		id,
 		thread,
 		title: title ?? null,
@@ -191,7 +193,7 @@ export async function setCodeSessionRoot(
 	root: string,
 	wslDistro: string | null = null
 ): Promise<CodeSessionRecord> {
-	return toRecord(await invoke<CodeSessionRow>('code_session_set_root', { id, root, wslDistro }));
+	return toRecord(await rpc.code_session_set_root({ id, root, wslDistro }));
 }
 
 /**
@@ -228,7 +230,7 @@ export function resolveCodeFolder(root: string, wslDistro: string | null): Promi
 
 /** Rename, or change the session's backend or effort, without touching the thread. */
 export function updateCodeSessionMeta(id: string, patch: CodeSessionMetaPatch): Promise<void> {
-	const wire: Record<string, unknown> = {};
+	const wire: WireCodeSessionMetaPatch = {};
 	if (patch.title !== undefined) wire.title = patch.title;
 	if (patch.backend !== undefined) {
 		wire.backend = patch.backend === null ? null : JSON.stringify(patch.backend);
@@ -243,11 +245,11 @@ export function updateCodeSessionMeta(id: string, patch: CodeSessionMetaPatch): 
 	if (patch.mcpServers !== undefined) {
 		wire.mcpServers = patch.mcpServers === null ? null : JSON.stringify(patch.mcpServers);
 	}
-	return invoke<void>('code_session_update_meta', { id, patch: wire });
+	return rpc.code_session_update_meta({ id, patch: wire });
 }
 
 export function deleteCodeSession(id: string): Promise<void> {
-	return invoke<void>('code_session_delete', { id });
+	return rpc.code_session_delete({ id });
 }
 
 /**
@@ -259,5 +261,5 @@ export async function forkCodeSession(
 	at: number,
 	mode: CodeForkMode
 ): Promise<CodeSessionRecord> {
-	return toRecord(await invoke<CodeSessionRow>('code_session_fork', { id, at, mode }));
+	return toRecord(await rpc.code_session_fork({ id, at, mode }));
 }

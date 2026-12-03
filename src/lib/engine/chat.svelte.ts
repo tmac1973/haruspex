@@ -32,6 +32,7 @@ import {
 	type Conversation
 } from '#lib/stores/chat.svelte.ts';
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { dbLoadMessages, dbLoadMessageSteps } from '#lib/stores/db.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -191,7 +192,7 @@ export async function dispatchChat(op: {
 		case 'chats.search': {
 			const query = (op.query ?? '').trim();
 			if (!query) return [];
-			return invoke<string[]>('db_search_conversations', { query });
+			return rpc.db_search_conversations({ query });
 		}
 		case 'chat.get':
 			find(op.id!);

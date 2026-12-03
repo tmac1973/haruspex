@@ -106,20 +106,27 @@ pub struct CodeSessionRow {
 /// A header edit. Each field is three-state: absent leaves the column alone,
 /// `null` clears it (back to the global setting), a value sets it. `title`
 /// cannot be null (the column is NOT NULL), so it is only two-state.
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, ts_rs::TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeSessionMetaPatch {
     #[serde(default)]
+    #[ts(optional)]
     pub title: Option<String>,
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
     pub backend: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
     pub effort: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
     pub helpers: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
     pub helper_config: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    #[ts(optional = nullable)]
     pub mcp_servers: Option<Option<String>>,
 }
 

@@ -6,6 +6,7 @@
  * backgrounds commands in its live terminal instead (`./code`).
  */
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { labelArg, toolInvokeError } from '#lib/agent/tools/_helpers.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult } from '#lib/agent/tools/types.ts';
@@ -65,7 +66,7 @@ async function findOwnProcess(
 	if (!ctx.codeSessionId) {
 		return toolError(`${tool} only works for background commands started in a Code session.`);
 	}
-	const procs = await invoke<BgProcess[]>('code_bg_status', { owner: ctx.codeSessionId });
+	const procs = await rpc.code_bg_status({ owner: ctx.codeSessionId });
 	return (
 		procs.find((p) => p.id === id.trim()) ??
 		toolError(`No background command with id ${id} in this session. It may have been stopped.`)
@@ -170,7 +171,7 @@ registerTool({
 		try {
 			const proc = await findOwnProcess(args.id, ctx, 'command_stop');
 			if (typeof proc === 'string') return toolResult(proc);
-			await invoke('code_bg_stop', { id: proc.id });
+			await rpc.code_bg_stop({ id: proc.id });
 			return toolResult(`Stopped ${proc.id}: ${proc.command}`);
 		} catch (e) {
 			return toolResult(toolInvokeError('command_stop', e));
