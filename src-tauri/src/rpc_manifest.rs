@@ -12,6 +12,7 @@ use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
@@ -19,6 +20,7 @@ use haruspex_core::db::{
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
+use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -551,6 +553,42 @@ pub struct CoreInteractionReplyArgs {
     pub error: Option<String>,
 }
 
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSendTurnArgs {
+    pub req: ShellSendTurnRequest,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSessionIdArgs {
+    pub session_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSendTurnArgs {
+    pub req: CodeSendTurnRequest,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSteerTurnArgs {
+    pub session_id: String,
+    pub message: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSubtaskIdArgs {
+    pub subtask_id: String,
+}
+
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -603,6 +641,12 @@ typed_commands! {
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
+    shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
+    shell_cancel_turn(ShellSessionIdArgs) -> bool;
+    code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
+    code_steer_turn(CodeSteerTurnArgs) -> bool;
+    code_cancel_turn(ShellSessionIdArgs) -> bool;
+    code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
 }
 
 #[cfg(test)]

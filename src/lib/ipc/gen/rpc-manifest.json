@@ -470,6 +470,62 @@
       "imports": [
         "CoreInteractionReplyArgs"
       ]
+    },
+    {
+      "name": "shell_send_turn",
+      "args": "ShellSendTurnArgs",
+      "channel": null,
+      "ret": "ShellTurnAck",
+      "imports": [
+        "ShellSendTurnArgs",
+        "ShellTurnAck"
+      ]
+    },
+    {
+      "name": "shell_cancel_turn",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ShellSessionIdArgs"
+      ]
+    },
+    {
+      "name": "code_send_turn",
+      "args": "CodeSendTurnArgs",
+      "channel": null,
+      "ret": "CodeTurnAck",
+      "imports": [
+        "CodeSendTurnArgs",
+        "CodeTurnAck"
+      ]
+    },
+    {
+      "name": "code_steer_turn",
+      "args": "CodeSteerTurnArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CodeSteerTurnArgs"
+      ]
+    },
+    {
+      "name": "code_cancel_turn",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ShellSessionIdArgs"
+      ]
+    },
+    {
+      "name": "code_cancel_subtask",
+      "args": "CodeSubtaskIdArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CodeSubtaskIdArgs"
+      ]
     }
   ]
 }

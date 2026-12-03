@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod chat;
+pub mod code;
 pub mod core;
 pub mod db;
 pub mod events;
@@ -26,6 +27,7 @@ pub mod net_auth;
 pub mod prompts;
 pub mod secrets;
 pub mod settings;
+pub mod shell;
 pub mod sync_util;
 pub mod text_util;
 pub mod time_util;

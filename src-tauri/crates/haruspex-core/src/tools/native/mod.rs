@@ -22,6 +22,7 @@ pub fn default_tool_registry() -> ToolRegistry {
     reg.register_native(Arc::new(code_search::CodeGlobTool));
     reg.register_native(Arc::new(interaction::AskUserQuestionTool));
     reg.register_native(Arc::new(interaction::CaptureScreenTool));
+    reg.register_native(Arc::new(interaction::ShellRunCommandTool));
     register_default_external_schemas(&mut reg);
     reg
 }

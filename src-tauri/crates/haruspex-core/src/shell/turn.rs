@@ -1,0 +1,232 @@
+//! Shell tab turn orchestrator on [`HaruspexCore`].
+//!
+//! Enforces Read-only vs Full-access tool filtering, refuses local file writes
+//! inside nested `ssh`/container sessions, injects live `ShellTerminalState` on
+//! the newest user message, and gates shell command execution behind
+//! `InteractionDelegate::request_approval`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
+
+use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::core::HaruspexCore;
+use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
+use crate::shell::terminal_note::{
+    build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
+};
+use crate::sync_util::LockExt;
+use crate::tools::{
+    HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition, ToolModeProfile,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSendTurnRequest {
+    pub session_id: String,
+    pub content: String,
+    pub cwd: String,
+    #[serde(default = "default_os")]
+    pub os_name: String,
+    #[serde(default = "default_shell")]
+    pub shell_kind: String,
+    #[serde(default)]
+    pub full_access: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub terminal_state: Option<ShellTerminalState>,
+}
+
+fn default_os() -> String {
+    std::env::consts::OS.to_string()
+}
+
+fn default_shell() -> String {
+    if cfg!(windows) {
+        "powershell".into()
+    } else {
+        "bash".into()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellTurnAck {
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+/// Compute the allowed tool names for a Shell turn given `full_access` and whether
+/// the PTY is inside a nested `ssh`/container session.
+pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<String> {
+    let mut allow = HashSet::from([
+        "fs_read_text".to_string(),
+        "fs_list_dir".to_string(),
+        "code_grep".to_string(),
+        "code_glob".to_string(),
+        "haruspex_docs".to_string(),
+        "ask_user_question".to_string(),
+    ]);
+    if full_access {
+        allow.insert("run_command".into());
+        if !nested_session {
+            allow.insert("fs_write_text".into());
+            allow.insert("fs_edit_text".into());
+        }
+    }
+    allow
+}
+
+/// Orchestrates Shell tab turns backed by [`HaruspexCore`].
+pub struct ShellTurnService {
+    core: Arc<HaruspexCore>,
+    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
+}
+
+impl ShellTurnService {
+    pub fn new(core: Arc<HaruspexCore>) -> Self {
+        Self {
+            core,
+            active: Arc::new(Mutex::new(HashMap::new())),
+            test_descriptor_override: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
+        *self.test_descriptor_override.lock_or_recover() = descriptor;
+    }
+
+    pub fn cancel_turn(&self, session_id: &str) -> bool {
+        if let Some(tok) = self.active.lock_or_recover().remove(session_id) {
+            tok.cancel();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn resolve_descriptor(&self) -> BackendDescriptor {
+        if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
+            return d;
+        }
+        let input = ResolveDescriptorInput::default();
+        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+    }
+
+    pub fn send_turn(
+        &self,
+        req: ShellSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+    ) -> Result<ShellTurnAck, String> {
+        let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
+        let cancel = CancellationToken::new();
+        if let Some(prev) = self
+            .active
+            .lock_or_recover()
+            .insert(req.session_id.clone(), cancel.clone())
+        {
+            prev.cancel();
+        }
+
+        let descriptor = self.resolve_descriptor();
+        let nested = req
+            .terminal_state
+            .as_ref()
+            .and_then(detect_nested_session)
+            .is_some();
+        let allowed = shell_allowed_tools(req.full_access, nested);
+
+        let mut system_prompt = build_shell_system_prompt(&ShellPromptContext {
+            tier: descriptor.capability_tier,
+            cwd: req.cwd.clone(),
+            os_name: req.os_name.clone(),
+        });
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(shell_syntax_hint(&req.shell_kind));
+        if !req.full_access {
+            system_prompt.push_str(
+                "\n\nMode: Read-only troubleshooting. Do not mutate files or run commands.",
+            );
+        } else if nested {
+            system_prompt.push_str(
+                "\n\nNested remote/container session detected: local file write tools are disabled.",
+            );
+        }
+
+        let user_content = match req
+            .terminal_state
+            .as_ref()
+            .and_then(build_shell_terminal_note)
+        {
+            Some(note) => format!("{note}\n\n{}", req.content),
+            None => req.content.clone(),
+        };
+
+        let offered: Vec<ToolDefinition> =
+            self.core
+                .tools
+                .offered_definitions(&crate::tools::ToolPolicy {
+                    tier: descriptor.capability_tier,
+                    profile: ToolModeProfile::Shell,
+                    allowlist: Some(allowed),
+                    ..Default::default()
+                });
+
+        let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
+        cfg.profile = ToolModeProfile::Shell;
+        cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
+        cfg.override_tools = Some(offered);
+
+        let messages = vec![
+            ChatMessage::system(system_prompt),
+            ChatMessage::user(user_content),
+        ];
+
+        let delegate = interaction
+            .or_else(|| self.core.desktop_interaction_delegate())
+            .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
+        let core = self.core.clone();
+        let active = self.active.clone();
+        let sid = req.session_id.clone();
+
+        tokio::spawn(async move {
+            let _ = core
+                .run_agent_turn(cfg, messages, delegate, None, cancel)
+                .await;
+            active.lock_or_recover().remove(&sid);
+        });
+
+        Ok(ShellTurnAck {
+            session_id: req.session_id,
+            turn_id,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_only_and_nested_sessions_restrict_write_tools() {
+        let ro = shell_allowed_tools(false, false);
+        assert!(!ro.contains("run_command"));
+        assert!(!ro.contains("fs_write_text"));
+
+        let full = shell_allowed_tools(true, false);
+        assert!(full.contains("run_command"));
+        assert!(full.contains("fs_write_text"));
+
+        let nested = shell_allowed_tools(true, true);
+        assert!(nested.contains("run_command"));
+        assert!(!nested.contains("fs_write_text"));
+        assert!(!nested.contains("fs_edit_text"));
+    }
+}
