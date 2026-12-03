@@ -82,6 +82,14 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     out
 }
 
+fn parse_numeric(raw: &str) -> Option<f64> {
+    let cleaned = raw.trim().replace([',', ' '], "");
+    if cleaned.is_empty() {
+        return None;
+    }
+    cleaned.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 fn parse_table_csv(csv: &str) -> Result<(String, Vec<String>), String> {
     let lines: Vec<&str> = csv
         .lines()
@@ -95,15 +103,36 @@ fn parse_table_csv(csv: &str) -> Result<(String, Vec<String>), String> {
     if headers.is_empty() || headers.iter().all(|h| h.is_empty()) {
         return Err("Table CSV header row has no column names.".into());
     }
+    let parsed_rows: Vec<Vec<String>> = lines[1..].iter().map(|l| parse_csv_line(l)).collect();
     let mut cols = Vec::new();
     let mut col_ids = Vec::new();
+    let mut col_types = Vec::new();
     for (i, raw) in headers.iter().enumerate() {
         let id = format!("c{i}");
-        let (name, col_type) = match raw.rsplit_once(':') {
-            Some((n, t)) if matches!(t.trim(), "text" | "number" | "date" | "checkbox" | "url") => {
-                (n.trim(), t.trim())
+        let (name, explicit_type) = match raw.rsplit_once(':') {
+            Some((n, t))
+                if matches!(
+                    t.trim(),
+                    "text" | "number" | "currency" | "date" | "checkbox" | "url" | "status"
+                ) =>
+            {
+                (n.trim(), Some(t.trim()))
             }
-            _ => (raw.trim(), "text"),
+            _ => (raw.trim(), None),
+        };
+        let col_type = if let Some(t) = explicit_type {
+            t
+        } else {
+            let non_empty: Vec<&str> = parsed_rows
+                .iter()
+                .filter_map(|r| r.get(i).map(|s| s.trim()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !non_empty.is_empty() && non_empty.iter().all(|s| parse_numeric(s).is_some()) {
+                "number"
+            } else {
+                "text"
+            }
         };
         let label = if name.is_empty() {
             format!("Column {}", i + 1)
@@ -112,19 +141,191 @@ fn parse_table_csv(csv: &str) -> Result<(String, Vec<String>), String> {
         };
         cols.push(json!({ "id": id, "name": label, "type": col_type }));
         col_ids.push(id);
+        col_types.push(col_type);
     }
     let mut rows = Vec::new();
-    for line in &lines[1..] {
-        let values = parse_csv_line(line);
+    for values in &parsed_rows {
         let mut obj = Map::new();
         for (i, cid) in col_ids.iter().enumerate() {
-            let val = values.get(i).cloned().unwrap_or_default();
-            obj.insert(cid.clone(), Value::String(val));
+            let val = values.get(i).map(String::as_str).unwrap_or("");
+            let cell = if matches!(col_types[i], "number" | "currency") {
+                parse_numeric(val)
+                    .and_then(serde_json::Number::from_f64)
+                    .map(Value::Number)
+                    .unwrap_or_else(|| Value::String(val.to_string()))
+            } else {
+                Value::String(val.to_string())
+            };
+            obj.insert(cid.clone(), cell);
         }
         rows.push(Value::Object(obj).to_string());
     }
     let meta = json!({ "columns": cols }).to_string();
     Ok((meta, rows))
+}
+
+fn build_chart_meta(db: &Database, notebook_id: &str, chart_arg: &Value) -> Result<String, String> {
+    let detail = db.notebook_get(notebook_id)?;
+    let tables: Vec<&NotebookCard> = detail
+        .cards
+        .iter()
+        .filter(|c| c.kind == "table" && c.deleted_at.is_none())
+        .collect();
+    if tables.is_empty() {
+        return Err("This notebook has no table card to chart; add a `table` card first.".into());
+    }
+    let table_ref = chart_arg
+        .get("table")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let table = if table_ref.is_empty() {
+        *tables.last().unwrap()
+    } else {
+        tables
+            .iter()
+            .copied()
+            .find(|t| t.id == table_ref)
+            .or_else(|| {
+                tables
+                    .iter()
+                    .copied()
+                    .find(|t| t.title.trim().eq_ignore_ascii_case(table_ref))
+            })
+            .ok_or_else(|| {
+                let avail: Vec<String> = tables
+                    .iter()
+                    .map(|t| format!("{} \"{}\"", t.id, t.title))
+                    .collect();
+                format!(
+                    "No table \"{table_ref}\" in this notebook. Available tables: {}.",
+                    avail.join(", ")
+                )
+            })?
+    };
+
+    let meta_val: Value = serde_json::from_str(&table.meta).unwrap_or(json!({}));
+    let cols: Vec<(String, String, String)> = meta_val
+        .get("columns")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    let id = c.get("id")?.as_str()?.to_string();
+                    let name = c.get("name")?.as_str()?.to_string();
+                    let ty = c
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("text")
+                        .to_string();
+                    Some((id, name, ty))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let find_col = |q: &str| -> Option<(String, String)> {
+        let q = q.trim();
+        cols.iter()
+            .find(|(id, name, _)| id == q || name.eq_ignore_ascii_case(q))
+            .map(|(id, name, _)| (id.clone(), name.clone()))
+    };
+
+    let chart_type = chart_arg
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|t| matches!(*t, "bar" | "line" | "pie" | "scatter" | "bubble"))
+        .unwrap_or("bar");
+
+    let mut inputs = Map::new();
+    let mut names = Map::new();
+    if let Some(raw_inputs) = chart_arg.get("inputs").and_then(Value::as_object) {
+        for (k, v) in raw_inputs {
+            let key = if k == "value" && matches!(chart_type, "bar" | "line") {
+                "values"
+            } else if k == "values" && chart_type == "pie" {
+                "value"
+            } else {
+                k.as_str()
+            };
+            let is_many = key == "values";
+            let raw_list: Vec<String> = match v {
+                Value::String(s) => s
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .collect(),
+                Value::Array(arr) => arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let mut resolved_ids = Vec::new();
+            for col_q in raw_list {
+                if let Some((cid, cname)) = find_col(&col_q) {
+                    names.insert(cid.clone(), Value::String(cname));
+                    resolved_ids.push(cid);
+                }
+            }
+            if is_many && !resolved_ids.is_empty() {
+                inputs.insert(
+                    key.to_string(),
+                    Value::Array(resolved_ids.into_iter().map(Value::String).collect()),
+                );
+            } else if let Some(first) = resolved_ids.into_iter().next() {
+                inputs.insert(key.to_string(), Value::String(first));
+            }
+        }
+    }
+
+    // Auto-fill sensible defaults if the model omitted inputs.
+    if inputs.is_empty() {
+        let first_label = cols
+            .iter()
+            .find(|(_, _, t)| matches!(t.as_str(), "text" | "status" | "date" | "checkbox"))
+            .or_else(|| cols.first());
+        let first_num = cols
+            .iter()
+            .find(|(_, _, t)| matches!(t.as_str(), "number" | "currency"));
+        if let Some((cid, cname, _)) = first_label {
+            names.insert(cid.clone(), Value::String(cname.clone()));
+            inputs.insert("label".into(), Value::String(cid.clone()));
+        }
+        if let Some((cid, cname, _)) = first_num {
+            names.insert(cid.clone(), Value::String(cname.clone()));
+            if chart_type == "pie" {
+                inputs.insert("value".into(), Value::String(cid.clone()));
+            } else {
+                inputs.insert("values".into(), json!([cid]));
+            }
+        }
+    }
+
+    let group_raw = chart_arg
+        .get("group")
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    let group_on = matches!(group_raw, "sum" | "average" | "count" | "min" | "max");
+    let summary = if group_on { group_raw } else { "sum" };
+    let dates = chart_arg
+        .get("dates")
+        .and_then(Value::as_str)
+        .filter(|d| matches!(*d, "day" | "week" | "month" | "year"))
+        .unwrap_or("month");
+
+    Ok(json!({
+        "table": table.id,
+        "type": chart_type,
+        "inputs": inputs,
+        "group": { "on": group_on, "summary": summary, "dates": dates },
+        "names": names,
+        "tableTitle": table.title,
+    })
+    .to_string())
 }
 
 fn parse_checklist_lines(body: &str) -> Vec<String> {
@@ -496,24 +697,38 @@ impl NativeTool for NotebookAddCardTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "notebook_add_card",
-            "Add a card to a Haruspex Notebook. Supports `text` (Markdown body), `table` (CSV in `body` with header row and data rows), `checklist` (newline-separated items in `body`), and `python` (Python code in `body`).",
+            "Add a card to a Haruspex Notebook. Supports `text` (Markdown body), `table` (CSV in `body` with header row and data rows), `chart` (draws a bar/line/pie/scatter/bubble chart from an existing `table` card in the same notebook via `chart`), `checklist` (newline-separated items in `body`), and `python` (Python code in `body`).",
             json!({
                 "type": "object",
                 "properties": {
                     "notebook": { "type": "string", "description": "Notebook id or exact title." },
                     "kind": {
                         "type": "string",
-                        "enum": ["text", "table", "checklist", "python"],
+                        "enum": ["text", "table", "chart", "checklist", "python"],
                         "description": "Card kind."
                     },
                     "title": { "type": "string", "description": "Optional card heading." },
                     "body": {
                         "type": "string",
-                        "description": "Card content: Markdown for `text`, CSV (header row + data rows) for `table`, newline items for `checklist`, code for `python`."
+                        "description": "Card content: Markdown for `text`, CSV (header row + data rows) for `table`, newline items for `checklist`, code for `python`. Omit for `chart`."
+                    },
+                    "chart": {
+                        "type": "object",
+                        "description": "Required for `kind: \"chart\"`: configures which table card in this notebook to plot and how.",
+                        "properties": {
+                            "table": { "type": "string", "description": "Table card id or exact title (defaults to the most recent table card)." },
+                            "type": { "type": "string", "enum": ["bar", "line", "pie", "scatter", "bubble"], "description": "Chart type (default bar)." },
+                            "inputs": {
+                                "type": "object",
+                                "description": "Map of chart inputs to column names, e.g. {\"label\": \"Family\", \"values\": [\"Species\"]} for bar/line, {\"label\": \"Family\", \"value\": \"Species\"} for pie, or {\"x\": \"ColA\", \"y\": \"ColB\"} for scatter."
+                            },
+                            "group": { "type": "string", "enum": ["none", "sum", "average", "count", "min", "max"] },
+                            "dates": { "type": "string", "enum": ["day", "week", "month", "year"] }
+                        }
                     },
                     "after_card_id": { "type": "string", "description": "Optional card id to insert after." }
                 },
-                "required": ["notebook", "kind", "body"]
+                "required": ["notebook", "kind"]
             }),
         )
     }
@@ -566,6 +781,19 @@ impl NativeTool for NotebookAddCardTool {
                 },
                 Err(e) => return ToolOutput::err(e),
             },
+            "chart" => {
+                let chart_arg = args.get("chart").cloned().unwrap_or_else(|| json!({}));
+                match build_chart_meta(db, &nb.id, &chart_arg) {
+                    Ok(meta) => NewCard {
+                        kind: "chart".to_string(),
+                        title,
+                        body: String::new(),
+                        meta,
+                        rows: None,
+                    },
+                    Err(e) => return ToolOutput::err(e),
+                }
+            }
             "checklist" => NewCard {
                 kind: "checklist".to_string(),
                 title,
@@ -575,7 +803,7 @@ impl NativeTool for NotebookAddCardTool {
             },
             other => {
                 return ToolOutput::err(format!(
-                    "Unsupported card kind \"{other}\". Use text, table, checklist, or python."
+                    "Unsupported card kind \"{other}\". Use text, table, chart, checklist, or python."
                 ));
             }
         };
