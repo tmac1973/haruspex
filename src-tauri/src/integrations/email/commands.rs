@@ -390,6 +390,81 @@ impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
             msg.subject, msg.from_name, msg.from_email, msg.date, msg.body
         ))
     }
+
+    async fn request_scan(
+        &self,
+        account: serde_json::Value,
+        phrase: &str,
+        since_ms: i64,
+    ) -> Result<Vec<haruspex_core::tools::native::email::EmailRequestCandidate>, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        let hits = requests::scan(&acct, phrase, since_ms).await?;
+        Ok(hits
+            .into_iter()
+            .map(
+                |c| haruspex_core::tools::native::email::EmailRequestCandidate {
+                    handle: c.handle,
+                    message_id: c.message_id,
+                    subject: c.subject,
+                    from_address: c.from_address,
+                    internal_date_ms: c.internal_date_ms,
+                    in_reply_to: c.in_reply_to,
+                    references: c.references,
+                },
+            )
+            .collect())
+    }
+
+    async fn request_sent_has(
+        &self,
+        account: serde_json::Value,
+        message_id: &str,
+        phrase: &str,
+    ) -> Result<bool, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        requests::sent_has(&acct, message_id, phrase).await
+    }
+
+    async fn request_move(
+        &self,
+        account: serde_json::Value,
+        handle: &str,
+        ignored: bool,
+    ) -> Result<bool, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        let folder = if ignored {
+            RequestFolder::Ignored
+        } else {
+            RequestFolder::Haruspex
+        };
+        let outcome = requests::move_to(&acct, handle, folder).await?;
+        Ok(matches!(outcome, MoveOutcome::Moved))
+    }
+
+    async fn request_reply(
+        &self,
+        account: serde_json::Value,
+        reply: haruspex_core::tools::native::email::EmailReplyRequest,
+    ) -> Result<(), String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        let input = ReplyInput {
+            reply_message_id: reply.reply_message_id.clone(),
+            request_message_id: reply.request_message_id,
+            references: reply.references,
+            subject: reply.subject,
+            text: reply.text,
+            html: reply.html,
+        };
+        smtp_client::send_built_with_id(&acct, &reply.reply_message_id, |from, message_id| {
+            request_reply::build(from, message_id, &input)
+        })
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

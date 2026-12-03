@@ -160,7 +160,7 @@ async fn all_eight_unattended_pipelines_execute_and_persist_results() {
         let run = db.get_job_run(run_id).unwrap();
         let res_json = run.result_json.expect("expected result_json");
         assert!(res_json.contains(job_type));
-        if matches!(job_type, "email_digest" | "news_digest") {
+        if matches!(job_type, "email_digest" | "news_digest" | "email_research") {
             assert!(res_json.contains("\"items\":[]"));
         } else {
             assert!(res_json.contains("Report for:"));

@@ -324,6 +324,9 @@ async fn execute_run_task(
     let _ = core.keep_awake.acquire().await;
     let started_at = now_ms();
     let _ = core.db.mark_run_started(run_id, started_at);
+    let _ = core
+        .db
+        .mark_run_step_started(run_id, 0, started_at, &job.name);
     let _ = core.db.set_run_environment(
         run_id,
         Some(&descriptor.model_id),
@@ -355,13 +358,45 @@ async fn execute_run_task(
             if let Err(e) = output.persist(&core.db, run_id) {
                 log::warn!("jobs: failed to persist run {run_id} result: {e}");
             }
+            let step_out = if output.markdown.trim().is_empty() {
+                output.summary.as_str()
+            } else {
+                output.markdown.as_str()
+            };
+            let _ = core.db.mark_run_step_finished(
+                run_id,
+                0,
+                "succeeded",
+                Some(step_out),
+                None,
+                now_ms(),
+                None,
+            );
             finish_run(&core, &active, job.id, run_id, "succeeded", None).await;
         }
         Err(err) if cancel.is_cancelled() || err.contains("Cancelled") => {
+            let _ = core.db.mark_run_step_finished(
+                run_id,
+                0,
+                "cancelled",
+                None,
+                Some(&err),
+                now_ms(),
+                None,
+            );
             finish_run(&core, &active, job.id, run_id, "cancelled", Some(&err)).await;
         }
         Err(err) => {
             let scrubbed = core.redactor.redact(&err);
+            let _ = core.db.mark_run_step_finished(
+                run_id,
+                0,
+                "failed",
+                None,
+                Some(&scrubbed),
+                now_ms(),
+                None,
+            );
             finish_run(&core, &active, job.id, run_id, "failed", Some(&scrubbed)).await;
         }
     }

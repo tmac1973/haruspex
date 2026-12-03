@@ -23,6 +23,31 @@ pub struct EmailListingSummary {
     pub snippet: String,
 }
 
+/// Self-sent inbox candidate returned by [`EmailService::request_scan`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmailRequestCandidate {
+    pub handle: String,
+    pub message_id: String,
+    pub subject: String,
+    pub from_address: String,
+    pub internal_date_ms: i64,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+}
+
+/// Self-addressed in-thread reply payload for [`EmailService::request_reply`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EmailReplyRequest {
+    pub reply_message_id: String,
+    pub request_message_id: String,
+    pub references: Vec<String>,
+    pub subject: String,
+    pub text: String,
+    pub html: String,
+}
+
 /// Pluggable host email (IMAP/SMTP) service injected into `haruspex-core` by `src-tauri`.
 #[async_trait]
 pub trait EmailService: Send + Sync {
@@ -36,6 +61,43 @@ pub trait EmailService: Send + Sync {
     ) -> Result<Vec<EmailListingSummary>, String>;
 
     async fn read_message(&self, account: Value, message_id: &str) -> Result<String, String>;
+
+    async fn request_scan(
+        &self,
+        _account: Value,
+        _phrase: &str,
+        _since_ms: i64,
+    ) -> Result<Vec<EmailRequestCandidate>, String> {
+        Err("Email request scan is not configured in this environment".into())
+    }
+
+    async fn request_sent_has(
+        &self,
+        _account: Value,
+        _message_id: &str,
+        _phrase: &str,
+    ) -> Result<bool, String> {
+        Err("Email sent verification is not configured in this environment".into())
+    }
+
+    /// Move a request message out of Inbox (`ignored == false` -> Haruspex, `true` -> Ignored).
+    /// Returns `Ok(true)` if moved, `Ok(false)` if already gone (claimed elsewhere).
+    async fn request_move(
+        &self,
+        _account: Value,
+        _handle: &str,
+        _ignored: bool,
+    ) -> Result<bool, String> {
+        Err("Email request move is not configured in this environment".into())
+    }
+
+    async fn request_reply(
+        &self,
+        _account: Value,
+        _reply: EmailReplyRequest,
+    ) -> Result<(), String> {
+        Err("Email request reply is not configured in this environment".into())
+    }
 }
 
 /// Headless fallback when no IMAP backend is wired (e.g. unit tests).
