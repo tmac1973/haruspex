@@ -169,7 +169,7 @@ async fn all_eight_unattended_pipelines_execute_and_persist_results() {
             succeeded_events += 1;
         }
     }
-    assert_eq!(succeeded_events, 8);
+    assert_eq!(succeeded_events, RUST_OWNED_JOB_TYPES.len());
 }
 
 #[tokio::test]
@@ -214,11 +214,11 @@ async fn serialize_all_enforces_one_run_at_a_time_and_scheduler_ticks_due_jobs()
     let j2 = db
         .create_job(&make_job_input("Due 2", "research", Some(1000)))
         .unwrap();
-    // Non-Rust-owned job must be ignored by the Rust scheduler.
-    let j_ts = db
+    // Interactive-only job (guided_planning) must be skipped by the unattended scheduler.
+    let j_interactive = db
         .create_job(&make_job_input(
-            "TS Coding",
-            "autonomous_coding",
+            "Interactive Plan",
+            "guided_planning",
             Some(1000),
         ))
         .unwrap();
@@ -233,7 +233,7 @@ async fn serialize_all_enforces_one_run_at_a_time_and_scheduler_ticks_due_jobs()
     assert_eq!(wait_for_run_done(&db, r1).await, "succeeded");
     assert_eq!(wait_for_run_done(&db, r2).await, "succeeded");
     assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
-    assert!(db.list_job_runs(j_ts).unwrap().is_empty());
+    assert!(db.list_job_runs(j_interactive).unwrap().is_empty());
 
     // Next due time was stepped forward past 2000.
     let updated_j1 = db.get_job(j1).unwrap();

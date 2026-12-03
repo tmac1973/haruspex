@@ -3,15 +3,21 @@
 use std::sync::Arc;
 
 use haruspex_core::jobs::{ActiveJobRun, JobRunner, JobScheduler};
+use haruspex_core::tools::HeadlessInteractionDelegate;
+use haruspex_core::HaruspexCore;
 
 #[tauri::command]
 pub fn jobs_run_now(
+    core: tauri::State<'_, Arc<HaruspexCore>>,
     runner: tauri::State<'_, Arc<JobRunner>>,
     job_id: i64,
     trigger: Option<String>,
 ) -> Result<i64, String> {
     let trig = trigger.as_deref().unwrap_or("manual");
-    runner.run_now(job_id, trig)
+    let delegate = core
+        .desktop_interaction_delegate()
+        .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
+    runner.run_now_with_delegate(job_id, trig, delegate)
 }
 
 #[tauri::command]

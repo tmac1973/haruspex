@@ -3,8 +3,8 @@ import { rpc } from '#lib/ipc/rpc.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 
 /**
- * The 8 unattended/scheduled job types owned by `haruspex-core::jobs` in Phase 07.
- * The 5 heavy multi-stage pipelines remain on the TS runner until Phase 10.
+ * All 13 job types owned by `haruspex-core::jobs` (8 unattended from Phase 07 +
+ * 5 heavy multi-stage pipelines from Phase 10).
  */
 export const RUST_OWNED_JOB_TYPES: ReadonlySet<string> = new Set([
 	'research',
@@ -14,7 +14,12 @@ export const RUST_OWNED_JOB_TYPES: ReadonlySet<string> = new Set([
 	'camera_digest',
 	'github_requests',
 	'notebook_refresh',
-	'audit'
+	'audit',
+	'autonomous_coding',
+	'guided_planning',
+	'asset_generation',
+	'model_generation',
+	'video_sequence'
 ]);
 
 export function isRustJobsRuntime(): boolean {
