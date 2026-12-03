@@ -244,6 +244,9 @@ pub fn run() {
                     screen: std::sync::Arc::new(screen_service::TauriScreenCaptureService),
                     keep_awake: core_keep_awake,
                     python: Some(core_python),
+                    web_research: Some(std::sync::Arc::new(
+                        proxy::ProxyWebResearchService::new(app.handle().clone()),
+                    )),
                     tools: None,
                 },
             ));

@@ -5,28 +5,41 @@ pub mod docs;
 pub mod fs;
 pub mod interaction;
 pub mod python;
+pub mod web;
 
 use std::sync::Arc;
 
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
 };
+use crate::tools::native::web::{NoopWebResearchService, WebResearchService};
 use crate::tools::registry::{register_default_external_schemas, ToolRegistry};
 
 /// Build a [`ToolRegistry`] populated with all built-in native Rust tools
-/// (including host-side sandboxed `run_python`) and Desktop-only external tool schemas.
+/// (including host-side sandboxed `run_python` and `web_search`/`fetch_url`)
+/// and Desktop-only external tool schemas.
 pub fn default_tool_registry() -> ToolRegistry {
     let default_dir = std::env::temp_dir().join("haruspex-python");
     let runner = Arc::new(UvPythonSandboxRunner::new(
         PythonSandboxConfig::for_data_dir(&default_dir),
     ));
-    default_tool_registry_with_python(runner)
+    default_tool_registry_with_services(runner, Arc::new(NoopWebResearchService))
 }
 
 /// Build a [`ToolRegistry`] with an explicitly configured [`PythonSandboxRunner`].
 pub fn default_tool_registry_with_python(python: Arc<dyn PythonSandboxRunner>) -> ToolRegistry {
+    default_tool_registry_with_services(python, Arc::new(NoopWebResearchService))
+}
+
+/// Build a [`ToolRegistry`] with explicitly configured Python and web-research services.
+pub fn default_tool_registry_with_services(
+    python: Arc<dyn PythonSandboxRunner>,
+    web_research: Arc<dyn WebResearchService>,
+) -> ToolRegistry {
     let mut reg = ToolRegistry::new();
     reg.register_native(Arc::new(docs::HaruspexDocsTool));
+    reg.register_native(Arc::new(web::WebSearchTool::new(web_research.clone())));
+    reg.register_native(Arc::new(web::FetchUrlTool::new(web_research)));
     reg.register_native(Arc::new(fs::FsReadTextTool));
     reg.register_native(Arc::new(fs::FsWriteTextTool));
     reg.register_native(Arc::new(fs::FsEditTextTool));

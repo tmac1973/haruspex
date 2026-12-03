@@ -253,6 +253,19 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 				onDelta: (text) => {
 					run.streamingContent = text;
 				},
+				onToolStep: (step) => {
+					const idx = conversation.searchSteps.findIndex((x) => x.id === step.stepId);
+					const next = {
+						id: step.stepId,
+						toolName: step.toolName,
+						query: step.label ?? step.detail ?? step.toolName,
+						status: (step.status === 'running' ? 'running' : 'done') as 'running' | 'done'
+					};
+					conversation.searchSteps =
+						idx >= 0
+							? conversation.searchSteps.map((x, i) => (i === idx ? { ...x, ...next } : x))
+							: [...conversation.searchSteps, next];
+				},
 				onContextNotice: (detail) => (run.contextNotice = detail)
 			});
 			if (reply)

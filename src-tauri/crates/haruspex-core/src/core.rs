@@ -18,10 +18,11 @@ use crate::inference_queue::InferenceQueue;
 use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
-use crate::tools::native::default_tool_registry_with_python;
+use crate::tools::native::default_tool_registry_with_services;
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
 };
+use crate::tools::native::web::{NoopWebResearchService, WebResearchService};
 use crate::tools::{
     ExternalToolDelegate, InteractionDelegate, NoopScreenCaptureService, ScreenCaptureService,
     ToolRegistry,
@@ -38,6 +39,7 @@ pub struct HaruspexCoreConfig {
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub python: Option<Arc<dyn PythonSandboxRunner>>,
+    pub web_research: Option<Arc<dyn WebResearchService>>,
     pub tools: Option<ToolRegistry>,
 }
 
@@ -54,6 +56,7 @@ impl HaruspexCoreConfig {
             screen: Arc::new(NoopScreenCaptureService),
             keep_awake: Arc::new(NoopKeepAwakeGuard),
             python: None,
+            web_research: None,
             tools: None,
         }
     }
@@ -90,12 +93,15 @@ impl HaruspexCore {
                 PythonSandboxConfig::for_data_dir(&python_data_dir),
             ))
         });
+        let web_research: Arc<dyn WebResearchService> = cfg
+            .web_research
+            .unwrap_or_else(|| Arc::new(NoopWebResearchService));
         let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
         let inference = InferenceClient::new(cfg.redactor.clone());
-        let tools = Arc::new(
-            cfg.tools
-                .unwrap_or_else(|| default_tool_registry_with_python(python.clone())),
-        );
+        let tools =
+            Arc::new(cfg.tools.unwrap_or_else(|| {
+                default_tool_registry_with_services(python.clone(), web_research)
+            }));
         Self {
             db: cfg.db,
             models,

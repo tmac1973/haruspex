@@ -199,6 +199,14 @@ export class CoreChatDriver {
 	}
 }
 
+export interface CoreToolStepUpdate {
+	stepId: string;
+	toolName: string;
+	status: string;
+	label: string | null;
+	detail: string | null;
+}
+
 export interface AwaitCoreTurnOptions {
 	sessionId: string;
 	signal: AbortSignal;
@@ -206,6 +214,7 @@ export interface AwaitCoreTurnOptions {
 	cancelTurn: () => Promise<boolean>;
 	onDelta: (fullText: string) => void;
 	onStep?: (label: string | null) => void;
+	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
 }
 
@@ -230,6 +239,13 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 				opts.onDelta(fullText);
 			} else if (event.type === 'toolStep') {
 				opts.onStep?.(event.label ?? event.tool_name);
+				opts.onToolStep?.({
+					stepId: event.step_id,
+					toolName: event.tool_name,
+					status: event.status,
+					label: event.label ?? null,
+					detail: event.detail ?? null
+				});
 			} else if (event.type === 'contextManaged') {
 				opts.onContextNotice?.(event.detail);
 			} else if (event.type === 'turnComplete') {
@@ -265,6 +281,7 @@ export async function runLiveCoreChatTurn(args: {
 	customInstructions: string | null;
 	signal: AbortSignal;
 	onDelta: (text: string) => void;
+	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice: (detail: string) => void;
 }): Promise<string> {
 	const fullText = await awaitCoreTurn({
@@ -285,6 +302,7 @@ export async function runLiveCoreChatTurn(args: {
 		},
 		cancelTurn: () => rpc.chat_cancel_turn({ conversationId: args.conversationId }),
 		onDelta: args.onDelta,
+		onToolStep: args.onToolStep,
 		onContextNotice: args.onContextNotice
 	});
 	const reloaded = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
