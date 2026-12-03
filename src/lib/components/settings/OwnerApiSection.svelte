@@ -9,6 +9,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { loggedFallback } from '#lib/debugLog.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 	import { getLinkQr, qrPath, type QrMatrix } from '#lib/remote/api.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -222,21 +223,29 @@
 		return at === null ? 'never used' : `last used ${new Date(at * 1000).toLocaleString()}`;
 	}
 
+	const isDesktop = isTauriRuntime();
+
 	onMount(() => {
-		void refresh();
+		if (isDesktop) void refresh();
 	});
 </script>
 
 <section class="settings-section">
 	<h3>Remote control</h3>
 
-	<label
-		class="toggle-row"
-		title="Serves a web page for using your Code sessions from another computer's browser. Turns still run here, with this computer's files and models."
-	>
-		<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
-		<span>Let your other computers use this Haruspex</span>
-	</label>
+	{#if !isDesktop}
+		<p class="hint">
+			Remote control settings can only be viewed or changed on the host computer where Haruspex is
+			running.
+		</p>
+	{:else}
+		<label
+			class="toggle-row"
+			title="Serves a web page for using your Code sessions from another computer's browser. Turns still run here, with this computer's files and models."
+		>
+			<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
+			<span>Let your other computers use this Haruspex</span>
+		</label>
 
 	{#if error}
 		<p class="error" role="alert">{error}</p>
@@ -479,6 +488,7 @@
 			</div>
 		{/if}
 	</details>
+	{/if}
 </section>
 
 <style>

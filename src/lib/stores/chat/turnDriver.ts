@@ -1,5 +1,6 @@
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { applyCoreToolStep, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
+import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -144,6 +145,7 @@ export async function initChatStore(): Promise<void> {
 		await loadConversationMessages(loaded[0].id);
 	}
 	setChatTaskHandler(onTaskEnded);
+	startChatLiveSync();
 	void initTasks()
 		.then(() => {
 			for (const owner of ownersWithNotices('chat:')) void deliverNotices(owner.slice(5));

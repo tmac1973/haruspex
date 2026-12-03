@@ -5,6 +5,7 @@ pub mod docs;
 pub mod email;
 pub mod fs;
 pub mod interaction;
+pub mod notebooks;
 pub mod python;
 pub mod web;
 
@@ -64,6 +65,13 @@ pub fn default_tool_registry_with_services(
     reg.register_native(Arc::new(interaction::ShellRunCommandTool));
     reg.register_native(Arc::new(python::RunPythonTool::new(python.clone())));
     reg.register_native(Arc::new(python::ResetPythonTool::new(python)));
+    reg.register_native(Arc::new(notebooks::NotebookListTool));
+    reg.register_native(Arc::new(notebooks::NotebookReadTool));
+    reg.register_native(Arc::new(notebooks::NotebookSearchTool));
+    reg.register_native(Arc::new(notebooks::NotebookCreateTool));
+    reg.register_native(Arc::new(notebooks::NotebookAddCardTool));
+    reg.register_native(Arc::new(notebooks::NotebookEditCardTool));
+    reg.register_native(Arc::new(notebooks::NotebookDeleteCardTool));
     register_default_external_schemas(&mut reg);
     reg
 }

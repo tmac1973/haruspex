@@ -44,6 +44,20 @@ pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Va
     match tool_name {
         "web_search" => pick("query"),
         "fetch_url" => pick("url"),
+        "notebook_create" => pick("title").map(|t| format!("Create notebook: {t}")),
+        "notebook_add_card" => {
+            let kind = pick("kind").unwrap_or_else(|| "card".into());
+            let title = pick("title").or_else(|| pick("notebook"));
+            match title {
+                Some(t) => Some(format!("Add {kind}: {t}")),
+                None => Some(format!("Add {kind}")),
+            }
+        }
+        "notebook_read" => pick("notebook").map(|n| format!("Read notebook: {n}")),
+        "notebook_search" => pick("query").map(|q| format!("Search notebooks: {q}")),
+        "notebook_list" => Some("List notebooks".into()),
+        "notebook_edit_card" => pick("title").or_else(|| pick("card_id")),
+        "notebook_delete_card" => pick("card_id"),
         "fs_move" => match (
             pick("from").or_else(|| pick("src")),
             pick("to").or_else(|| pick("dst")),
