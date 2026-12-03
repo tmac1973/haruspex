@@ -72,6 +72,8 @@ export interface InspectOptions {
 	maxTriangles?: number;
 	/** The height it should be (m), as a spec says: warn when it is off by over `HEIGHT_TOLERANCE`. */
 	specHeight?: number;
+	/** Native Three.js object (not a GLB): allow non-mesh renderables and skip engine-only warnings. */
+	native?: boolean;
 }
 
 /** How far the measured height may stray from the spec's, as a fraction. */
@@ -92,7 +94,8 @@ function triangleCount(geo: BufferGeometry): number {
 }
 
 function materialsOf(mesh: Mesh): Material[] {
-	return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+	if (!mesh.material) return [];
+	return (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).filter(Boolean);
 }
 
 /** The weld tolerance for an asset whose largest dimension is `dim`. */
@@ -103,6 +106,20 @@ export function isClosedOpaque(mesh: Mesh, weld: number): boolean {
 	return (
 		!materialsOf(mesh).every((m) => m.transparent) && meshShape(mesh.geometry, weld).boundary === 0
 	);
+}
+
+function hasRenderable(root: Object3D): boolean {
+	let found = false;
+	root.traverse((o) => {
+		const r = o as {
+			isMesh?: boolean;
+			isPoints?: boolean;
+			isLine?: boolean;
+			isSprite?: boolean;
+		};
+		if (r.isMesh || r.isPoints || r.isLine || r.isSprite) found = true;
+	});
+	return found;
 }
 
 function meshesOf(root: Object3D): Mesh[] {
@@ -344,11 +361,13 @@ function gameWarnings(
 			`${calls.drawCalls} draw calls: merging meshes that share a material and move together (kit.mergeGeometries) would make it ${calls.merged}.`
 		);
 	}
-	const unnamed = unnamedMaterials(root);
-	if (unnamed) {
-		out.push(
-			`${unnamed} material${unnamed === 1 ? ' has' : 's have'} no name: name each, since engines list materials by name.`
-		);
+	if (!opts.native) {
+		const unnamed = unnamedMaterials(root);
+		if (unnamed) {
+			out.push(
+				`${unnamed} material${unnamed === 1 ? ' has' : 's have'} no name: name each, since engines list materials by name.`
+			);
+		}
 	}
 	const facing = facingOf(THREE, root, b.size);
 	if (facing && facing.faces !== '+z') {
@@ -362,10 +381,29 @@ function gameWarnings(
 		opts.specHeight !== undefined &&
 		Math.abs(h - opts.specHeight) > HEIGHT_TOLERANCE * opts.specHeight
 	) {
+		const fix = opts.native
+			? 'Rebuild it to size.'
+			: 'Pass height to scale it, or rebuild it to size.';
 		out.push(
-			`Height is ${metres(h)}; the spec says ${metres(opts.specHeight)} (±${HEIGHT_TOLERANCE * 100}%). Pass height to scale it, or rebuild it to size.`
+			`Height is ${metres(h)}; the spec says ${metres(opts.specHeight)} (±${HEIGHT_TOLERANCE * 100}%). ${fix}`
 		);
 	}
+	return out;
+}
+
+function emptyProblems(
+	root: Object3D,
+	meshes: Mesh[],
+	finite: boolean,
+	dim: number,
+	native: boolean | undefined
+): string[] {
+	const out: string[] = [];
+	const noun = native ? 'The object' : 'The GLB';
+	if (native ? !hasRenderable(root) : meshes.length === 0) {
+		out.push(native ? 'The object has no visible geometry.' : 'The GLB has no meshes.');
+	}
+	if (!finite || dim === 0) out.push(`${noun} has zero or non-finite size.`);
 	return out;
 }
 
@@ -373,7 +411,6 @@ function gameWarnings(
 export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions = {}): GlbReport {
 	const root = gltf.scene;
 	root.updateMatrixWorld(true);
-	const problems: string[] = [];
 	const warnings: string[] = [];
 	const meshes = meshesOf(root);
 
@@ -382,8 +419,7 @@ export function inspectGlb(THREE: Three, gltf: LoadedGlb, opts: InspectOptions =
 	const bounds: Bounds = { min: vec(box.min), max: vec(box.max), size: vec(size) };
 	const finite = [...bounds.min, ...bounds.max].every(Number.isFinite);
 	const dim = finite ? Math.max(size.x, size.y, size.z) : 0;
-	if (meshes.length === 0) problems.push('The GLB has no meshes.');
-	if (!finite || dim === 0) problems.push('The GLB has zero or non-finite size.');
+	const problems = emptyProblems(root, meshes, finite, dim, opts.native);
 
 	const read = readMeshes(THREE, meshes, weldFor(dim));
 	const { parts, closed, materials, textures } = read;

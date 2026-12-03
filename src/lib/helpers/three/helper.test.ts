@@ -14,7 +14,7 @@ describe('the 3D helper’s TOOLS line', () => {
 			backend: { baseUrl: 'https://openrouter.ai/api', modelId: 'vendor/big' }
 		});
 		expect(helperPrompt(three())).toBe(
-			'- delegate_3d — hand a new 3D asset, or a change to one it made, to vendor/big · OpenRouter; describe it fully. It runs in the background and its report comes to you in a new turn, so do not pass wait just to see or tell the user the result; pass it only when a step in this turn uses the finished .glb, such as placing it in a scene. Use check_3d yourself to look at or measure an asset, not to build one.'
+			'- delegate_3d — hand a new 3D asset, or a change to one it made, to vendor/big · OpenRouter; describe it fully. Pass a .glb path to export a GLB, or a .js/.mjs path for a native Three.js module (no GLB written). It runs in the background and its report comes to you in a new turn, so do not pass wait just to see or tell the user the result; pass it only when a step in this turn uses the finished asset, such as placing it in a scene. Use check_3d yourself to look at or measure an asset (or inspect native Three.js code with glb: false), not to build one.'
 		);
 	});
 

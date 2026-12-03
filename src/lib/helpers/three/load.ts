@@ -5,8 +5,10 @@
  * model is judged the same way whichever asks. Also the report lines both
  * write about a run, so their text matches.
  */
+import type { GlbProblems, ObjectCheck, ObjectCheckOptions } from '#lib/glb/inspectObject.ts';
 import { resolveShellPath } from '#lib/utils/shellPath.ts';
 import type { FrameRunner } from '#lib/helpers/three/frame.ts';
+import { resolveModuleGraph } from '#lib/helpers/three/modules.ts';
 import {
 	runBuildModule,
 	type ClampedColours,
@@ -48,6 +50,8 @@ export interface LoadIo {
 export type ModuleLoad =
 	| {
 			glb: Uint8Array | null;
+			/** Direct native Three.js check result, when `inspect` was requested. */
+			checked?: ObjectCheck | GlbProblems;
 			/** Tracks naming a node the model doesn't have. */
 			missing: string[];
 			errors: ModuleError[];
@@ -55,6 +59,13 @@ export type ModuleLoad =
 			clamped: ClampedColours | null;
 	  }
 	| { refused: string };
+
+export interface LoadRunOptions {
+	/** Named export to invoke or inspect instead of `default` / `build`. */
+	exportName?: string;
+	/** When set, inspect and render the live Object3D directly without exporting GLB. */
+	inspect?: ObjectCheckOptions;
+}
 
 /** A file's bytes, or the message saying it couldn't be read. */
 export async function readFile(
@@ -112,37 +123,55 @@ async function readTextures(
 	return { textures: out };
 }
 
-/** Read a build module, its animation module and their textures, and run them. */
+/** Read a build module, its imports, its animation module and their textures, and run them. */
 export async function loadModuleRun(
 	paths: ModulePaths,
 	io: LoadIo,
-	signal?: AbortSignal
+	signal?: AbortSignal,
+	opts?: LoadRunOptions
 ): Promise<ModuleLoad> {
 	const build = await readFile(paths.build, io);
 	if ('refused' in build) return build;
+	const buildGraph = await resolveModuleGraph(paths.build, text(build.bytes), io);
+	if ('refused' in buildGraph) return buildGraph;
+	let modules = buildGraph.modules;
+	const allSources = [...buildGraph.allSources];
 	let anim: string | undefined;
 	if (paths.anim !== undefined) {
 		const got = await readFile(paths.anim, io);
 		if ('refused' in got) return got;
-		anim = text(got.bytes);
+		const animGraph = await resolveModuleGraph(paths.anim, text(got.bytes), io, modules);
+		if ('refused' in animGraph) return animGraph;
+		anim = animGraph.source;
+		modules = animGraph.modules;
+		allSources.push(...animGraph.allSources);
 	}
-	const source = text(build.bytes);
-	const tex = await readTextures([source, anim ?? ''], paths.build, io);
+	const tex = await readTextures(allSources, paths.build, io);
 	if ('refused' in tex) return tex;
-	const run = await runBuildModule(source, {
+	const run = await runBuildModule(buildGraph.source, {
 		runFrame: io.runFrame,
 		signal,
 		anim,
-		textures: tex.textures
+		textures: tex.textures,
+		...(Object.keys(modules).length ? { modules, entryKey: `@hx/${paths.build}` } : {}),
+		...(opts?.exportName ? { exportName: opts.exportName } : {}),
+		...(opts?.inspect ? { inspect: opts.inspect } : {})
 	});
-	return { glb: run.glb, missing: run.missingTracks, errors: run.errors, clamped: run.clamped };
+	return {
+		glb: run.glb,
+		checked: run.checked,
+		missing: run.missingTracks,
+		errors: run.errors,
+		clamped: run.clamped
+	};
 }
 
-/** The failure lines for a module run's errors; those from the animation module name it. */
+/** The failure lines for a module run's errors; those from anim or imported files name them. */
 export function errorLines(errors: ModuleError[], anim: string | undefined): string[] {
 	return errors.map((e) => {
-		if (e.file === 'anim' && anim) {
-			return e.line === null ? `- ${anim}: ${e.message}` : `- ${anim}:${e.line}: ${e.message}`;
+		const label = e.file === 'anim' ? anim : e.file !== 'build' ? e.file : undefined;
+		if (label) {
+			return e.line === null ? `- ${label}: ${e.message}` : `- ${label}:${e.line}: ${e.message}`;
 		}
 		return e.line === null ? `- ${e.message}` : `- line ${e.line}: ${e.message}`;
 	});
@@ -155,8 +184,14 @@ export function failed(lines: string[], path: string): string {
 /** What a run that built nothing says: its error lines, and the file to fix. */
 export function runFailure(errors: ModuleError[], paths: ModulePaths): string {
 	const lines = errorLines(errors, paths.anim);
-	const fromAnim = errors.length > 0 && errors.every((e) => e.file === 'anim');
-	const fix = paths.anim !== undefined && fromAnim ? paths.anim : paths.build;
+	const files = new Set(errors.map((e) => e.file));
+	const only = files.size === 1 ? [...files][0] : null;
+	const fix =
+		only === 'anim' && paths.anim !== undefined
+			? paths.anim
+			: only && only !== 'build' && only !== 'anim'
+				? only
+				: paths.build;
 	return failed(lines.length ? lines : ['- build() exported nothing.'], fix);
 }
 

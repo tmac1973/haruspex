@@ -113,4 +113,34 @@ describe('the delegate’s own check options', () => {
 		});
 		expect(files.has('/proj/assets/crate.glb')).toBe(true);
 	});
+
+	it('runs native Three.js check (glb: false) when paths.glb is null, without writing a GLB', async () => {
+		const nativePaths = { module: 'src/hero.js', anim: 'src/hero.anim.js', glb: null };
+		files.set('/proj/src/hero.js', enc('export function createHero() {}'));
+		runner.runBuildModule.mockResolvedValue({
+			glb: null,
+			checked: {
+				report: { animations: [] },
+				text: 'Size: 1.80 m',
+				png: 'data:image/png;base64,NATIVE',
+				clipProblems: []
+			},
+			errors: [],
+			missingTracks: [],
+			clamped: null
+		});
+		const res = await finalCheck3d(nativePaths, host(), {
+			height: 2,
+			ground: true,
+			export: 'createHero'
+		});
+		expect(res).toMatchObject({ ok: true, problems: [], png: 'data:image/png;base64,NATIVE' });
+		expect(res.text).toContain('Checked src/hero.js (native Three.js, no GLB written).');
+		expect(glb.checkGlb).not.toHaveBeenCalled();
+		expect(files.has('/proj/src/hero.glb')).toBe(false);
+		expect(runner.runBuildModule.mock.calls[0][1]).toMatchObject({
+			exportName: 'createHero',
+			inspect: expect.any(Object)
+		});
+	});
 });

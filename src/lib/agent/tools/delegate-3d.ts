@@ -89,13 +89,19 @@ function refusal(args: Record<string, unknown>, ctx: ToolContext): string | null
 	return null;
 }
 
-/** The three files, relative to the folder, or why `path` can't be used. */
+/** All files owned by one delegate call (two for native Three.js, three for GLB). */
+function delegateFileList(files: Delegate3dFiles): string[] {
+	return files.glb ? [files.module, files.anim, files.glb] : [files.module, files.anim];
+}
+
+/** The files, relative to the folder, or why `path` can't be used. */
 function filesFor(raw: unknown, ctx: ToolContext): Delegate3dFiles | string {
 	const path = typeof raw === 'string' ? raw.trim() : '';
-	if (!/\.glb$/i.test(path)) return 'path must be where the .glb goes, ending in .glb.';
+	const bad = 'path must end in .glb (to export a GLB) or .js/.mjs (for a native Three.js module).';
+	if (!/\.(glb|m?js)$/i.test(path)) return bad;
 	const key = writableKey(ctx, path);
 	if (key === null) return 'path must be inside the project folder.';
-	return delegate3dFiles(key) ?? 'path must be where the .glb goes, ending in .glb.';
+	return delegate3dFiles(key) ?? bad;
 }
 
 /** Whether `relPath` exists in the folder. */
@@ -151,19 +157,20 @@ export function finalHost(
 ): Check3dHost {
 	const host = check3dHost({
 		...ctx,
-		writablePaths: [files.glb],
+		writablePaths: files.glb ? [files.glb] : [],
 		pendingImages: [],
 		signal: undefined,
 		onProgress: undefined
 	});
-	if (!guard) return host;
+	if (!guard || !files.glb) return host;
+	const glb = files.glb;
 	return {
 		...host,
 		write: async (path, bytes) => {
 			const refused = await guard.acquire();
 			if (refused) return refused;
 			const failed = await host.write(path, bytes);
-			guard.changed(failed ? [] : [files.glb]);
+			guard.changed(failed ? [] : [glb]);
 			return failed;
 		}
 	};
@@ -185,6 +192,7 @@ async function readText(ctx: ToolContext, relPath: string): Promise<string> {
  * `player.js` beside `player.glb`), not a build module to edit.
  */
 async function notBuildModules(ctx: ToolContext, files: Delegate3dFiles): Promise<string | null> {
+	if (!files.glb) return null;
 	for (const path of [files.module, files.anim]) {
 		if (!(await exists(ctx, path))) continue;
 		const text = await readText(ctx, path);
@@ -240,14 +248,15 @@ function profileFor(
 	firstMessage: string,
 	images: { path: string; dataUrl: string }[]
 ): SubtaskProfile {
+	const owned = delegateFileList(files);
 	return {
 		backend: config.backend,
-		system: delegate3dSystemPrompt(),
+		system: delegate3dSystemPrompt(files.glb === null),
 		firstMessage,
 		images,
 		tools: DELEGATE_3D_TOOLS,
 		helpers: ['3d'],
-		writablePaths: [files.module, files.anim, files.glb],
+		writablePaths: owned,
 		maxRounds: config.maxRounds,
 		maxCostUsd: config.maxCostUsd,
 		finalReport: delegate3dFinalReport,
@@ -265,9 +274,8 @@ function profileFor(
 				finalHost(ctx, files, run.guard),
 				lastCheckOptions(res.steps, files.module)
 			);
-			const all = [files.module, files.anim, files.glb];
-			const there = await Promise.all(all.map((f) => exists(ctx, f)));
-			const written = all.filter((_, i) => there[i]);
+			const there = await Promise.all(owned.map((f) => exists(ctx, f)));
+			const written = owned.filter((_, i) => there[i]);
 			const text = delegate3dResultText(label, res, check, written, usage, run.stoppedByUser);
 			return { text, ...(check.png ? { png: check.png } : {}) };
 		}
@@ -281,7 +289,7 @@ export function delegate3dStartedText(label: string, glb: string): string {
 
 /** Why `files` can't be handed out now: a running delegate holds one. */
 function busyWith(folder: string, files: Delegate3dFiles): string | null {
-	for (const path of [files.module, files.anim, files.glb]) {
+	for (const path of delegateFileList(files)) {
 		const label = delegateHolding(folder, path);
 		if (label) {
 			return `The 3D delegate "${label}" is still working on ${path}. Wait for its report, then call again with the same path to change the asset.`;
@@ -297,25 +305,32 @@ function attachSheet(ctx: ToolContext, path: string, png: string | undefined): v
 	ctx.pendingImages.push({ path, dataUrl: png });
 }
 
+async function prepareDelegate3d(args: Record<string, unknown>, ctx: ToolContext) {
+	const refused = refusal(args, ctx);
+	if (refused) return refused;
+	const files = filesFor(args.path, ctx);
+	if (typeof files === 'string') return files;
+	const task = typeof args.task === 'string' ? args.task.trim() : '';
+	if (!task) return 'delegate_3d requires a task.';
+	const images = await loadImages(args.images, ctx);
+	if (typeof images === 'string') return images;
+	const config = delegate3dConfig(ctx.codeHelperConfig);
+	if (!config.backend) return NO_DELEGATE;
+	const folder = ctxCwd(ctx) as string;
+	const busy = busyWith(folder, files);
+	if (busy) return busy;
+	const foreign = await notBuildModules(ctx, files);
+	if (foreign) return foreign;
+	return { files, task, images, config: { ...config, backend: config.backend }, folder };
+}
+
 export async function executeDelegate3d(
 	args: Record<string, unknown>,
 	ctx: ToolContext
 ): Promise<ToolExecOutput> {
-	const refused = refusal(args, ctx);
-	if (refused) return toolResult(toolError(refused));
-	const files = filesFor(args.path, ctx);
-	if (typeof files === 'string') return toolResult(toolError(files));
-	const task = typeof args.task === 'string' ? args.task.trim() : '';
-	if (!task) return toolResult(toolError('delegate_3d requires a task.'));
-	const images = await loadImages(args.images, ctx);
-	if (typeof images === 'string') return toolResult(toolError(images));
-	const config = delegate3dConfig(ctx.codeHelperConfig);
-	if (!config.backend) return toolResult(toolError(NO_DELEGATE));
-	const folder = ctxCwd(ctx) as string;
-	const busy = busyWith(folder, files);
-	if (busy) return toolResult(toolError(busy));
-	const foreign = await notBuildModules(ctx, files);
-	if (foreign) return toolResult(toolError(foreign));
+	const prep = await prepareDelegate3d(args, ctx);
+	if (typeof prep === 'string') return toolResult(toolError(prep));
+	const { files, task, images, config, folder } = prep;
 
 	const label = delegate3dLabel(args);
 	const [module, anim] = await Promise.all([exists(ctx, files.module), exists(ctx, files.anim)]);
@@ -330,16 +345,10 @@ export async function executeDelegate3d(
 	// Outside a Code session there is no background to run in: it waits.
 	const background = args.wait !== true && ctx.startBackgroundSubtask !== undefined;
 	if (ctx.subtasksStartedThisTurn) ctx.subtasksStartedThisTurn.count += 1;
-	const profile = profileFor(
-		ctx,
-		{ ...config, backend: config.backend },
-		files,
-		label,
-		firstMessage,
-		images
-	);
+	const profile = profileFor(ctx, config, files, label, firstMessage, images);
 	// Held from here until the run is over (`onEnd`), however it ends.
-	profile.onEnd = holdDelegateFiles(folder, [files.module, files.anim, files.glb], label);
+	const target = files.glb ?? files.module;
+	profile.onEnd = holdDelegateFiles(folder, delegateFileList(files), label);
 	const spec: SubtaskSpec = {
 		id: ctx.toolCallId ?? `subtask-${Date.now()}`,
 		label,
@@ -352,12 +361,12 @@ export async function executeDelegate3d(
 	if (background) {
 		ctx.onSubtask?.(initial);
 		ctx.startBackgroundSubtask?.(spec, initial);
-		return toolResult(delegate3dStartedText(label, files.glb));
+		return toolResult(delegate3dStartedText(label, target));
 	}
 
 	const res = await runInForeground(ctx, spec, initial, ctx.workingDir as string);
 	if (res.failed) return toolResult(toolError(res.text));
-	attachSheet(ctx, files.glb, res.png);
+	attachSheet(ctx, target, res.png);
 	return toolResult(res.text, res.png);
 }
 
@@ -369,14 +378,14 @@ registerTool({
 		function: {
 			name: 'delegate_3d',
 			description:
-				"Hand one 3D asset to the 3D delegate model: it writes the build module and animation module, checks them with check_3d until clean, and writes the .glb. It runs in the background and its report comes to you in a new turn. It can't see this conversation: put everything it needs in task. To change an asset it made, call again with the same path once it has finished.",
+				"Hand one 3D asset to the 3D delegate model: pass a .glb path to build and export a .glb, or a .js/.mjs path to build a native Three.js module (checked with check_3d glb: false, no .glb written). It runs in the background and its report comes to you in a new turn. It can't see this conversation: put everything it needs in task. To change an asset it made, call again with the same path once it has finished.",
 			parameters: {
 				type: 'object',
 				properties: {
 					path: {
 						type: 'string',
 						description:
-							'Where the .glb goes, relative to the session folder. The modules go beside it (name.js, name.anim.js).'
+							'Where the asset goes, relative to the session folder: a .glb path (writes name.js, name.anim.js, and the .glb) or a .js/.mjs path (native Three.js module and optional name.anim.js, no .glb).'
 					},
 					task: {
 						type: 'string',

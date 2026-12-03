@@ -1,16 +1,14 @@
 /**
- * Run a model-written build module in a sandboxed frame and get its GLB. The
- * host supplies the frame (`runFrame`: the app's is `runHiddenFrame`). The
- * module imports nothing: its default export (or `build`) is called
- * as `build(THREE, kit)` with the bundled kit (`kitEntry.ts`) and returns an
- * `Object3D` or `{ object, animations }`; the page exports that with
- * `GLTFExporter`. An animation module beside it (`anim`) gets the built
- * object as `animate(THREE, object, kit)` and returns more clips: a module
- * can't import a sibling file, since each runs from its own `blob:` URL.
- * PNGs the modules name with `kit.texture` come in as data URLs (`textures`),
- * decoded into textures before either module runs.
- * Errors carry their line in the model's own file, and which file that is.
+ * Run a model-written Three.js module in a sandboxed frame: either export its
+ * GLB with `GLTFExporter`, or (when `inspect` is passed) inspect and render
+ * the live `Object3D` directly inside the frame without touching glTF.
+ *
+ * Modules can either follow the `export default function build(THREE, kit)`
+ * contract or be normal ES modules (`import * as THREE from 'three'`, bundled
+ * Three.js addons, relative project imports resolved via `modules`, and named
+ * exports via `exportName`). Errors carry their line and file.
  */
+import type { GlbProblems, ObjectCheck, ObjectCheckOptions } from '#lib/glb/inspectObject.ts';
 import { threeKitUrl } from '#lib/helpers/three/kitUrl.ts';
 import {
 	LATE_MS,
@@ -19,13 +17,15 @@ import {
 	type RunError
 } from '#lib/helpers/three/frame.ts';
 
-/** A run's error, with the module it came from: the build module or the animation module. */
+/** A run's error, with the module it came from: `'build'`, `'anim'`, or an imported file's path. */
 export interface ModuleError extends RunError {
-	file: 'build' | 'anim';
+	file: string;
 }
 
 export interface ModuleRunResult {
 	glb: Uint8Array | null;
+	/** Present when `inspect` was passed: the direct native Three.js check result. */
+	checked?: ObjectCheck | GlbProblems;
 	errors: ModuleError[];
 	/** Animation tracks naming a node the object doesn't have; the exporter drops them. */
 	missingTracks: string[];
@@ -40,7 +40,18 @@ export interface ClampedColours {
 	meshes: string[];
 }
 
-export interface ModuleRunOptions {
+export interface ModulePageExtra {
+	/** Resolved local dependencies keyed by `@hx/<relPath>` → rewritten JS source. */
+	modules?: Record<string, string>;
+	/** The entry module's `@hx/<relPath>` key, for circular imports back to entry. */
+	entryKey?: string;
+	/** Named export to invoke or inspect instead of `default` / `build`. */
+	exportName?: string;
+	/** When set, inspect and render the live Object3D directly instead of exporting GLB. */
+	inspect?: ObjectCheckOptions;
+}
+
+export interface ModuleRunOptions extends ModulePageExtra {
 	/** The sandboxed frame to run in: the app's is `runHiddenFrame`. */
 	runFrame: FrameRunner;
 	/** Where the page loads the kit from; defaults to this origin's (`threeKitUrl`). */
@@ -72,8 +83,15 @@ export function lineOf(stack: string | undefined): number | null {
 const RUNNER = `(function () {
 	var send = function (m, transfer) { parent.postMessage(m, '*', transfer || []); };
 	var pattern = ${LINE_PATTERN.toString()};
-	var srcUrl, animUrl;
-	var fileOf = function (text) { return animUrl && String(text).indexOf(animUrl) >= 0 ? 'anim' : 'build'; };
+	var urlFiles = [];
+	var trackUrl = function (url, file) { if (url) urlFiles.push([url, file]); return url; };
+	var fileOf = function (text) {
+		var s = String(text || '');
+		for (var i = 0; i < urlFiles.length; i++) {
+			if (s.indexOf(urlFiles[i][0]) >= 0) return urlFiles[i][1];
+		}
+		return 'build';
+	};
 	var where = function (stack) {
 		var lines = String(stack || '').split('\\n');
 		for (var i = 0; i < lines.length; i++) { var m = pattern.exec(lines[i]); if (m) return { line: Number(m[1]), file: fileOf(lines[i]) }; }
@@ -122,14 +140,29 @@ const RUNNER = `(function () {
 		for (var i = 0; i < tracks.length; i++) { var f = trackFault(clip, tracks[i]); if (f) return f; }
 		return null;
 	};
+	var isRunnable = function (v) { return typeof v === 'function' || (v && v.isObject3D); };
+	var pickTarget = function (mod) {
+		var want = window.__hxExport;
+		if (want) {
+			if (!(want in mod) || !isRunnable(mod[want])) throw own('The module has no exported function or Object3D named "' + want + '".');
+			return mod[want];
+		}
+		if (isRunnable(mod.default)) return mod.default;
+		if (isRunnable(mod.build)) return mod.build;
+		var names = Object.keys(mod).filter(function (k) { return k !== 'default' && isRunnable(mod[k]); });
+		if (names.length === 1) return mod[names[0]];
+		if (names.length > 1) throw own('The module has no default or build export. Pass export with one of: ' + names.join(', ') + '.');
+		throw own('The module has no default export function build(THREE, kit).');
+	};
 	window.__hxRun = async function (mod, anim) {
 		started = true;
 		try {
-			var build = typeof mod.default === 'function' ? mod.default : mod.build;
-			if (typeof build !== 'function') throw own('The module has no default export function build(THREE, kit).');
-			var out = await build(kit.THREE, kit.kit);
-			var object = out && out.isObject3D ? out : out && out.object;
-			var animations = out && out.isObject3D ? [] : (out && out.animations) || [];
+			var target = pickTarget(mod);
+			var out = typeof target === 'function' ? await target(kit.THREE, kit.kit) : target;
+			var object = out && out.isObject3D ? out : out && (out.object || out.scene);
+			var animations = out && out.isObject3D
+				? (Array.isArray(out.animations) ? out.animations.slice() : [])
+				: ((out && out.animations) || []).slice();
 			if (!object || !object.isObject3D) throw own('build() must return an Object3D or { object, animations }.');
 			if (anim) {
 				var extra = await animate(anim, object);
@@ -141,6 +174,12 @@ const RUNNER = `(function () {
 			var PB = kit.THREE.PropertyBinding; var missing = [];
 			animations.forEach(function (clip) { (clip.tracks || []).forEach(function (t) { if (!PB.findNode(object, PB.parseTrackName(t.name).nodeName) && missing.indexOf(t.name) < 0) missing.push(t.name); }); });
 			if (missing.length) send({ t: 'hx-missing', tracks: missing });
+			if (window.__hxInspect) {
+				if (typeof kit.inspectObject !== 'function') throw own('The 3D kit does not support native Three.js inspection. Rebuild static/helpers/three-kit.js.');
+				var checked = kit.inspectObject(object, animations, window.__hxInspect);
+				send({ t: 'hx-checked', result: checked });
+				return;
+			}
 			/* glTF holds vertex colours to 0..1 (three draws past it): clamp, and say where. */
 			var seenColour = new Set(); var clamped = 0; var clampedIn = [];
 			object.traverse(function (o) {
@@ -166,9 +205,40 @@ const RUNNER = `(function () {
 		}
 	};
 	var blob = function (code) { return URL.createObjectURL(new Blob([code], { type: 'text/javascript' })); };
-	srcUrl = blob(window.__hxSource);
-	animUrl = typeof window.__hxAnim === 'string' ? blob(window.__hxAnim) : null;
+	var srcUrl = trackUrl(blob(window.__hxSource), 'build');
+	var animUrl = typeof window.__hxAnim === 'string' ? trackUrl(blob(window.__hxAnim), 'anim') : null;
+	var installImportMap = function () {
+		var tKeys = Object.keys(kit.THREE || {}).filter(function (k) { return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) && k !== 'default'; });
+		var threeUrl = blob('var T = window.HaruspexThreeKit.THREE; export default T; ' + tKeys.map(function (k) { return 'export var ' + k + ' = T[' + JSON.stringify(k) + '];'; }).join(' '));
+		var rounded = blob('export var RoundedBoxGeometry = window.HaruspexThreeKit.kit.RoundedBoxGeometry;');
+		var convex = blob('export var ConvexGeometry = window.HaruspexThreeKit.kit.ConvexGeometry;');
+		var parametric = blob('export var ParametricGeometry = window.HaruspexThreeKit.kit.ParametricGeometry;');
+		var utils = blob('var k = window.HaruspexThreeKit.kit; export var mergeGeometries = k.mergeGeometries; export var mergeVertices = k.mergeVertices;');
+		var imports = {
+			'three': threeUrl,
+			'three/addons/geometries/RoundedBoxGeometry.js': rounded,
+			'three/examples/jsm/geometries/RoundedBoxGeometry.js': rounded,
+			'three/addons/geometries/ConvexGeometry.js': convex,
+			'three/examples/jsm/geometries/ConvexGeometry.js': convex,
+			'three/addons/geometries/ParametricGeometry.js': parametric,
+			'three/examples/jsm/geometries/ParametricGeometry.js': parametric,
+			'three/addons/utils/BufferGeometryUtils.js': utils,
+			'three/examples/jsm/utils/BufferGeometryUtils.js': utils
+		};
+		if (window.__hxEntryKey) imports[window.__hxEntryKey] = srcUrl;
+		var mods = window.__hxModules || {};
+		var modKeys = Object.keys(mods);
+		for (var i = 0; i < modKeys.length; i++) {
+			var id = modKeys[i];
+			imports[id] = trackUrl(blob(mods[id]), id.replace(/^@hx\\//, ''));
+		}
+		var im = document.createElement('script');
+		im.type = 'importmap';
+		im.textContent = JSON.stringify({ imports: imports });
+		document.head.appendChild(im);
+	};
 	var load = function () {
+		installImportMap();
 		var s = document.createElement('script');
 		s.type = 'module';
 		s.src = blob(animUrl
@@ -219,7 +289,8 @@ export function modulePage(
 	source: string,
 	kitUrl = threeKitUrl(),
 	animSource?: string,
-	textures: Record<string, string> = {}
+	textures: Record<string, string> = {},
+	extra: ModulePageExtra = {}
 ): string {
 	return [
 		'<!doctype html><html><head><meta charset="utf-8">',
@@ -227,23 +298,75 @@ export function modulePage(
 		`<script>window.__hxSource = ${scriptJson(source)};</script>`,
 		`<script>window.__hxAnim = ${scriptJson(animSource ?? null)};</script>`,
 		`<script>window.__hxTextures = ${scriptJson(textures)};</script>`,
+		`<script>window.__hxModules = ${scriptJson(extra.modules ?? {})};</script>`,
+		`<script>window.__hxEntryKey = ${scriptJson(extra.entryKey ?? null)};</script>`,
+		`<script>window.__hxExport = ${scriptJson(extra.exportName ?? null)};</script>`,
+		`<script>window.__hxInspect = ${scriptJson(extra.inspect ?? null)};</script>`,
 		`<script>${RUNNER}</script>`,
 		'</head><body></body></html>'
 	].join('\n');
 }
 
-/** Run a build module; resolves with its GLB, or with the errors that stopped it. */
+function pushFrameError(data: Record<string, unknown>, result: ModuleRunResult): void {
+	const line = typeof data.line === 'number' && data.line > 0 ? data.line : null;
+	const file = typeof data.file === 'string' && data.file ? data.file : 'build';
+	result.errors.push({ kind: 'error', message: String(data.message ?? ''), line, file });
+}
+
+function handleFrameMessage(
+	data: Record<string, unknown>,
+	result: ModuleRunResult,
+	ctl: FrameControl,
+	settle: (ctl: FrameControl) => void
+): void {
+	if (data.t === 'hx-err') return pushFrameError(data, result);
+	if (data.t === 'hx-missing' && Array.isArray(data.tracks)) {
+		result.missingTracks = data.tracks.map(String);
+	} else if (data.t === 'hx-clamped' && typeof data.count === 'number') {
+		result.clamped = {
+			count: data.count,
+			meshes: Array.isArray(data.meshes) ? data.meshes.map(String) : []
+		};
+	} else if (data.t === 'hx-checked' && data.result && typeof data.result === 'object') {
+		result.checked = data.result as ObjectCheck | GlbProblems;
+		settle(ctl);
+	} else if (data.t === 'hx-glb' && data.bytes instanceof ArrayBuffer) {
+		result.glb = new Uint8Array(data.bytes);
+		settle(ctl);
+	} else if (data.t === 'hx-end') {
+		settle(ctl);
+	}
+}
+
+/** Run a build module; resolves with its GLB or native check result, or errors. */
 export async function runBuildModule(
 	source: string,
 	opts: ModuleRunOptions
 ): Promise<ModuleRunResult> {
-	const { runFrame, kitUrl = threeKitUrl(), signal, timeoutMs = 45_000, anim, textures } = opts;
+	const {
+		runFrame,
+		kitUrl = threeKitUrl(),
+		signal,
+		timeoutMs = 45_000,
+		anim,
+		textures,
+		modules,
+		entryKey,
+		exportName,
+		inspect
+	} = opts;
 	const result: ModuleRunResult = { glb: null, errors: [], missingTracks: [], clamped: null };
 	const settle = (ctl: FrameControl) => {
 		ctl.clearDeadline();
 		ctl.later(LATE_MS, () => ctl.done());
 	};
-	await runFrame(modulePage(source, kitUrl, anim, textures), {
+	const html = modulePage(source, kitUrl, anim, textures, {
+		modules,
+		entryKey,
+		exportName,
+		inspect
+	});
+	await runFrame(html, {
 		signal,
 		timeoutMs,
 		onTimeout: (ctl) => {
@@ -255,23 +378,7 @@ export async function runBuildModule(
 			});
 			ctl.done();
 		},
-		onMessage: (data, ctl) => {
-			if (data.t === 'hx-err') {
-				const line = typeof data.line === 'number' && data.line > 0 ? data.line : null;
-				const file = data.file === 'anim' ? 'anim' : 'build';
-				result.errors.push({ kind: 'error', message: String(data.message ?? ''), line, file });
-			} else if (data.t === 'hx-missing' && Array.isArray(data.tracks)) {
-				result.missingTracks = data.tracks.map(String);
-			} else if (data.t === 'hx-clamped' && typeof data.count === 'number') {
-				const meshes = Array.isArray(data.meshes) ? data.meshes.map(String) : [];
-				result.clamped = { count: data.count, meshes };
-			} else if (data.t === 'hx-glb' && data.bytes instanceof ArrayBuffer) {
-				result.glb = new Uint8Array(data.bytes);
-				settle(ctl);
-			} else if (data.t === 'hx-end') {
-				settle(ctl);
-			}
-		}
+		onMessage: (data, ctl) => handleFrameMessage(data, result, ctl, settle)
 	});
 	return result;
 }

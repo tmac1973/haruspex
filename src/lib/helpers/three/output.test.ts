@@ -13,6 +13,11 @@ describe('check3dFile', () => {
 		expect(check3dFile({ path: 'blender.gltf' })).toBe('blender.gltf');
 	});
 
+	it('returns the module path itself in native Three.js mode (glb: false)', () => {
+		expect(check3dFile({ path: 'src/hero.js', glb: false })).toBe('src/hero.js');
+		expect(check3dFile({ path: 'src/hero.mjs', glb: false })).toBe('src/hero.mjs');
+	});
+
 	it('is null for arguments that name no model', () => {
 		expect(check3dFile({ path: 'a.png' })).toBeNull();
 		expect(check3dFile(undefined)).toBeNull();

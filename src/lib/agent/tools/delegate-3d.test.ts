@@ -99,7 +99,7 @@ describe('delegate_3d refuses', () => {
 		['a subtask', {}, { subtask: { depth: 1 } }, /subtask cannot/],
 		['no folder', {}, { workingDir: null }, /No project folder/],
 		['a read-only session', {}, { codeReadOnly: true }, /read-only/],
-		['a path not ending in .glb', { path: 'assets/crate.js' }, {}, /ending in \.glb/],
+		['a path not ending in .glb or .js/.mjs', { path: 'assets/crate.png' }, {}, /end in \.glb/],
 		['a path outside the folder', { path: '../crate.glb' }, {}, /inside the project/],
 		['an empty task', { task: '  ' }, {}, /requires a task/],
 		['too many images', { images: ['a.png', 'b.png', 'c.png', 'd.png'] }, {}, /at most 3/],
@@ -370,5 +370,26 @@ describe('delegate_3d’s hold on its files', () => {
 	it('lets go after a run it waited for', async () => {
 		await call({ wait: true });
 		expect(delegateHolding('/proj', 'assets/crate.js')).toBeNull();
+	});
+});
+
+describe('delegate_3d native Three.js mode (.js/.mjs path)', () => {
+	it('holds only module + anim, uses the native prompt, and allows existing scripts without export default', async () => {
+		m.files.add('src/hero.js');
+		m.contents.set('src/hero.js', 'export function createHero() {}');
+		const start = vi.fn();
+		const out = await call(
+			{ path: 'src/hero.js', task: 'Build a low-poly hero.' },
+			ctx({ startBackgroundSubtask: start })
+		);
+		expect(out.result).toContain('src/hero.js');
+		expect(start).toHaveBeenCalledTimes(1);
+		const spec = start.mock.calls[0][0] as SubtaskSpec;
+		expect(spec.profile!.writablePaths).toEqual(['src/hero.js', 'src/hero.anim.js']);
+		expect(spec.profile!.system).toContain('native Three.js');
+		expect(spec.profile!.firstMessage).not.toContain('- GLB:');
+		expect(delegateHolding('/proj', 'src/hero.js')).toBe('3D: hero.js');
+		expect(delegateHolding('/proj', 'src/hero.glb')).toBeNull();
+		spec.profile!.onEnd!();
 	});
 });
