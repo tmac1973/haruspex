@@ -1,0 +1,358 @@
+//! Unified Axum HTTP/SSE router operating directly on `Arc<HaruspexCore>`
+//! for Owner Web UI, Guest-scoped Web UI, and 2-hop Rust↔Rust peer routing.
+
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::agent::AgentTurnConfig;
+use crate::chat::{ChatSendTurnRequest, ChatTurnService};
+use crate::core::HaruspexCore;
+use crate::http_api::auth::AuthConfig;
+use crate::http_api::sse::event_stream;
+use crate::http_api::web_interaction::WebInteractionDelegate;
+use crate::jobs::JobRunner;
+use crate::services::home::build_home_snapshot;
+use crate::tools::HeadlessInteractionDelegate;
+
+#[derive(Clone)]
+pub struct HttpApiState {
+    pub core: Arc<HaruspexCore>,
+    pub chat: Arc<ChatTurnService>,
+    pub jobs: Arc<JobRunner>,
+    pub auth: AuthConfig,
+    pub web_interaction: WebInteractionDelegate,
+}
+
+impl HttpApiState {
+    pub fn new(
+        core: Arc<HaruspexCore>,
+        chat: Arc<ChatTurnService>,
+        jobs: Arc<JobRunner>,
+        auth: AuthConfig,
+    ) -> Self {
+        let web_interaction = WebInteractionDelegate::new(core.events.clone());
+        Self {
+            core,
+            chat,
+            jobs,
+            auth,
+            web_interaction,
+        }
+    }
+}
+
+fn redacted_error(core: &HaruspexCore, status: StatusCode, msg: &str) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "error": core.redactor.redact(msg) })))
+}
+
+async fn get_session(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    match state.auth.authenticate_headers(&headers) {
+        Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
+        Err(code) => (code, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    }
+}
+
+async fn get_home(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.is_owner() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Owner role required" })),
+        )
+            .into_response();
+    }
+    match build_home_snapshot(&state.core.db) {
+        Ok(snap) => (StatusCode::OK, Json(json!(snap))).into_response(),
+        Err(e) => {
+            redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
+        }
+    }
+}
+
+async fn list_conversations(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    let all = match state.core.db.list_conversations() {
+        Ok(v) => v,
+        Err(e) => {
+            return redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                .into_response()
+        }
+    };
+    let filtered: Vec<_> = all
+        .into_iter()
+        .filter(|c| role.can_access_conversation(&c.id))
+        .collect();
+    (StatusCode::OK, Json(json!(filtered))).into_response()
+}
+
+async fn get_conversation(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.can_access_conversation(&id) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
+    }
+    match state.core.db.get_conversation(&id) {
+        Ok(conv) => (StatusCode::OK, Json(json!(conv))).into_response(),
+        Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WebChatSendBody {
+    conversation_id: String,
+    content: String,
+}
+
+async fn chat_send(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Json(body): Json<WebChatSendBody>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.can_access_conversation(&body.conversation_id) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
+    }
+    let req = ChatSendTurnRequest {
+        conversation_id: body.conversation_id,
+        content: body.content,
+        workdir: None,
+        thinking_enabled: None,
+        reasoning_effort: None,
+        custom_instructions: None,
+    };
+    // Web turns ALWAYS use WebInteractionDelegate and NEVER touch Desktop ExternalToolDelegate.
+    match state
+        .chat
+        .send_turn(req, Some(Arc::new(state.web_interaction.clone())), None)
+    {
+        Ok(ack) => (StatusCode::OK, Json(json!(ack))).into_response(),
+        Err(e) => {
+            redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WebChatCancelBody {
+    conversation_id: String,
+}
+
+async fn chat_cancel(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Json(body): Json<WebChatCancelBody>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.can_access_conversation(&body.conversation_id) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
+    }
+    let cancelled = state.chat.cancel_turn(&body.conversation_id);
+    (StatusCode::OK, Json(json!({ "cancelled": cancelled }))).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptReplyBody {
+    prompt_id: String,
+    session_id: String,
+    payload: Value,
+}
+
+async fn prompt_reply(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Json(body): Json<PromptReplyBody>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.can_access_conversation(&body.session_id) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
+    }
+    let ok = state
+        .web_interaction
+        .resolve(&body.prompt_id, &body.session_id, body.payload);
+    (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response()
+}
+
+async fn list_jobs(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.is_owner() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Owner role required" })),
+        )
+            .into_response();
+    }
+    match state.core.db.list_jobs() {
+        Ok(jobs) => (StatusCode::OK, Json(json!(jobs))).into_response(),
+        Err(e) => {
+            redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
+        }
+    }
+}
+
+async fn run_job(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.is_owner() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Owner role required" })),
+        )
+            .into_response();
+    }
+    match state.jobs.run_now(id, "web") {
+        Ok(run_id) => (StatusCode::OK, Json(json!({ "runId": run_id }))).into_response(),
+        Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
+    }
+}
+
+async fn get_settings(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.is_owner() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Owner role required" })),
+        )
+            .into_response();
+    }
+    match crate::settings::load_all_frontend(&state.core.db) {
+        Ok(snap) => {
+            let raw = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
+            let scrubbed = state.core.redactor.redact(&raw);
+            let val: Value = serde_json::from_str(&scrubbed).unwrap_or(json!({}));
+            (StatusCode::OK, Json(val)).into_response()
+        }
+        Err(e) => {
+            redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerTurnRequest {
+    pub prompt: String,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    pub descriptor: crate::inference::BackendDescriptor,
+}
+
+/// Direct 2-hop Rust↔Rust peer turn endpoint (no WebView hops).
+async fn peer_turn(
+    State(state): State<HttpApiState>,
+    headers: HeaderMap,
+    Json(body): Json<PeerTurnRequest>,
+) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    if !role.is_owner() {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Owner/peer role required" })),
+        )
+            .into_response();
+    }
+    let mut cfg = AgentTurnConfig::new(
+        format!("peer-{}", uuid::Uuid::new_v4()),
+        format!("peer-turn-{}", uuid::Uuid::new_v4()),
+        body.descriptor,
+    );
+    cfg.max_iterations = 4;
+    let sys = body
+        .system_prompt
+        .unwrap_or_else(|| "You are a peer Haruspex node answering a direct request.".into());
+    match state
+        .core
+        .run_ephemeral(
+            cfg,
+            sys,
+            body.prompt,
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            tokio_util::sync::CancellationToken::new(),
+        )
+        .await
+    {
+        Ok(res) => (StatusCode::OK, Json(json!({ "answer": res.final_answer }))).into_response(),
+        Err(e) => {
+            redacted_error(&state.core, StatusCode::BAD_GATEWAY, &e.to_string()).into_response()
+        }
+    }
+}
+
+async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    let role = match state.auth.authenticate_headers(&headers) {
+        Ok(r) => r,
+        Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
+    event_stream(state.core.events.clone(), role, last_id).into_response()
+}
+
+/// Build the unified Axum HTTP/SSE router directly over `HttpApiState`.
+pub fn build_router(state: HttpApiState) -> Router {
+    Router::new()
+        .route("/api/v1/session", get(get_session))
+        .route("/api/v1/home", get(get_home))
+        .route("/api/v1/conversations", get(list_conversations))
+        .route("/api/v1/conversations/{id}", get(get_conversation))
+        .route("/api/v1/chat/send", post(chat_send))
+        .route("/api/v1/chat/cancel", post(chat_cancel))
+        .route("/api/v1/prompts/reply", post(prompt_reply))
+        .route("/api/v1/jobs", get(list_jobs))
+        .route("/api/v1/jobs/{id}/run", post(run_job))
+        .route("/api/v1/settings", get(get_settings))
+        .route("/api/v1/peer/turn", post(peer_turn))
+        .route("/api/v1/events", get(sse_events))
+        .with_state(state)
+}
