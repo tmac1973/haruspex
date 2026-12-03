@@ -214,6 +214,31 @@ impl ShellPtyBridge for TauriShellPtyBridge {
     }
 }
 
+fn is_fish_shell(shell_name: &str, shell_path: &str) -> bool {
+    shell_name.eq_ignore_ascii_case("fish")
+        || shell_path
+            .rsplit(['/', '\\'])
+            .next()
+            .is_some_and(|b| b.eq_ignore_ascii_case("fish"))
+}
+
+fn format_rejected_line(said: &str, is_fish: bool) -> String {
+    let mut out = String::from(
+        "Exit code: none — the shell did not run this command; it rejected the line, and the line has been cleared from the prompt.",
+    );
+    let trimmed = said.trim();
+    if !trimmed.is_empty() {
+        out.push_str("\nShell output:\n");
+        out.push_str(trimmed);
+    }
+    if is_fish {
+        out.push_str(
+            "\n\nThis terminal runs fish, which does not accept bash syntax. Rewrite the command in fish syntax (e.g. `$status` instead of `$?`, `set VAR val` instead of `VAR=val`, `for x in ...; ...; end`), or run it as `bash -c '…'`.",
+        );
+    }
+    out
+}
+
 #[async_trait]
 impl ShellPtyExecutor for TauriShellPtyBridge {
     async fn run_in_pty(
@@ -222,14 +247,23 @@ impl ShellPtyExecutor for TauriShellPtyBridge {
         command: &str,
         cancel: CancellationToken,
     ) -> Result<String, String> {
-        let (prev_completed, prev_output) = {
+        let (prev_completed, prev_markers, prev_output, is_fish) = {
             let state = self.app.state::<ShellManager>();
             state.with_session(pty_session_id, |s| {
+                if let Some(inflight) = s.pending_command_line() {
+                    return Err(format!(
+                        "The terminal is busy running `{inflight}` (still in progress), so a new command cannot run here yet."
+                    ));
+                }
                 let completed = s.completed_command_total();
+                let markers = s.marker_total();
                 let out = s.output_bytes_total();
-                let line = format!("{command}\n");
-                s.write(line.as_bytes())?;
-                Ok((completed, out))
+                let fish = is_fish_shell(&s.context.shell_name, &s.context.shell_path);
+                // Bracketed paste + CR so fish/bash/zsh line editors don't mangle
+                // quotes, autosuggestions, or syntax highlight reprints.
+                let paste = format!("\x1b[200~{command}\x1b[201~\r");
+                s.write(paste.as_bytes())?;
+                Ok((completed, markers, out, fish))
             })?
         };
 
@@ -237,36 +271,74 @@ impl ShellPtyExecutor for TauriShellPtyBridge {
         let timeout = Duration::from_secs(30);
         let mut last_bytes = prev_output;
         let mut last_growth = Instant::now();
+        let mut prompt_only_polls: u8 = 0;
 
         loop {
             tokio::select! {
-                _ = cancel.cancelled() => return Err("Command cancelled".into()),
+                _ = cancel.cancelled() => {
+                    let state = self.app.state::<ShellManager>();
+                    let _ = state.with_session(pty_session_id, |s| s.write(b"\x03"));
+                    return Err("Command cancelled".into());
+                }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {}
             }
 
             let state = self.app.state::<ShellManager>();
             let poll = state.with_session(pty_session_id, |s| {
                 let completed = s.completed_command_total();
+                let markers = s.marker_total();
                 let cur_bytes = s.output_bytes_total();
+                let pending = s.pending_command_line();
+
                 if completed > prev_completed {
                     let captured = s.capture_recent_commands_with_pending(1, 0);
-                    let text = captured
-                        .into_iter()
-                        .last()
+                    let region = captured.into_iter().last();
+                    let exit_code = region.as_ref().and_then(|r| r.exit_code);
+                    let text = region
                         .map(|r| r.output)
                         .filter(|t| !t.trim().is_empty())
                         .unwrap_or_else(|| s.output_text_since(prev_output, 16_384));
-                    return Ok(Some(text));
+                    let formatted = match exit_code {
+                        Some(code) if code != 0 => format!("Exit code: {code}\n{text}"),
+                        _ => text,
+                    };
+                    return Ok(Some(formatted));
                 }
+
+                // Rejected-line detection (e.g. fish handed bash syntax like `$?` or `x=1`):
+                // the prompt redrew (new markers) with no command in flight and no completion
+                // over two polls. Read the complaint, then send Ctrl-C to clear fish's edit
+                // buffer so the next pasted command doesn't concatenate onto the rejected line.
+                if markers > prev_markers && pending.is_none() {
+                    prompt_only_polls = prompt_only_polls.saturating_add(1);
+                    if prompt_only_polls >= 2 {
+                        let said = s.output_text_since(prev_output, 16_384);
+                        let _ = s.write(b"\x03");
+                        return Ok(Some(format_rejected_line(&said, is_fish)));
+                    }
+                } else {
+                    prompt_only_polls = 0;
+                }
+
                 if cur_bytes > last_bytes {
                     last_bytes = cur_bytes;
                     last_growth = Instant::now();
                 }
+
+                // Fallback for shells without OSC 133 completion markers (or a parse error
+                // that didn't emit a new prompt marker): after 1.5s of silence with no
+                // running command, return output and clear the edit buffer if fish.
                 if (last_bytes > prev_output
+                    && pending.is_none()
                     && last_growth.elapsed() >= Duration::from_millis(1500))
                     || started.elapsed() >= timeout
                 {
-                    return Ok(Some(s.output_text_since(prev_output, 16_384)));
+                    let said = s.output_text_since(prev_output, 16_384);
+                    if is_fish && pending.is_none() {
+                        let _ = s.write(b"\x03");
+                        return Ok(Some(format_rejected_line(&said, true)));
+                    }
+                    return Ok(Some(said));
                 }
                 Ok(None)
             })?;

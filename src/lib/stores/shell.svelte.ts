@@ -1013,8 +1013,10 @@ export class ShellSession {
 								sessionId,
 								content: payload.body,
 								cwd: payload.currentCwd ?? '',
-								osName: typeof navigator !== 'undefined' ? navigator.platform : 'linux',
-								shellKind: 'bash',
+								osName:
+									payload.sessionContext.os ||
+									(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
+								shellKind: payload.sessionContext.shellName || 'bash',
 								fullAccess: this.fullAccess,
 								terminalState: null
 							}
