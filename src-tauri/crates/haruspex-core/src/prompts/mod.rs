@@ -1,0 +1,9 @@
+//! Tier-aware system prompt builders for Chat, Shell, and Code sessions.
+
+pub mod chat;
+pub mod code;
+pub mod shell;
+
+pub use chat::{build_chat_system_prompt, ChatPromptContext};
+pub use code::{build_code_system_prompt, CodePromptContext};
+pub use shell::{build_shell_system_prompt, ShellPromptContext};

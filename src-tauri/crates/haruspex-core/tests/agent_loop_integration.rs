@@ -1,0 +1,683 @@
+//! Mock-LLM integration tests for `HaruspexCore` and `run_agent_loop`
+//! against a local `axum` SSE server.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+use haruspex_core::agent::{AgentTurnConfig, ChatMessage};
+use haruspex_core::db::Database;
+use haruspex_core::events::CoreEvent;
+use haruspex_core::inference::{
+    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
+};
+use haruspex_core::tools::native::default_tool_registry;
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
+    FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, JobProposalRequest,
+    NativeTool, PreviewRequest, ReviewEditorRequest, ReviewEditorResponse, ToolDefinition,
+    ToolExecContext, ToolMeta, ToolOutput, ToolRegistry, UserQuestionRequest,
+};
+use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+
+type ScriptFn = Arc<dyn Fn(usize, &Value) -> (StatusCode, String) + Send + Sync>;
+
+#[derive(Clone)]
+struct MockServerState {
+    calls: Arc<AtomicUsize>,
+    recorded: Arc<Mutex<Vec<Value>>>,
+    script: ScriptFn,
+}
+
+async fn mock_completions(
+    State(state): State<MockServerState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
+    state.recorded.lock().unwrap().push(body.clone());
+    let (status, payload) = (state.script)(idx, &body);
+    let content_type = if status.is_success() {
+        "text/event-stream"
+    } else {
+        "application/json"
+    };
+    (status, [("content-type", content_type)], payload)
+}
+
+async fn spawn_mock_llm(
+    script: impl Fn(usize, &Value) -> (StatusCode, String) + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let state = MockServerState {
+        calls: Arc::new(AtomicUsize::new(0)),
+        recorded: recorded.clone(),
+        script: Arc::new(script),
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(mock_completions))
+        .with_state(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), recorded)
+}
+
+fn sse_text(chunks: &[&str]) -> String {
+    let mut out = String::new();
+    for c in chunks {
+        out.push_str(&format!(
+            "data: {}\n\n",
+            json!({
+                "choices": [{ "delta": { "content": c }, "finish_reason": null }]
+            })
+        ));
+    }
+    out.push_str(&format!(
+        "data: {}\n\n",
+        json!({
+            "choices": [{ "delta": {}, "finish_reason": "stop" }],
+            "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 }
+        })
+    ));
+    out.push_str("data: [DONE]\n\n");
+    out
+}
+
+fn sse_tool_calls(calls: &[(&str, &str, Value)]) -> String {
+    let tc_deltas: Vec<Value> = calls
+        .iter()
+        .enumerate()
+        .map(|(i, (id, name, args))| {
+            json!({
+                "index": i,
+                "id": id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": serde_json::to_string(args).unwrap()
+                }
+            })
+        })
+        .collect();
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "choices": [{ "delta": { "tool_calls": tc_deltas }, "finish_reason": null }]
+        }),
+        json!({
+            "choices": [{ "delta": {}, "finish_reason": "tool_calls" }],
+            "usage": { "prompt_tokens": 30, "completion_tokens": 15, "total_tokens": 45 }
+        })
+    )
+}
+
+fn test_descriptor(base_url: String, tier: ModelCapabilityTier) -> BackendDescriptor {
+    BackendDescriptor {
+        kind: BackendKind::Remote,
+        capability_tier: tier,
+        base_url,
+        api_key: None,
+        api_key_error: None,
+        model_id: "mock-model".into(),
+        calibration_key: Some("mock".into()),
+        context_size: 8192,
+        vision: false,
+        qwen_tuning: false,
+        sampling_family: None,
+        discovered_sampling: None,
+        reasoning_mode: ReasoningMode::None,
+        reasoning_supported: false,
+        reasoning_effort: None,
+        allow_parallel: true,
+        parallel_slots: Some(2),
+        lane_model: None,
+    }
+}
+
+fn make_core(tools: Option<ToolRegistry>) -> (tempfile::TempDir, HaruspexCore) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("test.db")).unwrap());
+    let mut cfg = HaruspexCoreConfig::headless(db, dir.path().join("models"));
+    cfg.tools = tools;
+    (dir, HaruspexCore::new(cfg))
+}
+
+struct StubTool {
+    name: &'static str,
+    family: &'static str,
+    deferred: bool,
+    skill: Option<&'static str>,
+    parallel_safe: bool,
+    output: String,
+}
+
+#[async_trait]
+impl NativeTool for StubTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            self.name,
+            "stub tool",
+            json!({ "type": "object", "properties": { "url": { "type": "string" } } }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: self.name.into(),
+            family: self.family.into(),
+            deferred_on_lean: self.deferred,
+            covering_skill: self.skill.map(String::from),
+            parallel_safe: self.parallel_safe,
+        }
+    }
+
+    async fn execute(&self, _args: Value, _ctx: &ToolExecContext) -> ToolOutput {
+        ToolOutput::ok(self.output.clone())
+    }
+}
+
+struct MockExternalDelegate;
+
+#[async_trait]
+impl ExternalToolDelegate for MockExternalDelegate {
+    fn supports(&self, tool_name: &str) -> bool {
+        tool_name == "run_python"
+    }
+
+    async fn execute(
+        &self,
+        _session_id: &str,
+        _tool_name: &str,
+        args: Value,
+        _cancel: CancellationToken,
+    ) -> Result<ToolOutput, String> {
+        let code = args.get("code").and_then(|v| v.as_str()).unwrap_or("");
+        Ok(ToolOutput::ok(format!("py_stdout: {code}")))
+    }
+}
+
+struct TaggedInteractionDelegate {
+    tag: String,
+}
+
+#[async_trait]
+impl InteractionDelegate for TaggedInteractionDelegate {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Ok(format!("answer-from-{}:{}", self.tag, req.question))
+    }
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
+        Ok(())
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _req: FileConflictRequest,
+        _cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::Overwrite)
+    }
+    async fn propose_job(
+        &self,
+        _req: JobProposalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn streaming_answer_and_core_events() {
+    let (base_url, _) =
+        spawn_mock_llm(|_, _| (StatusCode::OK, sse_text(&["Hello ", "world!"]))).await;
+    let (_dir, core) = make_core(None);
+    let mut rx = core.events.subscribe();
+
+    let cfg = AgentTurnConfig::new(
+        "s1",
+        "t1",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("hi")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(res.final_answer, "Hello world!");
+    assert_eq!(res.iterations, 1);
+
+    let mut saw_delta = false;
+    let mut saw_complete = false;
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::TokenDelta { delta, .. } if delta == "Hello " => saw_delta = true,
+            CoreEvent::TurnComplete { .. } => saw_complete = true,
+            _ => {}
+        }
+    }
+    assert!(saw_delta && saw_complete);
+}
+
+#[tokio::test]
+async fn parallel_tool_batch_and_secret_redaction() {
+    let secret = "sk-super-secret-value-99999";
+    let (base_url, _) = spawn_mock_llm(move |idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[
+                ("c1", "fs_read_text", json!({ "path": "note.txt" })),
+                ("c2", "haruspex_docs", json!({ "page": "getting-started" })),
+            ]),
+        ),
+        _ => (StatusCode::OK, sse_text(&["Done reading."])),
+    })
+    .await;
+
+    let (dir, core) = make_core(None);
+    core.redactor.register(secret);
+    std::fs::write(dir.path().join("note.txt"), format!("token={secret}")).unwrap();
+    let mut rx = core.events.subscribe();
+
+    let mut cfg = AgentTurnConfig::new(
+        "s2",
+        "t2",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    cfg.workdir = Some(dir.path().to_path_buf());
+
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("read files")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(res.tool_calls_executed, 2);
+    // Secret must be scrubbed from both persisted tool messages and EventBus payloads.
+    for msg in &res.messages {
+        assert!(
+            !msg.text().contains(secret),
+            "secret leaked in message history"
+        );
+    }
+    while let Some(ev) = rx.try_recv() {
+        let serialized = serde_json::to_string(&ev).unwrap();
+        assert!(!serialized.contains(secret), "secret leaked in CoreEvent");
+    }
+}
+
+#[tokio::test]
+async fn load_tools_inlines_covering_skill_and_use_tool_executes_deferred_tool() {
+    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "load_tools", json!({ "families": ["slides_fam"] }))]),
+        ),
+        1 => (
+            StatusCode::OK,
+            sse_tool_calls(&[(
+                "c2",
+                "use_tool",
+                json!({ "name": "make_deck", "arguments": {} }),
+            )]),
+        ),
+        _ => (StatusCode::OK, sse_text(&["Deck created."])),
+    })
+    .await;
+
+    let mut reg = default_tool_registry();
+    reg.register_native(Arc::new(StubTool {
+        name: "make_deck",
+        family: "slides_fam",
+        deferred: true,
+        skill: Some("slides"),
+        parallel_safe: false,
+        output: "deck-ok".into(),
+    }));
+    let (_dir, core) = make_core(Some(reg));
+
+    let mut cfg = AgentTurnConfig::new(
+        "s3",
+        "t3",
+        test_descriptor(base_url, ModelCapabilityTier::SmallLean),
+    );
+    cfg.skill_docs = HashMap::from([("slides".into(), "Use 16:9 layout.".into())]);
+
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("make a slide deck")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(res.final_answer, "Deck created.");
+    assert!(res
+        .messages
+        .iter()
+        .any(|m| m.role == "tool" && m.text().contains("Use 16:9 layout.")));
+    assert!(res
+        .messages
+        .iter()
+        .any(|m| m.role == "tool" && m.text().contains("deck-ok")));
+}
+
+#[tokio::test]
+async fn fetched_hero_image_skips_phantom_nudge_while_hallucinated_image_triggers_it() {
+    // Case A: fetched hero image skips phantom-image nudge.
+    let (url_a, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "fetch_url", json!({ "url": "https://example.com" }))]),
+        ),
+        _ => (
+            StatusCode::OK,
+            sse_text(&["![Hero](https://cdn.example.com/hero.jpg)"]),
+        ),
+    })
+    .await;
+    let mut reg_a = default_tool_registry();
+    reg_a.register_native(Arc::new(StubTool {
+        name: "fetch_url",
+        family: "web",
+        deferred: false,
+        skill: None,
+        parallel_safe: true,
+        output: "Page text\n[Image: https://cdn.example.com/hero.jpg]".into(),
+    }));
+    let (_dir_a, core_a) = make_core(Some(reg_a));
+    let mut rx_a = core_a.events.subscribe();
+    let res_a = core_a
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "sa",
+                "ta",
+                test_descriptor(url_a, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("read page")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_a.iterations, 2);
+    while let Some(ev) = rx_a.try_recv() {
+        assert!(!matches!(ev.event, CoreEvent::Nudge { reason, .. } if reason == "phantom_image"));
+    }
+
+    // Case B: hallucinated image triggers CoreEvent::Nudge { reason: "phantom_image" }.
+    let (url_b, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_text(&["![Fake](https://upload.wikimedia.org/made_up.jpg)"]),
+        ),
+        1 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "image_search", json!({ "query": "macaque" }))]),
+        ),
+        _ => (
+            StatusCode::OK,
+            sse_text(&["![Real](https://real.example.com/macaque.jpg)"]),
+        ),
+    })
+    .await;
+    let mut reg_b = default_tool_registry();
+    reg_b.register_native(Arc::new(StubTool {
+        name: "image_search",
+        family: "web",
+        deferred: false,
+        skill: None,
+        parallel_safe: true,
+        output: "thumb_url: https://real.example.com/macaque.jpg".into(),
+    }));
+    let (_dir_b, core_b) = make_core(Some(reg_b));
+    let mut rx_b = core_b.events.subscribe();
+    let res_b = core_b
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "sb",
+                "tb",
+                test_descriptor(url_b, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("show me a picture of a macaque")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(res_b.final_answer.contains("real.example.com"));
+    let mut saw_phantom_nudge = false;
+    while let Some(ev) = rx_b.try_recv() {
+        if matches!(ev.event, CoreEvent::Nudge { ref reason, .. } if reason == "phantom_image") {
+            saw_phantom_nudge = true;
+        }
+    }
+    assert!(saw_phantom_nudge);
+}
+
+#[tokio::test]
+async fn context_overflow_retries_during_final_synthesis_and_force_final_preserves_tools() {
+    // Overflow retry during final synthesis.
+    let (url_ov, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::BAD_REQUEST,
+            json!({
+                "error": {
+                    "type": "exceed_context_size_error",
+                    "message": "request exceeds the available context size",
+                    "n_prompt_tokens": 9000,
+                    "n_ctx": 8192
+                }
+            })
+            .to_string(),
+        ),
+        _ => (StatusCode::OK, sse_text(&["Recovered after overflow."])),
+    })
+    .await;
+    let (_d1, core_ov) = make_core(None);
+    let res_ov = core_ov
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "sov",
+                "tov",
+                test_descriptor(url_ov, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("long prompt")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ov.final_answer, "Recovered after overflow.");
+
+    // force_final_tool preserves the full `tools` list on the wire.
+    let (url_ff, recorded_ff) = spawn_mock_llm(|idx, _| match idx {
+        0 => (StatusCode::OK, sse_text(&["Investigating..."])),
+        _ => (
+            StatusCode::OK,
+            sse_tool_calls(&[("cf", "submit_findings", json!({}))]),
+        ),
+    })
+    .await;
+    let mut reg_ff = default_tool_registry();
+    reg_ff.register_native(Arc::new(StubTool {
+        name: "submit_findings",
+        family: "audit",
+        deferred: false,
+        skill: None,
+        parallel_safe: false,
+        output: "submitted".into(),
+    }));
+    let (_d2, core_ff) = make_core(Some(reg_ff));
+    let mut cfg_ff = AgentTurnConfig::new(
+        "sff",
+        "tff",
+        test_descriptor(url_ff, ModelCapabilityTier::Medium),
+    );
+    cfg_ff.force_final_tool = Some("submit_findings".into());
+
+    let res_ff = core_ff
+        .run_agent_turn(
+            cfg_ff,
+            vec![ChatMessage::user("audit repo")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_ff.tool_calls_executed, 1);
+    let reqs = recorded_ff.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    let first_tools_len = reqs[0]["tools"].as_array().unwrap().len();
+    let forced_tools_len = reqs[1]["tools"].as_array().unwrap().len();
+    assert_eq!(first_tools_len, forced_tools_len);
+    assert_eq!(
+        reqs[1]["tool_choice"]["function"]["name"],
+        "submit_findings"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_turns_isolate_interaction_delegates_and_external_delegate_runs_python() {
+    let (base_url, _) = spawn_mock_llm(|idx, body| {
+        let has_tool_result = body["messages"]
+            .as_array()
+            .map(|arr| arr.iter().any(|m| m["role"] == "tool"))
+            .unwrap_or(false);
+        if !has_tool_result {
+            if body["messages"][0]["content"] == "python" {
+                (
+                    StatusCode::OK,
+                    sse_tool_calls(&[("cp", "run_python", json!({ "code": "print(42)" }))]),
+                )
+            } else {
+                let q = body["messages"][0]["content"].as_str().unwrap_or("q");
+                (
+                    StatusCode::OK,
+                    sse_tool_calls(&[(
+                        if idx % 2 == 0 { "cq1" } else { "cq2" },
+                        "ask_user_question",
+                        json!({ "question": q }),
+                    )]),
+                )
+            }
+        } else {
+            let last_tool = body["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            (StatusCode::OK, sse_text(&[&last_tool]))
+        }
+    })
+    .await;
+
+    let (_dir, core) = make_core(None);
+    let core = Arc::new(core);
+    core.set_external_delegate(Some(Arc::new(MockExternalDelegate)));
+
+    let c1 = core.clone();
+    let u1 = base_url.clone();
+    let t1 = tokio::spawn(async move {
+        c1.run_agent_turn(
+            AgentTurnConfig::new(
+                "s-a",
+                "t-a",
+                test_descriptor(u1, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("qA")],
+            Arc::new(TaggedInteractionDelegate { tag: "A".into() }),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    });
+
+    let c2 = core.clone();
+    let u2 = base_url.clone();
+    let t2 = tokio::spawn(async move {
+        c2.run_agent_turn(
+            AgentTurnConfig::new(
+                "s-b",
+                "t-b",
+                test_descriptor(u2, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("qB")],
+            Arc::new(TaggedInteractionDelegate { tag: "B".into() }),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    });
+
+    let c3 = core.clone();
+    let t3 = tokio::spawn(async move {
+        c3.run_agent_turn(
+            AgentTurnConfig::new(
+                "s-py",
+                "t-py",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("python")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+    });
+
+    let (r1, r2, r3) = tokio::join!(t1, t2, t3);
+    assert_eq!(r1.unwrap().final_answer, "answer-from-A:qA");
+    assert_eq!(r2.unwrap().final_answer, "answer-from-B:qB");
+    assert_eq!(r3.unwrap().final_answer, "py_stdout: print(42)");
+}

@@ -67,6 +67,7 @@ mod runtimes;
 mod sandbox_fetch;
 mod sandbox_save;
 mod sandbox_sync;
+mod screen_service;
 mod secrets;
 mod server;
 mod server_util;
@@ -225,7 +226,26 @@ pub fn run() {
             inference_commands::spawn_event_bus_bridge(app.handle().clone(), event_bus.clone());
             app.manage(event_bus.clone());
             app.manage(inference_commands::InferenceRuntime::new());
-            app.manage(ModelManager::with_bus(app.handle(), event_bus)?);
+            let model_manager = ModelManager::with_bus(app.handle(), event_bus.clone())?;
+            let models_dir = model_manager.models_dir().to_path_buf();
+            app.manage(model_manager);
+            let core_redactor = haruspex_core::secrets::SecretRedactor::new();
+            core_redactor.register_all(secrets::known_values());
+            let core_facade = std::sync::Arc::new(haruspex_core::HaruspexCore::new(
+                haruspex_core::HaruspexCoreConfig {
+                    db: std::sync::Arc::new(database.clone()),
+                    models_dir,
+                    events: event_bus,
+                    queue: std::sync::Arc::new(
+                        haruspex_core::inference_queue::InferenceQueue::new(),
+                    ),
+                    secrets: std::sync::Arc::new(secrets::AppSecretStore),
+                    redactor: core_redactor,
+                    screen: std::sync::Arc::new(screen_service::TauriScreenCaptureService),
+                    tools: None,
+                },
+            ));
+            app.manage(core_facade);
             // Other clients' way into Code sessions (plan/archive/remote-api/): the
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");

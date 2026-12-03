@@ -6,18 +6,25 @@
 //! `hash_util`, `text_util`, `file_util`). Must never depend on `tauri` or
 //! any `tauri-plugin-*` crate.
 
+pub mod agent;
+pub mod core;
 pub mod db;
 pub mod events;
 pub mod file_util;
 pub mod gguf;
+pub mod guide;
 pub mod hash_util;
 pub mod inference;
 pub mod inference_queue;
 pub mod model_fit;
 pub mod models;
 pub mod net_auth;
+pub mod prompts;
 pub mod secrets;
 pub mod settings;
 pub mod sync_util;
 pub mod text_util;
 pub mod time_util;
+pub mod tools;
+
+pub use core::{HaruspexCore, HaruspexCoreConfig};

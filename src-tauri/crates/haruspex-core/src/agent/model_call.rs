@@ -1,0 +1,383 @@
+//! Model invocation helper: builds OpenAI-compatible chat request bodies,
+//! acquires/releases `InferenceQueue` slots, streams chunks via `InferenceClient`,
+//! and publishes redacted `CoreEvent`s onto `EventBus`.
+
+use std::collections::HashMap;
+
+use serde_json::{json, Map, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::agent::context_budget::{fit_messages_to_budget, RecallArchive, TokenCalibrationMap};
+use crate::agent::heuristics::is_code_context;
+use crate::agent::token_estimate::estimate_messages_tokens;
+use crate::agent::types::{
+    AgentTurnConfig, ChatMessage, ModelResponse, WireToolCall, WireToolCallFunction,
+};
+use crate::events::{CoreEvent, EventBus};
+use crate::inference::{
+    resolve_sampling_params, BackendKind, ChatRequest, InferenceClient, InferenceError,
+    ReasoningMode, SamplingOptions, StreamChunk,
+};
+use crate::inference_queue::{Admission, InferenceQueue};
+use crate::secrets::SecretRedactor;
+use crate::tools::ToolDefinition;
+
+/// Options for a single streaming completion call.
+pub struct ModelCallOptions<'a> {
+    pub tools: Option<&'a [ToolDefinition]>,
+    pub tool_choice: Option<Value>,
+    pub max_tokens: u32,
+    pub emit_deltas: bool,
+    pub provisional: bool,
+}
+
+/// Dependencies shared across model calls in a turn.
+pub struct ModelCallDeps<'a> {
+    pub client: &'a InferenceClient,
+    pub queue: &'a InferenceQueue,
+    pub bus: &'a EventBus,
+    pub redactor: &'a SecretRedactor,
+    pub calibrations: &'a TokenCalibrationMap,
+}
+
+fn build_headers(config: &AgentTurnConfig) -> HashMap<String, String> {
+    let mut headers = HashMap::new();
+    headers.insert("Content-Type".into(), "application/json".into());
+    if let Some(key) = config.descriptor.api_key.as_deref() {
+        if !key.is_empty() {
+            headers.insert("Authorization".into(), format!("Bearer {key}"));
+        }
+    }
+    headers
+}
+
+fn build_request_body(
+    config: &AgentTurnConfig,
+    messages: &[ChatMessage],
+    opts: &ModelCallOptions<'_>,
+) -> Value {
+    let coding = is_code_context(messages);
+    let sampling = resolve_sampling_params(
+        &config.descriptor,
+        SamplingOptions {
+            thinking_enabled: config.thinking_enabled,
+            code_context: coding,
+        },
+    );
+
+    let mut body = Map::new();
+    body.insert("model".into(), json!(config.descriptor.model_id));
+    body.insert("messages".into(), json!(messages));
+    body.insert("stream".into(), json!(true));
+    body.insert("stream_options".into(), json!({ "include_usage": true }));
+    body.insert("max_tokens".into(), json!(opts.max_tokens));
+    body.insert("temperature".into(), json!(sampling.temperature));
+    body.insert("top_p".into(), json!(sampling.top_p));
+    if let Some(top_k) = sampling.top_k {
+        body.insert("top_k".into(), json!(top_k));
+    }
+    if let Some(min_p) = sampling.min_p {
+        body.insert("min_p".into(), json!(min_p));
+    }
+    if let Some(pp) = sampling.presence_penalty {
+        body.insert("presence_penalty".into(), json!(pp));
+    }
+    if let Some(tools) = opts.tools {
+        if !tools.is_empty() {
+            body.insert("tools".into(), json!(tools));
+        }
+    }
+    if let Some(tc) = &opts.tool_choice {
+        body.insert("tool_choice".into(), tc.clone());
+    }
+    match &config.descriptor.reasoning_mode {
+        ReasoningMode::TemplateKwarg { kwarg } => {
+            body.insert(
+                "chat_template_kwargs".into(),
+                json!({ kwarg: config.thinking_enabled }),
+            );
+        }
+        ReasoningMode::OpenrouterEffort { .. } if config.thinking_enabled => {
+            body.insert(
+                "reasoning".into(),
+                json!({ "effort": config.reasoning_effort }),
+            );
+        }
+        _ => {}
+    }
+    Value::Object(body)
+}
+
+#[derive(Default)]
+struct StreamAssembler {
+    content: String,
+    reasoning: String,
+    tool_calls: HashMap<u32, (String, String, String)>,
+    finish_reason: Option<String>,
+    usage: Option<crate::inference::StreamUsage>,
+    reasoning_details: Vec<Value>,
+    served_by: Option<crate::inference::ServedBy>,
+}
+
+impl StreamAssembler {
+    fn push(
+        &mut self,
+        chunk: StreamChunk,
+        config: &AgentTurnConfig,
+        deps: &ModelCallDeps<'_>,
+        opts: &ModelCallOptions<'_>,
+    ) {
+        if let Some(r) = chunk.delta.reasoning_content.or(chunk.delta.reasoning) {
+            if !r.is_empty() {
+                let scrubbed = deps.redactor.redact(&r);
+                self.reasoning.push_str(&scrubbed);
+                if opts.emit_deltas {
+                    deps.bus.publish(CoreEvent::ReasoningDelta {
+                        session_id: config.session_id.clone(),
+                        turn_id: config.turn_id.clone(),
+                        delta: scrubbed,
+                    });
+                }
+            }
+        }
+        if let Some(c) = chunk.delta.content {
+            if !c.is_empty() {
+                let scrubbed = deps.redactor.redact(&c);
+                self.content.push_str(&scrubbed);
+                if opts.emit_deltas {
+                    deps.bus.publish(CoreEvent::TokenDelta {
+                        session_id: config.session_id.clone(),
+                        turn_id: config.turn_id.clone(),
+                        delta: scrubbed,
+                        provisional: opts.provisional,
+                    });
+                }
+            }
+        }
+        if let Some(details) = chunk.delta.reasoning_details {
+            self.reasoning_details.extend(details);
+        }
+        if let Some(tcs) = chunk.delta.tool_calls {
+            for tc in tcs {
+                let entry = self
+                    .tool_calls
+                    .entry(tc.index.unwrap_or(0))
+                    .or_insert_with(|| (String::new(), String::new(), String::new()));
+                if let Some(id) = tc.id {
+                    entry.0 = id;
+                }
+                if let Some(f) = tc.function {
+                    if let Some(name) = f.name {
+                        entry.1.push_str(&name);
+                    }
+                    if let Some(args) = f.arguments {
+                        entry.2.push_str(&args);
+                    }
+                }
+            }
+        }
+        if let Some(fr) = chunk.finish_reason {
+            self.finish_reason = Some(fr);
+        }
+        if let Some(u) = chunk.usage {
+            deps.bus.publish(CoreEvent::UsageUpdate {
+                session_id: config.session_id.clone(),
+                prompt_tokens: u.prompt_tokens,
+                completion_tokens: u.completion_tokens,
+                total_tokens: u.total_tokens,
+            });
+            self.usage = Some(u);
+        }
+        if let Some(sb) = chunk.served_by {
+            self.served_by = Some(sb);
+        }
+    }
+
+    fn finish(self) -> ModelResponse {
+        let mut indices: Vec<u32> = self.tool_calls.keys().copied().collect();
+        indices.sort();
+        let tool_calls = indices
+            .into_iter()
+            .enumerate()
+            .filter_map(|(pos, idx)| {
+                let (id, name, arguments) = self.tool_calls.get(&idx)?;
+                if name.is_empty() {
+                    return None;
+                }
+                let call_id = if id.is_empty() {
+                    format!("call_stream_{pos}")
+                } else {
+                    id.clone()
+                };
+                Some(WireToolCall {
+                    id: call_id,
+                    kind: "function".into(),
+                    function: WireToolCallFunction {
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    },
+                })
+            })
+            .collect();
+
+        ModelResponse {
+            content: if self.content.is_empty() {
+                None
+            } else {
+                Some(self.content)
+            },
+            reasoning: if self.reasoning.is_empty() {
+                None
+            } else {
+                Some(self.reasoning)
+            },
+            tool_calls,
+            finish_reason: self.finish_reason.unwrap_or_else(|| "stop".into()),
+            usage: self.usage,
+            reasoning_details: if self.reasoning_details.is_empty() {
+                None
+            } else {
+                Some(self.reasoning_details)
+            },
+            served_by: self.served_by,
+        }
+    }
+}
+
+/// Execute a single streaming model call with pre-send budget fitting,
+/// `InferenceQueue` slot management, and 1-shot context-overflow recalibration retry.
+pub async fn call_model_with_overflow_retry(
+    config: &AgentTurnConfig,
+    messages: &mut Vec<ChatMessage>,
+    opts: &ModelCallOptions<'_>,
+    deps: &ModelCallDeps<'_>,
+    mut archive: Option<&mut RecallArchive>,
+    cancel: CancellationToken,
+) -> Result<ModelResponse, InferenceError> {
+    let cal_key = config.descriptor.calibration_key.as_deref().unwrap_or("");
+    let ctx_size = config.descriptor.context_size as usize;
+    let lane = match config.descriptor.kind {
+        BackendKind::Local => "local".to_string(),
+        _ => match config.descriptor.lane_model.as_deref() {
+            Some(m) if !m.is_empty() => format!("remote:{}#{m}", config.descriptor.base_url),
+            _ => format!("remote:{}", config.descriptor.base_url),
+        },
+    };
+
+    for attempt in 0..2 {
+        let budget = ctx_size.saturating_sub(opts.max_tokens as usize);
+        if budget > 0 {
+            let cal = deps.calibrations.get(cal_key);
+            let report =
+                fit_messages_to_budget(messages, budget, cal, opts.tools, archive.as_deref_mut());
+            if report.trimmed_tools || report.truncated_messages > 0 || report.dropped_turns > 0 {
+                deps.bus.publish(CoreEvent::ContextManaged {
+                    session_id: config.session_id.clone(),
+                    kind: "fit".into(),
+                    detail: format!(
+                        "trimmed_tools={}, truncated={}, dropped={}",
+                        report.trimmed_tools, report.truncated_messages, report.dropped_turns
+                    ),
+                });
+            }
+        }
+
+        let raw_est = estimate_messages_tokens(messages, opts.tools);
+        let url = format!(
+            "{}/v1/chat/completions",
+            config.descriptor.base_url.trim_end_matches('/')
+        );
+        let req = ChatRequest {
+            url,
+            headers: build_headers(config),
+            body: build_request_body(config, messages, opts),
+            model: Some(config.descriptor.model_id.clone()),
+            tls_mode: None,
+            max_retries: Some(2),
+        };
+
+        // Acquire an InferenceQueue slot ONLY for the duration of the model HTTP call;
+        // it is released immediately afterwards so tool execution never blocks slots.
+        let req_id = format!(
+            "core-{}-{}-{}",
+            config.turn_id,
+            uuid::Uuid::new_v4(),
+            attempt
+        );
+        let rx = deps
+            .queue
+            .enqueue_with(
+                req_id.clone(),
+                json!({ "sessionId": config.session_id, "turnId": config.turn_id }),
+                lane.clone(),
+                config.descriptor.parallel_slots,
+                "core".into(),
+                Admission::default(),
+            )
+            .map_err(|e| InferenceError::Cancelled { message: e })?;
+
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                deps.queue.cancel(&req_id);
+                return Err(InferenceError::Cancelled { message: "Turn cancelled while queued".into() });
+            }
+            res = rx => {
+                if res.is_err() {
+                    return Err(InferenceError::Cancelled { message: "Inference queue slot dropped".into() });
+                }
+            }
+        }
+
+        let mut assembler = StreamAssembler::default();
+        let stream_res = deps
+            .client
+            .chat_completion_stream(&req, cancel.clone(), |chunk| {
+                assembler.push(chunk, config, deps, opts);
+            })
+            .await;
+
+        deps.queue.release_with(&req_id, false);
+
+        match stream_res {
+            Ok(()) => {
+                let response = assembler.finish();
+                if let Some(u) = &response.usage {
+                    deps.calibrations
+                        .record(raw_est, u.prompt_tokens as usize, cal_key);
+                }
+                return Ok(response);
+            }
+            Err(InferenceError::ContextOverflow {
+                actual_tokens,
+                limit_tokens,
+                message,
+            }) if attempt == 0 => {
+                let actual = actual_tokens
+                    .map(|n| n as usize)
+                    .unwrap_or_else(|| (raw_est as f64 * 2.0) as usize);
+                let limit = limit_tokens.map(|n| n as usize).unwrap_or(ctx_size);
+                deps.calibrations
+                    .record(raw_est, actual.max(limit), cal_key);
+                let tighter = limit.saturating_sub(opts.max_tokens as usize).max(512);
+                let _ = fit_messages_to_budget(
+                    messages,
+                    tighter,
+                    deps.calibrations.get(cal_key),
+                    opts.tools,
+                    archive.as_deref_mut(),
+                );
+                deps.bus.publish(CoreEvent::Nudge {
+                    session_id: config.session_id.clone(),
+                    turn_id: config.turn_id.clone(),
+                    reason: format!("context_overflow_retry: {}", deps.redactor.redact(&message)),
+                });
+                continue;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+
+    Err(InferenceError::InvalidResponse {
+        message: "Exhausted context-overflow retry".into(),
+    })
+}

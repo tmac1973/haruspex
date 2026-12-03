@@ -1,0 +1,87 @@
+//! Forced final tool call (preserving `tools` for KV cache) and final answer synthesis.
+
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::agent::context_budget::RecallArchive;
+use crate::agent::model_call::{call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions};
+use crate::agent::parser::{resolve_tool_calls, ResolvedToolCall, ToolCallResolution};
+use crate::agent::types::{AgentTurnConfig, ChatMessage};
+use crate::inference::InferenceError;
+use crate::tools::ToolDefinition;
+
+/// True if `config.force_final_tool` has already been called during this turn.
+pub fn force_final_tool_already_called(config: &AgentTurnConfig, messages: &[ChatMessage]) -> bool {
+    let Some(name) = config.force_final_tool.as_deref() else {
+        return false;
+    };
+    messages.iter().any(|m| {
+        m.role == "assistant"
+            && m.tool_calls
+                .as_ref()
+                .map(|calls| calls.iter().any(|c| c.function.name == name))
+                .unwrap_or(false)
+    })
+}
+
+/// Force the model to call `target_tool` via `tool_choice` while preserving the full
+/// `offered_tools` list so the server's KV cache prefix at token 0 stays valid.
+pub async fn request_forced_final_tool(
+    config: &AgentTurnConfig,
+    target_tool: &str,
+    offered_tools: &[ToolDefinition],
+    messages: &mut Vec<ChatMessage>,
+    deps: &ModelCallDeps<'_>,
+    archive: Option<&mut RecallArchive>,
+    cancel: CancellationToken,
+) -> Result<Option<(ResolvedToolCall, Vec<crate::agent::types::WireToolCall>)>, InferenceError> {
+    messages.push(ChatMessage::user(format!(
+        "You have finished investigating. Call the {target_tool} tool now with everything you found. Submitting partial or empty results is acceptable — do NOT reply with prose, and do not investigate further."
+    )));
+
+    let opts = ModelCallOptions {
+        // Preserve full offered_tools list to avoid invalidating KV cache at peak context.
+        tools: Some(offered_tools),
+        tool_choice: Some(json!({
+            "type": "function",
+            "function": { "name": target_tool }
+        })),
+        max_tokens: config.max_response_tokens,
+        emit_deltas: false,
+        provisional: true,
+    };
+
+    let response =
+        call_model_with_overflow_retry(config, messages, &opts, deps, archive, cancel).await?;
+    let resolution = resolve_tool_calls(&response, Some(offered_tools));
+    if let ToolCallResolution::Calls(calls) = resolution {
+        if let Some(found) = calls.into_iter().find(|c| c.name == target_tool) {
+            return Ok(Some((found, response.tool_calls)));
+        }
+    }
+    Ok(None)
+}
+
+/// Tool-less final synthesis call after hitting max iterations or a stuckness stop.
+/// Includes automatic context-overflow retry via `call_model_with_overflow_retry`.
+pub async fn stream_final_synthesis(
+    config: &AgentTurnConfig,
+    messages: &mut Vec<ChatMessage>,
+    deps: &ModelCallDeps<'_>,
+    archive: Option<&mut RecallArchive>,
+    cancel: CancellationToken,
+) -> Result<(String, Option<crate::inference::StreamUsage>), InferenceError> {
+    messages.push(ChatMessage::user(
+        "You have reached the end of the tool-calling budget for this turn. Write the complete final answer now based on everything gathered so far.",
+    ));
+    let opts = ModelCallOptions {
+        tools: None,
+        tool_choice: None,
+        max_tokens: config.max_response_tokens,
+        emit_deltas: true,
+        provisional: false,
+    };
+    let response =
+        call_model_with_overflow_retry(config, messages, &opts, deps, archive, cancel).await?;
+    Ok((response.content.unwrap_or_default(), response.usage))
+}

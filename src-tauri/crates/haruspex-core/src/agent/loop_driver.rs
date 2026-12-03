@@ -1,0 +1,345 @@
+//! Core Rust agent loop (`run_agent_loop`) with explicit per-turn
+//! `InteractionDelegate`, optional `ExternalToolDelegate`, `EventBus` emission,
+//! `SecretRedactor` scrubbing, `SteeringQueue`, nudges, stuckness, and `CancellationToken`.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use tokio_util::sync::CancellationToken;
+
+use crate::agent::context_budget::{RecallArchive, TokenCalibrationMap};
+use crate::agent::deferred::{
+    load_tools_definition, recall_result_definition, use_tool_definition,
+};
+use crate::agent::final_answer::maybe_nudge_before_final_answer;
+use crate::agent::forced_final::{
+    force_final_tool_already_called, request_forced_final_tool, stream_final_synthesis,
+};
+use crate::agent::heuristics::has_non_thinking_content;
+use crate::agent::iteration::{execute_tool_batch, ToolBatchState};
+use crate::agent::model_call::{call_model_with_overflow_retry, ModelCallDeps, ModelCallOptions};
+use crate::agent::nudges::NudgeState;
+use crate::agent::parser::{resolve_tool_calls, ToolCallResolution};
+use crate::agent::recovery::{try_narrate_recovery, try_recover_rejected_tool_call};
+use crate::agent::skill_gate::SkillGate;
+use crate::agent::stuckness::StucknessState;
+use crate::agent::types::{AgentTurnConfig, AgentTurnResult, ChatMessage};
+use crate::db::Database;
+use crate::events::{CoreEvent, EventBus};
+use crate::inference::{InferenceClient, InferenceError, ModelCapabilityTier};
+use crate::inference_queue::InferenceQueue;
+use crate::secrets::SecretRedactor;
+use crate::tools::{
+    ExternalToolDelegate, InteractionDelegate, ScreenCaptureService, ToolDefinition,
+    ToolExecContext, ToolPolicy, ToolRegistry,
+};
+
+/// Shared runtime services required by [`run_agent_loop`] and [`super::ephemeral::run_ephemeral_turn`].
+pub struct AgentRuntime<'a> {
+    pub client: &'a InferenceClient,
+    pub queue: &'a InferenceQueue,
+    pub bus: &'a EventBus,
+    pub redactor: &'a SecretRedactor,
+    pub registry: &'a ToolRegistry,
+    pub calibrations: &'a TokenCalibrationMap,
+    pub screen: Arc<dyn ScreenCaptureService>,
+    pub db: Option<Arc<Database>>,
+}
+
+fn build_offered_tools(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    loaded_families: &HashSet<String>,
+    external_available: bool,
+) -> Vec<ToolDefinition> {
+    if let Some(explicit) = &config.override_tools {
+        return explicit.clone();
+    }
+    let policy = ToolPolicy {
+        tier: config.descriptor.capability_tier,
+        profile: config.profile,
+        allowlist: None,
+        loaded_families: loaded_families.clone(),
+        external_available,
+    };
+    let mut defs = registry.offered_definitions(&policy);
+    if config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
+        && !registry.deferred_families().is_empty()
+    {
+        defs.push(load_tools_definition());
+        defs.push(use_tool_definition());
+    }
+    defs.push(recall_result_definition());
+    defs
+}
+
+/// Execute a full multi-round agent turn in pure Rust.
+///
+/// Every caller passes an explicit per-turn `interaction: Arc<dyn InteractionDelegate>`
+/// so concurrent Desktop turns, unattended jobs, and Owner/Guest web turns never
+/// hijack one another's prompts or approvals.
+pub async fn run_agent_loop(
+    config: AgentTurnConfig,
+    mut messages: Vec<ChatMessage>,
+    runtime: &AgentRuntime<'_>,
+    interaction: Arc<dyn InteractionDelegate>,
+    external: Option<Arc<dyn ExternalToolDelegate>>,
+    cancel: CancellationToken,
+) -> Result<AgentTurnResult, InferenceError> {
+    let user_prompt = messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .map(|m| m.text())
+        .unwrap_or_default();
+
+    let mut nudges = NudgeState::new();
+    let mut stuckness = StucknessState::new();
+    let mut archive = RecallArchive::new();
+    let mut loaded_families = HashSet::new();
+    let mut skill_gate = SkillGate::new();
+
+    let mut iterations: u32 = 0;
+    let mut tool_calls_executed: u32 = 0;
+    let mut last_usage = None;
+    let mut final_answer = String::new();
+    let mut stop_reason: Option<String> = None;
+
+    let exec_ctx = ToolExecContext {
+        session_id: config.session_id.clone(),
+        turn_id: config.turn_id.clone(),
+        workdir: config.workdir.clone(),
+        db: runtime.db.clone(),
+        bus: runtime.bus.clone(),
+        redactor: runtime.redactor.clone(),
+        screen: runtime.screen.clone(),
+        interaction,
+        external: external.clone(),
+        cancel: cancel.clone(),
+    };
+
+    let deps = ModelCallDeps {
+        client: runtime.client,
+        queue: runtime.queue,
+        bus: runtime.bus,
+        redactor: runtime.redactor,
+        calibrations: runtime.calibrations,
+    };
+
+    let max_iters = config.max_iterations.max(1);
+    while iterations < max_iters {
+        if cancel.is_cancelled() {
+            let err = InferenceError::Cancelled {
+                message: "Turn cancelled".into(),
+            };
+            runtime.bus.publish(CoreEvent::TurnError {
+                session_id: config.session_id.clone(),
+                turn_id: config.turn_id.clone(),
+                message: err.to_string(),
+            });
+            return Err(err);
+        }
+
+        iterations += 1;
+        runtime.bus.publish(CoreEvent::ToolRoundStart {
+            session_id: config.session_id.clone(),
+            turn_id: config.turn_id.clone(),
+            round: iterations,
+        });
+
+        for steered in config.steering.drain_all() {
+            messages.push(ChatMessage::user(steered));
+        }
+
+        let offered_tools = build_offered_tools(
+            &config,
+            runtime.registry,
+            &loaded_families,
+            external.is_some(),
+        );
+        let opts = ModelCallOptions {
+            tools: if offered_tools.is_empty() {
+                None
+            } else {
+                Some(&offered_tools)
+            },
+            tool_choice: None,
+            max_tokens: config.max_response_tokens,
+            emit_deltas: true,
+            provisional: false,
+        };
+
+        let response = match call_model_with_overflow_retry(
+            &config,
+            &mut messages,
+            &opts,
+            &deps,
+            Some(&mut archive),
+            cancel.clone(),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                runtime.bus.publish(CoreEvent::TurnError {
+                    session_id: config.session_id.clone(),
+                    turn_id: config.turn_id.clone(),
+                    message: runtime.redactor.redact(&e.to_string()),
+                });
+                return Err(e);
+            }
+        };
+
+        if let Some(u) = response.usage.clone() {
+            last_usage = Some(u);
+        }
+
+        match resolve_tool_calls(&response, Some(&offered_tools)) {
+            ToolCallResolution::Calls(calls) => {
+                nudges.consume_narrate_recovery();
+                nudges.malformed_tool_call_retries = 0;
+
+                let mut batch_state = ToolBatchState {
+                    messages: &mut messages,
+                    nudges: &mut nudges,
+                    stuckness: &mut stuckness,
+                    archive: &mut archive,
+                    loaded_families: &mut loaded_families,
+                    skill_gate: &mut skill_gate,
+                };
+                let count = execute_tool_batch(
+                    &config,
+                    response.content.clone(),
+                    &calls,
+                    runtime.registry,
+                    &exec_ctx,
+                    &mut batch_state,
+                )
+                .await;
+                tool_calls_executed += count;
+
+                if let Some(stuck) = stuckness.stuck_event() {
+                    stop_reason = Some(format!("stuck: {}", stuck.detail));
+                    break;
+                }
+                continue;
+            }
+            ToolCallResolution::Rejected(reason) => {
+                if try_recover_rejected_tool_call(
+                    &reason,
+                    &mut messages,
+                    &mut nudges,
+                    runtime.bus,
+                    &config.session_id,
+                    &config.turn_id,
+                ) {
+                    continue;
+                }
+                stop_reason = Some(format!("tool_call_rejected: {reason}"));
+                break;
+            }
+            ToolCallResolution::None => {
+                if try_narrate_recovery(
+                    &mut messages,
+                    &mut nudges,
+                    runtime.bus,
+                    &config.session_id,
+                    &config.turn_id,
+                ) {
+                    continue;
+                }
+
+                let text = response.content.clone().unwrap_or_default();
+                if has_non_thinking_content(Some(&text)) {
+                    if maybe_nudge_before_final_answer(
+                        &config,
+                        &text,
+                        &user_prompt,
+                        tool_calls_executed > 0,
+                        &mut messages,
+                        &mut nudges,
+                        runtime.bus,
+                    ) {
+                        continue;
+                    }
+                    final_answer = runtime.redactor.redact(&text);
+                    messages.push(ChatMessage::assistant(final_answer.clone()));
+                    break;
+                }
+
+                // Reasoning-only response without visible content: fall through to synthesis.
+                stop_reason = Some("reasoning_only".into());
+                break;
+            }
+        }
+    }
+
+    // If `force_final_tool` is configured and wasn't called yet, force it now (preserving `tools`).
+    if let Some(target_tool) = config.force_final_tool.as_deref() {
+        if !force_final_tool_already_called(&config, &messages) {
+            let offered_tools = build_offered_tools(
+                &config,
+                runtime.registry,
+                &loaded_families,
+                external.is_some(),
+            );
+            if let Ok(Some((call, _wire))) = request_forced_final_tool(
+                &config,
+                target_tool,
+                &offered_tools,
+                &mut messages,
+                &deps,
+                Some(&mut archive),
+                cancel.clone(),
+            )
+            .await
+            {
+                let mut batch_state = ToolBatchState {
+                    messages: &mut messages,
+                    nudges: &mut nudges,
+                    stuckness: &mut stuckness,
+                    archive: &mut archive,
+                    loaded_families: &mut loaded_families,
+                    skill_gate: &mut skill_gate,
+                };
+                tool_calls_executed += execute_tool_batch(
+                    &config,
+                    None,
+                    &[call],
+                    runtime.registry,
+                    &exec_ctx,
+                    &mut batch_state,
+                )
+                .await;
+            }
+        }
+    } else if final_answer.is_empty() {
+        // Reached max iterations or stuckness without a final answer: run tool-less synthesis.
+        if stop_reason.is_none() && iterations >= max_iters {
+            stop_reason = Some("max_iterations".into());
+        }
+        let (synthesized, usage) =
+            stream_final_synthesis(&config, &mut messages, &deps, Some(&mut archive), cancel)
+                .await?;
+        if usage.is_some() {
+            last_usage = usage;
+        }
+        final_answer = runtime.redactor.redact(&synthesized);
+        messages.push(ChatMessage::assistant(final_answer.clone()));
+    }
+
+    runtime.bus.publish(CoreEvent::TurnComplete {
+        session_id: config.session_id.clone(),
+        turn_id: config.turn_id.clone(),
+        stop_reason: stop_reason.clone(),
+    });
+
+    Ok(AgentTurnResult {
+        final_answer,
+        messages,
+        iterations,
+        tool_calls_executed,
+        stop_reason,
+        last_usage,
+    })
+}
