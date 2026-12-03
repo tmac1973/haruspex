@@ -265,7 +265,9 @@ impl ToolRegistry {
         {
             return false;
         }
-        if policy.profile == ToolModeProfile::Chat && meta.family == "shell" {
+        if matches!(policy.profile, ToolModeProfile::Chat | ToolModeProfile::Job)
+            && meta.family == "shell"
+        {
             return false;
         }
         if policy.tier == ModelCapabilityTier::SmallLean

@@ -24,6 +24,11 @@ pub fn build_chat_system_prompt(ctx: &ChatPromptContext) -> String {
         }
     });
 
+    sections.push(format!(
+        "Current local date: {}",
+        chrono::Local::now().format("%Y-%m-%d (%A)")
+    ));
+
     if let Some(wd) = &ctx.workdir {
         sections.push(format!("Workspace directory: {wd}"));
     }
