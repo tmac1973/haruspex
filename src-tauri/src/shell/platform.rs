@@ -67,8 +67,6 @@ pub fn parse_os_release_str(text: &str) -> OsRelease {
 }
 
 pub use crate::process_util::apply_no_window;
-#[cfg(windows)]
-pub use crate::process_util::CREATE_NO_WINDOW;
 
 /// Search PATH for `exe`, returning its full path if found.
 #[cfg(windows)]
