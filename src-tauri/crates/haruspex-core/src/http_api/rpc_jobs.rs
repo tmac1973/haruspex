@@ -192,6 +192,14 @@ struct MarkStepStartedArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct JobIdLimitArgs {
+    job_id: i64,
+    #[serde(default = "default_recent_limit")]
+    limit: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MarkStepFinishedArgs {
     run_id: i64,
     ordering: i64,
@@ -491,6 +499,46 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
             Ok(n) => ok_json(n),
             Err(e) => err_500(state, &e),
         },
+        "db_email_requests_list" => {
+            let a: JobIdLimitArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.email_requests_list(a.job_id, a.limit) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "db_email_requests_open" => {
+            let a: JobIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.email_requests_open(a.job_id) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "db_github_requests_list" => {
+            let a: JobIdLimitArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.github_requests_list(a.job_id, a.limit) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
+        "db_github_requests_open" => {
+            let a: JobIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            match db.github_requests_open(a.job_id) {
+                Ok(v) => ok_json(v),
+                Err(e) => err_500(state, &e),
+            }
+        }
         "jobs_scheduler_sync" => ok_json(Value::Null),
         _ => return None,
     };
