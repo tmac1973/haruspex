@@ -466,7 +466,7 @@ export function syncBackendMode(
 	// Re-entering with the same label would drop a problem the startup check found.
 	const label = buildRemoteLabel(backend.remoteBaseUrl, backend.remoteModelId);
 	if (serverState.status === 'remote' && serverState.remoteLabel === label) return;
-	if (localServerRunning()) {
+	if (isTauriRuntime() && localServerRunning()) {
 		void stopServerNow().catch((e: unknown) =>
 			console.warn('The local model server did not stop on leaving Local mode:', e)
 		);

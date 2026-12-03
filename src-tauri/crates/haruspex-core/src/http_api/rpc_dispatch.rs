@@ -41,14 +41,18 @@ struct ChatSendArgs {
 #[serde(rename_all = "camelCase")]
 struct ChatSteerArgs {
     conversation_id: String,
+    #[serde(alias = "message")]
     content: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InteractionReplyArgs {
+    #[serde(alias = "requestId")]
     prompt_id: String,
+    #[serde(default)]
     session_id: String,
+    #[serde(default)]
     payload: Value,
 }
 
@@ -63,6 +67,56 @@ struct DbIdArgs {
 struct DbCreateConvArgs {
     id: String,
     title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbSaveMessageArgs {
+    conversation_id: String,
+    role: String,
+    content: String,
+    #[serde(default)]
+    tool_calls: Option<String>,
+    #[serde(default)]
+    tool_call_id: Option<String>,
+    #[serde(default)]
+    steps: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbReplaceMessagesArgs {
+    conversation_id: String,
+    messages: Vec<crate::db::MessageInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbTruncateMessagesArgs {
+    conversation_id: String,
+    keep: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbUpdateLastMessageStepsArgs {
+    conversation_id: String,
+    #[serde(default)]
+    steps: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbSetUnreadArgs {
+    id: String,
+    unread: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DbSetWorkdirArgs {
+    id: String,
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -93,7 +147,30 @@ struct SettingsSectionArgs {
 #[serde(rename_all = "camelCase")]
 struct SettingsUpdateArgs {
     section: SettingsSection,
+    #[serde(alias = "payload")]
     value: Value,
+}
+
+fn redact_json_value(redactor: &crate::secrets::SecretRedactor, val: &mut Value) {
+    match val {
+        Value::String(s) => {
+            let scrubbed = redactor.redact(s);
+            if scrubbed != *s {
+                *s = scrubbed;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_json_value(redactor, item);
+            }
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                redact_json_value(redactor, v);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn forbidden() -> axum::response::Response {
@@ -136,7 +213,11 @@ pub async fn handle_rpc(
     match cmd.as_str() {
         // --- Guest-accessible (scoped strictly to the Guest's conversation_id) ---
         "chat_send_turn" => {
-            let parsed: ChatSendArgs = match serde_json::from_value(args) {
+            // Generated TS RPC wraps the request under `{ req: { ... } }` to match
+            // the Tauri command signature, while direct HTTP/script callers may pass
+            // flat `{ conversationId, content, ... }`. Accept both.
+            let inner = args.get("req").cloned().unwrap_or(args);
+            let parsed: ChatSendArgs = match serde_json::from_value(inner) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
@@ -210,7 +291,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !role.can_access_conversation(&parsed.session_id) {
+            if !role.is_owner() && !role.can_access_conversation(&parsed.session_id) {
                 return forbidden();
             }
             let ok = state.web_interaction.resolve(
@@ -284,6 +365,159 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
+        "db_save_message" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbSaveMessageArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state.core.db.save_message(
+                &parsed.conversation_id,
+                &parsed.role,
+                &parsed.content,
+                parsed.tool_calls.as_deref(),
+                parsed.tool_call_id.as_deref(),
+                parsed.steps.as_deref(),
+            ) {
+                Ok(id) => (StatusCode::OK, Json(json!(id))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_rename_conversation" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbCreateConvArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state.core.db.rename_conversation(&parsed.id, &parsed.title) {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_replace_messages" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbReplaceMessagesArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .core
+                .db
+                .replace_messages(&parsed.conversation_id, &parsed.messages)
+            {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_truncate_messages" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbTruncateMessagesArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .core
+                .db
+                .truncate_messages(&parsed.conversation_id, parsed.keep)
+            {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_update_last_message_steps" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbUpdateLastMessageStepsArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .core
+                .db
+                .update_last_message_steps(&parsed.conversation_id, parsed.steps.as_deref())
+            {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_clear_all_conversations" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            match state.core.db.clear_all_conversations() {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_set_conversation_unread" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbSetUnreadArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .core
+                .db
+                .set_conversation_unread(&parsed.id, parsed.unread)
+            {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "db_set_conversation_working_dir" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: DbSetWorkdirArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .core
+                .db
+                .set_conversation_working_dir(&parsed.id, &parsed.path)
+            {
+                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        "chat_compact" => {
+            if let Err(resp) = require_owner(&role) {
+                return resp;
+            }
+            let parsed: ConvIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state
+                .chat
+                .compact_conversation(&parsed.conversation_id)
+                .await
+            {
+                Ok(summary) => (StatusCode::OK, Json(json!(summary))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
         "jobs_run_now" => {
             if let Err(resp) = require_owner(&role) {
                 return resp;
@@ -320,9 +554,8 @@ pub async fn handle_rpc(
             }
             match crate::settings::load_all_frontend(&state.core.db) {
                 Ok(snap) => {
-                    let raw = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
-                    let scrubbed = state.core.redactor.redact(&raw);
-                    let val: Value = serde_json::from_str(&scrubbed).unwrap_or(json!({}));
+                    let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+                    redact_json_value(&state.core.redactor, &mut val);
                     (StatusCode::OK, Json(val)).into_response()
                 }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)

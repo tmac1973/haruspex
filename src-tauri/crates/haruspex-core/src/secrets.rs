@@ -180,7 +180,12 @@ fn redact_url_credentials(input: &str) -> String {
         out.push_str(&rest[..after_scheme]);
         rest = &rest[after_scheme..];
         let authority_end = rest
-            .find(|c: char| c == '/' || c == '?' || c == '#' || c.is_ascii_whitespace())
+            .find(|c: char| {
+                matches!(
+                    c,
+                    '/' | '?' | '#' | '"' | '\'' | ',' | '}' | ']' | ')' | '<' | '>'
+                ) || c.is_ascii_whitespace()
+            })
             .unwrap_or(rest.len());
         let authority = &rest[..authority_end];
         if let Some(at_pos) = authority.rfind('@') {
@@ -227,5 +232,17 @@ mod tests {
         assert_eq!(store.known_secret_values(), vec!["val12345".to_string()]);
         store.delete_secret("k1").unwrap();
         assert_eq!(store.get_secret("k1").unwrap(), None);
+    }
+
+    #[test]
+    fn url_credential_redaction_does_not_span_json_fields() {
+        let r = SecretRedactor::new();
+        let json = r#"{"remoteBaseUrl":"http://compute:3000","email":"tim@example.com"}"#;
+        assert_eq!(r.redact(json), json);
+        let with_creds = r#"{"url":"https://alice:pw@host:8080/v1","email":"tim@example.com"}"#;
+        assert_eq!(
+            r.redact(with_creds),
+            r#"{"url":"https://[REDACTED]@host:8080/v1","email":"tim@example.com"}"#
+        );
     }
 }
