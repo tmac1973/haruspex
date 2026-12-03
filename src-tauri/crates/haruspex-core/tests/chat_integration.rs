@@ -1,0 +1,342 @@
+//! Integration tests for `haruspex-core::chat` and `haruspex-core::memory_pipeline`
+//! against a local mock `axum` SSE server.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
+use haruspex_core::db::Database;
+use haruspex_core::events::CoreEvent;
+use haruspex_core::inference::{
+    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
+};
+use haruspex_core::memory_pipeline::extract_and_store_memories;
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
+    FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,
+    ReviewEditorRequest, ReviewEditorResponse, ToolOutput, UserQuestionRequest,
+};
+use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+
+type ScriptFn = Arc<dyn Fn(usize, &Value) -> String + Send + Sync>;
+
+#[derive(Clone)]
+struct MockState {
+    calls: Arc<AtomicUsize>,
+    recorded: Arc<Mutex<Vec<Value>>>,
+    script: ScriptFn,
+}
+
+async fn mock_handler(
+    State(state): State<MockState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    let idx = state.calls.fetch_add(1, Ordering::SeqCst);
+    state.recorded.lock().unwrap().push(body.clone());
+    let sse = (state.script)(idx, &body);
+    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
+}
+
+async fn spawn_mock_llm(
+    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let state = MockState {
+        calls: Arc::new(AtomicUsize::new(0)),
+        recorded: recorded.clone(),
+        script: Arc::new(script),
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(mock_handler))
+        .with_state(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), recorded)
+}
+
+fn sse_text(text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 } })
+    )
+}
+
+fn sse_tool(id: &str, name: &str, args: Value) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
+    )
+}
+
+fn mock_descriptor(base_url: String) -> BackendDescriptor {
+    BackendDescriptor {
+        kind: BackendKind::Remote,
+        capability_tier: ModelCapabilityTier::Medium,
+        base_url,
+        api_key: None,
+        api_key_error: None,
+        model_id: "mock-chat-model".into(),
+        calibration_key: Some("mock-chat".into()),
+        context_size: 65_536,
+        vision: false,
+        qwen_tuning: false,
+        sampling_family: None,
+        discovered_sampling: None,
+        reasoning_mode: ReasoningMode::None,
+        reasoning_supported: false,
+        reasoning_effort: None,
+        allow_parallel: true,
+        parallel_slots: Some(4),
+        lane_model: None,
+    }
+}
+
+struct TestExternalDelegate;
+
+#[async_trait]
+impl ExternalToolDelegate for TestExternalDelegate {
+    fn supports(&self, tool_name: &str) -> bool {
+        tool_name == "run_python" || tool_name == "build_pptx"
+    }
+
+    async fn execute(
+        &self,
+        _session_id: &str,
+        tool_name: &str,
+        args: Value,
+        _cancel: CancellationToken,
+    ) -> Result<ToolOutput, String> {
+        Ok(ToolOutput::ok(format!("ext({tool_name}): {args}")))
+    }
+}
+
+struct TestInteractionDelegate {
+    previews: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl InteractionDelegate for TestInteractionDelegate {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Ok(format!("User answered: {}", req.question))
+    }
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+    async fn show_preview(&self, req: PreviewRequest) -> Result<(), String> {
+        self.previews.lock().unwrap().push(req.title);
+        Ok(())
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _req: FileConflictRequest,
+        _cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::Overwrite)
+    }
+    async fn propose_job(
+        &self,
+        _req: JobProposalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+#[tokio::test]
+async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, body| {
+        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
+        if sys.contains("Extract durable personal facts") {
+            return sse_text(r#"[{"content":"User builds Rust desktop apps","category":"fact"}]"#);
+        }
+        match idx {
+            0 => sse_tool("c1", "run_python", json!({ "code": "print('chart')" })),
+            1 => sse_tool("c2", "ask_user_question", json!({ "question": "Color?" })),
+            _ => sse_text("All done with your chart!"),
+        }
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("chat.db")).unwrap());
+    db.insert_memory(
+        "User prefers dark mode charts",
+        "preference",
+        &[],
+        "none",
+        None,
+        "manual",
+        100,
+    )
+    .unwrap();
+
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let previews = Arc::new(Mutex::new(Vec::new()));
+    core.set_external_delegate(Some(Arc::new(TestExternalDelegate)));
+    core.set_desktop_interaction_delegate(Some(Arc::new(TestInteractionDelegate {
+        previews: previews.clone(),
+    })));
+
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    let ack = svc
+        .send_turn(
+            ChatSendTurnRequest {
+                conversation_id: "conv-1".into(),
+                content: "Make a dark mode chart".into(),
+                workdir: None,
+                thinking_enabled: Some(false),
+                reasoning_effort: None,
+                custom_instructions: None,
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(ack.conversation_id, "conv-1");
+
+    // Wait for assistant message to be committed.
+    for _ in 0..100 {
+        let conv = db.get_conversation("conv-1").unwrap();
+        if conv.messages.iter().any(|m| m.role == "assistant") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let conv = db.get_conversation("conv-1").unwrap();
+    assert_eq!(conv.messages.len(), 2);
+    assert_eq!(conv.messages[1].content, "All done with your chart!");
+
+    // Verify recalled memory was injected into system prompt on first call.
+    let first_sys = recorded.lock().unwrap()[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(first_sys.contains("User prefers dark mode charts"));
+
+    // Verify TurnComplete event fired.
+    let mut saw_complete = false;
+    while let Some(ev) = rx.try_recv() {
+        if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "conv-1")
+        {
+            saw_complete = true;
+        }
+    }
+    assert!(saw_complete);
+}
+
+#[tokio::test]
+async fn compaction_and_memory_extraction_persist_to_sqlite() {
+    let (base_url, _) = spawn_mock_llm(|_, body| {
+        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
+        if sys.contains("Extract durable personal facts") {
+            sse_text(r#"[{"content":"Uses Arch Linux","category":"fact"}]"#)
+        } else {
+            sse_text("Summary of earlier turns.")
+        }
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("compact.db")).unwrap());
+    db.create_conversation("conv-c", "Compact test").unwrap();
+    for i in 0..10 {
+        db.save_message(
+            "conv-c",
+            "user",
+            &format!("u{i} {}", "a".repeat(200)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.save_message(
+            "conv-c",
+            "assistant",
+            &format!("a{i} {}", "b".repeat(200)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let desc = mock_descriptor(base_url);
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(desc.clone()));
+
+    let summary = svc.compact_conversation("conv-c").await.unwrap();
+    assert!(summary.contains("Summary of earlier turns."));
+    let conv = db.get_conversation("conv-c").unwrap();
+    assert_eq!(conv.messages[0].role, "system");
+    assert!(conv.messages.len() < 20);
+
+    let inserted = extract_and_store_memories(
+        &core,
+        "conv-c",
+        "User: I run Arch Linux on my workstation.",
+        desc,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(inserted, 1);
+    let mems = db.list_memories(0, 20, None).unwrap();
+    assert!(mems.iter().any(|m| m.content == "Uses Arch Linux"));
+}

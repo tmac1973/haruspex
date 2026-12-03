@@ -94,6 +94,7 @@
 	import { page } from '$app/state';
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { onMount, tick, untrack } from 'svelte';
+	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
 	import { syncRemoteServer } from '#lib/remote/service.ts';
 	import '#lib/styles/app.css';
 	import { startEngine } from '#lib/engine/index.ts';
@@ -256,6 +257,7 @@
 	// Other clients' way into this window's Code sessions (plan/archive/remote-api/).
 	// Does nothing outside the main and Code windows, or while Rust has it off.
 	onMount(() => void startEngine());
+	onMount(() => void initWebviewExecutor());
 
 	// Bring up the user's MCP servers in the background. Their tools only exist
 	// in the registry while a server is running, so nothing starting them meant
