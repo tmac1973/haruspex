@@ -67,9 +67,6 @@ mod remote;
 mod rerank;
 mod rpc_manifest;
 mod runtimes;
-mod sandbox_fetch;
-mod sandbox_save;
-mod sandbox_sync;
 mod screen_service;
 mod secrets;
 mod server;
@@ -141,19 +138,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(image_cache::protocol::webview_plugin())
-        // Custom scheme backing the Python sandbox's synchronous HTTP
-        // (requests / urllib via pyodide-http's XMLHttpRequest transport).
-        // The worker rewrites cross-origin XHRs onto this scheme; the
-        // handler fetches via reqwest (no browser CORS). See sandbox_fetch.
-        .register_asynchronous_uri_scheme_protocol("haruspexfetch", |ctx, request, responder| {
-            let net = ctx
-                .app_handle()
-                .state::<sandbox_fetch::SandboxNet>()
-                .current();
-            tauri::async_runtime::spawn(async move {
-                responder.respond(sandbox_fetch::handle_fetch_scheme(request, net).await);
-            });
-        })
         // Serves cached chat images by content hash. Registered as a scheme
         // rather than handed over IPC as data: URLs so a long conversation's
         // images stream from disk instead of sitting in webview memory. See
@@ -239,6 +223,14 @@ pub fn run() {
             let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
                 std::sync::Arc::new(PowerInhibitor::new()),
             ));
+            let mut python_cfg =
+                haruspex_core::tools::native::python::PythonSandboxConfig::for_data_dir(&data_dir);
+            python_cfg.uv_path = runtimes::uv_path().ok();
+            let core_python: std::sync::Arc<
+                dyn haruspex_core::tools::native::python::PythonSandboxRunner,
+            > = std::sync::Arc::new(
+                haruspex_core::tools::native::python::UvPythonSandboxRunner::new(python_cfg),
+            );
             let core_facade = std::sync::Arc::new(haruspex_core::HaruspexCore::new(
                 haruspex_core::HaruspexCoreConfig {
                     db: std::sync::Arc::new(database.clone()),
@@ -251,6 +243,7 @@ pub fn run() {
                     redactor: core_redactor,
                     screen: std::sync::Arc::new(screen_service::TauriScreenCaptureService),
                     keep_awake: core_keep_awake,
+                    python: Some(core_python),
                     tools: None,
                 },
             ));
@@ -509,7 +502,6 @@ pub fn run() {
             }
         })
         .manage(LlamaServer::new())
-        .manage(sandbox_fetch::SandboxNet::default())
         .manage(artifact_frame::ArtifactFrames::default())
         .manage(preview::PreviewServer::default())
         // Nothing starts here: the image engine spawns on demand only.
@@ -558,6 +550,8 @@ pub fn run() {
             chat_commands::notebook_chat_send,
             chat_commands::core_external_tool_reply,
             chat_commands::core_interaction_reply,
+            chat_commands::core_run_python,
+            chat_commands::core_reset_python,
             shell_commands::shell_send_turn,
             shell_commands::shell_cancel_turn,
             code_commands::code_send_turn,
@@ -1081,14 +1075,9 @@ pub fn run() {
             fs_tools::path::fs_find_available_path,
             lint::fs_lint_python,
             lint::lint_python_source,
-            sandbox_fetch::sandbox_fetch,
-            sandbox_fetch::sandbox_set_network,
             artifact_frame::artifact_register,
             preview::preview_serve,
             preview::preview_stop,
-            sandbox_save::sandbox_save,
-            sandbox_save::sandbox_delete_in_workdir,
-            sandbox_sync::sandbox_sync_workdir,
             integrations::email::commands::email_list_providers,
             integrations::email::commands::email_test_connection,
             integrations::email::commands::email_list_recent,

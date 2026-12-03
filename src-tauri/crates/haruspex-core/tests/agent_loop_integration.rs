@@ -193,7 +193,7 @@ struct MockExternalDelegate;
 #[async_trait]
 impl ExternalToolDelegate for MockExternalDelegate {
     fn supports(&self, tool_name: &str) -> bool {
-        tool_name == "run_python"
+        tool_name == "build_pptx"
     }
 
     async fn execute(
@@ -203,8 +203,12 @@ impl ExternalToolDelegate for MockExternalDelegate {
         args: Value,
         _cancel: CancellationToken,
     ) -> Result<ToolOutput, String> {
-        let code = args.get("code").and_then(|v| v.as_str()).unwrap_or("");
-        Ok(ToolOutput::ok(format!("py_stdout: {code}")))
+        let title = args
+            .get("spec")
+            .and_then(|v| v.get("title"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        Ok(ToolOutput::ok(format!("pptx_ok: {title}")))
     }
 }
 
@@ -596,7 +600,11 @@ async fn concurrent_turns_isolate_interaction_delegates_and_external_delegate_ru
             if body["messages"][0]["content"] == "python" {
                 (
                     StatusCode::OK,
-                    sse_tool_calls(&[("cp", "run_python", json!({ "code": "print(42)" }))]),
+                    sse_tool_calls(&[(
+                        "cp",
+                        "build_pptx",
+                        json!({ "spec": { "title": "deck42" } }),
+                    )]),
                 )
             } else {
                 let q = body["messages"][0]["content"].as_str().unwrap_or("q");
@@ -679,5 +687,5 @@ async fn concurrent_turns_isolate_interaction_delegates_and_external_delegate_ru
     let (r1, r2, r3) = tokio::join!(t1, t2, t3);
     assert_eq!(r1.unwrap().final_answer, "answer-from-A:qA");
     assert_eq!(r2.unwrap().final_answer, "answer-from-B:qB");
-    assert_eq!(r3.unwrap().final_answer, "py_stdout: print(42)");
+    assert_eq!(r3.unwrap().final_answer, "pptx_ok: deck42");
 }

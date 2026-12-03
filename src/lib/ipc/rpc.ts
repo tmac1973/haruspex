@@ -33,6 +33,8 @@ import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
+import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
+import type { CoreRunPythonArgs } from '#lib/ipc/gen/CoreRunPythonArgs.ts';
 import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
 import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
 import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
@@ -53,6 +55,7 @@ import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStart
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
+import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
@@ -140,6 +143,12 @@ export const rpc = {
 	},
 	core_interaction_reply(args: CoreInteractionReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.core_interaction_reply, { ...args });
+	},
+	core_reset_python(args: CoreResetPythonArgs): Promise<void> {
+		return callRpc<void>(IPC.core_reset_python, { ...args });
+	},
+	core_run_python(args: CoreRunPythonArgs): Promise<PythonExecutionResult> {
+		return callRpc<PythonExecutionResult>(IPC.core_run_python, { ...args });
 	},
 	db_clear_all_conversations(): Promise<void> {
 		return callRpc<void>(IPC.db_clear_all_conversations);

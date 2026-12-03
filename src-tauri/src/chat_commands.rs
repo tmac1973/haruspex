@@ -71,3 +71,30 @@ pub fn core_interaction_reply(
 ) -> Result<bool, String> {
     Ok(delegate.resolve(&request_id, ok, payload, error))
 }
+
+#[tauri::command]
+pub async fn core_run_python(
+    core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
+    session_id: String,
+    code: String,
+    workdir: Option<String>,
+    timeout_secs: Option<u64>,
+    allow_network: Option<bool>,
+) -> Result<haruspex_core::tools::native::python::PythonExecutionResult, String> {
+    let req = haruspex_core::tools::native::python::PythonExecutionRequest {
+        session_id,
+        code,
+        workdir,
+        timeout_secs,
+        allow_network: allow_network.unwrap_or(false),
+    };
+    core.run_python(req).await
+}
+
+#[tauri::command]
+pub async fn core_reset_python(
+    core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
+    session_id: String,
+) -> Result<(), String> {
+    core.python.reset_session(&session_id).await
+}

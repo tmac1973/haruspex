@@ -18,7 +18,10 @@ use crate::inference_queue::InferenceQueue;
 use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
-use crate::tools::native::default_tool_registry;
+use crate::tools::native::default_tool_registry_with_python;
+use crate::tools::native::python::{
+    PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
+};
 use crate::tools::{
     ExternalToolDelegate, InteractionDelegate, NoopScreenCaptureService, ScreenCaptureService,
     ToolRegistry,
@@ -34,6 +37,7 @@ pub struct HaruspexCoreConfig {
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
+    pub python: Option<Arc<dyn PythonSandboxRunner>>,
     pub tools: Option<ToolRegistry>,
 }
 
@@ -49,6 +53,7 @@ impl HaruspexCoreConfig {
             redactor: SecretRedactor::new(),
             screen: Arc::new(NoopScreenCaptureService),
             keep_awake: Arc::new(NoopKeepAwakeGuard),
+            python: None,
             tools: None,
         }
     }
@@ -67,6 +72,7 @@ pub struct HaruspexCore {
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
+    pub python: Arc<dyn PythonSandboxRunner>,
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
@@ -74,9 +80,22 @@ pub struct HaruspexCore {
 
 impl HaruspexCore {
     pub fn new(cfg: HaruspexCoreConfig) -> Self {
+        let python_data_dir = cfg
+            .models_dir
+            .parent()
+            .unwrap_or(&cfg.models_dir)
+            .to_path_buf();
+        let python: Arc<dyn PythonSandboxRunner> = cfg.python.unwrap_or_else(|| {
+            Arc::new(UvPythonSandboxRunner::new(
+                PythonSandboxConfig::for_data_dir(&python_data_dir),
+            ))
+        });
         let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
         let inference = InferenceClient::new(cfg.redactor.clone());
-        let tools = Arc::new(cfg.tools.unwrap_or_else(default_tool_registry));
+        let tools = Arc::new(
+            cfg.tools
+                .unwrap_or_else(|| default_tool_registry_with_python(python.clone())),
+        );
         Self {
             db: cfg.db,
             models,
@@ -88,10 +107,21 @@ impl HaruspexCore {
             redactor: cfg.redactor,
             screen: cfg.screen,
             keep_awake: cfg.keep_awake,
+            python,
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),
         }
+    }
+
+    /// Execute Python code through the configured host-side sandbox runner.
+    pub async fn run_python(
+        &self,
+        req: crate::tools::native::python::PythonExecutionRequest,
+    ) -> Result<crate::tools::native::python::PythonExecutionResult, String> {
+        self.python
+            .run(req, &self.redactor, CancellationToken::new())
+            .await
     }
 
     pub fn set_external_delegate(&self, delegate: Option<Arc<dyn ExternalToolDelegate>>) {

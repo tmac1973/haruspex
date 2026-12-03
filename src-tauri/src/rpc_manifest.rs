@@ -21,6 +21,7 @@ use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk}
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
+use haruspex_core::tools::native::python::PythonExecutionResult;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -589,6 +590,24 @@ pub struct CodeSubtaskIdArgs {
     pub subtask_id: String,
 }
 
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreRunPythonArgs {
+    pub session_id: String,
+    pub code: String,
+    pub workdir: Option<String>,
+    pub timeout_secs: Option<f64>,
+    pub allow_network: Option<bool>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreResetPythonArgs {
+    pub session_id: String,
+}
+
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -641,6 +660,8 @@ typed_commands! {
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
+    core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;
+    core_reset_python(CoreResetPythonArgs) -> ();
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;

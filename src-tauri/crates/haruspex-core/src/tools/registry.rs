@@ -275,42 +275,9 @@ impl ToolRegistry {
     }
 }
 
-/// Register the standard external WebView-hosted tool schemas (`run_python`, etc.).
+/// Register the standard Desktop-only external WebView-hosted tool schemas
+/// (`build_pptx`, `build_docx`, `build_odt`, `render_3d_preview`).
 pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
-    registry.register_external_schema(
-        ToolDefinition::function(
-            "run_python",
-            "Execute Python code in the local Pyodide sandbox and return stdout/stderr and charts.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "code": { "type": "string", "description": "Python source code to execute" }
-                },
-                "required": ["code"]
-            }),
-        ),
-        ToolMeta {
-            name: "run_python".into(),
-            family: "python".into(),
-            deferred_on_lean: false,
-            covering_skill: None,
-            parallel_safe: false,
-        },
-    );
-    registry.register_external_schema(
-        ToolDefinition::function(
-            "reset_python",
-            "Reset the local Pyodide sandbox interpreter state.",
-            json!({ "type": "object", "properties": {} }),
-        ),
-        ToolMeta {
-            name: "reset_python".into(),
-            family: "python".into(),
-            deferred_on_lean: true,
-            covering_skill: None,
-            parallel_safe: false,
-        },
-    );
     for (name, desc, skill) in [
         (
             "build_pptx",

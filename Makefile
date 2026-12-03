@@ -25,10 +25,6 @@ ensure-resource-dirs:
 		touch src-tauri/binaries/espeak-ng-data/lang/placeholder/.placeholder; \
 	fi
 
-.PHONY: ensure-pyodide
-ensure-pyodide: ## Vendor the Pyodide runtime + wheels into static/pyodide/
-	@./scripts/fetch-pyodide.sh
-
 .PHONY: ensure-ruff
 ensure-ruff: ## Download the ruff Python-linter sidecar when missing
 	@./scripts/fetch-ruff.sh --target $(TARGET)
@@ -92,7 +88,7 @@ ensure-web-client: ensure-node-modules ## Build the web client (Settings → Rem
 	fi
 
 .PHONY: app
-app: ensure-resource-dirs ensure-pyodide ## Build the Tauri app (requires sidecars)
+app: ensure-resource-dirs ## Build the Tauri app (requires sidecars)
 	npm ci
 ifeq ($(OS),Windows_NT)
 	source scripts/msvc-path-fix.sh && npm run tauri build -- --bundles nsis,msi $(TAURI_ARGS)
@@ -139,7 +135,7 @@ ensure-sidecars: ## Rebuild sidecars only when missing or their pinned version c
 	fi
 
 .PHONY: dev
-dev: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-node ensure-uv ensure-pyodide ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
+dev: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-node ensure-uv ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
 	GDK_BACKEND=x11 npm run tauri dev; stty sane
 
 # The two check-*.mjs guards mirror the frontend CI job. They used to run ONLY
