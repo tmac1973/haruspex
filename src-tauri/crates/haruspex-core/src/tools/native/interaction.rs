@@ -1,10 +1,14 @@
 //! Native interactive and host-capability tools (`ask_user_question`, `capture_screen`).
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput, UserQuestionRequest};
-use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
+use crate::tools::registry::{
+    NativeTool, ShellPtyExecutor, ToolDefinition, ToolExecContext, ToolMeta,
+};
 
 pub struct AskUserQuestionTool;
 
@@ -117,7 +121,219 @@ impl NativeTool for CaptureScreenTool {
     }
 }
 
-/// Native `run_command` tool for Shell turns, gated by `InteractionDelegate::request_approval`.
+/// Return true if a shell command is potentially destructive, privileged, or mutating
+/// and therefore requires explicit user approval before running in an interactive Shell PTY.
+pub fn is_risky_shell_command(cmd: &str) -> bool {
+    let lower = cmd.to_lowercase();
+    if lower.contains('>')
+        || lower.contains("| sh")
+        || lower.contains("| bash")
+        || lower.contains("| zsh")
+        || lower.contains("|sh")
+        || lower.contains("|bash")
+    {
+        return true;
+    }
+    const RISKY_TOKENS: &[&str] = &[
+        "sudo",
+        "su",
+        "doas",
+        "rm",
+        "rmdir",
+        "dd",
+        "mkfs",
+        "fdisk",
+        "parted",
+        "wipefs",
+        "shutdown",
+        "reboot",
+        "poweroff",
+        "halt",
+        "kill",
+        "pkill",
+        "killall",
+        "chmod",
+        "chown",
+        "chgrp",
+        "mv",
+        "cp",
+        "truncate",
+        "shred",
+        "tee",
+        "systemctl",
+        "service",
+        "apt",
+        "apt-get",
+        "dnf",
+        "yum",
+        "pacman",
+        "yay",
+        "paru",
+        "brew",
+        "zypper",
+        "nix-env",
+        "nixos-rebuild",
+        "mount",
+        "umount",
+        "iptables",
+        "ufw",
+        "firewall-cmd",
+    ];
+    for seg in lower.split([';', '|', '&', '\n']) {
+        let mut words = seg.split_whitespace();
+        let Some(first) = words.next() else {
+            continue;
+        };
+        let bin = first.rsplit('/').next().unwrap_or(first);
+        if RISKY_TOKENS.contains(&bin) {
+            return true;
+        }
+        if bin == "sed" && seg.contains(" -i") {
+            return true;
+        }
+        if bin == "git" {
+            if let Some(sub) = words.next() {
+                if matches!(
+                    sub,
+                    "push" | "reset" | "clean" | "checkout" | "rebase" | "merge" | "commit"
+                ) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Execute `run_command` in the live interactive PTY when attached (prompting only for
+/// risky/mutating commands), or fall back to an approval-gated background subprocess.
+pub async fn execute_shell_command(
+    args: Value,
+    ctx: &ToolExecContext,
+    pty_executor: Option<Arc<dyn ShellPtyExecutor>>,
+) -> ToolOutput {
+    let cmd = match args.get("command").and_then(|v| v.as_str()) {
+        Some(c) if !c.trim().is_empty() => c.trim().to_string(),
+        _ => return ToolOutput::err("Error: missing required argument 'command'"),
+    };
+
+    let live_pty = pty_executor.zip(ctx.session_id.parse::<u32>().ok());
+    let needs_approval = match &live_pty {
+        Some(_) => is_risky_shell_command(&cmd),
+        None => true,
+    };
+
+    if needs_approval {
+        let decision = ctx
+            .interaction
+            .request_approval(
+                ApprovalRequest {
+                    session_id: ctx.session_id.clone(),
+                    kind: "shell_command".into(),
+                    title: "Run shell command".into(),
+                    detail: cmd.clone(),
+                    payload: json!({ "command": cmd }),
+                },
+                ctx.cancel.clone(),
+            )
+            .await;
+
+        match decision {
+            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Denied { reason }) => {
+                return ToolOutput::err(format!(
+                    "Command denied by user{}",
+                    reason.map(|r| format!(": {r}")).unwrap_or_default()
+                ));
+            }
+            Ok(ApprovalDecision::TimedOut) => {
+                return ToolOutput::err("Command approval timed out");
+            }
+            Err(e) => return ToolOutput::err(format!("Approval error: {e}")),
+        }
+    }
+
+    if let Some((exec, pty_id)) = live_pty {
+        return match exec.run_in_pty(pty_id, &cmd, ctx.cancel.clone()).await {
+            Ok(raw) => {
+                let scrubbed = ctx.redactor.redact(&raw);
+                let truncated =
+                    crate::text_util::truncate_with_note(&scrubbed, 16_000).unwrap_or(scrubbed);
+                ToolOutput::ok(if truncated.trim().is_empty() {
+                    "(no output)".into()
+                } else {
+                    truncated
+                })
+            }
+            Err(e) => ToolOutput::err(format!("Failed to run command in terminal: {e}")),
+        };
+    }
+
+    let mut command = {
+        #[cfg(windows)]
+        {
+            let mut c = tokio::process::Command::new("cmd");
+            c.arg("/C").arg(&cmd);
+            c
+        }
+        #[cfg(not(windows))]
+        {
+            let mut c = tokio::process::Command::new("sh");
+            c.arg("-c").arg(&cmd);
+            c
+        }
+    };
+    if let Some(wd) = &ctx.workdir {
+        if wd.is_dir() {
+            command.current_dir(wd);
+        }
+    }
+    command.kill_on_drop(true);
+    let out_res = tokio::select! {
+        _ = ctx.cancel.cancelled() => {
+            return ToolOutput::err("Command cancelled");
+        }
+        res = tokio::time::timeout(std::time::Duration::from_secs(60), command.output()) => res,
+    };
+    match out_res {
+        Ok(Ok(output)) => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let mut combined = String::new();
+            if !stdout.is_empty() {
+                combined.push_str(&stdout);
+            }
+            if !stderr.is_empty() {
+                if !combined.is_empty() {
+                    combined.push('\n');
+                }
+                combined.push_str("stderr:\n");
+                combined.push_str(&stderr);
+            }
+            let scrubbed = ctx.redactor.redact(&combined);
+            let truncated =
+                crate::text_util::truncate_with_note(&scrubbed, 16_000).unwrap_or(scrubbed);
+            if output.status.success() {
+                ToolOutput::ok(if truncated.is_empty() {
+                    "(no output)".into()
+                } else {
+                    truncated
+                })
+            } else {
+                let code = output.status.code().unwrap_or(-1);
+                ToolOutput::err(if truncated.is_empty() {
+                    format!("Command exited with code {code}")
+                } else {
+                    format!("Command exited with code {code}:\n{truncated}")
+                })
+            }
+        }
+        Ok(Err(e)) => ToolOutput::err(format!("Failed to run command: {e}")),
+        Err(_) => ToolOutput::err("Command timed out after 60s"),
+    }
+}
+
+/// Native `run_command` tool for Shell turns, executing in the live interactive PTY when attached.
 pub struct ShellRunCommandTool;
 
 #[async_trait]
@@ -125,7 +341,7 @@ impl NativeTool for ShellRunCommandTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "run_command",
-            "Run a shell command in the active working directory after user approval.",
+            "Run a shell command in the active interactive terminal.",
             json!({
                 "type": "object",
                 "properties": {
@@ -147,95 +363,6 @@ impl NativeTool for ShellRunCommandTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let cmd = match args.get("command").and_then(|v| v.as_str()) {
-            Some(c) if !c.trim().is_empty() => c.trim().to_string(),
-            _ => return ToolOutput::err("Error: missing required argument 'command'"),
-        };
-        let decision = ctx
-            .interaction
-            .request_approval(
-                ApprovalRequest {
-                    session_id: ctx.session_id.clone(),
-                    kind: "shell_command".into(),
-                    title: "Run shell command".into(),
-                    detail: cmd.clone(),
-                    payload: json!({ "command": cmd }),
-                },
-                ctx.cancel.clone(),
-            )
-            .await;
-
-        match decision {
-            Ok(ApprovalDecision::Approved) => {
-                let mut command = {
-                    #[cfg(windows)]
-                    {
-                        let mut c = tokio::process::Command::new("cmd");
-                        c.arg("/C").arg(&cmd);
-                        c
-                    }
-                    #[cfg(not(windows))]
-                    {
-                        let mut c = tokio::process::Command::new("sh");
-                        c.arg("-c").arg(&cmd);
-                        c
-                    }
-                };
-                if let Some(wd) = &ctx.workdir {
-                    if wd.is_dir() {
-                        command.current_dir(wd);
-                    }
-                }
-                command.kill_on_drop(true);
-                let out_res = tokio::select! {
-                    _ = ctx.cancel.cancelled() => {
-                        return ToolOutput::err("Command cancelled");
-                    }
-                    res = tokio::time::timeout(std::time::Duration::from_secs(60), command.output()) => res,
-                };
-                match out_res {
-                    Ok(Ok(output)) => {
-                        let stdout = String::from_utf8_lossy(&output.stdout);
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        let mut combined = String::new();
-                        if !stdout.is_empty() {
-                            combined.push_str(&stdout);
-                        }
-                        if !stderr.is_empty() {
-                            if !combined.is_empty() {
-                                combined.push('\n');
-                            }
-                            combined.push_str("stderr:\n");
-                            combined.push_str(&stderr);
-                        }
-                        let scrubbed = ctx.redactor.redact(&combined);
-                        let truncated = crate::text_util::truncate_with_note(&scrubbed, 16_000)
-                            .unwrap_or(scrubbed);
-                        if output.status.success() {
-                            ToolOutput::ok(if truncated.is_empty() {
-                                "(no output)".into()
-                            } else {
-                                truncated
-                            })
-                        } else {
-                            let code = output.status.code().unwrap_or(-1);
-                            ToolOutput::err(if truncated.is_empty() {
-                                format!("Command exited with code {code}")
-                            } else {
-                                format!("Command exited with code {code}:\n{truncated}")
-                            })
-                        }
-                    }
-                    Ok(Err(e)) => ToolOutput::err(format!("Failed to run command: {e}")),
-                    Err(_) => ToolOutput::err("Command timed out after 60s"),
-                }
-            }
-            Ok(ApprovalDecision::Denied { reason }) => ToolOutput::err(format!(
-                "Command denied by user{}",
-                reason.map(|r| format!(": {r}")).unwrap_or_default()
-            )),
-            Ok(ApprovalDecision::TimedOut) => ToolOutput::err("Command approval timed out"),
-            Err(e) => ToolOutput::err(format!("Approval error: {e}")),
-        }
+        execute_shell_command(args, ctx, None).await
     }
 }

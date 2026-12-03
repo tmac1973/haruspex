@@ -94,6 +94,18 @@ pub trait McpToolBridge: Send + Sync {
     async fn call_tool(&self, prefixed_name: &str, args: Value) -> ToolOutput;
 }
 
+/// Host-supplied bridge for executing a shell command inside a live interactive PTY
+/// so the user watches the command and its output in real time inside the Shell terminal.
+#[async_trait]
+pub trait ShellPtyExecutor: Send + Sync {
+    async fn run_in_pty(
+        &self,
+        pty_session_id: u32,
+        command: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, String>;
+}
+
 /// Mode profile controlling which tool families are offered on a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -130,12 +142,13 @@ impl Default for ToolPolicy {
     }
 }
 
-/// Central registry of native Rust tools, external tool schemas, and optional MCP bridge.
+/// Central registry of native Rust tools, external tool schemas, and optional MCP/PTY bridges.
 #[derive(Default)]
 pub struct ToolRegistry {
     native: BTreeMap<String, Arc<dyn NativeTool>>,
     external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
     mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
+    shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
 }
 
 impl ToolRegistry {
@@ -147,6 +160,16 @@ impl ToolRegistry {
         if let Ok(mut guard) = self.mcp.write() {
             *guard = Some(bridge);
         }
+    }
+
+    pub fn set_shell_pty_executor(&self, exec: Arc<dyn ShellPtyExecutor>) {
+        if let Ok(mut guard) = self.shell_pty.write() {
+            *guard = Some(exec);
+        }
+    }
+
+    pub fn shell_pty_executor(&self) -> Option<Arc<dyn ShellPtyExecutor>> {
+        self.shell_pty.read().ok().and_then(|g| g.clone())
     }
 
     fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
@@ -267,7 +290,14 @@ impl ToolRegistry {
     /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
     /// scrubbing any leaked secrets from the output via `ctx.redactor`.
     pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let mut output = if let Some(tool) = self.native.get(name) {
+        let mut output = if name == "run_command" {
+            crate::tools::native::interaction::execute_shell_command(
+                args,
+                ctx,
+                self.shell_pty_executor(),
+            )
+            .await
+        } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
         } else if name.starts_with("mcp__") {
             if let Some(mcp) = self.mcp_bridge() {

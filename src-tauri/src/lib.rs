@@ -389,6 +389,11 @@ pub fn run() {
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_mcp_bridge(mcp_bridge.clone());
+            app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                .tools
+                .set_shell_pty_executor(std::sync::Arc::new(
+                    shell::remote_bridge::TauriShellPtyBridge::new(app.handle().clone()),
+                ));
             app.manage(mcp_bridge);
             app.manage(mcp_supervisor);
 

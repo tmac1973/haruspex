@@ -1,6 +1,10 @@
 //! Bridges `haruspex_core::http_api::ShellPtyBridge` to the host Tauri [`ShellManager`].
 
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
 use haruspex_core::http_api::ShellPtyBridge;
+use haruspex_core::tools::{CancellationToken, ShellPtyExecutor};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
@@ -207,5 +211,69 @@ impl ShellPtyBridge for TauriShellPtyBridge {
             _ => return Ok(None),
         };
         Ok(Some(val))
+    }
+}
+
+#[async_trait]
+impl ShellPtyExecutor for TauriShellPtyBridge {
+    async fn run_in_pty(
+        &self,
+        pty_session_id: u32,
+        command: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, String> {
+        let (prev_completed, prev_output) = {
+            let state = self.app.state::<ShellManager>();
+            state.with_session(pty_session_id, |s| {
+                let completed = s.completed_command_total();
+                let out = s.output_bytes_total();
+                let line = format!("{command}\n");
+                s.write(line.as_bytes())?;
+                Ok((completed, out))
+            })?
+        };
+
+        let started = Instant::now();
+        let timeout = Duration::from_secs(30);
+        let mut last_bytes = prev_output;
+        let mut last_growth = Instant::now();
+
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => return Err("Command cancelled".into()),
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+
+            let state = self.app.state::<ShellManager>();
+            let poll = state.with_session(pty_session_id, |s| {
+                let completed = s.completed_command_total();
+                let cur_bytes = s.output_bytes_total();
+                if completed > prev_completed {
+                    let captured = s.capture_recent_commands_with_pending(1, 0);
+                    let text = captured
+                        .into_iter()
+                        .last()
+                        .map(|r| r.output)
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| s.output_text_since(prev_output, 16_384));
+                    return Ok(Some(text));
+                }
+                if cur_bytes > last_bytes {
+                    last_bytes = cur_bytes;
+                    last_growth = Instant::now();
+                }
+                if (last_bytes > prev_output
+                    && last_growth.elapsed() >= Duration::from_millis(1500))
+                    || started.elapsed() >= timeout
+                {
+                    return Ok(Some(s.output_text_since(prev_output, 16_384)));
+                }
+                Ok(None)
+            })?;
+
+            if let Some(output) = poll {
+                return Ok(output);
+            }
+        }
     }
 }

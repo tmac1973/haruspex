@@ -72,6 +72,13 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
         "code_glob".to_string(),
         "haruspex_docs".to_string(),
         "ask_user_question".to_string(),
+        "notebook_list".to_string(),
+        "notebook_read".to_string(),
+        "notebook_search".to_string(),
+        "notebook_create".to_string(),
+        "notebook_add_card".to_string(),
+        "notebook_edit_card".to_string(),
+        "notebook_delete_card".to_string(),
     ]);
     if full_access {
         allow.insert("run_command".into());
