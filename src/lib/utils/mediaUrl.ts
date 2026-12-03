@@ -30,14 +30,17 @@ export interface MediaUrls {
 export function mediaUrls(
 	scheme: string,
 	webRoute: string,
-	{ acceptWebRoute = false } = {}
+	{
+		acceptWebRoute = false,
+		extraWebRoutes = []
+	}: { acceptWebRoute?: boolean; extraWebRoutes?: string[] } = {}
 ): MediaUrls {
 	const tauriBase = customSchemeBase(scheme);
 	const forms = [`${scheme}://localhost/`, `http://${scheme}.localhost/`];
 	const quote = (s: string) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 	const either = (list: string[]) => new RegExp(`^(?:${list.map(quote).join('|')})([0-9a-f]{64})$`);
 	const pattern = either(forms);
-	const accepted = acceptWebRoute ? either([...forms, webRoute]) : pattern;
+	const accepted = acceptWebRoute ? either([...forms, webRoute, ...extraWebRoutes]) : pattern;
 	return {
 		pattern,
 		src: (hash) => {

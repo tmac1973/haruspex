@@ -25,7 +25,6 @@ import { knownTrustedRoot } from '#lib/slash/slash.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { agentsMdPromptSection } from '#lib/skills/agentsMd.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
-import { invoke } from '@tauri-apps/api/core';
 import { isPtyBusy } from '#lib/stores/shellPtyBusy.svelte.ts';
 
 import {
