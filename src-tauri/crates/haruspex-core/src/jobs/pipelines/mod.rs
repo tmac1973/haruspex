@@ -115,6 +115,48 @@ impl PipelineContext {
             .map_err(|e| e.to_string())
     }
 
+    /// Execute an ephemeral agent turn scoped to a specific allowlist of tool names.
+    pub async fn run_turn_with_tools(
+        &self,
+        step_tag: &str,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+        max_iterations: u32,
+        tool_names: &[&str],
+    ) -> Result<String, String> {
+        let mut cfg = AgentTurnConfig::new(
+            format!("job-{}-run-{}", self.job.id, self.run_id),
+            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
+            self.descriptor.clone(),
+        );
+        cfg.profile = ToolModeProfile::Job;
+        cfg.workdir = self.workdir.clone();
+        cfg.max_iterations = max_iterations;
+        let allow: std::collections::HashSet<String> =
+            tool_names.iter().map(|s| (*s).to_string()).collect();
+        let policy = crate::tools::ToolPolicy {
+            tier: self.descriptor.capability_tier,
+            profile: ToolModeProfile::Job,
+            allowlist: Some(allow),
+            loaded_families: std::collections::HashSet::new(),
+            external_available: false,
+        };
+        cfg.override_tools = Some(self.core.tools.offered_definitions(&policy));
+
+        self.core
+            .run_ephemeral(
+                cfg,
+                system_prompt,
+                user_prompt,
+                self.interaction.clone(),
+                None,
+                self.cancel.clone(),
+            )
+            .await
+            .map(|r| r.final_answer)
+            .map_err(|e| e.to_string())
+    }
+
     /// Execute a single tool-less turn (used by JSON pickers like `email_digest` and `news_digest`).
     pub async fn run_toolless_turn(
         &self,

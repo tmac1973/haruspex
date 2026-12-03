@@ -186,6 +186,18 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             run_id: Some(ctx.run_id),
         });
 
+        // Read the full email body BEFORE moving the message out of INBOX,
+        // because `&cand.handle` is an INBOX UID that becomes invalid once moved.
+        let full_msg = ctx
+            .core
+            .email
+            .read_message(acct.clone(), &cand.handle)
+            .await
+            .unwrap_or_else(|e| {
+                log::warn!("email_research: failed to read message body before move: {e}");
+                cand.subject.clone()
+            });
+
         let moved = ctx
             .core
             .email
@@ -213,17 +225,18 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             clean_subject.clone()
         };
 
-        let full_msg = ctx
-            .core
-            .email
-            .read_message(acct.clone(), &cand.handle)
-            .await
-            .unwrap_or_else(|_| cand.subject.clone());
         let question = format!("Subject: {display_subject}\n\n{full_msg}");
 
         ctx.emit_progress(format!("Researching: {display_subject}"));
+        // Web-only tools (matches TS RESEARCH_TOOLS — never scans inbox or touches local files).
         let answer = ctx
-            .run_turn("answer", SYSTEM_PROMPT, question.clone(), 10)
+            .run_turn_with_tools(
+                "answer",
+                SYSTEM_PROMPT,
+                question.clone(),
+                10,
+                &["web_search", "fetch_url"],
+            )
             .await?;
 
         let reply_id = new_reply_message_id(&account_addr);
