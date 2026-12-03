@@ -150,15 +150,15 @@ fn redact_bearer_tokens(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if i + 7 <= bytes.len() && input[i..i + 7].eq_ignore_ascii_case("bearer ") {
+        if i + 7 <= bytes.len() && bytes[i..i + 7].eq_ignore_ascii_case(b"bearer ") {
             out.push_str(&input[i..i + 7]);
             i += 7;
             let start = i;
-            while i < bytes.len()
-                && !bytes[i].is_ascii_whitespace()
-                && !matches!(bytes[i], b'"' | b'\'' | b',' | b')' | b']' | b'}')
-            {
-                i += 1;
+            for ch in input[i..].chars() {
+                if ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ')' | ']' | '}') {
+                    break;
+                }
+                i += ch.len_utf8();
             }
             if i > start {
                 out.push_str(REDACTED);

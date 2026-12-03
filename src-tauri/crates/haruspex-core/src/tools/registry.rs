@@ -1,0 +1,357 @@
+//! Unified tool trait, registry, tier/deferred policy, and execution dispatch.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::db::Database;
+use crate::events::EventBus;
+use crate::inference::ModelCapabilityTier;
+use crate::secrets::SecretRedactor;
+use crate::tools::delegates::{
+    ExternalToolDelegate, InteractionDelegate, ScreenCaptureService, ToolOutput,
+};
+
+/// OpenAI-compatible tool schema sent in `chat/completions` requests.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolDefinition {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub function: ToolFunctionDef,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolFunctionDef {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+impl ToolDefinition {
+    pub fn function(
+        name: impl Into<String>,
+        description: impl Into<String>,
+        parameters: Value,
+    ) -> Self {
+        Self {
+            kind: "function".to_string(),
+            function: ToolFunctionDef {
+                name: name.into(),
+                description: description.into(),
+                parameters,
+            },
+        }
+    }
+}
+
+/// Execution context passed to every [`NativeTool::execute`] invocation.
+pub struct ToolExecContext {
+    pub session_id: String,
+    pub turn_id: String,
+    pub workdir: Option<PathBuf>,
+    pub db: Option<Arc<Database>>,
+    pub bus: EventBus,
+    pub redactor: SecretRedactor,
+    pub screen: Arc<dyn ScreenCaptureService>,
+    pub interaction: Arc<dyn InteractionDelegate>,
+    pub external: Option<Arc<dyn ExternalToolDelegate>>,
+    pub cancel: CancellationToken,
+}
+
+/// Metadata controlling how a tool is exposed across capability tiers and modes.
+#[derive(Clone, Debug)]
+pub struct ToolMeta {
+    pub name: String,
+    pub family: String,
+    /// If true, this tool is hidden behind `load_tools` / `use_tool` on small-lean tiers.
+    pub deferred_on_lean: bool,
+    /// Optional skill slug whose instructions should be preloaded alongside this family.
+    pub covering_skill: Option<String>,
+    /// True for read-only tools safe to execute in parallel batches.
+    pub parallel_safe: bool,
+}
+
+/// Native Rust tool executed directly inside `haruspex-core`.
+#[async_trait]
+pub trait NativeTool: Send + Sync {
+    fn definition(&self) -> ToolDefinition;
+    fn meta(&self) -> ToolMeta;
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput;
+}
+
+/// Mode profile controlling which tool families are offered on a turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolModeProfile {
+    Chat,
+    Code,
+    Shell,
+    Job,
+    Guest,
+}
+
+/// Policy inputs for selecting the active vs. deferred tool set for a turn.
+#[derive(Clone, Debug)]
+pub struct ToolPolicy {
+    pub tier: ModelCapabilityTier,
+    pub profile: ToolModeProfile,
+    /// Optional explicit allowlist of tool names (overrides profile defaults when `Some`).
+    pub allowlist: Option<HashSet<String>>,
+    /// Families already loaded via `load_tools` in this turn.
+    pub loaded_families: HashSet<String>,
+    /// True when an `ExternalToolDelegate` is connected (enables `run_python`, etc.).
+    pub external_available: bool,
+}
+
+impl Default for ToolPolicy {
+    fn default() -> Self {
+        Self {
+            tier: ModelCapabilityTier::Medium,
+            profile: ToolModeProfile::Chat,
+            allowlist: None,
+            loaded_families: HashSet::new(),
+            external_available: false,
+        }
+    }
+}
+
+/// Central registry of native Rust tools and external tool schemas.
+#[derive(Default)]
+pub struct ToolRegistry {
+    native: BTreeMap<String, Arc<dyn NativeTool>>,
+    external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
+}
+
+impl ToolRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register_native(&mut self, tool: Arc<dyn NativeTool>) {
+        let name = tool.meta().name.clone();
+        self.native.insert(name, tool);
+    }
+
+    pub fn register_external_schema(&mut self, def: ToolDefinition, meta: ToolMeta) {
+        self.external_schemas.insert(meta.name.clone(), (def, meta));
+    }
+
+    pub fn get_native(&self, name: &str) -> Option<Arc<dyn NativeTool>> {
+        self.native.get(name).cloned()
+    }
+
+    pub fn is_parallel_safe(&self, name: &str) -> bool {
+        if let Some(t) = self.native.get(name) {
+            return t.meta().parallel_safe;
+        }
+        if let Some((_, m)) = self.external_schemas.get(name) {
+            return m.parallel_safe;
+        }
+        false
+    }
+
+    pub fn all_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .native
+            .keys()
+            .chain(self.external_schemas.keys())
+            .cloned()
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Return the schemas offered directly to the model for `policy`.
+    /// Deferred tools on `SmallLean` (whose family isn't yet loaded) are omitted
+    /// from the direct tool list and reachable via `load_tools` / `use_tool`.
+    pub fn offered_definitions(&self, policy: &ToolPolicy) -> Vec<ToolDefinition> {
+        let mut out = Vec::new();
+        for tool in self.native.values() {
+            let meta = tool.meta();
+            if self.is_directly_offered(&meta, policy, false) {
+                out.push(tool.definition());
+            }
+        }
+        if policy.external_available {
+            for (def, meta) in self.external_schemas.values() {
+                if self.is_directly_offered(meta, policy, true) {
+                    out.push(def.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Return all tool definitions belonging to a deferred family (used by `load_tools`).
+    pub fn definitions_in_family(
+        &self,
+        family: &str,
+        external_available: bool,
+    ) -> Vec<ToolDefinition> {
+        let mut out = Vec::new();
+        for tool in self.native.values() {
+            if tool.meta().family == family {
+                out.push(tool.definition());
+            }
+        }
+        if external_available {
+            for (def, meta) in self.external_schemas.values() {
+                if meta.family == family {
+                    out.push(def.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Return distinct deferred family names and their covering skill (if any).
+    pub fn deferred_families(&self) -> BTreeMap<String, Option<String>> {
+        let mut map = BTreeMap::new();
+        for tool in self.native.values() {
+            let meta = tool.meta();
+            if meta.deferred_on_lean {
+                map.entry(meta.family).or_insert(meta.covering_skill);
+            }
+        }
+        for (_, meta) in self.external_schemas.values() {
+            if meta.deferred_on_lean {
+                map.entry(meta.family.clone())
+                    .or_insert_with(|| meta.covering_skill.clone());
+            }
+        }
+        map
+    }
+
+    /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
+    /// scrubbing any leaked secrets from the output via `ctx.redactor`.
+    pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let mut output = if let Some(tool) = self.native.get(name) {
+            tool.execute(args, ctx).await
+        } else if let Some(ext) = &ctx.external {
+            if ext.supports(name) {
+                match ext
+                    .execute(&ctx.session_id, name, args, ctx.cancel.clone())
+                    .await
+                {
+                    Ok(out) => out,
+                    Err(e) => ToolOutput::err(format!("Error: {e}")),
+                }
+            } else {
+                ToolOutput::err(format!("Error: Unknown tool '{name}'"))
+            }
+        } else {
+            ToolOutput::err(format!("Error: Unknown tool '{name}'"))
+        };
+
+        // Always scrub secrets before any tool result enters history, DB, or EventBus.
+        output.content = ctx.redactor.redact(&output.content);
+        output
+    }
+
+    fn is_directly_offered(&self, meta: &ToolMeta, policy: &ToolPolicy, _is_ext: bool) -> bool {
+        if let Some(allow) = &policy.allowlist {
+            if !allow.contains(&meta.name) {
+                return false;
+            }
+        }
+        if policy.profile == ToolModeProfile::Guest
+            && !matches!(meta.family.as_str(), "web" | "docs" | "core" | "deferred")
+        {
+            return false;
+        }
+        if policy.tier == ModelCapabilityTier::SmallLean
+            && meta.deferred_on_lean
+            && !policy.loaded_families.contains(&meta.family)
+        {
+            return false;
+        }
+        true
+    }
+}
+
+/// Register the standard external WebView-hosted tool schemas (`run_python`, etc.).
+pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "run_python",
+            "Execute Python code in the local Pyodide sandbox and return stdout/stderr and charts.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string", "description": "Python source code to execute" }
+                },
+                "required": ["code"]
+            }),
+        ),
+        ToolMeta {
+            name: "run_python".into(),
+            family: "python".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "reset_python",
+            "Reset the local Pyodide sandbox interpreter state.",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        ToolMeta {
+            name: "reset_python".into(),
+            family: "python".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+    for (name, desc, skill) in [
+        (
+            "build_pptx",
+            "Build a PowerPoint (.pptx) presentation from a slide spec.",
+            Some("slides"),
+        ),
+        (
+            "build_docx",
+            "Build a Word (.docx) document from structured blocks.",
+            Some("documents"),
+        ),
+        (
+            "build_odt",
+            "Build an OpenDocument (.odt) text document from structured blocks.",
+            Some("documents"),
+        ),
+        (
+            "render_3d_preview",
+            "Render a Three.js 3D preview image of a scene or model.",
+            Some("3d-models"),
+        ),
+    ] {
+        registry.register_external_schema(
+            ToolDefinition::function(
+                name,
+                desc,
+                json!({
+                    "type": "object",
+                    "properties": {
+                        "spec": { "type": "object", "description": "Structured builder specification" }
+                    },
+                    "required": ["spec"]
+                }),
+            ),
+            ToolMeta {
+                name: name.into(),
+                family: "office-3d".into(),
+                deferred_on_lean: true,
+                covering_skill: skill.map(String::from),
+                parallel_safe: false,
+            },
+        );
+    }
+}

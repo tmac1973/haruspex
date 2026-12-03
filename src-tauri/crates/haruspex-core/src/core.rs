@@ -1,0 +1,162 @@
+//! Top-level Tauri-free [`HaruspexCore`] facade owning all core services,
+//! tool registry, inference client/queue, event bus, secret store/redactor,
+//! and pluggable desktop delegate slots.
+
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+
+use tokio_util::sync::CancellationToken;
+
+use crate::agent::{
+    run_agent_loop, run_ephemeral_turn, AgentRuntime, AgentTurnConfig, AgentTurnResult,
+    ChatMessage, TokenCalibrationMap,
+};
+use crate::db::Database;
+use crate::events::EventBus;
+use crate::inference::{InferenceClient, InferenceError};
+use crate::inference_queue::InferenceQueue;
+use crate::models::ModelManager;
+use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
+use crate::tools::native::default_tool_registry;
+use crate::tools::{
+    ExternalToolDelegate, InteractionDelegate, NoopScreenCaptureService, ScreenCaptureService,
+    ToolRegistry,
+};
+
+/// Configuration passed when constructing [`HaruspexCore`].
+pub struct HaruspexCoreConfig {
+    pub db: Arc<Database>,
+    pub models_dir: PathBuf,
+    pub events: EventBus,
+    pub queue: Arc<InferenceQueue>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub redactor: SecretRedactor,
+    pub screen: Arc<dyn ScreenCaptureService>,
+    pub tools: Option<ToolRegistry>,
+}
+
+impl HaruspexCoreConfig {
+    /// Minimal headless configuration for unit/integration tests and daemons.
+    pub fn headless(db: Arc<Database>, models_dir: PathBuf) -> Self {
+        Self {
+            db,
+            models_dir,
+            events: EventBus::default(),
+            queue: Arc::new(InferenceQueue::new()),
+            secrets: Arc::new(MemorySecretStore::default()),
+            redactor: SecretRedactor::new(),
+            screen: Arc::new(NoopScreenCaptureService),
+            tools: None,
+        }
+    }
+}
+
+/// Top-level facade mounted as `Arc<HaruspexCore>` in Tauri managed state (desktop)
+/// or owned directly by headless daemons / tests.
+pub struct HaruspexCore {
+    pub db: Arc<Database>,
+    pub models: ModelManager,
+    pub events: EventBus,
+    pub queue: Arc<InferenceQueue>,
+    pub inference: InferenceClient,
+    pub tools: Arc<ToolRegistry>,
+    pub secrets: Arc<dyn SecretStore>,
+    pub redactor: SecretRedactor,
+    pub screen: Arc<dyn ScreenCaptureService>,
+    pub calibrations: TokenCalibrationMap,
+    desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
+    desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
+}
+
+impl HaruspexCore {
+    pub fn new(cfg: HaruspexCoreConfig) -> Self {
+        let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
+        let inference = InferenceClient::new(cfg.redactor.clone());
+        let tools = Arc::new(cfg.tools.unwrap_or_else(default_tool_registry));
+        Self {
+            db: cfg.db,
+            models,
+            events: cfg.events,
+            queue: cfg.queue,
+            inference,
+            tools,
+            secrets: cfg.secrets,
+            redactor: cfg.redactor,
+            screen: cfg.screen,
+            calibrations: TokenCalibrationMap::new(),
+            desktop_external: Arc::new(RwLock::new(None)),
+            desktop_interaction: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    pub fn set_external_delegate(&self, delegate: Option<Arc<dyn ExternalToolDelegate>>) {
+        if let Ok(mut guard) = self.desktop_external.write() {
+            *guard = delegate;
+        }
+    }
+
+    pub fn external_delegate(&self) -> Option<Arc<dyn ExternalToolDelegate>> {
+        self.desktop_external.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_desktop_interaction_delegate(&self, delegate: Option<Arc<dyn InteractionDelegate>>) {
+        if let Ok(mut guard) = self.desktop_interaction.write() {
+            *guard = delegate;
+        }
+    }
+
+    pub fn desktop_interaction_delegate(&self) -> Option<Arc<dyn InteractionDelegate>> {
+        self.desktop_interaction.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn agent_runtime(&self) -> AgentRuntime<'_> {
+        AgentRuntime {
+            client: &self.inference,
+            queue: &self.queue,
+            bus: &self.events,
+            redactor: &self.redactor,
+            registry: &self.tools,
+            calibrations: &self.calibrations,
+            screen: self.screen.clone(),
+            db: Some(self.db.clone()),
+        }
+    }
+
+    /// Run a full multi-round agent turn with an explicit per-turn `InteractionDelegate`.
+    pub async fn run_agent_turn(
+        &self,
+        config: AgentTurnConfig,
+        messages: Vec<ChatMessage>,
+        interaction: Arc<dyn InteractionDelegate>,
+        external_override: Option<Arc<dyn ExternalToolDelegate>>,
+        cancel: CancellationToken,
+    ) -> Result<AgentTurnResult, InferenceError> {
+        let external = external_override.or_else(|| self.external_delegate());
+        let runtime = self.agent_runtime();
+        run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
+    }
+
+    /// Run an ephemeral single-turn evaluation with an explicit per-turn `InteractionDelegate`.
+    pub async fn run_ephemeral(
+        &self,
+        config: AgentTurnConfig,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+        interaction: Arc<dyn InteractionDelegate>,
+        external_override: Option<Arc<dyn ExternalToolDelegate>>,
+        cancel: CancellationToken,
+    ) -> Result<AgentTurnResult, InferenceError> {
+        let external = external_override.or_else(|| self.external_delegate());
+        let runtime = self.agent_runtime();
+        run_ephemeral_turn(
+            config,
+            system_prompt,
+            user_prompt,
+            &runtime,
+            interaction,
+            external,
+            cancel,
+        )
+        .await
+    }
+}

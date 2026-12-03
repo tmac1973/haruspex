@@ -1,0 +1,278 @@
+//! Pluggable delegates for host-provided capabilities:
+//! - [`ExternalToolDelegate`]: WebView-hosted tools (`run_python`, `reset_python`,
+//!   `build_pptx`, `build_docx`, `build_odt`, `render_3d_preview`).
+//! - [`InteractionDelegate`]: per-turn interactive prompts, approvals, previews,
+//!   review editors, file-conflict resolution, and job proposals.
+//! - [`ScreenCaptureService`]: OS/window-dependent screen capture injected by
+//!   the desktop host (or a headless stub in tests/daemons).
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+/// Tools hosted outside Rust (e.g. Pyodide, JS office builders, Three.js 3D checks).
+pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
+    "run_python",
+    "reset_python",
+    "build_pptx",
+    "build_docx",
+    "build_odt",
+    "render_3d_preview",
+];
+
+/// Outcome of executing a tool (either native Rust or external delegate).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolOutput {
+    pub content: String,
+    #[serde(default)]
+    pub is_error: bool,
+    /// Optional image data URLs or cache URLs surfaced by the tool (e.g. screenshots, hero images).
+    #[serde(default)]
+    pub images: Vec<String>,
+    /// Optional hero/fetched image URLs from web reads, eligible for markdown rendering without `image_search`.
+    #[serde(default)]
+    pub fetched_image_urls: Vec<String>,
+    /// True when a web read was externally blocked (403/paywall) so stuckness ignores it.
+    #[serde(default)]
+    pub is_blocked_web_read: bool,
+}
+
+impl ToolOutput {
+    pub fn ok(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            is_error: false,
+            images: Vec::new(),
+            fetched_image_urls: Vec::new(),
+            is_blocked_web_read: false,
+        }
+    }
+
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            content: message.into(),
+            is_error: true,
+            images: Vec::new(),
+            fetched_image_urls: Vec::new(),
+            is_blocked_web_read: false,
+        }
+    }
+}
+
+/// Pluggable delegate for WebView-hosted tools (`run_python`, `build_pptx`, etc.).
+#[async_trait]
+pub trait ExternalToolDelegate: Send + Sync {
+    /// Returns true if this delegate handles `tool_name`.
+    fn supports(&self, tool_name: &str) -> bool;
+
+    /// Execute `tool_name` with JSON `args` for `session_id`.
+    async fn execute(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        args: Value,
+        cancel: CancellationToken,
+    ) -> Result<ToolOutput, String>;
+}
+
+/// Structured user question payload for `ask_user_question`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserQuestionRequest {
+    pub session_id: String,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub multi_select: bool,
+}
+
+/// Structured approval request (e.g. shell command, email send, destructive action).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ApprovalRequest {
+    pub session_id: String,
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    #[serde(default)]
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovalDecision {
+    Approved,
+    Denied { reason: Option<String> },
+    TimedOut,
+}
+
+/// Request to show a rich preview (HTML, PDF, 3D model, image) to the user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PreviewRequest {
+    pub session_id: String,
+    pub kind: String,
+    pub title: String,
+    pub path_or_url: String,
+}
+
+/// Request to open an interactive review editor (e.g. email draft, document diff).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewEditorRequest {
+    pub session_id: String,
+    pub kind: String,
+    pub payload: Value,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReviewEditorResponse {
+    pub accepted: bool,
+    pub payload: Value,
+}
+
+/// Request to resolve a file conflict before overwriting.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileConflictRequest {
+    pub session_id: String,
+    pub path: String,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FileConflictDecision {
+    Overwrite,
+    KeepExisting,
+    SaveAs(String),
+}
+
+/// Request to propose a new scheduled/background job to the user.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct JobProposalRequest {
+    pub session_id: String,
+    pub name: String,
+    pub job_type: String,
+    pub config: Value,
+}
+
+/// Per-turn interactive delegate. Every turn entrypoint receives its own
+/// `Arc<dyn InteractionDelegate>` so concurrent Desktop turns, unattended jobs,
+/// and Owner/Guest web turns never hijack one another.
+#[async_trait]
+pub trait InteractionDelegate: Send + Sync {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        cancel: CancellationToken,
+    ) -> Result<String, String>;
+
+    async fn request_approval(
+        &self,
+        req: ApprovalRequest,
+        cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String>;
+
+    async fn show_preview(&self, req: PreviewRequest) -> Result<(), String>;
+
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String>;
+
+    async fn resolve_file_conflict(
+        &self,
+        req: FileConflictRequest,
+        cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String>;
+
+    async fn propose_job(
+        &self,
+        req: JobProposalRequest,
+        cancel: CancellationToken,
+    ) -> Result<bool, String>;
+}
+
+/// Default non-interactive delegate used by unattended background jobs and headless tests.
+#[derive(Clone, Debug, Default)]
+pub struct HeadlessInteractionDelegate;
+
+#[async_trait]
+impl InteractionDelegate for HeadlessInteractionDelegate {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Err(format!(
+            "Interactive user question '{}' is unavailable in headless mode",
+            req.question
+        ))
+    }
+
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Denied {
+            reason: Some("Approval unavailable in headless mode".into()),
+        })
+    }
+
+    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: false,
+            payload: req.payload,
+        })
+    }
+
+    async fn resolve_file_conflict(
+        &self,
+        _req: FileConflictRequest,
+        _cancel: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::KeepExisting)
+    }
+
+    async fn propose_job(
+        &self,
+        _req: JobProposalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+/// Captured screen frame returned by [`ScreenCaptureService`].
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ScreenCaptureResult {
+    pub data_url: String,
+    pub width: u32,
+    pub height: u32,
+    pub description: String,
+}
+
+/// OS/window-dependent screen capture capability injected by the host.
+#[async_trait]
+pub trait ScreenCaptureService: Send + Sync {
+    async fn capture_screen(&self, target: Option<&str>) -> Result<ScreenCaptureResult, String>;
+}
+
+/// Stub screen capture service for headless daemons and unit tests.
+#[derive(Clone, Debug, Default)]
+pub struct NoopScreenCaptureService;
+
+#[async_trait]
+impl ScreenCaptureService for NoopScreenCaptureService {
+    async fn capture_screen(&self, _target: Option<&str>) -> Result<ScreenCaptureResult, String> {
+        Err("Screen capture is unavailable in headless mode".into())
+    }
+}

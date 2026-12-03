@@ -7,11 +7,17 @@ license = "GPL-3.0-or-later"
 description = "Tauri-free core library for Haruspex (SQLite database, GGUF metadata, model fit, net auth, inference queue)"
 
 [dependencies]
+async-trait = "0.1.92"
 base64 = "0.23"
 chrono = "0.4.45"
 futures-util = "0.3.32"
+globset = "0.4"
+grep = "0.4"
+ignore = "0.4"
+ipnet = "2.11"
 log = { version = "0.4", features = ["std"] }
 quick-xml = "0.42.0"
+regex = "1.13.2"
 reqwest = { version = "0.13.2", default-features = false, features = ["cookies", "http2", "json", "multipart", "query", "rustls", "stream"] }
 ring = "0.17"
 rusqlite = { version = "0.43", features = ["bundled"] }

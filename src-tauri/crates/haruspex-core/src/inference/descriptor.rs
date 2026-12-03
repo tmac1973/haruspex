@@ -21,11 +21,12 @@ pub enum BackendKind {
     Openrouter,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
 #[ts(export)]
 pub enum ModelCapabilityTier {
     #[serde(rename = "small-lean")]
     SmallLean,
+    #[default]
     #[serde(rename = "medium")]
     Medium,
 }
