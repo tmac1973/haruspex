@@ -47,8 +47,14 @@ let unlistenFns: UnlistenFn[] = [];
 async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 	try {
 		if (WEBVIEW_EXTERNAL_TOOLS.has(req.toolName)) {
-			const out = await executeTool(req.toolName, req.args, {
-				workingDir: getWorkingDirFor(req.sessionId),
+			const cleanArgs = { ...req.args };
+			const coreWorkdir =
+				typeof cleanArgs.__haruspex_workdir === 'string' && cleanArgs.__haruspex_workdir
+					? cleanArgs.__haruspex_workdir
+					: null;
+			delete cleanArgs.__haruspex_workdir;
+			const out = await executeTool(req.toolName, cleanArgs, {
+				workingDir: coreWorkdir ?? getWorkingDirFor(req.sessionId),
 				conversationId: req.sessionId,
 				pendingImages: [],
 				deepResearch: false,

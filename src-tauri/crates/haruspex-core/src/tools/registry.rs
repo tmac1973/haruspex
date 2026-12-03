@@ -307,8 +307,15 @@ impl ToolRegistry {
             }
         } else if let Some(ext) = &ctx.external {
             if ext.supports(name) {
+                let mut forwarded = args;
+                if let (Some(dir), Some(map)) = (&ctx.workdir, forwarded.as_object_mut()) {
+                    map.insert(
+                        "__haruspex_workdir".into(),
+                        Value::String(dir.to_string_lossy().into_owned()),
+                    );
+                }
                 match ext
-                    .execute(&ctx.session_id, name, args, ctx.cancel.clone())
+                    .execute(&ctx.session_id, name, forwarded, ctx.cancel.clone())
                     .await
                 {
                     Ok(out) => out,
