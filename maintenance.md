@@ -22,6 +22,10 @@ haruspex/
 │   │   ├── markdown.ts      # Markdown → HTML rendering
 │   │   └── debugLog.ts     # In-memory ring for the Log Viewer
 ├── src-tauri/               # Tauri 2.x backend (Rust)
+│   ├── crates/
+│   │   └── haruspex-core/   # Headless Rust core (zero `tauri` dep): db, settings,
+│   │                        # events, models, inference, agent, tools, chat,
+│   │                        # shell, code, jobs (all 13 types), services, http_api
 │   └── src/
 │       ├── fs_tools/        # File read/write tools (13 modules)
 │       ├── proxy/           # Web fetch/search backends (6 modules)

@@ -9,13 +9,13 @@ Scheduled jobs, Home cards and research requests sent by email only run while Ha
 
 ## Keep Haruspex running when you close the window
 
-Turn on Settings → General → Background → Keep running in the tray. An icon appears in the system tray (the menu bar on macOS), and the window's close button now hides the window instead of quitting. Everything that was running carries on.
+Turn on Settings → General → Background → Keep running in the tray. An icon appears in the system tray (the menu bar on macOS), and closing the window now frees the window instead of quitting while Haruspex's core keeps running scheduled jobs, remote access, and background work in the tray.
 
-- Click the tray icon, or choose **Show Haruspex** from its menu, to bring the window back.
+- Click the tray icon, or choose **Show Haruspex** from its menu, to reopen the window.
 - On macOS, clicking the Dock icon does the same.
-- Launching Haruspex again while it runs in the tray shows the window that is already open; it never starts a second copy.
+- Launching Haruspex again while it runs in the tray reopens the window; it never starts a second copy.
 
-If the switch turns itself back off with a message, your desktop has no tray for the icon to sit in. Haruspex won't hide the window in that case, since there would be no way to get it back.
+If the switch turns itself back off with a message, your desktop has no tray for the icon to sit in. Haruspex won't close to the tray in that case, since there would be no way to get the window back.
 
 ## Quit Haruspex
 
