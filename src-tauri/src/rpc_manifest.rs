@@ -11,6 +11,7 @@ use crate::code_tools::background::BgProcess;
 use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
+use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
@@ -495,6 +496,61 @@ pub struct JobsCancelRunArgs {
     pub run_id: i64,
 }
 
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSendTurnArgs {
+    pub req: ChatSendTurnRequest,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSteerTurnArgs {
+    pub conversation_id: String,
+    pub message: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatConversationIdArgs {
+    pub conversation_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct NotebookChatSendArgs {
+    pub notebook_id: String,
+    pub content: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreExternalToolReplyArgs {
+    pub request_id: String,
+    pub ok: bool,
+    pub content: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreInteractionReplyArgs {
+    pub request_id: String,
+    pub ok: bool,
+    #[ts(type = "unknown")]
+    pub payload: Value,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub error: Option<String>,
+}
+
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -540,6 +596,13 @@ typed_commands! {
     jobs_cancel_run(JobsCancelRunArgs) -> bool;
     jobs_list_active() -> Vec<ActiveJobRun>;
     jobs_scheduler_sync() -> ();
+    chat_send_turn(ChatSendTurnArgs) -> ChatTurnAck;
+    chat_steer_turn(ChatSteerTurnArgs) -> bool;
+    chat_cancel_turn(ChatConversationIdArgs) -> bool;
+    chat_compact(ChatConversationIdArgs) -> String;
+    notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
+    core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
+    core_interaction_reply(CoreInteractionReplyArgs) -> bool;
 }
 
 #[cfg(test)]

@@ -6,6 +6,10 @@ import { IPC } from '#lib/ipc/commands.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
+import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs.ts';
+import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
+import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
+import type { ChatTurnAck } from '#lib/ipc/gen/ChatTurnAck.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
 import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
 import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
@@ -22,6 +26,8 @@ import type { CodeSessionSummary } from '#lib/ipc/gen/CodeSessionSummary.ts';
 import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMetaArgs.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
+import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
 import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
 import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
 import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
@@ -41,6 +47,7 @@ import type { InferenceStreamCancelArgs } from '#lib/ipc/gen/InferenceStreamCanc
 import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStartArgs.ts';
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
+import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
@@ -51,6 +58,18 @@ import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
+	chat_cancel_turn(args: ChatConversationIdArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.chat_cancel_turn, { ...args });
+	},
+	chat_compact(args: ChatConversationIdArgs): Promise<string> {
+		return invoke<string>(IPC.chat_compact, { ...args });
+	},
+	chat_send_turn(args: ChatSendTurnArgs): Promise<ChatTurnAck> {
+		return invoke<ChatTurnAck>(IPC.chat_send_turn, { ...args });
+	},
+	chat_steer_turn(args: ChatSteerTurnArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.chat_steer_turn, { ...args });
+	},
 	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
 		return invoke<Array<BgProcess>>(IPC.code_bg_status, { ...args });
 	},
@@ -95,6 +114,12 @@ export const rpc = {
 	},
 	code_session_update_meta(args: CodeSessionUpdateMetaArgs): Promise<void> {
 		return invoke<void>(IPC.code_session_update_meta, { ...args });
+	},
+	core_external_tool_reply(args: CoreExternalToolReplyArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.core_external_tool_reply, { ...args });
+	},
+	core_interaction_reply(args: CoreInteractionReplyArgs): Promise<boolean> {
+		return invoke<boolean>(IPC.core_interaction_reply, { ...args });
 	},
 	db_clear_all_conversations(): Promise<void> {
 		return invoke<void>(IPC.db_clear_all_conversations);
@@ -172,6 +197,9 @@ export const rpc = {
 	},
 	jobs_scheduler_sync(): Promise<void> {
 		return invoke<void>(IPC.jobs_scheduler_sync);
+	},
+	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
+		return invoke<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
 	},
 	settings_get_section(args: SettingsGetSectionArgs): Promise<SettingsSectionPayload> {
 		return invoke<SettingsSectionPayload>(IPC.settings_get_section, { ...args });

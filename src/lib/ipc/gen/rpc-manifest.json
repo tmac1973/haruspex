@@ -405,6 +405,71 @@
       "channel": null,
       "ret": "void",
       "imports": []
+    },
+    {
+      "name": "chat_send_turn",
+      "args": "ChatSendTurnArgs",
+      "channel": null,
+      "ret": "ChatTurnAck",
+      "imports": [
+        "ChatSendTurnArgs",
+        "ChatTurnAck"
+      ]
+    },
+    {
+      "name": "chat_steer_turn",
+      "args": "ChatSteerTurnArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ChatSteerTurnArgs"
+      ]
+    },
+    {
+      "name": "chat_cancel_turn",
+      "args": "ChatConversationIdArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ChatConversationIdArgs"
+      ]
+    },
+    {
+      "name": "chat_compact",
+      "args": "ChatConversationIdArgs",
+      "channel": null,
+      "ret": "string",
+      "imports": [
+        "ChatConversationIdArgs"
+      ]
+    },
+    {
+      "name": "notebook_chat_send",
+      "args": "NotebookChatSendArgs",
+      "channel": null,
+      "ret": "ChatTurnAck",
+      "imports": [
+        "ChatTurnAck",
+        "NotebookChatSendArgs"
+      ]
+    },
+    {
+      "name": "core_external_tool_reply",
+      "args": "CoreExternalToolReplyArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CoreExternalToolReplyArgs"
+      ]
+    },
+    {
+      "name": "core_interaction_reply",
+      "args": "CoreInteractionReplyArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CoreInteractionReplyArgs"
+      ]
     }
   ]
 }

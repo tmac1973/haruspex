@@ -7,6 +7,7 @@
 //! any `tauri-plugin-*` crate.
 
 pub mod agent;
+pub mod chat;
 pub mod core;
 pub mod db;
 pub mod events;
@@ -18,6 +19,7 @@ pub mod inference;
 pub mod inference_queue;
 pub mod jobs;
 pub mod keep_awake;
+pub mod memory_pipeline;
 pub mod model_fit;
 pub mod models;
 pub mod net_auth;

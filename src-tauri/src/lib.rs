@@ -14,6 +14,7 @@ mod blob_cache;
 mod camera;
 #[cfg(test)]
 mod capabilities_test;
+mod chat_commands;
 mod clipboard;
 mod code_tools;
 mod comfy;
@@ -86,6 +87,7 @@ mod tts;
 mod video;
 mod voice_listen;
 mod voices;
+mod webview_delegates;
 mod webview_store;
 mod whisper;
 pub mod wsl_path;
@@ -260,6 +262,20 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 sched_boot.start();
             });
+            let ext_delegate = std::sync::Arc::new(
+                webview_delegates::WebViewExternalToolDelegate::new(app.handle().clone()),
+            );
+            let int_delegate = std::sync::Arc::new(
+                webview_delegates::WebViewInteractionDelegate::new(app.handle().clone()),
+            );
+            core_facade.set_external_delegate(Some(ext_delegate.clone()));
+            core_facade.set_desktop_interaction_delegate(Some(int_delegate.clone()));
+            let chat_service = std::sync::Arc::new(
+                haruspex_core::chat::ChatTurnService::new(core_facade.clone()),
+            );
+            app.manage(ext_delegate);
+            app.manage(int_delegate);
+            app.manage(chat_service);
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);
@@ -449,6 +465,22 @@ pub fn run() {
                 if let Some(folders) = window.try_state::<code_tools::folders::CodeFolders>() {
                     folders.release_window(window.label());
                 }
+                if window.label() == "main" {
+                    if let Some(ext) =
+                        window.try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
+                    {
+                        ext.clear_pending("Main window destroyed");
+                    }
+                    if let Some(inter) =
+                        window.try_state::<std::sync::Arc<webview_delegates::WebViewInteractionDelegate>>()
+                    {
+                        inter.clear_pending("Main window destroyed");
+                    }
+                    if let Some(core) = window.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>() {
+                        core.set_external_delegate(None);
+                        core.set_desktop_interaction_delegate(None);
+                    }
+                }
                 // The rest is for the main window only: a detached shell or an
                 // editor window closing is not the app quitting.
                 if window.label() != "main" {
@@ -516,6 +548,13 @@ pub fn run() {
             jobs_commands::jobs_cancel_run,
             jobs_commands::jobs_list_active,
             jobs_commands::jobs_scheduler_sync,
+            chat_commands::chat_send_turn,
+            chat_commands::chat_steer_turn,
+            chat_commands::chat_cancel_turn,
+            chat_commands::chat_compact,
+            chat_commands::notebook_chat_send,
+            chat_commands::core_external_tool_reply,
+            chat_commands::core_interaction_reply,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
             webview_store::webview_store_set,
