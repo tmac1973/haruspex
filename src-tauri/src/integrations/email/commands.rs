@@ -329,6 +329,69 @@ pub async fn email_reply_context(
     Ok(smtp_client::reply_context(&msg, &own))
 }
 
+/// Desktop IMAP adapter implementing `haruspex_core::tools::native::email::EmailService`.
+pub struct ImapEmailService;
+
+#[async_trait::async_trait]
+impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
+    async fn list_recent(
+        &self,
+        account: serde_json::Value,
+        hours: Option<u32>,
+        max_results: Option<u32>,
+        unseen_only: bool,
+        folder: Option<String>,
+    ) -> Result<Vec<haruspex_core::tools::native::email::EmailListingSummary>, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        let folder = match folder.as_deref().map(str::trim) {
+            None | Some("") => MailFolder::Inbox,
+            Some(name) => MailFolder::parse(name).ok_or_else(|| {
+                format!("Unknown folder {name:?}: use inbox, sent, drafts, trash, junk or archive")
+            })?,
+        };
+        let filters = ListFilters {
+            hours,
+            since_date: None,
+            from: None,
+            subject_contains: None,
+            max_results: max_results.unwrap_or(imap_client::DEFAULT_MAX_RESULTS),
+            to: None,
+            unseen_only,
+            folder,
+        };
+        let listed = imap_client::list_recent(&acct, &filters).await?;
+        Ok(listed
+            .into_iter()
+            .map(
+                |l| haruspex_core::tools::native::email::EmailListingSummary {
+                    account_id: l.account_id,
+                    message_id: l.message_id,
+                    from_name: l.from_name,
+                    from_email: l.from_email,
+                    subject: l.subject,
+                    date: l.date,
+                    snippet: l.snippet,
+                },
+            )
+            .collect())
+    }
+
+    async fn read_message(
+        &self,
+        account: serde_json::Value,
+        message_id: &str,
+    ) -> Result<String, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        let msg = imap_client::fetch_full(&acct, message_id).await?;
+        Ok(format!(
+            "Subject: {}\nFrom: {} <{}>\nDate: {}\n\n{}",
+            msg.subject, msg.from_name, msg.from_email, msg.date, msg.body
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

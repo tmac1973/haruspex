@@ -114,6 +114,55 @@ impl PipelineContext {
             .map(|r| r.final_answer)
             .map_err(|e| e.to_string())
     }
+
+    /// Execute a single tool-less turn (used by JSON pickers like `email_digest` and `news_digest`).
+    pub async fn run_toolless_turn(
+        &self,
+        step_tag: &str,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+    ) -> Result<String, String> {
+        let mut cfg = AgentTurnConfig::new(
+            format!("job-{}-run-{}", self.job.id, self.run_id),
+            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
+            self.descriptor.clone(),
+        );
+        cfg.profile = ToolModeProfile::Job;
+        cfg.workdir = self.workdir.clone();
+        cfg.max_iterations = 1;
+        cfg.override_tools = Some(Vec::new());
+
+        self.core
+            .run_ephemeral(
+                cfg,
+                system_prompt,
+                user_prompt,
+                self.interaction.clone(),
+                None,
+                self.cancel.clone(),
+            )
+            .await
+            .map(|r| r.final_answer)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Extract a JSON object `{"items":[...]}` from a model reply (stripping optional markdown fences).
+pub(crate) fn extract_picked_items(raw: &str) -> Vec<Value> {
+    let trimmed = raw.trim();
+    let candidate = if let Some(start) = trimmed.find('{') {
+        if let Some(end) = trimmed.rfind('}') {
+            &trimmed[start..=end]
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    serde_json::from_str::<Value>(candidate)
+        .ok()
+        .and_then(|v| v.get("items").and_then(|a| a.as_array()).cloned())
+        .unwrap_or_default()
 }
 
 pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<JobRunOutput, String> {

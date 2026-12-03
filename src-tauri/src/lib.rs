@@ -249,6 +249,9 @@ pub fn run() {
                     web_research: Some(std::sync::Arc::new(
                         proxy::ProxyWebResearchService::new(app.handle().clone()),
                     )),
+                    email: Some(std::sync::Arc::new(
+                        integrations::email::commands::ImapEmailService,
+                    )),
                     tools: None,
                 },
             ));

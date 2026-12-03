@@ -2,6 +2,7 @@
 
 pub mod code_search;
 pub mod docs;
+pub mod email;
 pub mod fs;
 pub mod interaction;
 pub mod python;
@@ -9,6 +10,7 @@ pub mod web;
 
 use std::sync::Arc;
 
+use crate::tools::native::email::{EmailService, NoopEmailService};
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
 };
@@ -23,23 +25,34 @@ pub fn default_tool_registry() -> ToolRegistry {
     let runner = Arc::new(UvPythonSandboxRunner::new(
         PythonSandboxConfig::for_data_dir(&default_dir),
     ));
-    default_tool_registry_with_services(runner, Arc::new(NoopWebResearchService))
+    default_tool_registry_with_services(
+        runner,
+        Arc::new(NoopWebResearchService),
+        Arc::new(NoopEmailService),
+    )
 }
 
 /// Build a [`ToolRegistry`] with an explicitly configured [`PythonSandboxRunner`].
 pub fn default_tool_registry_with_python(python: Arc<dyn PythonSandboxRunner>) -> ToolRegistry {
-    default_tool_registry_with_services(python, Arc::new(NoopWebResearchService))
+    default_tool_registry_with_services(
+        python,
+        Arc::new(NoopWebResearchService),
+        Arc::new(NoopEmailService),
+    )
 }
 
-/// Build a [`ToolRegistry`] with explicitly configured Python and web-research services.
+/// Build a [`ToolRegistry`] with explicitly configured Python, web-research, and email services.
 pub fn default_tool_registry_with_services(
     python: Arc<dyn PythonSandboxRunner>,
     web_research: Arc<dyn WebResearchService>,
+    email: Arc<dyn EmailService>,
 ) -> ToolRegistry {
     let mut reg = ToolRegistry::new();
     reg.register_native(Arc::new(docs::HaruspexDocsTool));
     reg.register_native(Arc::new(web::WebSearchTool::new(web_research.clone())));
     reg.register_native(Arc::new(web::FetchUrlTool::new(web_research)));
+    reg.register_native(Arc::new(email::EmailListRecentTool::new(email.clone())));
+    reg.register_native(Arc::new(email::EmailReadTool::new(email)));
     reg.register_native(Arc::new(fs::FsReadTextTool));
     reg.register_native(Arc::new(fs::FsWriteTextTool));
     reg.register_native(Arc::new(fs::FsEditTextTool));

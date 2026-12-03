@@ -19,6 +19,7 @@ use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
 use crate::tools::native::default_tool_registry_with_services;
+use crate::tools::native::email::{EmailService, NoopEmailService};
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
 };
@@ -40,6 +41,7 @@ pub struct HaruspexCoreConfig {
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub python: Option<Arc<dyn PythonSandboxRunner>>,
     pub web_research: Option<Arc<dyn WebResearchService>>,
+    pub email: Option<Arc<dyn EmailService>>,
     pub tools: Option<ToolRegistry>,
 }
 
@@ -57,6 +59,7 @@ impl HaruspexCoreConfig {
             keep_awake: Arc::new(NoopKeepAwakeGuard),
             python: None,
             web_research: None,
+            email: None,
             tools: None,
         }
     }
@@ -76,6 +79,7 @@ pub struct HaruspexCore {
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub python: Arc<dyn PythonSandboxRunner>,
+    pub email: Arc<dyn EmailService>,
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
@@ -96,12 +100,12 @@ impl HaruspexCore {
         let web_research: Arc<dyn WebResearchService> = cfg
             .web_research
             .unwrap_or_else(|| Arc::new(NoopWebResearchService));
+        let email: Arc<dyn EmailService> = cfg.email.unwrap_or_else(|| Arc::new(NoopEmailService));
         let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
         let inference = InferenceClient::new(cfg.redactor.clone());
-        let tools =
-            Arc::new(cfg.tools.unwrap_or_else(|| {
-                default_tool_registry_with_services(python.clone(), web_research)
-            }));
+        let tools = Arc::new(cfg.tools.unwrap_or_else(|| {
+            default_tool_registry_with_services(python.clone(), web_research, email.clone())
+        }));
         Self {
             db: cfg.db,
             models,
@@ -114,6 +118,7 @@ impl HaruspexCore {
             screen: cfg.screen,
             keep_awake: cfg.keep_awake,
             python,
+            email,
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),
