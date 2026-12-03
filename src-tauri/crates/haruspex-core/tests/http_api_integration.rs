@@ -422,4 +422,72 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         .await
         .unwrap();
     assert_eq!(api_missing.status(), StatusCode::NOT_FOUND);
+
+    // 5. Security guards: internal settings sections (owner_tls, owner_clients) rejected with 403.
+    for sec in ["owner_tls", "owner_clients"] {
+        let get_sec = client
+            .post(format!("{api_url}/api/v1/rpc/settings_get_section"))
+            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .json(&json!({ "section": sec }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_sec.status(), StatusCode::FORBIDDEN);
+
+        let put_sec = client
+            .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .json(&json!({ "section": sec, "value": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_sec.status(), StatusCode::FORBIDDEN);
+    }
+
+    // 6. Remote shell gate: defaults to 403 when ownerApiAllowShell is false.
+    let shell_denied = client
+        .post(format!("{api_url}/api/v1/rpc/shell_list_shells"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(shell_denied.status(), StatusCode::FORBIDDEN);
+
+    // 7. Owner RPCs across notebooks, jobs, and code dispatch cleanly.
+    let nb_create = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_create"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({ "title": "HTTP Test NB", "tags": ["audit"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nb_create.status(), StatusCode::OK);
+    let nb_list = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_list"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nb_list.status(), StatusCode::OK);
+    assert!(nb_list.text().await.unwrap().contains("HTTP Test NB"));
+
+    let jobs_list = client
+        .post(format!("{api_url}/api/v1/rpc/db_list_jobs"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(jobs_list.status(), StatusCode::OK);
+
+    let code_list = client
+        .post(format!("{api_url}/api/v1/rpc/code_session_list"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(code_list.status(), StatusCode::OK);
 }

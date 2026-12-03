@@ -917,3 +917,126 @@ impl NativeTool for NotebookDeleteCardTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::events::EventBus;
+    use crate::secrets::SecretRedactor;
+    use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService};
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    fn test_ctx(db: Arc<Database>) -> ToolExecContext {
+        ToolExecContext {
+            session_id: "nb-test".into(),
+            turn_id: "t1".into(),
+            workdir: None,
+            interaction: Arc::new(HeadlessInteractionDelegate),
+            external: None,
+            screen: Arc::new(NoopScreenCaptureService),
+            db: Some(db),
+            bus: EventBus::default(),
+            redactor: SecretRedactor::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn notebook_tools_crud_table_csv_and_chart_card() {
+        let db = Arc::new(Database::open_in_memory());
+        let ctx = test_ctx(db.clone());
+
+        let created = NotebookCreateTool
+            .execute(json!({ "title": "Whales", "tags": ["marine"] }), &ctx)
+            .await;
+        assert!(!created.is_error, "{}", created.content);
+        let listed = NotebookListTool.execute(json!({}), &ctx).await;
+        assert!(listed.content.contains("Whales"));
+
+        let nbs = db.notebook_list(false).unwrap();
+        let nb_id = nbs[0].id.clone();
+
+        let text_card = NotebookAddCardTool
+            .execute(
+                json!({
+                    "notebook": nb_id,
+                    "kind": "text",
+                    "title": "Overview",
+                    "body": "Baleen whales are huge."
+                }),
+                &ctx,
+            )
+            .await;
+        assert!(!text_card.is_error, "{}", text_card.content);
+
+        let table_card = NotebookAddCardTool
+            .execute(
+                json!({
+                    "notebook": nb_id,
+                    "kind": "table",
+                    "title": "Species",
+                    "body": "Species,Length_m\nBlue Whale,30\nFin Whale,25\n"
+                }),
+                &ctx,
+            )
+            .await;
+        assert!(!table_card.is_error, "{}", table_card.content);
+
+        let detail = db.notebook_get(&nb_id).unwrap();
+        let tbl = detail.cards.iter().find(|c| c.kind == "table").unwrap();
+        assert!(tbl.meta.contains("\"number\""), "meta={}", tbl.meta);
+
+        let chart_card = NotebookAddCardTool
+            .execute(
+                json!({
+                    "notebook": nb_id,
+                    "kind": "chart",
+                    "title": "Lengths",
+                    "source_card_id": tbl.id,
+                    "chart_type": "bar",
+                    "x_column": "Species",
+                    "y_columns": ["Length_m"]
+                }),
+                &ctx,
+            )
+            .await;
+        assert!(!chart_card.is_error, "{}", chart_card.content);
+
+        let read_out = NotebookReadTool
+            .execute(json!({ "notebook": nb_id }), &ctx)
+            .await;
+        assert!(
+            read_out.content.contains("Baleen whales"),
+            "{}",
+            read_out.content
+        );
+        assert!(read_out.content.contains("Species"), "{}", read_out.content);
+
+        let search_out = NotebookSearchTool
+            .execute(json!({ "query": "Baleen" }), &ctx)
+            .await;
+        assert!(search_out.content.contains("Overview"));
+
+        let text_id = detail
+            .cards
+            .iter()
+            .find(|c| c.kind == "text")
+            .unwrap()
+            .id
+            .clone();
+        let edited = NotebookEditCardTool
+            .execute(
+                json!({ "card_id": text_id, "title": "Summary", "body": "Updated." }),
+                &ctx,
+            )
+            .await;
+        assert!(!edited.is_error, "{}", edited.content);
+
+        let deleted = NotebookDeleteCardTool
+            .execute(json!({ "card_id": text_id }), &ctx)
+            .await;
+        assert!(!deleted.is_error, "{}", deleted.content);
+    }
+}

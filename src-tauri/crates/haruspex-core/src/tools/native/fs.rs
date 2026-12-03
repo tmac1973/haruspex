@@ -8,15 +8,45 @@ use serde_json::{json, Value};
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("Error: 'path' must not be empty".into());
     }
     let candidate = PathBuf::from(raw);
-    if candidate.is_absolute() {
+    if let Some(base) = workdir {
+        let canon_base = std::fs::canonicalize(base).unwrap_or_else(|_| normalize_lexical(base));
+        let joined = if candidate.is_absolute() {
+            candidate
+        } else {
+            canon_base.join(candidate)
+        };
+        let resolved =
+            std::fs::canonicalize(&joined).unwrap_or_else(|_| normalize_lexical(&joined));
+        if !resolved.starts_with(&canon_base) {
+            return Err(format!(
+                "Error: path '{}' escapes the workspace root '{}'",
+                raw,
+                canon_base.display()
+            ));
+        }
+        Ok(resolved)
+    } else if candidate.is_absolute() {
         Ok(candidate)
-    } else if let Some(base) = workdir {
-        Ok(base.join(candidate))
     } else {
         std::env::current_dir()
             .map(|cwd| cwd.join(candidate))
@@ -257,5 +287,75 @@ impl NativeTool for FsListDirTool {
         }
         entries.sort();
         ToolOutput::ok(entries.join("\n"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::EventBus;
+    use crate::secrets::SecretRedactor;
+    use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService};
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    fn ctx_for(dir: &Path) -> ToolExecContext {
+        ToolExecContext {
+            session_id: "fs-test".into(),
+            turn_id: "t1".into(),
+            workdir: Some(dir.to_path_buf()),
+            interaction: Arc::new(HeadlessInteractionDelegate),
+            external: None,
+            screen: Arc::new(NoopScreenCaptureService),
+            db: None,
+            bus: EventBus::default(),
+            redactor: SecretRedactor::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn fs_tools_write_read_edit_list_and_block_traversal() {
+        let dir = std::env::temp_dir().join(format!("hsp-fs-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = ctx_for(&dir);
+
+        let w = FsWriteTextTool
+            .execute(
+                json!({ "path": "notes.txt", "content": "hello world\n" }),
+                &ctx,
+            )
+            .await;
+        assert!(!w.is_error, "{}", w.content);
+
+        let r = FsReadTextTool
+            .execute(json!({ "path": "notes.txt" }), &ctx)
+            .await;
+        assert!(!r.is_error);
+        assert!(r.content.contains("hello world"));
+
+        let e = FsEditTextTool
+            .execute(
+                json!({ "path": "notes.txt", "old_text": "world", "new_text": "haruspex" }),
+                &ctx,
+            )
+            .await;
+        assert!(!e.is_error, "{}", e.content);
+
+        let r2 = FsReadTextTool
+            .execute(json!({ "path": "notes.txt" }), &ctx)
+            .await;
+        assert!(r2.content.contains("hello haruspex"));
+
+        let ls = FsListDirTool.execute(json!({}), &ctx).await;
+        assert!(!ls.is_error);
+        assert!(ls.content.contains("notes.txt"));
+
+        let escape = FsReadTextTool
+            .execute(json!({ "path": "../../../etc/passwd" }), &ctx)
+            .await;
+        assert!(escape.is_error);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

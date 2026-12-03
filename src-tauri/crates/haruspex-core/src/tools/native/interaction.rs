@@ -373,4 +373,49 @@ mod tests {
         assert!(is_risky_shell_command("dd if=/dev/zero of=/dev/sda"));
         assert!(is_risky_shell_command("kill -9 1234"));
     }
+
+    #[tokio::test]
+    async fn ask_user_question_cancels_turn_token_on_abort() {
+        use super::*;
+        use crate::tools::{InteractionDelegate, NoopScreenCaptureService};
+        use tokio_util::sync::CancellationToken;
+
+        struct AbortDelegate;
+        #[async_trait]
+        impl InteractionDelegate for AbortDelegate {
+            async fn ask_user(
+                &self,
+                _req: UserQuestionRequest,
+                _cancel: CancellationToken,
+            ) -> Result<String, String> {
+                Err("Aborted".into())
+            }
+            async fn request_approval(
+                &self,
+                _req: ApprovalRequest,
+                _cancel: CancellationToken,
+            ) -> Result<ApprovalDecision, String> {
+                Ok(ApprovalDecision::Approved)
+            }
+        }
+
+        let cancel = CancellationToken::new();
+        let ctx = ToolExecContext {
+            session_id: "s1".into(),
+            turn_id: "t1".into(),
+            workdir: None,
+            interaction: Arc::new(AbortDelegate),
+            external: None,
+            screen: Arc::new(NoopScreenCaptureService),
+            db: None,
+            bus: crate::events::EventBus::default(),
+            redactor: crate::secrets::SecretRedactor::new(),
+            cancel: cancel.clone(),
+        };
+        let out = AskUserQuestionTool
+            .execute(json!({ "question": "Continue?" }), &ctx)
+            .await;
+        assert!(out.is_error);
+        assert!(cancel.is_cancelled());
+    }
 }

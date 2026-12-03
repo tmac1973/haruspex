@@ -105,4 +105,24 @@ describe('ipc transport', () => {
 		unsub();
 		expect(close).toHaveBeenCalled();
 	});
+
+	it('throws server JSON error or status text on non-OK HTTP RPC responses', async () => {
+		__setTransportRuntimeForTest('browser');
+		globalThis.fetch = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ error: 'Remote shell access is disabled' }), {
+					status: 403,
+					headers: { 'Content-Type': 'application/json' }
+				})
+			)
+			.mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }))
+			.mockResolvedValueOnce(new Response(null, { status: 204 }))
+			.mockRejectedValueOnce(new Error('network offline')) as unknown as typeof fetch;
+
+		await expect(callRpc('shell_list_shells')).rejects.toThrow('Remote shell access is disabled');
+		await expect(callRpc('home_snapshot')).rejects.toThrow(/502|Bad Gateway/);
+		await expect(callRpc('chat_cancel_turn')).resolves.toBeUndefined();
+		await expect(callRpc('home_snapshot')).rejects.toThrow('network offline');
+	});
 });
