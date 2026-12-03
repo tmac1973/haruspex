@@ -40,6 +40,12 @@ and fail CI if the name isn't registered in Rust.
 
 ## Architecture guards
 
+- **Headless `haruspex-core` workspace crate.** Core agent, inference, model
+  catalog, SQLite `db` + `app_settings`, `EventBus`, `JobRunner`, `chat`,
+  `shell`, `code`, `services`, and unified `http_api` live in
+  `src-tauri/crates/haruspex-core/` with zero `tauri` dependency. Keep
+  `cargo check --manifest-path src-tauri/Cargo.toml -p haruspex-core` green
+  and `node scripts/check-rust-cycles.mjs` at 0 cycles (`db` pure leaf).
 - **No chat-store imports from sandbox/agent-tools.** `src/lib/sandbox/` and
   `src/lib/agent/tools/` must NOT import `stores/chat.svelte`. CI has a grep
   guard (audit findings A1/A6). Read ambient session id / workdir from

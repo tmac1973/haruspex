@@ -1,13 +1,14 @@
-//! Keeping Haruspex running with its window closed: the tray icon, the
-//! close button that hides rather than quits, and starting at login.
+//! Keeping Haruspex running with its window closed: the tray icon, closing
+//! the main WebView cleanly while `haruspex-core` stays alive in the
+//! background, and starting at login.
 //!
-//! Settings → General → Background holds both switches. The tray one is kept
-//! in `background.json` in the app data directory rather than in the
-//! webview's settings, because Rust needs it before any page has loaded: at
-//! startup, to put the icon up and decide whether a login start shows the
-//! window, and in the close handler. Whether Haruspex starts at login is the
-//! OS's own entry (an XDG autostart file, a LaunchAgent, a Run key), so the
-//! switch reads that rather than keeping a copy that could drift.
+//! Settings → General → Background holds both switches. The tray preference is
+//! stored in SQLite (`app_settings` via `haruspex_core::settings`) so Rust
+//! reads it before any WebView loads: at startup, to put the icon up and decide
+//! whether a login start shows the window, and on `RunEvent::ExitRequested`.
+//! Whether Haruspex starts at login is the OS's own entry (an XDG autostart
+//! file, a LaunchAgent, a Run key), so the switch reads that rather than
+//! keeping a copy that could drift.
 //!
 //! On Linux we write the autostart file ourselves, at the path
 //! `tauri-plugin-autostart` uses, because the plugin leaves `Exec=` unquoted
@@ -15,10 +16,11 @@
 //! points an existing entry at itself, since an update is usually a new file
 //! with a new name and the old one may be gone.
 //!
-//! Hiding is the point: the job scheduler and the Home cards run in the main
-//! webview, so the window stays alive, only out of sight. Quit from the tray
-//! closes it the ordinary way, so the quit path is the one closing the window
-//! always was.
+//! Because `Arc<HaruspexCore>`, `EventBus`, scheduled jobs, and the HTTP/SSE
+//! API all run in Rust, closing the main window destroys the WebView cleanly
+//! (freeing renderer memory) while the Rust process stays alive in the tray.
+//! Clicking the tray icon (or relaunching) recreates the `"main"` WebView
+//! window on demand. Quit from the tray closes any open windows and exits.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -95,8 +97,9 @@ impl Background {
         self.tray.load(Ordering::SeqCst)
     }
 
-    /// Whether a close of the main window should hide it instead.
-    pub fn hides_on_close(&self) -> bool {
+    /// Whether closing the last window should keep the Rust process running in
+    /// the tray (preventing app exit) rather than quitting.
+    pub fn stays_in_background_on_close(&self) -> bool {
         self.tray_enabled() && !self.quitting.load(Ordering::SeqCst)
     }
 
@@ -136,11 +139,39 @@ pub fn started_hidden(args: impl IntoIterator<Item = String>) -> bool {
 }
 
 /// Bring the main window forward: from the tray, the Dock, or a second launch.
+/// If the window was destroyed when closed to tray, recreate it cleanly from
+/// the app's window configuration so it syncs fresh from `HaruspexCore`.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+        return;
+    }
+    let built = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|cfg| cfg.label == "main")
+        .or_else(|| app.config().app.windows.first())
+        .map(|cfg| {
+            let mut cfg = cfg.clone();
+            cfg.visible = true;
+            tauri::WebviewWindowBuilder::from_config(app, &cfg).and_then(|b| b.build())
+        })
+        .unwrap_or_else(|| {
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+                .title("Haruspex")
+                .inner_size(800.0, 600.0)
+                .build()
+        });
+    match built {
+        Ok(w) => {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        Err(e) => log::warn!("[background] failed to recreate main window: {e}"),
     }
 }
 
@@ -214,7 +245,13 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
             tray = false;
         }
     }
-    if !(hidden && tray) {
+    if hidden && tray {
+        // Destroy the initial hidden WebView so login-to-tray starts with zero
+        // renderer processes while HaruspexCore keeps running in Rust.
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.close();
+        }
+    } else {
         show_main(app);
     }
     #[cfg(target_os = "linux")]
@@ -414,9 +451,9 @@ mod tests {
     fn quit_lets_the_close_through() {
         let bg = Background::load(None);
         bg.set_tray(true).unwrap();
-        assert!(bg.hides_on_close());
+        assert!(bg.stays_in_background_on_close());
         bg.quitting.store(true, Ordering::SeqCst);
-        assert!(!bg.hides_on_close());
+        assert!(!bg.stays_in_background_on_close());
     }
 
     #[test]

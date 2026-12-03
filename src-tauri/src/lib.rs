@@ -442,16 +442,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // With the tray on, the close button hides the main window. It
-            // stays alive because the job scheduler and Home cards run in it.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main"
-                    && window.state::<background::Background>().hides_on_close()
-                {
-                    api.prevent_close();
-                    let _ = window.hide();
-                }
-            }
+            // Closing the main window in tray mode destroys the WebView cleanly
+            // to free renderer memory; `RunEvent::ExitRequested` keeps the Rust
+            // process (`HaruspexCore`, jobs, HTTP/SSE) running in the tray.
             // Primary orphan cleanup: a window that closes (or crashes)
             // forfeits any inference slots/tickets it held, so a detached
             // shell window dying mid-turn can't deadlock the single slot.
@@ -1215,7 +1208,17 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // The Dock icon brings back a window the tray hid.
+            // Keep `HaruspexCore` alive in the tray after the main WebView is
+            // closed and destroyed; only explicit tray Quit allows exit.
+            if let RunEvent::ExitRequested { ref api, .. } = event {
+                if app
+                    .state::<background::Background>()
+                    .stays_in_background_on_close()
+                {
+                    api.prevent_exit();
+                }
+            }
+            // The Dock icon brings back (or recreates) the main window.
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen { .. } = event {
                 background::show_main(app);
