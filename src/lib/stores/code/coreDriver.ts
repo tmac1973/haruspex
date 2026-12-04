@@ -19,6 +19,7 @@ import { modelThread } from '#lib/code/compaction.ts';
 import { touchesPr } from '#lib/code/pr.svelte.ts';
 import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
 import { logDebug } from '#lib/debugLog.ts';
+import type { CodeSendTurnRequest } from '#lib/ipc/gen/CodeSendTurnRequest.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
@@ -36,6 +37,7 @@ import {
 	turnResultFromOutcome,
 	type CoreTurnEnding
 } from '#lib/stores/code/coreOutcome.ts';
+import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings } from '#lib/stores/settings.ts';
@@ -116,7 +118,7 @@ function hostCodeTurn(
 }
 
 /** What the session does with a core turn as it runs (`buildTurnCallbacks`). */
-export interface CoreCodeTurnHooks {
+export interface CoreCodeTurnHooks extends CompactionHooks {
 	onAdmitted: () => void;
 	onCheckpoint: (added: ChatMessage[]) => void;
 	onUsage: (usage: Usage, contextSize: number) => void;
@@ -206,6 +208,35 @@ function usageReporter(hooks: CoreCodeTurnHooks, contextSize: number) {
 }
 
 /**
+ * What core is sent for the turn. `checkpointAt` is the opening message's
+ * place in the thread: the turn's files are saved under it, for Rewind.
+ */
+function codeTurnRequest(
+	host: CodeSessionHost,
+	opening: ChatMessage | undefined,
+	images: string[],
+	earlier: ChatMessage[],
+	instructions: string,
+	checkpointAt: number
+): CodeSendTurnRequest {
+	const s = getSettings();
+	return {
+		sessionId: host.id,
+		repoRoot: host.root,
+		content: opening ? messageText(opening.content) : '',
+		images: images.length > 0 ? images : null,
+		thinkingEnabled: s.thinkingEnabled ?? null,
+		reasoningEffort: host.effort ?? s.reasoningEffort ?? null,
+		history: toTurnHistory(earlier),
+		readOnly: host.readOnly,
+		customInstructions: instructions || null,
+		maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null,
+		title: host.title,
+		checkpointAt
+	};
+}
+
+/**
  * Run one Code turn in `haruspex-core`, and return it as a turn run in this
  * window is returned, for the session to commit the same way. `notice` is
  * what the session has to tell the model before its message (files changed
@@ -228,10 +259,15 @@ export async function runLiveCoreCodeTurn(
 	const notes = [unansweredNotice(stored), notice].filter((n): n is string => !!n).join('\n\n');
 	const thread = notes ? withNotice(stored, notes) : stored;
 	const opening = thread.at(-1);
-	const earlier = modelThread({ messages: thread, compaction: host.compaction }).slice(0, -1);
 	const s = getSettings();
 	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
 	const descriptor = resolveBackendDescriptor(backend ?? undefined);
+	// Rejects only when the turn was stopped while its older turns were summarised.
+	const compaction = await compactBeforeCoreTurn(host, thread, backend, descriptor, signal, hooks)
+		.then((c) => ({ c }))
+		.catch(() => null);
+	if (!compaction) return turnResultFromOutcome(null, '', { how: 'aborted' });
+	const earlier = modelThread({ messages: thread, compaction: compaction.c }).slice(0, -1);
 	const images = opening ? imagesOf(opening) : [];
 	const hosted = hostCodeTurn(host, thread, backend, descriptor.vision, images);
 	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
@@ -251,22 +287,7 @@ export async function runLiveCoreCodeTurn(
 			signal,
 			startTurn: async () => {
 				const ack = await rpc.code_send_turn({
-					req: {
-						sessionId: host.id,
-						repoRoot: host.root,
-						content: opening ? messageText(opening.content) : '',
-						images: images.length > 0 ? images : null,
-						thinkingEnabled: s.thinkingEnabled ?? null,
-						reasoningEffort: host.effort ?? s.reasoningEffort ?? null,
-						history: toTurnHistory(earlier),
-						readOnly: host.readOnly,
-						customInstructions: instructions || null,
-						maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null,
-						title: host.title,
-						// The opening message's place in the thread: the turn's
-						// files are saved under it, for Rewind.
-						checkpointAt: stored.length - 1
-					},
+					req: codeTurnRequest(host, opening, images, earlier, instructions, stored.length - 1),
 					desktop: hosted.desktop
 				});
 				turnId = ack.turnId;
