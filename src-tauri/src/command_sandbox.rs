@@ -33,10 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
-#[cfg(target_os = "linux")]
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How to confine a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
