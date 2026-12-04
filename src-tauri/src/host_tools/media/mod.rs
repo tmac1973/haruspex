@@ -1,0 +1,281 @@
+//! Making speech and music with no window open.
+//!
+//! The generation tools belong to the Desktop window, which holds the image
+//! and video backends, the progress cards and the dialogs. While a window is
+//! attached it answers every one of them. With none (the app in the tray, a
+//! turn from another device) the tools here run the ones Rust can do
+//! faithfully, by the same rules and with the same answers as the window's:
+//!
+//! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
+//! - `generate_music`, on a llama-toolchest server.
+//!
+//! [`HeadlessMedia::tools`] is the one place that says which. A tool not
+//! listed there is not offered without a window, and a call to it says the
+//! window is needed. Pictures and video are not here: see `docs/guide/tray.md`.
+
+pub mod music;
+pub mod speech;
+
+use std::path::PathBuf;
+
+use haruspex_core::db::Database;
+use haruspex_core::settings::{get_section_value, section_for_app_key};
+use haruspex_core::tools::native::media_gen::generation_tool;
+use haruspex_core::tools::{
+    ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
+};
+use serde_json::Value;
+use tauri::AppHandle;
+
+use crate::fs_tools::path::{refuse_if_exists, resolve_in_workdir, workdir_path_for_write};
+
+/// The generation tools the host runs when no window is there to.
+pub struct HeadlessMedia {
+    app: AppHandle,
+    db: Database,
+}
+
+/// What Settings says about each kind of media, as far as running it here goes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaSetup {
+    /// Settings → Music generation's backend (`musicBackendKind`).
+    pub music_backend: String,
+}
+
+impl MediaSetup {
+    /// The tools Rust can run with this setup. Speech always: Kokoro is in
+    /// the app, and a speech server that is not set up says so when asked.
+    pub fn tools(&self) -> Vec<&'static str> {
+        let mut tools = vec!["generate_speech"];
+        if self.music_backend == music::TOOLCHEST {
+            tools.push("generate_music");
+        }
+        tools
+    }
+}
+
+impl HeadlessMedia {
+    pub fn new(app: AppHandle, db: Database) -> Self {
+        Self { app, db }
+    }
+
+    fn setup(&self) -> MediaSetup {
+        MediaSetup {
+            music_backend: text_setting(&self.db, "musicBackendKind"),
+        }
+    }
+
+    /// The generation tools Rust can run now.
+    pub fn tools(&self) -> Vec<&'static str> {
+        self.setup().tools()
+    }
+
+    /// Their schemas: the same ones the window answers to.
+    pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+        self.tools()
+            .into_iter()
+            .filter_map(generation_tool)
+            .collect()
+    }
+
+    /// Run `name` here, or `None` to leave it to the window: when it is not
+    /// one of [`Self::tools`], and whenever a window is attached, which makes
+    /// it with its progress card and asks before it replaces a file.
+    pub async fn execute(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &ToolExecContext,
+    ) -> Option<ToolOutput> {
+        if !self.tools().contains(&name) {
+            return None;
+        }
+        if ctx.external.as_ref().is_some_and(|ext| ext.supports(name)) {
+            return None;
+        }
+        Some(match name {
+            "generate_speech" => speech::run(self, args, ctx).await,
+            "generate_music" => music::run(self, args, ctx).await,
+            _ => return None,
+        })
+    }
+}
+
+/// One top-level setting, from the section it is saved in.
+pub(crate) fn setting(db: &Database, key: &str) -> Option<Value> {
+    get_section_value(db, section_for_app_key(key))
+        .ok()
+        .flatten()
+        .and_then(|section| section.get(key).cloned())
+}
+
+/// A text setting, trimmed; empty when it was never saved.
+pub(crate) fn text_setting(db: &Database, key: &str) -> String {
+    setting(db, key)
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// The value of the API key Settings → API keys holds under `id`: kept in the
+/// settings on a computer with no secret store, else under `apikey:<id>`.
+pub(crate) async fn api_key(db: &Database, id: &str) -> Option<String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let keys = setting(db, "apiKeys")?;
+    let entry = keys
+        .as_array()?
+        .iter()
+        .find(|k| k.get("id").and_then(Value::as_str) == Some(id))?;
+    let inline = entry.get("value").and_then(Value::as_str).unwrap_or("");
+    if !inline.is_empty() {
+        return Some(inline.to_string());
+    }
+    if entry.get("stored").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    crate::secrets::get(&format!("apikey:{id}"))
+        .await
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_empty())
+}
+
+/// The chat or Code session a turn's audio is kept for, as
+/// `(conversation, code session)`: the cache keeps a file as long as its
+/// owner lasts.
+pub(crate) fn owner_of(ctx: &ToolExecContext) -> (Option<String>, Option<String>) {
+    match ctx.profile {
+        ToolModeProfile::Code => (None, Some(ctx.session_id.clone())),
+        ToolModeProfile::Chat | ToolModeProfile::Guest => (Some(ctx.session_id.clone()), None),
+        ToolModeProfile::Shell | ToolModeProfile::Job => (None, None),
+    }
+}
+
+/// The URL of a cached file, in the form this computer's pages use
+/// (`customSchemeBase` in `src/lib/utils/mediaUrl.ts`).
+pub(crate) fn cache_url(scheme: &str, hash: &str) -> String {
+    if cfg!(any(windows, target_os = "android")) {
+        format!("http://{scheme}.localhost/{hash}")
+    } else {
+        format!("{scheme}://localhost/{hash}")
+    }
+}
+
+/// A tool's failure, as the model reads it.
+pub(crate) fn failed(message: impl std::fmt::Display) -> ToolOutput {
+    ToolOutput::err(format!("Error: {message}"))
+}
+
+/// Where a `path` argument saves, settled before anything is made, so a bad
+/// path costs no minutes of work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SaveTarget {
+    pub workdir: String,
+    /// As the model gave it.
+    pub path: String,
+    pub overwrite: bool,
+}
+
+/// Settle where `path` saves in the turn's working folder. Nobody is there to
+/// ask about a file that exists, so one is replaced only with `overwrite`.
+pub(crate) fn prepare_save(
+    ctx: &ToolExecContext,
+    path: &str,
+    overwrite: bool,
+) -> Result<SaveTarget, String> {
+    let Some(workdir) = ctx.workdir.as_ref() else {
+        return Err(
+            "There is no folder to save into. In Chat, the user picks one with the folder button."
+                .into(),
+        );
+    };
+    let workdir = workdir.to_string_lossy().into_owned();
+    let root: PathBuf = workdir_path_for_write(&workdir)?;
+    let resolved = resolve_in_workdir(&root, path)?;
+    refuse_if_exists(&resolved, Some(overwrite), path)?;
+    Ok(SaveTarget {
+        workdir,
+        path: path.to_string(),
+        overwrite,
+    })
+}
+
+/// Copy cached audio to a settled target; the answer's line saying how it went.
+pub(crate) async fn save_cached_audio(
+    media: &HeadlessMedia,
+    target: &SaveTarget,
+    hash: &str,
+) -> String {
+    use tauri::Manager;
+    let written = crate::media_commands::fs_save_cached_audio(
+        media.app.clone(),
+        media.app.state::<Database>(),
+        hash.to_string(),
+        target.workdir.clone(),
+        target.path.clone(),
+        Some(target.overwrite),
+    )
+    .await;
+    match written {
+        Ok(()) => format!("Wrote {}.", target.path),
+        Err(e) => format!(
+            "It is in the chat, but Could not write {}: {e}",
+            target.path
+        ),
+    }
+}
+
+/// `value` as trimmed text; empty for anything that is not a string.
+pub(crate) fn trimmed(value: Option<&Value>) -> &str {
+    value.and_then(Value::as_str).map_or("", str::trim)
+}
+
+/// `1 min 5 s`, or `42 s` under a minute.
+pub(crate) fn minutes_and_seconds(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    if s < 60 {
+        format!("{s} s")
+    } else {
+        format!("{} min {} s", s / 60, s % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speech_runs_everywhere_and_music_only_on_a_toolchest_server() {
+        assert_eq!(MediaSetup::default().tools(), ["generate_speech"]);
+        let toolchest = MediaSetup {
+            music_backend: "llama-toolchest".into(),
+        };
+        assert_eq!(toolchest.tools(), ["generate_speech", "generate_music"]);
+        // An ace-server's songs still need the window.
+        let ace = MediaSetup {
+            music_backend: "ace-server".into(),
+        };
+        assert_eq!(ace.tools(), ["generate_speech"]);
+    }
+
+    #[test]
+    fn a_cached_file_has_this_computers_url() {
+        let url = cache_url("haruspex-audio", "abc");
+        if cfg!(windows) {
+            assert_eq!(url, "http://haruspex-audio.localhost/abc");
+        } else {
+            assert_eq!(url, "haruspex-audio://localhost/abc");
+        }
+    }
+
+    #[test]
+    fn lengths_read_as_the_page_writes_them() {
+        assert_eq!(minutes_and_seconds(4.4), "4 s");
+        assert_eq!(minutes_and_seconds(59.6), "1 min 0 s");
+        assert_eq!(minutes_and_seconds(125.0), "2 min 5 s");
+    }
+}

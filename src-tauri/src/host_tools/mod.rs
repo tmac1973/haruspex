@@ -10,6 +10,7 @@
 
 pub mod command_host;
 pub mod dav_camera;
+pub mod media;
 pub mod schemas;
 pub mod shell_interactive;
 
@@ -35,6 +36,8 @@ pub struct TauriHostToolBridge {
     shell: ShellInteractive<ShellManager>,
     code_bg: CodeBgManager,
     tasks: BackgroundTasks,
+    /// The generation tools Rust runs when no window is there to.
+    media: Option<media::HeadlessMedia>,
 }
 
 impl TauriHostToolBridge {
@@ -49,7 +52,14 @@ impl TauriHostToolBridge {
             shell: ShellInteractive::new(shell),
             code_bg,
             tasks,
+            media: None,
         }
+    }
+
+    /// Also make speech and music when no window is open (see [`media`]).
+    pub fn with_media(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
+        self.media = Some(media::HeadlessMedia::new(app, db));
+        self
     }
 
     fn require_workdir(ctx: &ToolExecContext) -> Result<String, String> {
@@ -110,7 +120,11 @@ impl TauriHostToolBridge {
 #[async_trait]
 impl HostToolBridge for TauriHostToolBridge {
     fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
-        schemas::all_host_tool_definitions()
+        let mut tools = schemas::all_host_tool_definitions();
+        if let Some(media) = &self.media {
+            tools.extend(media.definitions());
+        }
+        tools
     }
 
     async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> Option<ToolOutput> {
@@ -119,6 +133,11 @@ impl HostToolBridge for TauriHostToolBridge {
         }
         if let Some(out) = self.shell.execute(name, &args, ctx).await {
             return Some(out);
+        }
+        if let Some(media) = &self.media {
+            if let Some(out) = media.execute(name, &args, ctx).await {
+                return Some(out);
+            }
         }
 
         match name {

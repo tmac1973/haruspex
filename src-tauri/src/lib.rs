@@ -439,14 +439,20 @@ pub fn run() {
                     .state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                     .inner()
                     .clone();
-                let host_bridge = std::sync::Arc::new(host_tools::TauriHostToolBridge::new(
-                    std::sync::Arc::downgrade(&core_arc),
-                    app.state::<ShellManager>().inner().clone(),
-                    app.state::<code_tools::background::CodeBgManager>()
-                        .inner()
-                        .clone(),
-                    app.state::<tasks::BackgroundTasks>().inner().clone(),
-                ));
+                let host_bridge = std::sync::Arc::new(
+                    host_tools::TauriHostToolBridge::new(
+                        std::sync::Arc::downgrade(&core_arc),
+                        app.state::<ShellManager>().inner().clone(),
+                        app.state::<code_tools::background::CodeBgManager>()
+                            .inner()
+                            .clone(),
+                        app.state::<tasks::BackgroundTasks>().inner().clone(),
+                    )
+                    .with_media(
+                        app.handle().clone(),
+                        app.state::<Database>().inner().clone(),
+                    ),
+                );
                 core_arc.tools.set_host_bridge(host_bridge);
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::TauriCommandHost::new(

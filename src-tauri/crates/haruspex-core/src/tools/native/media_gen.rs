@@ -42,6 +42,41 @@ fn media_tool(
     )
 }
 
+/// The Kokoro voices `generate_speech` may use: the ids of `TTS_VOICES` in
+/// `src/lib/audio/voices.ts`, which a test here reads to keep the two the same.
+pub const KOKORO_VOICES: &[&str] = &[
+    "af_heart",
+    "af_sky",
+    "af_nicole",
+    "af_bella",
+    "af_nova",
+    "af_sarah",
+    "af_alloy",
+    "af_river",
+    "am_adam",
+    "am_michael",
+    "am_echo",
+    "am_eric",
+    "am_liam",
+    "ef_dora",
+    "em_alex",
+];
+
+/// The most characters one `generate_speech` call speaks: about 15 minutes,
+/// under the audio cache's 50 MB a file.
+pub const SPEECH_MAX_CHARS: usize = 12_000;
+
+/// The most `lines` one `generate_speech` call speaks.
+pub const SPEECH_MAX_LINES: usize = 40;
+
+/// One generation tool's schema and metadata, by name: what the model is
+/// shown whether the Desktop window or the host runs the call.
+pub fn generation_tool(name: &str) -> Option<(ToolDefinition, ToolMeta)> {
+    generation_tools()
+        .into_iter()
+        .find(|(_, meta)| meta.name == name)
+}
+
 /// The generation tools, as the window's schemas for them read.
 fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
     vec![
@@ -96,22 +131,25 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "generate_music",
-            "Make a song or instrumental from a description using the music generation backend in Settings -> Music generation.",
+            "Make a song or instrumental from a description, with the music generation set up in Settings → Music generation. Takes a minute or more. Use it when the user asks for music, a song or a soundtrack.",
             json!({
                 "type": "object",
                 "properties": {
-                    "caption": { "type": "string", "description": "Genre, mood, instruments, and tempo feel as comma-separated tags." },
-                    "lyrics": { "type": "string", "description": "Optional song lyrics with [verse]/[chorus] tags. Omit for instrumental." },
-                    "instrumental": { "type": "boolean", "description": "No vocals. Default true without lyrics." },
-                    "duration_seconds": { "type": "number", "description": "Length in seconds (5 to 240)." },
-                    "bpm": { "type": "integer" },
-                    "key": { "type": "string" },
-                    "language": { "type": "string" },
-                    "format": { "type": "string", "enum": ["mp3", "wav"] },
-                    "title": { "type": "string" },
-                    "path": { "type": "string" },
-                    "overwrite": { "type": "boolean" },
-                    "style_reference": { "type": "string" }
+                    "caption": { "type": "string", "description": "Genre, mood, instruments and tempo feel, as comma-separated tags." },
+                    "lyrics": { "type": "string", "description": "Song lyrics with [verse]/[chorus] section tags. Every line is sung, so no stage directions. Omit for an instrumental." },
+                    "instrumental": { "type": "boolean", "description": "No vocals. Default: true without lyrics." },
+                    "duration_seconds": { "type": "number", "description": "Length, 5 to 240. Default from Settings → Music generation." },
+                    "bpm": { "type": "integer", "description": "Tempo, 40 to 220. Omit to let it choose." },
+                    "key": { "type": "string", "description": "Key, e.g. \"C major\". Omit to let it choose." },
+                    "language": { "type": "string", "description": "ISO code of the lyrics, e.g. \"en\"." },
+                    "time_signature": { "type": "string", "enum": ["2/4", "3/4", "4/4", "6/8"], "description": "Omit to let it choose." },
+                    "seed": { "type": "integer", "description": "Reuse the seed of an earlier song to change one thing and keep the rest. Omit for a new one." },
+                    "format": { "type": "string", "enum": ["mp3", "wav"], "description": "Default mp3." },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .mp3 or .wav." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "style_reference": { "type": "string", "description": "A song whose sound (voice, timbre) to borrow: \"attached\" for audio the user attached, a haruspex-audio:// URL from this conversation, or an audio file in the working folder. For just a voice, pass vocals that edit_music extract_instrument pulled out." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for several songs or a long one. The answer says it started, and the song arrives later as a notification. Default false." }
                 },
                 "required": ["caption"]
             }),
@@ -137,19 +175,43 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "generate_speech",
-            "Speak text aloud into an audio file using the configured local voice (Kokoro or llama.cpp speech server).",
+            "Speak text aloud into an audio file, with a voice on this computer: a voiceover, narration, or lines for a game. Write the text to be heard: plain sentences, numbers and abbreviations as they are said, no markdown.",
             json!({
                 "type": "object",
                 "properties": {
-                    "text": { "type": "string", "description": "Plain text to speak aloud." },
-                    "lines": { "type": "array", "items": { "type": "object" }, "description": "Optional multi-line script with per-line voices." },
-                    "voice": { "type": "string" },
-                    "speed": { "type": "number" },
-                    "seed": { "type": "integer" },
-                    "title": { "type": "string" },
-                    "path": { "type": "string" },
-                    "overwrite": { "type": "boolean" }
-                }
+                    "text": {
+                        "type": "string",
+                        "description": format!("What to say, up to {SPEECH_MAX_CHARS} characters. Leave it out when you give lines.")
+                    },
+                    "lines": {
+                        "type": "array",
+                        "description": format!("Instead of text: up to {SPEECH_MAX_LINES} lines, each spoken into its own file in its own voice, such as a scene's character lines for a game."),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": { "type": "string", "description": "What this line says." },
+                                "voice": { "type": "string", "description": "Its voice; default the call's \"voice\"." },
+                                "speed": { "type": "number", "description": "Its speed; default the call's \"speed\"." },
+                                "title": { "type": "string", "description": "A short title; default the file name." },
+                                "path": { "type": "string", "description": "Save it here, in the working folder, ending .wav." }
+                            },
+                            "required": ["text"]
+                        }
+                    },
+                    "voice": {
+                        "type": "string",
+                        "description": format!("With Kokoro: {} (af_/am_ American female/male, ef_/em_ European; default from Settings → Audio). With a llama.cpp speech server: a saved voice's name, or leave it out for the model's own voice.", KOKORO_VOICES.join(", "))
+                    },
+                    "speed": { "type": "number", "description": "0.5 to 2; 1 is normal." },
+                    "seed": {
+                        "type": "integer",
+                        "description": "llama.cpp server only: a different seed makes another take. The same seed does not make the same take again, so keep a take you like."
+                    },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .wav." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." }
+                },
+                "required": []
             }),
             false,
         ),
@@ -322,5 +384,40 @@ impl NativeTool for SaveGeneratedTool {
             Some(ext) => forward_to_external(ext.as_ref(), "save_generated", args, ctx).await,
             None => self.execute_save_generated(&args, ctx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kokoro_voices_are_the_pages() {
+        let page = include_str!("../../../../../../src/lib/audio/voices.ts");
+        let ids: Vec<&str> = page
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("{ id: '"))
+            .filter_map(|rest| rest.split('\'').next())
+            .collect();
+        assert_eq!(ids, KOKORO_VOICES);
+    }
+
+    #[test]
+    fn every_generation_tool_is_found_by_name() {
+        for name in [
+            "generate_image",
+            "edit_image",
+            "upscale_image",
+            "generate_music",
+            "edit_music",
+            "generate_speech",
+            "generate_video",
+            "upscale_video",
+        ] {
+            let (definition, meta) = generation_tool(name).expect(name);
+            assert_eq!(definition.function.name, name);
+            assert_eq!(meta.family, "media");
+        }
+        assert!(generation_tool("save_generated").is_none());
     }
 }

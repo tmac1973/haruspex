@@ -1,0 +1,1223 @@
+//! `generate_music` with no window, on a llama-toolchest server.
+//!
+//! A song is a job on toolchest's queue (`/v1/music/jobs`): made, polled once
+//! a second until it ends, downloaded into the audio cache (toolchest forgets
+//! it after a day), then deleted from the server. Stopping the turn deletes
+//! the job, which ace-server honours mid-song.
+//!
+//! The rules, limits and answers are the window tool's
+//! (`src/lib/agent/tools/music-gen.ts`, `src/lib/music/toolchest/`). Two
+//! things it does are left to the window: a `style_reference` song, which is
+//! an upload from the conversation, and running in the background. An
+//! ace-server is not spoken to from here at all.
+
+use std::time::Duration;
+
+use haruspex_core::inference::CancellationToken;
+use haruspex_core::tools::{ToolExecContext, ToolOutput};
+use serde_json::{json, Map, Value};
+use tauri::Manager;
+
+use super::{
+    api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
+    trimmed, HeadlessMedia, SaveTarget,
+};
+use crate::comfy::{ComfyCall, ComfyError};
+use crate::db::Database;
+
+/// Settings → Music generation's name for a llama-toolchest server.
+pub const TOOLCHEST: &str = "llama-toolchest";
+
+const MIN_SECONDS: i64 = 5;
+const MAX_SECONDS: i64 = 240;
+/// `musicDefaultDurationSec` when Settings has never saved one.
+const DEFAULT_SECONDS: i64 = 30;
+/// The largest seed every engine takes (acestep.cpp's noise is the tightest).
+const MAX_SEED: u64 = u32::MAX as u64;
+/// What ACE-Step reads as "no vocals".
+const INSTRUMENTAL: &str = "[Instrumental]";
+/// A song this much shorter than asked for is said to be short.
+const SHORT_BY_SECONDS: f64 = 2.0;
+/// How long one call to the server may take.
+const CALL_TIMEOUT_MS: u64 = 30_000;
+/// How often a job is asked how it is doing.
+const POLL: Duration = Duration::from_secs(1);
+/// Polls that may fail in a row before the job is given up on.
+const MAX_FAILED_POLLS: u32 = 20;
+
+const SECTION: &str = "Settings → Music generation";
+const MODELS_ROUTE: &str = "/v1/models";
+const JOBS_ROUTE: &str = "/v1/music/jobs";
+
+fn job_route(id: &str) -> String {
+    format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
+}
+
+/// The file a song is written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Mp3,
+    Wav,
+}
+
+impl Format {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Mp3 => "mp3",
+            Self::Wav => "wav",
+        }
+    }
+
+    /// The file's type, for the cache when the server doesn't say.
+    fn mime(self) -> &'static str {
+        match self {
+            Self::Mp3 => "audio/mpeg",
+            Self::Wav => "audio/wav",
+        }
+    }
+}
+
+/// What a call asked for, cleaned, with what was changed on the way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MusicArgs {
+    pub title: String,
+    pub caption: String,
+    /// `None` for an instrumental.
+    pub lyrics: Option<String>,
+    pub duration_sec: i64,
+    pub bpm: Option<i64>,
+    pub key: Option<String>,
+    pub language: Option<String>,
+    /// The beats in a bar: "2", "3", "4" or "6".
+    pub time_signature: Option<String>,
+    pub format: Format,
+    /// The seed asked for; a random one is drawn when none was.
+    pub seed: Option<u64>,
+    pub path: String,
+    pub overwrite: bool,
+    pub notes: Vec<String>,
+}
+
+/// A title from the caption: its first five words, each capitalised.
+fn title_from(text: &str) -> String {
+    text.replace(['[', ']', '(', ')'], "")
+        .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
+        .filter(|word| !word.is_empty())
+        .take(5)
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The format a path's extension asks for: `Ok(None)` for no extension,
+/// `Err` for one that is neither.
+fn format_of_path(path: &str) -> Result<Option<Format>, ()> {
+    let lower = path.to_lowercase();
+    let Some((_, ext)) = lower.rsplit_once('.') else {
+        return Ok(None);
+    };
+    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Ok(None);
+    }
+    match ext {
+        "mp3" => Ok(Some(Format::Mp3)),
+        "wav" => Ok(Some(Format::Wav)),
+        _ => Err(()),
+    }
+}
+
+/// The `seed` argument: none, the seed, or what is wrong with it.
+fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
+    let wrong = || format!("seed must be a whole number from 0 to {MAX_SEED}.");
+    let seed = match raw {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) if text.is_empty() => return Ok(None),
+        Some(Value::String(text)) => text.trim().parse::<u64>().map_err(|_| wrong())?,
+        Some(Value::Number(n)) => n.as_u64().ok_or_else(wrong)?,
+        Some(_) => return Err(wrong()),
+    };
+    if seed > MAX_SEED {
+        return Err(wrong());
+    }
+    Ok(Some(seed))
+}
+
+/// The beats in a bar ACE takes, from "3" or "3/4".
+fn meter_of(raw: Option<&Value>) -> Result<Option<String>, String> {
+    let text = match raw {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) if s.is_empty() => return Ok(None),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    };
+    let beats = text.trim().split('/').next().unwrap_or("");
+    if ["2", "3", "4", "6"].contains(&beats) {
+        Ok(Some(beats.to_string()))
+    } else {
+        Err("time_signature must be 2/4, 3/4, 4/4 or 6/8.".into())
+    }
+}
+
+/// Parse and clamp the arguments, or say what is wrong.
+pub fn parse_args(args: &Value, default_sec: i64) -> Result<MusicArgs, String> {
+    let caption = trimmed(args.get("caption"));
+    if caption.is_empty() {
+        return Err("generate_music needs a \"caption\".".into());
+    }
+    if !trimmed(args.get("style_reference")).is_empty() {
+        return Err(
+            "A style_reference needs the Haruspex window open on this computer; make the song without one, or ask the user to open it."
+                .into(),
+        );
+    }
+    let mut notes = Vec::new();
+    let lyrics = trimmed(args.get("lyrics"));
+    let instrumental =
+        args.get("instrumental").and_then(Value::as_bool) == Some(true) || lyrics.is_empty();
+
+    let asked = args
+        .get("duration_seconds")
+        .and_then(Value::as_f64)
+        .filter(|n| n.is_finite())
+        .map_or(default_sec, |n| n.round() as i64);
+    let duration_sec = asked.clamp(MIN_SECONDS, MAX_SECONDS);
+    if duration_sec != asked {
+        notes.push(format!("Length set to {duration_sec} s (5–240)."));
+    }
+
+    let path = trimmed(args.get("path"));
+    let asked_format = if args.get("format").and_then(Value::as_str) == Some("wav") {
+        Format::Wav
+    } else {
+        Format::Mp3
+    };
+    let from_path = if path.is_empty() {
+        None
+    } else {
+        format_of_path(path).map_err(|()| "path must end in .mp3 or .wav.".to_string())?
+    };
+    let format = match from_path {
+        Some(from_path) if from_path != asked_format => {
+            notes.push(format!("Saved as {}, as the path says.", from_path.name()));
+            from_path
+        }
+        _ => asked_format,
+    };
+
+    let bpm = args
+        .get("bpm")
+        .and_then(Value::as_f64)
+        .map(|n| n.round() as i64)
+        .filter(|bpm| (40..=220).contains(bpm));
+    let seed = parse_seed(args.get("seed"))?;
+    let time_signature = meter_of(args.get("time_signature"))?;
+    let optional = |key: &str| Some(trimmed(args.get(key)).to_string()).filter(|s| !s.is_empty());
+    let title = trimmed(args.get("title"));
+    Ok(MusicArgs {
+        title: if title.is_empty() {
+            title_from(caption)
+        } else {
+            title.to_string()
+        },
+        caption: caption.to_string(),
+        lyrics: (!instrumental).then(|| lyrics.to_string()),
+        duration_sec,
+        bpm,
+        key: optional("key"),
+        language: optional("language"),
+        time_signature,
+        format,
+        seed,
+        path: path.to_string(),
+        overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
+        notes,
+    })
+}
+
+/// The job request. Zero and empty values are left out, so ACE picks its own.
+pub fn job_body(args: &MusicArgs, seed: u64, model: &str) -> Value {
+    let mut body = Map::new();
+    body.insert("model".into(), json!(model));
+    body.insert("caption".into(), json!(args.caption));
+    body.insert("seed".into(), json!(seed));
+    body.insert("output_format".into(), json!(args.format.name()));
+    // ACE's model may rewrite the caption first; off, as toolchest has it,
+    // because it turned a male vocal into a female one in testing.
+    body.insert("rewrite_caption".into(), json!(false));
+    body.insert("duration".into(), json!(args.duration_sec));
+    let lyrics = args.lyrics.as_deref().unwrap_or(INSTRUMENTAL);
+    body.insert("lyrics".into(), json!(lyrics));
+    if let Some(bpm) = args.bpm {
+        body.insert("bpm".into(), json!(bpm));
+    }
+    if let Some(key) = &args.key {
+        body.insert("keyscale".into(), json!(key));
+    }
+    if let Some(meter) = &args.time_signature {
+        body.insert("timesignature".into(), json!(meter));
+    }
+    if let Some(language) = &args.language {
+        body.insert("vocal_language".into(), json!(language));
+    }
+    Value::Object(body)
+}
+
+/// A music job, as toolchest has it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Job {
+    pub id: String,
+    /// `queued`, `running`, `succeeded`, `failed` or `cancelled`.
+    pub status: String,
+    /// Path of the finished file, relative to the server.
+    pub audio_url: Option<String>,
+    pub bpm: Option<f64>,
+    pub duration: Option<f64>,
+    pub keyscale: Option<String>,
+    pub seed: Option<f64>,
+    pub error: Option<String>,
+}
+
+impl Job {
+    fn ended(&self) -> bool {
+        self.status != "queued" && self.status != "running"
+    }
+}
+
+/// A job from the server's JSON, or `None` when it has no id.
+pub fn read_job(v: &Value) -> Option<Job> {
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let number = |v: Option<&Value>| v.and_then(Value::as_f64).filter(|n| n.is_finite());
+    let id = text(v.get("id"))?;
+    let status = text(v.get("status"))
+        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(&s.as_str()))
+        .unwrap_or_else(|| "queued".to_string());
+    let result = v.get("result");
+    let field = |key: &str| result.and_then(|r| r.get(key));
+    Some(Job {
+        id,
+        status,
+        audio_url: text(v.get("audio_url")).filter(|path| path.starts_with('/')),
+        bpm: number(field("bpm")),
+        duration: number(field("duration")),
+        keyscale: text(field("keyscale")),
+        seed: number(field("seed")),
+        error: text(v.get("error")),
+    })
+}
+
+/// The server a song is made on.
+#[derive(Clone, Debug)]
+pub struct Server {
+    pub base_url: String,
+    pub api_key: String,
+}
+
+impl Server {
+    /// The server's host, for a sentence.
+    fn host(&self) -> String {
+        url::Url::parse(&self.base_url)
+            .ok()
+            .and_then(|u| {
+                u.host_str().map(|h| match u.port() {
+                    Some(port) => format!("{h}:{port}"),
+                    None => h.to_string(),
+                })
+            })
+            .unwrap_or_else(|| self.base_url.clone())
+    }
+}
+
+/// Why a call failed, in the words the window uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CallError {
+    Cancelled,
+    /// The server answered no, with this status.
+    Refused {
+        status: u16,
+        message: String,
+    },
+    Other(String),
+}
+
+impl CallError {
+    fn message(self) -> String {
+        match self {
+            Self::Cancelled => "Cancelled.".to_string(),
+            Self::Refused { message, .. } | Self::Other(message) => message,
+        }
+    }
+}
+
+/// The `error` of a refusal's body: `{"error": {"message", "code"}}`.
+fn error_body(body: &str) -> (Option<String>, Option<String>) {
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let text = |v: Option<&Value>| {
+        v.and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let error = parsed.get("error");
+    (
+        text(error.and_then(|e| e.get("message"))),
+        text(error.and_then(|e| e.get("code"))),
+    )
+}
+
+/// A refusal as a sentence the model can pass on.
+fn refusal(status: u16, body: &str, path: &str) -> String {
+    let (message, code) = error_body(body);
+    if status == 401 {
+        return "llama-toolchest refused the API key.".into();
+    }
+    let said = message.unwrap_or_else(|| format!("status {status}"));
+    match code.as_deref() {
+        Some("queue_full") => "llama-toolchest's queue is full; try again in a minute.".into(),
+        Some("backend_unavailable") => format!(
+            "llama-toolchest can't run this model yet: {said}. Set it up on the toolchest's Server page, or pick another model."
+        ),
+        _ => format!("llama-toolchest refused {path}: {said}"),
+    }
+}
+
+async fn call(
+    server: &Server,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+) -> Result<Value, CallError> {
+    let sent = crate::toolchest::toolchest_json(ComfyCall {
+        base_url: server.base_url.clone(),
+        api_key: server.api_key.clone(),
+        method: method.to_string(),
+        path: path.to_string(),
+        body,
+        timeout_ms: CALL_TIMEOUT_MS,
+        id: None,
+    })
+    .await;
+    sent.map_err(|e| match e {
+        ComfyError::Cancelled => CallError::Cancelled,
+        ComfyError::Rejected { status, body } => CallError::Refused {
+            status,
+            message: refusal(status, &body, path),
+        },
+        other => CallError::Other(other.to_string()),
+    })
+}
+
+/// The music instance Settings chose, checked against the server: its id.
+async fn ready_instance(server: &Server, chosen: &str) -> Result<String, String> {
+    if server.base_url.is_empty() {
+        return Err(format!("No llama-toolchest server is set — {SECTION}."));
+    }
+    if chosen.is_empty() {
+        return Err(format!("No music model is chosen — {SECTION}."));
+    }
+    let listed = call(server, "GET", MODELS_ROUTE, None)
+        .await
+        .map_err(CallError::message)?;
+    let state = listed
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m.get("owned_by").and_then(Value::as_str) == Some("llama-toolchest")
+                && m.pointer("/meta/kind").and_then(Value::as_str) == Some("music")
+        })
+        .find(|m| m.get("id").and_then(Value::as_str) == Some(chosen))
+        .map(|m| {
+            m.pointer("/meta/state")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("unknown")
+                .to_string()
+        });
+    match state {
+        None => Err(format!(
+            "{chosen} is not on {} any more — {SECTION}.",
+            server.host()
+        )),
+        Some(state) if ["failed", "error", "disabled"].contains(&state.as_str()) => Err(format!(
+            "{chosen} is {state} — check it in llama-toolchest."
+        )),
+        Some(_) => Ok(chosen.to_string()),
+    }
+}
+
+/// Ask the server to drop a job, without waiting on the answer.
+fn remove_job(server: &Server, id: &str) {
+    let server = server.clone();
+    let path = job_route(id);
+    tokio::spawn(async move {
+        let _ = call(&server, "DELETE", &path, None).await;
+    });
+}
+
+/// Follow `job` until it ends, asking every `every`. A stopped turn deletes it.
+async fn follow_job(
+    server: &Server,
+    mut job: Job,
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<Job, String> {
+    let mut failed_polls = 0;
+    while !job.ended() {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                remove_job(server, &job.id);
+                return Err("Cancelled.".into());
+            }
+            _ = tokio::time::sleep(every) => {}
+        }
+        match call(server, "GET", &job_route(&job.id), None).await {
+            Ok(v) => {
+                if let Some(next) = read_job(&v) {
+                    job = next;
+                }
+                failed_polls = 0;
+            }
+            Err(CallError::Cancelled) => return Err("Cancelled.".into()),
+            Err(CallError::Refused { status: 404, .. }) => {
+                return Err(
+                    "llama-toolchest no longer has this job: it was deleted, or ended over a day ago."
+                        .into(),
+                );
+            }
+            Err(e) => {
+                failed_polls += 1;
+                if failed_polls >= MAX_FAILED_POLLS {
+                    return Err(e.message());
+                }
+            }
+        }
+    }
+    Ok(job)
+}
+
+/// Make the song on `server`: check the instance, queue the job, and follow
+/// it to its end. The finished job, with the path of its file, and the model.
+pub async fn make_song(
+    server: &Server,
+    chosen_model: &str,
+    args: &MusicArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<(Job, String), String> {
+    let model = ready_instance(server, chosen_model).await?;
+    let created = call(
+        server,
+        "POST",
+        JOBS_ROUTE,
+        Some(job_body(args, seed, &model)),
+    )
+    .await
+    .map_err(CallError::message)?;
+    let created = read_job(&created).ok_or_else(|| "llama-toolchest made no job.".to_string())?;
+    let job = follow_job(server, created, cancel, every).await?;
+    match job.status.as_str() {
+        "cancelled" => Err("Cancelled.".into()),
+        "failed" => Err(format!(
+            "llama-toolchest: {}",
+            job.error.as_deref().unwrap_or("the job failed")
+        )),
+        _ if job.audio_url.is_none() => Err("llama-toolchest gave no audio.".into()),
+        _ => Ok((job, model)),
+    }
+}
+
+/// "llama-toolchest at compute2:3000", or just the name when the host says it.
+fn served_by(server: &Server) -> String {
+    let host = server.host();
+    if server.base_url.is_empty() || host.to_lowercase().contains(TOOLCHEST) {
+        TOOLCHEST.to_string()
+    } else {
+        format!("{TOOLCHEST} at {host}")
+    }
+}
+
+/// What a finished song's answer says about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Song {
+    pub seconds: f64,
+    pub bpm: Option<f64>,
+    pub key: Option<String>,
+    pub seed: u64,
+    pub served_by: String,
+    pub url: String,
+}
+
+/// A number as the page prints it: `120`, not `120.0`.
+fn plain(n: f64) -> String {
+    if n.fract() == 0.0 {
+        format!("{n:.0}")
+    } else {
+        n.to_string()
+    }
+}
+
+/// The answer for a finished song: what was made, the player line to place,
+/// how saving went, and what was changed on the way.
+pub fn answer(song: &Song, title: &str, saved: Option<&str>, notes: &[String]) -> String {
+    let mut facts = vec![format!("{} s", song.seconds.round())];
+    facts.extend(
+        song.bpm
+            .filter(|bpm| *bpm != 0.0)
+            .map(|bpm| format!("{} bpm", plain(bpm))),
+    );
+    facts.extend(song.key.clone());
+    facts.push(format!("seed {}", song.seed));
+    if !song.served_by.is_empty() {
+        facts.push(format!("backend: {}", song.served_by));
+    }
+    let mut lines = vec![
+        format!("Made \"{title}\" ({}).", facts.join(", ")),
+        format!("Put ![{title}]({}) in your answer.", song.url),
+        saved
+            .unwrap_or("It is only in the chat: no file was saved.")
+            .to_string(),
+    ];
+    lines.extend(notes.iter().cloned());
+    lines.join(" ")
+}
+
+/// A note when the song came out shorter than asked.
+fn short_note(seconds: f64, asked: i64) -> Option<String> {
+    (asked as f64 - seconds > SHORT_BY_SECONDS).then(|| {
+        format!(
+            "It came out {} s long, shorter than the {asked} s asked for: tell the user.",
+            seconds.round()
+        )
+    })
+}
+
+/// A seed for a song that asked for none.
+fn random_seed() -> u64 {
+    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
+}
+
+/// `generate_music`.
+pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+    let default_sec = setting(&media.db, "musicDefaultDurationSec")
+        .as_ref()
+        .and_then(Value::as_i64)
+        .unwrap_or(DEFAULT_SECONDS);
+    let parsed = match parse_args(args, default_sec) {
+        Ok(parsed) => parsed,
+        Err(e) => return failed(e),
+    };
+    let target: Option<SaveTarget> = if parsed.path.is_empty() {
+        None
+    } else {
+        match prepare_save(ctx, &parsed.path, parsed.overwrite) {
+            Ok(target) => Some(target),
+            Err(e) => return failed(e),
+        }
+    };
+
+    let key_id = text_setting(&media.db, "musicToolchestApiKeyId");
+    let server = Server {
+        base_url: text_setting(&media.db, "musicToolchestBaseUrl"),
+        api_key: api_key(&media.db, &key_id).await.unwrap_or_default(),
+    };
+    let chosen = text_setting(&media.db, "musicToolchestModelId");
+    let seed = parsed.seed.unwrap_or_else(random_seed);
+    let (job, _model) = match make_song(&server, &chosen, &parsed, seed, &ctx.cancel, POLL).await {
+        Ok(made) => made,
+        Err(e) => return failed(format!("Could not make it: {e}")),
+    };
+
+    // Kept here, because toolchest forgets a song after a day.
+    let (conversation_id, code_session_id) = owner_of(ctx);
+    let file = job.audio_url.clone().unwrap_or_default();
+    let stored = crate::audio_cache::commands::audio_store_url(
+        media.app.clone(),
+        media.app.state::<Database>(),
+        format!("{}{file}", server.base_url.trim_end_matches('/')),
+        Some(server.api_key.clone()).filter(|key| !key.is_empty()),
+        Some(parsed.format.mime().to_string()),
+        Some(parsed.title.clone()),
+        conversation_id,
+        code_session_id,
+    )
+    .await;
+    let stored = match stored {
+        Ok(stored) => stored,
+        Err(e) => return failed(format!("Could not make it: {e}")),
+    };
+    remove_job(&server, &job.id);
+
+    // The server reports the length it planned. A WAV says how long it is.
+    let mut notes = parsed.notes.clone();
+    let mut seconds = job.duration.unwrap_or(parsed.duration_sec as f64);
+    if parsed.format == Format::Wav {
+        let measured = media
+            .app
+            .try_state::<Database>()
+            .and_then(|db| {
+                let dir = crate::audio_cache::cache_dir(&media.app).ok()?;
+                crate::audio_cache::commands::read_bytes(&db, &dir, &stored.hash).ok()
+            })
+            .map(|wav| crate::speech_server::wav_seconds(&wav))
+            .filter(|seconds| *seconds > 0.0);
+        if let Some(measured) = measured {
+            seconds = measured;
+            notes.extend(short_note(measured, parsed.duration_sec));
+        }
+    }
+
+    let saved = match &target {
+        Some(target) => Some(save_cached_audio(media, target, &stored.hash).await),
+        None => None,
+    };
+    let song = Song {
+        seconds,
+        bpm: job.bpm,
+        key: job.keyscale.clone(),
+        seed: job.seed.map_or(seed, |s| s as u64),
+        served_by: served_by(&server),
+        url: cache_url("haruspex-audio", &stored.hash),
+    };
+    ToolOutput::ok(answer(&song, &parsed.title, saved.as_deref(), &notes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::{get, post};
+    use axum::Json;
+    use std::sync::{Arc, Mutex};
+
+    const FAST: Duration = Duration::from_millis(5);
+
+    fn args(extra: Value) -> MusicArgs {
+        let mut call = json!({ "caption": "warm lo-fi, slow tempo" });
+        for (k, v) in extra.as_object().unwrap() {
+            call[k] = v.clone();
+        }
+        parse_args(&call, 30).unwrap()
+    }
+
+    #[test]
+    fn a_caption_alone_is_a_thirty_second_instrumental_mp3() {
+        let parsed = args(json!({}));
+        assert_eq!(parsed.title, "Warm Lo-fi Slow Tempo");
+        assert_eq!(parsed.lyrics, None);
+        assert_eq!(parsed.duration_sec, 30);
+        assert_eq!(parsed.format, Format::Mp3);
+        assert_eq!(parsed.seed, None);
+        assert!(parsed.notes.is_empty());
+        assert_eq!(
+            parse_args(&json!({}), 30).unwrap_err(),
+            "generate_music needs a \"caption\"."
+        );
+    }
+
+    #[test]
+    fn a_length_outside_its_range_is_moved_with_a_note() {
+        let long = args(json!({ "duration_seconds": 900 }));
+        assert_eq!(long.duration_sec, 240);
+        assert_eq!(long.notes, ["Length set to 240 s (5–240)."]);
+        let short = args(json!({ "duration_seconds": 1.4 }));
+        assert_eq!(short.duration_sec, 5);
+        // The default is the one from Settings.
+        let call = json!({ "caption": "x" });
+        assert_eq!(parse_args(&call, 90).unwrap().duration_sec, 90);
+    }
+
+    #[test]
+    fn the_paths_extension_decides_the_format() {
+        let wav = args(json!({ "path": "songs/Theme.WAV" }));
+        assert_eq!(wav.format, Format::Wav);
+        assert_eq!(wav.notes, ["Saved as wav, as the path says."]);
+        assert_eq!(
+            args(json!({ "path": "theme.mp3" })).notes,
+            Vec::<String>::new()
+        );
+        // A path with no extension keeps the format asked for.
+        assert_eq!(
+            args(json!({ "path": "theme", "format": "wav" })).format,
+            Format::Wav
+        );
+        let call = json!({ "caption": "x", "path": "theme.flac" });
+        assert_eq!(
+            parse_args(&call, 30).unwrap_err(),
+            "path must end in .mp3 or .wav."
+        );
+    }
+
+    #[test]
+    fn lyrics_make_a_song_unless_it_is_asked_to_be_instrumental() {
+        assert_eq!(
+            args(json!({ "lyrics": " [verse] hello " }))
+                .lyrics
+                .as_deref(),
+            Some("[verse] hello")
+        );
+        assert_eq!(
+            args(json!({ "lyrics": "[verse] hello", "instrumental": true })).lyrics,
+            None
+        );
+    }
+
+    #[test]
+    fn tempo_seed_and_meter_are_checked() {
+        assert_eq!(args(json!({ "bpm": 119.6 })).bpm, Some(120));
+        // Out of range is left for ACE to choose.
+        assert_eq!(args(json!({ "bpm": 500 })).bpm, None);
+        assert_eq!(args(json!({ "seed": "42" })).seed, Some(42));
+        assert_eq!(
+            args(json!({ "time_signature": "6/8" }))
+                .time_signature
+                .as_deref(),
+            Some("6")
+        );
+        let wrong = |extra: Value| {
+            let mut call = json!({ "caption": "x" });
+            for (k, v) in extra.as_object().unwrap() {
+                call[k] = v.clone();
+            }
+            parse_args(&call, 30).unwrap_err()
+        };
+        assert_eq!(
+            wrong(json!({ "seed": -1 })),
+            "seed must be a whole number from 0 to 4294967295."
+        );
+        assert_eq!(
+            wrong(json!({ "seed": 1.5 })),
+            "seed must be a whole number from 0 to 4294967295."
+        );
+        assert_eq!(
+            wrong(json!({ "time_signature": "5/4" })),
+            "time_signature must be 2/4, 3/4, 4/4 or 6/8."
+        );
+        assert!(wrong(json!({ "style_reference": "attached" })).contains("Haruspex window"));
+    }
+
+    #[test]
+    fn the_job_body_leaves_out_what_ace_should_choose() {
+        let plain = job_body(&args(json!({})), 7, "ace-step");
+        assert_eq!(
+            plain,
+            json!({
+                "model": "ace-step",
+                "caption": "warm lo-fi, slow tempo",
+                "seed": 7,
+                "output_format": "mp3",
+                "rewrite_caption": false,
+                "duration": 30,
+                "lyrics": "[Instrumental]"
+            })
+        );
+        let full = job_body(
+            &args(json!({
+                "lyrics": "[verse] la", "bpm": 90, "key": "C major",
+                "time_signature": "3/4", "language": "en", "format": "wav"
+            })),
+            7,
+            "ace-step",
+        );
+        assert_eq!(full["lyrics"], "[verse] la");
+        assert_eq!(full["bpm"], 90);
+        assert_eq!(full["keyscale"], "C major");
+        assert_eq!(full["timesignature"], "3");
+        assert_eq!(full["vocal_language"], "en");
+        assert_eq!(full["output_format"], "wav");
+    }
+
+    #[test]
+    fn a_job_is_read_as_toolchest_writes_it() {
+        assert_eq!(read_job(&json!({ "status": "running" })), None);
+        let job = read_job(&json!({
+            "id": "j1", "status": "succeeded", "audio_url": "/v1/music/jobs/j1/audio",
+            "result": { "bpm": 96, "duration": 30.0, "keyscale": "A minor", "seed": 7 }
+        }))
+        .unwrap();
+        assert!(job.ended());
+        assert_eq!(job.audio_url.as_deref(), Some("/v1/music/jobs/j1/audio"));
+        assert_eq!((job.bpm, job.seed), (Some(96.0), Some(7.0)));
+        // A status it does not know is a job still waiting, and a URL that is
+        // not a path on the server is no file.
+        let odd = read_job(&json!({ "id": "j2", "status": "warming", "audio_url": "http://x/y" }))
+            .unwrap();
+        assert_eq!(odd.status, "queued");
+        assert_eq!(odd.audio_url, None);
+    }
+
+    #[test]
+    fn the_answer_reads_as_the_windows_does() {
+        let song = Song {
+            seconds: 29.6,
+            bpm: Some(96.0),
+            key: Some("A minor".into()),
+            seed: 7,
+            served_by: "llama-toolchest at compute2:3000".into(),
+            url: "haruspex-audio://localhost/x".into(),
+        };
+        assert_eq!(
+            answer(&song, "Theme", None, &["Length set to 240 s (5–240).".to_string()]),
+            "Made \"Theme\" (30 s, 96 bpm, A minor, seed 7, backend: llama-toolchest at compute2:3000). \
+             Put ![Theme](haruspex-audio://localhost/x) in your answer. \
+             It is only in the chat: no file was saved. Length set to 240 s (5–240)."
+        );
+        let bare = Song {
+            bpm: None,
+            key: None,
+            served_by: String::new(),
+            ..song
+        };
+        assert_eq!(
+            answer(&bare, "Theme", Some("Wrote theme.mp3."), &[]),
+            "Made \"Theme\" (30 s, seed 7). Put ![Theme](haruspex-audio://localhost/x) in your \
+             answer. Wrote theme.mp3."
+        );
+    }
+
+    #[test]
+    fn a_short_song_is_said_to_be_short() {
+        assert_eq!(
+            short_note(20.2, 30).as_deref(),
+            Some("It came out 20 s long, shorter than the 30 s asked for: tell the user.")
+        );
+        assert_eq!(short_note(28.5, 30), None);
+    }
+
+    #[test]
+    fn a_refusal_is_a_sentence() {
+        assert_eq!(
+            refusal(401, "", "/v1/music/jobs"),
+            "llama-toolchest refused the API key."
+        );
+        assert_eq!(
+            refusal(
+                429,
+                r#"{"error":{"message":"busy","code":"queue_full"}}"#,
+                "/v1/music/jobs"
+            ),
+            "llama-toolchest's queue is full; try again in a minute."
+        );
+        assert_eq!(
+            refusal(503, r#"{"error":{"message":"no VRAM reserved","code":"backend_unavailable"}}"#, "/x"),
+            "llama-toolchest can't run this model yet: no VRAM reserved. Set it up on the toolchest's Server page, or pick another model."
+        );
+        assert_eq!(
+            refusal(
+                400,
+                r#"{"error":{"message":"caption too long"}}"#,
+                "/v1/music/jobs"
+            ),
+            "llama-toolchest refused /v1/music/jobs: caption too long"
+        );
+        assert_eq!(
+            refusal(500, "<html>", "/v1/music/jobs"),
+            "llama-toolchest refused /v1/music/jobs: status 500"
+        );
+    }
+
+    #[test]
+    fn the_backend_is_named_with_its_host() {
+        let at = |base_url: &str| {
+            served_by(&Server {
+                base_url: base_url.into(),
+                api_key: String::new(),
+            })
+        };
+        assert_eq!(
+            at("http://compute2:3000"),
+            "llama-toolchest at compute2:3000"
+        );
+        assert_eq!(at("https://llama-toolchest.lan"), "llama-toolchest");
+    }
+
+    /// A toolchest that lists one music instance and runs one job.
+    #[derive(Clone, Default)]
+    struct Fake {
+        /// The instance's `meta.state`.
+        state: Arc<Mutex<String>>,
+        /// The body of each job posted.
+        posted: Arc<Mutex<Vec<Value>>>,
+        /// What each poll answers, in turn; the last one repeats.
+        polls: Arc<Mutex<Vec<(StatusCode, Value)>>>,
+        asked: Arc<Mutex<usize>>,
+        deleted: Arc<Mutex<Vec<String>>>,
+        /// What `POST /v1/music/jobs` answers.
+        created: Arc<Mutex<Option<(StatusCode, Value)>>>,
+        /// The `Authorization` header of each call.
+        keys: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn note_key(fake: &Fake, headers: &HeaderMap) {
+        let key = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        fake.keys.lock().unwrap().push(key);
+    }
+
+    async fn serve(fake: Fake) -> Server {
+        *fake.state.lock().unwrap() = "running".into();
+        let app = axum::Router::new()
+            .route(
+                "/v1/models",
+                get(|State(fake): State<Fake>, headers: HeaderMap| async move {
+                    note_key(&fake, &headers);
+                    let state = fake.state.lock().unwrap().clone();
+                    Json(json!({ "data": [
+                        { "id": "sd-xl", "owned_by": "llama-toolchest", "meta": { "kind": "image", "state": "running" } },
+                        { "id": "ace-step", "owned_by": "llama-toolchest", "meta": { "kind": "music", "state": state } }
+                    ] }))
+                }),
+            )
+            .route(
+                "/v1/music/jobs",
+                post(|State(fake): State<Fake>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    note_key(&fake, &headers);
+                    fake.posted.lock().unwrap().push(body);
+                    let answer = fake.created.lock().unwrap().clone();
+                    let (status, body) = answer
+                        .unwrap_or((StatusCode::OK, json!({ "id": "j1", "status": "queued" })));
+                    (status, Json(body))
+                }),
+            )
+            .route(
+                "/v1/music/jobs/{id}",
+                get(|State(fake): State<Fake>, Path(_id): Path<String>| async move {
+                    let polls = fake.polls.lock().unwrap().clone();
+                    let mut asked = fake.asked.lock().unwrap();
+                    let (status, body) = polls[(*asked).min(polls.len() - 1)].clone();
+                    *asked += 1;
+                    (status, Json(body))
+                })
+                .delete(|State(fake): State<Fake>, Path(id): Path<String>| async move {
+                    fake.deleted.lock().unwrap().push(id);
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .with_state(fake);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Server {
+            base_url: format!("http://{addr}"),
+            api_key: "sk-toolchest-secret".into(),
+        }
+    }
+
+    fn done() -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({
+                "id": "j1", "status": "succeeded", "audio_url": "/v1/music/jobs/j1/audio",
+                "result": { "bpm": 96, "duration": 30, "seed": 7 }
+            }),
+        )
+    }
+
+    fn running() -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({ "id": "j1", "status": "running", "phase": "synthesizing" }),
+        )
+    }
+
+    async fn make(server: &Server, model: &str) -> Result<(Job, String), String> {
+        make_song(
+            server,
+            model,
+            &args(json!({})),
+            7,
+            &CancellationToken::new(),
+            FAST,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_song_is_queued_followed_and_handed_back_with_its_file() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![running(), running(), done()];
+        let server = serve(fake.clone()).await;
+
+        let (job, model) = make(&server, "ace-step").await.unwrap();
+        assert_eq!(model, "ace-step");
+        assert_eq!(job.audio_url.as_deref(), Some("/v1/music/jobs/j1/audio"));
+        assert_eq!(job.bpm, Some(96.0));
+        // Asked until it ended, and no more.
+        assert_eq!(*fake.asked.lock().unwrap(), 3);
+        let posted = fake.posted.lock().unwrap();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0]["model"], "ace-step");
+        assert_eq!(posted[0]["seed"], 7);
+        // Every call carried the key.
+        assert!(fake
+            .keys
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|key| key == "Bearer sk-toolchest-secret"));
+    }
+
+    #[tokio::test]
+    async fn a_model_that_is_gone_or_stopped_is_said_before_anything_is_queued() {
+        let fake = Fake::default();
+        let server = serve(fake.clone()).await;
+        let host = server.host();
+
+        assert_eq!(
+            make(&server, "").await.unwrap_err(),
+            "No music model is chosen — Settings → Music generation."
+        );
+        assert_eq!(
+            make(&server, "old-ace").await.unwrap_err(),
+            format!("old-ace is not on {host} any more — Settings → Music generation.")
+        );
+        // An image model of the same server is not a music model.
+        assert!(make(&server, "sd-xl").await.unwrap_err().contains("not on"));
+        *fake.state.lock().unwrap() = "failed".into();
+        assert_eq!(
+            make(&server, "ace-step").await.unwrap_err(),
+            "ace-step is failed — check it in llama-toolchest."
+        );
+        assert!(fake.posted.lock().unwrap().is_empty());
+
+        let unset = Server {
+            base_url: String::new(),
+            api_key: String::new(),
+        };
+        assert_eq!(
+            make(&unset, "ace-step").await.unwrap_err(),
+            "No llama-toolchest server is set — Settings → Music generation."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_job_that_fails_says_why() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![(
+            StatusCode::OK,
+            json!({ "id": "j1", "status": "failed", "error": "out of VRAM" }),
+        )];
+        let server = serve(fake.clone()).await;
+        assert_eq!(
+            make(&server, "ace-step").await.unwrap_err(),
+            "llama-toolchest: out of VRAM"
+        );
+
+        // Ended well, with no file.
+        *fake.asked.lock().unwrap() = 0;
+        *fake.polls.lock().unwrap() =
+            vec![(StatusCode::OK, json!({ "id": "j1", "status": "succeeded" }))];
+        assert_eq!(
+            make(&server, "ace-step").await.unwrap_err(),
+            "llama-toolchest gave no audio."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_job_and_a_bad_answer_are_sentences_without_the_key() {
+        let fake = Fake::default();
+        let server = serve(fake.clone()).await;
+
+        *fake.created.lock().unwrap() = Some((
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": { "message": "busy", "code": "queue_full" } }),
+        ));
+        let refused = make(&server, "ace-step").await.unwrap_err();
+        assert_eq!(
+            refused,
+            "llama-toolchest's queue is full; try again in a minute."
+        );
+
+        // An answer that is not a job.
+        *fake.created.lock().unwrap() = Some((StatusCode::OK, json!({ "ok": true })));
+        assert_eq!(
+            make(&server, "ace-step").await.unwrap_err(),
+            "llama-toolchest made no job."
+        );
+
+        // A wrong key.
+        *fake.created.lock().unwrap() = Some((StatusCode::UNAUTHORIZED, json!({})));
+        let unauthorised = make(&server, "ace-step").await.unwrap_err();
+        assert_eq!(unauthorised, "llama-toolchest refused the API key.");
+        for message in [refused, unauthorised] {
+            assert!(!message.contains("sk-toolchest-secret"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_down_is_a_sentence_without_the_key() {
+        // A port nothing listens on.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let down = Server {
+            base_url: format!("http://{addr}"),
+            api_key: "sk-toolchest-secret".into(),
+        };
+        let message = make(&down, "ace-step").await.unwrap_err();
+        assert!(!message.is_empty());
+        assert!(!message.contains("sk-toolchest-secret"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_job_the_server_forgot_ends_the_wait() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![running(), (StatusCode::NOT_FOUND, json!({}))];
+        let server = serve(fake.clone()).await;
+        assert_eq!(
+            make(&server, "ace-step").await.unwrap_err(),
+            "llama-toolchest no longer has this job: it was deleted, or ended over a day ago."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_poll_that_fails_once_is_asked_again() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![
+            running(),
+            (StatusCode::BAD_GATEWAY, json!({})),
+            running(),
+            done(),
+        ];
+        let server = serve(fake.clone()).await;
+        assert!(make(&server, "ace-step").await.is_ok());
+        assert_eq!(*fake.asked.lock().unwrap(), 4);
+    }
+
+    #[tokio::test]
+    async fn stopping_the_turn_deletes_the_job() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![running()];
+        let server = serve(fake.clone()).await;
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            stop.cancel();
+        });
+        let stopped = make_song(&server, "ace-step", &args(json!({})), 7, &cancel, FAST).await;
+        assert_eq!(stopped.unwrap_err(), "Cancelled.");
+        // The delete is sent without being waited on.
+        for _ in 0..50 {
+            if !fake.deleted.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);
+    }
+}

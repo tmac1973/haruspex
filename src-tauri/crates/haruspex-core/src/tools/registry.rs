@@ -366,6 +366,10 @@ impl ToolRegistry {
                 }
             }
         }
+        // One schema a name: a tool the host can run with no window is also
+        // one the window answers while it is there.
+        let mut seen = HashSet::new();
+        out.retain(|def: &ToolDefinition| seen.insert(def.function.name.clone()));
         if profile_allows_mcp(policy.profile) {
             if let Some(mcp) = self.mcp_bridge() {
                 for def in mcp.list_tools_sync() {
@@ -705,5 +709,48 @@ mod tests {
             .collect();
         current.sort_unstable();
         assert_eq!(registered, current);
+    }
+
+    /// A host that can make speech itself, as the app does with no window.
+    struct SpeechHost;
+
+    #[async_trait]
+    impl HostToolBridge for SpeechHost {
+        fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+            crate::tools::native::media_gen::generation_tool("generate_speech")
+                .into_iter()
+                .collect()
+        }
+
+        async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_tool_the_host_and_the_window_both_run_is_offered_once() {
+        let mut registry = ToolRegistry::new();
+        crate::tools::native::media_gen::register_media_tools(&mut registry, std::env::temp_dir());
+        registry.set_host_bridge(Arc::new(SpeechHost));
+        let offered = |external_available: bool| {
+            let policy = ToolPolicy {
+                profile: ToolModeProfile::Chat,
+                external_available,
+                ..ToolPolicy::default()
+            };
+            let names: Vec<String> = registry
+                .offered_definitions(&policy)
+                .into_iter()
+                .map(|def| def.function.name)
+                .collect();
+            (
+                names.iter().filter(|n| *n == "generate_speech").count(),
+                names.iter().any(|n| n == "generate_image"),
+            )
+        };
+        // No window: the host's speech, and no pictures.
+        assert_eq!(offered(false), (1, false));
+        // A window: one schema for speech still, and the window's pictures.
+        assert_eq!(offered(true), (1, true));
     }
 }
