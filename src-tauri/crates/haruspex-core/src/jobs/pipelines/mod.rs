@@ -49,6 +49,7 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "news_digest",
     "email_research",
     "audit",
+    "notebook_refresh",
 ];
 
 /// Types with a Rust pipeline in this tree that is not at parity (#1541).
@@ -56,7 +57,6 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
 pub const UNPORTED_JOB_TYPES: &[&str] = &[
     "camera_digest",
     "github_requests",
-    "notebook_refresh",
     "autonomous_coding",
     "guided_planning",
     "asset_generation",
@@ -80,6 +80,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
         }
         "email_digest" | "news_digest" => Ok(vec!["Fetch".into(), "Pick".into()]),
         "email_research" => Ok(email_research::plan_step_prompts()),
+        "notebook_refresh" => Ok(notebook_refresh::plan_step_prompts()),
         "audit" => Ok(audit::plan_step_prompts(job)),
         "guided_planning" => Ok(guided_planning::plan_step_prompts(job)),
         "autonomous_coding" => Ok(autonomous_coding::plan_step_prompts()),
@@ -639,7 +640,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "email_research" => email_research::run(ctx).await,
         "camera_digest" => camera_digest::run(ctx).await.map(Into::into),
         "github_requests" => github_requests::run(ctx).await.map(Into::into),
-        "notebook_refresh" => notebook_refresh::run(ctx).await.map(Into::into),
+        "notebook_refresh" => notebook_refresh::run(ctx).await,
         "audit" => audit::run(ctx).await,
         "autonomous_coding" => autonomous_coding::run(ctx).await,
         "guided_planning" => guided_planning::run(ctx).await,

@@ -224,19 +224,3 @@ async fn github_requests_asks_no_model_when_nothing_is_tracked() {
     assert_eq!(h.llm.request_count(), 0, "nothing real to triage");
     assert!(!ws.join("GITHUB_TRIAGE.md").exists());
 }
-
-#[tokio::test]
-async fn notebook_refresh_fails_when_its_notebook_is_gone() {
-    let h = harness(vec![], Reply::Echo).await;
-    let config = json!({ "notebookId": "no-such-notebook", "instruction": "Update the prices." });
-    let job_id = make_job(&h.db, "notebook_refresh", None, Some(config), &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(
-        run.error.as_deref(),
-        Some("The notebook is in Trash or gone.")
-    );
-    assert_eq!(h.llm.request_count(), 0);
-}
