@@ -163,6 +163,7 @@ export const IPC = {
 	conversation_set_memory_extracted_to: 'conversation_set_memory_extracted_to',
 	conversation_set_unread: 'conversation_set_unread',
 	conversation_set_working_dir: 'conversation_set_working_dir',
+	core_attach_webview: 'core_attach_webview',
 	core_external_tool_reply: 'core_external_tool_reply',
 	core_interaction_reply: 'core_interaction_reply',
 	core_reset_python: 'core_reset_python',

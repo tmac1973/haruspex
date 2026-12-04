@@ -11,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Tools hosted outside Rust (e.g. JS office/PDF builders, Three.js 3D checks, media generation).
+/// Desktop-WebView-only tools hosted outside Rust (JS office/slide/spreadsheet
+/// builders and Three.js 3D preview). Media generation and `haruspex_feedback`
+/// are native in `haruspex-core` and work both headlessly and via Desktop delegation.
 pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "fs_write_document",
     "fs_write_spreadsheet",
@@ -20,6 +22,11 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "build_docx",
     "build_odt",
     "render_3d_preview",
+];
+
+/// Media generation & saving tools that run natively in `haruspex-core` when
+/// headless and delegate to the Desktop WebView when attached.
+pub const MEDIA_GEN_TOOL_NAMES: &[&str] = &[
     "generate_image",
     "edit_image",
     "upscale_image",
@@ -29,7 +36,6 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "generate_video",
     "upscale_video",
     "save_generated",
-    "haruspex_feedback",
 ];
 
 /// Outcome of executing a tool (either native Rust or external delegate).

@@ -47,6 +47,73 @@ pub fn spawn_tools_changed_bridge(app: AppHandle) -> tokio::sync::mpsc::Unbounde
     tx
 }
 
+/// Auto-start enabled MCP servers directly in Rust from SQLite
+/// `SettingsSection::Integrations` (`integrations.mcp.servers`) so MCP tools
+/// are available in tray/headless mode before any WebView window opens.
+pub async fn auto_start_enabled_servers(
+    app: AppHandle,
+    db: crate::db::Database,
+    supervisor: McpSupervisor,
+    bridge: std::sync::Arc<super::core_bridge::SupervisorMcpBridge>,
+) {
+    let Some(integrations) = haruspex_core::settings::get_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Integrations,
+    )
+    .ok()
+    .flatten() else {
+        return;
+    };
+    let proxy = integrations
+        .get("proxy")
+        .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
+    let Some(servers_val) = integrations
+        .get("integrations")
+        .and_then(|v| v.get("mcp"))
+        .and_then(|v| v.get("servers"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+
+    for raw in servers_val {
+        let Ok(config) = serde_json::from_value::<McpServerConfig>(raw.clone()) else {
+            continue;
+        };
+        if !config.enabled {
+            continue;
+        }
+        let id = config.id.clone();
+        // Skip if already running or connecting.
+        if matches!(
+            supervisor.status(&id).await,
+            SidecarStatus::Ready | SidecarStatus::Starting
+        ) {
+            continue;
+        }
+        match config.resolved().await {
+            Ok(resolved) => match install::spawn_config_for(&app, &resolved, proxy.as_ref()) {
+                Ok(spawn) => match supervisor.start(spawn).await {
+                    Ok(()) => {
+                        if let Ok(tools) = supervisor.list_tools(&id).await {
+                            bridge.set_server_tools(&id, &tools);
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("[mcp] headless auto-start failed for '{id}': {e}");
+                    }
+                },
+                Err(e) => {
+                    log::warn!("[mcp] headless spawn config skipped for '{id}': {e}");
+                }
+            },
+            Err(e) => {
+                log::warn!("[mcp] headless secret resolution skipped for '{id}': {e}");
+            }
+        }
+    }
+}
+
 /// Build a configured server's spawn configuration, stored secrets included,
 /// and start it. Resolves once it is `Ready` or has failed; a slow legacy
 /// handshake can take a few seconds.

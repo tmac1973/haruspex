@@ -173,9 +173,9 @@ struct ServerHandle {
 /// Holds the orphan-registry path rather than an `AppHandle`, so the whole
 /// supervisor can be driven in tests against a temp directory. Resolving that
 /// path is the only thing it ever needed the handle for.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct McpSupervisor {
-    servers: Mutex<HashMap<String, ServerHandle>>,
+    servers: Arc<Mutex<HashMap<String, ServerHandle>>>,
     registry_path: Option<PathBuf>,
     /// Server ids whose toolset changed under them, for whoever is listening.
     ///
@@ -222,7 +222,7 @@ impl Drop for InFlight {
 impl McpSupervisor {
     pub fn new(registry_path: Option<PathBuf>) -> Self {
         Self {
-            servers: Mutex::new(HashMap::new()),
+            servers: Arc::new(Mutex::new(HashMap::new())),
             registry_path,
             tools_changed: None,
             in_flight: Arc::default(),

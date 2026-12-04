@@ -1,6 +1,8 @@
+import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { executeTool } from '#lib/agent/tools/index.ts';
 import { isToolErrorResult } from '#lib/agent/tools/_toolResult.ts';
+import { IPC } from '#lib/ipc/commands.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
@@ -176,6 +178,9 @@ export async function initWebviewExecutor(): Promise<void> {
 		void handleInteraction(ev.payload);
 	});
 	unlistenFns = [u1, u2];
+	// Re-announce the live Desktop WebView to HaruspexCore so recreating the
+	// main window after closing to tray re-attaches external & interaction delegates.
+	void invoke(IPC.core_attach_webview).catch(() => {});
 }
 
 export function disposeWebviewExecutor(): void {

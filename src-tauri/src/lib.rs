@@ -387,8 +387,9 @@ pub fn run() {
                     .on_tools_changed(integrations::mcp::commands::spawn_tools_changed_bridge(
                         app.handle().clone(),
                     ));
-            let mcp_bridge =
-                integrations::mcp::core_bridge::SupervisorMcpBridge::new(app.handle().clone());
+            let mcp_bridge = integrations::mcp::core_bridge::SupervisorMcpBridge::new(
+                mcp_supervisor.clone(),
+            );
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_mcp_bridge(mcp_bridge.clone());
@@ -397,6 +398,18 @@ pub fn run() {
                 .set_shell_pty_executor(std::sync::Arc::new(
                     shell::remote_bridge::TauriShellPtyBridge::new(app.handle().clone()),
                 ));
+            {
+                let mcp_app = app.handle().clone();
+                let mcp_db = app.state::<Database>().inner().clone();
+                let mcp_sup = mcp_supervisor.clone();
+                let mcp_br = mcp_bridge.clone();
+                tauri::async_runtime::spawn(async move {
+                    integrations::mcp::commands::auto_start_enabled_servers(
+                        mcp_app, mcp_db, mcp_sup, mcp_br,
+                    )
+                    .await;
+                });
+            }
             app.manage(mcp_bridge);
             app.manage(mcp_supervisor);
 
@@ -513,15 +526,18 @@ pub fn run() {
                         let _ = w.close();
                     }
                 }
-                // Closing the window is one quit path; RunEvent::Exit below is
-                // the other, and neither covers the rest on its own. stop is
-                // idempotent, so running both is harmless. Spawned rather than
-                // blocked on: this handler runs on the event loop, and a stop
-                // can take seconds against a server that ignores its stdin.
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    app.state::<McpSupervisor>().stop_all().await;
-                });
+                // Only stop MCP servers when the app is actually exiting — NOT
+                // when closing the main window to stay alive in the tray, so
+                // scheduled jobs and remote turns keep their MCP tools.
+                let staying_in_tray = window
+                    .try_state::<background::Background>()
+                    .is_some_and(|b| b.stays_in_background_on_close());
+                if !staying_in_tray {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        app.state::<McpSupervisor>().stop_all().await;
+                    });
+                }
             }
         })
         .manage(LlamaServer::new())
@@ -573,6 +589,7 @@ pub fn run() {
             chat_commands::notebook_chat_send,
             chat_commands::core_external_tool_reply,
             chat_commands::core_interaction_reply,
+            chat_commands::core_attach_webview,
             chat_commands::core_run_python,
             chat_commands::core_reset_python,
             chat_commands::home_snapshot,

@@ -22,7 +22,7 @@ use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
     FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,
     ReviewEditorRequest, ReviewEditorResponse, ToolOutput, UserQuestionRequest,
-    EXTERNAL_TOOL_NAMES,
+    EXTERNAL_TOOL_NAMES, MEDIA_GEN_TOOL_NAMES,
 };
 
 const DELEGATE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -98,7 +98,7 @@ impl WebViewExternalToolDelegate {
 #[async_trait]
 impl ExternalToolDelegate for WebViewExternalToolDelegate {
     fn supports(&self, tool_name: &str) -> bool {
-        EXTERNAL_TOOL_NAMES.contains(&tool_name)
+        EXTERNAL_TOOL_NAMES.contains(&tool_name) || MEDIA_GEN_TOOL_NAMES.contains(&tool_name)
     }
 
     async fn execute(

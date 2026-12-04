@@ -6,22 +6,21 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use haruspex_core::tools::{McpToolBridge, ToolDefinition, ToolOutput};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
 
 use super::types::{McpCallOutcome, McpToolDescriptor};
 use super::McpSupervisor;
 
 /// Caches discovered MCP tool schemas per server and routes `mcp__<server>__<tool>`
-/// calls from `haruspex-core` turns to [`McpSupervisor`].
+/// calls from `haruspex-core` turns directly to [`McpSupervisor`] (no `AppHandle` needed).
 pub struct SupervisorMcpBridge {
-    app: AppHandle,
+    supervisor: McpSupervisor,
     tools_by_server: RwLock<BTreeMap<String, Vec<ToolDefinition>>>,
 }
 
 impl SupervisorMcpBridge {
-    pub fn new(app: AppHandle) -> Arc<Self> {
+    pub fn new(supervisor: McpSupervisor) -> Arc<Self> {
         Arc::new(Self {
-            app,
+            supervisor,
             tools_by_server: RwLock::new(BTreeMap::new()),
         })
     }
@@ -88,8 +87,8 @@ impl McpToolBridge for SupervisorMcpBridge {
             return ToolOutput::err(format!("Invalid MCP tool name '{prefixed_name}'"));
         };
         let arguments = args.as_object().cloned();
-        let supervisor = self.app.state::<McpSupervisor>();
-        match supervisor
+        match self
+            .supervisor
             .call_tool(server_id, tool_name, arguments, None, None)
             .await
         {

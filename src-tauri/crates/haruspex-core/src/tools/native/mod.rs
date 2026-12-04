@@ -3,15 +3,19 @@
 pub mod code_search;
 pub mod docs;
 pub mod email;
+pub mod feedback;
 pub mod fs;
 pub mod interaction;
+pub mod media_gen;
 pub mod notebooks;
 pub mod python;
 pub mod python_proxy;
 pub mod web;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::secrets::{MemorySecretStore, SecretStore};
 use crate::tools::native::email::{EmailService, NoopEmailService};
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
@@ -49,8 +53,29 @@ pub fn default_tool_registry_with_services(
     web_research: Arc<dyn WebResearchService>,
     email: Arc<dyn EmailService>,
 ) -> ToolRegistry {
+    default_tool_registry_full(
+        python,
+        web_research,
+        email,
+        std::env::temp_dir().join("haruspex-data"),
+        Arc::new(MemorySecretStore::default()),
+    )
+}
+
+/// Build a [`ToolRegistry`] with all core services plus `data_dir` and `secrets`
+/// for headless media generation and `haruspex_feedback`.
+pub fn default_tool_registry_full(
+    python: Arc<dyn PythonSandboxRunner>,
+    web_research: Arc<dyn WebResearchService>,
+    email: Arc<dyn EmailService>,
+    data_dir: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+) -> ToolRegistry {
     let mut reg = ToolRegistry::new();
     reg.register_native(Arc::new(docs::HaruspexDocsTool));
+    reg.register_native(Arc::new(feedback::HaruspexFeedbackTool::new(
+        data_dir.clone(),
+    )));
     reg.register_native(Arc::new(web::WebSearchTool::new(web_research.clone())));
     reg.register_native(Arc::new(web::FetchUrlTool::new(web_research)));
     reg.register_native(Arc::new(email::EmailListRecentTool::new(email.clone())));
@@ -73,6 +98,9 @@ pub fn default_tool_registry_with_services(
     reg.register_native(Arc::new(notebooks::NotebookAddCardTool));
     reg.register_native(Arc::new(notebooks::NotebookEditCardTool));
     reg.register_native(Arc::new(notebooks::NotebookDeleteCardTool));
+    for tool in media_gen::build_media_gen_tools(data_dir, secrets) {
+        reg.register_native(tool);
+    }
     register_default_external_schemas(&mut reg);
     reg
 }

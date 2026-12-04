@@ -143,6 +143,7 @@ pub fn started_hidden(args: impl IntoIterator<Item = String>) -> bool {
 /// the app's window configuration so it syncs fresh from `HaruspexCore`.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
+        crate::chat_commands::reattach_webview_delegates(app);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -168,6 +169,7 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         });
     match built {
         Ok(w) => {
+            crate::chat_commands::reattach_webview_delegates(app);
             let _ = w.show();
             let _ = w.set_focus();
         }

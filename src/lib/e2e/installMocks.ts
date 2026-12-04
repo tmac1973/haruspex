@@ -65,6 +65,7 @@ const TABLE: Record<string, Handler> = {
 	settings_get_section: none,
 	settings_update_section: none,
 	settings_reset_defaults: none,
+	core_attach_webview: none,
 	core_reset_python: none,
 	core_run_python: () => ({
 		ok: true,

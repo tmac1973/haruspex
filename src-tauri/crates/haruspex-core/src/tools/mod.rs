@@ -9,7 +9,7 @@ pub use delegates::{
     FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, JobProposalRequest,
     NoopScreenCaptureService, PreviewRequest, ReviewEditorRequest, ReviewEditorResponse,
     ScreenCaptureResult, ScreenCaptureService, ToolOutput, UserQuestionRequest,
-    EXTERNAL_TOOL_NAMES,
+    EXTERNAL_TOOL_NAMES, MEDIA_GEN_TOOL_NAMES,
 };
 pub use registry::{
     register_default_external_schemas, McpToolBridge, NativeTool, ShellPtyExecutor, ToolDefinition,

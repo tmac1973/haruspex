@@ -18,7 +18,7 @@ use crate::inference_queue::InferenceQueue;
 use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
-use crate::tools::native::default_tool_registry_with_services;
+use crate::tools::native::default_tool_registry_full;
 use crate::tools::native::email::{EmailService, NoopEmailService};
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
@@ -104,7 +104,13 @@ impl HaruspexCore {
         let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
         let inference = InferenceClient::new(cfg.redactor.clone());
         let tools = Arc::new(cfg.tools.unwrap_or_else(|| {
-            default_tool_registry_with_services(python.clone(), web_research, email.clone())
+            default_tool_registry_full(
+                python.clone(),
+                web_research,
+                email.clone(),
+                python_data_dir.clone(),
+                cfg.secrets.clone(),
+            )
         }));
         Self {
             db: cfg.db,

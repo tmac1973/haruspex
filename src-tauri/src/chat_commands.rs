@@ -74,6 +74,30 @@ pub fn core_interaction_reply(
     Ok(delegate.resolve(&request_id, ok, payload, error))
 }
 
+/// Re-attach the Desktop WebView's external-tool and interaction delegates to
+/// `HaruspexCore` (called on `main` window recreation after closing to tray,
+/// and whenever `initWebviewExecutor()` mounts).
+pub fn reattach_webview_delegates<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    let Some(core) = app.try_state::<Arc<haruspex_core::HaruspexCore>>() else {
+        return;
+    };
+    if let Some(ext) = app.try_state::<Arc<crate::webview_delegates::WebViewExternalToolDelegate>>()
+    {
+        core.set_external_delegate(Some(ext.inner().clone()));
+    }
+    if let Some(inter) =
+        app.try_state::<Arc<crate::webview_delegates::WebViewInteractionDelegate>>()
+    {
+        core.set_desktop_interaction_delegate(Some(inter.inner().clone()));
+    }
+}
+
+#[tauri::command]
+pub fn core_attach_webview(app: tauri::AppHandle) {
+    reattach_webview_delegates(&app);
+}
+
 #[tauri::command]
 pub async fn core_run_python(
     core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
