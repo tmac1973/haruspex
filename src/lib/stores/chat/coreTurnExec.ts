@@ -116,6 +116,8 @@ export async function executeCoreChatTurn(
 				};
 			},
 			onToolStep: (step) => {
+				// The call that asked for the tool was working, not the answer.
+				run.streamingContent = '';
 				conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
 			},
 			onContextNotice: (detail) => (run.contextNotice = detail)
