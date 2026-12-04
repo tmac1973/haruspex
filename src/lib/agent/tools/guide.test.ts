@@ -6,7 +6,6 @@ vi.mock('#lib/guide/status.ts', () => ({
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { GUIDE_PAGES } from '#lib/guide/guide.ts';
-import { REMOTE_TOOLS } from '#lib/remote/driver.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 
 const ctx = (interactive: boolean) => makeToolContext({ interactive });
@@ -15,12 +14,11 @@ describe('haruspex_docs', () => {
 	const offered = (opts: Parameters<typeof getToolSchemas>[0]) =>
 		getToolSchemas(opts).find((s) => s.function.name === 'haruspex_docs');
 
-	it('is offered with someone there, in Chat, Shell and Code mode, and to remote guests', () => {
+	it('is offered with someone there, in Chat, Shell and Code mode', () => {
 		for (const mode of [{}, { shellMode: true }, { shellMode: true, codeMode: true }]) {
 			expect(offered({ hasWorkingDir: true, interactive: true, ...mode })).toBeTruthy();
 			expect(offered({ hasWorkingDir: true, interactive: false, ...mode })).toBeUndefined();
 		}
-		expect(offered({ hasWorkingDir: false, toolAllowlist: REMOTE_TOOLS })).toBeTruthy();
 	});
 
 	it('lets the model pick only a page that exists', () => {

@@ -525,6 +525,9 @@ pub fn run() {
                 });
                 let srv_app = app.handle().clone();
                 let srv_db = app.state::<Database>().inner().clone();
+                // Guest chat, if Settings has it on: started here, so it is
+                // up whether or not a window ever opens.
+                tauri::async_runtime::spawn(remote::start_from_settings(app.handle().clone()));
                 // With a window, the page starts the model server. A start
                 // into the tray has no page, so it is started from here.
                 if starts_windowless {
@@ -721,13 +724,6 @@ pub fn run() {
             remote::remote_link_qr,
             remote::remote_sessions,
             remote::remote_disconnect,
-            remote::remote_turn_delta,
-            remote::remote_turn_step,
-            remote::remote_turn_question,
-            remote::remote_turn_question_cleared,
-            remote::remote_turn_running,
-            remote::remote_turn_done,
-            remote::remote_turn_error,
             proxy::images::proxy_image_search,
             proxy::images::proxy_fetch_url_images,
             image_cache::commands::image_resolve,

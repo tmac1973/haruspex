@@ -7,7 +7,6 @@ vi.mock('@tauri-apps/api/core', async () =>
 import '#lib/agent/tools/haruspex-feedback.ts';
 import { MAX_REPORTS_PER_TURN } from '#lib/agent/tools/haruspex-feedback.ts';
 import { executeTool, getToolSchemas } from '#lib/agent/tools/registry.ts';
-import { REMOTE_TOOLS } from '#lib/remote/driver.ts';
 import { updateSettings } from '#lib/stores/settings.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { invoke } from '@tauri-apps/api/core';
@@ -82,7 +81,6 @@ describe('who gets haruspex_feedback', () => {
 		expect(
 			offered({ hasWorkingDir: false, toolAllowlist: ['web_search'], harnessFeedback: true })
 		).toBe(true);
-		expect(offered({ hasWorkingDir: false, toolAllowlist: REMOTE_TOOLS })).toBe(false);
 		expect(offered({ hasWorkingDir: false, toolAllowlist: ['memory_search'] })).toBe(false);
 	});
 

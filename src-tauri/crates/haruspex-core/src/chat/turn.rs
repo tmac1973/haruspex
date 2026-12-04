@@ -15,7 +15,9 @@ use crate::core::HaruspexCore;
 use crate::db::MessageInput;
 use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler};
-use crate::prompts::{build_chat_system_prompt, ChatPromptContext};
+use crate::prompts::{
+    build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
+};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
@@ -133,6 +135,9 @@ pub struct ChatSendTurnRequest {
     #[ts(optional = nullable)]
     pub deep_research: Option<bool>,
 }
+
+/// How a turn ended: its final answer, or the error that stopped it.
+pub type TurnOutcome = Result<String, String>;
 
 /// Immediate acknowledgement returned by `chat_send_turn` / `notebook_chat_send`.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -258,7 +263,30 @@ impl ChatTurnService {
             external,
             tool_allowlist,
             HostTurnOptions::default(),
+            None,
         )
+    }
+
+    /// Start a Chat turn held to `tool_allowlist`, and also return a receiver
+    /// that gets how it ended once the answer is saved: the final answer, or
+    /// the error that stopped it. For a caller that serves the turn to someone
+    /// who is not on the event bus (the guest chat page).
+    pub fn send_turn_reporting(
+        &self,
+        req: ChatSendTurnRequest,
+        interaction: Arc<dyn InteractionDelegate>,
+        tool_allowlist: Vec<String>,
+    ) -> Result<(ChatTurnAck, tokio::sync::oneshot::Receiver<TurnOutcome>), String> {
+        let (done, outcome) = tokio::sync::oneshot::channel();
+        let ack = self.start_turn(
+            req,
+            Some(interaction),
+            None,
+            Some(tool_allowlist),
+            HostTurnOptions::default(),
+            Some(done),
+        )?;
+        Ok((ack, outcome))
     }
 
     /// Start a Chat turn for the Desktop window, with what only it decides.
@@ -269,7 +297,7 @@ impl ChatTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
         host: HostTurnOptions,
     ) -> Result<ChatTurnAck, String> {
-        self.start_turn(req, interaction, external, None, host)
+        self.start_turn(req, interaction, external, None, host, None)
     }
 
     fn start_turn(
@@ -279,6 +307,7 @@ impl ChatTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
         tool_allowlist: Option<Vec<String>>,
         host: HostTurnOptions,
+        done: Option<tokio::sync::oneshot::Sender<TurnOutcome>>,
     ) -> Result<ChatTurnAck, String> {
         let conv_id = req.conversation_id.clone();
         let images = req.images.clone().unwrap_or_default();
@@ -353,23 +382,36 @@ impl ChatTurnService {
             .cloned()
             .collect();
         let workdir_path = req.workdir.as_deref().map(PathBuf::from);
-        let skills_entries = crate::tools::native::skills::list_skill_catalog(
-            &self.core.data_dir,
-            workdir_path.as_deref(),
-            Some(&self.core.db),
-        );
-        let skills_section =
-            crate::tools::native::skills::render_skills_prompt_section(&skills_entries);
+        // A turn that cannot load a skill is not told which ones there are:
+        // a guest has no use for the owner's list.
+        let may_load_skills = tool_allowlist
+            .as_ref()
+            .is_none_or(|allow| allow.iter().any(|tool| tool == "load_skill"));
+        let skills_section = may_load_skills
+            .then(|| {
+                crate::tools::native::skills::list_skill_catalog(
+                    &self.core.data_dir,
+                    workdir_path.as_deref(),
+                    Some(&self.core.db),
+                )
+            })
+            .and_then(|entries| {
+                crate::tools::native::skills::render_skills_prompt_section(&entries)
+            });
 
         let deep_research = req.deep_research.unwrap_or(false);
-        let mut system_prompt = build_chat_system_prompt(&ChatPromptContext {
+        let prompt_context = ChatPromptContext {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
             memories,
             skills_section,
             custom_instructions,
-        });
+        };
+        let mut system_prompt = match &tool_allowlist {
+            Some(tools) => build_limited_chat_system_prompt(&prompt_context, tools),
+            None => build_chat_system_prompt(&prompt_context),
+        };
         if deep_research {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(DEEP_RESEARCH_HINT);
@@ -449,6 +491,10 @@ impl ChatTurnService {
                 .await;
             active.finish(&conv_id_clone, &turn_id_clone);
 
+            let outcome: TurnOutcome = match &result {
+                Ok(turn_res) => Ok(turn_res.final_answer.clone()),
+                Err(e) => Err(e.to_string()),
+            };
             if let Ok(turn_res) = result {
                 if !turn_res.final_answer.is_empty() {
                     let steps_json = if turn_res.tool_steps.is_empty() {
@@ -475,6 +521,10 @@ impl ChatTurnService {
                         );
                     }
                 }
+            }
+            // After the save, so whoever is told can read the answer back.
+            if let Some(done) = done {
+                let _ = done.send(outcome);
             }
         });
 

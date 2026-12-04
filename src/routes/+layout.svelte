@@ -590,10 +590,10 @@
 		startFetchedCards();
 		// Notebook semantic search's index, when Settings → Notebooks has it on.
 		startNotebookIndexer();
-		// Remote web chat, if Settings has it on. When core cutover is active,
-		// the unified Owner/Guest HTTP server handles Guest invites on one port,
-		// so we do not start the legacy second guest remote server.
-		if (!isCoreCutoverActive()) void syncRemoteServer();
+		// Guest chat, if Settings has it on. Rust starts it too, from the saved
+		// settings, so this usually finds it running; it mints the link's
+		// token the first time, and starts listening for what guests do.
+		void syncRemoteServer();
 		// Settings → Remote control, if it is on. Main window only, like
 		// remote chat: one server for the app.
 		void syncOwnerApi();

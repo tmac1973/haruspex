@@ -5,6 +5,10 @@
  * design: Rust compares the running configuration against the requested one
  * and does nothing if they match, so a settings write that touched something
  * unrelated does not drop live guests mid-answer.
+ *
+ * Rust also starts the server from the saved settings when the app starts
+ * (`remote::start_from_settings`), so guests are served with no window open;
+ * this call then finds it running and changes nothing.
  */
 
 import { getSettings } from '#lib/stores/settings.ts';
@@ -18,7 +22,7 @@ import {
 	stopRemoteServer,
 	type RemoteStatus
 } from '#lib/remote/api.ts';
-import { startRemoteDriver } from '#lib/remote/driver.ts';
+import { startGuestActivity } from '#lib/remote/activityEvents.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export async function syncRemoteServer(): Promise<RemoteStatus | null> {
@@ -42,9 +46,9 @@ export async function syncRemoteServer(): Promise<RemoteStatus | null> {
 	}
 
 	try {
-		// The driver has to be listening before the port opens, or the first
-		// prompt through the door has nobody to answer it.
-		await startRemoteDriver();
+		// Rust runs the guests' turns. This window only shows what they do,
+		// and listens before the port opens so it sees the first one.
+		await startGuestActivity();
 		const status = await startRemoteServer({
 			port: settings.remoteAccessPort,
 			token,

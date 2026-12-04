@@ -1,15 +1,11 @@
 /**
- * A remote session's conversation: where it lives, what it is called, and how
- * it is kept inside the context window.
+ * Keeping a conversation inside the context window, for a turn the window
+ * runs itself (the notebook assistant).
  *
- * A guest's chat is an ordinary conversation row — the same one the local
- * sidebar lists, the same one the host can read, rename or delete. Nothing new
- * is stored and nothing new needs backing up. The only thing special about it
- * is the id, which is derived from the session rather than random, so a guest
- * who reloads (or comes back after the host restarted Haruspex) continues where
- * they left off instead of starting a stranger's conversation.
+ * Guest chat used to run here too. Its turns are core's now
+ * (`src-tauri/src/remote/turns.rs`), which names a guest's thread and keeps
+ * its history in bounds.
  */
-
 import type { ChatMessage } from '#lib/api.ts';
 import { SUMMARY_PREFIX, compactConversation, shouldCompact } from '#lib/agent/compaction.ts';
 import { estimateMessagesTokens, getTokenCalibration } from '#lib/agent/contextBudget.ts';
@@ -22,43 +18,6 @@ import { errMessage } from '#lib/utils/error.ts';
  * host's does.
  */
 const PROTECTED_MESSAGES = 8;
-
-/** Longest guest-supplied name kept, and the fallback when there is none. */
-const MAX_LABEL_LENGTH = 40;
-const DEFAULT_LABEL = 'Guest';
-
-/** Matches the local chat's own title length, so the sidebar stays uniform. */
-const MAX_TITLE_LENGTH = 50;
-
-export function conversationIdFor(sessionId: string): string {
-	return `remote-${sessionId}`;
-}
-
-/**
- * Names the thread the way the local chat names its own — after the first thing
- * asked — with the guest's name in front of it.
- *
- * Naming every remote thread "Remote — Dave" made the sidebar useless the
- * moment Dave asked a second question: a column of identical rows, none of them
- * saying what they were about. The prefix keeps the origin obvious while the
- * rest does the work a title is for.
- *
- * The label is guest-supplied text: bounded, stripped of control characters,
- * and never trusted to be non-empty.
- */
-export function titleFor(label: string | null | undefined, firstMessage = ''): string {
-	const name =
-		(label ?? '')
-			// eslint-disable-next-line no-control-regex -- stripping them is the point
-			.replace(/[\u0000-\u001f\u007f]/g, ' ')
-			.trim()
-			.slice(0, MAX_LABEL_LENGTH)
-			.trim() || DEFAULT_LABEL;
-
-	// Same rule as the local chat's own titles, so the two read alike.
-	const summary = firstMessage.slice(0, MAX_TITLE_LENGTH).replace(/\n/g, ' ').trim();
-	return summary ? `${name}: ${summary}` : `${name}: new chat`;
-}
 
 export interface PreparedHistory {
 	messages: ChatMessage[];

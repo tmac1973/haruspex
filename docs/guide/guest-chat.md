@@ -65,6 +65,8 @@ Settings → Guest chat lists who is connected and what each guest is asking rig
 - **Rotate link (cuts off everyone using the old one)** makes a new link. Anyone using the old link is cut off and needs the new one.
 - Turning remote access off stops the page entirely.
 
+Guests are answered with the Haruspex window closed to the tray, too (see the `tray` page).
+
 ## Security notes
 
 - Anyone on your network who has the link can chat with your Haruspex. The link contains a long secret, so treat it like a password. With **These computers** or **My whole network**, those devices need no link at all, and nor does any program or web page running on them; **Rotate link** doesn't cut them off. Web pages on other sites still can't use guest chat: requests must come from the page itself and name this computer.

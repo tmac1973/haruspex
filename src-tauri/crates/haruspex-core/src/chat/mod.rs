@@ -10,5 +10,5 @@ pub use images::{extract_markdown_image_urls, resolve_reply_images};
 pub use steering::ActiveChatTurns;
 pub use turn::{
     ChatSendTurnRequest, ChatTurnAck, ChatTurnService, CoreEphemeralTurnRequest,
-    CoreEphemeralTurnResponse,
+    CoreEphemeralTurnResponse, TurnOutcome,
 };

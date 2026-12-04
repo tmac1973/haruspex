@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const mocks = vi.hoisted(() => ({
 	getSettings: vi.fn(),
 	updateSettings: vi.fn(),
-	startRemoteDriver: vi.fn()
+	startGuestActivity: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -16,7 +16,9 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 		updateSettings: mocks.updateSettings
 	})
 );
-vi.mock('#lib/remote/driver.ts', () => ({ startRemoteDriver: mocks.startRemoteDriver }));
+vi.mock('#lib/remote/activityEvents.ts', () => ({
+	startGuestActivity: mocks.startGuestActivity
+}));
 
 import { invoke } from '@tauri-apps/api/core';
 import { invokeCalls } from '#lib/testing/invoke.ts';
@@ -50,7 +52,7 @@ function invocations(command: string) {
 beforeEach(() => {
 	vi.mocked(invoke).mockReset().mockResolvedValue(RUNNING);
 	mocks.updateSettings.mockReset();
-	mocks.startRemoteDriver.mockReset().mockResolvedValue(undefined);
+	mocks.startGuestActivity.mockReset().mockResolvedValue(undefined);
 	mocks.getSettings.mockReset().mockReturnValue(settings());
 });
 
@@ -62,13 +64,13 @@ describe('turning remote access on and off', () => {
 		await syncRemoteServer();
 		expect(invocations('remote_stop')).toHaveLength(1);
 		expect(invocations('remote_start')).toHaveLength(0);
-		expect(mocks.startRemoteDriver).not.toHaveBeenCalled();
+		expect(mocks.startGuestActivity).not.toHaveBeenCalled();
 	});
 
 	it('listens before it opens the port', async () => {
 		await syncRemoteServer();
-		// The other order would drop the first prompt through the door.
-		expect(mocks.startRemoteDriver).toHaveBeenCalled();
+		// The other order would leave the first guest out of the panel.
+		expect(mocks.startGuestActivity).toHaveBeenCalled();
 		expect(invocations('remote_start')).toEqual([
 			{
 				config: {
