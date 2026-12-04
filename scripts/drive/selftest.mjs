@@ -140,20 +140,21 @@ try {
 
 	// Phase 4: the web client, paired by its one-time link.
 	const { url } = drive('web-url');
-	const base = url.slice(0, url.indexOf('/app/'));
+	const base = url.slice(0, url.indexOf('/#pair='));
 	const code = url.slice(url.indexOf('#pair=') + 6);
 	// Verified against its own certificate, which the driver saved.
 	const fetch = pinnedFetch(readFileSync(drive('status').apiCa, 'utf8'));
-	const plain = await globalThis.fetch(`${base.replace('https:', 'http:')}/app/`, {
+	const plain = await globalThis.fetch(`${base.replace('https:', 'http:')}/`, {
 		redirect: 'manual'
 	});
 	check(
-		plain.status === 308 && plain.headers.get('location') === `${base}/app/`,
+		plain.status === 308 && plain.headers.get('location') === `${base}/`,
 		'plain HTTP is sent to HTTPS'
 	);
-	const page = await fetch(`${base}/app/`);
+	const page = await fetch(`${base}/`);
+	// The root element of `src/app.html`, whatever attributes follow its id.
 	check(
-		page.ok && (await page.text()).includes('<div id="app">'),
+		page.ok && (await page.text()).includes('<div id="app"'),
 		'the owner API serves the web client'
 	);
 	check(

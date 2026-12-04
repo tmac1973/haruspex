@@ -47,7 +47,7 @@ pub struct OwnerApiStatus {
 }
 
 /// A new device and its token, which is never shown again, with a one-time
-/// code that pairs a browser with it (`/app/#pair=<code>`, for 10 minutes).
+/// code that pairs a browser with it (`/#pair=<code>`, for 10 minutes).
 #[derive(Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

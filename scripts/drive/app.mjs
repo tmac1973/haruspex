@@ -511,7 +511,7 @@ export class App {
 		const port = new URL(this.api.base).port;
 		// What another computer on the network would open (this one's LAN address).
 		const lan = address && address !== '127.0.0.1' ? `https://${address}:${port}` : null;
-		return { mode, hosts, page: `${this.api.base}/app/`, lan, hostname };
+		return { mode, hosts, page: `${this.api.base}/`, lan, hostname };
 	}
 
 	/** Merge `patch` into the app's settings, as a settings panel would save it. */
@@ -558,7 +558,7 @@ export class App {
 	async webUrl() {
 		if (!this.api) throw new Error('web-url needs a driver started with --api');
 		const code = await this.call('pairCode', `web ${new Date().toISOString().slice(11, 19)}`);
-		return { url: `${this.api.base}/app/#pair=${code}` };
+		return { url: `${this.api.base}/#pair=${code}` };
 	}
 
 	/** Read the owner API's event stream for `seconds`. */
