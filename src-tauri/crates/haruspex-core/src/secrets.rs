@@ -75,9 +75,11 @@ impl SecretStore for MemorySecretStore {
 /// Replacement marker inserted wherever a secret is scrubbed.
 pub const REDACTED: &str = "[REDACTED]";
 
-/// Minimum length for a registered literal secret to be scrubbed (avoids
-/// corrupting prose if someone tests with a 1-2 character dummy value).
-const MIN_SECRET_LEN: usize = 4;
+/// Minimum length, in characters, for a registered literal secret to be
+/// scrubbed. A shorter one is too likely to be a word: a saved password of
+/// `home` blanked every `/home/` path in every tool result and answer. Six is
+/// what the host's scrubber has always used (`text_util::redact_secrets`).
+const MIN_SECRET_LEN: usize = 6;
 
 /// Scrubs registered secret values, `Bearer <token>` headers, and URL basic-auth
 /// credentials from arbitrary error strings and debug logs.
@@ -94,7 +96,7 @@ impl SecretRedactor {
     /// Register a secret value to scrub from all future [`Self::redact`] calls.
     pub fn register(&self, value: &str) {
         let trimmed = value.trim();
-        if trimmed.len() < MIN_SECRET_LEN {
+        if trimmed.chars().count() < MIN_SECRET_LEN {
             return;
         }
         if let Ok(mut guard) = self.literals.write() {
@@ -111,7 +113,7 @@ impl SecretRedactor {
         if let Ok(mut guard) = self.literals.write() {
             for v in values {
                 let trimmed = v.as_ref().trim();
-                if trimmed.len() >= MIN_SECRET_LEN {
+                if trimmed.chars().count() >= MIN_SECRET_LEN {
                     guard.insert(trimmed.to_string());
                 }
             }
@@ -204,6 +206,18 @@ fn redact_url_credentials(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_secret_shorter_than_a_word_is_not_blanked_from_text() {
+        let redactor = SecretRedactor::new();
+        // Saved passwords both: one a word, one long enough to be a secret.
+        redactor.register("home");
+        redactor.register_all(["mail", "hunter2x"]);
+        assert_eq!(
+            redactor.redact("/home/tim/mail has hunter2x"),
+            "/home/tim/mail has [REDACTED]"
+        );
+    }
 
     #[test]
     fn redacts_registered_secrets_longest_first() {
