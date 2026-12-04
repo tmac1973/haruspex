@@ -313,16 +313,21 @@ fn normalize_base_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
+/// The secret store's name for a key saved in Settings → API keys, less its id.
+pub const API_KEY_SECRET_PREFIX: &str = "apikey:";
+
 fn resolve_api_key(
     key_id: Option<&str>,
     inline_key: Option<&str>,
     secrets: Option<&dyn SecretStore>,
 ) -> (Option<String>, Option<String>) {
     if let (Some(id), Some(store)) = (key_id.filter(|s| !s.trim().is_empty()), secrets) {
+        // Settings → API keys keeps each key under `apikey:<id>`
+        // (`src/lib/stores/apiKeySecrets.ts`).
         let store_key = if id.contains(':') {
             id.to_string()
         } else {
-            format!("api:{id}")
+            format!("{API_KEY_SECRET_PREFIX}{id}")
         };
         match store.get_secret(&store_key) {
             Ok(Some(v)) if !v.trim().is_empty() => return (Some(v.trim().to_string()), None),
@@ -856,7 +861,7 @@ mod tests {
 
     #[test]
     fn remote_openrouter_resolves_effort_and_secret_store_key() {
-        let secrets = MemorySecretStore::new().with_secret("api:or-main", "sk-or-secret-999");
+        let secrets = MemorySecretStore::new().with_secret("apikey:or-main", "sk-or-secret-999");
         let input = ResolveDescriptorInput {
             mode: "remote".into(),
             remote_base_url: "https://openrouter.ai/api".into(),
