@@ -19,10 +19,7 @@ use tokio_util::sync::CancellationToken;
 use crate::core::HaruspexCore;
 use crate::db::{Database, JobWithSteps};
 use crate::events::CoreEvent;
-use crate::inference::{
-    resolve_backend_descriptor, BackendDescriptor, BackendOverride, ModelCapabilityTier,
-    ResolveDescriptorInput,
-};
+use crate::inference::{BackendDescriptor, BackendOverride, ModelCapabilityTier};
 use crate::jobs::pipelines::{
     dispatch_pipeline, is_rust_owned_job_type, plan_step_prompts, PipelineContext,
     UNPORTED_JOB_TYPES,
@@ -411,19 +408,18 @@ fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDes
     let Some(base_url) = own_model else {
         return crate::inference::resolve_descriptor_from_db(&core.db, core.secrets.as_ref());
     };
-    let input = ResolveDescriptorInput {
-        r#override: Some(BackendOverride {
-            base_url: base_url.to_string(),
-            api_key: job.model_remote_api_key.clone(),
-            api_key_id: job.model_remote_api_key_id.clone(),
-            model_id: job.model_remote_model_id.clone(),
-            context_size: job.model_remote_context_size.map(|n| n as u32),
-            vision_supported: job.model_remote_vision_supported,
-            discovered: None,
-        }),
-        ..Default::default()
+    let own = BackendOverride {
+        base_url: base_url.to_string(),
+        api_key: job.model_remote_api_key.clone(),
+        api_key_id: job.model_remote_api_key_id.clone(),
+        model_id: job.model_remote_model_id.clone(),
+        context_size: job.model_remote_context_size.map(|n| n as u32),
+        vision_supported: job.model_remote_vision_supported,
+        discovered: None,
     };
-    resolve_backend_descriptor(&input, Some(core.secrets.as_ref()))
+    // What the job leaves blank comes from Settings, as the window's runner
+    // (`jobBackend.ts`) resolves it.
+    crate::inference::resolve_override_from_db(&core.db, core.secrets.as_ref(), Some(&own))
 }
 
 /// Whether run `me` may start now, beside the runs already there. It waits

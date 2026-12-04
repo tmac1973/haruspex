@@ -293,25 +293,14 @@ pub struct HostTurnOptions {
 
 impl HostTurnOptions {
     /// The turn's model: the host's override when it gave one, else Settings.
+    /// What the override leaves out (a Code session saves only its server and
+    /// model) comes from Settings, as the window resolves it.
     pub fn descriptor(
         &self,
         db: &crate::db::Database,
         secrets: &dyn crate::secrets::SecretStore,
     ) -> BackendDescriptor {
-        match self
-            .backend
-            .as_ref()
-            .filter(|b| !b.base_url.trim().is_empty())
-        {
-            Some(backend) => crate::inference::resolve_backend_descriptor(
-                &crate::inference::ResolveDescriptorInput {
-                    r#override: Some(backend.clone()),
-                    ..Default::default()
-                },
-                Some(secrets),
-            ),
-            None => crate::inference::resolve_descriptor_from_db(db, secrets),
-        }
+        crate::inference::resolve_override_from_db(db, secrets, self.backend.as_ref())
     }
 }
 
