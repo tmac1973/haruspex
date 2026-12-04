@@ -157,8 +157,8 @@ pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Va
         "notebook_read" => pick("notebook").map(|n| format!("Read notebook: {n}")),
         "notebook_search" => pick("query").map(|q| format!("Search notebooks: {q}")),
         "notebook_list" => Some("List notebooks".into()),
-        "notebook_edit_card" => pick("title").or_else(|| pick("card_id")),
-        "notebook_delete_card" => pick("card_id"),
+        "notebook_edit_card" => pick("title").or_else(|| pick("card")),
+        "notebook_delete_card" => pick("card"),
         "fs_move" => match (
             pick("from").or_else(|| pick("src")),
             pick("to").or_else(|| pick("dst")),

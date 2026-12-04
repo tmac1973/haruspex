@@ -1,0 +1,730 @@
+//! The notebook tools against a real database, and the formats they read and
+//! write. The cases mirror `src/lib/agent/tools/notebook.test.ts`.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::{json, Map, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::table::*;
+use super::*;
+use crate::db::notebooks::NotebookRow;
+use crate::events::EventBus;
+use crate::secrets::SecretRedactor;
+use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService};
+
+fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolExecContext {
+    ToolExecContext {
+        session_id: session.into(),
+        turn_id: "t1".into(),
+        profile,
+        pty_session: None,
+        deep_research: false,
+        read_only: false,
+        workdir: None,
+        interaction: Arc::new(HeadlessInteractionDelegate),
+        external: None,
+        screen: Arc::new(NoopScreenCaptureService),
+        db: Some(db.clone()),
+        bus: EventBus::default(),
+        redactor: SecretRedactor::new(),
+        cancel: CancellationToken::new(),
+    }
+}
+
+fn chat(db: &Arc<Database>) -> ToolExecContext {
+    ctx_for(db, "conv-1", ToolModeProfile::Chat)
+}
+
+fn card(kind: &str, meta: &str, rows: Vec<NotebookRow>) -> NotebookCard {
+    NotebookCard {
+        id: "c1".into(),
+        notebook_id: "n1".into(),
+        position: 1.0,
+        kind: kind.into(),
+        title: "Speakers".into(),
+        body: String::new(),
+        meta: meta.into(),
+        version: 1,
+        source: "{}".into(),
+        created_at: 0,
+        updated_at: 0,
+        deleted_at: None,
+        row_count: rows.len() as i64,
+        rows,
+    }
+}
+
+fn row(id: &str, cells: Value) -> NotebookRow {
+    NotebookRow {
+        id: id.into(),
+        position: 1.0,
+        cells: cells.to_string(),
+    }
+}
+
+const META: &str = r#"{"columns":[{"id":"name","name":"Name","type":"text"},{"id":"price","name":"Price","type":"currency","currency":"USD"},{"id":"stock","name":"In stock","type":"checkbox"}]}"#;
+
+fn cols() -> Vec<Column> {
+    columns_of(META)
+}
+
+fn current() -> HashMap<String, Map<String, Value>> {
+    let mut map = HashMap::new();
+    for (id, cells) in [
+        ("r1", json!({"name": "Kali LP-6", "price": 149})),
+        ("r2", json!({"name": "JBL 305"})),
+    ] {
+        map.insert(id.to_string(), cells.as_object().cloned().unwrap());
+    }
+    map
+}
+
+fn cells_in(op: &RowOp) -> Value {
+    match op {
+        RowOp::Update { cells, .. } | RowOp::Add { cells, .. } => {
+            serde_json::from_str(cells).unwrap()
+        }
+        _ => Value::Null,
+    }
+}
+
+// ── The formats ──────────────────────────────────────────────────────────
+
+#[test]
+fn writes_rows_as_csv_with_row_ids_and_typed_headers() {
+    let rows = vec![row(
+        "r1",
+        json!({"name": "Kali, LP-6", "price": 149.5, "stock": true}),
+    )];
+    let c = card("table", META, rows.clone());
+    assert_eq!(
+        rows_to_csv(&c, &rows),
+        "row_id,Name:text,Price:currency,In stock:checkbox\nr1,\"Kali, LP-6\",149.5,true"
+    );
+}
+
+#[test]
+fn says_how_to_read_the_rest_of_a_long_text_card() {
+    let mut long = card("text", "{}", Vec::new());
+    long.body = "x".repeat(400);
+    let out = card_outline(&long);
+    assert!(out.contains("…100 more characters; notebook_read with card=\"c1\" for all"));
+    let mut short = card("text", "{}", Vec::new());
+    short.body = "Short.".into();
+    assert_eq!(card_outline(&short), "[c1] text \"Speakers\"\nShort.");
+}
+
+#[test]
+fn merges_updates_into_the_current_cells_typed_by_column() {
+    let mut cur = current();
+    let ops = parse_updates(
+        &json!("r1: Price=$1,299.50; In stock=yes"),
+        &cols(),
+        &mut cur,
+    )
+    .unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(
+        cells_in(&ops[0]),
+        json!({"name": "Kali LP-6", "price": 1299.5, "stock": true})
+    );
+}
+
+#[test]
+fn names_the_real_columns_when_one_is_unknown() {
+    let err = parse_updates(&json!("r1: Cost=5"), &cols(), &mut current()).unwrap_err();
+    assert_eq!(
+        err,
+        "No column \"Cost\". Columns: Name, Price, In stock. Add one with notebook_table_columns."
+    );
+    let err = parse_updates(&json!("r9: Price=5"), &cols(), &mut current()).unwrap_err();
+    assert_eq!(err, "No row r9 in this card.");
+}
+
+#[test]
+fn keeps_semicolons_and_equals_inside_a_value_unless_a_column_name_follows() {
+    let ops = parse_updates(
+        &json!("r1: Name=cd /tmp; FOO=1 make -j4; Price=5"),
+        &cols(),
+        &mut current(),
+    );
+    // "FOO" could be a column the model meant: refuse rather than guess.
+    assert!(ops.unwrap_err().contains("is no column"));
+    let ops = parse_updates(
+        &json!("r1: Name=a; b | x==y; Price=5"),
+        &cols(),
+        &mut current(),
+    )
+    .unwrap();
+    assert_eq!(
+        cells_in(&ops[0]),
+        json!({"name": "a; b | x==y", "price": 5})
+    );
+}
+
+#[test]
+fn splits_rows_joined_on_one_line() {
+    let ops = parse_updates(
+        &json!("r1: Price=1; r2: Price=2; In stock=no"),
+        &cols(),
+        &mut current(),
+    )
+    .unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(cells_in(&ops[0])["price"], json!(1));
+    assert_eq!(
+        cells_in(&ops[1]),
+        json!({"name": "JBL 305", "price": 2, "stock": false})
+    );
+}
+
+#[test]
+fn refuses_an_unknown_column_after_a_semicolon_and_points_at_json() {
+    let err =
+        parse_updates(&json!("r1: Price=1; Colour=red"), &cols(), &mut current()).unwrap_err();
+    assert!(err.contains("\"Colour\" after a \";\" is no column"));
+    assert!(err.contains("pass update as JSON"));
+}
+
+#[test]
+fn takes_updates_as_json() {
+    let text = json!(r#"{"r1": {"Name": "a; b=c", "Price": 12}}"#);
+    let object = json!({"r1": {"Name": "a; b=c", "Price": 12}});
+    for update in [text, object] {
+        let ops = parse_updates(&update, &cols(), &mut current()).unwrap();
+        assert_eq!(cells_in(&ops[0]), json!({"name": "a; b=c", "price": 12}));
+    }
+}
+
+#[test]
+fn refuses_csv_rows_wider_than_the_header() {
+    let parsed = parse_csv("City,Country\nParis, France,FR\nRome,IT,\n");
+    let err = check_csv_widths(&parsed[0], &parsed[1..]).unwrap_err();
+    assert_eq!(
+        err,
+        "The header has 2 columns, but row 1 has 3 fields. A value with a comma needs quotes: \"Paris, France\". Nothing was changed."
+    );
+}
+
+#[test]
+fn reads_checklist_items_with_done_marks() {
+    let rows: Vec<Value> = checklist_rows("- [x] Book venue\n[ ] Send invites\n\nOrder cake")
+        .iter()
+        .map(|r| serde_json::from_str(r).unwrap())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            json!({"text": "Book venue", "done": true}),
+            json!({"text": "Send invites", "done": false}),
+            json!({"text": "Order cake", "done": false})
+        ]
+    );
+}
+
+#[test]
+fn makes_a_typed_table_from_csv() {
+    let (meta, rows) = table_from_csv(
+        "Name,Price:currency,Link,Count,When\nKali,$149.00,https://a.example,3,2026-01-02\nJBL,\"$1,299\",www.b.example,4,2026-02-03",
+    )
+    .unwrap();
+    let kinds: Vec<(String, String)> = columns_of(&meta)
+        .into_iter()
+        .map(|c| (c.id, c.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("name", "text"),
+            ("price", "currency"),
+            ("link", "url"),
+            ("count", "number"),
+            ("when", "date")
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+    let second: Value = serde_json::from_str(&rows[1]).unwrap();
+    assert_eq!(
+        second,
+        json!({"name": "JBL", "price": 1299, "link": "https://www.b.example", "count": 4, "when": "2026-02-03"})
+    );
+    assert_eq!(
+        table_from_csv("").unwrap_err(),
+        "The CSV needs a header row."
+    );
+}
+
+// ── The tools ────────────────────────────────────────────────────────────
+
+async fn run(tool: &dyn NativeTool, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+    tool.execute(args, ctx).await
+}
+
+/// A notebook "Speakers" with a table card; returns (notebook id, card id, row ids).
+async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
+    let nb = db
+        .notebook_create("Speakers", &["audio".to_string()])
+        .unwrap();
+    let out = run(
+        &NotebookAddCardTool,
+        json!({"notebook": "speakers", "kind": "table", "title": "Shortlist",
+               "csv": "Name,Price:currency,In stock:checkbox\nKali LP-6,149,yes\nJBL 305,129,no"}),
+        &chat(db),
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    let card = db.notebook_get(&nb.id).unwrap().cards.remove(0);
+    let rows = card.rows.iter().map(|r| r.id.clone()).collect();
+    (nb.id, card.id, rows)
+}
+
+#[tokio::test]
+async fn finds_a_notebook_by_id_or_exact_title() {
+    let db = Arc::new(Database::open_in_memory());
+    let a = db.notebook_create("Trip", &[]).unwrap();
+    assert_eq!(resolve_notebook(&db, &a.id).unwrap().id, a.id);
+    assert_eq!(resolve_notebook(&db, " trip ").unwrap().id, a.id);
+    let b = db.notebook_create("Trip", &[]).unwrap();
+    let clash = resolve_notebook(&db, "Trip").unwrap_err();
+    assert!(clash.starts_with("Several notebooks are called \"Trip\": "));
+    assert!(clash.contains(&a.id) && clash.contains(&b.id) && clash.ends_with(". Use an id."));
+    let none = resolve_notebook(&db, "Budget").unwrap_err();
+    assert!(none.starts_with("No notebook \"Budget\". Notebooks: Trip ("));
+    let empty = Arc::new(Database::open_in_memory());
+    assert_eq!(
+        resolve_notebook(&empty, "Budget").unwrap_err(),
+        "No notebook \"Budget\". Notebooks: none yet."
+    );
+}
+
+#[tokio::test]
+async fn adds_a_table_and_reads_it_back_as_csv() {
+    let db = Arc::new(Database::open_in_memory());
+    let (nb, card, rows) = seeded(&db).await;
+    let ctx = chat(&db);
+
+    let list = run(&NotebookListTool, json!({}), &ctx).await.content;
+    assert!(list.starts_with(&format!(
+        "{nb} · Speakers · tags: audio · 1 cards · edited "
+    )));
+    assert_eq!(
+        run(&NotebookListTool, json!({"tag": "none"}), &ctx)
+            .await
+            .content,
+        "No notebooks tagged \"none\"."
+    );
+
+    let outline = run(&NotebookReadTool, json!({"notebook": nb}), &ctx)
+        .await
+        .content;
+    assert!(outline.starts_with(&format!(
+        "Notebook \"Speakers\" (id {nb}) · tags: audio · link: [Speakers](notebook:{nb})\n\n[{card}] table \"Shortlist\" — 2 rows\nrow_id,Name:text,Price:currency,In stock:checkbox\n{},Kali LP-6,149,true",
+        rows[0]
+    )));
+
+    let page = run(
+        &NotebookReadTool,
+        json!({"notebook": nb, "card": card, "offset": 1, "limit": 1}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert!(page.ends_with(&format!("{},JBL 305,129,false\n2 rows.", rows[1])));
+    let first = run(
+        &NotebookReadTool,
+        json!({"notebook": nb, "card": card, "limit": 1}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert!(first.ends_with("\nRows 1–1 of 2; next: offset=1."));
+
+    let hits = run(&NotebookSearchTool, json!({"query": "Kali"}), &ctx)
+        .await
+        .content;
+    assert!(hits.starts_with(&format!(
+        "Speakers ({nb}) · card {card} \"Shortlist\", row {} · ",
+        rows[0]
+    )));
+    assert!(!hits.contains("[["));
+    assert_eq!(
+        run(&NotebookSearchTool, json!({"query": "zebra"}), &ctx)
+            .await
+            .content,
+        "No matches."
+    );
+}
+
+#[tokio::test]
+async fn changes_one_row_with_one_update() {
+    let db = Arc::new(Database::open_in_memory());
+    let (_, card, rows) = seeded(&db).await;
+    let out = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "update": format!("{}: Price=79.99; In stock=no", rows[0])}),
+        &chat(&db),
+    )
+    .await;
+    assert_eq!(
+        out.content,
+        format!("Card {card}: updated 1 rows; 2 rows now.")
+    );
+    let after = db.notebook_rows_get(&card, 0, 10).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&after[0].cells).unwrap(),
+        json!({"name": "Kali LP-6", "price": 79.99, "in_stock": false})
+    );
+    // The other row is as it was.
+    assert_eq!(
+        serde_json::from_str::<Value>(&after[1].cells).unwrap()["price"],
+        json!(129)
+    );
+}
+
+#[tokio::test]
+async fn adds_and_deletes_rows_and_refuses_unknown_columns() {
+    let db = Arc::new(Database::open_in_memory());
+    let (_, card, rows) = seeded(&db).await;
+    let ctx = chat(&db);
+    let out = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "add_csv": "row_id,Name,Price\n,Adam T5V,199\n,Yamaha HS5,189",
+               "delete": format!("{}, ", rows[1])}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(
+        out.content,
+        format!("Card {card}: added 2, deleted 1 rows; 3 rows now.")
+    );
+
+    let unknown = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "add_csv": "Name,Colour\nKRK,yellow"}),
+        &ctx,
+    )
+    .await;
+    assert!(unknown.is_error);
+    assert!(unknown
+        .content
+        .contains("No column \"Colour\". Columns: Name, Price, In stock."));
+
+    // An unquoted comma adds nothing.
+    let wide = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "add_csv": "Name,Price\nKRK, Rokit 5,150"}),
+        &ctx,
+    )
+    .await;
+    assert!(wide.is_error && wide.content.contains("Nothing was changed."));
+    assert_eq!(db.notebook_card_get(&card).unwrap().row_count, 3);
+
+    let nothing = run(&NotebookTableRowsTool, json!({"card": card}), &ctx).await;
+    assert!(nothing
+        .content
+        .contains("Nothing to change: give add_csv, update or delete."));
+}
+
+#[tokio::test]
+async fn refuses_rows_on_a_card_that_is_not_a_table() {
+    let db = Arc::new(Database::open_in_memory());
+    let nb = db.notebook_create("Notes", &[]).unwrap();
+    let ctx = chat(&db);
+    run(
+        &NotebookAddCardTool,
+        json!({"notebook": nb.id, "kind": "text", "text": "Hello"}),
+        &ctx,
+    )
+    .await;
+    let card = db.notebook_get(&nb.id).unwrap().cards.remove(0).id;
+    let out = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "delete": "r1"}),
+        &ctx,
+    )
+    .await;
+    assert!(out.is_error);
+    assert!(out
+        .content
+        .contains(&format!("Card {card} is a text card, not a table.")));
+    let cols = run(
+        &NotebookTableColumnsTool,
+        json!({"card": card, "add": "X"}),
+        &ctx,
+    )
+    .await;
+    assert!(cols
+        .content
+        .contains(&format!("Card {card} is not a table.")));
+}
+
+#[test]
+fn re_reads_once_on_a_clash_then_gives_up() {
+    let db = Database::open_in_memory();
+    let nb = db.notebook_create("N", &[]).unwrap();
+    let new = NewCard {
+        kind: "text".into(),
+        title: String::new(),
+        body: "a".into(),
+        meta: "{}".into(),
+        rows: None,
+    };
+    let card = db.notebook_card_add(&nb.id, None, &new, "{}").unwrap();
+    let mut calls = 0;
+    let saved = write_card(&db, &card.id, |c| {
+        calls += 1;
+        if calls == 1 {
+            return Err("conflict".into());
+        }
+        db.notebook_card_update(&c.id, c.version, None, Some("b"), None, "{}")
+    })
+    .unwrap();
+    assert_eq!((calls, saved.body.as_str()), (2, "b"));
+    let err = write_card(&db, &card.id, |_| Err("conflict".into())).unwrap_err();
+    assert_eq!(
+        err,
+        "The card changed while you were editing; read it again."
+    );
+    db.notebook_card_set_deleted(&card.id, true).unwrap();
+    let trashed = write_card(&db, &card.id, |_| Err("unused".into())).unwrap_err();
+    assert_eq!(trashed, format!("Card {} is in Trash.", card.id));
+}
+
+#[tokio::test]
+async fn changes_columns_and_keeps_what_a_column_carries() {
+    let db = Arc::new(Database::open_in_memory());
+    let (_, card, rows) = seeded(&db).await;
+    let ctx = chat(&db);
+    let out = run(
+        &NotebookTableColumnsTool,
+        json!({"card": card, "add": "Rating:number\nNotes", "rename": "Name=Model",
+               "retype": "Price:number", "remove": "In stock"}),
+        &ctx,
+    )
+    .await;
+    assert_eq!(
+        out.content,
+        format!("Card {card} columns: Model:text, Price:number, Rating:number, Notes:text.")
+    );
+    // The removed column's values went with it; ids did not change.
+    let cells: Value =
+        serde_json::from_str(&db.notebook_rows_get(&card, 0, 1).unwrap()[0].cells).unwrap();
+    assert_eq!(cells, json!({"name": "Kali LP-6", "price": 149}));
+    let update = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "update": format!("{}: Rating=4.5; Model=Kali", rows[0])}),
+        &ctx,
+    )
+    .await;
+    assert!(!update.is_error, "{}", update.content);
+
+    for (args, want) in [
+        (
+            json!({"card": card, "add": "Model"}),
+            "There's already a column \"Model\".",
+        ),
+        (
+            json!({"card": card, "retype": "Price"}),
+            "\"Price\" needs a type: Name:type.",
+        ),
+        (
+            json!({"card": card, "remove": "Colour"}),
+            "No column \"Colour\".",
+        ),
+    ] {
+        let out = run(&NotebookTableColumnsTool, args, &ctx).await;
+        assert!(
+            out.is_error && out.content.contains(want),
+            "{}",
+            out.content
+        );
+    }
+}
+
+#[tokio::test]
+async fn edits_moves_and_deletes_cards() {
+    let db = Arc::new(Database::open_in_memory());
+    let ctx = chat(&db);
+    let made = run(
+        &NotebookCreateTool,
+        json!({"title": "Trip", "tags": "travel, 2027"}),
+        &ctx,
+    )
+    .await
+    .content;
+    let nb = db.notebook_list(false).unwrap().remove(0);
+    assert_eq!(
+        made,
+        format!(
+            "Made notebook \"Trip\", id {0}. Link: [Trip](notebook:{0})",
+            nb.id
+        )
+    );
+    assert_eq!(nb.tags, ["2027", "travel"]);
+
+    let added = run(
+        &NotebookAddCardTool,
+        json!({"notebook": "Trip", "kind": "text", "title": "Plan", "text": "Day one.  "}),
+        &ctx,
+    )
+    .await
+    .content;
+    let text = db.notebook_get(&nb.id).unwrap().cards.remove(0).id;
+    assert_eq!(
+        added,
+        format!(
+            "Added text card {text} to \"Trip\". Link: [Trip](notebook:{}#{text})",
+            nb.id
+        )
+    );
+    let list = run(
+        &NotebookAddCardTool,
+        json!({"notebook": "Trip", "kind": "checklist", "items": "[x] Passport\nTickets"}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert!(list.contains("checklist card") && list.contains(" with 2 rows to \"Trip\"."));
+    assert!(list.contains("row_id,text:text,done:checkbox,note:text\n"));
+
+    let edited = run(
+        &NotebookEditCardTool,
+        json!({"card": text, "append_text": "Day two."}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert_eq!(edited, format!("Changed card {text}."));
+    assert_eq!(
+        db.notebook_card_get(&text).unwrap().body,
+        "Day one.\n\nDay two."
+    );
+    for (args, want) in [
+        (
+            json!({"card": text}),
+            "Nothing to change: give title, text, append_text, code or chart.",
+        ),
+        (
+            json!({"card": text, "code": "x = 1"}),
+            "only python cards take code.",
+        ),
+        (
+            json!({"card": text, "chart": {"type": "pie"}}),
+            "only chart cards take chart.",
+        ),
+    ] {
+        let out = run(&NotebookEditCardTool, args, &ctx).await;
+        assert!(
+            out.is_error && out.content.contains(want),
+            "{}",
+            out.content
+        );
+    }
+
+    let cards = db.notebook_get(&nb.id).unwrap().cards;
+    let moved = run(
+        &NotebookMoveCardTool,
+        json!({"card": text, "after": cards[1].id}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert_eq!(moved, format!("Moved card {text}."));
+    assert_eq!(db.notebook_get(&nb.id).unwrap().cards[1].id, text);
+
+    let gone = run(&NotebookDeleteCardTool, json!({"card": text}), &ctx)
+        .await
+        .content;
+    assert_eq!(gone, format!("Moved card {text} to Trash."));
+    let again = run(
+        &NotebookEditCardTool,
+        json!({"card": text, "title": "x"}),
+        &ctx,
+    )
+    .await;
+    assert!(again.content.contains(&format!("Card {text} is in Trash.")));
+
+    let file = run(
+        &NotebookAddCardTool,
+        json!({"notebook": "Trip", "kind": "image", "path": "a.png"}),
+        &ctx,
+    )
+    .await;
+    assert!(file.is_error && file.content.contains("can't add image cards"));
+}
+
+#[tokio::test]
+async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
+    let db = Arc::new(Database::open_in_memory());
+    let (nb, table, _) = seeded(&db).await;
+    let ctx = chat(&db);
+    let out = run(
+        &NotebookAddCardTool,
+        json!({"notebook": nb, "kind": "chart", "title": "Prices",
+               "chart": {"table": "Shortlist", "type": "bar", "inputs": {"label": "Name", "values": "Price"}}}),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out.content.contains(&format!(
+        "a bar chart of table \"Shortlist\" ({table}): label=Name, values=Price"
+    )));
+    let chart = db.notebook_get(&nb).unwrap().cards.remove(1).id;
+    let edited = run(
+        &NotebookEditCardTool,
+        json!({"card": chart, "chart": {"type": "line", "group": "sum"}}),
+        &ctx,
+    )
+    .await
+    .content;
+    assert!(edited.contains("a line chart") && edited.contains("label=Name, values=Price"));
+    assert!(edited.ends_with(", grouped by sum"));
+}
+
+// ── Where a change came from ─────────────────────────────────────────────
+
+fn source(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> Value {
+    serde_json::from_str(&source_of(&ctx_for(db, session, profile))).unwrap()
+}
+
+#[tokio::test]
+async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
+    let db = Arc::new(Database::open_in_memory());
+    let nb = db.notebook_create("Monitors", &[]).unwrap();
+    assert_eq!(
+        source(&db, &format!("notebook-{}", nb.id), ToolModeProfile::Chat),
+        json!({"kind": "notebook_chat", "ref": format!("notebook-{}", nb.id), "label": "Monitors"})
+    );
+    assert_eq!(
+        source(&db, "job-7-run-42", ToolModeProfile::Job),
+        json!({"kind": "job", "ref": "7:42", "label": "a job"})
+    );
+    assert_eq!(
+        source(&db, "abc", ToolModeProfile::Code),
+        json!({"kind": "code", "ref": "abc"})
+    );
+    assert_eq!(
+        source(&db, "shell", ToolModeProfile::Shell),
+        json!({"kind": "shell"})
+    );
+    assert_eq!(
+        source(&db, "conv-1", ToolModeProfile::Chat),
+        json!({"kind": "chat", "ref": "conv-1"})
+    );
+
+    // The stamp lands on the card and on its history, where a run is undone.
+    let (_, card, rows) = seeded(&db).await;
+    let job = ctx_for(&db, "job-7-run-42", ToolModeProfile::Job);
+    run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "update": format!("{}: Price=1", rows[0])}),
+        &job,
+    )
+    .await;
+    let stamped: Value =
+        serde_json::from_str(&db.notebook_card_get(&card).unwrap().source).unwrap();
+    assert_eq!(stamped["ref"], json!("7:42"));
+    assert!(!db.notebook_card_history(&card).unwrap().is_empty());
+}
