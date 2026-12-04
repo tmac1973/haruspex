@@ -143,6 +143,7 @@ export const IPC = {
 	code_subtask_worktree_diff: 'code_subtask_worktree_diff',
 	code_subtask_worktree_discard: 'code_subtask_worktree_discard',
 	code_subtask_worktrees_discard_session: 'code_subtask_worktrees_discard_session',
+	code_turn_outcome: 'code_turn_outcome',
 	code_write_overflow: 'code_write_overflow',
 	code_wsl_distros: 'code_wsl_distros',
 	comfy_bytes: 'comfy_bytes',

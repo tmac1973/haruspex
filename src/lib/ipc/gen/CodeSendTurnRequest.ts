@@ -5,4 +5,15 @@ export type CodeSendTurnRequest = { sessionId: string, repoRoot: string, content
 /**
  * Pictures attached to `content`, as data URLs.
  */
-images?: Array<string> | null, history?: Array<TurnHistoryMessage> | null, readOnly: boolean, customInstructions?: string | null, maxIterations?: number | null, };
+images?: Array<string> | null, history?: Array<TurnHistoryMessage> | null, readOnly: boolean, customInstructions?: string | null, maxIterations?: number | null, 
+/**
+ * The session's title, as another session in the folder is told who
+ * has it.
+ */
+title?: string | null, 
+/**
+ * The index of the turn's opening message in the session's thread. The
+ * files the turn changes are saved under it, for Rewind. Without it the
+ * turn keeps none.
+ */
+checkpointAt?: number, };

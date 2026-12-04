@@ -4,7 +4,6 @@
  * streamed result lands back in the session.
  */
 
-import type { SearchStep } from '#lib/agent/loop.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
 import {
@@ -13,69 +12,37 @@ import {
 	withNotice,
 	type BackendOverride,
 	type ChatMessage,
-	type ToolDefinition
+	type ToolDefinition,
+	type Usage
 } from '#lib/api.ts';
 import { modelThread } from '#lib/code/compaction.ts';
+import { touchesPr } from '#lib/code/pr.svelte.ts';
+import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
+import { logDebug } from '#lib/debugLog.ts';
+import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { helperPrompts, sessionHelpers } from '#lib/helpers/registry.ts';
-import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
-import { imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
+import {
+	applyCoreToolStep,
+	awaitCoreTurn,
+	type CoreToolStepUpdate,
+	type CoreUsageUpdate
+} from '#lib/stores/chat/coreDriver.ts';
+import {
+	callArguments,
+	checkpointMessages,
+	fileDiffOf,
+	turnResultFromOutcome,
+	type CoreTurnEnding
+} from '#lib/stores/code/coreOutcome.ts';
+import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { shellProject } from '#lib/skills/project.ts';
+import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
-
-function appendCoreCodeResult(
-	host: {
-		searchSteps?: SearchStep[];
-		messageSteps?: Record<number, SearchStep[]>;
-		messages: Array<{
-			role: string;
-			content: unknown;
-			tool_calls?: unknown[];
-			tool_call_id?: string;
-		}>;
-	},
-	streamed: string
-): void {
-	const done = (host.searchSteps ?? []).filter((st) => st.status === 'done');
-	const appended: Array<{
-		role: string;
-		content: unknown;
-		tool_calls?: unknown[];
-		tool_call_id?: string;
-	}> = [];
-	if (done.length > 0) {
-		appended.push({
-			role: 'assistant',
-			content: '',
-			tool_calls: done.map((st, idx) => ({
-				id: st.id || `call_${idx}`,
-				type: 'function',
-				function: { name: st.toolName, arguments: '{}' }
-			}))
-		});
-		for (let idx = 0; idx < done.length; idx++) {
-			const st = done[idx];
-			appended.push({
-				role: 'tool',
-				tool_call_id: st.id || `call_${idx}`,
-				content: st.result ?? ''
-			});
-		}
-	}
-	if (streamed || appended.length > 0) {
-		const finalIdx = host.messages.length + appended.length;
-		if (done.length > 0 && host.messageSteps) {
-			host.messageSteps[finalIdx] = done;
-		}
-		host.searchSteps = [];
-		if (streamed) appended.push({ role: 'assistant', content: streamed });
-		host.messages = [...host.messages, ...appended];
-	}
-}
 
 /**
  * Whether core can run this session's turns. A WSL session cannot: core's
@@ -148,20 +115,114 @@ function hostCodeTurn(
 	);
 }
 
+/** What the session does with a core turn as it runs (`buildTurnCallbacks`). */
+export interface CoreCodeTurnHooks {
+	onAdmitted: () => void;
+	onCheckpoint: (added: ChatMessage[]) => void;
+	onUsage: (usage: Usage, contextSize: number) => void;
+	onCallStats: (stats: { durationMs: number; completionTokens: number }) => void;
+}
+
+/** How long to wait for core to mark a turn finished after its last event. */
+const OUTCOME_WAIT_MS = 2000;
+
+function readOutcome(sessionId: string): Promise<CodeTurnOutcome | null> {
+	return rpc.code_turn_outcome({ sessionId }).catch((e: unknown) => {
+		logDebug('code', 'reading the turn from core failed', { id: sessionId, error: errMessage(e) });
+		return null;
+	});
+}
+
+/** The turn's outcome once core has marked it finished, or the last one read. */
+async function finishedOutcome(
+	sessionId: string,
+	turnId: string | null
+): Promise<CodeTurnOutcome | null> {
+	const deadline = Date.now() + OUTCOME_WAIT_MS;
+	for (;;) {
+		const outcome = await readOutcome(sessionId);
+		// Another turn's record is not this turn's.
+		if (outcome && turnId && outcome.turnId !== turnId) return null;
+		if (!outcome || outcome.finished || Date.now() >= deadline) return outcome;
+		await sleep(25);
+	}
+}
+
 /**
- * Run one Code turn in `haruspex-core`. `notice` is what the session has to
- * tell the model before its message (files changed under it, a new branch).
+ * After each step core finishes: save what the turn has done so far, give
+ * the step its arguments and its diff card, and note what it touched.
+ */
+function stepSync(host: CodeSessionHost, hooks: CoreCodeTurnHooks, tracking: { pushed: boolean }) {
+	let diffsGiven = 0;
+	let chain: Promise<void> = Promise.resolve();
+	const sync = async (step: CoreToolStepUpdate) => {
+		const outcome = await readOutcome(host.id);
+		if (!outcome) return;
+		const args = callArguments(outcome, step.stepId);
+		// Tools that write run one at a time, so the changes that have
+		// appeared since the last step are this step's.
+		const changes = outcome.fileChanges.slice(diffsGiven);
+		diffsGiven = outcome.fileChanges.length;
+		const fileDiff = changes.map((c) => fileDiffOf(c, step.toolName)).find((d) => d !== null);
+		host.searchSteps = host.searchSteps.map((s) =>
+			s.id === step.stepId
+				? { ...s, ...(args ? { args } : {}), ...(fileDiff ? { fileDiff } : {}) }
+				: s
+		);
+		if (BG_TOOLS.has(step.toolName)) void host.refreshBackground();
+		if (args && touchesPr(step.toolName, args)) tracking.pushed = true;
+		hooks.onCheckpoint(checkpointMessages(outcome));
+	};
+	return {
+		/** A step ended. Steps are synced in the order they ended. */
+		stepEnded(step: CoreToolStepUpdate): void {
+			chain = chain.then(() => sync(step));
+		},
+		/** Every sync started so far has finished. */
+		settled: (): Promise<void> => chain
+	};
+}
+
+/**
+ * Core's usage reports, given to the session as a turn in this window gives
+ * them. Core reports once per model call, so the time since the last report
+ * is that call's.
+ */
+function usageReporter(hooks: CoreCodeTurnHooks, contextSize: number) {
+	let callStartedAt = Date.now();
+	return (u: CoreUsageUpdate): void => {
+		hooks.onUsage(
+			{
+				prompt_tokens: u.promptTokens,
+				completion_tokens: u.completionTokens,
+				total_tokens: u.totalTokens
+			},
+			contextSize
+		);
+		const now = Date.now();
+		hooks.onCallStats({ durationMs: now - callStartedAt, completionTokens: u.completionTokens });
+		callStartedAt = now;
+	};
+}
+
+/**
+ * Run one Code turn in `haruspex-core`, and return it as a turn run in this
+ * window is returned, for the session to commit the same way. `notice` is
+ * what the session has to tell the model before its message (files changed
+ * under it, a new branch).
  */
 export async function runLiveCoreCodeTurn(
 	host: CodeSessionHost,
 	signal: AbortSignal,
-	notice: string | null
-): Promise<void> {
+	notice: string | null,
+	hooks: CoreCodeTurnHooks,
+	tracking: { pushed: boolean }
+): Promise<CodeTurnResult> {
 	// Ask the user to trust any repo AGENTS.md / project skills before starting the turn.
 	await shellProject(host.root).catch((e: unknown) => {
 		console.warn('code: could not check whether the project is trusted:', errMessage(e));
 	});
-	if (signal.aborted) return;
+	if (signal.aborted) return turnResultFromOutcome(null, '', { how: 'aborted' });
 
 	const stored = host.snapshotPlain(host.messages) as ChatMessage[];
 	const notes = [unansweredNotice(stored), notice].filter((n): n is string => !!n).join('\n\n');
@@ -179,7 +240,11 @@ export async function runLiveCoreCodeTurn(
 	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event) =>
 		host.checkpointGate.prompt(event, signal)
 	);
-	let streamed: string;
+	const steps = stepSync(host, hooks, tracking);
+	let turnId: string | null = null;
+	let streamed = '';
+	const usage = usageReporter(hooks, descriptor.contextSize);
+	let ending: CoreTurnEnding = { how: 'complete' };
 	try {
 		streamed = await awaitCoreTurn({
 			sessionId: host.id,
@@ -196,30 +261,38 @@ export async function runLiveCoreCodeTurn(
 						history: toTurnHistory(earlier),
 						readOnly: host.readOnly,
 						customInstructions: instructions || null,
-						maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null
+						maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null,
+						title: host.title,
+						// The opening message's place in the thread: the turn's
+						// files are saved under it, for Rewind.
+						checkpointAt: stored.length - 1
 					},
 					desktop: hosted.desktop
 				});
+				turnId = ack.turnId;
+				hooks.onAdmitted();
 				return ack.turnId;
 			},
 			cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
 			onDelta: (full) => {
+				streamed = full;
 				host.live.streamingContent = full;
 			},
 			onToolStep: (step) => {
 				host.searchSteps = applyCoreToolStep(host.searchSteps, step);
+				if (step.status !== 'running') steps.stepEnded(step);
 			},
-			onUsage: (u) => {
-				host.usage = {
-					promptTokens: u.promptTokens,
-					completionTokens: u.completionTokens,
-					contextSize: descriptor.contextSize
-				};
-			}
+			onUsage: usage
 		});
+	} catch (e) {
+		ending = signal.aborted ? { how: 'aborted' } : { how: 'error', message: errMessage(e) };
 	} finally {
 		unregisterCheckpoint();
 		hosted.end();
 	}
-	appendCoreCodeResult(host, streamed);
+	await steps.settled();
+	// A turn that never started left nothing in core, and what core holds
+	// for the session is an earlier turn's.
+	const outcome = turnId ? await finishedOutcome(host.id, turnId) : null;
+	return turnResultFromOutcome(outcome, streamed, ending);
 }

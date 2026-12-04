@@ -566,6 +566,16 @@
       ]
     },
     {
+      "name": "code_turn_outcome",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "CodeTurnOutcome | null",
+      "imports": [
+        "CodeTurnOutcome",
+        "ShellSessionIdArgs"
+      ]
+    },
+    {
       "name": "code_cancel_subtask",
       "args": "CodeSubtaskIdArgs",
       "channel": null,

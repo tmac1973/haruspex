@@ -21,7 +21,8 @@ export function serializeMessageContent(content: ChatMessage['content']): string
 	return MULTIMODAL_PREFIX + JSON.stringify(content);
 }
 
-function deserializeContent(raw: string): ChatMessage['content'] {
+/** A message's content as stored by `serializeMessageContent`, read back. */
+export function deserializeMessageContent(raw: string): ChatMessage['content'] {
 	if (raw.startsWith(MULTIMODAL_PREFIX)) {
 		try {
 			return JSON.parse(raw.slice(MULTIMODAL_PREFIX.length));
@@ -35,7 +36,7 @@ function deserializeContent(raw: string): ChatMessage['content'] {
 function dbMessageToChatMessage(msg: DbMessage): ChatMessage {
 	const chatMsg: ChatMessage = {
 		role: msg.role as ChatMessage['role'],
-		content: deserializeContent(msg.content)
+		content: deserializeMessageContent(msg.content)
 	};
 	if (msg.tool_calls) {
 		try {

@@ -1,15 +1,19 @@
-//! Code tab turn orchestrator on [`HaruspexCore`] with `AGENTS.md` (16 KB cap),
-//! `CodeWriteGuard` folder serialization, steering, and subtask cancellation.
+//! Code tab turn orchestrator on [`HaruspexCore`]: the system prompt with a
+//! trusted repository's `AGENTS.md` (16 KB cap), the thread's history, the
+//! turn's write guard, steering, and what the turn leaves for its session
+//! ([`CodeTurnOutcome`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, WireToolCall};
+use crate::agent::{
+    AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, TurnTranscript, WireToolCall,
+};
 use crate::chat::ActiveChatTurns;
 use crate::code::subtasks::SubtaskManager;
-use crate::code::write_guard::CodeWriteGuard;
+use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOptions};
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
@@ -166,6 +170,17 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub max_iterations: Option<u32>,
+    /// The session's title, as another session in the folder is told who
+    /// has it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub title: Option<String>,
+    /// The index of the turn's opening message in the session's thread. The
+    /// files the turn changes are saved under it, for Rewind. Without it the
+    /// turn keeps none.
+    #[serde(default)]
+    #[ts(optional = nullable, type = "number")]
+    pub checkpoint_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -174,6 +189,76 @@ pub struct CodeSendTurnRequest {
 pub struct CodeTurnAck {
     pub session_id: String,
     pub turn_id: String,
+}
+
+/// What a Code turn has left for its session so far. The session keeps its
+/// own thread, so it reads this while the turn runs (to save each step) and
+/// when it ends, whichever way it ends.
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeTurnOutcome {
+    pub turn_id: String,
+    /// The messages the turn has added after its opening one, as it wrote
+    /// them: each call with its arguments, each result, steering the model
+    /// was given, and last its answer.
+    pub added: Vec<TurnHistoryMessage>,
+    /// Which of `added` are the user's own words (steering), by index. The
+    /// loop's own prompts to the model are `user` messages too.
+    #[ts(type = "Array<number>")]
+    pub from_user: Vec<usize>,
+    /// The files its tools have changed, in the order they changed them.
+    pub file_changes: Vec<CodeFileChange>,
+    /// The turn is over.
+    pub finished: bool,
+    /// Why a finished turn stopped short of an answer of its own accord
+    /// (`max_iterations`, `stuck: …`). `None` for one that simply ended.
+    #[ts(optional = nullable)]
+    pub stop_reason: Option<String>,
+    /// Why a finished turn failed, or that it was stopped.
+    #[ts(optional = nullable)]
+    pub error: Option<String>,
+    /// Steering sent too late for the model to see it, as stored content, for
+    /// the session to hand back to the user.
+    pub undelivered_steering: Vec<String>,
+}
+
+/// One message as a session's thread stores its content.
+fn stored_content(content: &MessageContent) -> String {
+    match content {
+        MessageContent::Text(text) => text.clone(),
+        parts @ MessageContent::Parts(_) => crate::chat::turn::encode_stored_message_parts(
+            &serde_json::to_value(parts).unwrap_or(serde_json::Value::Null),
+        ),
+    }
+}
+
+/// One message the loop appended, as a session's thread stores it.
+fn history_message(message: &ChatMessage) -> TurnHistoryMessage {
+    TurnHistoryMessage {
+        role: message.role.clone(),
+        content: stored_content(&message.content),
+        tool_calls: message.tool_calls.clone().filter(|calls| !calls.is_empty()),
+        tool_call_id: message.tool_call_id.clone(),
+    }
+}
+
+/// How a turn ended.
+#[derive(Clone, Default)]
+struct TurnEnd {
+    stop_reason: Option<String>,
+    error: Option<String>,
+    undelivered_steering: Vec<String>,
+}
+
+/// A session's latest turn, for [`CodeTurnService::turn_outcome`].
+#[derive(Clone)]
+struct TurnRecord {
+    turn_id: String,
+    transcript: TurnTranscript,
+    guard: Arc<TurnWriteGuard>,
+    /// Set when the turn is over.
+    end: Arc<Mutex<Option<TurnEnd>>>,
 }
 
 /// Read `AGENTS.md` from `repo_root` if present, capped at `AGENTS_MD_MAX_BYTES` (16 KB)
@@ -195,7 +280,8 @@ pub fn load_agents_md(repo_root: &Path) -> Option<String> {
 pub struct CodeTurnService {
     core: Arc<HaruspexCore>,
     active: ActiveChatTurns,
-    write_guard: CodeWriteGuard,
+    /// Each session's latest turn, kept until its next one starts.
+    turns: Arc<Mutex<std::collections::HashMap<String, TurnRecord>>>,
     subtasks: SubtaskManager,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
 }
@@ -205,7 +291,7 @@ impl CodeTurnService {
         Self {
             core,
             active: ActiveChatTurns::new(),
-            write_guard: CodeWriteGuard::new(),
+            turns: Arc::new(Mutex::new(std::collections::HashMap::new())),
             subtasks: SubtaskManager::new(),
             test_descriptor_override: Arc::new(Mutex::new(None)),
         }
@@ -219,8 +305,26 @@ impl CodeTurnService {
         &self.subtasks
     }
 
-    pub fn write_guard(&self) -> &CodeWriteGuard {
-        &self.write_guard
+    /// What `session_id`'s latest turn has left so far. `None` before its
+    /// first turn in this run of the app.
+    pub fn turn_outcome(&self, session_id: &str) -> Option<CodeTurnOutcome> {
+        let record = self.turns.lock_or_recover().get(session_id).cloned()?;
+        let end = record.end.lock_or_recover().clone();
+        Some(CodeTurnOutcome {
+            turn_id: record.turn_id,
+            added: record
+                .transcript
+                .appended()
+                .iter()
+                .map(history_message)
+                .collect(),
+            from_user: record.transcript.from_user(),
+            file_changes: record.guard.changes(),
+            finished: end.is_some(),
+            stop_reason: end.as_ref().and_then(|e| e.stop_reason.clone()),
+            error: end.as_ref().and_then(|e| e.error.clone()),
+            undelivered_steering: end.map(|e| e.undelivered_steering).unwrap_or_default(),
+        })
     }
 
     pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
@@ -380,7 +484,32 @@ impl CodeTurnService {
         }
         cfg.denied_tools = denied_tools;
         cfg.mcp_allowlist = host.mcp_tools;
-        cfg.steering = steering;
+        cfg.steering = steering.clone();
+
+        let transcript = TurnTranscript::new();
+        let guard = Arc::new(TurnWriteGuard::new(
+            self.core.code_write_host(),
+            TurnWriteGuardOptions {
+                session_id: req.session_id.clone(),
+                title: req.title.clone().unwrap_or_default(),
+                // A turn no window started is the core's own, for as long as it runs.
+                owner: host.window.clone().unwrap_or_else(|| "core".into()),
+                folder: repo_path.clone(),
+                turn_at: req.checkpoint_at,
+            },
+        ));
+        let end: Arc<Mutex<Option<TurnEnd>>> = Arc::new(Mutex::new(None));
+        cfg.transcript = Some(transcript.clone());
+        cfg.write_guard = Some(guard.clone());
+        self.turns.lock_or_recover().insert(
+            req.session_id.clone(),
+            TurnRecord {
+                turn_id: turn_id.clone(),
+                transcript,
+                guard: guard.clone(),
+                end: end.clone(),
+            },
+        );
 
         let prior: Vec<TurnHistoryMessage> = match req.history {
             Some(h) if !h.is_empty() => h,
@@ -423,15 +552,25 @@ impl CodeTurnService {
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
         let core = self.core.clone();
         let active = self.active.clone();
-        let write_guard = self.write_guard.clone();
         let sid = req.session_id.clone();
         let tid = turn_id.clone();
 
         tokio::spawn(async move {
-            let _folder_lock = write_guard.acquire(&repo_path).await;
-            let _ = core
+            // What the turn had added when it ended is in its transcript,
+            // however it ended.
+            let result = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
+            guard.finish().await;
+            let (stop_reason, error) = match result {
+                Ok(done) => (done.stop_reason, None),
+                Err(e) => (None, Some(e.to_string())),
+            };
+            *end.lock_or_recover() = Some(TurnEnd {
+                stop_reason,
+                error,
+                undelivered_steering: steering.drain_all().iter().map(stored_content).collect(),
+            });
             active.finish(&sid, &tid);
         });
 

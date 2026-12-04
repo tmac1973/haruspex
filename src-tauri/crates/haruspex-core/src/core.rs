@@ -87,6 +87,7 @@ pub struct HaruspexCore {
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
+    code_write_host: Arc<RwLock<Arc<dyn crate::code::CodeWriteHost>>>,
 }
 
 impl HaruspexCore {
@@ -133,6 +134,9 @@ impl HaruspexCore {
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),
+            code_write_host: Arc::new(RwLock::new(Arc::new(
+                crate::code::LocalCodeWriteHost::default(),
+            ))),
         }
     }
 
@@ -149,6 +153,21 @@ impl HaruspexCore {
     pub fn set_external_delegate(&self, delegate: Option<Arc<dyn ExternalToolDelegate>>) {
         if let Ok(mut guard) = self.desktop_external.write() {
             *guard = delegate;
+        }
+    }
+
+    /// The host that keeps Code folders' leases and the files saved for
+    /// Rewind. One per core, so every turn in it is held to the same leases.
+    pub fn set_code_write_host(&self, host: Arc<dyn crate::code::CodeWriteHost>) {
+        if let Ok(mut guard) = self.code_write_host.write() {
+            *guard = host;
+        }
+    }
+
+    pub fn code_write_host(&self) -> Arc<dyn crate::code::CodeWriteHost> {
+        match self.code_write_host.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
 

@@ -272,6 +272,7 @@ impl DesktopTurnOptions {
         let host = HostTurnOptions {
             mcp_tools: options.mcp_tools.map(|names| names.into_iter().collect()),
             backend: options.backend,
+            window: Some(window.label().to_string()),
         };
         (Some(external), host)
     }

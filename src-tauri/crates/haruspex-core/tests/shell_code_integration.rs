@@ -310,6 +310,8 @@ async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -
             read_only: false,
             custom_instructions: None,
             max_iterations: None,
+            title: None,
+            checkpoint_at: None,
         },
         None,
         None,
@@ -371,6 +373,8 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
             read_only: false,
             custom_instructions: None,
             max_iterations: None,
+            title: None,
+            checkpoint_at: None,
         },
         None,
         None,
@@ -466,6 +470,8 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 read_only: true,
                 custom_instructions: Some("CUSTOM_CODE_RULE".into()),
                 max_iterations: Some(4),
+                title: None,
+                checkpoint_at: None,
             },
             None,
             None,
@@ -548,4 +554,225 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
 
     let shell_msgs_str = reqs[1]["messages"].to_string();
     assert!(shell_msgs_str.contains("PRIOR_SHELL_TURN"));
+}
+
+/// Wait for `session`'s turn to end, whichever way.
+async fn turn_ended(rx: &mut haruspex_core::events::EventReceiver, session: &str) {
+    for _ in 0..200 {
+        let ended = std::iter::from_fn(|| rx.try_recv()).any(|ev| match ev.event {
+            CoreEvent::TurnComplete { session_id, .. }
+            | CoreEvent::TurnError { session_id, .. } => session_id == session,
+            _ => false,
+        });
+        if ended {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the turn of {session} never ended");
+}
+
+fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSendTurnRequest {
+    CodeSendTurnRequest {
+        session_id: session.into(),
+        repo_root: repo.to_string_lossy().into_owned(),
+        content: content.into(),
+        thinking_enabled: Some(false),
+        reasoning_effort: None,
+        images: None,
+        history: None,
+        read_only: false,
+        custom_instructions: None,
+        max_iterations: None,
+        title: Some(format!("{session}'s session")),
+        checkpoint_at: Some(4),
+    }
+}
+
+/// A host that keeps the leases as the core's own does, and records what it
+/// is asked to save.
+#[derive(Default)]
+struct RecordingWriteHost {
+    leases: haruspex_core::code::LocalCodeWriteHost,
+    saved: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl haruspex_core::code::CodeWriteHost for RecordingWriteHost {
+    async fn take_folder(
+        &self,
+        folder: &std::path::Path,
+        session_id: &str,
+        title: &str,
+        owner: &str,
+    ) -> Result<(), String> {
+        self.leases
+            .take_folder(folder, session_id, title, owner)
+            .await
+    }
+    async fn release_folder(&self, session_id: &str) {
+        self.saved
+            .lock()
+            .unwrap()
+            .push(format!("release {session_id}"));
+        self.leases.release_folder(session_id).await;
+    }
+    async fn save_before(
+        &self,
+        session: &str,
+        turn_at: i64,
+        _: &std::path::Path,
+        paths: &[String],
+    ) {
+        self.saved
+            .lock()
+            .unwrap()
+            .push(format!("before {session}@{turn_at} {}", paths.join(",")));
+    }
+    async fn note_after(&self, session: &str, turn_at: i64, _: &std::path::Path, paths: &[String]) {
+        self.saved
+            .lock()
+            .unwrap()
+            .push(format!("after {session}@{turn_at} {}", paths.join(",")));
+    }
+    async fn record_changed(
+        &self,
+        _: &std::path::Path,
+        session: &str,
+        title: &str,
+        files: &[String],
+    ) {
+        self.saved
+            .lock()
+            .unwrap()
+            .push(format!("changed {session} ({title}) x{}", files.len()));
+    }
+}
+
+#[tokio::test]
+async fn a_code_turn_leaves_its_messages_and_file_changes_and_saves_files_for_rewind() {
+    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool(
+            "c1",
+            "fs_write_text",
+            json!({ "path": "notes.txt", "content": "second draft" }),
+        ),
+        _ => sse_text("Rewrote the notes."),
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::write(repo.path().join("notes.txt"), "first draft").unwrap();
+    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        data.path().join("models"),
+    )));
+    let host = Arc::new(RecordingWriteHost::default());
+    core.set_code_write_host(host.clone());
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    assert!(svc.turn_outcome("one").is_none());
+    let ack = svc
+        .send_turn(
+            code_request("one", repo.path(), "tidy the notes"),
+            None,
+            None,
+        )
+        .unwrap();
+    turn_ended(&mut rx, "one").await;
+    // The turn's task ends just after its last event.
+    for _ in 0..100 {
+        if svc.turn_outcome("one").is_some_and(|o| o.finished) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let outcome = svc.turn_outcome("one").unwrap();
+    assert!(outcome.finished);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.stop_reason, None);
+    assert!(outcome.from_user.is_empty());
+    assert_eq!(outcome.turn_id, ack.turn_id);
+    let roles: Vec<&str> = outcome.added.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(roles, ["assistant", "tool", "assistant"]);
+    // The call as the model made it, arguments and all.
+    let call = &outcome.added[0].tool_calls.as_ref().unwrap()[0];
+    assert_eq!(call.id, "c1");
+    assert_eq!(call.function.name, "fs_write_text");
+    assert_eq!(
+        serde_json::from_str::<Value>(&call.function.arguments).unwrap(),
+        json!({ "path": "notes.txt", "content": "second draft" })
+    );
+    assert_eq!(outcome.added[1].tool_call_id.as_deref(), Some("c1"));
+    assert_eq!(outcome.added[2].content, "Rewrote the notes.");
+    // What the file held before and after, for the diff card.
+    assert_eq!(outcome.file_changes.len(), 1);
+    assert_eq!(outcome.file_changes[0].path, "notes.txt");
+    assert_eq!(
+        outcome.file_changes[0].before.as_deref(),
+        Some("first draft")
+    );
+    assert_eq!(
+        outcome.file_changes[0].after.as_deref(),
+        Some("second draft")
+    );
+    // Saved under the turn's opening message, told to the others, and the
+    // folder given back.
+    assert_eq!(
+        *host.saved.lock().unwrap(),
+        [
+            "before one@4 notes.txt",
+            "after one@4 notes.txt",
+            "changed one (one's session) x1",
+            "release one",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_second_session_cannot_write_a_folder_another_is_writing() {
+    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool(
+            "c1",
+            "fs_write_text",
+            json!({ "path": "notes.txt", "content": "mine" }),
+        ),
+        _ => sse_text("Done."),
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        data.path().join("models"),
+    )));
+    // Another session holds the folder: a turn in a window, say.
+    core.code_write_host()
+        .take_folder(repo.path(), "other", "Refactor", "main")
+        .await
+        .unwrap();
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(
+        code_request("two", repo.path(), "write the notes"),
+        None,
+        None,
+    )
+    .unwrap();
+    turn_ended(&mut rx, "two").await;
+
+    let outcome = svc.turn_outcome("two").unwrap();
+    assert_eq!(
+        outcome.added[1].content,
+        "Error: Another session (Refactor) is editing this folder right now; wait for it to finish, or work in a worktree."
+    );
+    assert!(!repo.path().join("notes.txt").exists());
+    assert!(outcome.file_changes.is_empty());
 }

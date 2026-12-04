@@ -7,7 +7,7 @@
  */
 import type { ChatMessage } from '#lib/api.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
-import { serializeMessageContent } from '#lib/stores/db.ts';
+import { deserializeMessageContent, serializeMessageContent } from '#lib/stores/db.ts';
 
 export function toTurnHistory(messages: readonly ChatMessage[]): TurnHistoryMessage[] {
 	return messages.map((m) => ({
@@ -23,5 +23,23 @@ export function toTurnHistory(messages: readonly ChatMessage[]): TurnHistoryMess
 				}
 			: {}),
 		...(m.tool_call_id ? { toolCallId: m.tool_call_id } : {})
+	}));
+}
+
+/** Messages a core turn reports (`CodeTurnOutcome.added`), as a thread holds them. */
+export function fromTurnHistory(messages: readonly TurnHistoryMessage[]): ChatMessage[] {
+	return messages.map((m) => ({
+		role: m.role as ChatMessage['role'],
+		content: deserializeMessageContent(m.content),
+		...(m.toolCalls?.length
+			? {
+					tool_calls: m.toolCalls.map((call) => ({
+						id: call.id,
+						type: 'function' as const,
+						function: { name: call.function.name, arguments: call.function.arguments }
+					}))
+				}
+			: {}),
+		...(m.toolCallId ? { tool_call_id: m.toolCallId } : {})
 	}));
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnService};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome, CodeTurnService};
 
 use crate::webview_delegates::{DesktopTurnOptions, WebViewExternalToolDelegate};
 
@@ -34,6 +34,16 @@ pub fn code_cancel_turn(
     session_id: String,
 ) -> Result<bool, String> {
     Ok(service.cancel_turn(&session_id))
+}
+
+/// What the session's latest turn has left so far: its messages and the
+/// files it changed. Read while the turn runs and after it ends.
+#[tauri::command]
+pub fn code_turn_outcome(
+    service: tauri::State<'_, Arc<CodeTurnService>>,
+    session_id: String,
+) -> Result<Option<CodeTurnOutcome>, String> {
+    Ok(service.turn_outcome(&session_id))
 }
 
 #[tauri::command]

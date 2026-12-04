@@ -241,6 +241,16 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
             };
             ok_json(code_svc.cancel_turn(&a.session_id))
         }
+        "code_turn_outcome" => {
+            let Some(code_svc) = state.code.as_ref() else {
+                return Some(err_500(state, "Code turn service is not configured"));
+            };
+            let a: SessionIdArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            ok_json(code_svc.turn_outcome(&a.session_id))
+        }
         "code_steer_turn" => {
             let Some(code_svc) = state.code.as_ref() else {
                 return Some(err_500(state, "Code turn service is not configured"));

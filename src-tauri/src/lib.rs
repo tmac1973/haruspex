@@ -448,6 +448,9 @@ pub fn run() {
                     app.state::<tasks::BackgroundTasks>().inner().clone(),
                 ));
                 core_arc.tools.set_host_bridge(host_bridge);
+                core_arc.set_code_write_host(std::sync::Arc::new(
+                    code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),
+                ));
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::TauriCommandHost::new(
                         app.handle().clone(),
@@ -672,6 +675,7 @@ pub fn run() {
             code_commands::code_send_turn,
             code_commands::code_steer_turn,
             code_commands::code_cancel_turn,
+            code_commands::code_turn_outcome,
             code_commands::code_cancel_subtask,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
