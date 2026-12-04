@@ -50,10 +50,13 @@ In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** la
 - **Link address**: the address other computers use to reach this one, if it isn't the one shown, for example a name your router gives it. Links use it, and the page accepts it as this computer's name.
 - **Certificate**: its fingerprint, and **Copy certificate** for a script.
 
+## Remote shell access
+
+In Settings → Remote control, **Allow remote shell access** is off by default. When turned on, trusted Owner browsers can open and use the **Shell** tab remotely (live PTY + Shell assistant). When turned off, the server rejects all remote shell RPCs (`403`) and stops streaming terminal output over SSE.
+
 ## What it doesn't do yet
 
-- The Shell can't be used remotely, and the page has no Jobs or Settings (a script can use both). Home is read-only. In chat, the page can't start deep research, or change the working folder or incognito; a script can set those two (see `remote-control-api`).
-- Files open read-only; edit them at this computer.
+- Native OS file and folder pickers (such as choosing a new Code session folder, changing a Chat working directory, or importing/exporting files via system dialogs) still require the desktop app.
 - A turn you start from the page can't hand a command to this computer's Shell tab (`open_in_shell`, for sudo and the like): the agent says what to run, for when you're back. A turn started here that is waiting on one shows as waiting, and the page can let it carry on without it.
 
 ## Security notes

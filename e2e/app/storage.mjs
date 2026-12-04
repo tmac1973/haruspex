@@ -22,6 +22,30 @@ export async function replaceSavedItems(items) {
 		await invoke('webview_store_set', { key, value });
 	}
 	await invoke('settings_reset_defaults');
+	if (typeof items['haruspex-settings'] === 'string') {
+		try {
+			const parsed = JSON.parse(items['haruspex-settings']);
+			if (parsed && typeof parsed === 'object') {
+				const inference = {};
+				const ui = {};
+				for (const [k, v] of Object.entries(parsed)) {
+					if (k === 'inferenceBackend' || k === 'deferTools' || k === 'contextSize') {
+						inference[k] = v;
+					} else {
+						ui[k] = v;
+					}
+				}
+				if (Object.keys(inference).length > 0) {
+					await invoke('settings_update_section', { section: 'inference', payload: inference });
+				}
+				if (Object.keys(ui).length > 0) {
+					await invoke('settings_update_section', { section: 'ui', payload: ui });
+				}
+			}
+		} catch {
+			// Ignore malformed test fixture JSON
+		}
+	}
 	localStorage.clear();
 	for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
 	location.replace('/');
