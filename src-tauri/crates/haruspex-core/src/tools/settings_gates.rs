@@ -49,13 +49,14 @@ fn setting(db: &Database, key: &str) -> Option<Value> {
         .and_then(|section| section.get(key).cloned())
 }
 
-/// The enabled entries of a list of models or servers.
+/// The entries of a list of models that are on: an entry is turned off with
+/// `disabled: true` (`src/lib/generation/entry.ts`).
 fn enabled_entries(db: &Database, key: &str) -> usize {
     setting(db, key)
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
         .iter()
-        .filter(|entry| entry.get("enabled").and_then(Value::as_bool) != Some(false))
+        .filter(|entry| entry.get("disabled").and_then(Value::as_bool) != Some(true))
         .count()
 }
 
@@ -149,14 +150,14 @@ mod tests {
         save(
             &db,
             "imageModels",
-            json!([{ "name": "Ming", "enabled": true }]),
+            json!([{ "name": "Ming", "disabled": false }]),
         );
         save(&db, "musicBackendKind", json!("llama-toolchest"));
         // A model that is listed and switched off is no backend.
         save(
             &db,
             "videoModels",
-            json!([{ "name": "wan", "enabled": false }]),
+            json!([{ "name": "wan", "disabled": true }]),
         );
         assert_eq!(
             tools_without_a_backend(&db),
