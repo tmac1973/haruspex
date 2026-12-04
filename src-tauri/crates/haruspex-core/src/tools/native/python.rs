@@ -92,6 +92,17 @@ pub trait PythonSandboxRunner: Send + Sync {
     ) -> Result<PythonExecutionResult, String>;
 
     async fn reset_session(&self, session_id: &str) -> Result<(), String>;
+
+    /// Add `packages` to the environment every session runs in, and say what
+    /// was installed. Runs on the host, outside the sandbox: a run cannot
+    /// write to its own environment.
+    async fn install_packages(
+        &self,
+        _packages: &[String],
+        _cancel: CancellationToken,
+    ) -> Result<String, String> {
+        Err("This Python runtime cannot install packages.".into())
+    }
 }
 
 /// Pluggable OS-level command sandbox wrapper injected by the host (`src-tauri`'s
@@ -731,6 +742,67 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         }
         Ok(())
     }
+
+    async fn install_packages(
+        &self,
+        packages: &[String],
+        cancel: CancellationToken,
+    ) -> Result<String, String> {
+        let python = self.ensure_python_bin().await?;
+        let venv_python = Self::venv_python_path(&self.cfg.venv_dir);
+        let uv = self.cfg.uv_path.as_ref().filter(|_| python == venv_python);
+        let Some(uv) = uv else {
+            // The system Python a build without uv falls back to is not ours to change.
+            return Err("Packages can't be installed: Haruspex's own Python is not set up.".into());
+        };
+        let mut install = Command::new(uv);
+        install
+            .args(uv_install_args(&venv_python, packages))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let output = tokio::select! {
+            _ = cancel.cancelled() => return Err("Installation cancelled".into()),
+            done = tokio::time::timeout(INSTALL_TIMEOUT, install.output()) => match done {
+                Ok(output) => output.map_err(|e| format!("Failed to run uv: {e}"))?,
+                Err(_) => return Err(format!(
+                    "Installation timed out after {}s",
+                    INSTALL_TIMEOUT.as_secs()
+                )),
+            },
+        };
+        if output.status.success() {
+            Ok(format!("Installed: {}", packages.join(", ")))
+        } else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(format!(
+                "Package installation failed: {}",
+                crate::text_util::truncate_with_note(stderr.trim(), 4_000)
+                    .unwrap_or_else(|| stderr.trim().to_string())
+            ))
+        }
+    }
+}
+
+/// How long one `install_package` may take.
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The `uv` arguments that install `packages` for the interpreter at
+/// `venv_python`. Wheels only: building a package from source runs its build
+/// script, and this runs on the host, outside the sandbox.
+fn uv_install_args(venv_python: &Path, packages: &[String]) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "pip".into(),
+        "install".into(),
+        "--python".into(),
+        venv_python.into(),
+        "--only-binary".into(),
+        ":all:".into(),
+        "--".into(),
+    ];
+    args.extend(packages.iter().map(std::ffi::OsString::from));
+    args
 }
 
 /// Strip any embedded `user:pass@` credentials from a proxy URL before exposing it
@@ -984,7 +1056,7 @@ impl NativeTool for InstallPackageTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "install_package",
-            "Install one or more Python packages into the sandboxed Python environment (requires user approval).",
+            "Install one or more Python packages from PyPI for run_python to import (the user approves each install). Only packages with a prebuilt wheel install; one that must be built from source fails.",
             json!({
                 "type": "object",
                 "properties": {
@@ -1059,33 +1131,59 @@ impl NativeTool for InstallPackageTool {
             }
             Err(e) => return ToolOutput::err(format!("Error: {e}")),
         }
-        let pkg_list_json = serde_json::to_string(&pkgs).unwrap_or_else(|_| "[]".into());
-        let code = format!(
-            "import subprocess, sys, json\npkgs = json.loads({pkg_list_json:?})\nres = subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', *pkgs], capture_output=True, text=True)\nprint(res.stdout)\nif res.returncode != 0:\n    print(res.stderr, file=sys.stderr)\n    sys.exit(res.returncode)\nprint('Installed:', ', '.join(pkgs))\n"
-        );
-        let req = PythonExecutionRequest {
-            session_id: ctx.session_id.clone(),
-            code,
-            workdir: ctx
-                .workdir
-                .as_ref()
-                .map(|p| p.to_string_lossy().into_owned()),
-            timeout_secs: Some(120),
-            allow_network: true,
-            net_mode: Some("internet".into()),
-        };
         match self
             .runner
-            .run(req, &ctx.redactor, ctx.cancel.clone())
+            .install_packages(&pkgs, ctx.cancel.clone())
             .await
         {
-            Ok(res) if res.exit_code == 0 => ToolOutput::ok(res.stdout.trim().to_string()),
-            Ok(res) => ToolOutput::err(format!(
-                "Package installation failed (exit {}): {}",
-                res.exit_code,
-                res.stderr.trim()
-            )),
-            Err(e) => ToolOutput::err(e),
+            Ok(installed) => ToolOutput::ok(installed),
+            Err(e) => ToolOutput::err(format!("Error: {}", ctx.redactor.redact(&e))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packages_install_as_wheels_for_the_environments_own_interpreter() {
+        let args = uv_install_args(
+            Path::new("/cache/python/python-sandbox/bin/python"),
+            &["scipy".to_string(), "pandas==2.1.0".to_string()],
+        );
+        assert_eq!(
+            args,
+            [
+                "pip",
+                "install",
+                "--python",
+                "/cache/python/python-sandbox/bin/python",
+                "--only-binary",
+                ":all:",
+                // Nothing after this is read as an option.
+                "--",
+                "scipy",
+                "pandas==2.1.0"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_runtime_without_its_own_environment_installs_nothing() {
+        // No uv: the runner falls back to the system's Python, which is not
+        // the app's to add packages to.
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = PythonSandboxConfig::in_dir(dir.path());
+        cfg.uv_path = None;
+        let runner = UvPythonSandboxRunner::new(cfg);
+        let refused = runner
+            .install_packages(&["scipy".to_string()], CancellationToken::new())
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("can't be installed") || refused.contains("unavailable"),
+            "{refused}"
+        );
     }
 }
