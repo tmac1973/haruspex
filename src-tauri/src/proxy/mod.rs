@@ -417,6 +417,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         &self,
         query: &str,
         recency: Option<&str>,
+        deep: bool,
     ) -> Result<Vec<haruspex_core::tools::native::web::WebSearchHit>, String> {
         let integrations = haruspex_core::settings::get_section_value(
             &self.db,
@@ -465,7 +466,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
                 None,
                 instance_url,
                 recency.map(|s| s.to_string()).or(default_recency),
-                Some(false),
+                Some(deep),
                 proxy_cfg,
                 browser_path,
             )

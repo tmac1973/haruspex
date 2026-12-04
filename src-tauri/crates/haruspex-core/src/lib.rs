@@ -9,6 +9,7 @@
 pub mod agent;
 pub mod chat;
 pub mod code;
+pub mod code_writes;
 pub mod core;
 pub mod db;
 pub mod events;

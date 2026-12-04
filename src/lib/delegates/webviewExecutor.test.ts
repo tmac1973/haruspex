@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
 	order: [] as string[],
 	invoke: vi.fn(),
 	reply: vi.fn(),
+	interactionReply: vi.fn(),
+	approval: vi.fn(),
 	executeTool: vi.fn()
 }));
 
@@ -22,11 +24,11 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	})
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({
-	rpc: { core_external_tool_reply: mocks.reply, core_interaction_reply: vi.fn() }
+	rpc: { core_external_tool_reply: mocks.reply, core_interaction_reply: mocks.interactionReply }
 }));
 vi.mock('#lib/agent/tools/index.ts', () => ({ executeTool: mocks.executeTool }));
 vi.mock('#lib/delegates/approvalRouter.ts', () => ({
-	routeCoreApproval: vi.fn(),
+	routeCoreApproval: mocks.approval,
 	routeCoreCheckpoint: vi.fn(),
 	routeCoreFileConflict: vi.fn(),
 	routeCoreReviewEditor: vi.fn()
@@ -63,6 +65,8 @@ beforeEach(async () => {
 		return Promise.resolve();
 	});
 	mocks.reply.mockReset().mockResolvedValue(true);
+	mocks.interactionReply.mockReset().mockResolvedValue(true);
+	mocks.approval.mockReset().mockResolvedValue('approved');
 	mocks.executeTool.mockReset().mockResolvedValue({ result: 'done' } satisfies ToolExecOutput);
 	mocks.order.length = 0;
 	await initWebviewExecutor();
@@ -73,7 +77,7 @@ afterEach(() => disposeWebviewExecutor());
 describe('initWebviewExecutor', () => {
 	it('tells core this window is here only once it is listening', () => {
 		expect(mocks.order.at(-1)).toBe('invoke core_attach_webview');
-		expect(mocks.order.filter((step) => step.startsWith('listen'))).toHaveLength(3);
+		expect(mocks.order.filter((step) => step.startsWith('listen'))).toHaveLength(4);
 	});
 });
 
@@ -180,5 +184,54 @@ describe('a tool that fails or is stopped', () => {
 		mocks.handlers.get(CANCEL)?.({ payload: { requestId: 'r7' } });
 		expect(signal?.aborted).toBe(true);
 		finish({ result: 'stopped' });
+	});
+});
+
+describe('a prompt core asks this window to show', () => {
+	const ASK = 'core://interaction-request';
+	const WITHDRAW = 'core://interaction-cancel';
+	const approval = { requestId: 'p1', kind: 'request_approval', payload: { kind: 'command' } };
+
+	it("sends back the user's answer", async () => {
+		mocks.handlers.get(ASK)?.({ payload: approval });
+		await vi.waitFor(() => expect(mocks.interactionReply).toHaveBeenCalled());
+		expect(mocks.interactionReply).toHaveBeenCalledWith({
+			requestId: 'p1',
+			ok: true,
+			payload: 'approved'
+		});
+	});
+
+	it('takes the prompt down when core withdraws it, and sends no answer', async () => {
+		let signal: AbortSignal | undefined;
+		mocks.approval.mockImplementation(
+			(_payload: unknown, s: AbortSignal) =>
+				new Promise((resolve) => {
+					signal = s;
+					s.addEventListener('abort', () => resolve({ denied: { reason: 'withdrawn' } }));
+				})
+		);
+		mocks.handlers.get(ASK)?.({ payload: approval });
+		await vi.waitFor(() => expect(signal).toBeDefined());
+
+		mocks.handlers.get(WITHDRAW)?.({ payload: { requestId: 'another' } });
+		expect(signal?.aborted).toBe(false);
+		mocks.handlers.get(WITHDRAW)?.({ payload: { requestId: 'p1' } });
+		expect(signal?.aborted).toBe(true);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(mocks.interactionReply).not.toHaveBeenCalled();
+	});
+
+	it('tells core when the prompt cannot be shown', async () => {
+		mocks.handlers.get(ASK)?.({
+			payload: { requestId: 'p2', kind: 'no_such_prompt', payload: {} }
+		});
+		await vi.waitFor(() => expect(mocks.interactionReply).toHaveBeenCalled());
+		expect(mocks.interactionReply.mock.calls[0][0]).toMatchObject({
+			requestId: 'p2',
+			ok: false,
+			error: "Unsupported interaction kind 'no_such_prompt'"
+		});
 	});
 });

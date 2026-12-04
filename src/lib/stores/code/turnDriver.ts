@@ -13,11 +13,12 @@ import {
 } from '#lib/shell/backgroundWatch.ts';
 import { takeNotices } from '#lib/tasks/notices.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
-import { folderExists, updateCodeSessionMeta, type SessionHelperConfig } from '#lib/code/db.ts';
+import { folderExists, updateCodeSessionMeta } from '#lib/code/db.ts';
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { coreRunsCodeSession, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
-import { runCodeTurn, type CodeTurnResult } from '#lib/code/runCodeTurn.ts';
+import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
+import { runWindowCodeTurn } from '#lib/stores/code/windowTurn.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { branchSeen } from '#lib/code/git.ts';
@@ -33,11 +34,7 @@ import {
 	type CodeSessionHost,
 	type ToldState
 } from '#lib/stores/code/types.ts';
-import {
-	resolveWorktreeSource,
-	takeSessionAutoFix,
-	takeSessionNotice
-} from '#lib/stores/code/worktrees.ts';
+import { takeSessionAutoFix, takeSessionNotice } from '#lib/stores/code/worktrees.ts';
 import { buildTurnCallbacks, type TurnTracking } from '#lib/stores/code/turnCallbacks.ts';
 
 export function giveBack(host: CodeSessionHost, text: string, images: string[]): void {
@@ -321,32 +318,10 @@ async function executeSessionTurn(
 			return false;
 		}
 		const notice = await takeSessionNotice(host);
-		if (runsInCore(host)) return (await runLiveCoreCodeTurn(host, abort.signal, notice), true);
-		const result = await runCodeTurn({
-			sessionId: host.id,
-			root: host.root,
-			title: () => host.title,
-			thread: host.snapshotPlain(host.messages),
-			compaction: host.compaction,
-			lastUsage: host.usage,
-			backend: host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null,
-			effort: host.effort,
-			helpers: host.helpers ? [...host.helpers] : null,
-			helperConfig: host.helperConfig
-				? (host.snapshotPlain(host.helperConfig) as SessionHelperConfig)
-				: null,
-			mcpServers: host.mcpServers ? [...host.mcpServers] : null,
-			readOnly: host.readOnly,
-			remote: host.remote,
-			wslDistro: host.wslDistro,
-			writeGuard: guard,
-			worktree: host.worktree
-				? { branch: host.git?.branch ?? null, source: await resolveWorktreeSource(host) }
-				: undefined,
-			notice,
-			signal: abort.signal,
-			...buildTurnCallbacks(host, abort, autoFix, tracking)
-		});
+		const callbacks = buildTurnCallbacks(host, abort, autoFix, tracking);
+		const result = runsInCore(host)
+			? await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking)
+			: await runWindowCodeTurn(host, guard, notice, abort.signal, callbacks);
 		if (typed && result.outcome === 'aborted' && !tracking.admitted) started = false;
 		else commitTurnResult(host, result, tracking.lastCallStats, startedAt);
 	} catch (e) {

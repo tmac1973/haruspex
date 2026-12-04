@@ -283,12 +283,24 @@ pub async fn call_model_with_overflow_retry(
         },
     };
 
+    // The fit below rewrites `messages`, so what the turn has added goes to
+    // its transcript first, and what the fit leaves counts as recorded.
+    if let Some(transcript) = &config.transcript {
+        transcript.record(messages);
+    }
+    let mark_seen = |messages: &[ChatMessage]| {
+        if let Some(transcript) = &config.transcript {
+            transcript.mark_seen(messages);
+        }
+    };
+
     for attempt in 0..2 {
         let budget = ctx_size.saturating_sub(opts.max_tokens as usize);
         if budget > 0 {
             let cal = deps.calibrations.get(cal_key);
             let report =
                 fit_messages_to_budget(messages, budget, cal, opts.tools, archive.as_deref_mut());
+            mark_seen(messages);
             if report.trimmed_tools || report.truncated_messages > 0 || report.dropped_turns > 0 {
                 deps.bus.publish(CoreEvent::ContextManaged {
                     session_id: config.session_id.clone(),
@@ -385,6 +397,7 @@ pub async fn call_model_with_overflow_retry(
                     opts.tools,
                     archive.as_deref_mut(),
                 );
+                mark_seen(messages);
                 deps.bus.publish(CoreEvent::Nudge {
                     session_id: config.session_id.clone(),
                     turn_id: config.turn_id.clone(),

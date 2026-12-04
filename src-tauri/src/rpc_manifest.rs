@@ -12,7 +12,7 @@ use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
-use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
@@ -711,6 +711,7 @@ typed_commands! {
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;
+    code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
 }
 

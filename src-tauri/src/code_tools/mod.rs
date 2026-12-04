@@ -13,6 +13,7 @@ pub mod background;
 pub mod checkout;
 pub mod checkpoints;
 pub mod claims;
+pub mod core_write_host;
 pub mod folders;
 pub mod git;
 pub mod github_pr;

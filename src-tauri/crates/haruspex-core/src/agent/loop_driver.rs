@@ -154,6 +154,18 @@ fn build_offered_tools(
     defs
 }
 
+/// Add the user's own words to the turn: what they sent while it ran, or
+/// said when it stopped to ask. Marked as theirs in the turn's transcript.
+fn push_user_words(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, words: ChatMessage) {
+    if let Some(transcript) = &config.transcript {
+        transcript.record(messages);
+    }
+    messages.push(words);
+    if let Some(transcript) = &config.transcript {
+        transcript.record_from_user(messages);
+    }
+}
+
 /// Execute a full multi-round agent turn in pure Rust.
 ///
 /// Every caller passes an explicit per-turn `interaction: Arc<dyn InteractionDelegate>`
@@ -168,6 +180,15 @@ pub async fn run_agent_loop(
     cancel: CancellationToken,
 ) -> Result<AgentTurnResult, InferenceError> {
     let external = turn_external(&config, external);
+    // The turn's own messages start after everything it was given.
+    if let Some(transcript) = &config.transcript {
+        transcript.mark_seen(&messages);
+    }
+    let record = |messages: &[ChatMessage]| {
+        if let Some(transcript) = &config.transcript {
+            transcript.record(messages);
+        }
+    };
     let user_prompt = messages
         .iter()
         .rev()
@@ -193,6 +214,7 @@ pub async fn run_agent_loop(
         turn_id: config.turn_id.clone(),
         profile: config.profile,
         pty_session: config.pty_session,
+        deep_research: config.deep_research,
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
         bus: runtime.bus.clone(),
@@ -234,7 +256,7 @@ pub async fn run_agent_loop(
         });
 
         for steered in config.steering.drain_all() {
-            messages.push(ChatMessage::user(steered));
+            push_user_words(&config, &mut messages, ChatMessage::user(steered));
         }
 
         let offered_tools = build_offered_tools(
@@ -304,6 +326,8 @@ pub async fn run_agent_loop(
                 )
                 .await;
                 tool_calls_executed += count;
+                // So a caller watching the turn has each batch as it ends.
+                record(&messages);
 
                 if force_final_tool_already_called(&config, &messages) {
                     break;
@@ -340,7 +364,7 @@ pub async fn run_agent_loop(
                             stuckness.reset_after_continue();
                             max_iters = None;
                             if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                messages.push(ChatMessage::user(s));
+                                push_user_words(&config, &mut messages, ChatMessage::user(s));
                             } else {
                                 messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
                             }
@@ -358,7 +382,7 @@ pub async fn run_agent_loop(
                                 }
                             }
                             if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                messages.push(ChatMessage::user(s));
+                                push_user_words(&config, &mut messages, ChatMessage::user(s));
                             } else {
                                 messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
                             }
@@ -389,7 +413,7 @@ pub async fn run_agent_loop(
                             CheckpointDecision::Unlimited { steering } => {
                                 max_iters = None;
                                 if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                    messages.push(ChatMessage::user(s));
+                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
                                 }
                             }
                             CheckpointDecision::Continue {
@@ -399,7 +423,7 @@ pub async fn run_agent_loop(
                                 max_iters =
                                     Some(limit + extra_steps.unwrap_or(initial_budget).max(1));
                                 if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
-                                    messages.push(ChatMessage::user(s));
+                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
                                 }
                             }
                         }
@@ -512,6 +536,7 @@ pub async fn run_agent_loop(
         messages.push(ChatMessage::assistant(final_answer.clone()));
     }
 
+    record(&messages);
     runtime.bus.publish(CoreEvent::TurnComplete {
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),

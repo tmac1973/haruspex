@@ -26,9 +26,19 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  * Rust tool's Desktop counterpart: core runs this one while the window is
  * there, and its own when no window is.
  *
- * Not here, and so not offered on a core turn: `delegate_3d` and
- * `draw_texture`, which need the TypeScript loop around them (a sub-agent's
- * own turn, a job's allowlist).
+ * Not here, and so not offered on a core turn:
+ *
+ * - `delegate_3d` starts a sub-agent, and the TypeScript loop gives each call
+ *   what that takes (`agent/loop/toolCalls.ts`): the call's id, which keys
+ *   the sub-agent's card to its step and names its background task; the
+ *   turn's count of sub-agents started; and the session's `onSubtask`,
+ *   `onSubtaskUsage` and `startBackgroundSubtask`. A hosted call has none of
+ *   them. `core://external-tool-request` carries no call id, and the context
+ *   a core Code turn registers (`stores/code/coreDriver.ts`) has no sub-agent
+ *   callbacks. Hosting it takes both, plus the step the card is drawn on.
+ * - `draw_texture` is a job's tool (category `'job'`), pinned in by the 3D
+ *   models job's allowlist. No Chat or Code turn offers it on either path;
+ *   the job's own pipeline has to.
  */
 export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.

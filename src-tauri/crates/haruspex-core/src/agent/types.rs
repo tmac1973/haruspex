@@ -225,6 +225,8 @@ pub struct AgentTurnConfig {
     pub profile: ToolModeProfile,
     /// The Shell tab terminal this turn drives, when it drives one.
     pub pty_session: Option<u32>,
+    /// The turn is deep research: a search asks for more results.
+    pub deep_research: bool,
     pub workdir: Option<PathBuf>,
     pub max_iterations: u32,
     pub max_response_tokens: u32,
@@ -255,6 +257,12 @@ pub struct AgentTurnConfig {
     pub mcp_allowlist: Option<std::collections::HashSet<String>>,
     /// Steering queue for mid-turn user injections.
     pub steering: SteeringQueue,
+    /// Where the loop records each message it appends, as appended, for a
+    /// caller that keeps the thread itself (see `agent::transcript`).
+    pub transcript: Option<crate::agent::transcript::TurnTranscript>,
+    /// What the registry's write tools and commands go through in a Code
+    /// turn: the folder's lease and the files kept for Rewind.
+    pub write_guard: Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>>,
     /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
     pub skill_docs: std::collections::HashMap<String, String>,
 }
@@ -270,6 +278,9 @@ pub struct HostTurnOptions {
     /// The model the turn runs on instead of the one in Settings (a Code
     /// session's own model).
     pub backend: Option<crate::inference::BackendOverride>,
+    /// The label of the window the turn was started in. What the turn holds
+    /// for that window (a folder's lease) is given up if the window closes.
+    pub window: Option<String>,
 }
 
 impl HostTurnOptions {
@@ -308,6 +319,7 @@ impl AgentTurnConfig {
             descriptor,
             profile: ToolModeProfile::Chat,
             pty_session: None,
+            deep_research: false,
             workdir: None,
             max_iterations: 16,
             max_response_tokens: 8192,
@@ -323,6 +335,8 @@ impl AgentTurnConfig {
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
             steering: SteeringQueue::new(),
+            transcript: None,
+            write_guard: None,
             skill_docs: std::collections::HashMap::new(),
         }
     }

@@ -440,6 +440,7 @@ impl PipelineContext {
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
             profile: ToolModeProfile::Job,
             pty_session: None,
+            deep_research: false,
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
             bus: self.core.events.clone(),

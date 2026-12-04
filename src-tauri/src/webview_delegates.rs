@@ -28,9 +28,34 @@ use haruspex_core::tools::{
 
 /// How long a turn the WebView did not start waits for it to run a tool, and
 /// how long any turn waits on an interaction.
-const DELEGATE_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long a turn no window started (a remote one, a job) waits for a window
+/// to run a tool for it. Such a caller cannot know the window is listening,
+/// so it does not wait for ever. A turn a window started has no limit: its
+/// tool may be waiting on the user.
+const UNATTENDED_TOOL_TIMEOUT: Duration = Duration::from_secs(300);
 
-type PendingMap<T> = Arc<Mutex<HashMap<String, oneshot::Sender<Result<T, String>>>>>;
+/// The same, for the tools whose work takes long: rendering and generating
+/// video, music, and transcribing.
+const UNATTENDED_LONG_TOOL_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+
+const LONG_TOOLS: &[&str] = &[
+    "generate_video",
+    "upscale_video",
+    "generate_music",
+    "edit_music",
+    "video_render",
+    "video_normalize",
+    "video_transcribe",
+    "video_captions",
+];
+
+fn unattended_timeout(tool_name: &str) -> Duration {
+    if LONG_TOOLS.contains(&tool_name) {
+        UNATTENDED_LONG_TOOL_TIMEOUT
+    } else {
+        UNATTENDED_TOOL_TIMEOUT
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,8 +242,8 @@ impl ExternalToolDelegate for WebViewExternalToolDelegate {
             tool_name: tool_name.to_string(),
             args,
         };
-        self.run_in_window(&window, call, cancel, Some(DELEGATE_TIMEOUT))
-            .await
+        let limit = unattended_timeout(tool_name);
+        self.run_in_window(&window, call, cancel, Some(limit)).await
     }
 }
 
@@ -272,6 +297,7 @@ impl DesktopTurnOptions {
         let host = HostTurnOptions {
             mcp_tools: options.mcp_tools.map(|names| names.into_iter().collect()),
             backend: options.backend,
+            window: Some(window.label().to_string()),
         };
         (Some(external), host)
     }
@@ -317,9 +343,16 @@ impl ExternalToolDelegate for TurnWebViewDelegate {
 
 /// Tauri WebView adapter for interactive prompts, approvals, previews, review editors,
 /// file conflicts, and job proposals.
+/// A prompt a window is showing: where the answer goes, and which window
+/// shows it, so the window closing fails the prompt at once.
+struct PendingPrompt {
+    reply: oneshot::Sender<Result<Value, String>>,
+    window: String,
+}
+
 pub struct WebViewInteractionDelegate {
     app: AppHandle,
-    pending: PendingMap<Value>,
+    pending: Arc<Mutex<HashMap<String, PendingPrompt>>>,
 }
 
 impl WebViewInteractionDelegate {
@@ -337,51 +370,75 @@ impl WebViewInteractionDelegate {
         payload: Value,
         error: Option<String>,
     ) -> bool {
-        let tx = self.pending.lock_or_recover().remove(request_id);
-        if let Some(tx) = tx {
+        let prompt = self.pending.lock_or_recover().remove(request_id);
+        if let Some(prompt) = prompt {
             let res = if ok {
                 Ok(payload)
             } else {
                 Err(error.unwrap_or_else(|| "Interaction rejected".into()))
             };
-            let _ = tx.send(res);
+            let _ = prompt.reply.send(res);
             true
         } else {
             false
         }
     }
 
+    /// Fail every prompt still waiting, whichever window shows it.
     pub fn clear_pending(&self, reason: &str) {
         let drained: Vec<_> = self.pending.lock_or_recover().drain().collect();
-        for (_, tx) in drained {
-            let _ = tx.send(Err(reason.to_string()));
+        for (_, prompt) in drained {
+            let _ = prompt.reply.send(Err(reason.to_string()));
         }
     }
 
+    /// Fail the prompts `window` was showing: it closed, and nobody can
+    /// answer them now.
+    pub fn clear_pending_for_window(&self, window: &str) {
+        let gone: Vec<PendingPrompt> = {
+            let mut pending = self.pending.lock_or_recover();
+            let ids: Vec<String> = pending
+                .iter()
+                .filter(|(_, p)| p.window == window)
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| pending.remove(id)).collect()
+        };
+        for prompt in gone {
+            let _ = prompt
+                .reply
+                .send(Err("The window showing this prompt was closed".into()));
+        }
+    }
+
+    /// Show a prompt in the session's window and wait for the answer. A
+    /// person answers it, so it waits as long as they take: only the turn
+    /// stopping, or the window closing, ends the wait.
     async fn round_trip(
         &self,
         kind: &str,
         payload: Value,
         cancel: CancellationToken,
     ) -> Result<Value, String> {
+        let session_id = payload.get("session_id").and_then(|v| v.as_str());
+        let Some(window) = window_for_session(&self.app, session_id.unwrap_or_default()) else {
+            return Err("No Haruspex window is open to answer this".into());
+        };
         let request_id = format!("int-{}", uuid::Uuid::new_v4());
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock_or_recover()
-            .insert(request_id.clone(), tx);
-
-        let session_id = payload.get("session_id").and_then(|v| v.as_str());
-        let target_window = window_for_session(&self.app, session_id.unwrap_or_default());
+        self.pending.lock_or_recover().insert(
+            request_id.clone(),
+            PendingPrompt {
+                reply: tx,
+                window: window.clone(),
+            },
+        );
         let ev = InteractionEventPayload {
             request_id: request_id.clone(),
             kind: kind.to_string(),
             payload,
         };
-        let emit_res = match target_window {
-            Some(label) => self.app.emit_to(label, "core://interaction-request", ev),
-            None => self.app.emit("core://interaction-request", ev),
-        };
-        if let Err(e) = emit_res {
+        if let Err(e) = self.app.emit_to(&window, "core://interaction-request", ev) {
             self.pending.lock_or_recover().remove(&request_id);
             return Err(format!("Failed to emit interaction request: {e}"));
         }
@@ -389,11 +446,13 @@ impl WebViewInteractionDelegate {
         tokio::select! {
             _ = cancel.cancelled() => {
                 self.pending.lock_or_recover().remove(&request_id);
+                // The prompt is still on screen over there: take it down.
+                let _ = self.app.emit_to(
+                    &window,
+                    "core://interaction-cancel",
+                    json!({ "requestId": request_id }),
+                );
                 Err("Cancelled".into())
-            }
-            _ = tokio::time::sleep(DELEGATE_TIMEOUT) => {
-                self.pending.lock_or_recover().remove(&request_id);
-                Err(format!("Interaction '{kind}' timed out"))
             }
             reply = rx => {
                 reply.unwrap_or_else(|_| Err("Interaction reply channel closed".into()))
@@ -459,5 +518,23 @@ impl InteractionDelegate for WebViewInteractionDelegate {
             .round_trip("resolve_file_conflict", json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid file conflict reply: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_nobody_is_watching_gets_a_limit_that_fits_its_work() {
+        assert_eq!(unattended_timeout("show_preview"), UNATTENDED_TOOL_TIMEOUT);
+        assert_eq!(
+            unattended_timeout("generate_image"),
+            UNATTENDED_TOOL_TIMEOUT
+        );
+        for long in ["video_render", "generate_video", "generate_music"] {
+            assert_eq!(unattended_timeout(long), UNATTENDED_LONG_TOOL_TIMEOUT);
+        }
+        assert!(UNATTENDED_LONG_TOOL_TIMEOUT > UNATTENDED_TOOL_TIMEOUT);
     }
 }

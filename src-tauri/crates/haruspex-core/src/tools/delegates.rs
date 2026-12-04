@@ -181,15 +181,6 @@ pub enum ApprovalDecision {
     TimedOut,
 }
 
-/// Request to show a rich preview (HTML, PDF, 3D model, image) to the user.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PreviewRequest {
-    pub session_id: String,
-    pub kind: String,
-    pub title: String,
-    pub path_or_url: String,
-}
-
 /// Request to open an interactive review editor (e.g. email draft, document diff).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewEditorRequest {
@@ -218,15 +209,6 @@ pub enum FileConflictDecision {
     Overwrite,
     KeepExisting,
     SaveAs(String),
-}
-
-/// Request to propose a new scheduled/background job to the user.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct JobProposalRequest {
-    pub session_id: String,
-    pub name: String,
-    pub job_type: String,
-    pub config: Value,
 }
 
 /// Interactive checkpoint request when the agent loop hits a step limit or stuckness.
@@ -285,10 +267,6 @@ pub trait InteractionDelegate: Send + Sync {
         Ok(CheckpointDecision::WrapUp)
     }
 
-    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
-        Ok(())
-    }
-
     async fn open_review_editor(
         &self,
         req: ReviewEditorRequest,
@@ -306,14 +284,6 @@ pub trait InteractionDelegate: Send + Sync {
         _cancel: CancellationToken,
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::KeepExisting)
-    }
-
-    async fn propose_job(
-        &self,
-        _req: JobProposalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(false)
     }
 }
 

@@ -30,8 +30,14 @@ pub struct WebFetchedPage {
 /// `src-tauri/src/proxy/` on Desktop).
 #[async_trait]
 pub trait WebResearchService: Send + Sync {
-    async fn search(&self, query: &str, recency: Option<&str>)
-        -> Result<Vec<WebSearchHit>, String>;
+    /// `deep` is a deep-research turn's search: the host asks its provider
+    /// for more results.
+    async fn search(
+        &self,
+        query: &str,
+        recency: Option<&str>,
+        deep: bool,
+    ) -> Result<Vec<WebSearchHit>, String>;
 
     async fn fetch_url(&self, url: &str) -> Result<WebFetchedPage, String>;
 
@@ -64,6 +70,7 @@ impl WebResearchService for NoopWebResearchService {
         &self,
         _query: &str,
         _recency: Option<&str>,
+        _deep: bool,
     ) -> Result<Vec<WebSearchHit>, String> {
         Err("Web search is not configured in this runtime".into())
     }
@@ -119,7 +126,7 @@ impl NativeTool for WebSearchTool {
             return ToolOutput::err("missing required argument: query");
         };
         let recency = args.get("recency").and_then(|v| v.as_str());
-        match self.service.search(query, recency).await {
+        match self.service.search(query, recency, ctx.deep_research).await {
             Ok(hits) => {
                 if hits.is_empty() {
                     return ToolOutput::ok(format!("No web search results found for: {query}"));
@@ -499,6 +506,7 @@ mod tests {
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,
             pty_session: None,
+            deep_research: false,
             workdir: None,
             interaction: Arc::new(HeadlessInteractionDelegate),
             external: None,
@@ -520,8 +528,17 @@ mod tests {
 
     #[async_trait]
     impl WebResearchService for Pictures {
-        async fn search(&self, _: &str, _: Option<&str>) -> Result<Vec<WebSearchHit>, String> {
-            Err("the text search is not what these tools use".into())
+        async fn search(
+            &self,
+            query: &str,
+            _: Option<&str>,
+            deep: bool,
+        ) -> Result<Vec<WebSearchHit>, String> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push(format!("search {query} deep={deep}"));
+            Ok(Vec::new())
         }
 
         async fn fetch_url(&self, _: &str) -> Result<WebFetchedPage, String> {
@@ -632,6 +649,24 @@ mod tests {
         assert_eq!(
             ensure_url_scheme("http://example.com"),
             "http://example.com"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_deep_research_turn_tells_the_search_so() {
+        let service = Arc::new(Pictures::default());
+        let tool = WebSearchTool::new(service.clone());
+        tool.execute(json!({ "query": "tide tables" }), &ctx())
+            .await;
+        let mut deep = ctx();
+        deep.deep_research = true;
+        tool.execute(json!({ "query": "tide tables" }), &deep).await;
+        assert_eq!(
+            *service.asked.lock().unwrap(),
+            [
+                "search tide tables deep=false",
+                "search tide tables deep=true"
+            ]
         );
     }
 }

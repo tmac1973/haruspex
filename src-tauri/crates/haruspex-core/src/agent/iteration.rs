@@ -86,6 +86,44 @@ fn gate_call(
     CallGate::Run
 }
 
+/// Run a call the gate let through. In a turn with a write guard (a Code
+/// turn), a registry tool that writes files or runs a command that may goes
+/// through the guard: the folder's lease first, and the files saved for
+/// Rewind around the write. A tool the window hosts takes the same lease
+/// from there.
+async fn run_tool(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    exec_ctx: &ToolExecContext,
+    name: &str,
+    args: Value,
+) -> ToolOutput {
+    use crate::code_writes::turn_writes::{writes_of, Writes};
+    let hosted = exec_ctx
+        .external
+        .as_ref()
+        .is_some_and(|ext| ext.hosts(name));
+    let Some(guard) = config.write_guard.as_ref().filter(|_| !hosted) else {
+        return registry.execute(name, args, exec_ctx).await;
+    };
+    match writes_of(name, &args) {
+        Writes::Nothing => registry.execute(name, args, exec_ctx).await,
+        Writes::Command => match guard.before_command().await {
+            Ok(()) => registry.execute(name, args, exec_ctx).await,
+            Err(refusal) => ToolOutput::err(refusal),
+        },
+        Writes::Files(paths) => {
+            let before = match guard.before_write(&paths).await {
+                Ok(before) => before,
+                Err(refusal) => return ToolOutput::err(refusal),
+            };
+            let out = registry.execute(name, args, exec_ctx).await;
+            guard.after_write(&paths, before).await;
+            out
+        }
+    }
+}
+
 /// Human-readable display label (query / URL / path / command) for a tool step.
 pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Value>) -> String {
     let pick = |key: &str| -> Option<String> {
@@ -204,7 +242,7 @@ pub async fn execute_tool_batch(
                 match gate_call(config, registry, exec_ctx, &tool_name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
-                    CallGate::Run => registry.execute(&tool_name, args, exec_ctx).await,
+                    CallGate::Run => run_tool(config, registry, exec_ctx, &tool_name, args).await,
                 }
             }
         });
@@ -247,7 +285,7 @@ pub async fn execute_tool_batch(
                 match gate_call(config, registry, exec_ctx, &call.name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
-                    CallGate::Run => registry.execute(&call.name, args, exec_ctx).await,
+                    CallGate::Run => run_tool(config, registry, exec_ctx, &call.name, args).await,
                 }
             };
             outs.push(out);

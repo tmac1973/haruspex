@@ -29,6 +29,7 @@ import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMe
 import type { CodeSteerTurnArgs } from '#lib/ipc/gen/CodeSteerTurnArgs.ts';
 import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
+import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
@@ -141,6 +142,9 @@ export const rpc = {
 	},
 	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_steer_turn, { ...args });
+	},
+	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
+		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
 	},
 	core_ephemeral_turn(args: CoreEphemeralTurnArgs): Promise<CoreEphemeralTurnResponse> {
 		return callRpc<CoreEphemeralTurnResponse>(IPC.core_ephemeral_turn, { ...args });

@@ -24,9 +24,9 @@ use haruspex_core::inference::{
 use haruspex_core::tools::native::default_tool_registry;
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
-    FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, JobProposalRequest,
-    NativeTool, PreviewRequest, ReviewEditorRequest, ReviewEditorResponse, ToolDefinition,
-    ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput, ToolRegistry, UserQuestionRequest,
+    FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, NativeTool,
+    ReviewEditorRequest, ReviewEditorResponse, ToolDefinition, ToolExecContext, ToolMeta,
+    ToolModeProfile, ToolOutput, ToolRegistry, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -232,9 +232,6 @@ impl InteractionDelegate for TaggedInteractionDelegate {
     ) -> Result<ApprovalDecision, String> {
         Ok(ApprovalDecision::Approved)
     }
-    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
-        Ok(())
-    }
     async fn open_review_editor(
         &self,
         req: ReviewEditorRequest,
@@ -251,13 +248,6 @@ impl InteractionDelegate for TaggedInteractionDelegate {
         _cancel: CancellationToken,
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::Overwrite)
-    }
-    async fn propose_job(
-        &self,
-        _req: JobProposalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(true)
     }
 }
 
