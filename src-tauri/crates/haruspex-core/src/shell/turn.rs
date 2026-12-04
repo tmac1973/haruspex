@@ -73,8 +73,14 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
         "fs_list_dir".to_string(),
         "code_grep".to_string(),
         "code_glob".to_string(),
+        "search_code".to_string(),
         "haruspex_docs".to_string(),
         "ask_user_question".to_string(),
+        "load_skill".to_string(),
+        "read_skill_file".to_string(),
+        "shell_read".to_string(),
+        "shell_snapshot".to_string(),
+        "command_output".to_string(),
         "notebook_list".to_string(),
         "notebook_read".to_string(),
         "notebook_search".to_string(),
@@ -85,9 +91,15 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
     ]);
     if full_access {
         allow.insert("run_command".into());
+        allow.insert("shell_input".into());
+        allow.insert("shell_interrupt".into());
+        allow.insert("command_stop".into());
         if !nested_session {
             allow.insert("fs_write_text".into());
             allow.insert("fs_edit_text".into());
+            allow.insert("fs_delete".into());
+            allow.insert("fs_move".into());
+            allow.insert("write_agents_md".into());
         }
     }
     allow
@@ -149,6 +161,17 @@ impl ShellTurnService {
             cwd: req.cwd.clone(),
             os_name: req.os_name.clone(),
         });
+        let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
+        let skills_entries = crate::tools::native::skills::list_skill_catalog(
+            &self.core.data_dir,
+            cwd_path.as_deref(),
+        );
+        if let Some(skills_sec) =
+            crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
+        {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&skills_sec);
+        }
         system_prompt.push_str("\n\n");
         system_prompt.push_str(shell_syntax_hint(&req.shell_kind));
         if !req.full_access {

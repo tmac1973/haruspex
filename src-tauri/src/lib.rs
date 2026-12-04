@@ -29,6 +29,7 @@ mod env_util;
 mod feedback;
 mod fs_tools;
 mod hardware;
+mod host_tools;
 mod host_util;
 mod http_util;
 mod image_cache;
@@ -398,6 +399,21 @@ pub fn run() {
                 .set_shell_pty_executor(std::sync::Arc::new(
                     shell::remote_bridge::TauriShellPtyBridge::new(app.handle().clone()),
                 ));
+            {
+                let core_arc = app
+                    .state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                    .inner()
+                    .clone();
+                let host_bridge = std::sync::Arc::new(host_tools::TauriHostToolBridge::new(
+                    std::sync::Arc::downgrade(&core_arc),
+                    app.state::<ShellManager>().inner().clone(),
+                    app.state::<code_tools::background::CodeBgManager>()
+                        .inner()
+                        .clone(),
+                    app.state::<tasks::BackgroundTasks>().inner().clone(),
+                ));
+                core_arc.tools.set_host_bridge(host_bridge);
+            }
             {
                 let mcp_app = app.handle().clone();
                 let mcp_db = app.state::<Database>().inner().clone();

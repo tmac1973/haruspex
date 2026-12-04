@@ -68,6 +68,7 @@ impl HaruspexCoreConfig {
 /// Top-level facade mounted as `Arc<HaruspexCore>` in Tauri managed state (desktop)
 /// or owned directly by headless daemons / tests.
 pub struct HaruspexCore {
+    pub data_dir: PathBuf,
     pub db: Arc<Database>,
     pub models: ModelManager,
     pub events: EventBus,
@@ -113,6 +114,7 @@ impl HaruspexCore {
             )
         }));
         Self {
+            data_dir: python_data_dir,
             db: cfg.db,
             models,
             events: cfg.events,

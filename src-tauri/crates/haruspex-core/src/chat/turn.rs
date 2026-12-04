@@ -289,11 +289,20 @@ impl ChatTurnService {
             .keys()
             .cloned()
             .collect();
+        let workdir_path = req.workdir.as_deref().map(PathBuf::from);
+        let skills_entries = crate::tools::native::skills::list_skill_catalog(
+            &self.core.data_dir,
+            workdir_path.as_deref(),
+        );
+        let skills_section =
+            crate::tools::native::skills::render_skills_prompt_section(&skills_entries);
+
         let system_prompt = build_chat_system_prompt(&ChatPromptContext {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
             memories,
+            skills_section,
             custom_instructions,
         });
 

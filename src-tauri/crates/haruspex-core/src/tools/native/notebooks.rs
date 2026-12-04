@@ -918,6 +918,189 @@ impl NativeTool for NotebookDeleteCardTool {
     }
 }
 
+pub struct NotebookMoveCardTool;
+
+#[async_trait]
+impl NativeTool for NotebookMoveCardTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "notebook_move_card",
+            "Reorder a card within its notebook, placing it right after another card (or at the top when after_card_id is omitted).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "card_id": { "type": "string" },
+                    "after_card_id": { "type": "string", "description": "Card id to place this card after; omit to move first" }
+                },
+                "required": ["card_id"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "notebook_move_card".into(),
+            family: "notebooks".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let db = match require_db(ctx) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let Some(card_id) = args.get("card_id").and_then(Value::as_str) else {
+            return ToolOutput::err("Error: missing required argument 'card_id'");
+        };
+        let after = args.get("after_card_id").and_then(Value::as_str);
+        match db.notebook_card_move(card_id, after) {
+            Ok(()) => ToolOutput::ok(format!("Moved card {card_id}.")),
+            Err(e) => ToolOutput::err(e),
+        }
+    }
+}
+
+pub struct NotebookTableRowsTool;
+
+#[async_trait]
+impl NativeTool for NotebookTableRowsTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "notebook_table_rows",
+            "Read or mutate rows on a notebook table card (supports action: 'get' or 'apply' with RowOp entries).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "card_id": { "type": "string" },
+                    "action": { "type": "string", "enum": ["get", "apply"], "description": "Default 'get' when ops is omitted" },
+                    "offset": { "type": "integer" },
+                    "limit": { "type": "integer" },
+                    "ops": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["card_id"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "notebook_table_rows".into(),
+            family: "notebooks".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let db = match require_db(ctx) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let Some(card_id) = args.get("card_id").and_then(Value::as_str) else {
+            return ToolOutput::err("Error: missing required argument 'card_id'");
+        };
+        if let Some(ops_val) = args.get("ops") {
+            let ops: Vec<crate::db::notebook_rows::RowOp> =
+                match serde_json::from_value(ops_val.clone()) {
+                    Ok(v) => v,
+                    Err(e) => return ToolOutput::err(format!("Error parsing ops: {e}")),
+                };
+            let card = match db.notebook_card_get(card_id) {
+                Ok(c) => c,
+                Err(e) => return ToolOutput::err(e),
+            };
+            match db.notebook_rows_apply(card_id, card.version, &ops, r#"{"kind":"agent"}"#) {
+                Ok(updated) => ToolOutput::ok(format!(
+                    "Updated table card {} (now {} rows, version {}).",
+                    updated.id, updated.row_count, updated.version
+                )),
+                Err(e) => ToolOutput::err(e),
+            }
+        } else {
+            let offset = args.get("offset").and_then(Value::as_i64).unwrap_or(0);
+            let limit = args.get("limit").and_then(Value::as_i64).unwrap_or(50);
+            match db.notebook_rows_get(card_id, offset, limit) {
+                Ok(rows) => ToolOutput::ok(
+                    serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".into()),
+                ),
+                Err(e) => ToolOutput::err(e),
+            }
+        }
+    }
+}
+
+pub struct NotebookTableColumnsTool;
+
+#[async_trait]
+impl NativeTool for NotebookTableColumnsTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "notebook_table_columns",
+            "Read or update the column definitions of a notebook table card.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "card_id": { "type": "string" },
+                    "columns": { "type": "array", "items": { "type": "object" } }
+                },
+                "required": ["card_id"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "notebook_table_columns".into(),
+            family: "notebooks".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let db = match require_db(ctx) {
+            Ok(d) => d,
+            Err(e) => return e,
+        };
+        let Some(card_id) = args.get("card_id").and_then(Value::as_str) else {
+            return ToolOutput::err("Error: missing required argument 'card_id'");
+        };
+        let card = match db.notebook_card_get(card_id) {
+            Ok(c) => c,
+            Err(e) => return ToolOutput::err(e),
+        };
+        let mut parsed: Value = serde_json::from_str(&card.body).unwrap_or_else(|_| json!({}));
+        if let Some(cols) = args.get("columns") {
+            if let Some(obj) = parsed.as_object_mut() {
+                obj.insert("columns".into(), cols.clone());
+            }
+            let body_str = serde_json::to_string(&parsed).unwrap_or_else(|_| card.body.clone());
+            match db.notebook_card_update(
+                card_id,
+                card.version,
+                None,
+                Some(&body_str),
+                None,
+                r#"{"kind":"agent"}"#,
+            ) {
+                Ok(updated) => ToolOutput::ok(format!(
+                    "Updated columns on card {} (version {}).",
+                    updated.id, updated.version
+                )),
+                Err(e) => ToolOutput::err(e),
+            }
+        } else {
+            let cols = parsed.get("columns").cloned().unwrap_or_else(|| json!([]));
+            ToolOutput::ok(serde_json::to_string_pretty(&cols).unwrap_or_else(|_| "[]".into()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

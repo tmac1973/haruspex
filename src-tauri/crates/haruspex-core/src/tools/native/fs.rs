@@ -116,7 +116,7 @@ pub fn validate_remote_workdir(raw: &str) -> Result<PathBuf, String> {
     Ok(canon)
 }
 
-fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("Error: 'path' must not be empty".into());
     }

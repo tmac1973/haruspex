@@ -8,6 +8,7 @@ pub struct ChatPromptContext {
     pub workdir: Option<String>,
     pub deferred_families: Vec<String>,
     pub memories: Vec<String>,
+    pub skills_section: Option<String>,
     pub custom_instructions: Option<String>,
 }
 
@@ -46,6 +47,12 @@ pub fn build_chat_system_prompt(ctx: &ChatPromptContext) -> String {
             "Remembered user context:\n{}",
             mem_lines.join("\n")
         ));
+    }
+
+    if let Some(skills) = &ctx.skills_section {
+        if !skills.trim().is_empty() {
+            sections.push(skills.trim().to_string());
+        }
     }
 
     if let Some(custom) = &ctx.custom_instructions {

@@ -31,7 +31,21 @@ const WEBVIEW_EXTERNAL_TOOLS = new Set([
 	'generate_video',
 	'upscale_video',
 	'save_generated',
-	'haruspex_feedback'
+	'haruspex_feedback',
+	'video_render',
+	'video_normalize',
+	'video_captions',
+	'video_chapters',
+	'video_frames',
+	'video_scenes',
+	'video_silences',
+	'video_speech_edits',
+	'video_still',
+	'video_thumbnail',
+	'video_transcribe',
+	'transcribe_audio',
+	'voice_from_clip',
+	'camera_listen'
 ]);
 
 interface ExternalToolRequest {

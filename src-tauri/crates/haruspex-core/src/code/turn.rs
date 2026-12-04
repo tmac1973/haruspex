@@ -168,6 +168,14 @@ impl CodeTurnService {
             repo_root: req.repo_root.clone(),
             agents_md,
         });
+        let skills_entries =
+            crate::tools::native::skills::list_skill_catalog(&self.core.data_dir, Some(&repo_path));
+        if let Some(skills_sec) =
+            crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
+        {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&skills_sec);
+        }
         let extra_instructions = req
             .custom_instructions
             .clone()

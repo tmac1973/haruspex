@@ -957,3 +957,125 @@ impl NativeTool for ResetPythonTool {
         }
     }
 }
+
+/// Native `install_package` tool installing a PyPI package inside the sandboxed Python environment.
+pub struct InstallPackageTool {
+    runner: Arc<dyn PythonSandboxRunner>,
+}
+
+impl InstallPackageTool {
+    pub fn new(runner: Arc<dyn PythonSandboxRunner>) -> Self {
+        Self { runner }
+    }
+}
+
+#[async_trait]
+impl NativeTool for InstallPackageTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "install_package",
+            "Install one or more Python packages into the sandboxed Python environment (requires user approval).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "package": { "type": "string", "description": "Package name (e.g. 'scipy' or 'pandas')" },
+                    "packages": { "type": "array", "items": { "type": "string" } }
+                }
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "install_package".into(),
+            family: "python".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let mut pkgs: Vec<String> = Vec::new();
+        if let Some(p) = args.get("package").and_then(|v| v.as_str()) {
+            if !p.trim().is_empty() {
+                pkgs.push(p.trim().to_string());
+            }
+        }
+        if let Some(arr) = args.get("packages").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    pkgs.push(s.to_string());
+                }
+            }
+        }
+        if pkgs.is_empty() {
+            return ToolOutput::err("Error: missing required argument 'package' or 'packages'");
+        }
+        for p in &pkgs {
+            if !p.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, '-' | '_' | '.' | '[' | ']' | '=' | '<' | '>' | ',' | '~')
+            }) {
+                return ToolOutput::err(format!("Error: invalid package specification '{p}'"));
+            }
+        }
+        let decision = ctx
+            .interaction
+            .request_approval(
+                ApprovalRequest {
+                    session_id: ctx.session_id.clone(),
+                    kind: "sandbox".into(),
+                    title: "Install Python package".into(),
+                    detail: format!("pip install {}", pkgs.join(" ")),
+                    payload: json!({
+                        "code": format!("pip install {}", pkgs.join(" ")),
+                        "mode": "every-run"
+                    }),
+                },
+                ctx.cancel.clone(),
+            )
+            .await;
+        match decision {
+            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Denied { reason }) => {
+                return ToolOutput::err(format!(
+                    "Error: package installation denied ({})",
+                    reason.unwrap_or_else(|| "denied".into())
+                ));
+            }
+            Ok(ApprovalDecision::TimedOut) => {
+                return ToolOutput::err("Error: package installation approval timed out");
+            }
+            Err(e) => return ToolOutput::err(format!("Error: {e}")),
+        }
+        let pkg_list_json = serde_json::to_string(&pkgs).unwrap_or_else(|_| "[]".into());
+        let code = format!(
+            "import subprocess, sys, json\npkgs = json.loads({pkg_list_json:?})\nres = subprocess.run([sys.executable, '-m', 'pip', 'install', '--quiet', *pkgs], capture_output=True, text=True)\nprint(res.stdout)\nif res.returncode != 0:\n    print(res.stderr, file=sys.stderr)\n    sys.exit(res.returncode)\nprint('Installed:', ', '.join(pkgs))\n"
+        );
+        let req = PythonExecutionRequest {
+            session_id: ctx.session_id.clone(),
+            code,
+            workdir: ctx
+                .workdir
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned()),
+            timeout_secs: Some(120),
+            allow_network: true,
+            net_mode: Some("internet".into()),
+        };
+        match self
+            .runner
+            .run(req, &ctx.redactor, ctx.cancel.clone())
+            .await
+        {
+            Ok(res) if res.exit_code == 0 => ToolOutput::ok(res.stdout.trim().to_string()),
+            Ok(res) => ToolOutput::err(format!(
+                "Package installation failed (exit {}): {}",
+                res.exit_code,
+                res.stderr.trim()
+            )),
+            Err(e) => ToolOutput::err(e),
+        }
+    }
+}

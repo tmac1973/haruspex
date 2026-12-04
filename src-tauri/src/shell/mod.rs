@@ -27,24 +27,47 @@ use integration::CapturedRegion;
 use session::Session;
 pub use session::SessionId;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ShellManager {
-    sessions: Mutex<HashMap<SessionId, Session>>,
-    next_id: AtomicU32,
+    sessions: std::sync::Arc<Mutex<HashMap<SessionId, Session>>>,
+    next_id: std::sync::Arc<AtomicU32>,
     /// Chat threads handed off across windows during shell-tab detach /
     /// re-attach, keyed by PTY session id. In-memory only (a detached chat
     /// survives the move but not an app restart) — see plan Phase 3.
-    chat_stash: Mutex<HashMap<SessionId, String>>,
+    chat_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
     /// Serialized terminal grid snapshot (xterm SerializeAddon output) handed
     /// off alongside the chat, so the adopting window repaints history cleanly
     /// rather than replaying the raw byte stream (which reflows badly at a
     /// different window width). Keyed by PTY session id; consumed once.
-    scrollback_stash: Mutex<HashMap<SessionId, String>>,
+    scrollback_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
 }
 
 impl ShellManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn read_output_since(
+        &self,
+        session_id: SessionId,
+        from: u64,
+        max_bytes: usize,
+    ) -> Result<String, String> {
+        self.with_session(session_id, |s| Ok(s.output_text_since(from, max_bytes)))
+    }
+
+    pub fn write_input(&self, session_id: SessionId, data: &[u8]) -> Result<(), String> {
+        self.with_session(session_id, |s| s.write(data))
+    }
+
+    pub fn snapshot_recent(
+        &self,
+        session_id: SessionId,
+        limit: usize,
+    ) -> Result<Vec<CapturedRegion>, String> {
+        self.with_session(session_id, |s| {
+            Ok(s.capture_recent_commands_with_pending(limit, 0))
+        })
     }
 
     fn alloc_id(&self) -> SessionId {

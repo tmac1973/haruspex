@@ -106,6 +106,16 @@ pub trait ShellPtyExecutor: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// Host-supplied bridge exposing Rust-owned host tools (PDFium/DOCX/XLSX,
+/// CalDAV/CardDAV, camera, video/whisper/voices, interactive shell/background
+/// commands/tasks, 3D/delegate) headlessly to `haruspex-core` without coupling
+/// `haruspex-core` to Tauri.
+#[async_trait]
+pub trait HostToolBridge: Send + Sync {
+    fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)>;
+    async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> Option<ToolOutput>;
+}
+
 /// Mode profile controlling which tool families are offered on a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -142,18 +152,29 @@ impl Default for ToolPolicy {
     }
 }
 
-/// Central registry of native Rust tools, external tool schemas, and optional MCP/PTY bridges.
+/// Central registry of native Rust tools, external tool schemas, and optional MCP/PTY/host bridges.
 #[derive(Default)]
 pub struct ToolRegistry {
     native: BTreeMap<String, Arc<dyn NativeTool>>,
     external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
     mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
     shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
+    host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_host_bridge(&self, bridge: Arc<dyn HostToolBridge>) {
+        if let Ok(mut guard) = self.host_tools.write() {
+            *guard = Some(bridge);
+        }
+    }
+
+    fn host_bridge(&self) -> Option<Arc<dyn HostToolBridge>> {
+        self.host_tools.read().ok().and_then(|g| g.clone())
     }
 
     pub fn set_mcp_bridge(&self, bridge: Arc<dyn McpToolBridge>) {
@@ -222,6 +243,13 @@ impl ToolRegistry {
                 out.push(tool.definition());
             }
         }
+        if let Some(host) = self.host_bridge() {
+            for (def, meta) in host.definitions() {
+                if self.is_directly_offered(&meta, policy, false) {
+                    out.push(def);
+                }
+            }
+        }
         if policy.external_available {
             for (def, meta) in self.external_schemas.values() {
                 if self.is_directly_offered(meta, policy, true) {
@@ -259,6 +287,13 @@ impl ToolRegistry {
                 out.push(tool.definition());
             }
         }
+        if let Some(host) = self.host_bridge() {
+            for (def, meta) in host.definitions() {
+                if meta.family == family {
+                    out.push(def);
+                }
+            }
+        }
         if external_available {
             for (def, meta) in self.external_schemas.values() {
                 if meta.family == family {
@@ -276,6 +311,13 @@ impl ToolRegistry {
             let meta = tool.meta();
             if meta.deferred_on_lean {
                 map.entry(meta.family).or_insert(meta.covering_skill);
+            }
+        }
+        if let Some(host) = self.host_bridge() {
+            for (_, meta) in host.definitions() {
+                if meta.deferred_on_lean {
+                    map.entry(meta.family).or_insert(meta.covering_skill);
+                }
             }
         }
         for (_, meta) in self.external_schemas.values() {
@@ -340,6 +382,11 @@ impl ToolRegistry {
             } else {
                 ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'"))
             }
+        } else if let Some(host_out) = match self.host_bridge() {
+            Some(host) => host.execute(name, args.clone(), ctx).await,
+            None => None,
+        } {
+            host_out
         } else if let Some(ext) = &ctx.external {
             if ext.supports(name) {
                 let mut forwarded = args;
