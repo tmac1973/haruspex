@@ -13,7 +13,7 @@ use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
-use crate::agent::tool_images::tool_images_message;
+use crate::agent::tool_images::{tool_images_message, without_attached_notes};
 use crate::agent::types::{
     AgentTurnConfig, ChatMessage, PersistedArtifact, PersistedToolStep, WireToolCall,
     WireToolCallFunction,
@@ -314,7 +314,13 @@ pub async fn execute_tool_batch(
     };
 
     let mut model_images = Vec::new();
+    let vision = config.descriptor.vision;
     for (call, mut out) in calls.iter().zip(raw_outputs) {
+        // A model that can't see gets no pictures (below), so a result that
+        // promises one says it was left out.
+        if !vision && !out.model_images.is_empty() {
+            out.content = without_attached_notes(&out.content);
+        }
         model_images.append(&mut out.model_images);
         let scrubbed_content = exec_ctx.redactor.redact(&out.content);
         let mut hero_images = out.fetched_image_urls.clone();
@@ -392,7 +398,7 @@ pub async fn execute_tool_batch(
     }
     // After every result of the round, so no tool message is separated from
     // the assistant message that called it.
-    if config.descriptor.vision {
+    if vision {
         state.messages.extend(tool_images_message(&model_images));
     }
 

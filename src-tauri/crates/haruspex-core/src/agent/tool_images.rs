@@ -12,6 +12,20 @@
 use crate::agent::types::{ChatMessage, ImageUrlPart, MessageContent, MessageContentPart};
 use crate::tools::ModelImage;
 
+/// What a tool's result says where a picture it returned goes to the model.
+/// The window's hosted tools write the same words (`agent/tools/mcp.ts`).
+pub const IMAGE_ATTACHED_NOTE: &str = "[image attached: it follows the tool results]";
+
+/// What that line becomes when the turn's model can't read images.
+pub const IMAGE_OMITTED_NOTE: &str = "[image omitted: this model can't read images]";
+
+/// `content` for a model that can't see: a result that promises a picture
+/// says it was left out instead. The pictures are dropped for such a model,
+/// and a model told one follows describes one it never got (#1555).
+pub fn without_attached_notes(content: &str) -> String {
+    content.replace(IMAGE_ATTACHED_NOTE, IMAGE_OMITTED_NOTE)
+}
+
 /// Opens the message that carries a round's tool pictures.
 pub const TOOL_IMAGES_LABEL: &str = "[Images from your tool calls]";
 
@@ -67,6 +81,17 @@ mod tests {
             label: label.into(),
             data_url: format!("data:image/png;base64,{label}"),
         }
+    }
+
+    #[test]
+    fn a_blind_model_is_told_the_picture_was_left_out() {
+        let content = format!("### Result\n{IMAGE_ATTACHED_NOTE}\nSaved as shot.png");
+        let out = without_attached_notes(&content);
+        assert!(!out.contains(IMAGE_ATTACHED_NOTE));
+        assert_eq!(
+            out,
+            format!("### Result\n{IMAGE_OMITTED_NOTE}\nSaved as shot.png")
+        );
     }
 
     #[test]

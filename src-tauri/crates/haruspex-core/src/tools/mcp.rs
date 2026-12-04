@@ -238,7 +238,7 @@ fn render(
                 parts.push("[image omitted: too many images from one call]".into());
                 continue;
             }
-            parts.push("[image attached: it follows the tool results]".into());
+            parts.push(crate::agent::tool_images::IMAGE_ATTACHED_NOTE.into());
             if out.images.is_empty() {
                 out.images.push(url.clone());
             }

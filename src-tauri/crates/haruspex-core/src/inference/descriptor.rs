@@ -140,7 +140,12 @@ pub struct OpenRouterReasoningInfo {
 }
 
 /// Snapshot of settings/runtime inputs needed to resolve a [`BackendDescriptor`].
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+///
+/// `Default` matches the serde defaults: vision on, a 32K context, one local
+/// slot. A derived one gave `vision: false` and a context of 0, so a turn
+/// resolved from an override and `..Default::default()` dropped every picture
+/// a tool returned while the tool's result said one was attached (#1555).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveDescriptorInput {
     #[serde(default)]
@@ -183,6 +188,33 @@ pub struct ResolveDescriptorInput {
     pub openrouter_reasoning: Option<OpenRouterReasoningInfo>,
     #[serde(default)]
     pub r#override: Option<BackendOverride>,
+}
+
+impl Default for ResolveDescriptorInput {
+    fn default() -> Self {
+        Self {
+            mode: String::new(),
+            remote_base_url: String::new(),
+            remote_model_id: String::new(),
+            remote_backend_kind: String::new(),
+            remote_api_key: None,
+            remote_api_key_id: None,
+            remote_reasoning: None,
+            remote_sampling: None,
+            remote_parallel: None,
+            allow_parallel_inference: false,
+            local_base_url: None,
+            local_api_key: None,
+            active_local_model_filename: String::new(),
+            context_size: default_context_size(),
+            vision: default_true(),
+            local_parallel_slots: default_one(),
+            lean_mode: false,
+            desired_reasoning_effort: None,
+            openrouter_reasoning: None,
+            r#override: None,
+        }
+    }
 }
 
 fn default_context_size() -> u32 {
@@ -660,9 +692,82 @@ fn resolve_override_descriptor(
 
 /// Resolve the active [`BackendDescriptor`] directly from SQLite `app_settings`
 /// (`SettingsSection::Inference` + `SettingsSection::Ui`) and the configured [`SecretStore`].
+/// What Settings saved about one model on one server (`remoteServers`, kept
+/// by `src/lib/stores/savedServers.ts`): its probed or typed vision and
+/// context size. Both `None` when the server or model isn't saved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SavedModelFacts {
+    pub vision: Option<bool>,
+    pub context_size: Option<u32>,
+}
+
+/// A saved server's key, as `serverKey` in `savedServers.ts` makes it: no
+/// trailing slash and no `/v1`.
+fn saved_server_key(url: &str) -> String {
+    let s = url.trim().trim_end_matches('/');
+    s.strip_suffix("/v1")
+        .unwrap_or(s)
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// The facts `backend` (the `inferenceBackend` settings object) saved for
+/// `model_id` on the server at `url`; `modelFacts` in `savedServers.ts`.
+pub fn saved_model_facts(
+    backend: Option<&serde_json::Value>,
+    url: &str,
+    model_id: &str,
+) -> SavedModelFacts {
+    let key = saved_server_key(url);
+    let model_id = model_id.trim();
+    if key.is_empty() || model_id.is_empty() {
+        return SavedModelFacts::default();
+    }
+    let facts = backend
+        .and_then(|b| b.get("remoteServers"))
+        .and_then(|v| v.as_array())
+        .and_then(|servers| {
+            servers.iter().find(|srv| {
+                srv.get("url")
+                    .and_then(|u| u.as_str())
+                    .is_some_and(|u| saved_server_key(u) == key)
+            })
+        })
+        .and_then(|srv| srv.get("models"))
+        .and_then(|models| models.get(model_id));
+    SavedModelFacts {
+        vision: facts
+            .and_then(|f| f.get("vision"))
+            .and_then(|v| v.as_bool()),
+        context_size: facts
+            .and_then(|f| f.get("contextSize"))
+            .and_then(|v| v.as_u64())
+            .filter(|&n| n > 0)
+            .map(|n| n.min(u32::MAX as u64) as u32),
+    }
+}
+
+/// The Settings backend, from the settings in `db`.
 pub fn resolve_descriptor_from_db(
     db: &crate::db::Database,
     secrets: &dyn SecretStore,
+) -> BackendDescriptor {
+    resolve_override_from_db(db, secrets, None)
+}
+
+/// `ov` when it names a server, else the Settings backend; what `ov` leaves
+/// blank comes from Settings as `resolveBackendDescriptor` in
+/// `src/lib/inference/descriptor.ts` takes it: the vision and context size
+/// saved for its server and model, then the Settings backend's own.
+///
+/// The window resolves a Code session's or a job's model this way, so core
+/// must too: it is what decides whether the pictures a tool returns reach the
+/// model, and the window's hosted tools tell the model a picture follows when
+/// the window thinks it can see.
+pub fn resolve_override_from_db(
+    db: &crate::db::Database,
+    secrets: &dyn SecretStore,
+    ov: Option<&BackendOverride>,
 ) -> BackendDescriptor {
     let inf_section =
         crate::settings::get_section_value(db, crate::settings::SettingsSection::Inference)
@@ -728,9 +833,24 @@ pub fn resolve_descriptor_from_db(
         .and_then(|v| v.get("allowParallelInference"))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
-    let context_size = backend
-        .and_then(|v| v.get("remoteContextSize"))
-        .and_then(|v| v.as_u64())
+    // In remote mode, what was saved for the active server and model comes
+    // first (`globalContextSize` / `globalVision` in descriptor.ts). A remote
+    // model can see unless its saved entry says it can't; local always can.
+    let remote_mode = mode == "remote";
+    let active_facts = if remote_mode {
+        saved_model_facts(backend, &remote_base_url, &remote_model_id)
+    } else {
+        SavedModelFacts::default()
+    };
+    let vision = active_facts.vision != Some(false);
+    let context_size = active_facts
+        .context_size
+        .map(u64::from)
+        .or_else(|| {
+            backend
+                .and_then(|v| v.get("remoteContextSize"))
+                .and_then(|v| v.as_u64())
+        })
         .or_else(|| {
             inf_section
                 .as_ref()
@@ -771,6 +891,16 @@ pub fn resolve_descriptor_from_db(
         local_parallel_slots,
         lean_mode,
         desired_reasoning_effort,
+        vision,
+        r#override: ov.map(|ov| {
+            let facts =
+                saved_model_facts(backend, &ov.base_url, ov.model_id.as_deref().unwrap_or(""));
+            BackendOverride {
+                context_size: ov.context_size.filter(|&n| n > 0).or(facts.context_size),
+                vision_supported: ov.vision_supported.or(facts.vision),
+                ..ov.clone()
+            }
+        }),
         ..Default::default()
     };
     resolve_backend_descriptor(&input, Some(secrets))
@@ -905,5 +1035,115 @@ mod tests {
             .api_key_error
             .as_deref()
             .is_some_and(|m| m.contains("missing from the secret store")));
+    }
+
+    /// Settings with the session's server saved, its model probed as `vision`.
+    fn db_with_saved_model(mode: &str, vision: bool) -> crate::db::Database {
+        let db = crate::db::Database::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({
+                "contextSize": 16384,
+                "inferenceBackend": {
+                    "mode": mode,
+                    "remoteBaseUrl": "http://compute:3000",
+                    "remoteModelId": "flash",
+                    "remoteServers": [{
+                        "url": "http://compute:3000",
+                        "models": { "flash": { "vision": vision, "contextSize": 524288 } }
+                    }]
+                }
+            }),
+        )
+        .unwrap();
+        db
+    }
+
+    fn session_model() -> BackendOverride {
+        BackendOverride {
+            base_url: "http://compute:3000/v1/".into(),
+            model_id: Some("flash".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_default_input_matches_the_serde_defaults() {
+        let built = ResolveDescriptorInput::default();
+        let parsed: ResolveDescriptorInput = serde_json::from_str("{}").unwrap();
+        assert!(built.vision && parsed.vision);
+        assert_eq!(built.context_size, parsed.context_size);
+        assert_eq!(built.local_parallel_slots, parsed.local_parallel_slots);
+    }
+
+    #[test]
+    fn saved_facts_match_the_server_however_its_url_is_written() {
+        let backend = serde_json::json!({
+            "remoteServers": [{ "url": "http://Compute:3000", "models": { "m": { "vision": false, "contextSize": 4096 } } }]
+        });
+        let facts = saved_model_facts(Some(&backend), "http://compute:3000/v1/", "m");
+        assert_eq!(facts.vision, Some(false));
+        assert_eq!(facts.context_size, Some(4096));
+        assert_eq!(
+            saved_model_facts(Some(&backend), "http://compute:3000", "other"),
+            SavedModelFacts::default()
+        );
+    }
+
+    /// #1555: a Code session that names its own model saves only the server
+    /// and model. Core resolved that with a derived `Default` (no vision), so
+    /// it dropped every screenshot the window's Playwright tool returned while
+    /// the result told the model one followed, and the model made one up.
+    #[test]
+    fn a_session_model_takes_vision_and_context_from_its_saved_server() {
+        let secrets = crate::secrets::MemorySecretStore::new();
+        let db = db_with_saved_model("local", true);
+        let d = resolve_override_from_db(&db, &secrets, Some(&session_model()));
+        assert!(d.vision);
+        assert_eq!(d.context_size, 524288);
+
+        let blind = db_with_saved_model("local", false);
+        assert!(!resolve_override_from_db(&blind, &secrets, Some(&session_model())).vision);
+    }
+
+    #[test]
+    fn a_session_model_keeps_what_it_says_itself() {
+        let secrets = crate::secrets::MemorySecretStore::new();
+        let db = db_with_saved_model("local", true);
+        let own = BackendOverride {
+            vision_supported: Some(false),
+            context_size: Some(8192),
+            ..session_model()
+        };
+        let d = resolve_override_from_db(&db, &secrets, Some(&own));
+        assert!(!d.vision);
+        assert_eq!(d.context_size, 8192);
+    }
+
+    #[test]
+    fn an_unsaved_session_model_falls_back_to_the_settings_backend() {
+        let secrets = crate::secrets::MemorySecretStore::new();
+        let db = db_with_saved_model("local", false);
+        let other = BackendOverride {
+            base_url: "http://elsewhere:8080".into(),
+            model_id: Some("x".into()),
+            ..Default::default()
+        };
+        let d = resolve_override_from_db(&db, &secrets, Some(&other));
+        // Settings is local, which always sees, with its 16K context.
+        assert!(d.vision);
+        assert_eq!(d.context_size, 16384);
+    }
+
+    #[test]
+    fn the_settings_remote_model_takes_its_saved_vision_and_context() {
+        let secrets = crate::secrets::MemorySecretStore::new();
+        let d = resolve_descriptor_from_db(&db_with_saved_model("remote", true), &secrets);
+        assert_eq!(d.kind, BackendKind::Remote);
+        assert!(d.vision);
+        assert_eq!(d.context_size, 524288);
+        let blind = resolve_descriptor_from_db(&db_with_saved_model("remote", false), &secrets);
+        assert!(!blind.vision);
     }
 }
