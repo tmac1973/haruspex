@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput, UserQuestionRequest};
 use crate::tools::registry::{
-    NativeTool, ShellPtyExecutor, ToolDefinition, ToolExecContext, ToolMeta,
+    NativeTool, ShellPtyExecutor, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile,
 };
 
 pub struct AskUserQuestionTool;
@@ -229,8 +229,8 @@ pub async fn execute_shell_command(
         _ => return ToolOutput::err("Error: missing required argument 'command'"),
     };
 
-    let live_pty = pty_executor.zip(ctx.session_id.parse::<u32>().ok());
-    let is_code_turn = ctx.turn_id.starts_with("code-turn-");
+    let live_pty = pty_executor.zip(ctx.pty_session);
+    let is_code_turn = ctx.profile == ToolModeProfile::Code;
     let needs_approval = match &live_pty {
         Some(_) => is_risky_shell_command(&cmd),
         None if is_code_turn => is_risky_shell_command(&cmd),
@@ -656,6 +656,8 @@ mod tests {
         let ctx = ToolExecContext {
             session_id: "s1".into(),
             turn_id: "t1".into(),
+            profile: crate::tools::ToolModeProfile::Chat,
+            pty_session: None,
             workdir: None,
             interaction: Arc::new(AbortDelegate),
             external: None,

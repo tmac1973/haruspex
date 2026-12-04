@@ -1115,6 +1115,8 @@ mod tests {
         ToolExecContext {
             session_id: "nb-test".into(),
             turn_id: "t1".into(),
+            profile: crate::tools::ToolModeProfile::Chat,
+            pty_session: None,
             workdir: None,
             interaction: Arc::new(HeadlessInteractionDelegate),
             external: None,

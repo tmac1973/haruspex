@@ -23,7 +23,7 @@ use tauri::{AppHandle, Manager, State};
 
 pub(crate) use catalog::wsl_distros;
 use context::{read_recent_history, SessionContext};
-use integration::CapturedRegion;
+pub use integration::CapturedRegion;
 use session::Session;
 pub use session::SessionId;
 
@@ -47,27 +47,21 @@ impl ShellManager {
         Self::default()
     }
 
-    pub fn read_output_since(
-        &self,
-        session_id: SessionId,
-        from: u64,
-        max_bytes: usize,
-    ) -> Result<String, String> {
-        self.with_session(session_id, |s| Ok(s.output_text_since(from, max_bytes)))
-    }
-
     pub fn write_input(&self, session_id: SessionId, data: &[u8]) -> Result<(), String> {
         self.with_session(session_id, |s| s.write(data))
     }
 
-    pub fn snapshot_recent(
-        &self,
-        session_id: SessionId,
-        limit: usize,
-    ) -> Result<Vec<CapturedRegion>, String> {
+    /// The session's most recent command: the one still running if there is
+    /// one, else the last to finish. `None` before anything has run.
+    pub fn last_region(&self, session_id: SessionId) -> Result<Option<CapturedRegion>, String> {
         self.with_session(session_id, |s| {
-            Ok(s.capture_recent_commands_with_pending(limit, 0))
+            Ok(s.capture_recent_commands_with_pending(1, 0).pop())
         })
+    }
+
+    /// How many commands the session has finished since it started.
+    pub fn completed_total(&self, session_id: SessionId) -> Result<u64, String> {
+        self.with_session(session_id, |s| Ok(s.completed_command_total()))
     }
 
     fn alloc_id(&self) -> SessionId {

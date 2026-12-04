@@ -260,6 +260,8 @@ impl PipelineContext {
         crate::tools::ToolExecContext {
             session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
+            profile: ToolModeProfile::Job,
+            pty_session: None,
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
             bus: self.core.events.clone(),

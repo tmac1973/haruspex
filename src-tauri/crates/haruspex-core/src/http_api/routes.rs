@@ -195,10 +195,10 @@ async fn get_home(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
@@ -377,10 +377,10 @@ async fn list_jobs(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
@@ -430,18 +430,17 @@ async fn get_settings(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
     match crate::settings::load_all_frontend(&state.core.db) {
         Ok(snap) => {
-            let raw = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
-            let scrubbed = state.core.redactor.redact(&raw);
-            let val: Value = serde_json::from_str(&scrubbed).unwrap_or(json!({}));
+            let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+            crate::settings::redact_for_remote(&mut val, &state.core.redactor);
             (StatusCode::OK, Json(val)).into_response()
         }
         Err(e) => {
@@ -490,6 +489,8 @@ async fn peer_turn(
         host_descriptor,
     );
     cfg.max_iterations = 4;
+    // A peer borrows this computer's model, not its files, terminal or accounts.
+    cfg.profile = crate::tools::ToolModeProfile::Guest;
     let sys = body
         .system_prompt
         .unwrap_or_else(|| "You are a peer Haruspex node answering a direct request.".into());

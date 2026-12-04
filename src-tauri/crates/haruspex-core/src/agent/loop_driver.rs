@@ -123,6 +123,8 @@ pub async fn run_agent_loop(
     let exec_ctx = ToolExecContext {
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
+        profile: config.profile,
+        pty_session: config.pty_session,
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
         bus: runtime.bus.clone(),

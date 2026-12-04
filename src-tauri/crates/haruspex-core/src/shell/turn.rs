@@ -205,6 +205,9 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        // A Shell tab names its session after its terminal's id. A session that
+        // has no terminal yet (`shell-<name>`) drives none.
+        cfg.pty_session = req.session_id.parse().ok();
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
         cfg.steering = steering;

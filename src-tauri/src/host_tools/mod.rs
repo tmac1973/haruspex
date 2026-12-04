@@ -5,6 +5,7 @@
 
 pub mod dav_camera;
 pub mod schemas;
+pub mod shell_interactive;
 
 use std::sync::{Arc, Weak};
 
@@ -20,11 +21,12 @@ use serde_json::{json, Value};
 use crate::code_tools::background::CodeBgManager;
 use crate::shell::ShellManager;
 use crate::tasks::BackgroundTasks;
+use shell_interactive::ShellInteractive;
 
 /// Host-side bridge wired onto `HaruspexCore.tools` at startup.
 pub struct TauriHostToolBridge {
     core: Weak<HaruspexCore>,
-    shell: ShellManager,
+    shell: ShellInteractive<ShellManager>,
     code_bg: CodeBgManager,
     tasks: BackgroundTasks,
 }
@@ -38,7 +40,7 @@ impl TauriHostToolBridge {
     ) -> Self {
         Self {
             core,
-            shell,
+            shell: ShellInteractive::new(shell),
             code_bg,
             tasks,
         }
@@ -108,6 +110,9 @@ impl HostToolBridge for TauriHostToolBridge {
 
     async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> Option<ToolOutput> {
         if let Some(out) = dav_camera::execute_dav_or_camera(name, args.clone(), ctx).await {
+            return Some(out);
+        }
+        if let Some(out) = self.shell.execute(name, &args, ctx).await {
             return Some(out);
         }
 
@@ -314,59 +319,6 @@ impl HostToolBridge for TauriHostToolBridge {
                         "Tool '{name}' requires active media/whisper runtime or Desktop session."
                     )))
                 }
-            }
-
-            // --- Interactive Shell PTY ---
-            "shell_read" => {
-                let sid = args
-                    .get("session_id")
-                    .and_then(Value::as_u64)
-                    .or_else(|| ctx.session_id.parse::<u64>().ok())
-                    .unwrap_or(0) as u32;
-                let from = args.get("from").and_then(Value::as_u64).unwrap_or(0);
-                Some(match self.shell.read_output_since(sid, from, 8192) {
-                    Ok(txt) => ToolOutput::ok(txt),
-                    Err(e) => ToolOutput::err(e),
-                })
-            }
-            "shell_input" => {
-                let sid = args
-                    .get("session_id")
-                    .and_then(Value::as_u64)
-                    .or_else(|| ctx.session_id.parse::<u64>().ok())
-                    .unwrap_or(0) as u32;
-                let Some(input) = args.get("input").and_then(Value::as_str) else {
-                    return Some(ToolOutput::err("Error: missing required argument 'input'"));
-                };
-                Some(match self.shell.write_input(sid, input.as_bytes()) {
-                    Ok(()) => ToolOutput::ok("Sent input to terminal."),
-                    Err(e) => ToolOutput::err(e),
-                })
-            }
-            "shell_snapshot" => {
-                let sid = args
-                    .get("session_id")
-                    .and_then(Value::as_u64)
-                    .or_else(|| ctx.session_id.parse::<u64>().ok())
-                    .unwrap_or(0) as u32;
-                let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5) as usize;
-                Some(match self.shell.snapshot_recent(sid, limit) {
-                    Ok(regions) => ToolOutput::ok(
-                        serde_json::to_string_pretty(&regions).unwrap_or_else(|_| "[]".into()),
-                    ),
-                    Err(e) => ToolOutput::err(e),
-                })
-            }
-            "shell_interrupt" => {
-                let sid = args
-                    .get("session_id")
-                    .and_then(Value::as_u64)
-                    .or_else(|| ctx.session_id.parse::<u64>().ok())
-                    .unwrap_or(0) as u32;
-                Some(match self.shell.write_input(sid, &[3u8]) {
-                    Ok(()) => ToolOutput::ok("Sent Ctrl+C (SIGINT) to terminal."),
-                    Err(e) => ToolOutput::err(e),
-                })
             }
 
             // --- Background commands & tasks ---

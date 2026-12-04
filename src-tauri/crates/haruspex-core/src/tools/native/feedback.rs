@@ -140,6 +140,8 @@ mod tests {
         let ctx = ToolExecContext {
             session_id: "s1".into(),
             turn_id: "t1".into(),
+            profile: crate::tools::ToolModeProfile::Chat,
+            pty_session: None,
             workdir: None,
             db: Some(db.clone()),
             bus: EventBus::default(),

@@ -32,6 +32,45 @@ pub struct ToolBatchState<'a> {
     pub tool_steps: &'a mut Vec<PersistedToolStep>,
 }
 
+/// What the model is told when a call is recorded for the caller, not executed.
+const RECORDED_REPLY: &str = "Submitted.";
+
+/// What the loop does with one tool call the model made.
+enum CallGate {
+    /// Dispatch it to the registry.
+    Run,
+    /// Keep it in the transcript for the caller to read; execute nothing.
+    Record,
+    /// Tell the model it may not call this tool here.
+    Refuse(String),
+}
+
+/// Decide whether `name` may run in this turn.
+///
+/// The model chooses the name, so being absent from the offered list proves
+/// nothing: every rule that shaped the offer is applied again here.
+fn gate_call(config: &AgentTurnConfig, registry: &ToolRegistry, name: &str) -> CallGate {
+    let refuse = || {
+        CallGate::Refuse(format!(
+            "Error: tool '{name}' is not permitted in this session"
+        ))
+    };
+    if !config.is_tool_permitted(name) {
+        return refuse();
+    }
+    let is_forced_final = config.force_final_tool.as_deref() == Some(name);
+    if !config.is_in_override_tools(name) && !is_forced_final {
+        return refuse();
+    }
+    if config.record_only_tools || (is_forced_final && !registry.has_tool(name)) {
+        return CallGate::Record;
+    }
+    if !registry.is_callable_in_profile(name, config.profile) {
+        return refuse();
+    }
+    CallGate::Run
+}
+
 /// Human-readable display label (query / URL / path / command) for a tool step.
 pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Value>) -> String {
     let pick = |key: &str| -> Option<String> {
@@ -147,17 +186,11 @@ pub async fn execute_tool_batch(
                     detail: None,
                     images: None,
                 });
-                if !config.is_tool_permitted(&tool_name) {
-                    return ToolOutput::err(format!(
-                        "Error: tool '{tool_name}' is not permitted in this session"
-                    ));
+                match gate_call(config, registry, &tool_name) {
+                    CallGate::Refuse(message) => ToolOutput::err(message),
+                    CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
+                    CallGate::Run => registry.execute(&tool_name, args, exec_ctx).await,
                 }
-                if config.force_final_tool.as_deref() == Some(tool_name.as_str())
-                    && !registry.has_tool(&tool_name)
-                {
-                    return ToolOutput::ok("Submitted.");
-                }
-                registry.execute(&tool_name, args, exec_ctx).await
             }
         });
         join_all(futs).await
@@ -195,17 +228,12 @@ pub async fn execute_tool_batch(
             } else if call.name == RECALL_TOOL {
                 let text = execute_recall_result(&args, state.archive);
                 ToolOutput::ok(exec_ctx.redactor.redact(&text))
-            } else if !config.is_tool_permitted(&call.name) {
-                ToolOutput::err(format!(
-                    "Error: tool '{}' is not permitted in this session",
-                    call.name
-                ))
-            } else if config.force_final_tool.as_deref() == Some(call.name.as_str())
-                && !registry.has_tool(&call.name)
-            {
-                ToolOutput::ok("Submitted.")
             } else {
-                registry.execute(&call.name, args, exec_ctx).await
+                match gate_call(config, registry, &call.name) {
+                    CallGate::Refuse(message) => ToolOutput::err(message),
+                    CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
+                    CallGate::Run => registry.execute(&call.name, args, exec_ctx).await,
+                }
             };
             outs.push(out);
         }

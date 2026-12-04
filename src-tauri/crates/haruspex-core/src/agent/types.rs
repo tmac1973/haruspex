@@ -205,6 +205,8 @@ pub struct AgentTurnConfig {
     pub turn_id: String,
     pub descriptor: BackendDescriptor,
     pub profile: ToolModeProfile,
+    /// The Shell tab terminal this turn drives, when it drives one.
+    pub pty_session: Option<u32>,
     pub workdir: Option<PathBuf>,
     pub max_iterations: u32,
     pub max_response_tokens: u32,
@@ -213,7 +215,12 @@ pub struct AgentTurnConfig {
     pub thinking_enabled: bool,
     pub reasoning_effort: String,
     /// Optional explicit tool definitions overriding `ToolRegistry::offered_definitions`.
+    /// When set, the list is exhaustive: a call to any other tool is refused.
     pub override_tools: Option<Vec<ToolDefinition>>,
+    /// True when `override_tools` are schemas only. The caller reads the
+    /// model's arguments from the transcript, and no call reaches the registry,
+    /// whatever its name. Set for turns whose tool list comes from outside.
+    pub record_only_tools: bool,
     /// Optional strict allowlist of permitted tool names (e.g. for `Role::Guest`).
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
@@ -235,6 +242,7 @@ impl AgentTurnConfig {
             turn_id: turn_id.into(),
             descriptor,
             profile: ToolModeProfile::Chat,
+            pty_session: None,
             workdir: None,
             max_iterations: 16,
             max_response_tokens: 8192,
@@ -243,6 +251,7 @@ impl AgentTurnConfig {
             thinking_enabled: true,
             reasoning_effort: "medium".into(),
             override_tools: None,
+            record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
             steering: SteeringQueue::new(),
@@ -259,6 +268,13 @@ impl AgentTurnConfig {
             return allow.contains(tool_name);
         }
         true
+    }
+
+    /// True if `tool_name` is in `override_tools`, or no override is set.
+    pub fn is_in_override_tools(&self, tool_name: &str) -> bool {
+        self.override_tools
+            .as_ref()
+            .is_none_or(|defs| defs.iter().any(|d| d.function.name == tool_name))
     }
 }
 

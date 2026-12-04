@@ -163,28 +163,6 @@ struct SettingsUpdateArgs {
     value: Value,
 }
 
-fn redact_json_value(redactor: &crate::secrets::SecretRedactor, val: &mut Value) {
-    match val {
-        Value::String(s) => {
-            let scrubbed = redactor.redact(s);
-            if scrubbed != *s {
-                *s = scrubbed;
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                redact_json_value(redactor, item);
-            }
-        }
-        Value::Object(map) => {
-            for v in map.values_mut() {
-                redact_json_value(redactor, v);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn forbidden() -> axum::response::Response {
     (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response()
 }
@@ -666,7 +644,7 @@ pub async fn handle_rpc(
             match crate::settings::load_all_frontend(&state.core.db) {
                 Ok(snap) => {
                     let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
-                    redact_json_value(&state.core.redactor, &mut val);
+                    crate::settings::redact_for_remote(&mut val, &state.core.redactor);
                     (StatusCode::OK, Json(val)).into_response()
                 }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
@@ -744,7 +722,7 @@ pub async fn handle_rpc(
             match crate::settings::get_section_value(&state.core.db, parsed.section) {
                 Ok(mut val) => {
                     if let Some(ref mut inner) = val {
-                        redact_json_value(&state.core.redactor, inner);
+                        crate::settings::redact_for_remote(inner, &state.core.redactor);
                     }
                     (
                         StatusCode::OK,

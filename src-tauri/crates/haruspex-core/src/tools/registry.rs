@@ -53,6 +53,10 @@ impl ToolDefinition {
 pub struct ToolExecContext {
     pub session_id: String,
     pub turn_id: String,
+    /// The kind of turn this call belongs to.
+    pub profile: ToolModeProfile,
+    /// The Shell tab terminal this turn drives, when it drives one.
+    pub pty_session: Option<u32>,
     pub workdir: Option<PathBuf>,
     pub db: Option<Arc<Database>>,
     pub bus: EventBus,
@@ -241,6 +245,37 @@ impl ToolRegistry {
         names
     }
 
+    /// Metadata for a registered tool, wherever it is hosted.
+    fn meta_for(&self, name: &str) -> Option<ToolMeta> {
+        if let Some(tool) = self.native.get(name) {
+            return Some(tool.meta());
+        }
+        if let Some((_, meta)) = self.external_schemas.get(name) {
+            return Some(meta.clone());
+        }
+        self.host_bridge()?
+            .definitions()
+            .into_iter()
+            .find_map(|(_, meta)| (meta.name == name).then_some(meta))
+    }
+
+    /// True when a turn running under `profile` may execute `name`.
+    ///
+    /// This is the execution-side twin of [`Self::offered_definitions`]: a
+    /// model can name any tool it likes, so the loop has to refuse one that
+    /// its profile would never have been offered. Lean-tier deferral is not
+    /// applied here, because a deferred tool is reachable through `use_tool`.
+    /// A name nothing registered is let through for `execute` to report.
+    pub fn is_callable_in_profile(&self, name: &str, profile: ToolModeProfile) -> bool {
+        if name.starts_with(MCP_TOOL_PREFIX) {
+            return profile_allows_mcp(profile);
+        }
+        match self.meta_for(name) {
+            Some(meta) => profile_allows_family(profile, &meta.family),
+            None => true,
+        }
+    }
+
     /// Return the schemas offered directly to the model for `policy`.
     /// Deferred tools on `SmallLean` (whose family isn't yet loaded) are omitted
     /// from the direct tool list and reachable via `load_tools` / `use_tool`.
@@ -248,28 +283,25 @@ impl ToolRegistry {
         let mut out = Vec::new();
         for tool in self.native.values() {
             let meta = tool.meta();
-            if self.is_directly_offered(&meta, policy, false) {
+            if self.is_directly_offered(&meta, policy) {
                 out.push(tool.definition());
             }
         }
         if let Some(host) = self.host_bridge() {
             for (def, meta) in host.definitions() {
-                if self.is_directly_offered(&meta, policy, false) {
+                if self.is_directly_offered(&meta, policy) {
                     out.push(def);
                 }
             }
         }
         if policy.external_available {
             for (def, meta) in self.external_schemas.values() {
-                if self.is_directly_offered(meta, policy, true) {
+                if self.is_directly_offered(meta, policy) {
                     out.push(def.clone());
                 }
             }
         }
-        if matches!(
-            policy.profile,
-            ToolModeProfile::Chat | ToolModeProfile::Code | ToolModeProfile::Shell
-        ) {
+        if profile_allows_mcp(policy.profile) {
             if let Some(mcp) = self.mcp_bridge() {
                 for def in mcp.list_tools_sync() {
                     if let Some(allow) = &policy.allowlist {
@@ -350,7 +382,7 @@ impl ToolRegistry {
             .await
         } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
-        } else if name.starts_with("mcp__") {
+        } else if name.starts_with(MCP_TOOL_PREFIX) {
             if let Some(mcp) = self.mcp_bridge() {
                 let parts: Vec<&str> = name.splitn(3, "__").collect();
                 let server_id = parts.get(1).copied().unwrap_or("mcp");
@@ -424,20 +456,13 @@ impl ToolRegistry {
         output
     }
 
-    fn is_directly_offered(&self, meta: &ToolMeta, policy: &ToolPolicy, _is_ext: bool) -> bool {
+    fn is_directly_offered(&self, meta: &ToolMeta, policy: &ToolPolicy) -> bool {
         if let Some(allow) = &policy.allowlist {
             if !allow.contains(&meta.name) {
                 return false;
             }
         }
-        if policy.profile == ToolModeProfile::Guest
-            && !matches!(meta.family.as_str(), "web" | "docs" | "core" | "deferred")
-        {
-            return false;
-        }
-        if matches!(policy.profile, ToolModeProfile::Chat | ToolModeProfile::Job)
-            && meta.family == "shell"
-        {
+        if !profile_allows_family(policy.profile, &meta.family) {
             return false;
         }
         if policy.tier == ModelCapabilityTier::SmallLean
@@ -448,6 +473,27 @@ impl ToolRegistry {
         }
         true
     }
+}
+
+/// Prefix of every tool a connected MCP server contributes (`mcp__<server>__<tool>`).
+pub const MCP_TOOL_PREFIX: &str = "mcp__";
+
+/// Which tool families a profile may use at all. Guests get the read-only
+/// research families; Chat and Job turns never get the terminal.
+fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
+    match profile {
+        ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
+        ToolModeProfile::Chat | ToolModeProfile::Job => family != "shell",
+        ToolModeProfile::Code | ToolModeProfile::Shell => true,
+    }
+}
+
+/// MCP tools run only in the interactive owner profiles.
+fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
+    matches!(
+        profile,
+        ToolModeProfile::Chat | ToolModeProfile::Code | ToolModeProfile::Shell
+    )
 }
 
 /// Register the standard Desktop-only external WebView-hosted tool schemas

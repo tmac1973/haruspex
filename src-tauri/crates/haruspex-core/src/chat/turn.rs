@@ -523,17 +523,17 @@ impl ChatTurnService {
             cfg.max_response_tokens = mt;
         }
         cfg.force_final_tool = req.force_final_tool.clone();
-        if let Some(raw_tools) = req.override_tools {
-            let parsed: Vec<crate::tools::ToolDefinition> = raw_tools
+        // The caller's tools are schemas for it to read the arguments of. They
+        // never run here, even when one is named after a registered tool.
+        cfg.override_tools = Some(
+            req.override_tools
+                .unwrap_or_default()
                 .into_iter()
-                .filter_map(|v| serde_json::from_value(v).ok())
-                .collect();
-            if !parsed.is_empty() {
-                cfg.override_tools = Some(parsed);
-            }
-        } else {
-            cfg.tool_allowlist = Some(std::collections::HashSet::new());
-        }
+                .map(serde_json::from_value::<crate::tools::ToolDefinition>)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| format!("Invalid tool definition: {e}"))?,
+        );
+        cfg.record_only_tools = true;
 
         let res = self
             .core

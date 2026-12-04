@@ -212,3 +212,5 @@ devtools = ["tauri/devtools"]
 [dev-dependencies]
 # Unique, self-removing scratch directories for tests; see src/test_util.rs.
 tempfile = "3"
+# A paused clock, so a test of a polling wait does not take the wait.
+tokio = { version = "1.50.0", features = ["test-util"] }

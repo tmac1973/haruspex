@@ -407,6 +407,8 @@ mod tests {
         ToolExecContext {
             session_id: "fs-test".into(),
             turn_id: "t1".into(),
+            profile: crate::tools::ToolModeProfile::Chat,
+            pty_session: None,
             workdir: Some(dir.to_path_buf()),
             interaction: Arc::new(HeadlessInteractionDelegate),
             external: None,

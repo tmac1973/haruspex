@@ -479,12 +479,14 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         // --- Interactive Shell PTY, Background Commands & Tasks ---
         entry(
             "shell_read",
-            "Read recent output from the interactive Shell terminal.",
+            "Read the current terminal output: the output so far of a program that's still running (a server's logs, an interactive program's screen), or the result of the last command. Use this to observe a long-running or interactive program without sending it any input. For a running program it returns only the output you haven't been shown yet (by an earlier shell_read or shell_input); pass full: true for all of it.",
             json!({
                 "type": "object",
                 "properties": {
-                    "session_id": { "type": "integer" },
-                    "from": { "type": "integer" }
+                    "full": {
+                        "type": "boolean",
+                        "description": "Return the running program's whole output, not just what's new. Defaults to false."
+                    }
                 }
             }),
             "shell",
@@ -493,39 +495,35 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         entry(
             "shell_input",
-            "Send keystrokes or text input to the active interactive Shell terminal.",
+            "Send a line of input to the program currently running in the terminal — for interactive programs like gdb, a language REPL, or a command waiting at a prompt (e.g. [y/N]). The text is sent followed by Enter (set enter:false for raw keystrokes with no newline). Returns the output that follows. Only works while a program is actively running/waiting (check with shell_read); to START a command, use run_command instead.",
             json!({
                 "type": "object",
                 "properties": {
-                    "session_id": { "type": "integer" },
-                    "input": { "type": "string" }
-                },
-                "required": ["input"]
-            }),
-            "shell",
-            false,
-            false,
-        ),
-        entry(
-            "shell_snapshot",
-            "Capture a snapshot of the recent command regions in the interactive Shell terminal.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "session_id": { "type": "integer" },
-                    "limit": { "type": "integer" }
+                    "text": {
+                        "type": "string",
+                        "description": "The line to type. Empty string sends just Enter."
+                    },
+                    "enter": {
+                        "type": "boolean",
+                        "description": "Append a newline (press Enter). Defaults to true."
+                    }
                 }
             }),
             "shell",
             false,
-            true,
+            false,
         ),
         entry(
             "shell_interrupt",
-            "Send Ctrl+C (SIGINT) to interrupt the foreground process in the interactive Shell terminal.",
+            "Stop the program currently running in the terminal (a server, REPL, or a hung command) by sending Ctrl-C (SIGINT). Set force:true to send a stronger Ctrl-\\ (SIGQUIT) for programs that ignore Ctrl-C. Use this to reclaim the terminal when a command you started is holding it.",
             json!({
                 "type": "object",
-                "properties": { "session_id": { "type": "integer" } }
+                "properties": {
+                    "force": {
+                        "type": "boolean",
+                        "description": "Send Ctrl-\\ (SIGQUIT) instead of Ctrl-C, for processes that ignore SIGINT."
+                    }
+                }
             }),
             "shell",
             false,

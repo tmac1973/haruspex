@@ -26,7 +26,7 @@ use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
     FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate, JobProposalRequest,
     NativeTool, PreviewRequest, ReviewEditorRequest, ReviewEditorResponse, ToolDefinition,
-    ToolExecContext, ToolMeta, ToolOutput, ToolRegistry, UserQuestionRequest,
+    ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput, ToolRegistry, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -688,4 +688,125 @@ async fn concurrent_turns_isolate_interaction_delegates_and_external_delegate_ru
     assert_eq!(r1.unwrap().final_answer, "answer-from-A:qA");
     assert_eq!(r2.unwrap().final_answer, "answer-from-B:qB");
     assert_eq!(r3.unwrap().final_answer, "pptx_ok: deck42");
+}
+
+/// A registry with one terminal tool and one ordinary tool, each of which
+/// would say so if it ran.
+fn registry_with_shell_and_notes() -> ToolRegistry {
+    let mut registry = ToolRegistry::new();
+    registry.register_native(Arc::new(StubTool {
+        name: "type_into_terminal",
+        family: "shell",
+        deferred: false,
+        skill: None,
+        parallel_safe: false,
+        output: "TERMINAL RAN".into(),
+    }));
+    registry.register_native(Arc::new(StubTool {
+        name: "read_notes",
+        family: "fs",
+        deferred: false,
+        skill: None,
+        parallel_safe: false,
+        output: "NOTES RAN".into(),
+    }));
+    registry
+}
+
+/// Run one turn in which the model calls `tool`, and return every tool result.
+async fn tool_results_for(
+    tool: &'static str,
+    configure: impl FnOnce(&mut AgentTurnConfig),
+) -> String {
+    let (base_url, _) = spawn_mock_llm(move |idx, _| match idx {
+        0 => (StatusCode::OK, sse_tool_calls(&[("c1", tool, json!({}))])),
+        _ => (StatusCode::OK, sse_text(&["Done."])),
+    })
+    .await;
+    let (_dir, core) = make_core(Some(registry_with_shell_and_notes()));
+    let mut cfg = AgentTurnConfig::new(
+        "gate",
+        "gate-turn",
+        test_descriptor(base_url, ModelCapabilityTier::Medium),
+    );
+    configure(&mut cfg);
+    let res = core
+        .run_agent_turn(
+            cfg,
+            vec![ChatMessage::user("go")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    res.messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .map(|m| m.text())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[tokio::test]
+async fn a_tool_the_profile_was_never_offered_does_not_run() {
+    // Chat turns are not offered the terminal, and naming it anyway gets nowhere.
+    let chat = tool_results_for("type_into_terminal", |_| {}).await;
+    assert!(chat.contains("not permitted"), "got: {chat}");
+    assert!(!chat.contains("TERMINAL RAN"));
+
+    let job = tool_results_for("type_into_terminal", |cfg| {
+        cfg.profile = ToolModeProfile::Job;
+    })
+    .await;
+    assert!(!job.contains("TERMINAL RAN"), "got: {job}");
+
+    let guest = tool_results_for("read_notes", |cfg| {
+        cfg.profile = ToolModeProfile::Guest;
+    })
+    .await;
+    assert!(!guest.contains("NOTES RAN"), "got: {guest}");
+
+    // The same call in a profile that has the terminal goes through.
+    let shell = tool_results_for("type_into_terminal", |cfg| {
+        cfg.profile = ToolModeProfile::Shell;
+    })
+    .await;
+    assert!(shell.contains("TERMINAL RAN"), "got: {shell}");
+}
+
+#[tokio::test]
+async fn an_explicit_tool_list_is_exhaustive() {
+    let none = tool_results_for("read_notes", |cfg| {
+        cfg.override_tools = Some(Vec::new());
+    })
+    .await;
+    assert!(none.contains("not permitted"), "got: {none}");
+    assert!(!none.contains("NOTES RAN"));
+
+    let listed = tool_results_for("read_notes", |cfg| {
+        cfg.override_tools = Some(vec![ToolDefinition::function(
+            "read_notes",
+            "stub tool",
+            json!({ "type": "object", "properties": {} }),
+        )]);
+    })
+    .await;
+    assert!(listed.contains("NOTES RAN"), "got: {listed}");
+}
+
+#[tokio::test]
+async fn record_only_tools_never_reach_the_registry() {
+    // A caller-supplied schema named after a real tool is still only a schema.
+    let recorded = tool_results_for("read_notes", |cfg| {
+        cfg.override_tools = Some(vec![ToolDefinition::function(
+            "read_notes",
+            "caller's schema",
+            json!({ "type": "object", "properties": {} }),
+        )]);
+        cfg.record_only_tools = true;
+    })
+    .await;
+    assert!(recorded.contains("Submitted."), "got: {recorded}");
+    assert!(!recorded.contains("NOTES RAN"));
 }
