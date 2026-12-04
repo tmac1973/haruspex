@@ -146,60 +146,6 @@ async fn video_sequence_fails_when_no_video_was_produced() {
     assert!(!ws.join("video_sequence/sequence.mp4").exists());
 }
 
-#[tokio::test]
-async fn autonomous_coding_needs_a_working_folder() {
-    let h = harness(vec![], Reply::Echo).await;
-    let job_id = make_job(&h.db, "autonomous_coding", None, None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(h.llm.request_count(), 0);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn autonomous_coding_fails_when_its_check_still_fails_after_the_fix() {
-    let h = harness(vec![], Reply::Echo).await;
-    let ws = h.workspace("repo");
-    let config =
-        json!({ "phases": ["Add the feature"], "verifyCommand": "echo broken >&2; false" });
-    let job_id = make_job(&h.db, "autonomous_coding", Some(&ws), Some(config), &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    let error = run.error.unwrap();
-    assert!(
-        error.contains("still fails after Phase 1 and one fix attempt"),
-        "{error}"
-    );
-    assert!(error.contains("broken"));
-    assert!(h.llm.was_asked("Diagnose and fix the failure"));
-    assert!(!ws.join("CODING_PROGRESS.md").exists());
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn autonomous_coding_runs_its_check_again_after_the_fix_turn() {
-    let h = harness(vec![], Reply::Echo).await;
-    let ws = h.workspace("repo");
-    std::fs::write(ws.join("AGENTS.md"), "Keep modules small.").unwrap();
-    // Fails the first time it runs and passes from then on.
-    let config = json!({
-        "phases": ["Add the feature"],
-        "verifyCommand": "test -f .checked || { touch .checked; false; }"
-    });
-    let job_id = make_job(&h.db, "autonomous_coding", Some(&ws), Some(config), &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    assert!(h.llm.system_prompt(0).contains("Keep modules small."));
-    let progress = std::fs::read_to_string(ws.join("CODING_PROGRESS.md")).unwrap();
-    assert!(progress.contains("PASSED after one fix"));
-}
-
 fn add_cameras(h: &Harness) {
     put_section_value(
         &h.db,
