@@ -3,8 +3,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { commandReasons } from '#lib/delegates/approvalRouter.ts';
-import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { routeCoreApproval, routeCoreCheckpoint } from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -58,24 +57,9 @@ async function handleBrowserAskUser(
 	});
 }
 
-async function handleBrowserApproval(
-	promptId: string,
-	sessionId: string,
-	payload: Record<string, unknown>
-): Promise<void> {
-	const detail = typeof payload.detail === 'string' && payload.detail ? payload.detail : null;
-	const title = typeof payload.title === 'string' && payload.title ? payload.title : null;
-	const choice = await askCommandApproval({
-		command: detail ?? title ?? 'Run command',
-		reasons: commandReasons(payload),
-		requester: title ?? 'Agent',
-		sessionId
-	});
-	await rpc.core_interaction_reply({
-		requestId: promptId,
-		ok: true,
-		payload: choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved'
-	});
+/** Answer a prompt with the dialog its kind has in this page, as the desktop window does. */
+async function replyTo(promptId: string, payload: unknown): Promise<void> {
+	await rpc.core_interaction_reply({ requestId: promptId, ok: true, payload });
 }
 
 async function handleBrowserPrompt(
@@ -90,7 +74,9 @@ async function handleBrowserPrompt(
 		if (event.kind === 'ask_user') {
 			await handleBrowserAskUser(event.prompt_id, payload);
 		} else if (event.kind === 'request_approval') {
-			await handleBrowserApproval(event.prompt_id, event.session_id, payload);
+			await replyTo(event.prompt_id, await routeCoreApproval(payload));
+		} else if (event.kind === 'request_checkpoint') {
+			await replyTo(event.prompt_id, await routeCoreCheckpoint(payload));
 		}
 	} catch (e) {
 		await rpc.core_interaction_reply({

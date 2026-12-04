@@ -21,7 +21,10 @@ vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
 	askUserQuestion: mocks.askUserQuestion
 }));
 
-vi.mock('#lib/stores/codeCommandApproval.svelte.ts', () => ({
+// Only the dialog is faked: the approval router keeps "for this session" in
+// the real store.
+vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
+	...(await original<typeof import('#lib/stores/codeCommandApproval.svelte.ts')>()),
 	askCommandApproval: mocks.askCommandApproval
 }));
 

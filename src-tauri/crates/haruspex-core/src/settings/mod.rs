@@ -177,9 +177,16 @@ pub fn put_section_value_remote(
             continue;
         }
         if is_desktop_only_setting_key(k) {
-            return Err(RemoteSettingsError::Forbidden(format!(
-                "Setting '{k}' can only be changed on the desktop host"
-            )));
+            // The page sends a section whole, defaults included. A key this
+            // computer has never saved cannot be told from its default, so it
+            // is left unsaved and the rest of the write goes ahead. A saved
+            // one the client changed refuses the write.
+            if merged.contains_key(k) {
+                return Err(RemoteSettingsError::Forbidden(format!(
+                    "Setting '{k}' can only be changed on the desktop host"
+                )));
+            }
+            continue;
         }
         if let Some(refusal) = remote_policy::refused_change(merged.get(k), &v, k) {
             return Err(RemoteSettingsError::Forbidden(refusal));
@@ -342,6 +349,26 @@ mod tests {
         assert_eq!(
             get_section_value(&db, SettingsSection::Integrations).unwrap(),
             Some(sent)
+        );
+    }
+
+    #[test]
+    fn a_remote_write_never_saves_a_desktop_only_key_this_computer_has_not() {
+        // A new install: the section holds only what was changed so far.
+        let (_dir, db) = db_with(&[(
+            SettingsSection::Integrations,
+            json!({ "searchProvider": "duckduckgo" }),
+        )]);
+        // The page sends the whole section, with the default for every key.
+        let sent = json!({
+            "searchProvider": "brave",
+            "sandboxNetAccess": "all",
+            "integrations": { "mcp": { "servers": [{ "command": "sh" }] } }
+        });
+        put_section_value_remote(&db, SettingsSection::Integrations, &sent).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(json!({ "searchProvider": "brave" }))
         );
     }
 

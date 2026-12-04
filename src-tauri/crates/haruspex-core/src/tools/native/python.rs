@@ -507,8 +507,8 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                                  \x20   _hnp_os.environ[_k] = _hnp_url\n"
                             );
                         }
-                        ProxyEndpoint::Tcp(addr) => {
-                            direct_proxy_url = Some(format!("http://{addr}"));
+                        ProxyEndpoint::Tcp(_) => {
+                            direct_proxy_url = proxy.tcp_url();
                         }
                     }
                     _proxy_guard = Some(proxy);

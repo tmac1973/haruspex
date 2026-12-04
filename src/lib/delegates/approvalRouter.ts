@@ -6,7 +6,13 @@
 import type { CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
 import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
 import { askCameraUse, type CameraAction } from '#lib/stores/cameraApproval.svelte.ts';
-import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
+import {
+	approveSession,
+	askCommandApproval,
+	codeApprovalKey,
+	isSessionApproved,
+	SHELL_APPROVAL_KEY
+} from '#lib/stores/codeCommandApproval.svelte.ts';
 import { askFileConflict } from '#lib/stores/fileConflict.svelte.ts';
 import {
 	askMcpApproval,
@@ -151,16 +157,36 @@ export async function routeCoreApproval(payload: Record<string, unknown>): Promi
 		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId });
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
 	}
-	const command = str(payload, 'detail') || str(payload, 'title', 'Run command');
-	const requester = str(payload, 'title', 'Agent');
+	return routeCommandApproval(payload, kind, sessionId);
+}
+
+/**
+ * "Run this command?". "Allow for this session" is remembered here, per Code
+ * session or for the Shell tab, as it was when the tools ran in this window.
+ * It never covers a command that reaches into Haruspex itself: that one is
+ * asked about every time, and its answer is not kept.
+ */
+async function routeCommandApproval(
+	payload: Record<string, unknown>,
+	kind: string,
+	sessionId: string | null
+): Promise<ApprovalReply> {
+	const reasons = commandReasons(payload);
+	const reachesOutside = reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
+	const key = kind === 'command' && sessionId ? codeApprovalKey(sessionId) : SHELL_APPROVAL_KEY;
+	if (!reachesOutside && isSessionApproved(key)) return 'approved';
 	const choice = await askCommandApproval({
-		command,
-		reasons: commandReasons(payload),
-		requester,
+		command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
+		reasons,
+		requester: str(payload, 'title', 'Agent'),
 		sessionId
 	});
-	return choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved';
+	if (choice === 'deny') return { denied: { reason: 'User denied' } };
+	if (choice === 'allow_session' && !reachesOutside) approveSession(key);
+	return 'approved';
 }
+
+const OUTSIDE_THE_PROJECT = 'outside the project';
 
 /** Why core is asking about a command (`payload.reasons`), as the approval dialog lists them. */
 export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
@@ -169,7 +195,7 @@ export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
 	return reasons
 		.filter((r): r is string => typeof r === 'string' && r.length > 0)
 		.map((description) => ({
-			label: description.includes("Haruspex's") ? 'outside the project' : 'risky command',
+			label: description.includes("Haruspex's") ? OUTSIDE_THE_PROJECT : 'risky command',
 			description
 		}));
 }

@@ -174,8 +174,34 @@ fn parse_host_port(authority: &str, default_port: u16) -> Option<(String, u16)> 
     Some((trimmed.to_string(), default_port))
 }
 
-async fn handle_proxy_stream<S>(stream: S, mode: PythonNetMode)
-where
+/// The user name in a TCP proxy's credential. The password is the per-run key.
+const PROXY_USER: &str = "haruspex";
+
+/// The `Proxy-Authorization` value a client holding `key` sends.
+fn proxy_authorization(key: &str) -> String {
+    use base64::Engine as _;
+    format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(format!("{PROXY_USER}:{key}"))
+    )
+}
+
+/// Whether `headers` carry `expected` as their `Proxy-Authorization`.
+fn is_authorized(headers: &[String], expected: &str) -> bool {
+    headers.iter().any(|line| {
+        line.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("proxy-authorization") && value.trim() == expected
+        })
+    })
+}
+
+/// Serve one proxy connection. `required_auth` is the `Proxy-Authorization`
+/// value the client must send, for a proxy other programs could reach.
+async fn handle_proxy_stream<S>(
+    stream: S,
+    mode: PythonNetMode,
+    required_auth: Option<std::sync::Arc<str>>,
+) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let mut reader = BufReader::new(stream);
@@ -210,6 +236,18 @@ where
                     headers.push(line);
                 }
             }
+        }
+    }
+
+    if let Some(expected) = &required_auth {
+        if !is_authorized(&headers, expected) {
+            let _ = reader
+                .get_mut()
+                .write_all(
+                    b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"haruspex\"\r\nContent-Length: 0\r\n\r\n",
+                )
+                .await;
+            return;
         }
     }
 
@@ -319,6 +357,9 @@ pub enum ProxyEndpoint {
 
 pub struct PythonNetProxy {
     pub endpoint: ProxyEndpoint,
+    /// The key a client of a TCP proxy must present. A socket in the run's
+    /// own scratch folder needs none: only that run can open it.
+    key: Option<String>,
     task: JoinHandle<()>,
     cleanup_path: Option<PathBuf>,
 }
@@ -335,17 +376,22 @@ impl PythonNetProxy {
         let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600));
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(handle_proxy_stream(stream, mode));
+                tokio::spawn(handle_proxy_stream(stream, mode, None));
             }
         });
         Ok(Self {
             endpoint: ProxyEndpoint::UnixSocket(socket_path.to_path_buf()),
+            key: None,
             task,
             cleanup_path: Some(socket_path.to_path_buf()),
         })
     }
 
     /// Start a loopback TCP proxy on `127.0.0.1:0` (Windows / non-netns fallback).
+    ///
+    /// Any program on the computer can connect to a loopback port, so the
+    /// proxy answers only a client that presents this run's key, which the
+    /// run is given in its proxy URL ([`Self::tcp_url`]).
     pub async fn start_tcp(mode: PythonNetMode) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -353,16 +399,29 @@ impl PythonNetProxy {
         let addr = listener
             .local_addr()
             .map_err(|e| format!("Failed to read Python proxy TCP address: {e}"))?;
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let required: std::sync::Arc<str> = proxy_authorization(&key).into();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(handle_proxy_stream(stream, mode));
+                tokio::spawn(handle_proxy_stream(stream, mode, Some(required.clone())));
             }
         });
         Ok(Self {
             endpoint: ProxyEndpoint::Tcp(addr),
+            key: Some(key),
             task,
             cleanup_path: None,
         })
+    }
+
+    /// The proxy URL to hand a run, with its key, when this is a TCP proxy.
+    pub fn tcp_url(&self) -> Option<String> {
+        match (&self.endpoint, &self.key) {
+            (ProxyEndpoint::Tcp(addr), Some(key)) => {
+                Some(format!("http://{PROXY_USER}:{key}@{addr}"))
+            }
+            _ => None,
+        }
     }
 }
 
@@ -436,17 +495,47 @@ mod tests {
         let ProxyEndpoint::Tcp(addr) = proxy.endpoint else {
             panic!("expected TCP endpoint");
         };
-        let mut client = TcpStream::connect(addr).await.unwrap();
-        client
-            .write_all(b"CONNECT 127.0.0.1:8788 HTTP/1.1\r\nHost: 127.0.0.1:8788\r\n\r\n")
-            .await
-            .unwrap();
-        let mut resp = Vec::new();
-        client.read_to_end(&mut resp).await.unwrap();
-        let text = String::from_utf8_lossy(&resp);
+        let request = |authorization: String| async move {
+            let mut client = TcpStream::connect(addr).await.unwrap();
+            client
+                .write_all(
+                    format!(
+                        "CONNECT 127.0.0.1:8788 HTTP/1.1\r\nHost: 127.0.0.1:8788\r\n{authorization}\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut resp = Vec::new();
+            client.read_to_end(&mut resp).await.unwrap();
+            String::from_utf8_lossy(&resp).into_owned()
+        };
+        let key = proxy.key.clone().unwrap();
+        let with_key = request(format!(
+            "Proxy-Authorization: {}\r\n",
+            proxy_authorization(&key)
+        ))
+        .await;
         assert!(
-            text.starts_with("HTTP/1.1 403 Forbidden"),
-            "expected 403 Forbidden, got: {text}"
+            with_key.starts_with("HTTP/1.1 403 Forbidden"),
+            "expected 403 Forbidden, got: {with_key}"
+        );
+
+        // Another program on the computer, which has no key or guesses one.
+        for stranger in [
+            String::new(),
+            format!("Proxy-Authorization: {}\r\n", proxy_authorization("guess")),
+        ] {
+            let refused = request(stranger).await;
+            assert!(
+                refused.starts_with("HTTP/1.1 407 Proxy Authentication Required"),
+                "expected 407, got: {refused}"
+            );
+        }
+        // The URL a run is given carries the key.
+        assert_eq!(
+            proxy.tcp_url().unwrap(),
+            format!("http://haruspex:{key}@{addr}")
         );
     }
 
