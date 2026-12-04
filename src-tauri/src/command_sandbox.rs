@@ -878,11 +878,87 @@ pub fn sandboxed_python(
             .envs(env);
         Ok(out)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        let _ = home;
+        windows_python(cmd, &cwd, &scratch, isolate_network)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (scratch, isolate_network, home);
         Ok(cmd)
     }
+}
+
+/// The executable that serves as the helper, when it isn't this one: a test
+/// binary can't, so the Windows tests name a built app.
+#[cfg(windows)]
+static WINDOWS_HELPER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// **Windows.** The app itself, as the helper that starts `cmd`'s program in
+/// the working folder's AppContainer (`python_container.rs`), granted the
+/// working and scratch folders and the interpreter's. The app's own folders
+/// are never granted, so nothing has to hide them.
+#[cfg(windows)]
+fn windows_python(
+    cmd: tokio::process::Command,
+    cwd: &Path,
+    scratch: &Path,
+    isolate_network: bool,
+) -> Result<tokio::process::Command, String> {
+    use crate::python_container::{interpreter_folders, Launch, Net};
+    let std_cmd = cmd.as_std();
+    let program = PathBuf::from(std_cmd.get_program());
+    let launch = Launch {
+        cwd: cwd.to_path_buf(),
+        writable: vec![cwd.to_path_buf(), scratch.to_path_buf()],
+        readable: interpreter_folders(&program),
+        net: if isolate_network {
+            Net::Isolated
+        } else {
+            Net::All
+        },
+        program,
+        args: std_cmd.get_args().map(|a| a.to_os_string()).collect(),
+    };
+    let mut env: Vec<(OsString, OsString)> = std_cmd
+        .get_envs()
+        .filter_map(|(k, v)| v.map(|val| (k.to_os_string(), val.to_os_string())))
+        .collect();
+    // Windows programs look for these, and the runner's environment has none.
+    // The profile folders matter more: starting an AppContainer process,
+    // Windows points them at the container's own folders, and fails
+    // (`ERROR_ENVVAR_NOT_FOUND`) when they aren't there to point.
+    for name in [
+        "SystemRoot",
+        "SystemDrive",
+        "windir",
+        "ComSpec",
+        "PATHEXT",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TMP",
+        "TEMP",
+    ] {
+        if env.iter().all(|(k, _)| !k.eq_ignore_ascii_case(name)) {
+            if let Some(value) = std::env::var_os(name) {
+                env.push((name.into(), value));
+            }
+        }
+    }
+    let exe = match WINDOWS_HELPER.get() {
+        Some(exe) => exe.clone(),
+        None => std::env::current_exe()
+            .map_err(|e| format!("Python's sandbox: couldn't find the app to start it: {e}"))?,
+    };
+    let mut out = tokio::process::Command::new(exe);
+    out.arg(HELPER_FLAG)
+        .arg("--python")
+        .args(launch.to_args())
+        .env_clear()
+        .envs(env);
+    Ok(out)
 }
 
 /// Connects this module to `haruspex-core`'s
@@ -903,7 +979,7 @@ impl OsPythonCommandWrapper {
     }
 
     /// As [`Self::new`], for a user whose home folder is `home`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_home(hidden: Vec<PathBuf>, home: &Path) -> Self {
         Self {
             hidden,
@@ -1252,6 +1328,7 @@ mod tests {
         assert!(err.contains("WSL"), "{err}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_blocked_sandbox_says_why_and_what_to_do() {
         let proc =
@@ -2274,5 +2351,255 @@ attempt('fetch from this computer', fetch('http://127.0.0.1:{port}/'))
                 );
             }
         }
+    }
+}
+
+/// `run_python` in an AppContainer, end to end through the runner. Opt-in
+/// (`HARUSPEX_WINDOWS_SANDBOX_TESTS=1`): an AppContainer needs a desktop, which
+/// an SSH session or a CI runner hasn't got. `HARUSPEX_APP_EXE` names a built
+/// app to serve as the helper, and `HARUSPEX_TEST_UV` the `uv` to make Python
+/// with.
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use haruspex_core::secrets::SecretRedactor;
+    use haruspex_core::tools::native::python::{
+        PythonExecutionRequest, PythonExecutionResult, PythonSandboxConfig, PythonSandboxRunner,
+        UvPythonSandboxRunner,
+    };
+    use std::io::{Read, Write};
+
+    fn enabled() -> bool {
+        let on = std::env::var_os("HARUSPEX_WINDOWS_SANDBOX_TESTS").is_some();
+        if !on {
+            eprintln!("skipped: set HARUSPEX_WINDOWS_SANDBOX_TESTS=1 in a desktop session");
+        }
+        on
+    }
+
+    /// A project, a folder the user has and Python must not, and Python's own.
+    struct Home {
+        dir: tempfile::TempDir,
+    }
+
+    impl Home {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for folder in ["proj", "Documents", "app-data", "python"] {
+                std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            }
+            std::fs::write(dir.path().join("proj/data.csv"), "a,b\n").unwrap();
+            std::fs::write(dir.path().join("Documents/tax.txt"), "income\n").unwrap();
+            std::fs::write(dir.path().join("app-data/haruspex.db"), "chats\n").unwrap();
+            Home { dir }
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            crate::file_util::strip_verbatim(&std::fs::canonicalize(self.dir.path()).unwrap())
+                .join(rel)
+        }
+
+        fn runner(&self) -> UvPythonSandboxRunner {
+            let exe = std::env::var_os("HARUSPEX_APP_EXE").expect("HARUSPEX_APP_EXE");
+            let _ = WINDOWS_HELPER.set(PathBuf::from(exe));
+            let mut cfg = PythonSandboxConfig::in_dir(&self.path("python"));
+            cfg.install_core_packages = false;
+            cfg.uv_path = std::env::var_os("HARUSPEX_TEST_UV").map(PathBuf::from);
+            cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::new(vec![
+                self.path("app-data"),
+            ])));
+            UvPythonSandboxRunner::new(cfg)
+        }
+    }
+
+    async fn run(
+        runner: &UvPythonSandboxRunner,
+        cwd: &Path,
+        net: &str,
+        code: &str,
+        timeout: u64,
+    ) -> PythonExecutionResult {
+        runner
+            .run(
+                PythonExecutionRequest {
+                    session_id: "win".into(),
+                    code: code.into(),
+                    workdir: Some(cwd.to_string_lossy().into_owned()),
+                    timeout_secs: Some(timeout),
+                    allow_network: net != "none",
+                    net_mode: Some(net.into()),
+                },
+                &SecretRedactor::new(),
+                haruspex_core::tools::CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+    }
+
+    const ATTEMPT: &str = "\
+import os, socket, sys, urllib.request
+def attempt(name, act):
+    try:
+        act()
+        print(f'{name}: ok')
+    except FileNotFoundError:
+        print(f'{name}: not there')
+    except Exception:
+        print(f'{name}: refused')
+def read(p): return lambda: open(p).read()
+def write(p): return lambda: open(p, 'w').write('x')
+def connect(h, port): return lambda: socket.create_connection((h, port), timeout=5).close()
+def fetch(url): return lambda: urllib.request.urlopen(url, timeout=20).read(1)
+";
+
+    fn lines(result: &PythonExecutionResult) -> Vec<&str> {
+        result.stdout.lines().collect()
+    }
+
+    /// Answers one HTTP request on loopback, as a service on this computer.
+    fn local_service() -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn python_keeps_to_its_folders() {
+        if !enabled() {
+            return;
+        }
+        let home = Home::new();
+        let venv = home.path("python/python-sandbox");
+        let code = format!(
+            "{ATTEMPT}\
+attempt('read the project', read('data.csv'))
+attempt('write the project', write('out.txt'))
+attempt('write its scratch', write(os.path.join(os.environ['TEMP'], 'note.txt')))
+attempt('read a document', read(r'{docs}'))
+attempt('read the app data', read(r'{data}'))
+attempt('change its environment', write(r'{venv}\\pyvenv.cfg'))
+",
+            docs = home.path("Documents/tax.txt").display(),
+            data = home.path("app-data/haruspex.db").display(),
+            venv = venv.display(),
+        );
+        let result = run(&home.runner(), &home.path("proj"), "none", &code, 60).await;
+        assert!(result.ok, "stderr: {}", result.stderr);
+        assert_eq!(
+            lines(&result),
+            [
+                "read the project: ok",
+                "write the project: ok",
+                "write its scratch: ok",
+                "read a document: refused",
+                "read the app data: refused",
+                "change its environment: refused",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_network_modes_reach_what_they_say() {
+        if !enabled() {
+            return;
+        }
+        let home = Home::new();
+        let runner = home.runner();
+        let port = local_service();
+        let code = format!(
+            "{ATTEMPT}\
+attempt('fetch a web page', fetch('http://example.com/'))
+attempt('connect out directly', connect('example.com', 80))
+attempt('connect to this computer', connect('127.0.0.1', {port}))
+attempt('fetch from this computer', fetch('http://127.0.0.1:{port}/'))
+"
+        );
+        let proj = home.path("proj");
+        let none = run(&runner, &proj, "none", &code, 60).await;
+        assert_eq!(
+            lines(&none),
+            [
+                "fetch a web page: refused",
+                "connect out directly: refused",
+                "connect to this computer: refused",
+                "fetch from this computer: refused",
+            ],
+            "stderr: {}",
+            none.stderr
+        );
+        let internet = run(&runner, &proj, "internet", &code, 60).await;
+        assert_eq!(
+            lines(&internet),
+            [
+                "fetch a web page: ok",
+                "connect out directly: refused",
+                "connect to this computer: refused",
+                "fetch from this computer: refused",
+            ],
+            "stderr: {}",
+            internet.stderr
+        );
+        // Everything: the web directly, and this computer over HTTP through
+        // the proxy, though not by a raw socket.
+        let all = run(&runner, &proj, "all", &code, 60).await;
+        assert_eq!(
+            lines(&all),
+            [
+                "fetch a web page: ok",
+                "connect out directly: ok",
+                "connect to this computer: refused",
+                "fetch from this computer: ok",
+            ],
+            "stderr: {}",
+            all.stderr
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timeout_ends_python_and_what_it_started() {
+        if !enabled() {
+            return;
+        }
+        let home = Home::new();
+        let started = home.path("proj/started.txt");
+        let marker = home.path("proj/late.txt");
+        let code = format!(
+            "import subprocess, sys, time\n\
+open(r'{}', 'w').write('x')\n\
+late = r'{}'\n\
+subprocess.Popen([sys.executable, '-c', 'import sys, time; time.sleep(8); open(sys.argv[1], \"w\").write(\"x\")', late])\n\
+time.sleep(60)\n",
+            started.display(),
+            marker.display()
+        );
+        let outcome = home
+            .runner()
+            .run(
+                PythonExecutionRequest {
+                    session_id: "win".into(),
+                    code,
+                    workdir: Some(home.path("proj").to_string_lossy().into_owned()),
+                    timeout_secs: Some(5),
+                    allow_network: false,
+                    net_mode: Some("none".into()),
+                },
+                &SecretRedactor::new(),
+                haruspex_core::tools::CancellationToken::new(),
+            )
+            .await;
+        match outcome {
+            Err(e) => assert!(e.contains("timed out"), "{e}"),
+            Ok(r) => panic!("ran to the end: {} {}", r.stdout, r.stderr),
+        }
+        assert!(started.exists(), "Python didn't start");
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        assert!(!marker.exists(), "Python's child outlived the timeout");
     }
 }

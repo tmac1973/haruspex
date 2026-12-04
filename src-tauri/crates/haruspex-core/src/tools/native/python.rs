@@ -453,15 +453,18 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         // For `internet` and `lan`, run a host-side policy-enforcing HTTP/HTTPS CONNECT
         // proxy so normal Python HTTP/HTTPS calls work while blocking raw-socket bypasses
         // and forbidden destinations (loopback/localhost, and LAN in `internet` mode).
-        #[cfg(unix)]
         let use_os_sandbox = self.cfg.command_wrapper.is_some();
         let isolate_network = !matches!(net_mode, PythonNetMode::All);
+        // A Windows AppContainer can't reach this computer's loopback at all,
+        // so even `all` goes through the proxy there, which lets it through.
+        let via_proxy = matches!(net_mode, PythonNetMode::Internet | PythonNetMode::Lan)
+            || (cfg!(windows) && use_os_sandbox && matches!(net_mode, PythonNetMode::All));
         let mut _proxy_guard: Option<PythonNetProxy> = None;
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut proxy_preamble = String::new();
         let mut direct_proxy_url: Option<String> = None;
 
-        if matches!(net_mode, PythonNetMode::Internet | PythonNetMode::Lan) {
+        if via_proxy {
             #[cfg(unix)]
             let started = if use_os_sandbox && cfg!(target_os = "linux") {
                 let sock_path = scratch.join(format!(".haruspex_net_{run_id}.sock"));
@@ -469,7 +472,13 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             } else {
                 PythonNetProxy::start_tcp(net_mode).await
             };
-            #[cfg(not(unix))]
+            #[cfg(windows)]
+            let started = if use_os_sandbox {
+                PythonNetProxy::start_pipe(net_mode)
+            } else {
+                PythonNetProxy::start_tcp(net_mode).await
+            };
+            #[cfg(not(any(unix, windows)))]
             let started = PythonNetProxy::start_tcp(net_mode).await;
 
             match started {
@@ -526,6 +535,10 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                                  for _k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):\n\
                                  \x20   _hnp_os.environ[_k] = _hnp_url\n"
                             );
+                        }
+                        #[cfg(windows)]
+                        ProxyEndpoint::Pipe(pipe) => {
+                            proxy_preamble = windows_pipe_bridge(pipe, proxy.key().unwrap_or(""));
                         }
                         ProxyEndpoint::Tcp(_) => {
                             direct_proxy_url = proxy.tcp_url();
@@ -809,6 +822,72 @@ fn uv_install_args(venv_python: &Path, packages: &[String]) -> Vec<std::ffi::OsS
     ];
     args.extend(packages.iter().map(std::ffi::OsString::from));
     args
+}
+
+/// Python that, inside a Windows AppContainer, serves `127.0.0.1:<port>` and
+/// forwards each connection to the policy proxy's named pipe, then points
+/// `HTTP(S)_PROXY` at it with the run's `key`. A container can serve and reach
+/// its own loopback, though no other program's.
+///
+/// The pipe is opened for overlapped I/O (`_winapi`, as
+/// `multiprocessing.connection` does): on a handle opened the plain way a
+/// write waits behind a pending read, and a tunnel needs both at once.
+#[cfg(windows)]
+fn windows_pipe_bridge(pipe: &str, key: &str) -> String {
+    let pipe_json = serde_json::to_string(pipe).unwrap_or_else(|_| "\"\"".into());
+    let key_json = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        "import os as _hnp_os, socket as _hnp_sock, threading as _hnp_thr, _winapi as _hnp_w\n\
+         _HNP_PIPE = {pipe_json}\n\
+         def _hnp_open():\n\
+         \x20   for _ in range(50):\n\
+         \x20       try:\n\
+         \x20           return _hnp_w.CreateFile(_HNP_PIPE, _hnp_w.GENERIC_READ | _hnp_w.GENERIC_WRITE, 0, _hnp_w.NULL, _hnp_w.OPEN_EXISTING, _hnp_w.FILE_FLAG_OVERLAPPED, _hnp_w.NULL)\n\
+         \x20       except OSError as _e:\n\
+         \x20           if getattr(_e, 'winerror', 0) != 231: raise\n\
+         \x20           _hnp_w.WaitNamedPipe(_HNP_PIPE, 1000)\n\
+         \x20   raise OSError('the network proxy is busy')\n\
+         def _hnp_up(_cli, _h):\n\
+         \x20   try:\n\
+         \x20       while True:\n\
+         \x20           _d = _cli.recv(16384)\n\
+         \x20           if not _d: break\n\
+         \x20           _ov, _ = _hnp_w.WriteFile(_h, _d, overlapped=True)\n\
+         \x20           _ov.GetOverlappedResult(True)\n\
+         \x20   except Exception: pass\n\
+         def _hnp_down(_cli, _h):\n\
+         \x20   try:\n\
+         \x20       while True:\n\
+         \x20           _ov, _ = _hnp_w.ReadFile(_h, 16384, overlapped=True)\n\
+         \x20           _n, _ = _ov.GetOverlappedResult(True)\n\
+         \x20           if not _n: break\n\
+         \x20           _cli.sendall(_ov.getbuffer())\n\
+         \x20   except Exception: pass\n\
+         \x20   finally:\n\
+         \x20       try: _cli.shutdown(_hnp_sock.SHUT_WR)\n\
+         \x20       except Exception: pass\n\
+         def _hnp_handle(_cli):\n\
+         \x20   try:\n\
+         \x20       _h = _hnp_open()\n\
+         \x20   except Exception:\n\
+         \x20       _cli.close(); return\n\
+         \x20   _t = _hnp_thr.Thread(target=_hnp_up, args=(_cli, _h), daemon=True)\n\
+         \x20   _t.start(); _hnp_down(_cli, _h); _t.join(1)\n\
+         \x20   _hnp_w.CloseHandle(_h); _cli.close()\n\
+         _hnp_srv = _hnp_sock.socket(_hnp_sock.AF_INET, _hnp_sock.SOCK_STREAM)\n\
+         _hnp_srv.bind(('127.0.0.1', 0))\n\
+         _hnp_srv.listen(32)\n\
+         def _hnp_accept():\n\
+         \x20   while True:\n\
+         \x20       try:\n\
+         \x20           _c, _ = _hnp_srv.accept()\n\
+         \x20           _hnp_thr.Thread(target=_hnp_handle, args=(_c,), daemon=True).start()\n\
+         \x20       except Exception: break\n\
+         _hnp_thr.Thread(target=_hnp_accept, daemon=True).start()\n\
+         _hnp_url = f'http://haruspex:{{{key_json}}}@127.0.0.1:{{_hnp_srv.getsockname()[1]}}'\n\
+         for _k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):\n\
+         \x20   _hnp_os.environ[_k] = _hnp_url\n"
+    )
 }
 
 /// Strip any embedded `user:pass@` credentials from a proxy URL before exposing it

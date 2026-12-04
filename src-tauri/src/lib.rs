@@ -21,6 +21,7 @@ mod code_tools;
 mod comfy;
 mod comfy_models;
 mod command_sandbox;
+// Plain data everywhere, so it is tested everywhere; used on Windows.
 mod command_scope;
 mod db_commands;
 mod desktop;
@@ -64,6 +65,8 @@ mod print;
 mod process_util;
 mod protocol_util;
 mod proxy;
+#[cfg(any(windows, test))]
+mod python_container;
 mod remote;
 mod rerank;
 mod rpc_manifest;
@@ -116,6 +119,18 @@ pub const COMMAND_SANDBOX_FLAG: &str = command_sandbox::HELPER_FLAG;
 #[cfg(target_os = "linux")]
 pub fn command_sandbox_helper() -> ! {
     command_sandbox::helper_main(std::env::args_os().skip(2).collect())
+}
+
+/// Run as the Python sandbox's helper (`--python`, see `python_container`):
+/// start Python in its AppContainer and exit with its code. Never returns.
+#[cfg(windows)]
+pub fn command_sandbox_helper() -> ! {
+    let mut args = std::env::args_os().skip(2);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new("--python")) {
+        eprintln!("Python's sandbox: the helper only runs Python on Windows.");
+        std::process::exit(125);
+    }
+    python_container::helper_main(args.collect())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

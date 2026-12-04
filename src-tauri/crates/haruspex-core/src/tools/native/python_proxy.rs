@@ -365,11 +365,81 @@ fn short_socket_path(socket_path: &Path) -> std::io::Result<(PathBuf, Option<std
     Ok((socket_path.to_path_buf(), None))
 }
 
+/// The security a proxy pipe is created with (Windows): its owner, SYSTEM
+/// and administrators, and read and write for every AppContainer, at low
+/// integrity so a container's process may write to it.
+#[cfg(windows)]
+mod pipe_security {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+
+    const SDDL: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AC)S:(ML;;NW;;;LW)";
+
+    pub struct PipeSecurity {
+        descriptor: PSECURITY_DESCRIPTOR,
+        attributes: Box<SECURITY_ATTRIBUTES>,
+    }
+
+    // SAFETY: the descriptor is only read, by the pipe calls, after it is made.
+    unsafe impl Send for PipeSecurity {}
+
+    impl PipeSecurity {
+        pub fn new() -> Result<Self, String> {
+            let wide: Vec<u16> = SDDL.encode_utf16().chain(Some(0)).collect();
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: `wide` is a NUL-terminated string; the out pointer is ours.
+            let ok = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(format!(
+                    "Failed to describe the Python proxy pipe's access: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let attributes = Box::new(SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor,
+                bInheritHandle: 0,
+            });
+            Ok(Self {
+                descriptor,
+                attributes,
+            })
+        }
+
+        pub fn as_ptr(&self) -> *mut std::ffi::c_void {
+            (&*self.attributes as *const SECURITY_ATTRIBUTES)
+                .cast_mut()
+                .cast()
+        }
+    }
+
+    impl Drop for PipeSecurity {
+        fn drop(&mut self) {
+            // SAFETY: made by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+            unsafe { LocalFree(self.descriptor) };
+        }
+    }
+}
+
 /// Active per-run proxy endpoint (either a Unix domain socket bridged into a
 /// Linux `CLONE_NEWNET` sandbox, or a host loopback TCP listener).
 pub enum ProxyEndpoint {
     #[cfg(unix)]
     UnixSocket(PathBuf),
+    /// A named pipe, for Python in a Windows AppContainer, which can't reach
+    /// another program on loopback but can open a pipe that admits it.
+    #[cfg(windows)]
+    Pipe(String),
     Tcp(SocketAddr),
 }
 
@@ -432,6 +502,63 @@ impl PythonNetProxy {
             task,
             cleanup_path: None,
         })
+    }
+
+    /// Start a proxy on a named pipe that any AppContainer may open (Windows).
+    ///
+    /// A container's SID isn't known here, and any AppContainer on the
+    /// computer could find the pipe by name, so, like the TCP proxy, it answers
+    /// only a client that presents this run's key ([`Self::key`]).
+    #[cfg(windows)]
+    pub fn start_pipe(mode: PythonNetMode) -> Result<Self, String> {
+        use tokio::net::windows::named_pipe::ServerOptions;
+        let name = format!(
+            r"\\.\pipe\haruspex-python-{}",
+            uuid::Uuid::new_v4().simple()
+        );
+        let security = pipe_security::PipeSecurity::new()?;
+        let create = |first: bool| {
+            let mut options = ServerOptions::new();
+            options
+                .first_pipe_instance(first)
+                .reject_remote_clients(true);
+            // SAFETY: `security` outlives every instance: the task owns it.
+            unsafe { options.create_with_security_attributes_raw(&name, security.as_ptr()) }
+        };
+        let mut server =
+            create(true).map_err(|e| format!("Failed to create the Python proxy pipe: {e}"))?;
+        let key = uuid::Uuid::new_v4().simple().to_string();
+        let required: std::sync::Arc<str> = proxy_authorization(&key).into();
+        let pipe = name.clone();
+        let task = tokio::spawn(async move {
+            let security = security;
+            let name = pipe;
+            loop {
+                if server.connect().await.is_err() {
+                    break;
+                }
+                let next = {
+                    let mut options = ServerOptions::new();
+                    options.reject_remote_clients(true);
+                    // SAFETY: as above.
+                    unsafe { options.create_with_security_attributes_raw(&name, security.as_ptr()) }
+                };
+                let Ok(next) = next else { break };
+                let stream = std::mem::replace(&mut server, next);
+                tokio::spawn(handle_proxy_stream(stream, mode, Some(required.clone())));
+            }
+        });
+        Ok(Self {
+            endpoint: ProxyEndpoint::Pipe(name),
+            key: Some(key),
+            task,
+            cleanup_path: None,
+        })
+    }
+
+    /// The key a client must present, for a proxy other programs can reach.
+    pub fn key(&self) -> Option<&str> {
+        self.key.as_deref()
     }
 
     /// The proxy URL to hand a run, with its key, when this is a TCP proxy.

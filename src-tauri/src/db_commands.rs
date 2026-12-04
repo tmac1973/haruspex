@@ -579,7 +579,35 @@ pub async fn code_session_delete(
     // Its background tasks go with it.
     tasks.remove_owner(&format!("code:{id}"));
     let db = state.inner().clone();
-    on_pool(db, move |db| db.delete_code_session(&id)).await
+    #[cfg(windows)]
+    let root = {
+        let id = id.clone();
+        on_pool(db.clone(), move |db| db.load_code_session(&id))
+            .await
+            .ok()
+            .filter(|row| row.wsl_distro.is_none())
+            .map(|row| row.root)
+    };
+    on_pool(db.clone(), move |db| db.delete_code_session(&id)).await?;
+    // Its folder's Python container, when no other session works there
+    // (python_container.rs); a later run there grants it again.
+    #[cfg(windows)]
+    if let Some(root) = root {
+        let others = on_pool(db, move |db| db.list_code_sessions())
+            .await
+            .unwrap_or_default();
+        if !others.iter().any(|s| s.root.eq_ignore_ascii_case(&root)) {
+            let folder = std::path::PathBuf::from(root);
+            if let Err(e) =
+                tokio::task::spawn_blocking(move || crate::python_container::forget_folder(&folder))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            {
+                log::warn!("[python] couldn't remove a folder's sandbox grant: {e}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fork `id` at message `at`. `ReadOnly` shares the source's folder and may
