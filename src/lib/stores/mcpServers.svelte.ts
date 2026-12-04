@@ -23,7 +23,7 @@ import type { CatalogEntry } from '#lib/ipc/gen/CatalogEntry.ts';
 import type { InstallManifest } from '#lib/ipc/gen/InstallManifest.ts';
 import { registerMcpTools, setToolFailureHook, unregisterMcpServer } from '#lib/agent/tools/mcp.ts';
 import { mcpDefaultTools } from '#lib/agent/tools/_mcpNames.ts';
-import { forgetServerApprovals } from '#lib/stores/mcpApproval.svelte.ts';
+import { adoptStoredApprovals, forgetServerApprovals } from '#lib/stores/mcpApproval.svelte.ts';
 import { getSettings, startableMcpServers } from '#lib/stores/settings.ts';
 import { forgetMcpSecrets } from '#lib/stores/mcpSecrets.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -249,7 +249,7 @@ export async function startMcpServer(
 
 		const [connection, tools] = await Promise.all([
 			invoke<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
-			invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id })
+			invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
 		]);
 
 		if (config.source.kind === 'catalog' && !manifests[config.id]) {
@@ -355,7 +355,7 @@ async function isAlreadyRunning(serverId: string): Promise<boolean> {
 async function adopt(config: McpServerConfig, catalogEntry: CatalogEntry | null): Promise<void> {
 	const [connection, tools] = await Promise.all([
 		invoke<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
-		invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id })
+		invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
 	]);
 	if (config.source.kind === 'catalog' && !manifests[config.id]) {
 		await loadInstalledManifests([config]);
@@ -532,7 +532,10 @@ export async function refreshMcpTools(serverId: string): Promise<void> {
 	// resurrect tools for a server that is gone.
 	if (!config) return;
 	try {
-		const tools = await invoke<McpToolDescriptor[]>('mcp_list_tools', { id: serverId });
+		const tools = await invoke<McpToolDescriptor[]>('mcp_list_tools', {
+			id: serverId,
+			label: config.label
+		});
 		registerMcpTools(serverId, config.label, tools, mcpDefaultTools(serverId));
 		patch(serverId, { tools });
 	} catch {
@@ -566,6 +569,7 @@ export function listenForMcpToolChanges(): Promise<UnlistenFn> {
  * while four child processes negotiate.
  */
 export async function startConfiguredMcpServers(): Promise<void> {
+	adoptStoredApprovals();
 	const configs = startableMcpServers();
 	if (configs.length === 0) return;
 	let catalog: CatalogEntry[];

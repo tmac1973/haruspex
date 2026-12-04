@@ -1,4 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('#lib/ipc/transport.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/ipc/transport.ts')>()),
+	isTauriRuntime: () => true
+}));
 import type { McpApprovalRequest } from '#lib/stores/mcpApproval.svelte.ts';
 
 // The store is module-level $state — re-import fresh per test so a pending
@@ -61,40 +66,58 @@ describe('MCP approval prompts', () => {
 	});
 });
 
-describe('remembered MCP approvals in storage', () => {
+describe('remembered MCP approvals', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		localStorage.clear();
 	});
 
-	it.each([
-		['corrupt JSON', '{not json'],
-		['an object', JSON.stringify({ 'srv-1\u0000create_issue': true })],
-		['a bare string', JSON.stringify('srv-1\u0000create_issue')],
-		['null', 'null']
-	])('reads %s as nothing approved', async (_what, stored) => {
-		localStorage.setItem(ALWAYS_KEY, stored);
-		const { isAlwaysAllowed } = await freshStore();
-		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(false);
-	});
+	async function settingsStore() {
+		const state = await import('#lib/stores/settings/state.ts');
+		const { defaults } = await import('#lib/stores/settings/defaults.ts');
+		state.commit(structuredClone(defaults));
+		return state;
+	}
 
-	it('ignores entries that are not strings and keeps the ones that are', async () => {
-		localStorage.setItem(
-			ALWAYS_KEY,
-			JSON.stringify([42, null, { k: 1 }, 'srv-1\u0000create_issue'])
-		);
-		const { isAlwaysAllowed } = await freshStore();
-		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(true);
-		expect(isAlwaysAllowed('srv-1', 'delete_repository')).toBe(false);
-	});
+	it('keeps an Always allow in settings, where core reads it', async () => {
+		const { getSettings } = await settingsStore();
+		const { isAlwaysAllowed, rememberAlwaysAllow, forgetServerApprovals } = await freshStore();
 
-	it('replaces a corrupt store with a working one on the next approval', async () => {
-		localStorage.setItem(ALWAYS_KEY, '{not json');
-		const { isAlwaysAllowed, rememberAlwaysAllow } = await freshStore();
-
+		rememberAlwaysAllow('srv-1', 'create_issue');
 		rememberAlwaysAllow('srv-1', 'create_issue');
 
 		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(true);
-		expect(JSON.parse(localStorage.getItem(ALWAYS_KEY)!)).toEqual(['srv-1\u0000create_issue']);
+		expect(isAlwaysAllowed('srv-1', 'delete_repository')).toBe(false);
+		expect(getSettings().integrations.mcp.alwaysAllow).toEqual([
+			{ serverId: 'srv-1', toolName: 'create_issue' }
+		]);
+		forgetServerApprovals('srv-1');
+		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(false);
+	});
+
+	it('moves the ones this window stored itself into settings, once', async () => {
+		localStorage.setItem(
+			ALWAYS_KEY,
+			JSON.stringify([42, null, 'srv-1\u0000create_issue', 'no-separator'])
+		);
+		await settingsStore();
+		const { adoptStoredApprovals, isAlwaysAllowed } = await freshStore();
+
+		adoptStoredApprovals();
+
+		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(true);
+		expect(localStorage.getItem(ALWAYS_KEY)).toBeNull();
+	});
+
+	it.each([
+		['corrupt JSON', '{not json'],
+		['an object', JSON.stringify({ 'srv-1\u0000create_issue': true })],
+		['null', 'null']
+	])('reads a stored %s as nothing approved', async (_what, stored) => {
+		localStorage.setItem(ALWAYS_KEY, stored);
+		await settingsStore();
+		const { adoptStoredApprovals, isAlwaysAllowed } = await freshStore();
+		adoptStoredApprovals();
+		expect(isAlwaysAllowed('srv-1', 'create_issue')).toBe(false);
 	});
 });

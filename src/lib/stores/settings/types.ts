@@ -267,8 +267,21 @@ export interface EmailIntegrationConfig {
 	accounts: EmailAccount[];
 }
 
+/** One MCP tool the user chose Always allow for. */
+export interface McpAlwaysAllow {
+	serverId: string;
+	/** The tool's own name, without the `mcp__server__` prefix. */
+	toolName: string;
+}
+
 export interface McpIntegrationConfig {
 	servers: McpServerConfig[];
+	/**
+	 * Tools that run without asking. Kept here rather than in the window's
+	 * storage so a turn core runs on its own (Shell, a job, no window) asks
+	 * as the window would (`haruspex-core` `tools::mcp`).
+	 */
+	alwaysAllow: McpAlwaysAllow[];
 }
 
 export interface DavIntegrationConfig {

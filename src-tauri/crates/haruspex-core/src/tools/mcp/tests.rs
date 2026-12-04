@@ -1,0 +1,367 @@
+use std::sync::{Arc, Mutex};
+
+use super::*;
+use crate::db::Database;
+use crate::events::EventBus;
+use crate::secrets::SecretRedactor;
+use crate::tools::delegates::{
+    CheckpointDecision, CheckpointRequest, FileConflictDecision, FileConflictRequest,
+    InteractionDelegate, NoopScreenCaptureService, ReviewEditorRequest, ReviewEditorResponse,
+};
+use crate::tools::registry::ToolModeProfile;
+use tokio_util::sync::CancellationToken;
+
+const PNG: &str = "iVBORw0KGgo=";
+
+fn info(tool: &str, schema: Value, read_only: bool) -> McpToolInfo {
+    McpToolInfo {
+        server_id: "srv1".into(),
+        server_label: "Playwright".into(),
+        tool_name: tool.into(),
+        title: None,
+        description: Some("Does a thing".into()),
+        read_only,
+        input_schema: schema,
+    }
+}
+
+fn navigate() -> McpToolInfo {
+    info(
+        "browser_navigate",
+        json!({ "properties": { "url": {} } }),
+        false,
+    )
+}
+
+/// The arguments and answers one round was sent with.
+type SentRound = (Value, Option<Map<String, Value>>);
+
+/// A server whose answers the test sets, recording each round it is sent.
+struct FakeServer {
+    info: McpToolInfo,
+    rounds: Mutex<Vec<McpRound>>,
+    sent: Mutex<Vec<SentRound>>,
+}
+
+impl FakeServer {
+    fn new(info: McpToolInfo, rounds: Vec<McpRound>) -> Self {
+        Self {
+            info,
+            rounds: Mutex::new(rounds),
+            sent: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl McpToolBridge for FakeServer {
+    fn list_tools_sync(&self) -> Vec<ToolDefinition> {
+        Vec::new()
+    }
+    fn tool_info(&self, _: &str) -> Option<McpToolInfo> {
+        Some(self.info.clone())
+    }
+    async fn call_round(
+        &self,
+        _: &str,
+        _: &str,
+        args: Value,
+        responses: Option<Map<String, Value>>,
+        _: Option<String>,
+    ) -> Result<McpRound, String> {
+        self.sent.lock().unwrap().push((args, responses));
+        Ok(self.rounds.lock().unwrap().remove(0))
+    }
+}
+
+/// A user who answers every approval with `approve` and every question with
+/// `answer`, and counts what they were asked.
+#[derive(Default)]
+struct User {
+    approve: bool,
+    answer: Option<String>,
+    approvals: Mutex<Vec<ApprovalRequest>>,
+}
+
+#[async_trait]
+impl InteractionDelegate for User {
+    async fn ask_user(
+        &self,
+        _: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        self.answer.clone().ok_or_else(|| "nobody here".into())
+    }
+    async fn request_approval(
+        &self,
+        req: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        self.approvals.lock().unwrap().push(req);
+        Ok(if self.approve {
+            ApprovalDecision::Approved
+        } else {
+            ApprovalDecision::Denied { reason: None }
+        })
+    }
+    async fn request_checkpoint(
+        &self,
+        _: CheckpointRequest,
+        _: CancellationToken,
+    ) -> Result<CheckpointDecision, String> {
+        Ok(CheckpointDecision::WrapUp)
+    }
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        Ok(ReviewEditorResponse {
+            accepted: false,
+            payload: req.payload,
+        })
+    }
+    async fn resolve_file_conflict(
+        &self,
+        _: FileConflictRequest,
+        _: CancellationToken,
+    ) -> Result<FileConflictDecision, String> {
+        Ok(FileConflictDecision::KeepExisting)
+    }
+}
+
+fn ctx(user: Arc<User>, db: Option<Arc<Database>>, workdir: Option<&Path>) -> ToolExecContext {
+    ToolExecContext {
+        session_id: "s".into(),
+        turn_id: "t".into(),
+        profile: ToolModeProfile::Code,
+        pty_session: None,
+        deep_research: false,
+        read_only: false,
+        workdir: workdir.map(Path::to_path_buf),
+        db,
+        bus: EventBus::new(4),
+        redactor: SecretRedactor::new(),
+        screen: Arc::new(NoopScreenCaptureService),
+        interaction: user,
+        external: None,
+        cancel: CancellationToken::new(),
+    }
+}
+
+fn done(content: Value) -> McpRound {
+    McpRound::Complete {
+        content,
+        structured: None,
+        is_error: false,
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_tool_runs_without_asking() {
+    let server = FakeServer::new(
+        info("list", json!({}), true),
+        vec![done(json!([{ "type": "text", "text": "ok" }]))],
+    );
+    let user = Arc::new(User::default());
+    let out = execute(
+        &server,
+        "mcp__srv1__list",
+        json!({}),
+        &ctx(user.clone(), None, None),
+    )
+    .await;
+    assert_eq!(out.content, "ok");
+    assert!(user.approvals.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn any_other_tool_asks_naming_the_server_and_a_no_is_a_result() {
+    let server = FakeServer::new(info("click", json!({}), false), vec![]);
+    let user = Arc::new(User::default());
+    let out = execute(
+        &server,
+        "mcp__srv1__click",
+        json!({}),
+        &ctx(user.clone(), None, None),
+    )
+    .await;
+    assert!(out.is_error);
+    assert!(out.content.contains("declined to run click on Playwright"));
+    let asked = user.approvals.lock().unwrap();
+    assert_eq!(asked[0].payload["serverLabel"], "Playwright");
+    assert!(server.sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_tool_the_user_always_allows_runs_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("s.db")).unwrap());
+    crate::settings::put_section_value(
+        &db,
+        SettingsSection::Integrations,
+        &json!({ "integrations": { "mcp": { "servers": [], "alwaysAllow": [
+            { "serverId": "srv1", "toolName": "click" }
+        ] } } }),
+    )
+    .unwrap();
+    let server = FakeServer::new(
+        info("click", json!({}), false),
+        vec![done(json!([{ "type": "text", "text": "clicked" }]))],
+    );
+    let user = Arc::new(User::default());
+    let out = execute(
+        &server,
+        "mcp__srv1__click",
+        json!({}),
+        &ctx(user.clone(), Some(db), None),
+    )
+    .await;
+    assert_eq!(out.content, "clicked");
+    assert!(user.approvals.lock().unwrap().is_empty());
+}
+
+#[test]
+fn playwright_opening_a_local_page_runs_without_asking_and_a_file_is_refused() {
+    let nav = navigate();
+    let local = |url: &str| is_local_navigation(&nav, &json!({ "url": url }));
+    assert!(local("http://localhost:5173/"));
+    assert!(local("https://127.0.0.1:8080/x"));
+    assert!(local("http://app.localhost/"));
+    assert!(local("http://[::1]:3000/"));
+    assert!(!local("https://example.com/"));
+    assert!(!local("localhost:5173"));
+    assert!(!local("ftp://localhost/"));
+    assert!(file_navigation_refusal(&nav, &json!({ "url": "file:///tmp/a.html" })).is_some());
+    assert!(file_navigation_refusal(&nav, &json!({ "url": "http://localhost/" })).is_none());
+}
+
+#[tokio::test]
+async fn a_picture_goes_to_the_model_and_the_step_not_into_the_text() {
+    let server = FakeServer::new(
+        info("shot", json!({}), true),
+        vec![done(json!([
+            { "type": "text", "text": "Took it" },
+            { "type": "image", "data": PNG, "mimeType": "image/png" },
+            { "type": "resource", "uri": "x" }
+        ]))],
+    );
+    let out = execute(
+        &server,
+        "mcp__srv1__shot",
+        json!({}),
+        &ctx(Arc::new(User::default()), None, None),
+    )
+    .await;
+    assert!(!out.content.contains(PNG));
+    assert!(out.content.contains("[image attached"));
+    assert!(out.content.contains("[resource content omitted]"));
+    assert_eq!(out.images, vec![format!("data:image/png;base64,{PNG}")]);
+    assert_eq!(out.model_images.len(), 1);
+}
+
+#[tokio::test]
+async fn a_named_screenshot_is_taken_unnamed_and_saved_in_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = FakeServer::new(
+        info(
+            "browser_take_screenshot",
+            json!({ "properties": { "filename": {} } }),
+            true,
+        ),
+        vec![done(json!([
+            { "type": "image", "data": PNG, "mimeType": "image/png" }
+        ]))],
+    );
+    let out = execute(
+        &server,
+        "mcp__srv1__browser_take_screenshot",
+        json!({ "filename": "shots/home.png", "fullPage": true }),
+        &ctx(Arc::new(User::default()), None, Some(dir.path())),
+    )
+    .await;
+    assert_eq!(
+        server.sent.lock().unwrap()[0].0,
+        json!({ "fullPage": true })
+    );
+    assert!(
+        out.content.contains("Saved as shots/home.png"),
+        "{}",
+        out.content
+    );
+    assert!(dir.path().join("shots/home.png").is_file());
+    assert_eq!(
+        screenshot_target(
+            "mcp__srv1__browser_take_screenshot",
+            &json!({ "filename": "a.png" })
+        ),
+        Some("a.png".into())
+    );
+}
+
+#[tokio::test]
+async fn a_servers_question_goes_to_the_user_and_the_answer_back() {
+    let server = FakeServer::new(
+        info("pick", json!({}), true),
+        vec![
+            McpRound::InputRequired {
+                requests: vec![McpInputRequest {
+                    key: "q1".into(),
+                    payload: json!({ "params": { "message": "Which repo?" } }),
+                }],
+                request_state: Some("st".into()),
+            },
+            done(json!([{ "type": "text", "text": "done" }])),
+        ],
+    );
+    let user = Arc::new(User {
+        answer: Some("haruspex".into()),
+        ..User::default()
+    });
+    let out = execute(
+        &server,
+        "mcp__srv1__pick",
+        json!({}),
+        &ctx(user, None, None),
+    )
+    .await;
+    assert_eq!(out.content, "done");
+    let sent = server.sent.lock().unwrap();
+    assert_eq!(
+        sent[1].1.as_ref().unwrap()["q1"],
+        json!({ "action": "accept", "content": { "text": "haruspex" } })
+    );
+}
+
+#[tokio::test]
+async fn a_question_with_nobody_to_answer_ends_the_call_with_a_result() {
+    let server = FakeServer::new(
+        info("pick", json!({}), true),
+        vec![McpRound::InputRequired {
+            requests: vec![McpInputRequest {
+                key: "q1".into(),
+                payload: json!({}),
+            }],
+            request_state: None,
+        }],
+    );
+    let out = execute(
+        &server,
+        "mcp__srv1__pick",
+        json!({}),
+        &ctx(Arc::new(User::default()), None, None),
+    )
+    .await;
+    assert!(out.is_error);
+    assert!(out.content.contains("nobody is available"));
+}
+
+#[test]
+fn a_long_result_is_cut_and_an_error_is_kept_whole() {
+    let long = "x".repeat(RESULT_MAX_BYTES + 10);
+    let ok = render("t", &json!([{ "type": "text", "text": long }]), None, false);
+    assert!(ok.content.len() < RESULT_MAX_BYTES + 200);
+    let err = render("t", &json!([{ "type": "text", "text": long }]), None, true);
+    assert!(err.is_error);
+    assert!(err.content.len() > RESULT_MAX_BYTES);
+}

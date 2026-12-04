@@ -41,7 +41,7 @@ export const defaultInferenceBackend: InferenceBackendConfig = {
 
 export const defaultIntegrations: IntegrationsConfig = {
 	email: { accounts: [] },
-	mcp: { servers: [] },
+	mcp: { servers: [], alwaysAllow: [] },
 	dav: { accounts: [] }
 };
 

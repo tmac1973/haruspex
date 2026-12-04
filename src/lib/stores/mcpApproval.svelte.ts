@@ -24,7 +24,10 @@
  */
 
 import type { McpToolAnnotations } from '#lib/ipc/gen/McpToolAnnotations.ts';
-import { loadJson, saveJson } from '#lib/persist.ts';
+import { forgetItem, loadJson } from '#lib/persist.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { commit, getSettings } from '#lib/stores/settings/state.ts';
+import type { McpAlwaysAllow } from '#lib/stores/settings/types.ts';
 import { createApprovalQueue, type PromptOrigin } from '#lib/stores/approvalQueue.svelte.ts';
 
 export type McpApprovalChoice = 'allow_once' | 'allow_always' | 'deny';
@@ -65,7 +68,11 @@ export function resolveMcpApproval(choice: McpApprovalChoice): void {
 	queue.resolve(choice);
 }
 
-const ALWAYS_KEY = 'haruspex.mcp.alwaysAllow';
+/**
+ * Where "always" decisions were kept before they moved into settings. Read
+ * once, moved, and removed (`adoptStoredApprovals`).
+ */
+const LEGACY_ALWAYS_KEY = 'haruspex.mcp.alwaysAllow';
 
 /**
  * Written as an escape, not a literal: a raw NUL byte in source is invisible in
@@ -73,32 +80,34 @@ const ALWAYS_KEY = 'haruspex.mcp.alwaysAllow';
  */
 const PAIR_SEP = '\u0000';
 
-function pairKey(serverId: string, toolName: string): string {
-	return `${serverId}${PAIR_SEP}${toolName}`;
+// Kept in settings (Settings → MCP servers), not the window's storage: a turn
+// core runs without the window reads the same list (`tools::mcp` in
+// haruspex-core), so a tool allowed here doesn't ask again there.
+// A malformed entry is dropped, so the user is asked again.
+const allowed = (): McpAlwaysAllow[] =>
+	(getSettings().integrations.mcp.alwaysAllow ?? []).filter(
+		(a) => typeof a?.serverId === 'string' && typeof a?.toolName === 'string'
+	);
+
+function saveAllowed(alwaysAllow: McpAlwaysAllow[]): void {
+	const settings = getSettings();
+	commit({
+		...settings,
+		integrations: {
+			...settings.integrations,
+			mcp: { ...settings.integrations.mcp, alwaysAllow }
+		}
+	});
 }
 
-// A plain array rather than a Set: this is persisted, non-reactive data read a
-// handful of times per turn, and a Set living in a `.svelte.ts` module reads as
-// reactive state that it is not.
-// A corrupt store means "nothing is pre-approved", which is the safe reading:
-// the user gets asked again rather than silently not asked. Failing to store
-// it costs a re-prompt.
-const loadAlways = (): string[] =>
-	loadJson(
-		ALWAYS_KEY,
-		(v) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : null),
-		[]
-	);
-const saveAlways = (keys: string[]): void => void saveJson(ALWAYS_KEY, keys);
-
 export function isAlwaysAllowed(serverId: string, toolName: string): boolean {
-	return loadAlways().includes(pairKey(serverId, toolName));
+	return allowed().some((a) => a.serverId === serverId && a.toolName === toolName);
 }
 
 export function rememberAlwaysAllow(serverId: string, toolName: string): void {
-	const key = pairKey(serverId, toolName);
-	const keys = loadAlways();
-	if (!keys.includes(key)) saveAlways([...keys, key]);
+	// Remote control can't change integrations; there it is Allow once.
+	if (!isTauriRuntime() || isAlwaysAllowed(serverId, toolName)) return;
+	saveAllowed([...allowed(), { serverId, toolName }]);
 }
 
 /**
@@ -107,15 +116,35 @@ export function rememberAlwaysAllow(serverId: string, toolName: string): void {
  * toolset must not inherit approvals the user gave the old one.
  */
 export function forgetServerApprovals(serverId: string): void {
-	const prefix = `${serverId}${PAIR_SEP}`;
-	const keys = loadAlways();
-	const kept = keys.filter((key) => !key.startsWith(prefix));
-	if (kept.length !== keys.length) saveAlways(kept);
+	const kept = allowed().filter((a) => a.serverId !== serverId);
+	if (kept.length !== allowed().length) saveAllowed(kept);
 }
 
 /** Drop every remembered approval. Exposed for Settings and for tests. */
 export function forgetAllApprovals(): void {
-	saveAlways([]);
+	if (allowed().length > 0) saveAllowed([]);
+}
+
+/**
+ * Move "always" decisions this window kept in its own storage into settings,
+ * once settings have loaded. A corrupt entry is dropped: the user is asked
+ * again rather than not asked.
+ */
+export function adoptStoredApprovals(): void {
+	const legacy = loadJson<string[]>(
+		LEGACY_ALWAYS_KEY,
+		(v) => (Array.isArray(v) ? v.filter((k): k is string => typeof k === 'string') : null),
+		[]
+	);
+	if (legacy.length === 0) return;
+	const moved = legacy.flatMap((key) => {
+		const [serverId, toolName] = key.split(PAIR_SEP);
+		return serverId && toolName && !isAlwaysAllowed(serverId, toolName)
+			? [{ serverId, toolName }]
+			: [];
+	});
+	if (moved.length > 0) saveAllowed([...allowed(), ...moved]);
+	forgetItem(LEGACY_ALWAYS_KEY);
 }
 
 /**

@@ -1,113 +1,154 @@
 //! Bridges connected [`McpSupervisor`] servers into `haruspex_core::tools::ToolRegistry`.
+//!
+//! Core decides how a call runs (`haruspex_core::tools::mcp`); this keeps what
+//! it needs to know about each server's tools and makes the round trips.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use haruspex_core::tools::{McpToolBridge, ToolDefinition, ToolOutput};
-use serde_json::Value;
+use haruspex_core::tools::mcp::{
+    offered_description, McpInputRequest, McpRound, McpToolBridge, McpToolInfo,
+};
+use haruspex_core::tools::ToolDefinition;
+use serde_json::{Map, Value};
 
 use super::types::{McpCallOutcome, McpToolDescriptor};
 use super::McpSupervisor;
 
-/// Caches discovered MCP tool schemas per server and routes `mcp__<server>__<tool>`
+/// One server's tools: as the model is offered them, and as core runs them.
+struct ServerTools {
+    offered: Vec<ToolDefinition>,
+    by_name: HashMap<String, McpToolInfo>,
+}
+
+/// Caches discovered MCP tools per server and routes `mcp__<server>__<tool>`
 /// calls from `haruspex-core` turns directly to [`McpSupervisor`] (no `AppHandle` needed).
 pub struct SupervisorMcpBridge {
     supervisor: McpSupervisor,
-    tools_by_server: RwLock<BTreeMap<String, Vec<ToolDefinition>>>,
+    servers: RwLock<BTreeMap<String, ServerTools>>,
 }
 
 impl SupervisorMcpBridge {
     pub fn new(supervisor: McpSupervisor) -> Arc<Self> {
         Arc::new(Self {
             supervisor,
-            tools_by_server: RwLock::new(BTreeMap::new()),
+            servers: RwLock::new(BTreeMap::new()),
         })
     }
 
-    pub fn set_server_tools(&self, server_id: &str, descriptors: &[McpToolDescriptor]) {
-        let defs: Vec<ToolDefinition> = descriptors
-            .iter()
-            .map(|d| {
-                let prefixed = format!("mcp__{}__{}", server_id, d.name);
-                let desc = d
-                    .description
-                    .as_deref()
-                    .unwrap_or_else(|| d.title.as_deref().unwrap_or(&d.name));
-                ToolDefinition::function(prefixed, desc, d.input_schema.clone())
-            })
-            .collect();
-        if let Ok(mut guard) = self.tools_by_server.write() {
-            guard.insert(server_id.to_string(), defs);
+    /// Record `server_id`'s tools. `label` is its name in Settings → MCP
+    /// servers; without one the id stands in.
+    pub fn set_server_tools(
+        &self,
+        server_id: &str,
+        label: Option<&str>,
+        descriptors: &[McpToolDescriptor],
+    ) {
+        let label = label
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .unwrap_or(server_id);
+        let mut offered = Vec::new();
+        let mut by_name = HashMap::new();
+        for d in descriptors {
+            let prefixed = format!("mcp__{server_id}__{}", d.name);
+            let description = d.description.as_deref().or(d.title.as_deref());
+            offered.push(ToolDefinition::function(
+                prefixed.clone(),
+                offered_description(description, &d.name, label),
+                d.input_schema.clone(),
+            ));
+            by_name.insert(
+                prefixed,
+                McpToolInfo {
+                    server_id: server_id.to_string(),
+                    server_label: label.to_string(),
+                    tool_name: d.name.clone(),
+                    title: d.title.clone(),
+                    description: d.description.clone(),
+                    read_only: d
+                        .annotations
+                        .as_ref()
+                        .and_then(|a| a.read_only_hint)
+                        .unwrap_or(false),
+                    input_schema: d.input_schema.clone(),
+                },
+            );
+        }
+        if let Ok(mut guard) = self.servers.write() {
+            guard.insert(server_id.to_string(), ServerTools { offered, by_name });
         }
     }
 
     pub fn clear_server(&self, server_id: &str) {
-        if let Ok(mut guard) = self.tools_by_server.write() {
+        if let Ok(mut guard) = self.servers.write() {
             guard.remove(server_id);
         }
     }
 }
 
-fn format_mcp_content(content: &Value, structured: Option<&Value>) -> String {
-    if let Some(arr) = content.as_array() {
-        let parts: Vec<String> = arr
-            .iter()
-            .map(|item| {
-                item.get("text")
-                    .and_then(Value::as_str)
-                    .map(String::from)
-                    .unwrap_or_else(|| item.to_string())
-            })
-            .collect();
-        if !parts.is_empty() {
-            return parts.join("\n");
-        }
-    }
-    if let Some(s) = structured {
-        return s.to_string();
-    }
-    content.to_string()
-}
-
 #[async_trait]
 impl McpToolBridge for SupervisorMcpBridge {
     fn list_tools_sync(&self) -> Vec<ToolDefinition> {
-        self.tools_by_server
+        self.servers
             .read()
-            .map(|g| g.values().flat_map(|v| v.iter().cloned()).collect())
+            .map(|g| g.values().flat_map(|s| s.offered.iter().cloned()).collect())
             .unwrap_or_default()
     }
 
-    async fn call_tool(&self, prefixed_name: &str, args: Value) -> ToolOutput {
-        let Some(rest) = prefixed_name.strip_prefix("mcp__") else {
-            return ToolOutput::err(format!("Invalid MCP tool name '{prefixed_name}'"));
-        };
-        let Some((server_id, tool_name)) = rest.split_once("__") else {
-            return ToolOutput::err(format!("Invalid MCP tool name '{prefixed_name}'"));
-        };
-        let arguments = args.as_object().cloned();
-        match self
+    fn tool_info(&self, prefixed_name: &str) -> Option<McpToolInfo> {
+        let server_id = prefixed_name.strip_prefix("mcp__")?.split_once("__")?.0;
+        self.servers
+            .read()
+            .ok()?
+            .get(server_id)?
+            .by_name
+            .get(prefixed_name)
+            .cloned()
+    }
+
+    async fn call_round(
+        &self,
+        server_id: &str,
+        tool_name: &str,
+        args: Value,
+        input_responses: Option<Map<String, Value>>,
+        request_state: Option<String>,
+    ) -> Result<McpRound, String> {
+        let outcome = self
             .supervisor
-            .call_tool(server_id, tool_name, arguments, None, None)
-            .await
-        {
-            Ok(McpCallOutcome::Complete {
+            .call_tool(
+                server_id,
+                tool_name,
+                args.as_object().cloned(),
+                input_responses.map(|m| m.into_iter().collect()),
+                request_state,
+            )
+            .await?;
+        Ok(match outcome {
+            McpCallOutcome::Complete {
                 content,
                 structured_content,
                 is_error,
-            }) => {
-                let text = format_mcp_content(&content, structured_content.as_ref());
-                if is_error {
-                    ToolOutput::err(text)
-                } else {
-                    ToolOutput::ok(text)
-                }
-            }
-            Ok(McpCallOutcome::InputRequired { .. }) => ToolOutput::err(
-                "MCP tool requested interactive input, which is not yet supported in core turns.",
-            ),
-            Err(e) => ToolOutput::err(format!("MCP tool error: {e}")),
-        }
+            } => McpRound::Complete {
+                content,
+                structured: structured_content,
+                is_error,
+            },
+            McpCallOutcome::InputRequired {
+                requests,
+                request_state,
+            } => McpRound::InputRequired {
+                requests: requests
+                    .into_iter()
+                    .map(|r| McpInputRequest {
+                        key: r.key,
+                        payload: r.payload,
+                    })
+                    .collect(),
+                request_state,
+            },
+        })
     }
 }

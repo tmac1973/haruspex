@@ -235,7 +235,8 @@ function loadIntegrations(raw: unknown): IntegrationsConfig {
 				...server,
 				addonProjects: server.addonProjects ?? [],
 				access: { ...DEFAULT_MCP_ACCESS, ...(server.access ?? {}) }
-			}))
+			})),
+			alwaysAllow: parsed.mcp?.alwaysAllow ?? []
 		},
 		dav: { accounts: parsed.dav?.accounts ?? [] }
 	};
