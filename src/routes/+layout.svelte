@@ -289,9 +289,7 @@
 		})();
 	});
 
-	onMount(() => {
-		if (!isCoreCutoverActive()) void startEngine();
-	});
+	onMount(() => void startEngine());
 	onMount(() => void initWebviewExecutor());
 	onMount(() => {
 		if (!isTauriRuntime()) {

@@ -279,10 +279,12 @@ impl NativeTool for FsEditTextTool {
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "File path to edit" },
-                    "old_text": { "type": "string", "description": "Exact text to replace" },
-                    "new_text": { "type": "string", "description": "Replacement text" }
+                    "old_str": { "type": "string", "description": "Exact text to replace" },
+                    "new_str": { "type": "string", "description": "Replacement text" },
+                    "old_text": { "type": "string", "description": "Alias for old_str" },
+                    "new_text": { "type": "string", "description": "Alias for new_str" }
                 },
-                "required": ["path", "old_text", "new_text"]
+                "required": ["path"]
             }),
         )
     }
@@ -302,13 +304,21 @@ impl NativeTool for FsEditTextTool {
             Some(p) => p,
             None => return ToolOutput::err("Error: missing required argument 'path'"),
         };
-        let old_text = match args.get("old_text").and_then(|v| v.as_str()) {
+        let old_text = match args
+            .get("old_str")
+            .or_else(|| args.get("old_text"))
+            .and_then(|v| v.as_str())
+        {
             Some(s) => s,
-            None => return ToolOutput::err("Error: missing required argument 'old_text'"),
+            None => return ToolOutput::err("Error: missing required argument 'old_str'"),
         };
-        let new_text = match args.get("new_text").and_then(|v| v.as_str()) {
+        let new_text = match args
+            .get("new_str")
+            .or_else(|| args.get("new_text"))
+            .and_then(|v| v.as_str())
+        {
             Some(s) => s,
-            None => return ToolOutput::err("Error: missing required argument 'new_text'"),
+            None => return ToolOutput::err("Error: missing required argument 'new_str'"),
         };
         let path = match resolve_path(path_str, ctx.workdir.as_deref()) {
             Ok(p) => p,
@@ -326,7 +336,7 @@ impl NativeTool for FsEditTextTool {
         }
         let updated = existing.replacen(old_text, new_text, 1);
         match tokio::fs::write(&path, updated.as_bytes()).await {
-            Ok(()) => ToolOutput::ok(format!("Updated {}", path.display())),
+            Ok(()) => ToolOutput::ok(format!("Edited {path_str}")),
             Err(e) => ToolOutput::err(format!("Error writing {}: {e}", path.display())),
         }
     }

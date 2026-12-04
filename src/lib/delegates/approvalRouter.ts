@@ -98,19 +98,34 @@ async function routeMemoryApproval(
 	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied memory write' } };
 }
 
-async function routeSkillApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+export async function routeCoreReviewEditor(
+	payload: Record<string, unknown>
+): Promise<{ accepted: boolean; payload: Record<string, unknown> }> {
 	const inner = record(payload.payload);
+	let savedText = str(inner, 'text', str(payload, 'detail'));
 	const res = await askSkillApproval({
 		kind: str(inner, 'kind') === 'agentsMd' ? 'agentsMd' : 'skill',
 		update: Boolean(inner.update),
 		name: str(inner, 'name', str(payload, 'title', 'skill')),
 		dir: str(inner, 'dir'),
 		project: Boolean(inner.project),
-		text: str(inner, 'text', str(payload, 'detail')),
+		text: savedText,
 		current: typeof inner.current === 'string' ? inner.current : null,
-		save: async () => {}
+		save: async (edited) => {
+			savedText = edited;
+		}
 	});
-	return res.kind === 'saved' ? 'approved' : { denied: { reason: res.reason } };
+	return {
+		accepted: res.kind === 'saved',
+		payload: res.kind === 'saved' ? { text: savedText } : { reason: res.reason }
+	};
+}
+
+async function routeSkillApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+	const res = await routeCoreReviewEditor(payload);
+	return res.accepted
+		? 'approved'
+		: { denied: { reason: str(res.payload, 'reason', 'User denied skill write') } };
 }
 
 export async function routeCoreApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {

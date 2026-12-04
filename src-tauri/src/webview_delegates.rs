@@ -12,7 +12,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
 use haruspex_core::inference::CancellationToken;
@@ -197,12 +197,34 @@ impl WebViewInteractionDelegate {
             .lock_or_recover()
             .insert(request_id.clone(), tx);
 
+        let target_window = payload
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .and_then(|sid| {
+                let detached = format!("code-{sid}");
+                if self.app.get_webview_window(&detached).is_some() {
+                    Some(detached)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                if self.app.get_webview_window("main").is_some() {
+                    Some("main".into())
+                } else {
+                    None
+                }
+            });
         let ev = InteractionEventPayload {
             request_id: request_id.clone(),
             kind: kind.to_string(),
             payload,
         };
-        if let Err(e) = self.app.emit("core://interaction-request", ev) {
+        let emit_res = match target_window {
+            Some(label) => self.app.emit_to(label, "core://interaction-request", ev),
+            None => self.app.emit("core://interaction-request", ev),
+        };
+        if let Err(e) = emit_res {
             self.pending.lock_or_recover().remove(&request_id);
             return Err(format!("Failed to emit interaction request: {e}"));
         }

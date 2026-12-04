@@ -431,9 +431,11 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         // For `internet` and `lan`, run a host-side policy-enforcing HTTP/HTTPS CONNECT
         // proxy so normal Python HTTP/HTTPS calls work while blocking raw-socket bypasses
         // and forbidden destinations (loopback/localhost, and LAN in `internet` mode).
+        #[cfg(unix)]
         let use_os_sandbox = self.cfg.command_wrapper.is_some();
         let isolate_network = !matches!(net_mode, PythonNetMode::All);
         let mut _proxy_guard: Option<PythonNetProxy> = None;
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut proxy_preamble = String::new();
         let mut direct_proxy_url: Option<String> = None;
 

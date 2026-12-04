@@ -415,7 +415,7 @@ async fn execute_run_task(
             if let Err(e) = output.persist(&core.db, run_id) {
                 log::warn!("jobs: failed to persist run {run_id} result: {e}");
             }
-            if job.job_type != "audit" {
+            if job.job_type != "audit" && job.job_type != "research" {
                 let step_out = if output.markdown.trim().is_empty() {
                     output.summary.as_str()
                 } else {

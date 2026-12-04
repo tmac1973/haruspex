@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
+use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 /// Compact entry for the skills section of the system prompt.
@@ -227,6 +227,33 @@ impl NativeTool for ReadSkillFileTool {
     }
 }
 
+fn render_skill_markdown(name: &str, args: &Value) -> Option<String> {
+    if let Some(content) = args.get("content").and_then(|v| v.as_str()) {
+        return Some(content.to_string());
+    }
+    let body = args.get("body").and_then(|v| v.as_str())?;
+    let desc = args
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    Some(format!(
+        "---\nname: {name}\ndescription: {desc}\n---\n\n{}\n",
+        body.trim()
+    ))
+}
+
+fn is_project_scope(args: &Value) -> bool {
+    args.get("where")
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("project"))
+        .unwrap_or_else(|| {
+            args.get("project")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        })
+}
+
 async fn write_skill_approved(
     data_dir: &Path,
     ctx: &ToolExecContext,
@@ -243,7 +270,7 @@ async fn write_skill_approved(
         let Some(wd) = ctx.workdir.as_deref() else {
             return ToolOutput::err("Error: project skill requires an active workspace folder");
         };
-        wd.join(".haruspex").join("skills")
+        wd.join(".agents").join("skills")
     } else {
         data_dir.join("skills")
     };
@@ -253,18 +280,12 @@ async fn write_skill_approved(
     if update && current.is_none() {
         return ToolOutput::err(format!("Error: skill '{valid}' does not exist to update"));
     }
-    let decision = ctx
+    let review = ctx
         .interaction
-        .request_approval(
-            ApprovalRequest {
+        .open_review_editor(
+            ReviewEditorRequest {
                 session_id: ctx.session_id.clone(),
                 kind: "skill".into(),
-                title: if update {
-                    format!("Update skill '{valid}'")
-                } else {
-                    format!("Create skill '{valid}'")
-                },
-                detail: content.to_string(),
                 payload: json!({
                     "kind": "skill",
                     "update": update,
@@ -278,24 +299,24 @@ async fn write_skill_approved(
             ctx.cancel.clone(),
         )
         .await;
-    match decision {
-        Ok(ApprovalDecision::Approved) => {}
-        Ok(ApprovalDecision::Denied { reason }) => {
-            return ToolOutput::err(format!(
-                "Error: user declined skill write ({})",
-                reason.unwrap_or_else(|| "denied".into())
-            ));
-        }
-        Ok(ApprovalDecision::TimedOut) => {
-            return ToolOutput::err("Error: skill write approval timed out");
-        }
+    let final_text = match review {
+        Ok(resp) if resp.accepted => resp
+            .payload
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| content.to_string()),
+        Ok(_) => return ToolOutput::err("The user declined, and nothing was saved."),
         Err(e) => return ToolOutput::err(format!("Error: {e}")),
-    }
+    };
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return ToolOutput::err(format!("Error creating skill directory: {e}"));
     }
-    match std::fs::write(&target, content) {
-        Ok(()) => ToolOutput::ok(format!("Saved skill '{valid}' to {}", target.display())),
+    match std::fs::write(&target, final_text) {
+        Ok(()) => ToolOutput::ok(format!(
+            "Saved the \"{valid}\" skill to {}",
+            target.display()
+        )),
         Err(e) => ToolOutput::err(format!("Error writing skill '{valid}': {e}")),
     }
 }
@@ -319,10 +340,13 @@ impl NativeTool for CreateSkillTool {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "content": { "type": "string", "description": "Full SKILL.md markdown content" },
-                    "project": { "type": "boolean", "description": "Store in workspace .haruspex/skills instead of user skills" }
+                    "description": { "type": "string", "description": "Short summary of what the skill does" },
+                    "body": { "type": "string", "description": "Markdown instructions for the skill" },
+                    "content": { "type": "string", "description": "Full SKILL.md markdown content (alternative to description + body)" },
+                    "where": { "type": "string", "enum": ["user", "project"], "description": "'project' saves to .agents/skills/, 'user' saves to user skills" },
+                    "project": { "type": "boolean" }
                 },
-                "required": ["name", "content"]
+                "required": ["name"]
             }),
         )
     }
@@ -341,14 +365,18 @@ impl NativeTool for CreateSkillTool {
         let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'name'");
         };
-        let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
-            return ToolOutput::err("Error: missing required argument 'content'");
+        let Some(content) = render_skill_markdown(name, &args) else {
+            return ToolOutput::err("Error: missing required argument 'body' or 'content'");
         };
-        let project = args
-            .get("project")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        write_skill_approved(&self.data_dir, ctx, name, content, project, false).await
+        write_skill_approved(
+            &self.data_dir,
+            ctx,
+            name,
+            &content,
+            is_project_scope(&args),
+            false,
+        )
+        .await
     }
 }
 
@@ -371,10 +399,13 @@ impl NativeTool for UpdateSkillTool {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
+                    "description": { "type": "string" },
+                    "body": { "type": "string" },
                     "content": { "type": "string" },
+                    "where": { "type": "string", "enum": ["user", "project"] },
                     "project": { "type": "boolean" }
                 },
-                "required": ["name", "content"]
+                "required": ["name"]
             }),
         )
     }
@@ -393,14 +424,18 @@ impl NativeTool for UpdateSkillTool {
         let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'name'");
         };
-        let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
-            return ToolOutput::err("Error: missing required argument 'content'");
+        let Some(content) = render_skill_markdown(name, &args) else {
+            return ToolOutput::err("Error: missing required argument 'body' or 'content'");
         };
-        let project = args
-            .get("project")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        write_skill_approved(&self.data_dir, ctx, name, content, project, true).await
+        write_skill_approved(
+            &self.data_dir,
+            ctx,
+            name,
+            &content,
+            is_project_scope(&args),
+            true,
+        )
+        .await
     }
 }
 
@@ -441,14 +476,12 @@ impl NativeTool for WriteAgentsMdTool {
         };
         let target = wd.join("AGENTS.md");
         let current = std::fs::read_to_string(&target).ok();
-        let decision = ctx
+        let review = ctx
             .interaction
-            .request_approval(
-                ApprovalRequest {
+            .open_review_editor(
+                ReviewEditorRequest {
                     session_id: ctx.session_id.clone(),
                     kind: "skill".into(),
-                    title: "Write AGENTS.md".into(),
-                    detail: content.to_string(),
                     payload: json!({
                         "kind": "agentsMd",
                         "update": current.is_some(),
@@ -462,20 +495,17 @@ impl NativeTool for WriteAgentsMdTool {
                 ctx.cancel.clone(),
             )
             .await;
-        match decision {
-            Ok(ApprovalDecision::Approved) => {}
-            Ok(ApprovalDecision::Denied { reason }) => {
-                return ToolOutput::err(format!(
-                    "Error: user declined AGENTS.md write ({})",
-                    reason.unwrap_or_else(|| "denied".into())
-                ));
-            }
-            Ok(ApprovalDecision::TimedOut) => {
-                return ToolOutput::err("Error: AGENTS.md approval timed out");
-            }
+        let final_text = match review {
+            Ok(resp) if resp.accepted => resp
+                .payload
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| content.to_string()),
+            Ok(_) => return ToolOutput::err("The user declined, and nothing was saved."),
             Err(e) => return ToolOutput::err(format!("Error: {e}")),
-        }
-        match std::fs::write(&target, content) {
+        };
+        match std::fs::write(&target, final_text) {
             Ok(()) => ToolOutput::ok(format!("Wrote {}", target.display())),
             Err(e) => ToolOutput::err(format!("Error writing AGENTS.md: {e}")),
         }

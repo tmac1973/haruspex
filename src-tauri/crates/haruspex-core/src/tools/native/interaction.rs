@@ -230,8 +230,10 @@ pub async fn execute_shell_command(
     };
 
     let live_pty = pty_executor.zip(ctx.session_id.parse::<u32>().ok());
+    let is_code_turn = ctx.turn_id.starts_with("code-turn-");
     let needs_approval = match &live_pty {
         Some(_) => is_risky_shell_command(&cmd),
+        None if is_code_turn => is_risky_shell_command(&cmd),
         None => true,
     };
 
@@ -241,7 +243,11 @@ pub async fn execute_shell_command(
             .request_approval(
                 ApprovalRequest {
                     session_id: ctx.session_id.clone(),
-                    kind: "shell_command".into(),
+                    kind: if is_code_turn {
+                        "command".into()
+                    } else {
+                        "shell_command".into()
+                    },
                     title: "Run shell command".into(),
                     detail: cmd.clone(),
                     payload: json!({ "command": cmd }),
@@ -254,7 +260,7 @@ pub async fn execute_shell_command(
             Ok(ApprovalDecision::Approved) => {}
             Ok(ApprovalDecision::Denied { reason }) => {
                 return ToolOutput::err(format!(
-                    "Command denied by user{}",
+                    "Command denied by the user{}",
                     reason.map(|r| format!(": {r}")).unwrap_or_default()
                 ));
             }
@@ -325,18 +331,18 @@ pub async fn execute_shell_command(
             let scrubbed = ctx.redactor.redact(&combined);
             let truncated =
                 crate::text_util::truncate_with_note(&scrubbed, 16_000).unwrap_or(scrubbed);
+            let code = output.status.code().unwrap_or(-1);
             if output.status.success() {
                 ToolOutput::ok(if truncated.is_empty() {
-                    "(no output)".into()
+                    format!("Exit code: {code}")
                 } else {
-                    truncated
+                    format!("Exit code: {code}\n{truncated}")
                 })
             } else {
-                let code = output.status.code().unwrap_or(-1);
                 ToolOutput::err(if truncated.is_empty() {
-                    format!("Command exited with code {code}")
+                    format!("Exit code: {code}")
                 } else {
-                    format!("Command exited with code {code}:\n{truncated}")
+                    format!("Exit code: {code}\n{truncated}")
                 })
             }
         }

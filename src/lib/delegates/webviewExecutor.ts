@@ -8,7 +8,8 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import {
 	routeCoreApproval,
 	routeCoreCheckpoint,
-	routeCoreFileConflict
+	routeCoreFileConflict,
+	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
@@ -162,6 +163,15 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
 				requestId: req.requestId,
 				ok: true,
 				payload: decision
+			});
+			return;
+		}
+		if (req.kind === 'open_review_editor') {
+			const reply = await routeCoreReviewEditor(req.payload);
+			await rpc.core_interaction_reply({
+				requestId: req.requestId,
+				ok: true,
+				payload: reply
 			});
 			return;
 		}

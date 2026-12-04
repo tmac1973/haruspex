@@ -379,7 +379,7 @@ impl ToolRegistry {
                     }
                     Ok(crate::tools::delegates::ApprovalDecision::Denied { reason }) => {
                         ToolOutput::err(format!(
-                            "Error: MCP tool '{name}' denied by user ({})",
+                            "The user declined to run MCP tool '{name}' ({})",
                             reason.unwrap_or_else(|| "denied".into())
                         ))
                     }

@@ -22,6 +22,7 @@ import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkp
 import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { shellProject } from '#lib/skills/project.ts';
 
 export interface CoreSessionTurnState {
 	busy: boolean;
@@ -188,6 +189,56 @@ export class CoreShellCodeDriver {
 	}
 }
 
+function appendCoreCodeResult(
+	host: {
+		searchSteps?: SearchStep[];
+		messageSteps?: Record<number, SearchStep[]>;
+		messages: Array<{
+			role: string;
+			content: unknown;
+			tool_calls?: unknown[];
+			tool_call_id?: string;
+		}>;
+	},
+	streamed: string
+): void {
+	const done = (host.searchSteps ?? []).filter((st) => st.status === 'done');
+	const appended: Array<{
+		role: string;
+		content: unknown;
+		tool_calls?: unknown[];
+		tool_call_id?: string;
+	}> = [];
+	if (done.length > 0) {
+		appended.push({
+			role: 'assistant',
+			content: '',
+			tool_calls: done.map((st, idx) => ({
+				id: st.id || `call_${idx}`,
+				type: 'function',
+				function: { name: st.toolName, arguments: '{}' }
+			}))
+		});
+		for (let idx = 0; idx < done.length; idx++) {
+			const st = done[idx];
+			appended.push({
+				role: 'tool',
+				tool_call_id: st.id || `call_${idx}`,
+				content: st.result ?? ''
+			});
+		}
+	}
+	if (streamed || appended.length > 0) {
+		const finalIdx = host.messages.length + appended.length;
+		if (done.length > 0 && host.messageSteps) {
+			host.messageSteps[finalIdx] = done;
+		}
+		host.searchSteps = [];
+		if (streamed) appended.push({ role: 'assistant', content: streamed });
+		host.messages = [...host.messages, ...appended];
+	}
+}
+
 export async function runLiveCoreCodeTurn(
 	host: {
 		id: string;
@@ -201,10 +252,19 @@ export async function runLiveCoreCodeTurn(
 		checkpointGate?: {
 			prompt(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision>;
 		};
-		messages: Array<{ role: string; content: unknown }>;
+		messages: Array<{
+			role: string;
+			content: unknown;
+			tool_calls?: unknown[];
+			tool_call_id?: string;
+		}>;
 	},
 	signal: AbortSignal
 ): Promise<void> {
+	// Ask the user to trust any repo AGENTS.md / project skills before starting the turn.
+	await shellProject(host.root).catch(() => null);
+	if (signal.aborted) return;
+
 	const last = host.messages.at(-1);
 	const content = last && typeof last.content === 'string' ? last.content : '';
 	const history = host.messages
@@ -259,12 +319,5 @@ export async function runLiveCoreCodeTurn(
 	} finally {
 		unregisterCheckpoint();
 	}
-	if (streamed) {
-		if (host.searchSteps && host.messageSteps) {
-			const done = host.searchSteps.filter((st) => st.status === 'done');
-			if (done.length > 0) host.messageSteps[host.messages.length] = done;
-			host.searchSteps = [];
-		}
-		host.messages = [...host.messages, { role: 'assistant', content: streamed }];
-	}
+	appendCoreCodeResult(host, streamed);
 }
