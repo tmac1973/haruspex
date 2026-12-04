@@ -18,6 +18,7 @@ pub mod file_util;
 pub mod gguf;
 pub mod guide;
 pub mod hash_util;
+pub mod host_util;
 pub mod http_api;
 pub mod inference;
 pub mod inference_queue;
