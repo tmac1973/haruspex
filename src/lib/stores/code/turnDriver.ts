@@ -15,6 +15,7 @@ import { takeNotices } from '#lib/tasks/notices.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta, type SessionHelperConfig } from '#lib/code/db.ts';
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import { runCodeTurn, type CodeTurnResult } from '#lib/code/runCodeTurn.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
@@ -95,6 +96,20 @@ function resolveFirstTurnName(
 	return trimmed && !isSlashCommand(trimmed) ? trimmed : null;
 }
 
+function trySteerRunningCode(host: CodeSessionHost, text: string, images: string[]): boolean {
+	if (host.pauseCheckpoint) {
+		host.checkpointGate.resolve({ action: 'continue', steering: { text, images } });
+		return true;
+	}
+	if (!host.busy) return false;
+	if (isCoreCutoverActive()) {
+		void rpc.code_steer_turn({ sessionId: host.id, message: text }).catch(() => {});
+	} else {
+		host.steering = [...host.steering, { text, images }];
+	}
+	return true;
+}
+
 /** Send a message or queue it as steering while a turn runs. */
 export async function sendToSession(
 	host: CodeSessionHost,
@@ -105,14 +120,7 @@ export async function sendToSession(
 	const images = opts.images ?? [];
 	if (host.closed || (!trimmed && images.length === 0)) return;
 	host.remote = opts.remote ?? false;
-	if (host.pauseCheckpoint) {
-		host.checkpointGate.resolve({ action: 'continue', steering: { text: trimmed, images } });
-		return;
-	}
-	if (host.busy) {
-		host.steering = [...host.steering, { text: trimmed, images }];
-		return;
-	}
+	if (trySteerRunningCode(host, trimmed, images)) return;
 	if (host.folderMissing) {
 		giveBack(host, trimmed, images);
 		return;

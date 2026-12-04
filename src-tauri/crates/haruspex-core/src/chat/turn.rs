@@ -7,17 +7,84 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
-use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::agent::{
+    AgentTurnConfig, ChatMessage, ImageUrlPart, MessageContent, MessageContentPart,
+};
 use crate::chat::steering::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::db::MessageInput;
 use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler};
 use crate::prompts::{build_chat_system_prompt, ChatPromptContext};
+use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
+
+const MULTIMODAL_PREFIX: &str = "\u{0000}MM\u{0000}";
+
+/// Decode a message content string persisted in SQLite (`\x00MM\x00{json}` for
+/// multimodal image+text messages, or plain UTF-8 text).
+pub fn decode_stored_message_content(raw: &str) -> MessageContent {
+    let Some(json_str) = raw.strip_prefix(MULTIMODAL_PREFIX) else {
+        return MessageContent::Text(raw.to_string());
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
+        return MessageContent::Text(raw.to_string());
+    };
+    if let Some(arr) = val.as_array() {
+        let mut parts = Vec::with_capacity(arr.len());
+        for item in arr {
+            match item.get("type").and_then(|v| v.as_str()) {
+                Some("text") => {
+                    if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
+                        parts.push(MessageContentPart::Text {
+                            text: t.to_string(),
+                        });
+                    }
+                }
+                Some("image_url") => {
+                    if let Some(url) = item
+                        .get("image_url")
+                        .and_then(|o| o.get("url"))
+                        .and_then(|v| v.as_str())
+                    {
+                        parts.push(MessageContentPart::ImageUrl {
+                            image_url: ImageUrlPart {
+                                url: url.to_string(),
+                            },
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !parts.is_empty() {
+            return MessageContent::Parts(parts);
+        }
+    }
+    MessageContent::Text(raw.to_string())
+}
+
+/// Encode text + optional image URLs into the SQLite storage representation
+/// matching the frontend's `\x00MM\x00[...]` multimodal format.
+pub fn encode_stored_message_content(text: &str, images: &[String]) -> String {
+    if images.is_empty() {
+        return text.to_string();
+    }
+    let mut parts = Vec::with_capacity(images.len() + 1);
+    if !text.is_empty() {
+        parts.push(serde_json::json!({ "type": "text", "text": text }));
+    }
+    for url in images {
+        parts.push(serde_json::json!({ "type": "image_url", "image_url": { "url": url } }));
+    }
+    format!(
+        "{MULTIMODAL_PREFIX}{}",
+        serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
+    )
+}
 
 /// Request payload for starting a Chat turn in `haruspex-core`.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -38,6 +105,15 @@ pub struct ChatSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub custom_instructions: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_iterations: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub deep_research: Option<bool>,
 }
 
 /// Immediate acknowledgement returned by `chat_send_turn` / `notebook_chat_send`.
@@ -47,6 +123,41 @@ pub struct ChatSendTurnRequest {
 pub struct ChatTurnAck {
     pub conversation_id: String,
     pub turn_id: String,
+}
+
+/// Request for a one-shot non-persisted core LLM turn (draft replies, memory
+/// dedupe/tidy, Code session title generation).
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreEphemeralTurnRequest {
+    pub system_prompt: String,
+    pub user_message: String,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub thinking_enabled: Option<bool>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_iterations: Option<u32>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub force_final_tool: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable, type = "Array<Record<string, unknown>> | null")]
+    pub override_tools: Option<Vec<serde_json::Value>>,
+}
+
+/// Result of a one-shot core ephemeral turn.
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreEphemeralTurnResponse {
+    pub final_text: String,
+    #[ts(optional = nullable, type = "Record<string, unknown> | null")]
+    pub forced_tool_args: Option<serde_json::Value>,
 }
 
 /// Orchestrates Chat and Notebook turns backed by [`HaruspexCore`].
@@ -107,13 +218,18 @@ impl ChatTurnService {
         tool_allowlist: Option<Vec<String>>,
     ) -> Result<ChatTurnAck, String> {
         let conv_id = req.conversation_id.clone();
+        let images = req.images.clone().unwrap_or_default();
+        let stored_user_content = encode_stored_message_content(&req.content, &images);
         // Ensure conversation exists before saving the user message, avoiding
         // duplicate user rows when the caller already persisted the turn.
         let already_saved = match self.core.db.get_conversation(&conv_id) {
             Ok(existing) => existing
                 .messages
                 .last()
-                .map(|m| m.role == "user" && m.content == req.content)
+                .map(|m| {
+                    m.role == "user"
+                        && (m.content == stored_user_content || m.content == req.content)
+                })
                 .unwrap_or(false),
             Err(_) => {
                 let title: String = req.content.chars().take(60).collect();
@@ -124,15 +240,48 @@ impl ChatTurnService {
         if !already_saved {
             self.core
                 .db
-                .save_message(&conv_id, "user", &req.content, None, None, None)?;
+                .save_message(&conv_id, "user", &stored_user_content, None, None, None)?;
         }
 
         let turn_id = format!("turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&conv_id, turn_id.clone());
 
         let descriptor = self.resolve_descriptor();
-        let memories =
-            recall_memories_for_turn(&self.core.db, &req.content, descriptor.context_size);
+        let global_mem_enabled = get_section_value(&self.core.db, SettingsSection::Integrations)
+            .ok()
+            .flatten()
+            .and_then(|v| v.get("memoryEnabled").and_then(|b| b.as_bool()))
+            .unwrap_or(true);
+        let conv_mem_enabled = self
+            .core
+            .db
+            .get_memory_cursor(&conv_id)
+            .map(|c| c.memory_enabled)
+            .unwrap_or(true);
+        let mem_enabled = global_mem_enabled && conv_mem_enabled;
+
+        let memories = if mem_enabled {
+            recall_memories_for_turn(&self.core.db, &req.content, descriptor.context_size)
+        } else {
+            Vec::new()
+        };
+
+        let custom_instructions = req
+            .custom_instructions
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                get_section_value(&self.core.db, SettingsSection::Inference)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| {
+                        v.get("customSystemPrompt")
+                            .and_then(|s| s.as_str())
+                            .map(String::from)
+                    })
+                    .filter(|s| !s.trim().is_empty())
+            });
+
         let deferred_families: Vec<String> = self
             .core
             .tools
@@ -145,7 +294,7 @@ impl ChatTurnService {
             workdir: req.workdir.clone(),
             deferred_families,
             memories,
-            custom_instructions: req.custom_instructions.clone(),
+            custom_instructions,
         });
 
         let conv = self.core.db.get_conversation(&conv_id)?;
@@ -154,7 +303,7 @@ impl ChatTurnService {
             .iter()
             .map(|m| ChatMessage {
                 role: m.role.clone(),
-                content: m.content.clone().into(),
+                content: decode_stored_message_content(&m.content),
                 tool_calls: None,
                 tool_call_id: m.tool_call_id.clone(),
                 reasoning_details: None,
@@ -173,6 +322,24 @@ impl ChatTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
+        if let Some(max_it) = req.max_iterations {
+            cfg.max_iterations = max_it.clamp(1, 200);
+        } else if req.deep_research.unwrap_or(false) {
+            cfg.max_iterations = 40;
+        } else if let Some(ui) = get_section_value(&self.core.db, SettingsSection::Ui)
+            .ok()
+            .flatten()
+        {
+            let cap_enabled = ui
+                .get("chatMaxIterationsEnabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if cap_enabled {
+                if let Some(n) = ui.get("chatMaxIterations").and_then(|v| v.as_u64()) {
+                    cfg.max_iterations = (n as u32).clamp(1, 200);
+                }
+            }
+        }
         if let Some(allow) = tool_allowlist {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
@@ -188,16 +355,9 @@ impl ChatTurnService {
         let conv_id_clone = conv_id.clone();
         let user_text = req.content.clone();
         let desc_for_mem = descriptor;
-        let mem_enabled = self
-            .core
-            .db
-            .get_memory_cursor(&conv_id)
-            .map(|c| c.memory_enabled)
-            .unwrap_or(true);
 
-        // Clone scheduler state handle for background spawn.
-        let mem_scheduler = MemoryExtractionScheduler::new();
-        let _ = &self.memory_scheduler;
+        // Share the service-wide scheduler so concurrent turns coalesce extraction per conversation.
+        let mem_scheduler = self.memory_scheduler.clone();
 
         tokio::spawn(async move {
             let result = core
@@ -258,6 +418,9 @@ impl ChatTurnService {
             custom_instructions: Some(format!(
                 "You are assisting the user inside Notebook `{notebook_id}`."
             )),
+            images: None,
+            max_iterations: None,
+            deep_research: None,
         };
         self.send_turn(req, interaction, external)
     }
@@ -333,5 +496,65 @@ impl ChatTurnService {
         }
         self.core.db.replace_messages(conversation_id, &new_msgs)?;
         Ok(summary_text)
+    }
+
+    /// Execute a one-shot non-persisted turn via `HaruspexCore` (replaces TS
+    /// `runEphemeralTurn` for Home draft reply, memory tidy/dedupe, and Code
+    /// session title generation).
+    pub async fn run_ephemeral(
+        &self,
+        req: CoreEphemeralTurnRequest,
+    ) -> Result<CoreEphemeralTurnResponse, String> {
+        let descriptor = self.resolve_descriptor();
+        let turn_id = format!("eph-{}", uuid::Uuid::new_v4());
+        let mut cfg = AgentTurnConfig::new("ephemeral", turn_id, descriptor);
+        cfg.thinking_enabled = req.thinking_enabled.unwrap_or(false);
+        cfg.max_iterations = req.max_iterations.unwrap_or(1).clamp(1, 8);
+        if let Some(mt) = req.max_tokens {
+            cfg.max_response_tokens = mt;
+        }
+        cfg.force_final_tool = req.force_final_tool.clone();
+        if let Some(raw_tools) = req.override_tools {
+            let parsed: Vec<crate::tools::ToolDefinition> = raw_tools
+                .into_iter()
+                .filter_map(|v| serde_json::from_value(v).ok())
+                .collect();
+            if !parsed.is_empty() {
+                cfg.override_tools = Some(parsed);
+            }
+        } else {
+            cfg.tool_allowlist = Some(std::collections::HashSet::new());
+        }
+
+        let res = self
+            .core
+            .run_ephemeral(
+                cfg,
+                req.system_prompt,
+                req.user_message,
+                Arc::new(HeadlessInteractionDelegate),
+                None,
+                CancellationToken::new(),
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let forced_tool_args = req.force_final_tool.as_deref().and_then(|target| {
+            res.messages
+                .iter()
+                .rev()
+                .filter_map(|m| m.tool_calls.as_ref())
+                .flatten()
+                .rev()
+                .find(|tc| tc.function.name == target)
+                .and_then(|tc| {
+                    serde_json::from_str::<serde_json::Value>(&tc.function.arguments).ok()
+                })
+        });
+
+        Ok(CoreEphemeralTurnResponse {
+            final_text: res.final_answer,
+            forced_tool_args,
+        })
     }
 }

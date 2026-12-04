@@ -95,6 +95,7 @@
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
+	import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
@@ -286,7 +287,9 @@
 		})();
 	});
 
-	onMount(() => void startEngine());
+	onMount(() => {
+		if (!isCoreCutoverActive()) void startEngine();
+	});
 	onMount(() => void initWebviewExecutor());
 	onMount(() => {
 		if (!isTauriRuntime()) {
@@ -573,10 +576,10 @@
 		startFetchedCards();
 		// Notebook semantic search's index, when Settings → Notebooks has it on.
 		startNotebookIndexer();
-		// Remote web chat, if Settings has it on. Only the main window does
-		// this: the driver answers a process-wide event, so a second listener
-		// in a detached shell would race it for every guest prompt.
-		void syncRemoteServer();
+		// Remote web chat, if Settings has it on. When core cutover is active,
+		// the unified Owner/Guest HTTP server handles Guest invites on one port,
+		// so we do not start the legacy second guest remote server.
+		if (!isCoreCutoverActive()) void syncRemoteServer();
 		// Settings → Remote control, if it is on. Main window only, like
 		// remote chat: one server for the app.
 		void syncOwnerApi();

@@ -3,4 +3,4 @@
 /**
  * Request payload for starting a Chat turn in `haruspex-core`.
  */
-export type ChatSendTurnRequest = { conversationId: string, content: string, workdir?: string | null, thinkingEnabled?: boolean | null, reasoningEffort?: string | null, customInstructions?: string | null, };
+export type ChatSendTurnRequest = { conversationId: string, content: string, workdir?: string | null, thinkingEnabled?: boolean | null, reasoningEffort?: string | null, customInstructions?: string | null, images?: Array<string> | null, maxIterations?: number | null, deepResearch?: boolean | null, };

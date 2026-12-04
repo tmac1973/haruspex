@@ -85,7 +85,8 @@ describe('CoreShellCodeDriver', () => {
 		await driver.sendCodeTurn({
 			sessionId: 'code-1',
 			repoRoot: '/repo',
-			content: 'fix tests'
+			content: 'fix tests',
+			readOnly: false
 		});
 		expect(await driver.steerCodeTurn('code-1', 'keep it minimal')).toBe(true);
 		expect(await driver.cancelCodeSubtask('sub-1')).toBe(true);

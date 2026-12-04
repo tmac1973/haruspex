@@ -15,7 +15,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::events::{CoreEvent, EventBus};
 use crate::sync_util::LockExt;
-use crate::tools::{ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQuestionRequest};
+use crate::tools::{
+    ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, InteractionDelegate,
+    UserQuestionRequest,
+};
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -157,5 +160,16 @@ impl InteractionDelegate for WebInteractionDelegate {
             .ask_web(&req.session_id, "request_approval", json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid approval reply: {e}"))
+    }
+
+    async fn request_checkpoint(
+        &self,
+        req: CheckpointRequest,
+        cancel: CancellationToken,
+    ) -> Result<CheckpointDecision, String> {
+        let val = self
+            .ask_web(&req.session_id, "request_checkpoint", json!(req), cancel)
+            .await?;
+        serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
     }
 }

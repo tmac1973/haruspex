@@ -114,6 +114,34 @@ impl NativeTool for CaptureScreenTool {
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
         let target = args.get("target").and_then(|v| v.as_str());
+        let decision = ctx
+            .interaction
+            .request_approval(
+                ApprovalRequest {
+                    session_id: ctx.session_id.clone(),
+                    kind: "screen".into(),
+                    title: "Capture screen".into(),
+                    detail: target
+                        .map(|t| format!("Capture screenshot of '{t}'"))
+                        .unwrap_or_else(|| "Capture screenshot of the screen".into()),
+                    payload: json!({ "target": target }),
+                },
+                ctx.cancel.clone(),
+            )
+            .await;
+        match decision {
+            Ok(ApprovalDecision::Approved) => {}
+            Ok(ApprovalDecision::Denied { reason }) => {
+                return ToolOutput::err(format!(
+                    "Error: Screen capture denied by user ({})",
+                    reason.unwrap_or_else(|| "denied".into())
+                ));
+            }
+            Ok(ApprovalDecision::TimedOut) => {
+                return ToolOutput::err("Error: Screen capture approval timed out");
+            }
+            Err(e) => return ToolOutput::err(format!("Error: {e}")),
+        }
         match ctx.screen.capture_screen(target).await {
             Ok(shot) => ToolOutput {
                 content: format!(

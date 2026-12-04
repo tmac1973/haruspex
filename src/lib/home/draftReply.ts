@@ -10,6 +10,8 @@ import { emailCall } from '#lib/agent/tools/email.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { draftStarted, draftFinished } from '#lib/home/draftsInFlight.svelte.ts';
 
 const SYSTEM_PROMPT =
@@ -51,22 +53,37 @@ async function writeDraft(opts: DraftReplyOptions): Promise<EmailDraft> {
 		{ account: opts.account, messageId: opts.messageId },
 		opts.signal
 	);
-	const { finalText } = await withInferenceSlot(
-		// Foreground: the user is waiting for this one.
-		{ consumer: { kind: 'home', label: 'Draft reply' }, signal: opts.signal },
-		(slot) =>
-			runEphemeralTurn({
-				userMessage: draftPrompt(reply, opts.instruction),
-				systemPrompt: SYSTEM_PROMPT,
-				workingDir: null,
-				contextSize: resolveBackendDescriptor().contextSize,
-				interactive: false,
-				toolAllowlist: [],
-				slot,
-				signal: opts.signal,
-				onAssistantDelta: opts.onDelta
-			})
-	);
+	const finalText = isCoreCutoverActive()
+		? await rpc
+				.core_ephemeral_turn({
+					req: {
+						systemPrompt: SYSTEM_PROMPT,
+						userMessage: draftPrompt(reply, opts.instruction),
+						thinkingEnabled: false
+					}
+				})
+				.then((r) => {
+					opts.onDelta(r.finalText);
+					return r.finalText;
+				})
+		: (
+				await withInferenceSlot(
+					// Foreground: the user is waiting for this one.
+					{ consumer: { kind: 'home', label: 'Draft reply' }, signal: opts.signal },
+					(slot) =>
+						runEphemeralTurn({
+							userMessage: draftPrompt(reply, opts.instruction),
+							systemPrompt: SYSTEM_PROMPT,
+							workingDir: null,
+							contextSize: resolveBackendDescriptor().contextSize,
+							interactive: false,
+							toolAllowlist: [],
+							slot,
+							signal: opts.signal,
+							onAssistantDelta: opts.onDelta
+						})
+				)
+			).finalText;
 	return {
 		accountId: opts.account.id,
 		to: reply.to,

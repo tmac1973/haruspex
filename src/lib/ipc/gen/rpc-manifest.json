@@ -444,6 +444,16 @@
       ]
     },
     {
+      "name": "core_ephemeral_turn",
+      "args": "CoreEphemeralTurnArgs",
+      "channel": null,
+      "ret": "CoreEphemeralTurnResponse",
+      "imports": [
+        "CoreEphemeralTurnArgs",
+        "CoreEphemeralTurnResponse"
+      ]
+    },
+    {
       "name": "notebook_chat_send",
       "args": "NotebookChatSendArgs",
       "channel": null,
@@ -507,6 +517,15 @@
       "imports": [
         "ShellSendTurnArgs",
         "ShellTurnAck"
+      ]
+    },
+    {
+      "name": "shell_steer_turn",
+      "args": "CodeSteerTurnArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CodeSteerTurnArgs"
       ]
     },
     {

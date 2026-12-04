@@ -30,9 +30,12 @@ use crate::inference::{InferenceClient, InferenceError, ModelCapabilityTier};
 use crate::inference_queue::InferenceQueue;
 use crate::secrets::SecretRedactor;
 use crate::tools::{
-    ExternalToolDelegate, InteractionDelegate, ScreenCaptureService, ToolDefinition,
-    ToolExecContext, ToolPolicy, ToolRegistry,
+    CheckpointDecision, CheckpointRequest, ExternalToolDelegate, InteractionDelegate,
+    ScreenCaptureService, ToolDefinition, ToolExecContext, ToolPolicy, ToolRegistry,
 };
+
+const STUCK_CONTINUE_NUDGE: &str =
+    "The user chose to continue after repeated tool calls or errors. Do not repeat the same failing call — try a meaningfully different approach, or explain clearly what is blocking you.";
 
 /// Shared runtime services required by [`run_agent_loop`] and [`super::ephemeral::run_ephemeral_turn`].
 pub struct AgentRuntime<'a> {
@@ -138,8 +141,9 @@ pub async fn run_agent_loop(
         calibrations: runtime.calibrations,
     };
 
-    let max_iters = config.max_iterations.max(1);
-    while iterations < max_iters {
+    let initial_budget = config.max_iterations.max(1);
+    let mut max_iters: Option<u32> = Some(initial_budget);
+    while max_iters.is_none_or(|limit| iterations < limit) {
         if cancel.is_cancelled() {
             let err = InferenceError::Cancelled {
                 message: "Turn cancelled".into(),
@@ -231,9 +235,101 @@ pub async fn run_agent_loop(
                 .await;
                 tool_calls_executed += count;
 
-                if let Some(stuck) = stuckness.stuck_event() {
-                    stop_reason = Some(format!("stuck: {}", stuck.detail));
-                    break;
+                if let Some(stuck) = stuckness.stuck_event().cloned() {
+                    let reason_str = match stuck.reason {
+                        crate::agent::stuckness::StuckReason::RepeatedTool => "repeated_tool",
+                        crate::agent::stuckness::StuckReason::PingPong => "ping_pong",
+                        crate::agent::stuckness::StuckReason::ErrorStreak => "error_streak",
+                    };
+                    let decision = exec_ctx
+                        .interaction
+                        .request_checkpoint(
+                            CheckpointRequest {
+                                session_id: config.session_id.clone(),
+                                kind: "stuck".into(),
+                                steps_taken: iterations,
+                                step_budget: max_iters,
+                                step_increment: Some(initial_budget),
+                                reason: Some(reason_str.into()),
+                                detail: Some(stuck.detail.clone()),
+                            },
+                            cancel.clone(),
+                        )
+                        .await
+                        .unwrap_or(CheckpointDecision::WrapUp);
+                    match decision {
+                        CheckpointDecision::WrapUp => {
+                            stop_reason = Some(format!("stuck: {}", stuck.detail));
+                            break;
+                        }
+                        CheckpointDecision::Unlimited { steering } => {
+                            stuckness.reset_after_continue();
+                            max_iters = None;
+                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                messages.push(ChatMessage::user(s));
+                            } else {
+                                messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
+                            }
+                            continue;
+                        }
+                        CheckpointDecision::Continue {
+                            extra_steps,
+                            steering,
+                        } => {
+                            stuckness.reset_after_continue();
+                            if let Some(cur) = max_iters {
+                                if extra_steps.is_some() || iterations >= cur {
+                                    max_iters =
+                                        Some(cur + extra_steps.unwrap_or(initial_budget).max(1));
+                                }
+                            }
+                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                messages.push(ChatMessage::user(s));
+                            } else {
+                                messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Some(limit) = max_iters {
+                    if iterations >= limit {
+                        let decision = exec_ctx
+                            .interaction
+                            .request_checkpoint(
+                                CheckpointRequest {
+                                    session_id: config.session_id.clone(),
+                                    kind: "step_limit".into(),
+                                    steps_taken: iterations,
+                                    step_budget: Some(limit),
+                                    step_increment: Some(initial_budget),
+                                    reason: None,
+                                    detail: None,
+                                },
+                                cancel.clone(),
+                            )
+                            .await
+                            .unwrap_or(CheckpointDecision::WrapUp);
+                        match decision {
+                            CheckpointDecision::WrapUp => {}
+                            CheckpointDecision::Unlimited { steering } => {
+                                max_iters = None;
+                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                    messages.push(ChatMessage::user(s));
+                                }
+                            }
+                            CheckpointDecision::Continue {
+                                extra_steps,
+                                steering,
+                            } => {
+                                max_iters =
+                                    Some(limit + extra_steps.unwrap_or(initial_budget).max(1));
+                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                    messages.push(ChatMessage::user(s));
+                                }
+                            }
+                        }
+                    }
                 }
                 continue;
             }
@@ -329,7 +425,7 @@ pub async fn run_agent_loop(
         }
     } else if final_answer.is_empty() {
         // Reached max iterations or stuckness without a final answer: run tool-less synthesis.
-        if stop_reason.is_none() && iterations >= max_iters {
+        if stop_reason.is_none() && max_iters.is_some_and(|limit| iterations >= limit) {
             stop_reason = Some("max_iterations".into());
         }
         let (synthesized, usage) =

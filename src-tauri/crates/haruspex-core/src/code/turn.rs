@@ -13,12 +13,21 @@ use crate::code::write_guard::CodeWriteGuard;
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
+use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
 
 pub const AGENTS_MD_MAX_BYTES: usize = 16 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnHistoryMessage {
+    pub role: String,
+    pub content: String,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -33,6 +42,17 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub reasoning_effort: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub history: Option<Vec<TurnHistoryMessage>>,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub custom_instructions: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub max_iterations: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -133,14 +153,45 @@ impl CodeTurnService {
         let turn_id = format!("code-turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
+        let mut denied_tools = denied_tools;
+        if req.read_only {
+            for t in ["fs_write_text", "fs_edit_text", "fs_delete", "run_command"] {
+                denied_tools.insert(t.to_string());
+            }
+        }
+
         let descriptor = self.resolve_descriptor();
         let repo_path = PathBuf::from(&req.repo_root);
         let agents_md = load_agents_md(&repo_path);
-        let system_prompt = build_code_system_prompt(&CodePromptContext {
+        let mut system_prompt = build_code_system_prompt(&CodePromptContext {
             tier: descriptor.capability_tier,
             repo_root: req.repo_root.clone(),
             agents_md,
         });
+        let extra_instructions = req
+            .custom_instructions
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                get_section_value(&self.core.db, SettingsSection::Code)
+                    .ok()
+                    .flatten()
+                    .and_then(|v| {
+                        v.get("codeCustomSystemPrompt")
+                            .and_then(|s| s.as_str())
+                            .map(String::from)
+                    })
+                    .filter(|s| !s.trim().is_empty())
+            });
+        if let Some(extra) = extra_instructions {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&extra);
+        }
+        if req.read_only {
+            system_prompt.push_str(
+                "\n\nMode: Read-only inspection. Do not modify files or execute commands.",
+            );
+        }
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
@@ -149,13 +200,67 @@ impl CodeTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
+        if let Some(max_it) = req.max_iterations {
+            cfg.max_iterations = max_it.clamp(1, 200);
+        }
         cfg.denied_tools = denied_tools;
         cfg.steering = steering;
 
-        let messages = vec![
-            ChatMessage::system(system_prompt),
-            ChatMessage::user(req.content),
-        ];
+        let mut messages = vec![ChatMessage::system(system_prompt)];
+        let prior: Vec<TurnHistoryMessage> = match req.history {
+            Some(h) if !h.is_empty() => h,
+            _ => self
+                .core
+                .db
+                .load_code_session(&req.session_id)
+                .ok()
+                .and_then(|row| serde_json::from_str::<serde_json::Value>(&row.thread).ok())
+                .and_then(|v| {
+                    v.get("messages")
+                        .and_then(|m| m.as_array())
+                        .or_else(|| v.as_array())
+                        .cloned()
+                })
+                .map(|arr| {
+                    arr.into_iter()
+                        .filter_map(|item| {
+                            let role = item.get("role")?.as_str()?.to_string();
+                            if role != "user" && role != "assistant" {
+                                return None;
+                            }
+                            let content = item
+                                .get("content")
+                                .and_then(|c| c.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if content.is_empty() {
+                                return None;
+                            }
+                            Some(TurnHistoryMessage { role, content })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+        };
+        for h in prior {
+            if h.role == "user" || h.role == "assistant" {
+                messages.push(ChatMessage {
+                    role: h.role,
+                    content: crate::chat::turn::decode_stored_message_content(&h.content),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    reasoning_details: None,
+                    served_by: None,
+                });
+            }
+        }
+        // Avoid duplicating the current user turn if caller included it in `history`.
+        let already_last = messages
+            .last()
+            .is_some_and(|m| m.role == "user" && m.text() == req.content);
+        if !already_last {
+            messages.push(ChatMessage::user(req.content));
+        }
 
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())

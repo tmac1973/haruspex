@@ -41,6 +41,12 @@ struct ChatSendArgs {
     reasoning_effort: Option<String>,
     #[serde(default)]
     custom_instructions: Option<String>,
+    #[serde(default)]
+    images: Option<Vec<String>>,
+    #[serde(default)]
+    max_iterations: Option<u32>,
+    #[serde(default)]
+    deep_research: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -306,6 +312,17 @@ pub async fn handle_rpc(
                 } else {
                     None
                 },
+                images: parsed.images,
+                max_iterations: if role.is_owner() {
+                    parsed.max_iterations
+                } else {
+                    None
+                },
+                deep_research: if role.is_owner() {
+                    parsed.deep_research
+                } else {
+                    None
+                },
             };
             let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
             match state.chat.send_turn_with_allowlist(
@@ -373,6 +390,22 @@ pub async fn handle_rpc(
         }
 
         // --- Owner-only RPC commands ---
+        "core_ephemeral_turn" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let inner = args.get("req").cloned().unwrap_or(args);
+            let parsed: crate::chat::CoreEphemeralTurnRequest = match serde_json::from_value(inner)
+            {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match state.chat.run_ephemeral(parsed).await {
+                Ok(res) => (StatusCode::OK, Json(json!(res))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
         "home_snapshot" => {
             if let Err(resp) = require_owner_read(&role) {
                 return resp;

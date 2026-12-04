@@ -171,6 +171,37 @@ pub struct JobProposalRequest {
     pub config: Value,
 }
 
+/// Interactive checkpoint request when the agent loop hits a step limit or stuckness.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointRequest {
+    pub session_id: String,
+    /// `"step_limit"` or `"stuck"`.
+    pub kind: String,
+    pub steps_taken: u32,
+    pub step_budget: Option<u32>,
+    pub step_increment: Option<u32>,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// User decision at an interactive loop checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum CheckpointDecision {
+    Continue {
+        #[serde(default, alias = "extraSteps")]
+        extra_steps: Option<u32>,
+        #[serde(default)]
+        steering: Option<String>,
+    },
+    Unlimited {
+        #[serde(default)]
+        steering: Option<String>,
+    },
+    WrapUp,
+}
+
 /// Per-turn interactive delegate. Every turn entrypoint receives its own
 /// `Arc<dyn InteractionDelegate>` so concurrent Desktop turns, unattended jobs,
 /// and Owner/Guest web turns never hijack one another.
@@ -187,6 +218,14 @@ pub trait InteractionDelegate: Send + Sync {
         req: ApprovalRequest,
         cancel: CancellationToken,
     ) -> Result<ApprovalDecision, String>;
+
+    async fn request_checkpoint(
+        &self,
+        _req: CheckpointRequest,
+        _cancel: CancellationToken,
+    ) -> Result<CheckpointDecision, String> {
+        Ok(CheckpointDecision::WrapUp)
+    }
 
     async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
         Ok(())

@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck, ChatTurnService};
+use haruspex_core::chat::{
+    ChatSendTurnRequest, ChatTurnAck, ChatTurnService, CoreEphemeralTurnRequest,
+    CoreEphemeralTurnResponse,
+};
 
 use crate::webview_delegates::{WebViewExternalToolDelegate, WebViewInteractionDelegate};
 
@@ -40,6 +43,14 @@ pub async fn chat_compact(
     conversation_id: String,
 ) -> Result<String, String> {
     service.compact_conversation(&conversation_id).await
+}
+
+#[tauri::command]
+pub async fn core_ephemeral_turn(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+    req: CoreEphemeralTurnRequest,
+) -> Result<CoreEphemeralTurnResponse, String> {
+    service.run_ephemeral(req).await
 }
 
 #[tauri::command]

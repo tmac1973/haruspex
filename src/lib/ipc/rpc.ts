@@ -31,6 +31,8 @@ import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
+import type { CoreEphemeralTurnResponse } from '#lib/ipc/gen/CoreEphemeralTurnResponse.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
 import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
@@ -138,6 +140,9 @@ export const rpc = {
 	},
 	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.code_steer_turn, { ...args });
+	},
+	core_ephemeral_turn(args: CoreEphemeralTurnArgs): Promise<CoreEphemeralTurnResponse> {
+		return callRpc<CoreEphemeralTurnResponse>(IPC.core_ephemeral_turn, { ...args });
 	},
 	core_external_tool_reply(args: CoreExternalToolReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.core_external_tool_reply, { ...args });
@@ -254,5 +259,8 @@ export const rpc = {
 	},
 	shell_send_turn(args: ShellSendTurnArgs): Promise<ShellTurnAck> {
 		return callRpc<ShellTurnAck>(IPC.shell_send_turn, { ...args });
+	},
+	shell_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
 	},
 } as const;

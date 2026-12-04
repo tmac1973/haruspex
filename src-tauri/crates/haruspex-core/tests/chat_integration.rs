@@ -239,6 +239,9 @@ async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
                 thinking_enabled: Some(false),
                 reasoning_effort: None,
                 custom_instructions: None,
+                images: None,
+                max_iterations: None,
+                deep_research: None,
             },
             None,
             None,
@@ -339,4 +342,103 @@ async fn compaction_and_memory_extraction_persist_to_sqlite() {
     assert_eq!(inserted, 1);
     let mems = db.list_memories(0, 20, None).unwrap();
     assert!(mems.iter().any(|m| m.content == "Uses Arch Linux"));
+}
+
+#[tokio::test]
+async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Checked image.")).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("chat_mm.db")).unwrap());
+    db.insert_memory(
+        "SECRET_SHOULD_NOT_RECALL",
+        "fact",
+        &[],
+        "none",
+        None,
+        "manual",
+        100,
+    )
+    .unwrap();
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Inference,
+        &json!({ "customSystemPrompt": "ALWAYS_ANSWER_PIRATE" }),
+    )
+    .unwrap();
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Integrations,
+        &json!({ "memoryEnabled": false }),
+    )
+    .unwrap();
+
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    svc.send_turn(
+        ChatSendTurnRequest {
+            conversation_id: "conv-mm".into(),
+            content: "Describe this".into(),
+            workdir: None,
+            thinking_enabled: Some(false),
+            reasoning_effort: None,
+            custom_instructions: None,
+            images: Some(vec!["data:image/png;base64,iVBORw0KGgo=".into()]),
+            max_iterations: Some(3),
+            deep_research: Some(false),
+        },
+        None,
+        None,
+    )
+    .unwrap();
+
+    let mut done = false;
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "conv-mm")
+            {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(done);
+
+    {
+        let reqs = recorded.lock().unwrap();
+        let sys = reqs[0]["messages"][0]["content"].as_str().unwrap_or("");
+        assert!(sys.contains("ALWAYS_ANSWER_PIRATE"));
+        assert!(!sys.contains("SECRET_SHOULD_NOT_RECALL"));
+        let user_content = &reqs[0]["messages"][1]["content"];
+        assert!(
+            user_content.is_array(),
+            "multimodal user message must be sent as content array, got: {user_content}"
+        );
+        let parts = user_content.as_array().unwrap();
+        assert!(parts.iter().any(|p| p["type"] == "image_url"));
+    }
+
+    // Verify core ephemeral turn works through ChatTurnService.
+    let eph = svc
+        .run_ephemeral(haruspex_core::chat::CoreEphemeralTurnRequest {
+            system_prompt: "Be brief.".into(),
+            user_message: "Say hi".into(),
+            max_tokens: Some(32),
+            thinking_enabled: Some(false),
+            max_iterations: Some(1),
+            force_final_tool: None,
+            override_tools: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(eph.final_text, "Checked image.");
 }

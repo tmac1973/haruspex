@@ -10,7 +10,7 @@ use crate::inference::BackendDescriptor;
 use crate::memory_pipeline::extraction::extract_and_store_memories;
 use crate::sync_util::LockExt;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MemoryExtractionScheduler {
     in_flight: Arc<Mutex<HashSet<String>>>,
 }

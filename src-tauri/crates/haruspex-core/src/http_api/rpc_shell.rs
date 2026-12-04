@@ -37,6 +37,13 @@ struct SessionIdArgs {
     session_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SteerShellArgs {
+    session_id: String,
+    message: String,
+}
+
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
 /// when disabled, every shell command returns `403 Forbidden`.
 pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
@@ -69,6 +76,16 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(ack) => Some(ok_json(ack)),
                 Err(e) => Some(err_500(state, &e)),
             }
+        }
+        "shell_steer_turn" => {
+            let Some(shell_svc) = state.shell.as_ref() else {
+                return Some(err_500(state, "Shell turn service is not configured"));
+            };
+            let a: SteerShellArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return Some(bad_args(e)),
+            };
+            Some(ok_json(shell_svc.steer_turn(&a.session_id, a.message)))
         }
         "shell_cancel_turn" => {
             let Some(shell_svc) = state.shell.as_ref() else {

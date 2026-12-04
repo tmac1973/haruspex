@@ -228,6 +228,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
                 last_exit_code: Some(0),
                 ..Default::default()
             }),
+            history: None,
         },
         Some(Arc::new(ApprovalMockDelegate {
             approve: true,
@@ -293,6 +294,10 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
             content: "inspect repo".into(),
             thinking_enabled: Some(false),
             reasoning_effort: None,
+            history: None,
+            read_only: false,
+            custom_instructions: None,
+            max_iterations: None,
         },
         None,
         None,
@@ -344,4 +349,122 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
     .await
     .unwrap();
     assert!(preview.content.contains("3d-rendered"));
+}
+
+#[tokio::test]
+async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Noted.")).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("hist.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let desc = mock_descriptor(base_url);
+
+    let code_svc = CodeTurnService::new(core.clone());
+    code_svc.set_test_descriptor(Some(desc.clone()));
+    let mut rx = core.events.subscribe();
+
+    code_svc
+        .send_turn(
+            CodeSendTurnRequest {
+                session_id: "code-ro".into(),
+                repo_root: dir.path().to_string_lossy().into_owned(),
+                content: "Second question".into(),
+                thinking_enabled: Some(false),
+                reasoning_effort: None,
+                history: Some(vec![
+                    haruspex_core::code::turn::TurnHistoryMessage {
+                        role: "user".into(),
+                        content: "PRIOR_CODE_TURN".into(),
+                    },
+                    haruspex_core::code::turn::TurnHistoryMessage {
+                        role: "assistant".into(),
+                        content: "PRIOR_CODE_REPLY".into(),
+                    },
+                ]),
+                read_only: true,
+                custom_instructions: Some("CUSTOM_CODE_RULE".into()),
+                max_iterations: Some(4),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+
+    let mut done = false;
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "code-ro")
+            {
+                done = true;
+            }
+        }
+        if done {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(done);
+
+    let shell_svc = ShellTurnService::new(core.clone());
+    shell_svc.set_test_descriptor(Some(desc));
+    shell_svc
+        .send_turn(
+            ShellSendTurnRequest {
+                session_id: "sh-hist".into(),
+                content: "Follow up".into(),
+                cwd: dir.path().to_string_lossy().into_owned(),
+                os_name: "linux".into(),
+                shell_kind: "bash".into(),
+                full_access: false,
+                terminal_state: None,
+                history: Some(vec![haruspex_core::code::turn::TurnHistoryMessage {
+                    role: "user".into(),
+                    content: "PRIOR_SHELL_TURN".into(),
+                }]),
+            },
+            None,
+        )
+        .unwrap();
+
+    let mut shell_done = false;
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if session_id == "sh-hist")
+            {
+                shell_done = true;
+            }
+        }
+        if shell_done {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(shell_done);
+
+    let reqs = recorded.lock().unwrap();
+    let code_req = &reqs[0];
+    assert!(code_req["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("CUSTOM_CODE_RULE"));
+    let code_msgs_str = code_req["messages"].to_string();
+    assert!(code_msgs_str.contains("PRIOR_CODE_TURN"));
+    assert!(code_msgs_str.contains("PRIOR_CODE_REPLY"));
+    let code_tool_names: Vec<&str> = code_req["tools"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["function"]["name"].as_str())
+        .collect();
+    assert!(
+        !code_tool_names.contains(&"run_command") && !code_tool_names.contains(&"fs_write_text"),
+        "read_only Code turn must omit write/exec tools, got: {code_tool_names:?}"
+    );
+
+    let shell_msgs_str = reqs[1]["messages"].to_string();
+    assert!(shell_msgs_str.contains("PRIOR_SHELL_TURN"));
 }

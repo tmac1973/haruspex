@@ -42,7 +42,10 @@ import type {
 	SearchStep,
 	SteeringMessage
 } from '#lib/agent/loop.ts';
-import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
+import {
+	CheckpointGate,
+	registerSessionCheckpointHandler
+} from '#lib/agent/loop/checkpointGate.ts';
 import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
 import { describeContextManaged } from '#lib/agent/contextBudget.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -71,7 +74,7 @@ import {
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { runShellTurn } from '#lib/shell/runShellTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
@@ -1003,30 +1006,62 @@ export class ShellSession {
 		try {
 			if (isCoreCutoverActive()) {
 				const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
-				const streamed = await awaitCoreTurn({
-					sessionId,
-					signal,
-					startTurn: async () => {
-						const ack = await rpc.shell_send_turn({
-							req: {
-								sessionId,
-								content: payload.body,
-								cwd: payload.currentCwd ?? '',
-								osName:
-									payload.sessionContext.os ||
-									(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
-								shellKind: payload.sessionContext.shellName || 'bash',
-								fullAccess: this.fullAccess,
-								terminalState: null
-							}
-						});
-						return ack.turnId;
-					},
-					cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
-					onDelta: (full) => (this.streamingContent = full)
-				});
-				if (streamed) {
-					this.messages = [...this.messages, { role: 'assistant', content: streamed }];
+				const history = this.messages
+					.slice(0, -1)
+					.filter(
+						(m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
+					)
+					.map((m) => ({ role: m.role, content: m.content as string }));
+				const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
+				const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event) =>
+					this.checkpointGate.prompt(event, signal)
+				);
+				try {
+					const streamed = await awaitCoreTurn({
+						sessionId,
+						signal,
+						startTurn: async () => {
+							const ack = await rpc.shell_send_turn({
+								req: {
+									sessionId,
+									content: payload.body,
+									cwd: payload.currentCwd ?? '',
+									osName:
+										payload.sessionContext.os ||
+										(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
+									shellKind: payload.sessionContext.shellName || 'bash',
+									fullAccess: this.fullAccess,
+									terminalState: {
+										cwd: payload.currentCwd ?? null,
+										lastCommand: payload.recentHistory.at(-1) ?? null,
+										lastExitCode: null,
+										recentOutput,
+										foregroundProcess: payload.nestedSession?.command ?? null
+									},
+									history
+								}
+							});
+							return ack.turnId;
+						},
+						cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
+						onDelta: (full) => (this.streamingContent = full),
+						onToolStep: (step) => {
+							this.searchSteps = applyCoreToolStep(this.searchSteps, step);
+						},
+						onUsage: (u) => {
+							this.lastUsage = { promptTokens: u.promptTokens, contextSize };
+						}
+					});
+					if (streamed) {
+						const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
+						if (doneSteps.length > 0) {
+							this.messageSteps = { ...this.messageSteps, [this.messages.length]: doneSteps };
+						}
+						this.messages = [...this.messages, { role: 'assistant', content: streamed }];
+						this.searchSteps = [];
+					}
+				} finally {
+					unregisterCheckpoint();
 				}
 				return;
 			}

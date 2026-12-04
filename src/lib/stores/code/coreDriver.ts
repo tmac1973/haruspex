@@ -7,6 +7,7 @@
  * `coreEventBridge` into per-session live state.
  */
 
+import type { SearchStep } from '#lib/agent/loop.ts';
 import type { CodeSendTurnRequest } from '#lib/ipc/gen/CodeSendTurnRequest.ts';
 import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
@@ -16,7 +17,11 @@ import {
 	registerCoreEventListener,
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
-import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { getSettings } from '#lib/stores/settings.ts';
+import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 
 export interface CoreSessionTurnState {
 	busy: boolean;
@@ -187,35 +192,79 @@ export async function runLiveCoreCodeTurn(
 	host: {
 		id: string;
 		root: string;
+		readOnly?: boolean;
 		effort?: string | null;
 		live: { streamingContent: string };
+		searchSteps?: SearchStep[];
+		messageSteps?: Record<number, SearchStep[]>;
+		usage?: { promptTokens: number; completionTokens: number; contextSize: number } | null;
+		checkpointGate?: {
+			prompt(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision>;
+		};
 		messages: Array<{ role: string; content: unknown }>;
 	},
 	signal: AbortSignal
 ): Promise<void> {
 	const last = host.messages.at(-1);
 	const content = last && typeof last.content === 'string' ? last.content : '';
-	const streamed = await awaitCoreTurn({
-		sessionId: host.id,
-		signal,
-		startTurn: async () => {
-			const ack = await rpc.code_send_turn({
-				req: {
-					sessionId: host.id,
-					repoRoot: host.root,
-					content,
-					thinkingEnabled: null,
-					reasoningEffort: host.effort ?? null
+	const history = host.messages
+		.slice(0, -1)
+		.filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+		.map((m) => ({ role: m.role, content: m.content as string }));
+	const s = getSettings();
+	const ctxSize = resolveBackendDescriptor().contextSize;
+	const unregisterCheckpoint = host.checkpointGate
+		? registerSessionCheckpointHandler(host.id, (event) =>
+				host.checkpointGate!.prompt(event, signal)
+			)
+		: () => {};
+	let streamed: string;
+	try {
+		streamed = await awaitCoreTurn({
+			sessionId: host.id,
+			signal,
+			startTurn: async () => {
+				const ack = await rpc.code_send_turn({
+					req: {
+						sessionId: host.id,
+						repoRoot: host.root,
+						content,
+						thinkingEnabled: s.thinkingEnabled ?? null,
+						reasoningEffort: host.effort ?? s.reasoningEffort ?? null,
+						history,
+						readOnly: Boolean(host.readOnly),
+						customInstructions: s.codeCustomSystemPrompt?.trim() || null,
+						maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null
+					}
+				});
+				return ack.turnId;
+			},
+			cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
+			onDelta: (full) => {
+				host.live.streamingContent = full;
+			},
+			onToolStep: (step) => {
+				if (host.searchSteps) {
+					host.searchSteps = applyCoreToolStep(host.searchSteps, step);
 				}
-			});
-			return ack.turnId;
-		},
-		cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
-		onDelta: (full) => {
-			host.live.streamingContent = full;
-		}
-	});
+			},
+			onUsage: (u) => {
+				host.usage = {
+					promptTokens: u.promptTokens,
+					completionTokens: u.completionTokens,
+					contextSize: ctxSize
+				};
+			}
+		});
+	} finally {
+		unregisterCheckpoint();
+	}
 	if (streamed) {
+		if (host.searchSteps && host.messageSteps) {
+			const done = host.searchSteps.filter((st) => st.status === 'done');
+			if (done.length > 0) host.messageSteps[host.messages.length] = done;
+			host.searchSteps = [];
+		}
 		host.messages = [...host.messages, { role: 'assistant', content: streamed }];
 	}
 }

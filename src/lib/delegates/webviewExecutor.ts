@@ -5,7 +5,11 @@ import { isToolErrorResult } from '#lib/agent/tools/_toolResult.ts';
 import { IPC } from '#lib/ipc/commands.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
-import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
+import {
+	routeCoreApproval,
+	routeCoreCheckpoint,
+	routeCoreFileConflict
+} from '#lib/delegates/approvalRouter.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
@@ -121,24 +125,29 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
 			return;
 		}
 		if (req.kind === 'request_approval') {
-			const command =
-				typeof req.payload.detail === 'string' && req.payload.detail
-					? req.payload.detail
-					: typeof req.payload.title === 'string'
-						? req.payload.title
-						: 'Run command';
-			const requester = typeof req.payload.title === 'string' ? req.payload.title : 'Agent';
-			const sessionId = typeof req.payload.session_id === 'string' ? req.payload.session_id : null;
-			const choice = await askCommandApproval({
-				command,
-				reasons: [],
-				requester,
-				sessionId
-			});
+			const reply = await routeCoreApproval(req.payload);
 			await rpc.core_interaction_reply({
 				requestId: req.requestId,
 				ok: true,
-				payload: choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved'
+				payload: reply
+			});
+			return;
+		}
+		if (req.kind === 'request_checkpoint') {
+			const decision = await routeCoreCheckpoint(req.payload);
+			await rpc.core_interaction_reply({
+				requestId: req.requestId,
+				ok: true,
+				payload: decision
+			});
+			return;
+		}
+		if (req.kind === 'resolve_file_conflict') {
+			const decision = await routeCoreFileConflict(req.payload);
+			await rpc.core_interaction_reply({
+				requestId: req.requestId,
+				ok: true,
+				payload: decision
 			});
 			return;
 		}

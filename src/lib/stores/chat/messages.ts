@@ -89,7 +89,8 @@ export function finalizeUserTurn(
 	conversation: Conversation,
 	content: string,
 	images: string[],
-	skill?: SkillDoc
+	skill?: SkillDoc,
+	persistToDb = true
 ): void {
 	if (conversation.title === UNTITLED && !conversation.messages.some((m) => m.role === 'user')) {
 		const title = generateTitle(content || 'Image');
@@ -100,7 +101,9 @@ export function finalizeUserTurn(
 	const userMessage = userMessageOf(text, images);
 	conversation.messages.push(userMessage);
 	conversation.updatedAt = Date.now();
-	void dbSaveMessage(conversation.id, userMessage);
+	if (persistToDb) {
+		void dbSaveMessage(conversation.id, userMessage);
+	}
 }
 
 /** Reset per-turn state and start a fresh turn id. Returns the abort signal. */
@@ -234,4 +237,29 @@ export function lastUserText(conversation: Conversation): string {
 		if (m.role === 'user') return typedText(messageText(m.content));
 	}
 	return '';
+}
+
+/** Full text (including any slash-skill body) of the most recent user message. */
+export function lastUserFullText(conversation: Conversation): string {
+	for (let i = conversation.messages.length - 1; i >= 0; i--) {
+		const m = conversation.messages[i];
+		if (m.role === 'user') return messageText(m.content);
+	}
+	return '';
+}
+
+/** Attached image URLs/data-URLs on the most recent user message. */
+export function lastUserImages(conversation: Conversation): string[] {
+	for (let i = conversation.messages.length - 1; i >= 0; i--) {
+		const m = conversation.messages[i];
+		if (m.role !== 'user') continue;
+		if (!Array.isArray(m.content)) return [];
+		return m.content
+			.filter(
+				(p): p is { type: 'image_url'; image_url: { url: string } } =>
+					p.type === 'image_url' && typeof p.image_url?.url === 'string'
+			)
+			.map((p) => p.image_url.url);
+	}
+	return [];
 }

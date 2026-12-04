@@ -249,6 +249,17 @@ impl InteractionDelegate for WebViewInteractionDelegate {
         serde_json::from_value(val).map_err(|e| format!("Invalid approval reply: {e}"))
     }
 
+    async fn request_checkpoint(
+        &self,
+        req: haruspex_core::tools::CheckpointRequest,
+        cancel: CancellationToken,
+    ) -> Result<haruspex_core::tools::CheckpointDecision, String> {
+        let val = self
+            .round_trip("request_checkpoint", json!(req), cancel)
+            .await?;
+        serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
+    }
+
     async fn show_preview(&self, req: PreviewRequest) -> Result<(), String> {
         let ev = InteractionEventPayload {
             request_id: format!("prev-{}", uuid::Uuid::new_v4()),

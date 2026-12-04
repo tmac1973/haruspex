@@ -510,6 +510,13 @@ pub struct ChatSendTurnArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct CoreEphemeralTurnArgs {
+    pub req: haruspex_core::chat::CoreEphemeralTurnRequest,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct ChatSteerTurnArgs {
     pub conversation_id: String,
     pub message: String,
@@ -658,6 +665,7 @@ typed_commands! {
     chat_steer_turn(ChatSteerTurnArgs) -> bool;
     chat_cancel_turn(ChatConversationIdArgs) -> bool;
     chat_compact(ChatConversationIdArgs) -> String;
+    core_ephemeral_turn(CoreEphemeralTurnArgs) -> haruspex_core::chat::CoreEphemeralTurnResponse;
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
@@ -665,6 +673,7 @@ typed_commands! {
     core_reset_python(CoreResetPythonArgs) -> ();
     home_snapshot() -> HomeDashboardSnapshot;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
+    shell_steer_turn(CodeSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;

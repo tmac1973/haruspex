@@ -1,0 +1,181 @@
+/**
+ * Routes core `request_approval` and `request_checkpoint` interaction events
+ * from `haruspex-core` to the appropriate Desktop Svelte approval modal.
+ */
+
+import type { CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
+import { askCameraUse, type CameraAction } from '#lib/stores/cameraApproval.svelte.ts';
+import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { askFileConflict } from '#lib/stores/fileConflict.svelte.ts';
+import {
+	askMcpApproval,
+	isAlwaysAllowed,
+	rememberAlwaysAllow
+} from '#lib/stores/mcpApproval.svelte.ts';
+import {
+	approveMemorySession,
+	askMemoryApproval,
+	isMemorySessionApproved
+} from '#lib/stores/memoryApproval.svelte.ts';
+import {
+	approveChatSandbox,
+	askApproval as askSandboxApproval,
+	isChatSandboxApproved
+} from '#lib/stores/sandboxApproval.svelte.ts';
+import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
+import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
+import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
+
+type ApprovalReply = 'approved' | { denied: { reason: string } };
+
+function str(obj: Record<string, unknown>, key: string, fallback = ''): string {
+	return typeof obj[key] === 'string' ? (obj[key] as string) : fallback;
+}
+
+function record(val: unknown): Record<string, unknown> {
+	return val && typeof val === 'object' && !Array.isArray(val)
+		? (val as Record<string, unknown>)
+		: {};
+}
+
+async function routeMcpApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+	const inner = record(payload.payload);
+	const serverId = str(inner, 'serverId', 'mcp');
+	const serverLabel = str(inner, 'serverLabel', serverId);
+	const toolName = str(inner, 'toolName', str(payload, 'title', 'tool'));
+	if (isAlwaysAllowed(serverId, toolName)) return 'approved';
+	const choice = await askMcpApproval({
+		serverId,
+		serverLabel,
+		toolName,
+		description: str(payload, 'detail') || null,
+		annotations: null,
+		args: record(inner.args)
+	});
+	if (choice === 'allow_always') {
+		rememberAlwaysAllow(serverId, toolName);
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied MCP tool' } };
+}
+
+async function routeSandboxApproval(
+	payload: Record<string, unknown>,
+	sessionId: string | null
+): Promise<ApprovalReply> {
+	const inner = record(payload.payload);
+	const mode = str(inner, 'mode') === 'every-run' ? 'every-run' : 'once-per-chat';
+	if (mode === 'once-per-chat' && isChatSandboxApproved(sessionId)) return 'approved';
+	const choice = await askSandboxApproval({
+		code: str(inner, 'code', str(payload, 'detail')),
+		mode,
+		chatId: sessionId
+	});
+	if (choice === 'allow_chat') {
+		approveChatSandbox(sessionId);
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied Python run' } };
+}
+
+async function routeMemoryApproval(
+	payload: Record<string, unknown>,
+	sessionId: string | null
+): Promise<ApprovalReply> {
+	if (isMemorySessionApproved()) return 'approved';
+	const inner = record(payload.payload);
+	const cat = str(inner, 'category', 'fact') as MemoryCategory;
+	const choice = await askMemoryApproval({
+		content: str(inner, 'content', str(payload, 'detail')),
+		category: cat,
+		chatId: sessionId
+	});
+	if (choice === 'allow_session') {
+		approveMemorySession();
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied memory write' } };
+}
+
+async function routeSkillApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+	const inner = record(payload.payload);
+	const res = await askSkillApproval({
+		kind: str(inner, 'kind') === 'agentsMd' ? 'agentsMd' : 'skill',
+		update: Boolean(inner.update),
+		name: str(inner, 'name', str(payload, 'title', 'skill')),
+		dir: str(inner, 'dir'),
+		project: Boolean(inner.project),
+		text: str(inner, 'text', str(payload, 'detail')),
+		current: typeof inner.current === 'string' ? inner.current : null,
+		save: async () => {}
+	});
+	return res.kind === 'saved' ? 'approved' : { denied: { reason: res.reason } };
+}
+
+export async function routeCoreApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+	const kind = str(payload, 'kind', 'command');
+	const sessionId = str(payload, 'session_id') || null;
+	if (kind === 'mcp') return routeMcpApproval(payload);
+	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId);
+	if (kind === 'memory') return routeMemoryApproval(payload, sessionId);
+	if (kind === 'skill') return routeSkillApproval(payload);
+	if (kind === 'screen') {
+		const inner = record(payload.payload);
+		const target = str(inner, 'target') === 'window' ? 'window' : 'screen';
+		const choice = await askScreenCapture({ target, chatId: sessionId, sessionId });
+		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied screen capture' } };
+	}
+	if (kind === 'camera') {
+		const inner = record(payload.payload);
+		const cameras = Array.isArray(inner.cameras)
+			? inner.cameras.filter((c): c is string => typeof c === 'string')
+			: [str(inner, 'camera', 'Camera')];
+		const action = (str(inner, 'action', 'snapshot') as CameraAction) || 'snapshot';
+		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId });
+		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
+	}
+	const command = str(payload, 'detail') || str(payload, 'title', 'Run command');
+	const requester = str(payload, 'title', 'Agent');
+	const choice = await askCommandApproval({ command, reasons: [], requester, sessionId });
+	return choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved';
+}
+
+export async function routeCoreCheckpoint(
+	payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const sessionId = str(payload, 'sessionId') || str(payload, 'session_id');
+	const kind = str(payload, 'kind');
+	const stepsTaken = typeof payload.stepsTaken === 'number' ? payload.stepsTaken : 0;
+	const event: CheckpointEvent =
+		kind === 'stuck'
+			? {
+					kind: 'stuck',
+					reason:
+						(str(payload, 'reason', 'repeated_tool') as
+							'repeated_tool' | 'ping_pong' | 'error_streak') || 'repeated_tool',
+					detail: str(payload, 'detail', 'Agent appears stuck'),
+					stepsTaken
+				}
+			: {
+					kind: 'step_limit',
+					stepsTaken,
+					stepBudget: typeof payload.stepBudget === 'number' ? payload.stepBudget : stepsTaken,
+					stepIncrement: typeof payload.stepIncrement === 'number' ? payload.stepIncrement : 10
+				};
+	const decision = await promptSessionCheckpoint(sessionId, event);
+	if (decision.action === 'wrap_up') return { action: 'wrap_up' };
+	const steering = decision.steering?.text?.trim() || undefined;
+	if (decision.action === 'unlimited') return { action: 'unlimited', steering };
+	return { action: 'continue', extraSteps: decision.extraSteps, steering };
+}
+
+export async function routeCoreFileConflict(
+	payload: Record<string, unknown>
+): Promise<string | { saveAs: string }> {
+	const path = str(payload, 'path');
+	const choice = await askFileConflict(path);
+	if (choice === 'overwrite') return 'overwrite';
+	if (choice === 'counter') return { saveAs: `${path}.new` };
+	return 'keepExisting';
+}

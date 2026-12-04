@@ -288,6 +288,9 @@ async fn chat_send(
         thinking_enabled: None,
         reasoning_effort: None,
         custom_instructions: None,
+        images: None,
+        max_iterations: None,
+        deep_research: None,
     };
     let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
     // Web turns ALWAYS use WebInteractionDelegate and NEVER touch Desktop ExternalToolDelegate.

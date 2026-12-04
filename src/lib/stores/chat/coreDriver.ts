@@ -10,6 +10,7 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { SearchStep } from '#lib/agent/loop.ts';
+import { appendStreamDelta, createThinkStreamState } from '#lib/agent/thinkStream.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import {
 	registerCoreEventListener,
@@ -262,12 +263,20 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 	return idx >= 0 ? steps.map((x, i) => (i === idx ? { ...x, ...next } : x)) : [...steps, next];
 }
 
+export interface CoreUsageUpdate {
+	promptTokens: number;
+	completionTokens: number;
+	totalTokens: number;
+}
+
 export interface AwaitCoreTurnOptions {
 	sessionId: string;
 	signal: AbortSignal;
 	startTurn: () => Promise<string>;
 	cancelTurn: () => Promise<boolean>;
 	onDelta: (fullText: string) => void;
+	onReasoningDelta?: (delta: string) => void;
+	onUsage?: (usage: CoreUsageUpdate) => void;
 	onStep?: (label: string | null) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
@@ -284,12 +293,69 @@ function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): 
 	};
 }
 
+interface TurnStreamAccum {
+	fullText: string;
+	streamedDisplay: string;
+	thinkState: ReturnType<typeof createThinkStreamState>;
+}
+
+function applyStreamEvent(
+	event: CoreEvent,
+	opts: AwaitCoreTurnOptions,
+	acc: TurnStreamAccum
+): 'done' | string | null {
+	if (event.type === 'tokenDelta') {
+		acc.fullText += event.delta;
+		acc.streamedDisplay = appendStreamDelta(
+			acc.streamedDisplay,
+			{ content: event.delta },
+			acc.thinkState
+		);
+		opts.onDelta(acc.streamedDisplay);
+		return null;
+	}
+	if (event.type === 'reasoningDelta') {
+		opts.onReasoningDelta?.(event.delta);
+		acc.streamedDisplay = appendStreamDelta(
+			acc.streamedDisplay,
+			{ reasoning: event.delta },
+			acc.thinkState
+		);
+		opts.onDelta(acc.streamedDisplay);
+		return null;
+	}
+	if (event.type === 'usageUpdate') {
+		opts.onUsage?.({
+			promptTokens: event.prompt_tokens,
+			completionTokens: event.completion_tokens,
+			totalTokens: event.total_tokens
+		});
+		return null;
+	}
+	if (event.type === 'toolStep') {
+		opts.onStep?.(event.label ?? event.tool_name);
+		opts.onToolStep?.(toCoreToolStepUpdate(event));
+		return null;
+	}
+	if (event.type === 'contextManaged') {
+		opts.onContextNotice?.(event.detail);
+		return null;
+	}
+	if (event.type === 'turnComplete') return 'done';
+	if (event.type === 'turnError') return event.message;
+	return null;
+}
+
 /**
  * Execute a single Rust-core turn and resolve when `turnComplete` or
  * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
  */
 export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
-	let fullText = '';
+	const acc: TurnStreamAccum = {
+		fullText: '',
+		streamedDisplay: '',
+		thinkState: createThinkStreamState()
+	};
 	const onAbort = () => {
 		void opts.cancelTurn().catch(() => {});
 	};
@@ -297,31 +363,23 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 
 	return new Promise<string>((resolve, reject) => {
 		let settled = false;
-		const unsub = registerCoreEventListener((event) => {
-			if (settled) return;
-			if (!('session_id' in event) || event.session_id !== opts.sessionId) return;
-			if (event.type === 'tokenDelta') {
-				fullText += event.delta;
-				opts.onDelta(fullText);
-			} else if (event.type === 'toolStep') {
-				opts.onStep?.(event.label ?? event.tool_name);
-				opts.onToolStep?.(toCoreToolStepUpdate(event));
-			} else if (event.type === 'contextManaged') {
-				opts.onContextNotice?.(event.detail);
-			} else if (event.type === 'turnComplete') {
-				settled = true;
-				cleanup();
-				resolve(fullText);
-			} else if (event.type === 'turnError') {
-				settled = true;
-				cleanup();
-				reject(new Error(event.message));
-			}
-		});
 		const cleanup = () => {
 			unsub();
 			opts.signal.removeEventListener('abort', onAbort);
 		};
+		const unsub = registerCoreEventListener((event) => {
+			if (settled || !('session_id' in event) || event.session_id !== opts.sessionId) return;
+			const outcome = applyStreamEvent(event, opts, acc);
+			if (outcome === 'done') {
+				settled = true;
+				cleanup();
+				resolve(acc.fullText);
+			} else if (outcome !== null) {
+				settled = true;
+				cleanup();
+				reject(new Error(outcome));
+			}
+		});
 		void opts.startTurn().catch((err) => {
 			if (!settled) {
 				settled = true;
@@ -335,12 +393,16 @@ export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string>
 export async function runLiveCoreChatTurn(args: {
 	conversationId: string;
 	content: string;
+	images?: string[];
 	workdir: string | null;
 	thinkingEnabled: boolean | null;
 	reasoningEffort: string | null;
 	customInstructions: string | null;
+	maxIterations?: number | null;
+	deepResearch?: boolean;
 	signal: AbortSignal;
 	onDelta: (text: string) => void;
+	onUsage?: (usage: CoreUsageUpdate) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice: (detail: string) => void;
 }): Promise<string> {
@@ -355,13 +417,17 @@ export async function runLiveCoreChatTurn(args: {
 					workdir: args.workdir,
 					thinkingEnabled: args.thinkingEnabled,
 					reasoningEffort: args.reasoningEffort,
-					customInstructions: args.customInstructions
+					customInstructions: args.customInstructions,
+					images: args.images && args.images.length > 0 ? args.images : null,
+					maxIterations: args.maxIterations ?? null,
+					deepResearch: args.deepResearch ?? null
 				}
 			});
 			return ack.turnId;
 		},
 		cancelTurn: () => rpc.chat_cancel_turn({ conversationId: args.conversationId }),
 		onDelta: args.onDelta,
+		onUsage: args.onUsage,
 		onToolStep: args.onToolStep,
 		onContextNotice: args.onContextNotice
 	});

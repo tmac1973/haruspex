@@ -1,5 +1,6 @@
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
-import { applyCoreToolStep, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
 import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
@@ -243,30 +244,7 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 
 	try {
 		if (isCoreCutoverActive()) {
-			const s = getSettings();
-			const reply = await runLiveCoreChatTurn({
-				conversationId: conversation.id,
-				content: lastUserText(conversation),
-				workdir: getWorkingDirFor(conversation.id) ?? null,
-				thinkingEnabled: s.thinkingEnabled ?? null,
-				reasoningEffort: s.reasoningEffort ?? null,
-				customInstructions: null,
-				signal,
-				onDelta: (text) => {
-					run.streamingContent = text;
-				},
-				onToolStep: (step) => {
-					conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
-				},
-				onContextNotice: (detail) => (run.contextNotice = detail)
-			});
-			if (reply) {
-				const completedSteps = conversation.searchSteps.filter((st) => st.status === 'done');
-				if (completedSteps.length > 0)
-					conversation.messageSteps[conversation.messages.length] = completedSteps;
-				conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
-				conversation.searchSteps = [];
-			}
+			await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
 		} else {
 			await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
 		}
@@ -317,6 +295,22 @@ export function sendMessage(
 	return sendMessageTo(getActiveConversationId(), content, images, skill);
 }
 
+function trySteerRunningChat(id: string | null, content: string, images: string[]): boolean {
+	const running = id ? runs.get(id) : undefined;
+	if (!running) return false;
+	if (running.generating && running.checkpoint) {
+		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		return true;
+	}
+	if (!running.busy) return false;
+	if (isCoreCutoverActive() && id) {
+		void rpc.chat_steer_turn({ conversationId: id, message: content.trim() }).catch(() => {});
+	} else {
+		running.steer({ text: content.trim(), images });
+	}
+	return true;
+}
+
 /** Append the user's message to `id` (or a new conversation) and dispatch the turn. */
 export async function sendMessageTo(
 	id: string | null,
@@ -325,15 +319,7 @@ export async function sendMessageTo(
 	skill?: SkillDoc
 ): Promise<boolean> {
 	if (!content.trim() && images.length === 0) return false;
-	const running = id ? runs.get(id) : undefined;
-	if (running?.generating && running.checkpoint) {
-		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
-		return true;
-	}
-	if (running?.busy) {
-		running.steer({ text: content.trim(), images });
-		return true;
-	}
+	if (trySteerRunningChat(id, content, images)) return true;
 	const conversation = sendableConversation(id);
 	if (!conversation) return false;
 	const run = runFor(conversation.id);
@@ -342,8 +328,10 @@ export async function sendMessageTo(
 		await loadConversationMessages(conversation.id);
 	}
 	run.contextNotice = null;
-	await compactIfNeeded(conversation, run, content);
-	finalizeUserTurn(conversation, content, images, skill);
+	if (!isCoreCutoverActive()) {
+		await compactIfNeeded(conversation, run, content);
+	}
+	finalizeUserTurn(conversation, content, images, skill, !isCoreCutoverActive());
 
 	if (getServerState().status === 'starting') {
 		queueTurnForStartup(run);

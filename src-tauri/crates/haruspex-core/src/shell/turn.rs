@@ -40,6 +40,9 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub terminal_state: Option<ShellTerminalState>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub history: Option<Vec<crate::code::turn::TurnHistoryMessage>>,
 }
 
 fn default_os() -> String {
@@ -114,6 +117,10 @@ impl ShellTurnService {
         self.active.cancel(session_id)
     }
 
+    pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
+        self.active.steer(session_id, message)
+    }
+
     fn resolve_descriptor(&self) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
@@ -127,7 +134,7 @@ impl ShellTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
     ) -> Result<ShellTurnAck, String> {
         let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
-        let (cancel, _steering) = self.active.register(&req.session_id, turn_id.clone());
+        let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
         let descriptor = self.resolve_descriptor();
         let nested = req
@@ -177,15 +184,29 @@ impl ShellTurnService {
         cfg.profile = ToolModeProfile::Shell;
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
+        cfg.steering = steering;
 
-        let messages = vec![
-            ChatMessage::system(system_prompt),
-            ChatMessage::user(user_content),
-        ];
+        let mut messages = vec![ChatMessage::system(system_prompt)];
+        if let Some(history) = req.history {
+            for h in history {
+                if h.role == "user" || h.role == "assistant" {
+                    messages.push(ChatMessage {
+                        role: h.role,
+                        content: crate::chat::turn::decode_stored_message_content(&h.content),
+                        tool_calls: None,
+                        tool_call_id: None,
+                        reasoning_details: None,
+                        served_by: None,
+                    });
+                }
+            }
+        }
+        messages.push(ChatMessage::user(user_content));
 
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
+        let external = self.core.external_delegate();
         let core = self.core.clone();
         let active = self.active.clone();
         let sid = req.session_id.clone();
@@ -193,7 +214,7 @@ impl ShellTurnService {
 
         tokio::spawn(async move {
             let _ = core
-                .run_agent_turn(cfg, messages, delegate, None, cancel)
+                .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
             active.finish(&sid, &tid);
         });

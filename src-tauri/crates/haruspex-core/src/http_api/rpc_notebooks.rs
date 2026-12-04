@@ -424,6 +424,9 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                     "You are assisting with Notebook ID `{}`. Use the notebook tools to read or update its cards when helpful.",
                     a.notebook_id
                 )),
+                images: None,
+                max_iterations: None,
+                deep_research: None,
             };
             match state
                 .chat
