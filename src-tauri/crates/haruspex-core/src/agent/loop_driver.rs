@@ -166,6 +166,15 @@ fn push_user_words(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, wo
     }
 }
 
+/// A reply as it is saved and shown: without the blank lines a model often
+/// leaves at its start after its reasoning, and the trailing whitespace.
+fn answer_text(reply: &str) -> String {
+    reply
+        .trim_start_matches(['\n', '\r'])
+        .trim_end()
+        .to_string()
+}
+
 /// Execute a full multi-round agent turn in pure Rust.
 ///
 /// Every caller passes an explicit per-turn `interaction: Arc<dyn InteractionDelegate>`
@@ -470,7 +479,7 @@ pub async fn run_agent_loop(
                     ) {
                         continue;
                     }
-                    final_answer = runtime.redactor.redact(&text);
+                    final_answer = answer_text(&runtime.redactor.redact(&text));
                     messages.push(ChatMessage::assistant(final_answer.clone()));
                     break;
                 }
@@ -533,7 +542,7 @@ pub async fn run_agent_loop(
         if usage.is_some() {
             last_usage = usage;
         }
-        final_answer = runtime.redactor.redact(&synthesized);
+        final_answer = answer_text(&runtime.redactor.redact(&synthesized));
         messages.push(ChatMessage::assistant(final_answer.clone()));
     }
 
@@ -553,4 +562,15 @@ pub async fn run_agent_loop(
         last_usage,
         tool_steps,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_answer_is_kept_without_the_blank_lines_around_it() {
+        assert_eq!(super::answer_text("\n\nREADY\n"), "READY");
+        // Indentation that starts the answer is the answer's own.
+        assert_eq!(super::answer_text("\r\n    code\n"), "    code");
+        assert_eq!(super::answer_text(""), "");
+    }
 }
