@@ -1,7 +1,9 @@
 //! `github_requests` against a fake GitHub MCP server, a fake git host and a
 //! scripted model: a trigger is claimed, investigated in its own worktree and
-//! answered once; strangers, fixes and old comments are recorded and left;
-//! a cut-off post isn't posted twice; and a run with no GitHub says so.
+//! answered once; strangers and unknown verbs are recorded and left; a
+//! cut-off post isn't posted twice; a run with no GitHub says so; and a fix
+//! is planned, chained to a coding job, checked with the network off,
+//! pushed and opened as a draft pull request.
 //!
 //! The Rust side of `pipeline.test.ts` in
 //! `src/lib/agent/jobs/types/github-requests/`. The type is still the
@@ -10,11 +12,12 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
+use tokio_util::sync::CancellationToken;
 
 use haruspex_core::db::{GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
 use haruspex_core::job_worktree::{JobWorktree, JobWorktreeHost, JobWorktreePush};
@@ -22,9 +25,12 @@ use haruspex_core::jobs::pipelines::github_requests::prompt::INVESTIGATE_TOOLS;
 use haruspex_core::jobs::pipelines::github_requests::trigger::{claim_marker, post_marker};
 use haruspex_core::settings::{put_section_value, section_for_app_key};
 use haruspex_core::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
-use haruspex_core::tools::ToolDefinition;
+use haruspex_core::tools::native::boundary::ProtectedTargets;
+use haruspex_core::tools::{
+    CommandHost, CommandOutcome, CommandSandbox, SandboxProbe, ToolDefinition,
+};
 
-use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
+use common::{harness_with, make_job, result_of, run_job, wait_for_run, Harness, Reply};
 
 const OWNER: &str = "tim";
 const REPO: &str = "o/r";
@@ -45,6 +51,8 @@ struct FakeGitHub {
     comments: Mutex<Vec<FakeComment>>,
     next_id: Mutex<i64>,
     calls: Mutex<Vec<String>>,
+    /// The arguments of every `create_pull_request`.
+    pulls: Mutex<Vec<Value>>,
 }
 
 fn iso(ms: i64) -> String {
@@ -138,6 +146,13 @@ impl FakeGitHub {
                     "url": format!("https://github.com/{REPO}/issues/{ISSUE}#issuecomment-{id}"),
                 })
             }
+            "create_pull_request" => {
+                self.pulls.lock().unwrap().push(args.clone());
+                json!({ "id": "9001", "url": format!("https://github.com/{REPO}/pull/42") })
+            }
+            "pull_request_read" => {
+                json!({ "number": args["pullNumber"], "state": "open", "merged": false })
+            }
             other => panic!("unexpected tool {other}"),
         }
     }
@@ -182,6 +197,10 @@ impl McpToolBridge for Bridge {
 struct FakeGit {
     root: PathBuf,
     made: Mutex<BTreeMap<String, bool>>,
+    /// `(branch, from)` of every branch made.
+    branches: Mutex<Vec<(String, String)>>,
+    /// `(branch, issue, base ref, repo)` of every push.
+    pushes: Mutex<Vec<(String, i64, String, String)>>,
 }
 
 #[async_trait]
@@ -205,25 +224,92 @@ impl JobWorktreeHost for FakeGit {
         })
     }
 
-    async fn branch(&self, _path: &str, _branch: &str, _from: &str) -> Result<(), String> {
-        unreachable!("no fix in this port yet")
+    async fn branch(&self, _path: &str, branch: &str, from: &str) -> Result<(), String> {
+        self.branches
+            .lock()
+            .unwrap()
+            .push((branch.into(), from.into()));
+        Ok(())
     }
 
     async fn push(
         &self,
         _path: &str,
-        _branch: &str,
-        _issue: i64,
-        _base_ref: &str,
-        _repo: &str,
+        branch: &str,
+        issue: i64,
+        base_ref: &str,
+        repo: &str,
     ) -> Result<JobWorktreePush, String> {
-        unreachable!("no fix in this port yet")
+        self.pushes
+            .lock()
+            .unwrap()
+            .push((branch.into(), issue, base_ref.into(), repo.into()));
+        Ok(JobWorktreePush {
+            commit_subjects: vec!["Guard the start-up path".into()],
+        })
     }
 
     async fn remove(&self, path: &str) -> Result<(), String> {
         let _ = std::fs::remove_dir_all(path);
         self.made.lock().unwrap().insert(path.into(), false);
         Ok(())
+    }
+}
+
+/// A computer whose network sandbox works, and whose checks exit with `exit`.
+struct FakeCommands {
+    exit: i32,
+    ran: Mutex<Vec<(String, Option<CommandSandbox>)>>,
+}
+
+#[async_trait]
+impl CommandHost for FakeCommands {
+    fn protected_targets(&self) -> ProtectedTargets {
+        ProtectedTargets::default()
+    }
+
+    async fn run(
+        &self,
+        command: &str,
+        cwd: &Path,
+        timeout_secs: u64,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        self.run_sandboxed(command, cwd, timeout_secs, None, cancel)
+            .await
+    }
+
+    async fn sandbox_probe(&self) -> SandboxProbe {
+        SandboxProbe {
+            available: true,
+            reason: None,
+        }
+    }
+
+    async fn run_sandboxed(
+        &self,
+        command: &str,
+        _cwd: &Path,
+        _timeout_secs: u64,
+        sandbox: Option<CommandSandbox>,
+        _cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        self.ran
+            .lock()
+            .unwrap()
+            .push((command.to_string(), sandbox));
+        Ok(CommandOutcome {
+            stdout: if self.exit == 0 {
+                "all tests pass".into()
+            } else {
+                "FAIL: start_up_does_not_panic".into()
+            },
+            stderr: String::new(),
+            exit_code: Some(self.exit),
+            killed: false,
+            duration_ms: 1,
+            out_of_memory: false,
+        })
     }
 }
 
@@ -247,7 +333,7 @@ async fn setup(script: Vec<Reply>) -> Setup {
     h.core.tools.set_mcp_bridge(Arc::new(Bridge(gh.clone())));
     let git = Arc::new(FakeGit {
         root: h.workspace("worktrees"),
-        made: Mutex::default(),
+        ..Default::default()
     });
     h.core.set_job_worktree_host(git.clone());
     put_section_value(
@@ -340,7 +426,7 @@ async fn a_trigger_is_claimed_investigated_in_its_worktree_and_answered_once() {
 }
 
 #[tokio::test]
-async fn strangers_old_comments_and_fixes_are_recorded_and_left() {
+async fn strangers_unknown_verbs_and_fixes_without_a_sandbox_are_recorded_and_left() {
     let s = setup(vec![]).await;
     s.gh.add("mallory", "/haruspex investigate", now() + 1_000);
     s.gh.add(OWNER, "/haruspex fix", now() + 2_000);
@@ -484,5 +570,240 @@ async fn a_run_with_github_off_or_a_working_folder_fails_and_says_why() {
     assert!(
         s.gh.calls.lock().unwrap().is_empty(),
         "GitHub was never asked"
+    );
+}
+
+// ── Fix ─────────────────────────────────────────────────────────────────
+
+const PLAN: &str = "# Phase 01 — Guard the start-up path
+
+## Goal
+
+Stop the crash on start.
+
+## Steps
+
+### Step 1 — Guard
+
+Check the config before main uses it.
+
+## Checks
+
+```sh
+cargo test
+```";
+
+/// A setup whose computer can run a fix, with checks that exit with `exit`.
+async fn fix_setup(script: Vec<Reply>, exit: i32) -> (Setup, Arc<FakeCommands>) {
+    let s = setup(script).await;
+    let commands = Arc::new(FakeCommands {
+        exit,
+        ran: Mutex::default(),
+    });
+    s.h.core.tools.set_command_host(commands.clone());
+    (s, commands)
+}
+
+#[tokio::test]
+async fn a_fix_is_planned_on_its_branch_and_handed_to_a_coding_job() {
+    let (s, _) = fix_setup(vec![Reply::Text(format!("```markdown\n{PLAN}\n```"))], 0).await;
+    s.gh.add(OWNER, "/haruspex fix", now() + 1_000);
+
+    let run = run_job(&s.h, s.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let row = &rows(&s)[0];
+    assert_eq!(row.state, "fixing");
+    assert_eq!(row.branch.as_deref(), Some("haruspex/issue-7"));
+    assert_eq!(row.base_ref.as_deref(), Some("origin/main"));
+    assert_eq!(
+        *s.git.branches.lock().unwrap(),
+        vec![("haruspex/issue-7".to_string(), "origin/main".to_string())]
+    );
+    assert!(s.gh.posted()[0].body.contains("Working on a fix."));
+    assert!(s.h.llm.prompt(0).contains("Plan a fix for o/r#7."));
+
+    // The plan is in the worktree, unwrapped, and the worktree is kept.
+    let worktree = row.worktree.clone().expect("the worktree is kept");
+    let saved =
+        std::fs::read_to_string(Path::new(&worktree).join(".haruspex-request/phase-01-fix.md"))
+            .unwrap();
+    assert_eq!(saved, format!("{PLAN}\n"));
+
+    // The coding job works there, confined, on the parent's model, and was started.
+    let job_id = row.chained_job_id.expect("a coding job");
+    let job = s.h.db.get_job(job_id).unwrap();
+    assert_eq!(job.job_type, "autonomous_coding");
+    assert_eq!(job.working_dir, worktree);
+    let summary = s.h.db.list_jobs().unwrap();
+    let summary = summary.iter().find(|j| j.id == job_id).unwrap();
+    assert_eq!(summary.parent_job_id, Some(s.job_id));
+    let config: Value = serde_json::from_str(job.type_config.as_deref().unwrap()).unwrap();
+    assert_eq!(config["confined"], true);
+    assert_eq!(config["plan_dir"], ".haruspex-request");
+    let runs = s.h.db.list_job_runs(job_id).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].trigger, "chained");
+    assert!(run.steps[1]
+        .output
+        .as_deref()
+        .unwrap()
+        .contains("started the fix"));
+    s.h.runner.cancel_run(runs[0].id);
+    wait_for_run(&s.h.db, runs[0].id).await;
+}
+
+/// A fix row whose coding run ended as `status`, as a Check finds it.
+fn fixing_row(s: &Setup, status: &str, error: Option<&str>) -> (i64, PathBuf) {
+    let trigger = s.gh.add(OWNER, "/haruspex fix", now() - 60_000);
+    let worktree = s.h.workspace("worktrees/haruspex-r-7-1");
+    std::fs::create_dir_all(worktree.join(".haruspex-request")).unwrap();
+    std::fs::write(worktree.join(".haruspex-request/phase-01-fix.md"), PLAN).unwrap();
+    let coding = make_job(&s.h.db, "autonomous_coding", Some(&worktree), None, &[]);
+    let run_id =
+        s.h.db
+            .create_job_run(coding, "chained", &["Run".to_string()])
+            .unwrap();
+    if status != "running" {
+        s.h.db
+            .mark_run_finished(run_id, status, now(), error)
+            .unwrap();
+    } else {
+        s.h.db.mark_run_started(run_id, now()).unwrap();
+    }
+    let id = s
+        .h
+        .db
+        .github_request_insert(&NewGitHubRequest {
+            job_id: s.job_id,
+            repo: REPO.into(),
+            issue_number: ISSUE,
+            comment_id: trigger,
+            comment_url: format!("https://github.com/{REPO}/issues/{ISSUE}#issuecomment-{trigger}"),
+            verb: "fix".into(),
+            notes: String::new(),
+            state: "queued".into(),
+            reason: None,
+            run_id: None,
+        })
+        .unwrap()
+        .unwrap();
+    s.h.db
+        .github_request_update(
+            id,
+            &GitHubRequestPatch {
+                state: Some("fixing".into()),
+                branch: Some("haruspex/issue-7".into()),
+                base_ref: Some("origin/main".into()),
+                worktree: Some(worktree.to_string_lossy().into_owned()),
+                chained_job_id: Some(coding),
+                claim_nonce: Some("c-1".into()),
+                claimed_at: Some(now() - 30_000),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    (id, worktree)
+}
+
+#[tokio::test]
+async fn a_finished_fix_is_checked_offline_pushed_and_opened_as_a_draft() {
+    let (s, commands) = fix_setup(vec![], 0).await;
+    let (_, worktree) = fixing_row(&s, "succeeded", None);
+
+    let run = run_job(&s.h, s.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let row = &rows(&s)[0];
+    assert_eq!(row.state, "pr_opened", "{:?}", row.reason);
+    assert_eq!(row.attempts, 0, "a finished coding run costs no try");
+    assert_eq!(row.pr_number, Some(42));
+    assert_eq!(row.worktree, None);
+    assert!(!worktree.exists(), "the worktree goes once the PR is open");
+
+    assert_eq!(
+        *commands.ran.lock().unwrap(),
+        vec![(
+            "sh -e -c 'cargo test'".to_string(),
+            Some(CommandSandbox::NoNetwork)
+        )]
+    );
+    assert_eq!(
+        *s.git.pushes.lock().unwrap(),
+        vec![(
+            "haruspex/issue-7".to_string(),
+            ISSUE,
+            "origin/main".to_string(),
+            REPO.to_string()
+        )]
+    );
+    let pulls = s.gh.pulls.lock().unwrap().clone();
+    assert_eq!(pulls.len(), 1);
+    assert_eq!(pulls[0]["title"], "Fix #7: Crash on start");
+    assert_eq!(pulls[0]["head"], "haruspex/issue-7");
+    assert_eq!(pulls[0]["base"], "main");
+    assert_eq!(pulls[0]["draft"], true);
+    let body = pulls[0]["body"].as_str().unwrap();
+    assert!(body.starts_with("Fixes #7\n\nStop the crash on start.\n\n- Guard the start-up path"));
+    assert!(body.contains("ran with the network off"));
+
+    let posted = s.gh.posted();
+    let last = &posted.last().unwrap().body;
+    assert!(
+        last.contains("Opened https://github.com/o/r/pull/42."),
+        "{last}"
+    );
+    assert!(last.contains("with the network off."));
+    assert_eq!(
+        result_of(&run)["items"][0]["url"],
+        "https://github.com/o/r/pull/42"
+    );
+}
+
+#[tokio::test]
+async fn failing_checks_push_nothing_and_keep_the_worktree() {
+    let (s, _) = fix_setup(vec![], 1).await;
+    let (_, worktree) = fixing_row(&s, "succeeded", None);
+
+    let run = run_job(&s.h, s.job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let row = &rows(&s)[0];
+    assert_eq!(row.state, "failed");
+    assert_eq!(row.reason.as_deref(), Some("verify_failed"));
+    assert!(worktree.exists() && row.worktree.is_some(), "kept for Code");
+    assert!(s.git.pushes.lock().unwrap().is_empty());
+    assert!(s.gh.pulls.lock().unwrap().is_empty());
+    let note = s.gh.posted().last().unwrap().body.clone();
+    assert!(note.contains("the checks failed, so nothing was pushed"));
+    assert!(note.contains("FAIL: start_up_does_not_panic"));
+}
+
+#[tokio::test]
+async fn a_coding_run_still_going_is_waited_for_and_a_failed_one_fails_the_fix() {
+    let (s, _) = fix_setup(vec![], 0).await;
+    let (id, _) = fixing_row(&s, "running", None);
+
+    let run = run_job(&s.h, s.job_id).await;
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let row = s.h.db.github_request_get(id).unwrap().unwrap();
+    assert_eq!((row.state.as_str(), row.attempts), ("fixing", 0));
+    assert!(s.gh.posted().is_empty());
+
+    let coding = row.chained_job_id.unwrap();
+    let last = s.h.db.list_job_runs(coding).unwrap()[0].id;
+    s.h.db
+        .mark_run_finished(last, "failed", now(), Some("the build broke"))
+        .unwrap();
+    let run = run_job(&s.h, s.job_id).await;
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let row = s.h.db.github_request_get(id).unwrap().unwrap();
+    assert_eq!(row.state, "failed");
+    assert_eq!(row.reason.as_deref(), Some("run_failed"));
+    assert!(row.worktree.is_some(), "a failed fix keeps its worktree");
+    let note = s.gh.posted().last().unwrap().body.clone();
+    assert!(
+        note.contains("Couldn't finish: the coding run failed: the build broke"),
+        "{note}"
     );
 }
