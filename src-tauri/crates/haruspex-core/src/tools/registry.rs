@@ -59,6 +59,9 @@ pub struct ToolExecContext {
     pub pty_session: Option<u32>,
     /// The turn is deep research: a search asks for more results.
     pub deep_research: bool,
+    /// The turn only reads: it has no file-writing tools, and every command
+    /// it runs is checked with the user first.
+    pub read_only: bool,
     pub workdir: Option<PathBuf>,
     pub db: Option<Arc<Database>>,
     pub bus: EventBus,

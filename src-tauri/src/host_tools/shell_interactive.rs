@@ -424,6 +424,7 @@ mod tests {
             profile: ToolModeProfile::Shell,
             pty_session,
             deep_research: false,
+            read_only: false,
             workdir: None,
             db: None,
             bus: EventBus::default(),

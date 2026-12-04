@@ -421,6 +421,7 @@ mod tests {
             profile: crate::tools::ToolModeProfile::Chat,
             pty_session: None,
             deep_research: false,
+            read_only: false,
             workdir: Some(dir.to_path_buf()),
             interaction: Arc::new(HeadlessInteractionDelegate),
             external: None,

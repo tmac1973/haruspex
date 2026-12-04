@@ -74,6 +74,20 @@ describe('routeCoreApproval, for a command', () => {
 		expect(await answer(risky('s1', 'shell_command'), 'allow_once')).toBe('approved');
 	});
 
+	it('asks about every command of a read-only session, whatever was allowed', async () => {
+		await answer(risky('s1'), 'allow_session');
+		const reading = {
+			...risky('s1'),
+			detail: 'ls',
+			payload: {
+				reasons: ['this session only reads, so every command it runs is checked with you'],
+				alwaysAsk: true
+			}
+		};
+		expect(await answer(reading, 'allow_session')).toBe('approved');
+		expect(await answer(reading, 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+
 	it('asks about a command that reaches into the app every time', async () => {
 		await answer(risky('s1'), 'allow_session');
 		expect(await answer(intoTheApp('s1'), 'allow_session')).toBe('approved');

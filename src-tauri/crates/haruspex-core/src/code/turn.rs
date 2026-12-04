@@ -418,8 +418,10 @@ impl CodeTurnService {
         let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
         let mut denied_tools = denied_tools;
+        // A session that only reads has no tool that writes a file. It keeps
+        // `run_command`, and is asked about each command (`approve_command`).
         if req.read_only {
-            for t in ["fs_write_text", "fs_edit_text", "fs_delete", "run_command"] {
+            for t in ["fs_write_text", "fs_edit_text", "fs_delete"] {
                 denied_tools.insert(t.to_string());
             }
         }
@@ -468,12 +470,13 @@ impl CodeTurnService {
         }
         if req.read_only {
             system_prompt.push_str(
-                "\n\nMode: Read-only inspection. Do not modify files or execute commands.",
+                "\n\nThis session is READ-ONLY: it shares its folder with another session, so you cannot write or edit files. Read, search and research; when a change is wanted, describe it (or show the diff) instead of making it. Every run_command needs the user's approval.",
             );
         }
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
+        cfg.read_only = req.read_only;
         cfg.workdir = Some(repo_path.clone());
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         if let Some(eff) = req.reasoning_effort {

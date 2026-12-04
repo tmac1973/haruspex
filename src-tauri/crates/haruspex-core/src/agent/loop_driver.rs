@@ -215,6 +215,7 @@ pub async fn run_agent_loop(
         profile: config.profile,
         pty_session: config.pty_session,
         deep_research: config.deep_research,
+        read_only: config.read_only,
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
         bus: runtime.bus.clone(),

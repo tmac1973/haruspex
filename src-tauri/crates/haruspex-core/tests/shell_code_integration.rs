@@ -537,10 +537,13 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
         .flatten()
         .filter_map(|t| t["function"]["name"].as_str())
         .collect();
+    // No tool that writes a file. `run_command` stays: each command is
+    // checked with the user (`approve_command`).
     assert!(
-        !code_tool_names.contains(&"run_command") && !code_tool_names.contains(&"fs_write_text"),
-        "read_only Code turn must omit write/exec tools, got: {code_tool_names:?}"
+        !code_tool_names.contains(&"fs_write_text") && !code_tool_names.contains(&"fs_edit_text"),
+        "a read-only Code turn has no file-writing tools, got: {code_tool_names:?}"
     );
+    assert!(code_tool_names.contains(&"run_command"));
 
     let shell_msgs_str = reqs[1]["messages"].to_string();
     assert!(shell_msgs_str.contains("PRIOR_SHELL_TURN"));

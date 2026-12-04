@@ -227,6 +227,8 @@ pub struct AgentTurnConfig {
     pub pty_session: Option<u32>,
     /// The turn is deep research: a search asks for more results.
     pub deep_research: bool,
+    /// The turn only reads: see `ToolExecContext::read_only`.
+    pub read_only: bool,
     pub workdir: Option<PathBuf>,
     pub max_iterations: u32,
     pub max_response_tokens: u32,
@@ -320,6 +322,7 @@ impl AgentTurnConfig {
             profile: ToolModeProfile::Chat,
             pty_session: None,
             deep_research: false,
+            read_only: false,
             workdir: None,
             max_iterations: 16,
             max_response_tokens: 8192,

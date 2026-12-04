@@ -143,6 +143,7 @@ mod tests {
             profile: crate::tools::ToolModeProfile::Chat,
             pty_session: None,
             deep_research: false,
+            read_only: false,
             workdir: None,
             db: Some(db.clone()),
             bus: EventBus::default(),

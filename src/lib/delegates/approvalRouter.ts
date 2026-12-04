@@ -183,8 +183,8 @@ export async function routeCoreApproval(
 /**
  * "Run this command?". "Allow for this session" is remembered here, per Code
  * session or for the Shell tab, as it was when the tools ran in this window.
- * It never covers a command that reaches into Haruspex itself: that one is
- * asked about every time, and its answer is not kept.
+ * It never covers a command core asks about every time (`alwaysAsk`): one
+ * that reaches into Haruspex itself, or any command of a read-only session.
  */
 async function routeCommandApproval(
 	payload: Record<string, unknown>,
@@ -193,9 +193,13 @@ async function routeCommandApproval(
 	signal?: AbortSignal
 ): Promise<ApprovalReply> {
 	const reasons = commandReasons(payload);
-	const reachesOutside = reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
+	// Core says which commands are asked about every time: one that reaches
+	// into Haruspex, and any command of a session that only reads.
+	const alwaysAsk =
+		record(payload.payload).alwaysAsk === true ||
+		reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
 	const key = kind === 'command' && sessionId ? codeApprovalKey(sessionId) : SHELL_APPROVAL_KEY;
-	if (!reachesOutside && isSessionApproved(key)) return 'approved';
+	if (!alwaysAsk && isSessionApproved(key)) return 'approved';
 	const choice = await askCommandApproval({
 		command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
 		reasons,
@@ -204,7 +208,7 @@ async function routeCommandApproval(
 		signal
 	});
 	if (choice === 'deny') return { denied: { reason: 'User denied' } };
-	if (choice === 'allow_session' && !reachesOutside) approveSession(key);
+	if (choice === 'allow_session' && !alwaysAsk) approveSession(key);
 	return 'approved';
 }
 
@@ -217,7 +221,11 @@ export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
 	return reasons
 		.filter((r): r is string => typeof r === 'string' && r.length > 0)
 		.map((description) => ({
-			label: description.includes("Haruspex's") ? OUTSIDE_THE_PROJECT : 'risky command',
+			label: description.includes("Haruspex's")
+				? OUTSIDE_THE_PROJECT
+				: description.startsWith('this session only reads')
+					? 'read-only session'
+					: 'risky command',
 			description
 		}));
 }

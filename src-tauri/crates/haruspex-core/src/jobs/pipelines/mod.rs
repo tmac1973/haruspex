@@ -441,6 +441,7 @@ impl PipelineContext {
             profile: ToolModeProfile::Job,
             pty_session: None,
             deep_research: false,
+            read_only: false,
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
             bus: self.core.events.clone(),

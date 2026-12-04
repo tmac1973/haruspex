@@ -234,9 +234,10 @@ fn setting(ctx: &ToolExecContext, key: &str) -> Option<Value> {
 ///
 /// A command that reaches into Haruspex's own folders or services is always
 /// asked about: "run commands without asking" was given for the project, not
-/// for the app's database. Otherwise a command is asked about when it looks
-/// destructive and the user has not switched asking off, and always when it
-/// would run outside both a project and a terminal.
+/// for the app's database. So is every command of a turn that only reads: a
+/// harmless-looking one can still write. Otherwise a command is asked about
+/// when it looks destructive and the user has not switched asking off, and
+/// always when it would run outside both a project and a terminal.
 async fn approve_command(
     command: &str,
     ctx: &ToolExecContext,
@@ -252,10 +253,11 @@ async fn approve_command(
             root.as_deref(),
         )
     });
-    let reaches_outside = !reasons.is_empty();
+    // Asked about every time: no setting and no "for this session" skips it.
+    let always_ask = !reasons.is_empty() || ctx.read_only;
     let risky = is_risky_shell_command(command);
     let never_ask = setting(ctx, "codeAutoApprove").and_then(|v| v.as_bool()) == Some(true);
-    let ask = reaches_outside
+    let ask = always_ask
         || if in_terminal || in_project {
             risky && !never_ask
         } else {
@@ -263,6 +265,10 @@ async fn approve_command(
         };
     if !ask {
         return Ok(());
+    }
+    if ctx.read_only {
+        reasons
+            .push("this session only reads, so every command it runs is checked with you".into());
     }
     if risky {
         reasons.push("looks destructive or hard to undo".into());
@@ -280,7 +286,11 @@ async fn approve_command(
                 .into(),
                 title: "Run shell command".into(),
                 detail: command.to_string(),
-                payload: json!({ "command": command, "reasons": reasons }),
+                payload: json!({
+                    "command": command,
+                    "reasons": reasons,
+                    "alwaysAsk": always_ask,
+                }),
             },
             ctx.cancel.clone(),
         )
@@ -549,6 +559,7 @@ mod tests {
             profile: crate::tools::ToolModeProfile::Chat,
             pty_session: None,
             deep_research: false,
+            read_only: false,
             workdir: None,
             interaction: Arc::new(AbortDelegate),
             external: None,
@@ -663,6 +674,7 @@ mod tests {
                 profile,
                 pty_session: None,
                 deep_research: false,
+                read_only: false,
                 workdir: Some(dir.path().to_path_buf()),
                 interaction: approver.clone(),
                 external: None,
@@ -746,6 +758,23 @@ mod tests {
             assert_eq!(
                 asked[0]["reasons"],
                 json!(["touches Haruspex's data directory"])
+            );
+        }
+
+        #[tokio::test]
+        async fn a_turn_that_only_reads_is_asked_about_every_command() {
+            let mut f = fixture(ToolModeProfile::Code, true);
+            f.ctx.read_only = true;
+            // "Run without asking" does not cover it.
+            save(&f, "codeAutoApprove", json!(true));
+            let out = run(&f, json!({ "command": "ls" })).await;
+            assert!(!out.is_error, "{}", out.content);
+            let asked = f.approver.asked.lock().unwrap();
+            assert_eq!(asked.len(), 1);
+            assert_eq!(asked[0]["alwaysAsk"], true);
+            assert_eq!(
+                asked[0]["reasons"],
+                json!(["this session only reads, so every command it runs is checked with you"])
             );
         }
 
