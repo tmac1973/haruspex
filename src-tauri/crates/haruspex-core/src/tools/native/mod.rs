@@ -87,9 +87,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(web::FetchUrlImagesTool::new(web_research)));
     reg.register_native(Arc::new(email::EmailListRecentTool::new(email.clone())));
     reg.register_native(Arc::new(email::EmailReadTool::new(email.clone())));
-    reg.register_native(Arc::new(email::EmailReadFullTool::new(email.clone())));
-    reg.register_native(Arc::new(email::EmailSummarizeMessageTool::new(email)));
-    reg.register_native(Arc::new(email::EmailComposeTool));
+    reg.register_native(Arc::new(email::EmailReadFullTool::new(email)));
     reg.register_native(Arc::new(fs::FsReadTextTool));
     reg.register_native(Arc::new(fs::FsWriteTextTool));
     reg.register_native(Arc::new(fs::FsEditTextTool));
@@ -103,10 +101,6 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(interaction::AskUserQuestionTool));
     reg.register_native(Arc::new(interaction::CaptureScreenTool));
     reg.register_native(Arc::new(interaction::ShellRunCommandTool));
-    reg.register_native(Arc::new(interaction::ShowPreviewTool));
-    reg.register_native(Arc::new(interaction::OpenInEditorTool));
-    reg.register_native(Arc::new(interaction::OpenInShellTool));
-    reg.register_native(Arc::new(interaction::ProposeJobTool));
     reg.register_native(Arc::new(memory::RememberThisTool));
     reg.register_native(Arc::new(skills::LoadSkillTool::new(data_dir.clone())));
     reg.register_native(Arc::new(skills::ReadSkillFileTool::new(data_dir.clone())));

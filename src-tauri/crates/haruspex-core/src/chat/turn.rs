@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
 use crate::agent::{
-    AgentTurnConfig, ChatMessage, ImageUrlPart, MessageContent, MessageContentPart,
+    AgentTurnConfig, ChatMessage, HostTurnOptions, ImageUrlPart, MessageContent, MessageContentPart,
 };
 use crate::chat::steering::ActiveChatTurns;
 use crate::core::HaruspexCore;
@@ -23,6 +23,17 @@ use crate::tools::{
 };
 
 const MULTIMODAL_PREFIX: &str = "\u{0000}MM\u{0000}";
+
+/// What a Deep Research turn is told, as `injectMessageHints` in
+/// `src/lib/agent/systemPrompt.ts` tells the TypeScript loop's.
+const DEEP_RESEARCH_HINT: &str =
+    "Research this thoroughly. Perform multiple searches from different angles. \
+Read at least 4-6 sources before answering. Include diverse viewpoints. \
+For every source you read, use research_url (not fetch_url) and pass a \
+specific focus describing what you are looking for on that page — for \
+example \"pricing tiers and free plan limits\", \"criticisms or downsides\", \
+or \"verbatim claims about deployment latency\". Each call processes one URL; \
+put the calls for several sources in one response.";
 
 /// Decode a message content string persisted in SQLite (`\x00MM\x00{json}` for
 /// multimodal image+text messages, or plain UTF-8 text).
@@ -84,6 +95,13 @@ pub fn encode_stored_message_content(text: &str, images: &[String]) -> String {
         "{MULTIMODAL_PREFIX}{}",
         serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
     )
+}
+
+/// A message's content parts (`[{ type: "text" | "image_url", ... }]`) in
+/// the SQLite storage representation, as [`encode_stored_message_content`]
+/// writes it.
+pub fn encode_stored_message_parts(parts: &serde_json::Value) -> String {
+    format!("{MULTIMODAL_PREFIX}{parts}")
 }
 
 /// Request payload for starting a Chat turn in `haruspex-core`.
@@ -183,7 +201,20 @@ impl ChatTurnService {
     }
 
     pub fn steer_turn(&self, conversation_id: &str, message: String) -> bool {
-        self.active.steer(conversation_id, message)
+        self.steer_turn_with_images(conversation_id, message, &[])
+    }
+
+    /// Steer the running turn with a message and the pictures attached to it.
+    pub fn steer_turn_with_images(
+        &self,
+        conversation_id: &str,
+        message: String,
+        images: &[String],
+    ) -> bool {
+        self.active.steer(
+            conversation_id,
+            MessageContent::from_user_input(message, images),
+        )
     }
 
     pub fn cancel_turn(&self, conversation_id: &str) -> bool {
@@ -191,10 +222,14 @@ impl ChatTurnService {
     }
 
     pub fn resolve_descriptor(&self) -> BackendDescriptor {
+        self.descriptor_for(&HostTurnOptions::default())
+    }
+
+    fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        crate::inference::resolve_descriptor_from_db(&self.core.db, self.core.secrets.as_ref())
+        host.descriptor(&self.core.db, self.core.secrets.as_ref())
     }
 
     /// Start an asynchronous Chat turn on `req.conversation_id`, returning `ChatTurnAck`
@@ -216,6 +251,34 @@ impl ChatTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
         tool_allowlist: Option<Vec<String>>,
+    ) -> Result<ChatTurnAck, String> {
+        self.start_turn(
+            req,
+            interaction,
+            external,
+            tool_allowlist,
+            HostTurnOptions::default(),
+        )
+    }
+
+    /// Start a Chat turn for the Desktop window, with what only it decides.
+    pub fn send_turn_as_host(
+        &self,
+        req: ChatSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        host: HostTurnOptions,
+    ) -> Result<ChatTurnAck, String> {
+        self.start_turn(req, interaction, external, None, host)
+    }
+
+    fn start_turn(
+        &self,
+        req: ChatSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        tool_allowlist: Option<Vec<String>>,
+        host: HostTurnOptions,
     ) -> Result<ChatTurnAck, String> {
         let conv_id = req.conversation_id.clone();
         let images = req.images.clone().unwrap_or_default();
@@ -246,7 +309,7 @@ impl ChatTurnService {
         let turn_id = format!("turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&conv_id, turn_id.clone());
 
-        let descriptor = self.resolve_descriptor();
+        let descriptor = self.descriptor_for(&host);
         let global_mem_enabled = get_section_value(&self.core.db, SettingsSection::Integrations)
             .ok()
             .flatten()
@@ -298,7 +361,8 @@ impl ChatTurnService {
         let skills_section =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries);
 
-        let system_prompt = build_chat_system_prompt(&ChatPromptContext {
+        let deep_research = req.deep_research.unwrap_or(false);
+        let mut system_prompt = build_chat_system_prompt(&ChatPromptContext {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
@@ -306,6 +370,10 @@ impl ChatTurnService {
             skills_section,
             custom_instructions,
         });
+        if deep_research {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(DEEP_RESEARCH_HINT);
+        }
 
         let conv = self.core.db.get_conversation(&conv_id)?;
         let history_msgs: Vec<ChatMessage> = conv
@@ -334,7 +402,7 @@ impl ChatTurnService {
         }
         if let Some(max_it) = req.max_iterations {
             cfg.max_iterations = max_it.clamp(1, 200);
-        } else if req.deep_research.unwrap_or(false) {
+        } else if deep_research {
             cfg.max_iterations = 40;
         } else if let Some(ui) = get_section_value(&self.core.db, SettingsSection::Ui)
             .ok()
@@ -352,6 +420,12 @@ impl ChatTurnService {
         }
         if let Some(allow) = tool_allowlist {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
+        }
+        cfg.mcp_allowlist = host.mcp_tools;
+        if deep_research {
+            // Every source goes through `research_url`, which reads the page
+            // with a focus; `fetch_url` would put whole pages in the context.
+            cfg.denied_tools.insert("fetch_url".into());
         }
         cfg.steering = steering;
 

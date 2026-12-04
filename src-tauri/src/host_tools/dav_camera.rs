@@ -246,7 +246,7 @@ pub async fn execute_dav_or_camera(
                 serde_json::to_string_pretty(&summary).unwrap_or_else(|_| "[]".into()),
             ))
         }
-        "camera_snapshot" | "camera_look" | "camera_look_around" => {
+        "camera_snapshot" => {
             let cams = configured_cameras(ctx);
             let cam = match pick_camera(&cams, args.get("camera").and_then(Value::as_str)) {
                 Ok(c) => c.clone(),
@@ -264,13 +264,11 @@ pub async fn execute_dav_or_camera(
                 match crate::camera::commands::camera_snapshot(cam.clone(), overrides, max_width)
                     .await
                 {
-                    Ok(data_url) => ToolOutput {
-                        content: format!("Captured snapshot from camera '{}'.", cam.name),
-                        is_error: false,
-                        images: vec![data_url],
-                        fetched_image_urls: Vec::new(),
-                        is_blocked_web_read: false,
-                    },
+                    Ok(data_url) => ToolOutput::with_picture(
+                        format!("Captured snapshot from camera '{}'.", cam.name),
+                        format!("camera {}", cam.name),
+                        data_url,
+                    ),
                     Err(e) => ToolOutput::err(e),
                 },
             )

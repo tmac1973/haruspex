@@ -75,6 +75,8 @@ import {
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { toTurnHistory } from '#lib/stores/coreHistory.ts';
+import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
 import { runShellTurn } from '#lib/shell/runShellTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
@@ -1006,16 +1008,21 @@ export class ShellSession {
 		try {
 			if (isCoreCutoverActive()) {
 				const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
-				const history = this.messages
-					.slice(0, -1)
-					.filter(
-						(m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string'
-					)
-					.map((m) => ({ role: m.role, content: m.content as string }));
+				const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
 				const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
+				const images = payload.images ?? [];
 				const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event) =>
 					this.checkpointGate.prompt(event, signal)
 				);
+				const hosted = startShellHostedTurn({
+					sessionId,
+					messages: turnMessages,
+					fullAccess: this.fullAccess,
+					cwd: payload.currentCwd ?? null,
+					ptyId: this.boundSessionId ?? null,
+					name: () => this.name,
+					images
+				});
 				try {
 					const streamed = await awaitCoreTurn({
 						sessionId,
@@ -1038,8 +1045,10 @@ export class ShellSession {
 										recentOutput,
 										foregroundProcess: payload.nestedSession?.command ?? null
 									},
-									history
-								}
+									history,
+									images: images.length > 0 ? images : null
+								},
+								desktop: hosted.desktop
 							});
 							return ack.turnId;
 						},
@@ -1062,6 +1071,7 @@ export class ShellSession {
 					}
 				} finally {
 					unregisterCheckpoint();
+					hosted.end();
 				}
 				return;
 			}

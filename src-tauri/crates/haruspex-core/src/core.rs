@@ -195,12 +195,11 @@ impl HaruspexCore {
         run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
     }
 
-    /// `config`, denied every tool the user has switched off in Settings.
+    /// `config`, told which of the registry's tools the user has switched
+    /// off in Settings.
     fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
         let off = crate::tools::settings_gates::families_switched_off(&self.db);
-        config
-            .denied_tools
-            .extend(self.tools.names_in_families(&off));
+        config.switched_off_tools = self.tools.names_in_families(&off);
         config
     }
 

@@ -13,6 +13,7 @@ use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
+use crate::agent::tool_images::tool_images_message;
 use crate::agent::types::{
     AgentTurnConfig, ChatMessage, PersistedArtifact, PersistedToolStep, WireToolCall,
     WireToolCallFunction,
@@ -48,8 +49,15 @@ enum CallGate {
 /// Decide whether `name` may run in this turn.
 ///
 /// The model chooses the name, so being absent from the offered list proves
-/// nothing: every rule that shaped the offer is applied again here.
-fn gate_call(config: &AgentTurnConfig, registry: &ToolRegistry, name: &str) -> CallGate {
+/// nothing: every rule that shaped the offer is applied again here. A tool
+/// the turn's window hosts was offered by that window, for this turn, so it
+/// stands outside the registry's rules; a turn's deny list still covers it.
+fn gate_call(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    exec_ctx: &ToolExecContext,
+    name: &str,
+) -> CallGate {
     let refuse = || {
         CallGate::Refuse(format!(
             "Error: tool '{name}' is not permitted in this session"
@@ -58,14 +66,21 @@ fn gate_call(config: &AgentTurnConfig, registry: &ToolRegistry, name: &str) -> C
     if !config.is_tool_permitted(name) {
         return refuse();
     }
-    let is_forced_final = config.force_final_tool.as_deref() == Some(name);
-    if !config.is_in_override_tools(name) && !is_forced_final {
+    let hosted = exec_ctx
+        .external
+        .as_ref()
+        .is_some_and(|ext| ext.hosts(name));
+    if !hosted && config.switched_off_tools.contains(name) {
         return refuse();
     }
-    if config.record_only_tools || (is_forced_final && !registry.has_tool(name)) {
+    let is_forced_final = config.force_final_tool.as_deref() == Some(name);
+    if !hosted && !config.is_in_override_tools(name) && !is_forced_final {
+        return refuse();
+    }
+    if config.record_only_tools || (is_forced_final && !hosted && !registry.has_tool(name)) {
         return CallGate::Record;
     }
-    if !registry.is_callable_in_profile(name, config.profile) {
+    if !hosted && !registry.is_callable_in_profile(name, config.profile) {
         return refuse();
     }
     CallGate::Run
@@ -186,7 +201,7 @@ pub async fn execute_tool_batch(
                     detail: None,
                     images: None,
                 });
-                match gate_call(config, registry, &tool_name) {
+                match gate_call(config, registry, exec_ctx, &tool_name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
                     CallGate::Run => registry.execute(&tool_name, args, exec_ctx).await,
@@ -229,7 +244,7 @@ pub async fn execute_tool_batch(
                 let text = execute_recall_result(&args, state.archive);
                 ToolOutput::ok(exec_ctx.redactor.redact(&text))
             } else {
-                match gate_call(config, registry, &call.name) {
+                match gate_call(config, registry, exec_ctx, &call.name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
                     CallGate::Run => registry.execute(&call.name, args, exec_ctx).await,
@@ -240,7 +255,9 @@ pub async fn execute_tool_batch(
         outs
     };
 
-    for (call, out) in calls.iter().zip(raw_outputs) {
+    let mut model_images = Vec::new();
+    for (call, mut out) in calls.iter().zip(raw_outputs) {
+        model_images.append(&mut out.model_images);
         let scrubbed_content = exec_ctx.redactor.redact(&out.content);
         let mut hero_images = out.fetched_image_urls.clone();
         hero_images.extend(extract_fetched_image_urls(&scrubbed_content));
@@ -314,6 +331,11 @@ pub async fn execute_tool_batch(
         });
 
         state.messages.push(ChatMessage::tool(&call.id, annotated));
+    }
+    // After every result of the round, so no tool message is separated from
+    // the assistant message that called it.
+    if config.descriptor.vision {
+        state.messages.extend(tool_images_message(&model_images));
     }
 
     calls.len() as u32

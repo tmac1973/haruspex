@@ -438,7 +438,14 @@ impl ToolRegistry {
     /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
     /// scrubbing any leaked secrets from the output via `ctx.redactor`.
     pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let mut output = if name == "run_command" {
+        // A tool the Desktop WebView hosts for this turn runs there, even when
+        // Rust has one of the same name: on Desktop the WebView's is the one
+        // the user's settings, approvals and windows belong to, and Rust's is
+        // what a turn with no WebView falls back to.
+        let hosted = ctx.external.as_ref().filter(|ext| ext.hosts(name));
+        let mut output = if let Some(ext) = hosted {
+            forward_to_external(ext.as_ref(), name, args, ctx).await
+        } else if name == "run_command" {
             crate::tools::native::interaction::execute_shell_command(
                 args,
                 ctx,
@@ -494,25 +501,8 @@ impl ToolRegistry {
             None => None,
         } {
             host_out
-        } else if let Some(ext) = &ctx.external {
-            if ext.supports(name) {
-                let mut forwarded = args;
-                if let (Some(dir), Some(map)) = (&ctx.workdir, forwarded.as_object_mut()) {
-                    map.insert(
-                        "__haruspex_workdir".into(),
-                        Value::String(dir.to_string_lossy().into_owned()),
-                    );
-                }
-                match ext
-                    .execute(&ctx.session_id, name, forwarded, ctx.cancel.clone())
-                    .await
-                {
-                    Ok(out) => out,
-                    Err(e) => ToolOutput::err(format!("Error: {e}")),
-                }
-            } else {
-                ToolOutput::err(format!("Error: Unknown tool '{name}'"))
-            }
+        } else if let Some(ext) = ctx.external.as_ref().filter(|ext| ext.supports(name)) {
+            forward_to_external(ext.as_ref(), name, args, ctx).await
         } else {
             ToolOutput::err(format!("Error: Unknown tool '{name}'"))
         };
@@ -562,8 +552,38 @@ fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
     )
 }
 
+/// The argument a forwarded call carries its turn's working folder under. The
+/// WebView takes it back out before the tool sees its arguments.
+pub const FORWARDED_WORKDIR_ARG: &str = "__haruspex_workdir";
+
+/// Run `name` in the Desktop WebView through `ext`, telling it the turn's
+/// working folder: a turn the WebView did not start (a remote one, a job)
+/// has no other way to say where its files go.
+pub async fn forward_to_external(
+    ext: &dyn ExternalToolDelegate,
+    name: &str,
+    mut args: Value,
+    ctx: &ToolExecContext,
+) -> ToolOutput {
+    if let (Some(dir), Some(map)) = (&ctx.workdir, args.as_object_mut()) {
+        map.insert(
+            FORWARDED_WORKDIR_ARG.into(),
+            Value::String(dir.to_string_lossy().into_owned()),
+        );
+    }
+    match ext
+        .execute(&ctx.session_id, name, args, ctx.cancel.clone())
+        .await
+    {
+        Ok(out) => out,
+        // A tool's own failure already reads "Error: ...".
+        Err(e) if e.trim_start().starts_with("Error:") => ToolOutput::err(e),
+        Err(e) => ToolOutput::err(format!("Error: {e}")),
+    }
+}
+
 /// Register the standard Desktop-only external WebView-hosted tool schemas
-/// (`fs_write_document`, `fs_write_spreadsheet`, `fs_write_slides`, `render_3d_preview`).
+/// (`fs_write_document`, `fs_write_spreadsheet`, `fs_write_slides`).
 pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
     registry.register_external_schema(
         ToolDefinition::function(
@@ -651,25 +671,34 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
             parallel_safe: false,
         },
     );
+}
 
-    registry.register_external_schema(
-        ToolDefinition::function(
-            "render_3d_preview",
-            "Render a Three.js 3D preview image of a scene or model (Desktop WebView only).",
-            json!({
-                "type": "object",
-                "properties": {
-                    "spec": { "type": "object", "description": "Structured builder specification" }
-                },
-                "required": ["spec"]
-            }),
-        ),
-        ToolMeta {
-            name: "render_3d_preview".into(),
-            family: "office-3d".into(),
-            deferred_on_lean: true,
-            covering_skill: Some("3d-models".into()),
-            parallel_safe: false,
-        },
-    );
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::EXTERNAL_TOOL_NAMES;
+
+    /// The names the WebView delegate answers to and the schemas registered
+    /// for them are two lists: every current name needs a schema, or the
+    /// model is never told the tool exists, and every schema needs a name, or
+    /// the call has nowhere to go. `build_*` are retired names, kept callable
+    /// and never offered.
+    #[test]
+    fn every_external_tool_has_a_schema_and_every_schema_a_tool() {
+        let mut registry = ToolRegistry::new();
+        register_default_external_schemas(&mut registry);
+        let mut registered: Vec<&str> = registry
+            .external_schemas
+            .keys()
+            .map(String::as_str)
+            .collect();
+        registered.sort_unstable();
+        let mut current: Vec<&str> = EXTERNAL_TOOL_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("build_"))
+            .collect();
+        current.sort_unstable();
+        assert_eq!(registered, current);
+    }
 }

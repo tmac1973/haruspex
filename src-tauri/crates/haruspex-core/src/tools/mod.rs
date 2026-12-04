@@ -8,7 +8,7 @@ pub mod settings_gates;
 pub use delegates::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, ExternalToolDelegate,
     FileConflictDecision, FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate,
-    JobProposalRequest, NoopScreenCaptureService, PreviewRequest, ReviewEditorRequest,
+    JobProposalRequest, ModelImage, NoopScreenCaptureService, PreviewRequest, ReviewEditorRequest,
     ReviewEditorResponse, ScreenCaptureResult, ScreenCaptureService, ToolOutput,
     UserQuestionRequest, EXTERNAL_TOOL_NAMES, MEDIA_GEN_TOOL_NAMES,
 };

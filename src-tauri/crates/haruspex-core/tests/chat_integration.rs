@@ -442,3 +442,80 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
         .unwrap();
     assert_eq!(eph.final_text, "Checked image.");
 }
+
+/// Run one chat turn against a model that answers at once, and return the
+/// request it was sent.
+async fn first_request(
+    req: ChatSendTurnRequest,
+    host: haruspex_core::agent::HostTurnOptions,
+) -> Value {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("chat_host.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    let conversation = req.conversation_id.clone();
+    svc.send_turn_as_host(req, None, None, host).unwrap();
+
+    for _ in 0..100 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if *session_id == conversation)
+            {
+                return recorded.lock().unwrap()[0].clone();
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the turn never completed");
+}
+
+fn plain_request(conversation_id: &str, deep_research: bool) -> ChatSendTurnRequest {
+    ChatSendTurnRequest {
+        conversation_id: conversation_id.into(),
+        content: "Compare the two".into(),
+        workdir: None,
+        thinking_enabled: Some(false),
+        reasoning_effort: None,
+        custom_instructions: None,
+        images: None,
+        max_iterations: None,
+        deep_research: Some(deep_research),
+    }
+}
+
+fn offered_tools(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn deep_research_reads_sources_with_research_url_and_is_told_to() {
+    let normal = first_request(plain_request("conv-normal", false), Default::default()).await;
+    let tools = offered_tools(&normal);
+    assert!(tools.contains(&"fetch_url".to_string()));
+    assert!(!normal["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Research this thoroughly"));
+
+    let deep = first_request(plain_request("conv-deep", true), Default::default()).await;
+    let tools = offered_tools(&deep);
+    assert!(tools.contains(&"research_url".to_string()));
+    assert!(!tools.contains(&"fetch_url".to_string()));
+    assert!(deep["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("use research_url (not fetch_url)"));
+}

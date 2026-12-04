@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent};
 use crate::chat::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
@@ -21,7 +21,8 @@ use crate::shell::terminal_note::{
 };
 use crate::sync_util::LockExt;
 use crate::tools::{
-    HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition, ToolModeProfile,
+    ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition,
+    ToolModeProfile,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -43,6 +44,10 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub history: Option<Vec<crate::code::turn::TurnHistoryMessage>>,
+    /// Pictures attached to `content`, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
 }
 
 fn default_os() -> String {
@@ -133,11 +138,11 @@ impl ShellTurnService {
         self.active.steer(session_id, message)
     }
 
-    fn resolve_descriptor(&self) -> BackendDescriptor {
+    fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        crate::inference::resolve_descriptor_from_db(&self.core.db, self.core.secrets.as_ref())
+        host.descriptor(&self.core.db, self.core.secrets.as_ref())
     }
 
     pub fn send_turn(
@@ -145,16 +150,32 @@ impl ShellTurnService {
         req: ShellSendTurnRequest,
         interaction: Option<Arc<dyn InteractionDelegate>>,
     ) -> Result<ShellTurnAck, String> {
+        self.send_turn_as_host(req, interaction, None, HostTurnOptions::default())
+    }
+
+    /// Start a Shell turn for the Desktop window: with its own external
+    /// delegate (the window, and the tools it hosts) and what only it decides.
+    pub fn send_turn_as_host(
+        &self,
+        req: ShellSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        host: HostTurnOptions,
+    ) -> Result<ShellTurnAck, String> {
         let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
-        let descriptor = self.resolve_descriptor();
+        let descriptor = self.descriptor_for(&host);
         let nested = req
             .terminal_state
             .as_ref()
             .and_then(detect_nested_session)
             .is_some();
-        let allowed = shell_allowed_tools(req.full_access, nested);
+        let mut allowed = shell_allowed_tools(req.full_access, nested);
+        // The MCP tools Settings allows this tab, when the host named them.
+        if let Some(mcp_tools) = &host.mcp_tools {
+            allowed.extend(mcp_tools.iter().cloned());
+        }
 
         let mut system_prompt = build_shell_system_prompt(&ShellPromptContext {
             tier: descriptor.capability_tier,
@@ -211,29 +232,26 @@ impl ShellTurnService {
         cfg.pty_session = req.session_id.parse().ok();
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
+        cfg.mcp_allowlist = host.mcp_tools;
         cfg.steering = steering;
 
-        let mut messages = vec![ChatMessage::system(system_prompt)];
-        if let Some(history) = req.history {
-            for h in history {
-                if h.role == "user" || h.role == "assistant" {
-                    messages.push(ChatMessage {
-                        role: h.role,
-                        content: crate::chat::turn::decode_stored_message_content(&h.content),
-                        tool_calls: None,
-                        tool_call_id: None,
-                        reasoning_details: None,
-                        served_by: None,
-                    });
-                }
-            }
+        let history = crate::code::turn::thread_history(req.history.unwrap_or_default());
+        for summary in &history.system {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(summary);
         }
-        messages.push(ChatMessage::user(user_content));
+        let mut messages = vec![ChatMessage::system(system_prompt)];
+        messages.extend(history.messages);
+        let images = req.images.unwrap_or_default();
+        messages.push(ChatMessage::user(MessageContent::from_user_input(
+            user_content,
+            &images,
+        )));
 
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
-        let external = self.core.external_delegate();
+        let external = external.or_else(|| self.core.external_delegate());
         let core = self.core.clone();
         let active = self.active.clone();
         let sid = req.session_id.clone();

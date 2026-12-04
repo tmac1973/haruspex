@@ -33,6 +33,23 @@ pub enum MessageContent {
 }
 
 impl MessageContent {
+    /// What a user sent: `text`, with `images` (data URLs) after it when
+    /// there are any. Text alone stays a plain string.
+    pub fn from_user_input(text: impl Into<String>, images: &[String]) -> Self {
+        let text = text.into();
+        if images.is_empty() {
+            return MessageContent::Text(text);
+        }
+        let mut parts = Vec::with_capacity(images.len() + 1);
+        if !text.is_empty() {
+            parts.push(MessageContentPart::Text { text });
+        }
+        parts.extend(images.iter().map(|url| MessageContentPart::ImageUrl {
+            image_url: ImageUrlPart { url: url.clone() },
+        }));
+        MessageContent::Parts(parts)
+    }
+
     pub fn text(&self) -> String {
         match self {
             MessageContent::Text(s) => s.clone(),
@@ -173,10 +190,11 @@ pub struct ModelResponse {
     pub served_by: Option<ServedBy>,
 }
 
-/// Thread-safe FIFO queue of user steering messages injected mid-turn.
+/// Thread-safe FIFO queue of user steering messages injected mid-turn, each
+/// with any pictures the user attached to it.
 #[derive(Clone, Debug, Default)]
 pub struct SteeringQueue {
-    inner: Arc<Mutex<VecDeque<String>>>,
+    inner: Arc<Mutex<VecDeque<MessageContent>>>,
 }
 
 impl SteeringQueue {
@@ -184,11 +202,11 @@ impl SteeringQueue {
         Self::default()
     }
 
-    pub fn push(&self, message: impl Into<String>) {
+    pub fn push(&self, message: impl Into<MessageContent>) {
         self.inner.lock_or_recover().push_back(message.into());
     }
 
-    pub fn drain_all(&self) -> Vec<String> {
+    pub fn drain_all(&self) -> Vec<MessageContent> {
         let mut guard = self.inner.lock_or_recover();
         guard.drain(..).collect()
     }
@@ -225,10 +243,55 @@ pub struct AgentTurnConfig {
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
     pub denied_tools: std::collections::HashSet<String>,
+    /// The registry's tools the user has switched off in Settings
+    /// (`tools::settings_gates`). A tool the turn's window hosts under one of
+    /// these names is not covered: that window applied the same settings when
+    /// it chose what to host.
+    pub switched_off_tools: std::collections::HashSet<String>,
+    /// The MCP tools the turn may use, by full name (`mcp__<server>__<tool>`).
+    /// `None`: every connected server's.
+    pub mcp_allowlist: Option<std::collections::HashSet<String>>,
     /// Steering queue for mid-turn user injections.
     pub steering: SteeringQueue,
     /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
     pub skill_docs: std::collections::HashMap<String, String>,
+}
+
+/// What only the host that starts a turn decides for it: the Desktop window,
+/// through its own commands. Never read from an HTTP request, so a remote
+/// client cannot point its turn at another model or widen its tools.
+#[derive(Clone, Debug, Default)]
+pub struct HostTurnOptions {
+    /// The MCP tools the turn may use, by full name: what Settings → MCP
+    /// servers allows this tab and session. `None`: every connected server's.
+    pub mcp_tools: Option<std::collections::HashSet<String>>,
+    /// The model the turn runs on instead of the one in Settings (a Code
+    /// session's own model).
+    pub backend: Option<crate::inference::BackendOverride>,
+}
+
+impl HostTurnOptions {
+    /// The turn's model: the host's override when it gave one, else Settings.
+    pub fn descriptor(
+        &self,
+        db: &crate::db::Database,
+        secrets: &dyn crate::secrets::SecretStore,
+    ) -> BackendDescriptor {
+        match self
+            .backend
+            .as_ref()
+            .filter(|b| !b.base_url.trim().is_empty())
+        {
+            Some(backend) => crate::inference::resolve_backend_descriptor(
+                &crate::inference::ResolveDescriptorInput {
+                    r#override: Some(backend.clone()),
+                    ..Default::default()
+                },
+                Some(secrets),
+            ),
+            None => crate::inference::resolve_descriptor_from_db(db, secrets),
+        }
+    }
 }
 
 impl AgentTurnConfig {
@@ -254,20 +317,35 @@ impl AgentTurnConfig {
             record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
+            switched_off_tools: std::collections::HashSet::new(),
+            mcp_allowlist: None,
             steering: SteeringQueue::new(),
             skill_docs: std::collections::HashMap::new(),
         }
     }
 
-    /// True if `tool_name` is allowed by both `denied_tools` and `tool_allowlist`.
+    /// True if `tool_name` is allowed by `denied_tools`, `mcp_allowlist` and `tool_allowlist`.
     pub fn is_tool_permitted(&self, tool_name: &str) -> bool {
         if self.denied_tools.contains(tool_name) {
             return false;
+        }
+        if tool_name.starts_with("mcp__") {
+            if let Some(mcp) = &self.mcp_allowlist {
+                if !mcp.contains(tool_name) {
+                    return false;
+                }
+            }
         }
         if let Some(allow) = &self.tool_allowlist {
             return allow.contains(tool_name);
         }
         true
+    }
+
+    /// [`Self::is_tool_permitted`] for a tool the registry would run: one
+    /// switched off in Settings is not permitted either.
+    pub fn is_registry_tool_permitted(&self, tool_name: &str) -> bool {
+        self.is_tool_permitted(tool_name) && !self.switched_off_tools.contains(tool_name)
     }
 
     /// True if `tool_name` is in `override_tools`, or no override is set.
@@ -315,4 +393,89 @@ pub struct AgentTurnResult {
     pub stop_reason: Option<String>,
     pub last_usage: Option<StreamUsage>,
     pub tool_steps: Vec<PersistedToolStep>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference::{BackendKind, ModelCapabilityTier, ReasoningMode};
+
+    fn config() -> AgentTurnConfig {
+        AgentTurnConfig::new(
+            "s",
+            "t",
+            BackendDescriptor {
+                kind: BackendKind::Remote,
+                capability_tier: ModelCapabilityTier::Medium,
+                base_url: "http://127.0.0.1:1".into(),
+                api_key: None,
+                api_key_error: None,
+                model_id: "m".into(),
+                calibration_key: None,
+                context_size: 8192,
+                vision: false,
+                qwen_tuning: false,
+                sampling_family: None,
+                discovered_sampling: None,
+                reasoning_mode: ReasoningMode::None,
+                reasoning_supported: false,
+                reasoning_effort: None,
+                allow_parallel: true,
+                parallel_slots: None,
+                lane_model: None,
+            },
+        )
+    }
+
+    #[test]
+    fn user_input_is_plain_text_until_it_carries_a_picture() {
+        assert_eq!(
+            MessageContent::from_user_input("hello", &[]),
+            MessageContent::Text("hello".into())
+        );
+        let with_picture =
+            MessageContent::from_user_input("see", &["data:image/png;base64,AAAA".to_string()]);
+        assert_eq!(with_picture.text(), "see");
+        assert_eq!(with_picture.image_count(), 1);
+        // A picture sent with no words is the picture alone, not an empty text part.
+        let only_picture =
+            MessageContent::from_user_input("", &["data:image/png;base64,AAAA".to_string()]);
+        assert_eq!(only_picture, {
+            MessageContent::Parts(vec![MessageContentPart::ImageUrl {
+                image_url: ImageUrlPart {
+                    url: "data:image/png;base64,AAAA".into(),
+                },
+            }])
+        });
+    }
+
+    #[test]
+    fn steering_keeps_the_pictures_sent_with_it() {
+        let queue = SteeringQueue::new();
+        queue.push("just words");
+        queue.push(MessageContent::from_user_input(
+            "and this",
+            &["data:image/png;base64,AAAA".to_string()],
+        ));
+        let drained = queue.drain_all();
+        assert_eq!(drained[0], MessageContent::Text("just words".into()));
+        assert_eq!(drained[1].image_count(), 1);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn an_mcp_allowlist_limits_mcp_tools_and_nothing_else() {
+        let mut cfg = config();
+        assert!(cfg.is_tool_permitted("mcp__github__list_issues"));
+
+        cfg.mcp_allowlist = Some(["mcp__github__list_issues".to_string()].into());
+        assert!(cfg.is_tool_permitted("mcp__github__list_issues"));
+        assert!(!cfg.is_tool_permitted("mcp__github__delete_repo"));
+        assert!(!cfg.is_tool_permitted("mcp__other__anything"));
+        assert!(cfg.is_tool_permitted("fs_read_text"));
+
+        // An empty list is "no MCP tools", not "no limit".
+        cfg.mcp_allowlist = Some(Default::default());
+        assert!(!cfg.is_tool_permitted("mcp__github__list_issues"));
+    }
 }

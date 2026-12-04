@@ -380,26 +380,35 @@ impl ProxyWebResearchService {
     pub fn headless(db: crate::db::Database) -> Self {
         Self { db, app: None }
     }
+
+    /// The proxy web research goes through, read from Settings → Network.
+    fn search_proxy(&self) -> Option<ProxyConfig> {
+        let integrations = haruspex_core::settings::get_section_value(
+            &self.db,
+            haruspex_core::settings::SettingsSection::Integrations,
+        )
+        .ok()
+        .flatten()?;
+        search_proxy_from_settings(&integrations)
+    }
 }
 
-/// The proxy web search, page fetches and image search go through, read from
-/// the Integrations settings: the network proxy while Settings → Network's
-/// search proxy says "same as the network" (its default), otherwise the search
-/// proxy's own. The same choice as `getSearchProxy` in
-/// `src/lib/stores/settings/integrations.ts`.
-fn search_proxy(integrations: &serde_json::Value) -> Option<ProxyConfig> {
-    let own = integrations.get("searchProxy");
-    let mode = own
-        .and_then(|proxy| proxy.get("mode"))
-        .and_then(|mode| mode.as_str())
-        .unwrap_or("network");
-    let chosen = match mode {
-        "network" => integrations.get("proxy")?.clone(),
-        "manual" => own?.clone(),
-        // Off, whatever address is still saved under it.
-        _ => return None,
+/// The search proxy, as `getSearchProxy` in `stores/settings/integrations.ts`
+/// decides it: `searchProxy.mode` "network" means "the same as the network
+/// proxy", and anything else is the search proxy's own setting. Read as a
+/// plain `ProxyConfig`, "network" is an unknown mode and so no proxy at all.
+fn search_proxy_from_settings(integrations: &serde_json::Value) -> Option<ProxyConfig> {
+    let search = integrations.get("searchProxy");
+    let follows_network = search
+        .and_then(|s| s.get("mode"))
+        .and_then(|m| m.as_str())
+        .is_none_or(|m| m == "network");
+    let chosen = if follows_network {
+        integrations.get("proxy")
+    } else {
+        search
     };
-    serde_json::from_value(chosen).ok()
+    chosen.and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok())
 }
 
 #[async_trait::async_trait]
@@ -437,7 +446,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
-        let proxy_cfg = integrations.as_ref().and_then(search_proxy);
+        let proxy_cfg = integrations.as_ref().and_then(search_proxy_from_settings);
 
         let results = if let Some(app) = &self.app {
             use tauri::Manager;
@@ -482,14 +491,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         &self,
         url: &str,
     ) -> Result<haruspex_core::tools::native::web::WebFetchedPage, String> {
-        let proxy_cfg = haruspex_core::settings::get_section_value(
-            &self.db,
-            haruspex_core::settings::SettingsSection::Integrations,
-        )
-        .ok()
-        .flatten()
-        .as_ref()
-        .and_then(search_proxy);
+        let proxy_cfg = self.search_proxy();
 
         let page = if let Some(app) = &self.app {
             use tauri::Manager;
@@ -526,6 +528,30 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         };
         Ok(page.text)
     }
+
+    async fn page_images(&self, url: &str) -> Result<Vec<serde_json::Value>, String> {
+        let found = images::proxy_fetch_url_images(url.to_string(), self.search_proxy()).await?;
+        to_json_list(&found)
+    }
+
+    async fn image_search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let found =
+            images::proxy_image_search(query.to_string(), Some(max_results), self.search_proxy())
+                .await?;
+        to_json_list(&found)
+    }
+}
+
+/// `items` as the JSON the model is shown, one value each.
+fn to_json_list<T: serde::Serialize>(items: &[T]) -> Result<Vec<serde_json::Value>, String> {
+    items
+        .iter()
+        .map(|item| serde_json::to_value(item).map_err(|e| e.to_string()))
+        .collect()
 }
 
 #[cfg(test)]
@@ -533,37 +559,6 @@ mod tests {
     use super::*;
     use stats::{EngineStatDelta, LifetimeStatsSnapshot, SearchFailureKind};
 
-    #[test]
-    fn search_goes_through_the_network_proxy_unless_it_has_its_own() {
-        let network = serde_json::json!({ "mode": "manual", "url": "http://net:3128" });
-        let with = |search_proxy: serde_json::Value| serde_json::json!({ "proxy": network, "searchProxy": search_proxy });
-        let url = |integrations: serde_json::Value| search_proxy(&integrations).map(|p| p.url);
-
-        // "Same as the network", which is also what nothing saved means.
-        assert_eq!(
-            url(with(serde_json::json!({ "mode": "network", "url": "" }))).as_deref(),
-            Some("http://net:3128")
-        );
-        assert_eq!(
-            url(serde_json::json!({ "proxy": network })).as_deref(),
-            Some("http://net:3128")
-        );
-        // Its own.
-        assert_eq!(
-            url(with(
-                serde_json::json!({ "mode": "manual", "url": "http://search:8080" })
-            ))
-            .as_deref(),
-            Some("http://search:8080")
-        );
-        // Off, even with an address left in the field.
-        assert_eq!(
-            url(with(
-                serde_json::json!({ "mode": "none", "url": "http://search:8080" })
-            )),
-            None
-        );
-    }
     use std::sync::Mutex;
 
     /// Records which engines the lifetime store was told about.
@@ -644,5 +639,42 @@ mod tests {
             Some(&1)
         );
         assert_eq!(sink.engines.lock().unwrap().len(), 1);
+    }
+
+    fn proxy_url(integrations: serde_json::Value) -> Option<String> {
+        search_proxy_from_settings(&integrations).map(|p| format!("{}:{}", p.mode, p.url))
+    }
+
+    #[test]
+    fn web_research_follows_the_network_proxy_unless_search_has_its_own() {
+        let network = serde_json::json!({ "mode": "manual", "url": "http://corp:3128" });
+        // "network" is the search proxy's way of saying "the same as the network one".
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "network", "url": "" }
+            })),
+            Some("manual:http://corp:3128".into())
+        );
+        // No search proxy stored yet: the default is to follow the network.
+        assert_eq!(
+            proxy_url(serde_json::json!({ "proxy": network })),
+            Some("manual:http://corp:3128".into())
+        );
+        // Its own setting wins, including "none" while the network has one.
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "manual", "url": "socks5://tor:9050" }
+            })),
+            Some("manual:socks5://tor:9050".into())
+        );
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "none", "url": "" }
+            })),
+            Some("none:".into())
+        );
     }
 }

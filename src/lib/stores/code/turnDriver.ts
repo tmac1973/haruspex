@@ -16,7 +16,7 @@ import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta, type SessionHelperConfig } from '#lib/code/db.ts';
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import { coreRunsCodeSession, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import { runCodeTurn, type CodeTurnResult } from '#lib/code/runCodeTurn.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
@@ -96,14 +96,28 @@ function resolveFirstTurnName(
 	return trimmed && !isSlashCommand(trimmed) ? trimmed : null;
 }
 
+/** Whether the session's turns run in `haruspex-core` rather than the TypeScript loop. */
+function runsInCore(host: CodeSessionHost): boolean {
+	return isCoreCutoverActive() && coreRunsCodeSession(host);
+}
+
 function trySteerRunningCode(host: CodeSessionHost, text: string, images: string[]): boolean {
 	if (host.pauseCheckpoint) {
 		host.checkpointGate.resolve({ action: 'continue', steering: { text, images } });
 		return true;
 	}
 	if (!host.busy) return false;
-	if (isCoreCutoverActive()) {
-		void rpc.code_steer_turn({ sessionId: host.id, message: text }).catch(() => {});
+	if (runsInCore(host)) {
+		void rpc
+			.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
+			.then((taken) => {
+				// The turn ended first: hand the message back to the composer.
+				if (!taken) giveBack(host, text, images);
+			})
+			.catch((e: unknown) => {
+				logDebug('code', 'steering was not delivered', { id: host.id, error: errMessage(e) });
+				giveBack(host, text, images);
+			});
 	} else {
 		host.steering = [...host.steering, { text, images }];
 	}
@@ -306,8 +320,8 @@ async function executeSessionTurn(
 			started = false;
 			return false;
 		}
-		if (isCoreCutoverActive()) return (await runLiveCoreCodeTurn(host, abort.signal), true);
 		const notice = await takeSessionNotice(host);
+		if (runsInCore(host)) return (await runLiveCoreCodeTurn(host, abort.signal, notice), true);
 		const result = await runCodeTurn({
 			sessionId: host.id,
 			root: host.root,

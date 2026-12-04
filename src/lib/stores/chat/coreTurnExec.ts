@@ -5,6 +5,8 @@
  */
 
 import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
+import { latestUserAudio } from '#lib/agent/loop/context.ts';
+import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { processCitations } from '#lib/markdown.ts';
 import { applyCoreToolStep, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
@@ -21,6 +23,40 @@ import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { chatTurnMaxIterations, getSettings } from '#lib/stores/settings.ts';
 
+/** What this window decides for the conversation's turn, and its hosted tools' context. */
+function hostChatTurn(
+	conversation: Conversation,
+	workdir: string | null,
+	vision: boolean,
+	exhaustive: boolean,
+	images: string[]
+): HostedTurn {
+	return startHostedTurn(
+		conversation.id,
+		{
+			messages: conversation.messages,
+			workingDir: workdir,
+			deepResearch: exhaustive,
+			visionSupported: vision,
+			interactive: true,
+			conversationId: conversation.id
+		},
+		{
+			workingDir: workdir,
+			conversationId: conversation.id,
+			userImages: images,
+			userAudio: latestUserAudio(conversation.messages),
+			visionSupported: vision,
+			deepResearch: exhaustive,
+			filesWrittenThisTurn: new Set(),
+			shellMode: false,
+			codeMode: false,
+			codeAutoApprove: false,
+			interactive: true
+		}
+	);
+}
+
 export async function executeCoreChatTurn(
 	conversation: Conversation,
 	run: ChatRun,
@@ -29,17 +65,22 @@ export async function executeCoreChatTurn(
 	turnStats: TurnStats
 ): Promise<void> {
 	const s = getSettings();
-	const ctxSize = resolveBackendDescriptor().contextSize;
+	const descriptor = resolveBackendDescriptor();
+	const ctxSize = descriptor.contextSize;
+	const workdir = getWorkingDirFor(conversation.id) ?? null;
+	const images = lastUserImages(conversation);
 	const unregisterCheckpoint = registerSessionCheckpointHandler(conversation.id, (event) =>
 		run.awaitCheckpoint(event, signal)
 	);
+	const hosted = hostChatTurn(conversation, workdir, descriptor.vision, exhaustive, images);
 	let reply: string;
 	try {
 		reply = await runLiveCoreChatTurn({
 			conversationId: conversation.id,
 			content: lastUserFullText(conversation),
-			images: lastUserImages(conversation),
-			workdir: getWorkingDirFor(conversation.id) ?? null,
+			images,
+			desktop: hosted.desktop,
+			workdir,
 			thinkingEnabled: s.thinkingEnabled ?? null,
 			reasoningEffort: s.reasoningEffort ?? null,
 			customInstructions: s.customSystemPrompt?.trim() || null,
@@ -80,6 +121,7 @@ export async function executeCoreChatTurn(
 		});
 	} finally {
 		unregisterCheckpoint();
+		hosted.end();
 	}
 	if (!reply) return;
 	const completedSteps = conversation.searchSteps.filter((st) => st.status === 'done');

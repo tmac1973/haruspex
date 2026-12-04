@@ -4,12 +4,18 @@ use std::sync::Arc;
 
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck, ShellTurnService};
 
+use crate::webview_delegates::{DesktopTurnOptions, WebViewExternalToolDelegate};
+
 #[tauri::command]
 pub async fn shell_send_turn(
+    window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<ShellTurnService>>,
+    external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     req: ShellSendTurnRequest,
+    desktop: Option<DesktopTurnOptions>,
 ) -> Result<ShellTurnAck, String> {
-    service.send_turn(req, None)
+    let (external, host) = DesktopTurnOptions::for_turn(desktop, external.inner(), &window);
+    service.send_turn_as_host(req, None, external, host)
 }
 
 #[tauri::command]

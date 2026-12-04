@@ -305,8 +305,10 @@ pub fn run() {
             let int_delegate = std::sync::Arc::new(
                 webview_delegates::WebViewInteractionDelegate::new(app.handle().clone()),
             );
-            core_facade.set_external_delegate(Some(ext_delegate.clone()));
-            core_facade.set_desktop_interaction_delegate(Some(int_delegate.clone()));
+            // Neither is attached to core yet: a window attaches them once it
+            // is listening (`core_attach_webview`), so a turn that starts
+            // before then (a job due at launch) is told there is no window
+            // rather than waiting on one that cannot hear it.
             let chat_service = std::sync::Arc::new(
                 haruspex_core::chat::ChatTurnService::new(core_facade.clone()),
             );
@@ -560,6 +562,12 @@ pub fn run() {
                 // And any folder it was writing in.
                 if let Some(folders) = window.try_state::<code_tools::folders::CodeFolders>() {
                     folders.release_window(window.label());
+                }
+                // A tool this window was running for a turn will never answer.
+                if let Some(ext) = window
+                    .try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
+                {
+                    ext.clear_pending_for_window(window.label());
                 }
                 if window.label() == "main" {
                     if let Some(ext) =

@@ -4,12 +4,18 @@ use std::sync::Arc;
 
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnService};
 
+use crate::webview_delegates::{DesktopTurnOptions, WebViewExternalToolDelegate};
+
 #[tauri::command]
 pub async fn code_send_turn(
+    window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<CodeTurnService>>,
+    external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     req: CodeSendTurnRequest,
+    desktop: Option<DesktopTurnOptions>,
 ) -> Result<CodeTurnAck, String> {
-    service.send_turn(req, None, None)
+    let (external, host) = DesktopTurnOptions::for_turn(desktop, external.inner(), &window);
+    service.send_turn_as_host(req, None, external, host)
 }
 
 #[tauri::command]
@@ -17,8 +23,9 @@ pub fn code_steer_turn(
     service: tauri::State<'_, Arc<CodeTurnService>>,
     session_id: String,
     message: String,
+    images: Option<Vec<String>>,
 ) -> Result<bool, String> {
-    Ok(service.steer_turn(&session_id, message))
+    Ok(service.steer_turn_with_images(&session_id, message, &images.unwrap_or_default()))
 }
 
 #[tauri::command]
