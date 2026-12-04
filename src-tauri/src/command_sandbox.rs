@@ -28,6 +28,11 @@
 //! **Windows** (and WSL) has none: [`CommandSandbox::NoNetwork`] refuses to
 //! run anything there.
 //!
+//! **Python** ([`sandboxed_python`]) runs the model's own code, so on Linux
+//! it gets more than a list of things hidden: a view of the disk with only
+//! its working folder, its scratch folder and Python itself in it, read-only
+//! outside the first two (`python_confine.rs`).
+//!
 //! The environment is cut to [`KEPT_VARS`] (and `LC_*`) everywhere, and
 //! anything that looks like a secret is dropped even if a later list keeps it.
 
@@ -1790,6 +1795,66 @@ attempt('change the interpreter', write(os.path.join(sys.base_prefix, 'planted')
                     ]
                 );
                 assert!(!site.join("planted.pth").exists());
+            }
+
+            /// Downloads matplotlib, so it runs only when asked for:
+            /// `cargo test -p haruspex --lib a_chart_drawn -- --ignored`.
+            #[tokio::test]
+            #[ignore = "downloads matplotlib from the network"]
+            async fn a_chart_drawn_in_the_sandbox_comes_back_as_a_picture() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("chart");
+                let venv = home.path(".cache/app/python/python-sandbox");
+                let uv = |args: &[&std::ffi::OsStr]| {
+                    std::process::Command::new("uv")
+                        .args(args)
+                        .status()
+                        .is_ok_and(|status| status.success())
+                };
+                assert!(uv(&["venv".as_ref(), venv.as_os_str()]));
+                assert!(uv(&[
+                    "pip".as_ref(),
+                    "install".as_ref(),
+                    "--python".as_ref(),
+                    venv.join("bin/python").as_os_str(),
+                    "matplotlib".as_ref(),
+                ]));
+                let mut cfg = PythonSandboxConfig::in_dir(&home.path(".cache/app/python"));
+                cfg.install_core_packages = false;
+                cfg.command_wrapper =
+                    Some(std::sync::Arc::new(OsPythonCommandWrapper::new(Vec::new())));
+                let code = "\
+import matplotlib.pyplot as plt
+plt.plot([1, 2, 3], [2, 4, 8])
+plt.title('doubling')
+plt.show()
+plt.savefig('saved.png')
+print('drawn')
+";
+                let proj = home.path("proj");
+                let result = run_python(
+                    &UvPythonSandboxRunner::new(cfg),
+                    "chart",
+                    Some(&proj),
+                    "none",
+                    code,
+                )
+                .await
+                .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(lines(&result), ["drawn"]);
+                // The chart shown, caught in the scratch folder, and the one
+                // the code saved in the working folder.
+                assert!(
+                    result
+                        .image_data_urls
+                        .iter()
+                        .any(|url| url.starts_with("data:image/png;base64,")),
+                    "no picture came back"
+                );
+                assert!(proj.join("saved.png").is_file());
             }
 
             #[tokio::test]
