@@ -8,12 +8,41 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
+use crate::db::Database;
 use crate::jobs::pipelines::supports_unattended_schedule;
 use crate::jobs::runner::JobRunner;
+use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 use crate::tools::HeadlessInteractionDelegate;
 
 const TICK_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Returns true when Lean Mode is enabled and `job_type` is paused (Lean Mode
+/// keeps only `research` scheduled jobs active, matching TS `pausedByLean`).
+pub fn is_paused_by_lean(db: &Database, job_type: &str) -> bool {
+    if job_type == "research" {
+        return false;
+    }
+    get_section_value(db, SettingsSection::Inference)
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("leanMode").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// Returns true when the Home tab is disabled and `job_type` is a Home-card
+/// digest job (matching TS `pausedWithHome`).
+pub fn is_paused_with_home(db: &Database, job_type: &str) -> bool {
+    if !matches!(job_type, "news_digest" | "email_digest" | "camera_digest") {
+        return false;
+    }
+    let home_enabled = get_section_value(db, SettingsSection::Ui)
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("homeEnabled").and_then(Value::as_bool))
+        .unwrap_or(true);
+    !home_enabled
+}
 
 /// Compute the next due timestamp (epoch ms) for a scheduled job, stepping past `now_ms`.
 pub fn compute_next_due_at(
@@ -111,6 +140,11 @@ impl JobScheduler {
                 now_ms,
             );
             let _ = self.core.db.set_job_next_due_at(job.id, next);
+            if is_paused_by_lean(&self.core.db, &job.job_type)
+                || is_paused_with_home(&self.core.db, &job.job_type)
+            {
+                continue;
+            }
             if self
                 .runner
                 .run_now_with_delegate(job.id, "scheduled", Arc::new(HeadlessInteractionDelegate))

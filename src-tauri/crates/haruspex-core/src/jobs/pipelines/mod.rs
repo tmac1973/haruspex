@@ -63,6 +63,7 @@ pub struct PipelineContext {
     pub descriptor: BackendDescriptor,
     pub workdir: Option<PathBuf>,
     pub interaction: Arc<dyn InteractionDelegate>,
+    pub write_guard: Arc<crate::code::CodeWriteGuard>,
     pub cancel: CancellationToken,
 }
 
@@ -188,6 +189,116 @@ impl PipelineContext {
             .await
             .map(|r| r.final_answer)
             .map_err(|e| e.to_string())
+    }
+
+    /// Execute an ephemeral agent turn returning the full [`crate::agent::AgentTurnResult`]
+    /// (including `iterations`, `usage`, and `messages`) with optional tool allowlist,
+    /// extra tool schemas, and `force_final_tool`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_turn_detailed(
+        &self,
+        step_tag: &str,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+        max_iterations: u32,
+        tool_names: Option<&[&str]>,
+        extra_tools: Vec<crate::tools::ToolDefinition>,
+        force_final_tool: Option<String>,
+    ) -> Result<crate::agent::AgentTurnResult, String> {
+        let mut cfg = AgentTurnConfig::new(
+            format!("job-{}-run-{}", self.job.id, self.run_id),
+            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
+            self.descriptor.clone(),
+        );
+        cfg.profile = ToolModeProfile::Job;
+        cfg.workdir = self.workdir.clone();
+        cfg.max_iterations = max_iterations;
+        cfg.force_final_tool = force_final_tool;
+        if let Some(names) = tool_names {
+            let allow: std::collections::HashSet<String> =
+                names.iter().map(|s| (*s).to_string()).collect();
+            let policy = crate::tools::ToolPolicy {
+                tier: self.descriptor.capability_tier,
+                profile: ToolModeProfile::Job,
+                allowlist: Some(allow),
+                loaded_families: std::collections::HashSet::new(),
+                external_available: self.core.external_delegate().is_some(),
+            };
+            let mut defs = self.core.tools.offered_definitions(&policy);
+            defs.extend(extra_tools);
+            cfg.override_tools = Some(defs);
+        } else if !extra_tools.is_empty() {
+            let policy = crate::tools::ToolPolicy {
+                tier: self.descriptor.capability_tier,
+                profile: ToolModeProfile::Job,
+                allowlist: None,
+                loaded_families: std::collections::HashSet::new(),
+                external_available: self.core.external_delegate().is_some(),
+            };
+            let mut defs = self.core.tools.offered_definitions(&policy);
+            defs.extend(extra_tools);
+            cfg.override_tools = Some(defs);
+        }
+
+        self.core
+            .run_ephemeral(
+                cfg,
+                system_prompt,
+                user_prompt,
+                self.interaction.clone(),
+                self.core.external_delegate(),
+                self.cancel.clone(),
+            )
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Build a [`crate::tools::ToolExecContext`] scoped to this pipeline run so
+    /// pipelines can invoke native tools (e.g. `generate_image`, `generate_video`,
+    /// `run_python`, `fs_write_text`) directly and headlessly.
+    pub fn tool_exec_ctx(&self, step_tag: &str) -> crate::tools::ToolExecContext {
+        crate::tools::ToolExecContext {
+            session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
+            turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
+            workdir: self.workdir.clone(),
+            db: Some(self.core.db.clone()),
+            bus: self.core.events.clone(),
+            redactor: self.core.redactor.clone(),
+            screen: self.core.screen.clone(),
+            interaction: self.interaction.clone(),
+            external: self.core.external_delegate(),
+            cancel: self.cancel.clone(),
+        }
+    }
+}
+
+/// Convert an [`crate::agent::AgentTurnResult`] + elapsed ms into persisted [`crate::db::StepStats`].
+pub fn step_stats_from_turn(
+    res: &crate::agent::AgentTurnResult,
+    total_ms: i64,
+) -> crate::db::StepStats {
+    let prompt = res
+        .last_usage
+        .as_ref()
+        .map(|u| u.prompt_tokens as i64)
+        .unwrap_or(0);
+    let completion = res
+        .last_usage
+        .as_ref()
+        .map(|u| u.completion_tokens as i64)
+        .unwrap_or(0);
+    crate::db::StepStats {
+        tokens_prompt: prompt,
+        tokens_completion: completion,
+        tokens_reasoning: 0,
+        tokens_reasoning_exact: false,
+        peak_prompt_tokens: prompt,
+        model_calls: res.iterations.max(1) as i64,
+        reasoning_ms: 0,
+        total_ms: total_ms.max(0),
+        turn_stats: None,
+        trim_events: 0,
+        pressure_max: None,
     }
 }
 

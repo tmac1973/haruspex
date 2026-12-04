@@ -5,6 +5,22 @@ use serde_json::Value;
 
 use crate::db::Database;
 
+/// Structured item entry serialized into [`JobRunOutput::items`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobOutputItem {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub summary: String,
+}
+
+impl JobOutputItem {
+    pub fn to_value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
+
 /// Canonical JSON payload stored in `job_runs.result_json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -51,6 +51,16 @@ struct ActiveEntry {
     detail: Option<String>,
     cancel: CancellationToken,
     running: bool,
+    priority: u8,
+}
+
+fn trigger_priority(trigger: &str) -> u8 {
+    match trigger {
+        "manual" => 0,
+        "chained" => 1,
+        "email" | "github" => 2,
+        _ => 3,
+    }
 }
 
 /// Manages execution of Rust-owned unattended job runs backed by [`HaruspexCore`].
@@ -58,6 +68,7 @@ pub struct JobRunner {
     core: Arc<HaruspexCore>,
     active: Arc<Mutex<HashMap<i64, ActiveEntry>>>,
     serialize_all: Arc<AtomicBool>,
+    write_guard: Arc<crate::code::CodeWriteGuard>,
     /// Optional descriptor override used by tests to point jobs at a mock LLM server.
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
 }
@@ -68,6 +79,7 @@ impl JobRunner {
             core,
             active: Arc::new(Mutex::new(HashMap::new())),
             serialize_all: Arc::new(AtomicBool::new(false)),
+            write_guard: Arc::new(crate::code::CodeWriteGuard::new()),
             test_descriptor_override: Arc::new(Mutex::new(None)),
         }
     }
@@ -134,7 +146,24 @@ impl JobRunner {
             ));
         }
 
-        let step_prompts: Vec<String> = if job.steps.is_empty() {
+        let step_prompts: Vec<String> = if job.job_type == "audit" {
+            let cfg: serde_json::Value = job
+                .type_config
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or(serde_json::Value::Null);
+            let num_runs = cfg
+                .get("num_runs")
+                .or_else(|| cfg.get("numRuns"))
+                .and_then(|v| v.as_u64())
+                .unwrap_or(3)
+                .clamp(1, 10) as usize;
+            let mut prompts: Vec<String> = (1..=num_runs)
+                .map(|i| format!("Audit sample {i}/{num_runs}"))
+                .collect();
+            prompts.push("Cluster, verify, and write AUDIT.md".into());
+            prompts
+        } else if job.steps.is_empty() {
             vec![format!("Run {} job", job.job_type)]
         } else {
             job.steps.iter().map(|s| s.prompt.clone()).collect()
@@ -146,6 +175,7 @@ impl JobRunner {
 
         let cancel = CancellationToken::new();
         let queued_at = now_ms();
+        let priority = trigger_priority(trigger);
         {
             let mut guard = self.active.lock_or_recover();
             guard.insert(
@@ -164,6 +194,7 @@ impl JobRunner {
                     detail: None,
                     cancel: cancel.clone(),
                     running: false,
+                    priority,
                 },
             );
         }
@@ -178,6 +209,7 @@ impl JobRunner {
         let core = self.core.clone();
         let active = self.active.clone();
         let serialize_all = self.serialize_all.clone();
+        let write_guard = self.write_guard.clone();
         let test_desc = self.test_descriptor_override.clone();
 
         tokio::spawn(async move {
@@ -185,9 +217,11 @@ impl JobRunner {
                 core,
                 active,
                 serialize_all,
+                write_guard,
                 test_desc,
                 job,
                 run_id,
+                priority,
                 interaction,
                 cancel,
             )
@@ -241,9 +275,20 @@ fn can_start_now(
     job_id: i64,
     working_dir: Option<&str>,
     strict_serial: bool,
+    priority: u8,
 ) -> bool {
     for (other_id, entry) in guard {
-        if *other_id == run_id || !entry.running {
+        if *other_id == run_id {
+            continue;
+        }
+        if !entry.running {
+            // Respect priority queue: let higher-priority queued runs (or earlier
+            // same-priority runs when strictly serialized) start first.
+            if entry.priority < priority
+                || (strict_serial && entry.priority == priority && entry.run_id < run_id)
+            {
+                return false;
+            }
             continue;
         }
         if strict_serial {
@@ -266,14 +311,23 @@ async fn execute_run_task(
     core: Arc<HaruspexCore>,
     active: Arc<Mutex<HashMap<i64, ActiveEntry>>>,
     serialize_all: Arc<AtomicBool>,
+    write_guard: Arc<crate::code::CodeWriteGuard>,
     test_override: Arc<Mutex<Option<BackendDescriptor>>>,
     job: JobWithSteps,
     run_id: i64,
+    priority: u8,
     interaction: Arc<dyn InteractionDelegate>,
     cancel: CancellationToken,
 ) {
     let descriptor = resolve_job_descriptor(&job, &core, &test_override);
+    let ui_one_at_a_time =
+        crate::settings::get_section_value(&core.db, crate::settings::SettingsSection::Ui)
+            .ok()
+            .flatten()
+            .and_then(|v| v.get("jobsOneAtATime").and_then(|b| b.as_bool()))
+            .unwrap_or(false);
     let strict_serial = serialize_all.load(Ordering::SeqCst)
+        || ui_one_at_a_time
         || descriptor.capability_tier == ModelCapabilityTier::SmallLean;
 
     // Wait for exclusivity slot (same-job, shared working_dir, or 1x / Lean Mode).
@@ -298,6 +352,7 @@ async fn execute_run_task(
                 job.id,
                 (!job.working_dir.trim().is_empty()).then_some(job.working_dir.as_str()),
                 strict_serial,
+                priority,
             ) {
                 if let Some(entry) = guard.get_mut(&run_id) {
                     entry.running = true;
@@ -348,6 +403,7 @@ async fn execute_run_task(
         descriptor,
         workdir: (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir)),
         interaction,
+        write_guard,
         cancel: cancel.clone(),
     };
 
@@ -358,20 +414,22 @@ async fn execute_run_task(
             if let Err(e) = output.persist(&core.db, run_id) {
                 log::warn!("jobs: failed to persist run {run_id} result: {e}");
             }
-            let step_out = if output.markdown.trim().is_empty() {
-                output.summary.as_str()
-            } else {
-                output.markdown.as_str()
-            };
-            let _ = core.db.mark_run_step_finished(
-                run_id,
-                0,
-                "succeeded",
-                Some(step_out),
-                None,
-                now_ms(),
-                None,
-            );
+            if job.job_type != "audit" {
+                let step_out = if output.markdown.trim().is_empty() {
+                    output.summary.as_str()
+                } else {
+                    output.markdown.as_str()
+                };
+                let _ = core.db.mark_run_step_finished(
+                    run_id,
+                    0,
+                    "succeeded",
+                    Some(step_out),
+                    None,
+                    now_ms(),
+                    None,
+                );
+            }
             finish_run(&core, &active, job.id, run_id, "succeeded", None).await;
         }
         Err(err) if cancel.is_cancelled() || err.contains("Cancelled") => {

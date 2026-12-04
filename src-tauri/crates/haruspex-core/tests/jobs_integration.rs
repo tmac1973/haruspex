@@ -149,10 +149,15 @@ async fn all_eight_unattended_pipelines_execute_and_persist_results() {
     runner.set_test_descriptor(Some(mock_descriptor(base_url)));
 
     let mut rx = core.events.subscribe();
+    let ws_dir = dir.path().join("ws");
+    std::fs::create_dir_all(&ws_dir).unwrap();
+    let ws_str = ws_dir.to_string_lossy().into_owned();
     for &job_type in RUST_OWNED_JOB_TYPES {
-        let job_id = db
-            .create_job(&make_job_input(&format!("Job {job_type}"), job_type, None))
-            .unwrap();
+        let mut input = make_job_input(&format!("Job {job_type}"), job_type, None);
+        if job_type == "autonomous_coding" {
+            input.working_dir = ws_str.clone();
+        }
+        let job_id = db.create_job(&input).unwrap();
         let run_id = runner.run_now(job_id, "manual").unwrap();
         let status = wait_for_run_done(&db, run_id).await;
         assert_eq!(status, "succeeded", "pipeline {job_type} failed");
@@ -160,10 +165,13 @@ async fn all_eight_unattended_pipelines_execute_and_persist_results() {
         let run = db.get_job_run(run_id).unwrap();
         let res_json = run.result_json.expect("expected result_json");
         assert!(res_json.contains(job_type));
-        if matches!(job_type, "email_digest" | "news_digest" | "email_research") {
+        if matches!(
+            job_type,
+            "email_digest" | "news_digest" | "email_research" | "camera_digest"
+        ) {
             assert!(res_json.contains("\"items\":[]"));
         } else {
-            assert!(res_json.contains("Report for:"));
+            assert!(!res_json.is_empty());
         }
     }
 

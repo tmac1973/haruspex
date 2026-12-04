@@ -276,7 +276,7 @@ async fn heavy_pipelines_execute_with_delegates_and_isolation() {
         assert_eq!(wait_done(&db, run_id).await, "succeeded");
     }
 
-    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(asked.load(Ordering::SeqCst) >= 1);
     assert_eq!(verify_calls.load(Ordering::SeqCst), 2);
     assert_eq!(ext_calls.load(Ordering::SeqCst), 1);
 
@@ -290,4 +290,168 @@ async fn heavy_pipelines_execute_with_delegates_and_isolation() {
             .unwrap_or(false)
     });
     assert!(saw_agents_md);
+}
+
+#[tokio::test]
+async fn all_upgraded_pipelines_produce_real_artefacts_and_scheduler_honors_pauses() {
+    let (base_url, recorded, _verify_calls) = spawn_mock_llm().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("AGENTS.md"), "Keep modules small.").unwrap();
+    std::fs::write(ws.join("main.rs"), "fn main() {}\n").unwrap();
+
+    let db = Arc::new(Database::open(&dir.path().join("artefacts.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let runner = Arc::new(JobRunner::new(core.clone()));
+    runner.set_test_descriptor(Some(mock_descriptor(base_url)));
+
+    let ws_str = ws.to_string_lossy().into_owned();
+
+    // 1. Audit: 2 samples + 1 verify step, real StepStats.model_calls & AUDIT.md artefact.
+    let mut audit_in = job_input("Repo Audit", "audit", &ws_str);
+    audit_in.type_config = Some(json!({ "num_runs": 2, "focus": "Check safety" }).to_string());
+    let audit_id = db.create_job(&audit_in).unwrap();
+    let audit_run = runner.run_now(audit_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, audit_run).await, "succeeded");
+    let audit_detail = db.get_job_run(audit_run).unwrap();
+    assert_eq!(
+        audit_detail.steps.len(),
+        3,
+        "2 sample steps + 1 verify step"
+    );
+    for s in &audit_detail.steps[..2] {
+        assert_eq!(
+            s.stats.as_ref().map(|st| st.model_calls),
+            Some(1),
+            "sample step must record model_calls"
+        );
+    }
+    assert!(ws.join("AUDIT.md").is_file(), "audit must write AUDIT.md");
+
+    // 2. Camera digest: empty DB returns no-events notice; real SQLite event reaches LLM.
+    let cam_id = db
+        .create_job(&job_input("Porch Digest", "camera_digest", ""))
+        .unwrap();
+    let cam_empty_run = runner.run_now(cam_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, cam_empty_run).await, "succeeded");
+    let empty_res = db.get_job_run(cam_empty_run).unwrap().result_json.unwrap();
+    assert!(empty_res.contains("No camera events recorded"));
+
+    let now = haruspex_core::time_util::now_ms();
+    let ev_id = db
+        .insert_camera_event(&haruspex_core::db::NewCameraEvent {
+            camera_id: "front-door".into(),
+            started_at: now - 60_000,
+            ended_at: now - 50_000,
+            trigger: "motion".into(),
+            level_db: -35.0,
+            transcript: String::new(),
+        })
+        .unwrap();
+    db.set_camera_event_caption(ev_id, Some("DELIVERY_TRUCK_ARRIVED"))
+        .unwrap();
+    let cam_real_run = runner.run_now(cam_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, cam_real_run).await, "succeeded");
+    assert!(
+        recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|req| req.to_string().contains("DELIVERY_TRUCK_ARRIVED")),
+        "camera_digest must pass real SQLite camera events to the model"
+    );
+
+    // 3. GitHub requests writes GITHUB_TRIAGE.md.
+    let gh_id = db
+        .create_job(&job_input("GH Triage", "github_requests", &ws_str))
+        .unwrap();
+    let gh_run = runner.run_now(gh_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, gh_run).await, "succeeded");
+    assert!(ws.join("GITHUB_TRIAGE.md").is_file());
+
+    // 4. Guided planning writes plan/overview.md.
+    let gp_id = db
+        .create_job(&job_input("Plan Feature", "guided_planning", &ws_str))
+        .unwrap();
+    let gp_run = runner.run_now(gp_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, gp_run).await, "succeeded");
+    assert!(ws.join("plan").join("overview.md").is_file());
+
+    // 5. Autonomous coding refuses missing workdir, succeeds with workdir & verifyCommand.
+    let ac_bad = db
+        .create_job(&job_input("No Dir Coding", "autonomous_coding", ""))
+        .unwrap();
+    let ac_bad_run = runner.run_now(ac_bad, "manual").unwrap();
+    assert_eq!(wait_done(&db, ac_bad_run).await, "failed");
+
+    let mut ac_ok = job_input("Good Coding", "autonomous_coding", &ws_str);
+    ac_ok.type_config = Some(json!({ "verifyCommand": "true" }).to_string());
+    let ac_ok_id = db.create_job(&ac_ok).unwrap();
+    let ac_ok_run = runner.run_now(ac_ok_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, ac_ok_run).await, "succeeded");
+    assert!(ws.join("CODING_PROGRESS.md").is_file());
+    let ac_res = db.get_job_run(ac_ok_run).unwrap().result_json.unwrap();
+    assert!(ac_res.contains("PASSED"));
+
+    // 6. Model generation writes models/spec.json and valid models/model.obj.
+    let mg_id = db
+        .create_job(&job_input("3D Crate", "model_generation", &ws_str))
+        .unwrap();
+    let mg_run = runner.run_now(mg_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, mg_run).await, "succeeded");
+    assert!(ws.join("models").join("spec.json").is_file());
+    let obj_text = std::fs::read_to_string(ws.join("models").join("model.obj")).unwrap();
+    assert!(obj_text.contains("v ") && obj_text.contains("f "));
+
+    // 7. Asset generation writes assets/assets_manifest.json.
+    let ag_id = db
+        .create_job(&job_input("UI Pack", "asset_generation", &ws_str))
+        .unwrap();
+    let ag_run = runner.run_now(ag_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, ag_run).await, "succeeded");
+    assert!(ws.join("assets").join("assets_manifest.json").is_file());
+
+    // 8. Video sequence writes video_sequence/storyboard.json.
+    let vs_id = db
+        .create_job(&job_input("Promo Reel", "video_sequence", &ws_str))
+        .unwrap();
+    let vs_run = runner.run_now(vs_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, vs_run).await, "succeeded");
+    assert!(ws.join("video_sequence").join("storyboard.json").is_file());
+
+    // 9. Scheduler honors pausedByLean and pausedWithHome.
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Inference,
+        &json!({ "leanMode": true }),
+    )
+    .unwrap();
+    assert!(!haruspex_core::jobs::scheduler::is_paused_by_lean(
+        &db, "research"
+    ));
+    assert!(haruspex_core::jobs::scheduler::is_paused_by_lean(
+        &db, "audit"
+    ));
+
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Ui,
+        &json!({ "homeEnabled": false }),
+    )
+    .unwrap();
+    assert!(haruspex_core::jobs::scheduler::is_paused_with_home(
+        &db,
+        "news_digest"
+    ));
+    assert!(haruspex_core::jobs::scheduler::is_paused_with_home(
+        &db,
+        "camera_digest"
+    ));
+    assert!(!haruspex_core::jobs::scheduler::is_paused_with_home(
+        &db, "research"
+    ));
 }

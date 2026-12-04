@@ -12,7 +12,15 @@
  */
 
 import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
+import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import {
+	buildCoreRunState,
+	fetchCoreRunWithSteps,
+	mergeDbRunIntoState
+} from '#lib/agent/jobs/coreSync.ts';
+import { getJobs } from '#lib/stores/jobs.svelte.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact, LintIssue } from '#lib/agent/tools/index.ts';
 import type { CallStats, SearchStep } from '#lib/agent/loop.ts';
@@ -752,7 +760,23 @@ export async function enqueue(
 ): Promise<number | null> {
 	if (isCoreCutoverActive()) {
 		try {
-			return await rpc.jobs_run_now({ jobId });
+			const runId = await rpc.jobs_run_now({ jobId, trigger });
+			const summary = getJobs().find((j) => j.id === jobId);
+			const state = buildCoreRunState(
+				{
+					jobId,
+					runId,
+					jobType: summary?.job_type ?? 'research',
+					status: 'running',
+					startedAt: Date.now(),
+					detail: 'Starting…'
+				},
+				summary?.name ?? `Job #${jobId}`,
+				liveRun(runId)
+			);
+			runs = [...runs.filter((r) => r.id !== runId), state];
+			focusedId = runId;
+			return runId;
 		} catch (e) {
 			logDebug('jobs', 'core jobs_run_now failed', { jobId, trigger, error: String(e) });
 			return null;
@@ -1262,4 +1286,84 @@ export function cancel(runId: number): void {
 	}
 	if (!isRunRunning(runId)) return;
 	aborts.get(runId)?.abort();
+}
+
+/** Sync live Rust-core active/queued job runs into the Jobs & Home UI stores. */
+export function syncCoreActiveRuns(activeRuns: ActiveJobRun[]): void {
+	const jobList = getJobs();
+	const queued: QueuedRun[] = [];
+	const runningIds: number[] = [];
+
+	for (const a of activeRuns) {
+		const meta = jobList.find((j) => j.id === a.jobId);
+		if (a.status === 'queued') {
+			queued.push({
+				runId: a.runId,
+				trigger: 'manual',
+				job: {
+					id: a.jobId,
+					name: meta?.name ?? `Job #${a.jobId}`,
+					job_type: (a.jobType as JobType) || 'research',
+					working_dir: '',
+					steps: []
+				} as unknown as JobWithSteps
+			});
+			continue;
+		}
+		runningIds.push(a.runId);
+		const next = buildCoreRunState(a, meta?.name ?? '', liveRun(a.runId));
+		if (liveRun(a.runId)) {
+			runs = runs.map((r) => (r.id === a.runId ? next : r));
+		} else {
+			runs = [...runs, next];
+		}
+		if (focusedId === null) focusedId = a.runId;
+	}
+	pending = queued;
+	// Drop non-focused finished runs that are no longer active.
+	runs = runs.filter((r) => runningIds.includes(r.id) || r.id === focusedId || !isActive(r));
+}
+
+/** Apply a single `CoreEvent::JobProgress` event to live Jobs UI state. */
+export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress' }>): void {
+	const meta = getJobs().find((j) => j.id === ev.job_id);
+	const terminal =
+		ev.status === 'succeeded' ||
+		ev.status === 'completed' ||
+		ev.status === 'failed' ||
+		ev.status === 'cancelled';
+
+	if (!terminal && ev.status !== 'queued') {
+		const next = buildCoreRunState(
+			{
+				jobId: ev.job_id,
+				runId: ev.run_id,
+				jobType: meta?.job_type ?? 'research',
+				status: ev.status,
+				startedAt: liveRun(ev.run_id)?.startedAt ?? Date.now(),
+				detail: ev.detail ?? null
+			},
+			meta?.name ?? '',
+			liveRun(ev.run_id)
+		);
+		runs = liveRun(ev.run_id) ? runs.map((r) => (r.id === ev.run_id ? next : r)) : [...runs, next];
+		if (focusedId === null) focusedId = ev.run_id;
+		return;
+	}
+
+	if (terminal) {
+		void fetchCoreRunWithSteps(ev.run_id).then((dbRun) => {
+			if (!dbRun) return;
+			const merged = mergeDbRunIntoState(
+				dbRun,
+				meta?.name ?? '',
+				meta?.job_type ?? 'research',
+				liveRun(ev.run_id)
+			);
+			runs = liveRun(ev.run_id)
+				? runs.map((r) => (r.id === ev.run_id ? merged : r))
+				: [...runs, merged];
+			if (focusedId === null) focusedId = ev.run_id;
+		});
+	}
 }
