@@ -430,6 +430,10 @@ async fn get_settings(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
+    // Read, not Settings: the page needs the settings to draw itself, they
+    // reach it with every secret blanked (`redact_for_remote`), and a device
+    // with Read already sees every conversation and can read files
+    // (`session.readFile`). Changing them takes Settings.
     if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
@@ -488,7 +492,7 @@ async fn peer_turn(
         format!("peer-turn-{}", uuid::Uuid::new_v4()),
         host_descriptor,
     );
-    cfg.max_iterations = 4;
+    cfg.max_iterations = Some(4);
     // A peer borrows this computer's model, not its files, terminal or accounts.
     cfg.profile = crate::tools::ToolModeProfile::Guest;
     let sys = body

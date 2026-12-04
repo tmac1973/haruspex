@@ -374,7 +374,7 @@ impl PipelineContext {
     /// folder, with its reasoning choice and this run's delegate and cancel token.
     pub async fn run(&self, spec: TurnSpec<'_>) -> Result<AgentTurnResult, String> {
         let mut cfg = self.turn_config(spec.step_tag);
-        cfg.max_iterations = spec.max_iterations;
+        cfg.max_iterations = Some(spec.max_iterations);
         cfg.force_final_tool = spec.force_final_tool;
         cfg.deep_research = spec.deep_research;
         if spec.thinking == Some(false) {

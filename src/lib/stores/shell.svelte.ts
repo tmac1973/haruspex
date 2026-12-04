@@ -1011,8 +1011,9 @@ export class ShellSession {
 				const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
 				const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
 				const images = payload.images ?? [];
-				const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event) =>
-					this.checkpointGate.prompt(event, signal)
+				const unregisterCheckpoint = registerSessionCheckpointHandler(
+					sessionId,
+					(event, withdrawn) => this.checkpointGate.prompt(event, signal, withdrawn)
 				);
 				const hosted = startShellHostedTurn({
 					sessionId,

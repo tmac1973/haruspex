@@ -37,6 +37,10 @@ use crate::tools::{
 const STUCK_CONTINUE_NUDGE: &str =
     "The user chose to continue after repeated tool calls or errors. Do not repeat the same failing call — try a meaningfully different approach, or explain clearly what is blocking you.";
 
+/// Steps a "continue" on a stuck turn adds when the turn has no limit of its own
+/// (the window offers the same, `routeCoreCheckpoint`).
+const DEFAULT_STEP_INCREMENT: u32 = 10;
+
 /// Shared runtime services required by [`run_agent_loop`] and [`super::ephemeral::run_ephemeral_turn`].
 pub struct AgentRuntime<'a> {
     pub client: &'a InferenceClient,
@@ -243,8 +247,13 @@ pub async fn run_agent_loop(
         calibrations: runtime.calibrations,
     };
 
-    let initial_budget = config.max_iterations.max(1);
-    let mut max_iters: Option<u32> = Some(initial_budget);
+    // With no limit the loop runs until the model answers (or gets stuck);
+    // `initial_budget` is then only the step a "continue" adds.
+    let initial_budget = config
+        .max_iterations
+        .unwrap_or(DEFAULT_STEP_INCREMENT)
+        .max(1);
+    let mut max_iters: Option<u32> = config.max_iterations.map(|n| n.max(1));
     while max_iters.is_none_or(|limit| iterations < limit) {
         if cancel.is_cancelled() {
             let err = InferenceError::Cancelled {
@@ -484,8 +493,9 @@ pub async fn run_agent_loop(
                     break;
                 }
 
-                // Reasoning-only response without visible content: fall through to synthesis.
-                stop_reason = Some("reasoning_only".into());
+                // Reasoning only, with nothing to show: fall through to synthesis,
+                // which writes the answer. That is how a turn ends, not a stop: the
+                // window would show "stopped early" under a finished answer.
                 break;
             }
         }

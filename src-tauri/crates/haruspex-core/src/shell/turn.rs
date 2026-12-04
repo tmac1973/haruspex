@@ -16,6 +16,7 @@ use crate::chat::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
+use crate::settings::step_limit::{step_limit, SHELL_STEP_LIMIT};
 use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
 };
@@ -227,6 +228,8 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        // Settings → Shell → Max steps; none when it is off (the default).
+        cfg.max_iterations = step_limit(&self.core.db, SHELL_STEP_LIMIT);
         // A Shell tab names its session after its terminal's id. A session that
         // has no terminal yet (`shell-<name>`) drives none.
         cfg.pty_session = req.session_id.parse().ok();

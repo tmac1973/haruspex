@@ -88,11 +88,12 @@ impl TauriHostToolBridge {
         let mut cfg = AgentTurnConfig::new(ctx.session_id.clone(), turn_id, descriptor);
         cfg.profile = ToolModeProfile::Code;
         cfg.workdir = ctx.workdir.clone();
-        cfg.max_iterations = args
-            .get("max_iterations")
-            .and_then(Value::as_u64)
-            .map(|v| (v as u32).clamp(1, 20))
-            .unwrap_or(8);
+        cfg.max_iterations = Some(
+            args.get("max_iterations")
+                .and_then(Value::as_u64)
+                .map(|v| (v as u32).clamp(1, 20))
+                .unwrap_or(8),
+        );
         // Prevent unbounded recursion.
         cfg.denied_tools.insert("delegate".into());
 

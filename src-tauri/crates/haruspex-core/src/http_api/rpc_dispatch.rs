@@ -655,6 +655,7 @@ pub async fn handle_rpc(
             (StatusCode::OK, Json(json!(state.jobs.list_active()))).into_response()
         }
         "settings_get_all" | "settings_load_all" => {
+            // Read, as `GET /api/v1/settings` explains.
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }

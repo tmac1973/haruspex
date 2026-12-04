@@ -284,8 +284,8 @@ export async function runLiveCoreCodeTurn(
 	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
 		.filter(Boolean)
 		.join('\n\n');
-	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event) =>
-		host.checkpointGate.prompt(event, signal)
+	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event, withdrawn) =>
+		host.checkpointGate.prompt(event, signal, withdrawn)
 	);
 	const steps = stepSync(host, hooks, tracking);
 	const rounds = roundPlacer(host);

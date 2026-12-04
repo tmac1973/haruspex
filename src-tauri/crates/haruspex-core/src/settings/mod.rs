@@ -8,6 +8,7 @@
 pub mod migrate;
 pub mod remote_policy;
 pub mod sections;
+pub mod step_limit;
 
 use std::collections::BTreeMap;
 
@@ -17,6 +18,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::db::Database;
+use crate::secrets::REDACTED;
 use crate::time_util::now_ms;
 
 pub use migrate::{migrate_legacy_files, MigrationReport};
@@ -119,14 +121,82 @@ pub fn preserve_redacted_values(existing: Option<&Value>, incoming: &mut Value) 
         }
         Value::Array(inc_arr) => {
             let ex_arr = existing.and_then(Value::as_array);
+            // An item with no `id` is known only by its place, so a list that
+            // holds a placeholder must be the stored list where the two
+            // overlap: nothing moved, new items only at the end. A list the
+            // client reordered would otherwise put one entry's secret on
+            // another.
+            let has_ids = inc_arr
+                .iter()
+                .all(|i| i.get("id").is_some_and(Value::is_string));
+            if !has_ids && inc_arr.iter().any(has_placeholder) {
+                let stored = ex_arr.map(Vec::as_slice).unwrap_or_default();
+                if !stored
+                    .iter()
+                    .zip(inc_arr.iter())
+                    .all(|(s, i)| lines_up(s, i))
+                {
+                    return false;
+                }
+            }
             for (idx, item) in inc_arr.iter_mut().enumerate() {
-                if !preserve_redacted_values(ex_arr.and_then(|a| a.get(idx)), item) {
+                if !has_placeholder(item) {
+                    continue;
+                }
+                // The item a placeholder came from: the stored one with its
+                // `id`, or else the one at its place.
+                let restored = match item.get("id").and_then(Value::as_str) {
+                    Some(id) => ex_arr
+                        .and_then(|a| {
+                            a.iter()
+                                .find(|s| s.get("id").and_then(Value::as_str) == Some(id))
+                        })
+                        .is_some_and(|stored| preserve_redacted_values(Some(stored), item)),
+                    None => ex_arr
+                        .and_then(|a| a.get(idx))
+                        .filter(|stored| lines_up(stored, item))
+                        .is_some_and(|stored| preserve_redacted_values(Some(stored), item)),
+                };
+                if !restored {
                     return false;
                 }
             }
             true
         }
         _ => true,
+    }
+}
+
+/// Whether `value` holds a `[REDACTED]` placeholder anywhere.
+fn has_placeholder(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains(REDACTED),
+        Value::Array(items) => items.iter().any(has_placeholder),
+        Value::Object(fields) => fields.values().any(has_placeholder),
+        _ => false,
+    }
+}
+
+/// Whether `incoming` is `stored` as a read showed it: the same shape, every
+/// value equal, and each placeholder standing where `stored` has text that
+/// starts and ends as the placeholder's text around it does.
+fn lines_up(stored: &Value, incoming: &Value) -> bool {
+    match (stored, incoming) {
+        (Value::String(before), Value::String(after)) if after.contains(REDACTED) => {
+            let head = after.split(REDACTED).next().unwrap_or_default();
+            let tail = after.rsplit(REDACTED).next().unwrap_or_default();
+            before.starts_with(head) && before.ends_with(tail)
+        }
+        (Value::Array(before), Value::Array(after)) => {
+            before.len() == after.len() && before.iter().zip(after).all(|(b, a)| lines_up(b, a))
+        }
+        (Value::Object(before), Value::Object(after)) => {
+            before.len() == after.len()
+                && after
+                    .iter()
+                    .all(|(k, a)| before.get(k).is_some_and(|b| lines_up(b, a)))
+        }
+        _ => stored == incoming,
     }
 }
 
@@ -439,5 +509,59 @@ mod tests {
             message.contains("inferenceBackend.apiKey is a secret"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_blanked_secret_goes_back_to_the_entry_with_its_id() {
+        let stored = json!([
+            { "id": "a", "url": "https://a", "token": "secret-a" },
+            { "id": "b", "url": "https://b", "token": "secret-b" }
+        ]);
+        let mut reordered = json!([
+            { "id": "b", "url": "https://b", "token": "[REDACTED]" },
+            { "id": "a", "url": "https://a", "token": "[REDACTED]" }
+        ]);
+        assert!(preserve_redacted_values(Some(&stored), &mut reordered));
+        assert_eq!(reordered[0]["token"], "secret-b");
+        assert_eq!(reordered[1]["token"], "secret-a");
+    }
+
+    #[test]
+    fn a_blanked_secret_in_a_list_that_moved_is_refused() {
+        let stored = json!([
+            { "url": "https://a", "token": "secret-a" },
+            { "url": "https://b", "token": "secret-b" }
+        ]);
+        let mut reordered = json!([
+            { "url": "https://b", "token": "[REDACTED]" },
+            { "url": "https://a", "token": "[REDACTED]" }
+        ]);
+        assert!(!preserve_redacted_values(Some(&stored), &mut reordered));
+
+        let mut args = json!(["[REDACTED]", "--token"]);
+        assert!(!preserve_redacted_values(
+            Some(&json!(["--token", "sk-1"])),
+            &mut args
+        ));
+    }
+
+    #[test]
+    fn a_blanked_secret_in_a_list_left_in_place_is_kept() {
+        let stored = json!({ "args": ["--token", "sk-1"], "servers": [{ "token": "t" }] });
+        let mut echoed = json!({
+            "args": ["--token", "[REDACTED]"],
+            "servers": [{ "token": "[REDACTED]" }, { "token": "new" }]
+        });
+        assert!(preserve_redacted_values(Some(&stored), &mut echoed));
+        assert_eq!(echoed["args"][1], "sk-1");
+        assert_eq!(echoed["servers"][0]["token"], "t");
+        assert_eq!(echoed["servers"][1]["token"], "new");
+    }
+
+    #[test]
+    fn a_blanked_secret_whose_id_is_gone_is_refused() {
+        let stored = json!([{ "id": "a", "token": "secret-a" }]);
+        let mut echoed = json!([{ "id": "z", "token": "[REDACTED]" }]);
+        assert!(!preserve_redacted_values(Some(&stored), &mut echoed));
     }
 }

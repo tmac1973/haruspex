@@ -18,12 +18,16 @@ use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler
 use crate::prompts::{
     build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
 };
+use crate::settings::step_limit::{clamp_step_limit, step_limit, CHAT_STEP_LIMIT};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
 
+/// The fewest steps a deep research turn gets when Chat has a limit
+/// (`DEEP_RESEARCH_MIN_ITERATIONS` in the window).
+const DEEP_RESEARCH_MIN_STEPS: u32 = 25;
 const MULTIMODAL_PREFIX: &str = "\u{0000}MM\u{0000}";
 
 /// What a Deep Research turn is told, as `injectMessageHints` in
@@ -442,24 +446,19 @@ impl ChatTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
-        if let Some(max_it) = req.max_iterations {
-            cfg.max_iterations = max_it.clamp(1, 200);
-        } else if deep_research {
-            cfg.max_iterations = 40;
-        } else if let Some(ui) = get_section_value(&self.core.db, SettingsSection::Ui)
-            .ok()
-            .flatten()
-        {
-            let cap_enabled = ui
-                .get("chatMaxIterationsEnabled")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            if cap_enabled {
-                if let Some(n) = ui.get("chatMaxIterations").and_then(|v| v.as_u64()) {
-                    cfg.max_iterations = (n as u32).clamp(1, 200);
+        // A request that names no limit takes Settings → Chat's, as the
+        // window's own turns do (`chatTurnMaxIterations`): none when it is
+        // off, and at least `DEEP_RESEARCH_MIN_STEPS` for deep research.
+        cfg.max_iterations = match req.max_iterations {
+            Some(max_it) => Some(clamp_step_limit(max_it)),
+            None => step_limit(&self.core.db, CHAT_STEP_LIMIT).map(|n| {
+                if deep_research {
+                    n.max(DEEP_RESEARCH_MIN_STEPS)
+                } else {
+                    n
                 }
-            }
-        }
+            }),
+        };
         if let Some(allow) = tool_allowlist {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
@@ -595,7 +594,7 @@ impl ChatTurnService {
             descriptor,
         );
         cfg.thinking_enabled = false;
-        cfg.max_iterations = 1;
+        cfg.max_iterations = Some(1);
         cfg.override_tools = Some(Vec::new());
 
         let summary_res = self
@@ -644,7 +643,7 @@ impl ChatTurnService {
         let turn_id = format!("eph-{}", uuid::Uuid::new_v4());
         let mut cfg = AgentTurnConfig::new("ephemeral", turn_id, descriptor);
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(false);
-        cfg.max_iterations = req.max_iterations.unwrap_or(1).clamp(1, 8);
+        cfg.max_iterations = Some(req.max_iterations.unwrap_or(1).clamp(1, 8));
         if let Some(mt) = req.max_tokens {
             cfg.max_response_tokens = mt;
         }

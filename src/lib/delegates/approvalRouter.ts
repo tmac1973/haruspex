@@ -243,7 +243,8 @@ export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
 }
 
 export async function routeCoreCheckpoint(
-	payload: Record<string, unknown>
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
 ): Promise<Record<string, unknown>> {
 	const sessionId = str(payload, 'sessionId') || str(payload, 'session_id');
 	const kind = str(payload, 'kind');
@@ -264,7 +265,7 @@ export async function routeCoreCheckpoint(
 					stepBudget: typeof payload.stepBudget === 'number' ? payload.stepBudget : stepsTaken,
 					stepIncrement: typeof payload.stepIncrement === 'number' ? payload.stepIncrement : 10
 				};
-	const decision = await promptSessionCheckpoint(sessionId, event);
+	const decision = await promptSessionCheckpoint(sessionId, event, signal);
 	if (decision.action === 'wrap_up') return { action: 'wrap_up' };
 	const steering = decision.steering?.text?.trim() || undefined;
 	if (decision.action === 'unlimited') return { action: 'unlimited', steering };

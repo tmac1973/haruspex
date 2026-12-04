@@ -27,6 +27,7 @@ pub mod memory_pipeline;
 pub mod model_fit;
 pub mod models;
 pub mod net_auth;
+pub mod path_util;
 pub mod prompts;
 pub mod secrets;
 pub mod services;

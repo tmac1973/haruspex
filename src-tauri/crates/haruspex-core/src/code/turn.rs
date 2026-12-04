@@ -17,6 +17,7 @@ use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOpt
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
+use crate::settings::step_limit::{clamp_step_limit, step_limit, CODE_STEP_LIMIT};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
@@ -482,9 +483,12 @@ impl CodeTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
-        if let Some(max_it) = req.max_iterations {
-            cfg.max_iterations = max_it.clamp(1, 200);
-        }
+        // A request that names no limit takes Settings → Code's: none when it
+        // is off (the default), as the window's own turns do.
+        cfg.max_iterations = match req.max_iterations {
+            Some(max_it) => Some(clamp_step_limit(max_it)),
+            None => step_limit(&self.core.db, CODE_STEP_LIMIT),
+        };
         cfg.denied_tools = denied_tools;
         cfg.mcp_allowlist = host.mcp_tools;
         cfg.steering = steering.clone();
