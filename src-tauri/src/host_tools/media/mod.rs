@@ -8,7 +8,8 @@
 //!
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
-//! - `generate_image`, on a llama-toolchest server's image models.
+//! - `generate_image`, on a llama-toolchest server's image models or a
+//!   Lemonade server's.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
@@ -16,6 +17,7 @@
 //! backends and video are not here: see `docs/guide/tray.md`.
 
 pub mod image;
+pub mod image_lemonade;
 pub mod music;
 pub mod speech;
 
@@ -221,16 +223,53 @@ pub(crate) async fn save_cached_audio(
     target: &SaveTarget,
     hash: &str,
 ) -> String {
-    use tauri::Manager;
-    let written = crate::media_commands::fs_save_cached_audio(
-        media.app.clone(),
-        media.app.state::<Database>(),
-        hash.to_string(),
-        target.workdir.clone(),
-        target.path.clone(),
-        Some(target.overwrite),
+    let written = match crate::audio_cache::cache_dir(&media.app) {
+        Ok(dir) => save_audio_in(&media.db, &dir, target, hash).await,
+        Err(e) => Err(e),
+    };
+    saved_line(target, written)
+}
+
+/// Copy cached audio from the cache in `dir` to a settled target.
+pub(crate) async fn save_audio_in(
+    db: &Database,
+    dir: &std::path::Path,
+    target: &SaveTarget,
+    hash: &str,
+) -> Result<(), String> {
+    let overwrite = Some(target.overwrite);
+    crate::media_commands::save_cached_audio_in(
+        db,
+        dir,
+        hash,
+        &target.workdir,
+        &target.path,
+        overwrite,
     )
-    .await;
+    .await
+}
+
+/// Copy a cached picture from the cache in `dir` to a settled target.
+pub(crate) async fn save_image_in(
+    db: &Database,
+    dir: &std::path::Path,
+    target: &SaveTarget,
+    hash: &str,
+) -> Result<(), String> {
+    let overwrite = Some(target.overwrite);
+    crate::media_commands::save_cached_image_in(
+        db,
+        dir,
+        hash,
+        &target.workdir,
+        &target.path,
+        overwrite,
+    )
+    .await
+}
+
+/// The answer's line saying how a save went (`savedLineOf`).
+pub(crate) fn saved_line(target: &SaveTarget, written: Result<(), String>) -> String {
     match written {
         Ok(()) => format!("Wrote {}.", target.path),
         Err(e) => format!(
@@ -276,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn pictures_are_drawn_here_when_one_image_model_is_on_a_toolchest_server() {
+    fn pictures_are_drawn_here_when_one_image_model_is_on_a_server_rust_speaks_to() {
         let with = |backends: &[&str]| MediaSetup {
             image_backends: backends.iter().map(|b| b.to_string()).collect(),
             ..MediaSetup::default()
@@ -287,8 +326,12 @@ mod tests {
         );
         // The window's own backends still need the window.
         assert_eq!(
-            with(&["comfyui", "local", "lemonade", "openrouter"]).tools(),
+            with(&["comfyui", "local", "openrouter"]).tools(),
             ["generate_speech"]
+        );
+        assert_eq!(
+            with(&["lemonade"]).tools(),
+            ["generate_speech", "generate_image"]
         );
     }
 

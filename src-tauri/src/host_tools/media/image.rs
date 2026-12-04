@@ -21,23 +21,25 @@ use base64::Engine;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ModelImage, ToolExecContext, ToolOutput};
 use serde_json::{json, Value};
-use tauri::Manager;
 
 use super::music::{call_error, served_by, CallError, Server};
-use super::{api_key, cache_url, failed, owner_of, prepare_save, setting, trimmed, HeadlessMedia};
+use super::{
+    api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
+    trimmed, HeadlessMedia,
+};
 use crate::db::Database;
 
 /// The image backend this module speaks to.
 pub const TOOLCHEST: &str = "llama-toolchest";
 
-const SECTION: &str = "Settings → Image generation";
+pub(super) const SECTION: &str = "Settings → Image generation";
 const MODELS_ROUTE: &str = "/v1/models";
 const GENERATE_ROUTE: &str = "/v1/images/generations";
 const JOBS_ROUTE: &str = "/v1/images/jobs";
 /// The blocking route waits through the queue and the render.
 const SYNC_TIMEOUT_MS: u64 = 900_000;
 /// sd-server fails above about this many characters of parameters.
-const MAX_EXTRAS_CHARS: usize = 20_000;
+pub(super) const MAX_EXTRAS_CHARS: usize = 20_000;
 /// The strength Ming's clear canvas is started at (`CLEAR_START_STRENGTH`).
 const CLEAR_START_STRENGTH: &str = "0.9";
 /// How often a job is asked how it is doing.
@@ -57,7 +59,7 @@ fn job_route(id: &str) -> String {
 
 /// Whether an image model on `backend` can be run from here.
 pub fn runs_here(backend: &str) -> bool {
-    backend == TOOLCHEST
+    backend == TOOLCHEST || backend == super::image_lemonade::LEMONADE
 }
 
 /// One image model of Settings → Image generation (`ImageModelEntry`).
@@ -190,14 +192,14 @@ pub struct Miss {
 }
 
 impl Miss {
-    fn pass(message: impl Into<String>) -> Self {
+    pub(super) fn pass(message: impl Into<String>) -> Self {
         Self {
             pass_over: true,
             message: message.into(),
         }
     }
 
-    fn stop(message: impl Into<String>) -> Self {
+    pub(super) fn stop(message: impl Into<String>) -> Self {
         Self {
             pass_over: false,
             message: message.into(),
@@ -207,7 +209,7 @@ impl Miss {
 
 /// A server that could not start the model, not a request it refused
 /// (`couldNotStart`): the next model may fit.
-fn could_not_start(message: &str) -> bool {
+pub(super) fn could_not_start(message: &str) -> bool {
     let lower = message.to_lowercase();
     [
         "starting the backend",
@@ -331,19 +333,17 @@ async fn ready_instance(server: &Server, chosen: &str) -> Result<Instance, Strin
     })
 }
 
-/// The request for one picture: OpenAI's, with sd-server's own fields in a
-/// block at the front of the prompt, in the order the window writes them.
-pub fn image_body(
-    instance: &Instance,
-    prompt: &str,
+/// sd-server's own fields for a picture, as the JSON the window writes: the
+/// same fields in the same order. A known family gets the sampler it was
+/// measured with; with none the server keeps its own.
+pub(super) fn extras_block(
     seed: u64,
     (width, height): (u32, u32),
+    family: Option<Family>,
     clear_start: Option<&str>,
-) -> Result<Value, String> {
+) -> String {
     let mut block = format!("{{\"seed\":{seed},\"width\":{width},\"height\":{height}");
-    // A known family gets the sampler it was measured with; any other keeps
-    // the one toolchest started it with.
-    let steps = match instance.family() {
+    let steps = match family {
         Some(Family::Ming) => Some(12),
         Some(Family::Qwen21) => Some(8),
         None => None,
@@ -359,6 +359,19 @@ pub fn image_body(
         ));
     }
     block.push('}');
+    block
+}
+
+/// The request for one picture: OpenAI's, with sd-server's own fields in a
+/// block at the front of the prompt, in the order the window writes them.
+pub fn image_body(
+    instance: &Instance,
+    prompt: &str,
+    seed: u64,
+    (width, height): (u32, u32),
+    clear_start: Option<&str>,
+) -> Result<Value, String> {
+    let block = extras_block(seed, (width, height), instance.family(), clear_start);
     if block.len() > MAX_EXTRAS_CHARS {
         return Err(format!(
             "This request is too large for sd-server ({} characters of parameters; it fails above about {MAX_EXTRAS_CHARS}).",
@@ -387,6 +400,16 @@ fn transparent_start(
         None if instance.has("alpha") => Family::Ming,
         None => return Ok((args.prompt.clone(), None)),
     };
+    start_for(family, args, transparent)
+}
+
+/// The prompt and the clear canvas a transparent picture of `family` starts
+/// from (`transparentStart`); the prompt as it came when it is not one.
+pub(super) fn start_for(
+    family: Family,
+    args: &ImageArgs,
+    transparent: bool,
+) -> Result<(String, Option<String>), String> {
     if !transparent {
         return Ok((args.prompt.clone(), None));
     }
@@ -507,10 +530,12 @@ async fn follow_job(
 }
 
 /// One call that a stopped turn drops (`comfy_cancel`, as the window does).
-async fn stoppable<T, F>(
+/// `miss` words a failure for the server it went to.
+pub(super) async fn stoppable<T, F>(
     mut call: crate::comfy::ComfyCall,
     cancel: &CancellationToken,
     send: fn(crate::comfy::ComfyCall) -> F,
+    miss: fn(crate::comfy::ComfyError, &str) -> Miss,
 ) -> Result<T, Miss>
 where
     F: std::future::Future<Output = Result<T, crate::comfy::ComfyError>>,
@@ -523,7 +548,7 @@ where
             crate::comfy::comfy_cancel(id);
             Err(Miss::stop("Cancelled."))
         }
-        out = send(call) => out.map_err(|e| miss_of(e, &path)),
+        out = send(call) => out.map_err(|e| miss(e, &path)),
     }
 }
 
@@ -539,7 +564,7 @@ async fn draw(
     if !instance.has_jobs() {
         let mut call = server.request("POST", GENERATE_ROUTE, Some(body));
         call.timeout_ms = SYNC_TIMEOUT_MS;
-        let answer = stoppable(call, cancel, crate::toolchest::toolchest_json).await?;
+        let answer = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
         let b64 = answer
             .pointer("/data/0/b64_json")
             .and_then(Value::as_str)
@@ -549,7 +574,7 @@ async fn draw(
             .map_err(|_| none());
     }
     let call = server.request("POST", JOBS_ROUTE, Some(body));
-    let created = stoppable(call, cancel, crate::toolchest::toolchest_json).await?;
+    let created = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
     let created = read_job(&created).ok_or_else(|| Miss::stop("llama-toolchest made no job."))?;
     let job = follow_job(server, created, cancel, every).await?;
     match job.status.as_str() {
@@ -568,7 +593,7 @@ async fn draw(
     }
     let file = job.images.first().ok_or_else(none)?;
     let fetch = server.request("GET", file, None);
-    let bytes = stoppable(fetch, cancel, crate::toolchest::toolchest_raw).await?;
+    let bytes = stoppable(fetch, cancel, crate::toolchest::toolchest_raw, miss_of).await?;
     remove_job(server, &job.id);
     Ok(bytes)
 }
@@ -587,6 +612,25 @@ pub struct Made {
 fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
+
+/// What the picture shows that the server's "done" does not (`resultNotes`):
+/// a blank frame, or a transparent request with no alpha.
+pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
+    let Ok(check) = crate::image_gen::commands::image_result_check(bytes.to_vec()) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    if check.blank {
+        seen.push(BLANK_NOTE.to_string());
+    }
+    if transparent && check.transparent == 0.0 {
+        seen.push(NO_ALPHA_NOTE.to_string());
+    }
+    seen
+}
+
+pub(super) const NON_COMMERCIAL: &str =
+    "The model that drew it is licensed for non-commercial use only.";
 
 /// Draw on one entry's server.
 async fn draw_on(
@@ -614,19 +658,9 @@ async fn draw_on(
     let body = image_body(&instance, &prompt, seed, size, canvas.as_deref()).map_err(Miss::stop)?;
     let bytes = draw(server, body, &instance, cancel, every).await?;
 
-    // What the picture shows that the server's "done" does not.
-    if let Ok(check) = crate::image_gen::commands::image_result_check(bytes.clone()) {
-        let mut seen = Vec::new();
-        if check.blank {
-            seen.push(BLANK_NOTE.to_string());
-        }
-        if transparent && check.transparent == 0.0 {
-            seen.push(NO_ALPHA_NOTE.to_string());
-        }
-        notes.splice(0..0, seen);
-    }
+    notes.splice(0..0, seen_notes(&bytes, transparent));
     if instance.family() == Some(Family::Qwen21) {
-        notes.push("The model that drew it is licensed for non-commercial use only.".to_string());
+        notes.push(NON_COMMERCIAL.to_string());
     }
     Ok(Made {
         bytes,
@@ -690,6 +724,18 @@ fn named_entry<'a>(all: &'a [Entry], on: &'a [Entry], name: &str) -> Result<&'a 
     })
 }
 
+/// What a drawing waits on, and the proxy settings a download of the
+/// user's goes through.
+#[derive(Clone)]
+pub struct Env {
+    /// How often a job is asked how it is doing.
+    pub poll: Duration,
+    /// How long before a request sd-server dropped is sent again.
+    pub retry_wait: Duration,
+    /// Settings → Network (`proxy`).
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
 /// Draw on `entry`, one of `models_on` that are on, if it can be run here.
 async fn try_on(
     entry: &Entry,
@@ -697,19 +743,23 @@ async fn try_on(
     args: &ImageArgs,
     seed: u64,
     cancel: &CancellationToken,
-    every: Duration,
+    env: &Env,
 ) -> Result<Made, Miss> {
-    if !runs_here(&entry.backend) {
-        return Err(Miss::pass(format!(
-            "{NEEDS_WINDOW} (its backend is {}).",
-            entry.backend
-        )));
-    }
     let server = Server {
         base_url: entry.url.clone(),
         api_key: entry.api_key.clone(),
     };
-    let mut made = draw_on(entry, &server, args, seed, cancel, every).await?;
+    let mut made = match entry.backend.as_str() {
+        TOOLCHEST => draw_on(entry, &server, args, seed, cancel, env.poll).await?,
+        super::image_lemonade::LEMONADE => {
+            super::image_lemonade::draw_on(entry, &server, args, seed, cancel, env).await?
+        }
+        other => {
+            return Err(Miss::pass(format!(
+                "{NEEDS_WINDOW} (its backend is {other})."
+            )))
+        }
+    };
     if models_on > 1 && entry.name != made.model {
         made.notes.push(format!("Made with {}.", entry.name));
     }
@@ -723,7 +773,7 @@ pub async fn route(
     args: &ImageArgs,
     seed: u64,
     cancel: &CancellationToken,
-    every: Duration,
+    env: &Env,
 ) -> Result<Made, String> {
     let on: Vec<Entry> = all.iter().filter(|e| !e.disabled).cloned().collect();
     if on.is_empty() {
@@ -732,7 +782,7 @@ pub async fn route(
 
     if !args.model.is_empty() {
         let entry = named_entry(all, &on, &args.model)?;
-        let tried = try_on(entry, on.len(), args, seed, cancel, every).await;
+        let tried = try_on(entry, on.len(), args, seed, cancel, env).await;
         return tried.map_err(|miss| {
             if miss.pass_over {
                 format!("{} isn't ready: {}", entry.name, miss.message)
@@ -744,7 +794,7 @@ pub async fn route(
 
     let mut missed: Vec<(&Entry, String)> = Vec::new();
     for entry in order_for(&on, args.transparent) {
-        match try_on(entry, on.len(), args, seed, cancel, every).await {
+        match try_on(entry, on.len(), args, seed, cancel, env).await {
             Ok(made) => return Ok(made),
             Err(miss) if miss.pass_over => missed.push((entry, miss.message)),
             Err(miss) => return Err(miss.message),
@@ -783,6 +833,30 @@ pub fn answer(made: &Made, size: (u32, u32), markdown: &str, saved: Option<&str>
     lines.join(" ")
 }
 
+/// Keep a picture in the image cache in `dir`, for the chat or Code session
+/// `owner` (`image_store_bytes`); its hash.
+fn keep_picture(
+    db: &Database,
+    dir: &std::path::Path,
+    bytes: &[u8],
+    (width, height): (u32, u32),
+    (conversation_id, code_session_id): (Option<String>, Option<String>),
+) -> Result<String, String> {
+    let hash = crate::image_cache::commands::store_generated(
+        db,
+        dir,
+        bytes,
+        "image/png".to_string(),
+        width,
+        height,
+        conversation_id.as_deref(),
+    )?;
+    if let Some(id) = code_session_id {
+        db.link_code_session_image(&id, &hash)?;
+    }
+    Ok(hash)
+}
+
 /// `generate_image`.
 pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let parsed = match parse_args(args) {
@@ -805,24 +879,22 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     {
         entry.api_key = api_key(&media.db, &entry.key_id).await.unwrap_or_default();
     }
-    let made = match route(&all, &parsed, random_seed(), &ctx.cancel, POLL).await {
+    let env = Env {
+        poll: POLL,
+        retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
+        proxy: setting(&media.db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
+    };
+    let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not draw it: {e}")),
     };
 
-    let (conversation_id, code_session_id) = owner_of(ctx);
-    let stored = crate::image_cache::commands::image_store_bytes(
-        media.app.clone(),
-        media.app.state::<Database>(),
-        made.bytes.clone(),
-        "image/png".to_string(),
-        parsed.width,
-        parsed.height,
-        conversation_id,
-        code_session_id,
-    )
-    .await;
-    let hash = match stored {
+    let size = (parsed.width, parsed.height);
+    let cache = match crate::image_cache::cache_dir(&media.app) {
+        Ok(cache) => cache,
+        Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
+    };
+    let hash = match keep_picture(&media.db, &cache, &made.bytes, size, owner_of(ctx)) {
         Ok(hash) => hash,
         Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
     };
@@ -830,27 +902,12 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
     let saved = match &target {
         Some(target) => {
-            let written = crate::media_commands::fs_save_cached_image(
-                media.app.clone(),
-                media.app.state::<Database>(),
-                hash.clone(),
-                target.workdir.clone(),
-                target.path.clone(),
-                Some(target.overwrite),
-            )
-            .await;
-            Some(match written {
-                Ok(()) => format!("Wrote {}.", target.path),
-                Err(e) => format!(
-                    "It is in the chat, but Could not write {}: {e}",
-                    target.path
-                ),
-            })
+            let written = save_image_in(&media.db, &cache, target, &hash).await;
+            Some(saved_line(target, written))
         }
         None => None,
     };
     let markdown = format!("![{}]({url})", alt_of(&parsed.prompt));
-    let size = (parsed.width, parsed.height);
     let mut out = ToolOutput::ok(answer(&made, size, &markdown, saved.as_deref()));
     // The loop hands this to a model that sees, and to no other.
     out.model_images.push(ModelImage {
@@ -872,8 +929,15 @@ mod tests {
     use axum::Json;
     use std::sync::{Arc, Mutex};
 
-    const FAST: Duration = Duration::from_millis(5);
     const KEY: &str = "sk-toolchest-secret";
+
+    fn fast() -> Env {
+        Env {
+            poll: Duration::from_millis(5),
+            retry_wait: Duration::from_millis(5),
+            proxy: None,
+        }
+    }
 
     fn args(extra: Value) -> ImageArgs {
         let mut call = json!({ "prompt": "a red fox in the snow" });
@@ -1085,6 +1149,45 @@ mod tests {
             .ends_with("(8×8, ming, seed 7). Put ![x](y) in your answer where it belongs; it needs no other images. Wrote fox.png."));
     }
 
+    #[tokio::test]
+    async fn a_picture_is_kept_in_the_cache_and_saved_where_the_call_said() {
+        use super::super::SaveTarget;
+        let db = Database::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
+        let cache = crate::test_util::temp_dir("media_image_cache");
+        let folder = crate::test_util::temp_dir("media_image_folder");
+
+        let owner = (Some("chat-1".to_string()), None);
+        let hash = keep_picture(&db, &cache, &png(), (4, 4), owner).unwrap();
+        let kept = crate::image_cache::commands::read_cached(&db, &cache, &hash).unwrap();
+        assert_eq!(kept, png());
+        // Nothing at all is not kept.
+        assert!(keep_picture(&db, &cache, b"", (4, 4), (None, None)).is_err());
+
+        let mut target = SaveTarget {
+            workdir: folder.to_string_lossy().into_owned(),
+            path: "art/fox.png".into(),
+            overwrite: false,
+        };
+        let written = save_image_in(&db, &cache, &target, &hash).await;
+        assert_eq!(saved_line(&target, written), "Wrote art/fox.png.");
+        let file = folder.join("art").join("fox.png");
+        assert_eq!(std::fs::read(&file).unwrap(), png());
+        // Nobody is there to ask, so a file is replaced only when told to.
+        std::fs::write(&file, b"mine").unwrap();
+        let again = save_image_in(&db, &cache, &target, &hash).await;
+        let line = saved_line(&target, again);
+        assert!(
+            line.starts_with("It is in the chat, but Could not write art/fox.png: "),
+            "{line}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        target.overwrite = true;
+        let replaced = save_image_in(&db, &cache, &target, &hash).await;
+        assert_eq!(saved_line(&target, replaced), "Wrote art/fox.png.");
+        assert_eq!(std::fs::read(&file).unwrap(), png());
+    }
+
     #[test]
     fn an_entry_never_prints_its_key() {
         let printed = format!("{:?}", toolchest("Ming", "http://c:3000"));
@@ -1241,7 +1344,7 @@ mod tests {
     }
 
     async fn make(entries: &[Entry], call: &ImageArgs) -> Result<Made, String> {
-        route(entries, call, 7, &CancellationToken::new(), FAST).await
+        route(entries, call, 7, &CancellationToken::new(), &fast()).await
     }
 
     async fn wait_for_delete(fake: &Fake) {
@@ -1580,12 +1683,16 @@ mod tests {
         let url = serve(fake.clone()).await;
         let cancel = CancellationToken::new();
         let stop = cancel.clone();
+        let polled = fake.asked.clone();
+        // Once the job is there and being followed.
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(40)).await;
+            while *polled.lock().unwrap() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
             stop.cancel();
         });
         let entries = [toolchest("Ming", &url)];
-        let stopped = route(&entries, &args(json!({})), 7, &cancel, FAST).await;
+        let stopped = route(&entries, &args(json!({})), 7, &cancel, &fast()).await;
         assert_eq!(stopped.unwrap_err(), "Cancelled.");
         wait_for_delete(&fake).await;
         assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);

@@ -359,7 +359,7 @@ impl CallError {
 }
 
 /// The `error` of a refusal's body: `{"error": {"message", "code"}}`.
-fn error_body(body: &str) -> (Option<String>, Option<String>) {
+pub(super) fn error_body(body: &str) -> (Option<String>, Option<String>) {
     let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let text = |v: Option<&Value>| {
         v.and_then(Value::as_str)
@@ -618,6 +618,32 @@ fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
+/// Download a finished job's file into the audio cache in `dir`, for the chat
+/// or Code session `owner`, then drop the job from the server.
+async fn keep_song(
+    db: &Database,
+    dir: &std::path::Path,
+    server: &Server,
+    job: &Job,
+    args: &MusicArgs,
+    (conversation_id, code_session_id): (Option<String>, Option<String>),
+) -> Result<crate::audio_cache::commands::StoredAudio, String> {
+    let file = job.audio_url.as_deref().unwrap_or_default();
+    let stored = crate::audio_cache::commands::store_url_in(
+        db,
+        dir,
+        &format!("{}{file}", server.base_url.trim_end_matches('/')),
+        &server.api_key,
+        Some(args.format.mime()),
+        Some(args.title.clone()),
+        conversation_id.as_deref(),
+        code_session_id.as_deref(),
+    )
+    .await?;
+    remove_job(server, &job.id);
+    Ok(stored)
+}
+
 /// `generate_music`.
 pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let default_sec = setting(&media.db, "musicDefaultDurationSec")
@@ -650,24 +676,15 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     };
 
     // Kept here, because toolchest forgets a song after a day.
-    let (conversation_id, code_session_id) = owner_of(ctx);
-    let file = job.audio_url.clone().unwrap_or_default();
-    let stored = crate::audio_cache::commands::audio_store_url(
-        media.app.clone(),
-        media.app.state::<Database>(),
-        format!("{}{file}", server.base_url.trim_end_matches('/')),
-        Some(server.api_key.clone()).filter(|key| !key.is_empty()),
-        Some(parsed.format.mime().to_string()),
-        Some(parsed.title.clone()),
-        conversation_id,
-        code_session_id,
-    )
-    .await;
+    let owner = owner_of(ctx);
+    let stored = match crate::audio_cache::cache_dir(&media.app) {
+        Ok(dir) => keep_song(&media.db, &dir, &server, &job, &parsed, owner).await,
+        Err(e) => Err(e),
+    };
     let stored = match stored {
         Ok(stored) => stored,
         Err(e) => return failed(format!("Could not make it: {e}")),
     };
-    remove_job(&server, &job.id);
 
     // The server reports the length it planned. A WAV says how long it is.
     let mut notes = parsed.notes.clone();
@@ -1018,6 +1035,16 @@ mod tests {
                     StatusCode::NO_CONTENT
                 }),
             )
+            .route(
+                "/v1/music/jobs/{id}/audio",
+                get(|State(fake): State<Fake>, headers: HeaderMap| async move {
+                    note_key(&fake, &headers);
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "audio/mpeg")],
+                        vec![7u8; 2048],
+                    )
+                }),
+            )
             .with_state(fake);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1026,6 +1053,76 @@ mod tests {
             base_url: format!("http://{addr}"),
             api_key: "sk-toolchest-secret".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_finished_song_is_kept_in_the_cache_saved_and_dropped_from_the_server() {
+        use super::super::{save_audio_in, saved_line};
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        let server = serve(fake.clone()).await;
+        let db = Database::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
+        let cache = crate::test_util::temp_dir("media_song_cache");
+        let folder = crate::test_util::temp_dir("media_song_folder");
+
+        let parsed = args(json!({ "title": "Theme" }));
+        let (job, _) = make(&server, "ace-step").await.unwrap();
+        let owner = (Some("chat-1".to_string()), None);
+        let stored = keep_song(&db, &cache, &server, &job, &parsed, owner)
+            .await
+            .unwrap();
+        // The file is in the cache under its hash, fetched with the key.
+        assert_eq!((stored.mime.as_str(), stored.bytes), ("audio/mpeg", 2048));
+        let kept = crate::audio_cache::commands::read_bytes(&db, &cache, &stored.hash).unwrap();
+        assert_eq!(kept, vec![7u8; 2048]);
+        assert_eq!(
+            fake.keys.lock().unwrap().last().map(String::as_str),
+            Some("Bearer sk-toolchest-secret")
+        );
+        // Toolchest keeps a song a day; it is ours now, so the job goes.
+        for _ in 0..50 {
+            if !fake.deleted.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);
+
+        // Saved where the call said, and not over a file unless told to.
+        let mut target = SaveTarget {
+            workdir: folder.to_string_lossy().into_owned(),
+            path: "songs/theme.mp3".into(),
+            overwrite: false,
+        };
+        let written = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        assert_eq!(saved_line(&target, written), "Wrote songs/theme.mp3.");
+        let file = folder.join("songs").join("theme.mp3");
+        assert_eq!(std::fs::read(&file).unwrap(), vec![7u8; 2048]);
+        std::fs::write(&file, b"mine").unwrap();
+        let again = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        let line = saved_line(&target, again);
+        assert!(
+            line.starts_with("It is in the chat, but Could not write songs/theme.mp3: "),
+            "{line}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        target.overwrite = true;
+        let replaced = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        assert_eq!(saved_line(&target, replaced), "Wrote songs/theme.mp3.");
+        assert_eq!(std::fs::read(&file).unwrap(), vec![7u8; 2048]);
+
+        // A file the server will not hand over is said, without the key.
+        let gone = Job {
+            audio_url: Some("/v1/music/jobs/j1/missing".into()),
+            ..job
+        };
+        let owner = (Some("chat-1".to_string()), None);
+        let failed = keep_song(&db, &cache, &server, &gone, &parsed, owner)
+            .await
+            .unwrap_err();
+        assert!(failed.contains("refused the audio download"), "{failed}");
+        assert!(!failed.contains("sk-toolchest-secret"));
     }
 
     fn done() -> (StatusCode, Value) {
