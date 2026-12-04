@@ -69,7 +69,7 @@ struct ActiveEntry {
 /// something arriving started, then a scheduled one.
 fn trigger_priority(trigger: &str) -> u8 {
     match trigger {
-        "manual" | "web" => 0,
+        "manual" => 0,
         "chained" => 1,
         "email" | "github" | "watch" => 2,
         _ => 3,

@@ -141,7 +141,13 @@ struct DbSearchArgs {
 #[serde(rename_all = "camelCase")]
 struct JobsRunNowArgs {
     job_id: i64,
+    #[serde(default)]
+    trigger: Option<String>,
 }
+
+/// What started a run, as the Jobs tab names it. A client names one of these
+/// or the run counts as started by hand.
+const JOB_TRIGGERS: &[&str] = &["manual", "scheduled", "chained", "email", "github"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -621,7 +627,12 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match state.jobs.run_now(parsed.job_id, "web") {
+            let trigger = parsed
+                .trigger
+                .as_deref()
+                .filter(|t| JOB_TRIGGERS.contains(t))
+                .unwrap_or("manual");
+            match state.jobs.run_now(parsed.job_id, trigger) {
                 Ok(run_id) => (StatusCode::OK, Json(json!(run_id))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
             }

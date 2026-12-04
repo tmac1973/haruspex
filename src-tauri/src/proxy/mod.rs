@@ -382,6 +382,26 @@ impl ProxyWebResearchService {
     }
 }
 
+/// The proxy web search, page fetches and image search go through, read from
+/// the Integrations settings: the network proxy while Settings → Network's
+/// search proxy says "same as the network" (its default), otherwise the search
+/// proxy's own. The same choice as `getSearchProxy` in
+/// `src/lib/stores/settings/integrations.ts`.
+fn search_proxy(integrations: &serde_json::Value) -> Option<ProxyConfig> {
+    let own = integrations.get("searchProxy");
+    let mode = own
+        .and_then(|proxy| proxy.get("mode"))
+        .and_then(|mode| mode.as_str())
+        .unwrap_or("network");
+    let chosen = match mode {
+        "network" => integrations.get("proxy")?.clone(),
+        "manual" => own?.clone(),
+        // Off, whatever address is still saved under it.
+        _ => return None,
+    };
+    serde_json::from_value(chosen).ok()
+}
+
 #[async_trait::async_trait]
 impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchService {
     async fn search(
@@ -417,10 +437,7 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
-        let proxy_cfg = integrations
-            .as_ref()
-            .and_then(|v| v.get("searchProxy").or_else(|| v.get("proxy")))
-            .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
+        let proxy_cfg = integrations.as_ref().and_then(search_proxy);
 
         let results = if let Some(app) = &self.app {
             use tauri::Manager;
@@ -471,8 +488,8 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         )
         .ok()
         .flatten()
-        .and_then(|v| v.get("searchProxy").or_else(|| v.get("proxy")).cloned())
-        .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
+        .as_ref()
+        .and_then(search_proxy);
 
         let page = if let Some(app) = &self.app {
             use tauri::Manager;
@@ -515,6 +532,38 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
 mod tests {
     use super::*;
     use stats::{EngineStatDelta, LifetimeStatsSnapshot, SearchFailureKind};
+
+    #[test]
+    fn search_goes_through_the_network_proxy_unless_it_has_its_own() {
+        let network = serde_json::json!({ "mode": "manual", "url": "http://net:3128" });
+        let with = |search_proxy: serde_json::Value| serde_json::json!({ "proxy": network, "searchProxy": search_proxy });
+        let url = |integrations: serde_json::Value| search_proxy(&integrations).map(|p| p.url);
+
+        // "Same as the network", which is also what nothing saved means.
+        assert_eq!(
+            url(with(serde_json::json!({ "mode": "network", "url": "" }))).as_deref(),
+            Some("http://net:3128")
+        );
+        assert_eq!(
+            url(serde_json::json!({ "proxy": network })).as_deref(),
+            Some("http://net:3128")
+        );
+        // Its own.
+        assert_eq!(
+            url(with(
+                serde_json::json!({ "mode": "manual", "url": "http://search:8080" })
+            ))
+            .as_deref(),
+            Some("http://search:8080")
+        );
+        // Off, even with an address left in the field.
+        assert_eq!(
+            url(with(
+                serde_json::json!({ "mode": "none", "url": "http://search:8080" })
+            )),
+            None
+        );
+    }
     use std::sync::Mutex;
 
     /// Records which engines the lifetime store was told about.
