@@ -71,6 +71,42 @@ pub struct EmailWatchEntry {
     pub phrase: String,
 }
 
+/// The entries to watch, from each Research by email job's saved config and
+/// the saved accounts: jobs that pick up on arrival, with a phrase, on an
+/// account that is on and may send. One per account, the lowest job id, as a
+/// run allows. The same choice as `watchEntries` in `watch.svelte.ts`.
+fn entries_from_saved(
+    jobs: &[(i64, serde_json::Value)],
+    accounts: &[serde_json::Value],
+) -> Vec<EmailWatchEntry> {
+    let mut jobs: Vec<&(i64, serde_json::Value)> = jobs.iter().collect();
+    jobs.sort_by_key(|(id, _)| *id);
+    let mut out: Vec<EmailWatchEntry> = Vec::new();
+    for (job_id, config) in jobs {
+        let text = |key: &str| config.get(key).and_then(|v| v.as_str()).unwrap_or("");
+        let phrase = text("phrase").trim();
+        if text("pickup") != "arrival" || phrase.is_empty() {
+            continue;
+        }
+        let account = accounts
+            .iter()
+            .find(|a| a.get("id").and_then(|v| v.as_str()) == Some(text("accountId")))
+            .and_then(|a| serde_json::from_value::<EmailAccount>(a.clone()).ok());
+        let Some(account) = account.filter(|a| a.enabled && a.send_enabled) else {
+            continue;
+        };
+        if out.iter().any(|e| e.account.id == account.id) {
+            continue;
+        }
+        out.push(EmailWatchEntry {
+            job_id: *job_id,
+            account,
+            phrase: phrase.to_string(),
+        });
+    }
+    out
+}
+
 /// What one watcher is doing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -243,6 +279,32 @@ impl EmailWatch {
         let _ = app.emit("email://watch-status", self.status());
     }
 
+    /// Start the watchers the saved jobs and accounts call for. The window
+    /// does this whenever either changes (`syncEmailWatch`); a start into the
+    /// tray has no window, so it is done once from here.
+    pub fn start_from_database(&self, app: &tauri::AppHandle, db: &crate::db::Database) {
+        let jobs: Vec<(i64, serde_json::Value)> = db
+            .list_jobs()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|summary| summary.job_type == "email_research")
+            .filter_map(|summary| db.get_job(summary.id).ok())
+            .map(|job| {
+                let config = job
+                    .type_config
+                    .as_deref()
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                (job.id, config)
+            })
+            .collect();
+        let accounts = haruspex_core::tools::native::email::configured_email_accounts(db);
+        let entries = entries_from_saved(&jobs, &accounts);
+        if !entries.is_empty() {
+            self.set(app, entries);
+        }
+    }
+
     /// Watch exactly these jobs: start new ones, stop gone ones, and restart
     /// any whose account or phrase changed.
     pub fn set(&self, app: &tauri::AppHandle, entries: Vec<EmailWatchEntry>) {
@@ -311,9 +373,9 @@ impl EmailWatch {
     }
 
     /// A request candidate arrived, unless the watcher was replaced. A job the
-    /// Rust runner owns starts here, so it runs with no window open; any
-    /// other is the window's to start, on `email://watch-hit`
-    /// (`watch.svelte.ts`). Research by email is the window's today (#1541).
+    /// Rust runner owns starts here, with its follow-up runs, so it runs with
+    /// no window open; any other is the window's to start, on
+    /// `email://watch-hit` (`watch.svelte.ts`).
     fn hit(&self, app: &tauri::AppHandle, job_id: i64, generation: u64) {
         use tauri::{Emitter, Manager};
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
@@ -321,10 +383,7 @@ impl EmailWatch {
         }
         if let Some(runner) = app.try_state::<std::sync::Arc<haruspex_core::jobs::JobRunner>>() {
             if runner.owns_job(job_id) {
-                match runner.run_now(job_id, "email") {
-                    Ok(run_id) => log::info!("email_watch: started job {job_id} (run {run_id})"),
-                    Err(e) => log::warn!("email_watch: job {job_id} did not start: {e}"),
-                }
+                runner.request_arrived(job_id);
             }
         }
         let _ = app.emit("email://watch-hit", EmailWatchHit { job_id });
@@ -523,6 +582,42 @@ async fn poll_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_jobs_are_watched_one_per_account_when_they_pick_up_on_arrival() {
+        use serde_json::json;
+        let account = |id: &str, enabled: bool, send: bool| {
+            json!({
+                "id": id, "label": id, "enabled": enabled, "sendEnabled": send,
+                "provider": "custom", "emailAddress": format!("{id}@example.com"),
+                "password": "", "passwordRef": format!("email:{id}"),
+                "imapHost": "imap.example.com", "imapPort": 993, "imapTls": "implicit",
+                "smtpHost": "smtp.example.com", "smtpPort": 465, "smtpTls": "implicit"
+            })
+        };
+        let job = |account: &str, phrase: &str, pickup: &str| json!({ "accountId": account, "phrase": phrase, "pickup": pickup });
+        let accounts = [
+            account("work", true, true),
+            account("off", false, true),
+            account("readonly", true, false),
+        ];
+        let jobs = [
+            (7, job("work", " [ask] ", "arrival")),
+            // An older job on the same account wins.
+            (3, job("work", "[first]", "arrival")),
+            (4, job("work", "[sched]", "schedule")),
+            (5, job("off", "[ask]", "arrival")),
+            (6, job("readonly", "[ask]", "arrival")),
+            (8, job("gone", "[ask]", "arrival")),
+            (9, job("work", "  ", "arrival")),
+        ];
+        let entries = entries_from_saved(&jobs, &accounts);
+        let watched: Vec<(i64, &str, &str)> = entries
+            .iter()
+            .map(|e| (e.job_id, e.account.id.as_str(), e.phrase.as_str()))
+            .collect();
+        assert_eq!(watched, [(3, "work", "[first]")]);
+    }
 
     #[test]
     fn backoff_doubles_to_its_limit_and_resets() {

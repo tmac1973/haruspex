@@ -67,6 +67,19 @@ impl MockLlm {
         self.requests.lock().unwrap().len()
     }
 
+    /// The names of the tools request `index` offered the model.
+    pub fn tool_names(&self, index: usize) -> Vec<String> {
+        self.requests.lock().unwrap()[index]["tools"]
+            .as_array()
+            .map(|tools| {
+                tools
+                    .iter()
+                    .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Whether any request's last message contains `needle`.
     pub fn was_asked(&self, needle: &str) -> bool {
         self.requests

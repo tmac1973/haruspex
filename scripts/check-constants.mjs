@@ -114,7 +114,8 @@ const pairs = [
 		rs: quotedList(
 			extract(
 				readFileSync(join(root, jobTypesRs), 'utf8'),
-				/pub const RUST_OWNED_JOB_TYPES: &\[&str\] = &\[([^\]]*)\];/,
+				// rustfmt breaks after the `=` once the list is long.
+				/pub const RUST_OWNED_JOB_TYPES: &\[&str\] =\s*&\[([^\]]*)\];/,
 				'RUST_OWNED_JOB_TYPES',
 				jobTypesRs
 			)

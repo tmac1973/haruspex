@@ -34,6 +34,9 @@ pub struct EmailRequestCandidate {
     pub internal_date_ms: i64,
     pub in_reply_to: Option<String>,
     pub references: Vec<String>,
+    /// What the receiving server recorded about the message's sender.
+    #[serde(default)]
+    pub auth: Option<crate::db::types::AuthResults>,
 }
 
 /// Self-addressed in-thread reply payload for [`EmailService::request_reply`].
@@ -97,6 +100,20 @@ pub trait EmailService: Send + Sync {
         _reply: EmailReplyRequest,
     ) -> Result<(), String> {
         Err("Email request reply is not configured in this environment".into())
+    }
+
+    /// The text of the request at `handle` in the Inbox, with no headers.
+    async fn request_body(&self, _account: Value, _handle: &str) -> Result<String, String> {
+        Err("Reading an email request is not configured in this environment".into())
+    }
+
+    /// Whether the reply with this Message-ID has arrived in the account.
+    async fn request_reply_seen(
+        &self,
+        _account: Value,
+        _reply_message_id: &str,
+    ) -> Result<bool, String> {
+        Err("Email reply verification is not configured in this environment".into())
     }
 }
 

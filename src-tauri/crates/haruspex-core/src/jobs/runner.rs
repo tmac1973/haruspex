@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -76,10 +77,19 @@ fn trigger_priority(trigger: &str) -> u8 {
     }
 }
 
-/// Home's own job types: they give way to other work and, under Settings →
-/// General → Keep the computer awake's default, don't hold the machine awake.
+/// The job types that run in the background of other work (`background: true`
+/// in their TypeScript definition): under Settings → General → Keep the
+/// computer awake's default, they don't hold the machine awake.
 fn is_background_job_type(job_type: &str) -> bool {
-    matches!(job_type, "email_digest" | "news_digest")
+    matches!(
+        job_type,
+        "email_digest"
+            | "news_digest"
+            | "email_research"
+            | "camera_digest"
+            | "github_requests"
+            | "notebook_refresh"
+    )
 }
 
 fn ui_settings(db: &Database) -> Value {
@@ -110,9 +120,26 @@ struct Shared {
     write_guard: Arc<crate::code::CodeWriteGuard>,
     /// A descriptor tests point every run at, in place of the job's model.
     test_descriptor: Mutex<Option<BackendDescriptor>>,
+    /// Per job, the follow-up runs its last arrival still has to come.
+    arrivals: Mutex<HashMap<i64, Arc<FollowUps>>>,
+    /// When follow-up runs may start, counted from the arrival.
+    follow_up_delays: Mutex<Vec<Duration>>,
+}
+
+/// When follow-up runs may start after something arrived for a job.
+const FOLLOW_UP_DELAYS_MIN: [u64; 4] = [2, 5, 15, 30];
+
+/// The follow-ups one arrival started. A newer arrival for the same job
+/// replaces them.
+#[derive(Default)]
+struct FollowUps {
+    /// Something arrived while the job was busy: run once it isn't.
+    again: AtomicBool,
+    cancel: CancellationToken,
 }
 
 /// Runs Rust-owned jobs against [`HaruspexCore`].
+#[derive(Clone)]
 pub struct JobRunner {
     shared: Arc<Shared>,
 }
@@ -128,7 +155,107 @@ impl JobRunner {
                 allow_unported: AtomicBool::new(false),
                 write_guard: Arc::new(crate::code::CodeWriteGuard::new()),
                 test_descriptor: Mutex::new(None),
+                arrivals: Mutex::new(HashMap::new()),
+                follow_up_delays: Mutex::new(
+                    FOLLOW_UP_DELAYS_MIN
+                        .iter()
+                        .map(|minutes| Duration::from_secs(minutes * 60))
+                        .collect(),
+                ),
             }),
+        }
+    }
+
+    /// Set when follow-up runs may start after an arrival, in tests.
+    pub fn set_follow_up_delays(&self, delays: Vec<Duration>) {
+        *self.shared.follow_up_delays.lock_or_recover() = delays;
+    }
+
+    /// Whether job `job_id` has a run queued or running.
+    fn is_busy(&self, job_id: i64) -> bool {
+        self.shared
+            .active
+            .lock_or_recover()
+            .values()
+            .any(|e| e.job_id == job_id)
+    }
+
+    fn start_arrival_run(&self, job_id: i64) {
+        match self.run_now(job_id, "email") {
+            Ok(run_id) => log::info!("jobs: something arrived for job {job_id} (run {run_id})"),
+            Err(e) => log::warn!("jobs: job {job_id} did not start on an arrival: {e}"),
+        }
+    }
+
+    /// Something arrived for job `job_id` (a request in the inbox its watcher
+    /// saw): run it now, or after the run it has.
+    ///
+    /// An arrival is only a hint, and one run can miss what it hints at: a
+    /// request whose copy reaches Sent after it reaches the Inbox, and an
+    /// arrival while the job was already running, whose scan may have been too
+    /// early to see it. So follow-up runs may start at each of the follow-up
+    /// delays: one does when an arrival came while the job was busy, or a
+    /// request still waits for its Sent copy; when neither holds, the
+    /// follow-ups end. A newer arrival replaces the ones before it.
+    ///
+    /// The Rust side of `onEmailWatchHit` in
+    /// `src/lib/agent/jobs/types/email-research/watch.svelte.ts`.
+    pub fn request_arrived(&self, job_id: i64) {
+        let mine = Arc::new(FollowUps::default());
+        if let Some(earlier) = self
+            .shared
+            .arrivals
+            .lock_or_recover()
+            .insert(job_id, mine.clone())
+        {
+            earlier.cancel.cancel();
+        }
+        if self.is_busy(job_id) {
+            mine.again.store(true, Ordering::SeqCst);
+        } else {
+            self.start_arrival_run(job_id);
+        }
+
+        let runner = self.clone();
+        let delays = self.shared.follow_up_delays.lock_or_recover().clone();
+        tokio::spawn(async move {
+            let started = tokio::time::Instant::now();
+            for delay in delays {
+                tokio::select! {
+                    _ = mine.cancel.cancelled() => return,
+                    _ = tokio::time::sleep_until(started + delay) => {}
+                }
+                if !runner.follow_up(job_id, &mine) {
+                    break;
+                }
+            }
+            // Done, unless a newer arrival took this job's place meanwhile.
+            let mut arrivals = runner.shared.arrivals.lock_or_recover();
+            if arrivals.get(&job_id).is_some_and(|f| Arc::ptr_eq(f, &mine)) {
+                arrivals.remove(&job_id);
+            }
+        });
+    }
+
+    /// One follow-up of an arrival. `false` when there is nothing left to
+    /// follow up.
+    fn follow_up(&self, job_id: i64, mine: &FollowUps) -> bool {
+        // Still going: the next follow-up looks again.
+        if self.is_busy(job_id) {
+            mine.again.store(true, Ordering::SeqCst);
+            return true;
+        }
+        let waiting = self
+            .shared
+            .core
+            .db
+            .email_requests_open(job_id)
+            .is_ok_and(|rows| rows.iter().any(|r| r.state == "waiting_sent"));
+        if mine.again.swap(false, Ordering::SeqCst) || waiting {
+            self.start_arrival_run(job_id);
+            true
+        } else {
+            false
         }
     }
 
@@ -460,7 +587,16 @@ impl Shared {
                 if !ctx.steps_marked() {
                     ctx.start_step(0, &job.name);
                 }
-                ctx.close_step(ctx.live_step(), status, None, Some(&scrubbed), None);
+                let done_so_far = ctx
+                    .take_failure_output()
+                    .map(|output| core.redactor.redact(&output));
+                ctx.close_step(
+                    ctx.live_step(),
+                    status,
+                    done_so_far.as_deref(),
+                    Some(&scrubbed),
+                    None,
+                );
                 self.finish(job.id, run_id, status, Some(&scrubbed)).await;
             }
         }

@@ -411,6 +411,7 @@ impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
                     internal_date_ms: c.internal_date_ms,
                     in_reply_to: c.in_reply_to,
                     references: c.references,
+                    auth: Some(c.auth),
                 },
             )
             .collect())
@@ -464,6 +465,26 @@ impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
         })
         .await?;
         Ok(())
+    }
+
+    async fn request_body(
+        &self,
+        account: serde_json::Value,
+        handle: &str,
+    ) -> Result<String, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        Ok(imap_client::fetch_full(&acct, handle).await?.body)
+    }
+
+    async fn request_reply_seen(
+        &self,
+        account: serde_json::Value,
+        reply_message_id: &str,
+    ) -> Result<bool, String> {
+        let acct: EmailAccount = serde_json::from_value(account)
+            .map_err(|e| format!("Invalid email account settings: {e}"))?;
+        requests::reply_seen(&acct, reply_message_id).await
     }
 }
 

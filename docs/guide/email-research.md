@@ -66,7 +66,7 @@ Click an answered request to read its question and answer; **Open run** shows th
 - It uses web search, web pages and this guide only. It can't read or write files, run code, use memory, email, calendars, contacts, cameras or MCP servers, or make images or music.
 - Attachments in a request are ignored.
 - It answers only mail from the account to itself.
-- Haruspex must be open to see a request. Mail that arrives while it is closed is picked up when it next starts. With **Answer when mail arrives** off, pickup waits for the next scheduled check.
+- Haruspex must be running to see a request; with Settings → General → Background → Keep running in the tray on, the window can be closed. Mail that arrives while Haruspex is not running is picked up when it next starts. With **Answer when mail arrives** off, pickup waits for the next scheduled check.
 - Two computers with the same job can still both answer a request if one couldn't move it (no network, or the mail server refused). Some mail servers also leave a narrow gap when both move it at the same moment.
 
 Web pages it reads may see your question in the searches it makes, as with any web research.

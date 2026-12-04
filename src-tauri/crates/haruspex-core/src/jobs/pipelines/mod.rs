@@ -43,12 +43,12 @@ use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolMod
 /// The job types the Rust runner owns. `src/lib/agent/jobs/rustBridge.ts`
 /// holds the same list, and `scripts/check-constants.mjs` fails when the two
 /// differ. Add a type here only when its pipeline matches the TypeScript one.
-pub const RUST_OWNED_JOB_TYPES: &[&str] = &["research", "email_digest", "news_digest"];
+pub const RUST_OWNED_JOB_TYPES: &[&str] =
+    &["research", "email_digest", "news_digest", "email_research"];
 
 /// Types with a Rust pipeline in this tree that is not at parity (#1541).
 /// The desktop window's TypeScript runner runs them.
 pub const UNPORTED_JOB_TYPES: &[&str] = &[
-    "email_research",
     "camera_digest",
     "github_requests",
     "notebook_refresh",
@@ -75,6 +75,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
             Ok(job.steps.iter().map(|s| s.prompt.clone()).collect())
         }
         "email_digest" | "news_digest" => Ok(vec!["Fetch".into(), "Pick".into()]),
+        "email_research" => Ok(email_research::plan_step_prompts()),
         "audit" => Ok(audit::plan_step_prompts(job)),
         _ if job.steps.is_empty() => Ok(vec![format!("Run {} job", job.job_type)]),
         _ => Ok(job.steps.iter().map(|s| s.prompt.clone()).collect()),
@@ -194,6 +195,8 @@ pub struct PipelineContext {
     live_step: AtomicI64,
     /// Whether the pipeline marked any step itself.
     steps_marked: AtomicBool,
+    /// What the step in flight had done when the pipeline failed.
+    failure_output: std::sync::Mutex<Option<String>>,
 }
 
 impl PipelineContext {
@@ -218,7 +221,24 @@ impl PipelineContext {
             cancel,
             live_step: AtomicI64::new(0),
             steps_marked: AtomicBool::new(false),
+            failure_output: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Keep what the step in flight had done, for the runner to store on it
+    /// when the pipeline goes on to fail. Empty text is nothing to keep.
+    pub fn note_failure_output(&self, output: String) {
+        if let Ok(mut slot) = self.failure_output.lock() {
+            *slot = Some(output).filter(|o| !o.is_empty());
+        }
+    }
+
+    /// The output noted with [`Self::note_failure_output`], once.
+    pub fn take_failure_output(&self) -> Option<String> {
+        self.failure_output
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     pub fn type_config(&self) -> Value {
@@ -542,7 +562,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "research" => research::run(ctx).await,
         "email_digest" => email_digest::run(ctx).await,
         "news_digest" => news_digest::run(ctx).await,
-        "email_research" => email_research::run(ctx).await.map(Into::into),
+        "email_research" => email_research::run(ctx).await,
         "camera_digest" => camera_digest::run(ctx).await.map(Into::into),
         "github_requests" => github_requests::run(ctx).await.map(Into::into),
         "notebook_refresh" => notebook_refresh::run(ctx).await.map(Into::into),

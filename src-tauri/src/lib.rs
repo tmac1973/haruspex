@@ -529,6 +529,10 @@ pub fn run() {
                 // into the tray has no page, so it is started from here.
                 if starts_windowless {
                     tauri::async_runtime::spawn(async move {
+                        // The page also starts Research by email's inbox watchers.
+                        srv_app
+                            .state::<integrations::email::watch::EmailWatch>()
+                            .start_from_database(&srv_app, &srv_db);
                         server::auto_start_local_server_if_configured(srv_app, srv_db).await;
                     });
                 }

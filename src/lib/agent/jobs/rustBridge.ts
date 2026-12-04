@@ -16,7 +16,8 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 export const RUST_OWNED_JOB_TYPES: ReadonlySet<string> = new Set([
 	'research',
 	'email_digest',
-	'news_digest'
+	'news_digest',
+	'email_research'
 ]);
 
 export function isRustOwnedJobType(jobType: string): boolean {
