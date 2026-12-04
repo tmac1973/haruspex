@@ -19,7 +19,7 @@ pub use descriptor::{
 pub use errors::{extract_error_message, parse_context_overflow, InferenceError};
 pub use sampling::{
     builtin_sampling_params, resolve_effort, resolve_sampling_params, RemoteSamplingCaps,
-    RemoteSamplingPreset, SamplingFamily, SamplingOptions, SamplingParams,
+    RemoteSamplingPreset, SamplingFamily, SamplingOptions, SamplingParams, SamplingSource,
 };
 pub use sse::{
     parse_sse_data, PromptTimings, ServedBy, SseLineParser, StreamChunk, StreamDelta, StreamUsage,

@@ -523,7 +523,10 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Err(e) => err_500(state, &e),
             }
         }
-        "jobs_scheduler_sync" => ok_json(Value::Null),
+        "jobs_scheduler_sync" => {
+            state.jobs.sync_schedule();
+            ok_json(Value::Null)
+        }
         _ => return None,
     };
     Some(resp)

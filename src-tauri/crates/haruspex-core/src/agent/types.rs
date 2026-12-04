@@ -232,6 +232,8 @@ pub struct AgentTurnConfig {
     pub force_final_tool: Option<String>,
     pub thinking_enabled: bool,
     pub reasoning_effort: String,
+    /// Where the sampling values come from; a job may choose.
+    pub sampling: crate::inference::SamplingSource,
     /// Optional explicit tool definitions overriding `ToolRegistry::offered_definitions`.
     /// When set, the list is exhaustive: a call to any other tool is refused.
     pub override_tools: Option<Vec<ToolDefinition>>,
@@ -313,6 +315,7 @@ impl AgentTurnConfig {
             force_final_tool: None,
             thinking_enabled: true,
             reasoning_effort: "medium".into(),
+            sampling: crate::inference::SamplingSource::Profile,
             override_tools: None,
             record_only_tools: false,
             tool_allowlist: None,

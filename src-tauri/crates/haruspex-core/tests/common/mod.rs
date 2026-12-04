@@ -63,6 +63,11 @@ impl MockLlm {
             .to_string()
     }
 
+    /// The body of request `index`, as it was sent.
+    pub fn request(&self, index: usize) -> Value {
+        self.requests.lock().unwrap()[index].clone()
+    }
+
     pub fn request_count(&self) -> usize {
         self.requests.lock().unwrap().len()
     }

@@ -40,6 +40,20 @@ pub struct SamplingParams {
     pub presence_penalty: Option<f64>,
 }
 
+/// Where a turn's sampling values come from. A job chooses, in its
+/// `model_advanced`; every other turn uses the profile.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum SamplingSource {
+    /// The app's profile: the server's published presets over the built-in
+    /// family values.
+    #[default]
+    Profile,
+    /// Send none, so the serving backend's own configuration applies.
+    Server,
+    /// These values as given. A blank one is not sent, and not filled in.
+    Custom(SamplingParams),
+}
+
 /// Discovered preset from a `llama-toolchest` probe.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, ts_rs::TS)]
 #[ts(export)]

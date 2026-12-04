@@ -16,7 +16,7 @@ use crate::agent::types::{
 use crate::events::{CoreEvent, EventBus};
 use crate::inference::{
     resolve_sampling_params, BackendKind, ChatRequest, InferenceClient, InferenceError,
-    ReasoningMode, SamplingOptions, StreamChunk,
+    ReasoningMode, SamplingOptions, SamplingParams, SamplingSource, StreamChunk,
 };
 use crate::inference_queue::{Admission, InferenceQueue};
 use crate::secrets::SecretRedactor;
@@ -57,13 +57,26 @@ fn build_request_body(
     opts: &ModelCallOptions<'_>,
 ) -> Value {
     let coding = is_code_context(messages);
-    let sampling = resolve_sampling_params(
-        &config.descriptor,
-        SamplingOptions {
-            thinking_enabled: config.thinking_enabled,
-            code_context: coding,
-        },
-    );
+    let sampling = match &config.sampling {
+        // Nothing is sent, so what the server is set up with stands.
+        SamplingSource::Server => SamplingParams::default(),
+        SamplingSource::Custom(params) => {
+            let mut params = params.clone();
+            // OpenRouter's upstream providers may refuse these two.
+            if config.descriptor.kind == BackendKind::Openrouter {
+                params.top_k = None;
+                params.min_p = None;
+            }
+            params
+        }
+        SamplingSource::Profile => resolve_sampling_params(
+            &config.descriptor,
+            SamplingOptions {
+                thinking_enabled: config.thinking_enabled,
+                code_context: coding,
+            },
+        ),
+    };
 
     let mut body = Map::new();
     body.insert("model".into(), json!(config.descriptor.model_id));
@@ -71,8 +84,14 @@ fn build_request_body(
     body.insert("stream".into(), json!(true));
     body.insert("stream_options".into(), json!({ "include_usage": true }));
     body.insert("max_tokens".into(), json!(opts.max_tokens));
-    body.insert("temperature".into(), json!(sampling.temperature));
-    body.insert("top_p".into(), json!(sampling.top_p));
+    // An absent value is left out, never sent as null: the server's own
+    // default then applies.
+    if let Some(temperature) = sampling.temperature {
+        body.insert("temperature".into(), json!(temperature));
+    }
+    if let Some(top_p) = sampling.top_p {
+        body.insert("top_p".into(), json!(top_p));
+    }
     if let Some(top_k) = sampling.top_k {
         body.insert("top_k".into(), json!(top_k));
     }

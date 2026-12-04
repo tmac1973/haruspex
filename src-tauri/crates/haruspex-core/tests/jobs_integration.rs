@@ -519,6 +519,100 @@ async fn the_scheduler_runs_due_jobs_it_owns_and_leaves_the_rest_for_the_window(
     assert_eq!(scheduler.tick_at(now + 1), 0, "nothing is due twice");
 }
 
+/// One research job on a Qwen-family model with a 256K window, with
+/// `model_advanced` as given; the body of the request its turn sent.
+async fn request_of_a_job_with(model_advanced: Option<Value>, settings: Option<Value>) -> Value {
+    use haruspex_core::inference::SamplingFamily;
+    let h = harness(vec![], 0).await;
+    let mut descriptor = h.descriptor.clone();
+    descriptor.context_size = 262_144;
+    descriptor.sampling_family = Some(SamplingFamily::Qwen35);
+    h.runner.set_test_descriptor(Some(descriptor));
+    if let Some(settings) = settings {
+        put_section_value(&h.db, SettingsSection::Inference, &settings).unwrap();
+    }
+    let job = research_job(&h.db, "Sampled", &[("One", false)]);
+    let mut input = job_input("Sampled", "research");
+    input.model_advanced = model_advanced.map(|v| v.to_string());
+    h.db.update_job(job, &input).unwrap();
+    let run_id = h.runner.run_now(job, "manual").unwrap();
+    assert_eq!(wait_for_run(&h.db, run_id).await.status, "succeeded");
+    h.llm.request(0)
+}
+
+#[tokio::test]
+async fn a_job_turn_samples_as_its_job_says() {
+    // The profile, when the job says nothing: the family's tuned values.
+    let profile = request_of_a_job_with(None, None).await;
+    assert_eq!(profile["top_k"], json!(20));
+    assert!(profile["temperature"].is_number());
+
+    // The server's own values: nothing is sent, not even a null.
+    let server =
+        request_of_a_job_with(Some(json!({ "sampling": { "source": "server" } })), None).await;
+    for key in ["temperature", "top_p", "top_k", "min_p", "presence_penalty"] {
+        assert!(server.get(key).is_none(), "{key} was sent");
+    }
+
+    // The job's own values, and only the ones it set.
+    let custom = request_of_a_job_with(
+        Some(json!({
+            "sampling": { "source": "custom", "params": { "temperature": 0.2, "top_k": 5 } }
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(custom["temperature"], json!(0.2));
+    assert_eq!(custom["top_k"], json!(5));
+    for key in ["top_p", "min_p", "presence_penalty"] {
+        assert!(custom.get(key).is_none(), "{key} was filled in");
+    }
+}
+
+#[tokio::test]
+async fn a_job_turns_response_cap_grows_with_the_models_window() {
+    // An eighth of a 256K window, over the 8K default.
+    let scaled = request_of_a_job_with(None, None).await;
+    assert_eq!(scaled["max_tokens"], json!(32_768));
+    // A larger setting stands.
+    let set = request_of_a_job_with(None, Some(json!({ "maxResponseTokens": 50_000 }))).await;
+    assert_eq!(set["max_tokens"], json!(50_000));
+}
+
+/// `jobs_scheduler_sync` over HTTP holds only the runner. Waking the
+/// scheduler through it runs a job made due since the last tick, long before
+/// the next one.
+#[tokio::test]
+async fn a_schedule_sync_through_the_runner_wakes_the_scheduler() {
+    let h = harness(vec![], 0).await;
+    let scheduler = Arc::new(JobScheduler::new(h.core.clone(), h.runner.clone()));
+    scheduler.start();
+    // Let the first tick find nothing.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let job = research_job(&h.db, "Edited", &[("One", false)]);
+    h.db.update_job(
+        job,
+        &scheduled(job_input("Edited", "research"), "hourly", None, 1_000),
+    )
+    .unwrap();
+    assert!(h.db.list_job_runs(job).unwrap().is_empty());
+
+    h.runner.sync_schedule();
+    let mut runs = Vec::new();
+    for _ in 0..250 {
+        runs = h.db.list_job_runs(job).unwrap();
+        if !runs.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    scheduler.stop();
+    assert_eq!(runs.len(), 1, "the sync did not wake the scheduler");
+    assert_eq!(runs[0].trigger, "scheduled");
+    assert_eq!(wait_for_run(&h.db, runs[0].id).await.status, "succeeded");
+}
+
 #[tokio::test]
 async fn lean_mode_pauses_every_type_but_research() {
     let h = harness(vec![], 0).await;

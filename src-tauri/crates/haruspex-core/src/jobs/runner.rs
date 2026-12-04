@@ -115,6 +115,10 @@ struct Shared {
     active: Mutex<HashMap<i64, ActiveEntry>>,
     /// Woken whenever a run starts or leaves, for queued runs to look again.
     queue_changed: Notify,
+    /// Woken when a job's schedule may have changed, for the scheduler to
+    /// look for due jobs. Kept here so that whoever holds the runner (the
+    /// HTTP API) can reach the scheduler built on it.
+    schedule_changed: Arc<Notify>,
     serialize_all: AtomicBool,
     allow_unported: AtomicBool,
     write_guard: Arc<crate::code::CodeWriteGuard>,
@@ -151,6 +155,7 @@ impl JobRunner {
                 core,
                 active: Mutex::new(HashMap::new()),
                 queue_changed: Notify::new(),
+                schedule_changed: Arc::new(Notify::new()),
                 serialize_all: AtomicBool::new(false),
                 allow_unported: AtomicBool::new(false),
                 write_guard: Arc::new(crate::code::CodeWriteGuard::new()),
@@ -164,6 +169,17 @@ impl JobRunner {
                 ),
             }),
         }
+    }
+
+    /// Have the scheduler built on this runner look for due jobs now: a job's
+    /// schedule was edited or switched on. Without a scheduler it does nothing.
+    pub fn sync_schedule(&self) {
+        self.shared.schedule_changed.notify_one();
+    }
+
+    /// What [`JobRunner::sync_schedule`] wakes; the scheduler waits on it.
+    pub(crate) fn schedule_changed(&self) -> Arc<Notify> {
+        self.shared.schedule_changed.clone()
     }
 
     /// Set when follow-up runs may start after an arrival, in tests.

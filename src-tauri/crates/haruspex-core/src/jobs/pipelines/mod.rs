@@ -34,7 +34,7 @@ use crate::agent::{AgentTurnConfig, AgentTurnResult};
 use crate::core::HaruspexCore;
 use crate::db::{JobWithSteps, StepStats};
 use crate::events::CoreEvent;
-use crate::inference::BackendDescriptor;
+use crate::inference::{BackendDescriptor, SamplingParams, SamplingSource};
 use crate::jobs::output::JobRunOutput;
 use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
@@ -342,6 +342,9 @@ impl PipelineContext {
         if let Some(effort) = policy.effort {
             cfg.reasoning_effort = effort;
         }
+        cfg.sampling = sampling_policy(self.job.model_advanced.as_deref());
+        cfg.max_response_tokens =
+            job_response_cap(inference.as_ref(), self.descriptor.context_size);
         cfg
     }
 
@@ -493,6 +496,65 @@ pub fn reasoning_policy(
     }
 }
 
+/// A job's sampling choice, from its `model_advanced` JSON: the server's own
+/// values, the app's profile (the default), or the job's hand-set ones.
+/// Mirrors `parseSampling` in `modelAdvanced.ts`: only a finite number
+/// survives, so a malformed value is left to the server and never sent.
+pub fn sampling_policy(model_advanced: Option<&str>) -> SamplingSource {
+    let advanced: Value = model_advanced
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let Some(sampling) = advanced.get("sampling") else {
+        return SamplingSource::Profile;
+    };
+    match sampling.get("source").and_then(Value::as_str) {
+        Some("server") => SamplingSource::Server,
+        Some("custom") => {
+            let number = |key: &str| {
+                sampling
+                    .get("params")
+                    .and_then(|p| p.get(key))
+                    .and_then(Value::as_f64)
+                    .filter(|n| n.is_finite())
+            };
+            SamplingSource::Custom(SamplingParams {
+                temperature: number("temperature"),
+                top_p: number("top_p"),
+                top_k: number("top_k")
+                    .filter(|n| *n >= 0.0)
+                    .map(|n| n.round() as u32),
+                min_p: number("min_p"),
+                presence_penalty: number("presence_penalty"),
+            })
+        }
+        _ => SamplingSource::Profile,
+    }
+}
+
+/// The response cap when no setting names one (`AGENT_LOOP_MAX_TOKENS`).
+const DEFAULT_RESPONSE_TOKENS: u32 = 8192;
+/// The most a large window lets a response grow to on its own.
+const RESPONSE_FLOOR_MAX: u32 = 32_768;
+
+/// The most a job turn's response may run to: Settings → Inference's cap, or
+/// an eighth of the model's window where that is more (up to
+/// [`RESPONSE_FLOOR_MAX`]), and never over half the window. Mirrors
+/// `resolveMaxResponseTokens` in `loop/context.ts` with
+/// `scaleResponseToContext`, which every job turn sets.
+pub fn job_response_cap(inference: Option<&Value>, context_size: u32) -> u32 {
+    let from_settings = inference
+        .and_then(|v| v.get("maxResponseTokens"))
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+        .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(DEFAULT_RESPONSE_TOKENS);
+    if context_size == 0 {
+        return from_settings;
+    }
+    let floor = RESPONSE_FLOOR_MAX.min(context_size / 8);
+    from_settings.max(floor).min(context_size / 2)
+}
+
 /// What one turn spent, as a step's stored stats.
 pub fn step_stats_from_turn(res: &AgentTurnResult, total_ms: i64) -> StepStats {
     let prompt = res
@@ -616,6 +678,57 @@ mod tests {
             reasoning_policy(Some(r#"{"reasoning":"off"}"#), None).thinking,
             Some(false)
         );
+    }
+
+    #[test]
+    fn a_jobs_sampling_source_is_read_from_its_model_settings() {
+        assert_eq!(sampling_policy(None), SamplingSource::Profile);
+        assert_eq!(sampling_policy(Some("not json")), SamplingSource::Profile);
+        assert_eq!(
+            sampling_policy(Some(r#"{"sampling":{"source":"profile"}}"#)),
+            SamplingSource::Profile
+        );
+        assert_eq!(
+            sampling_policy(Some(r#"{"sampling":{"source":"server"}}"#)),
+            SamplingSource::Server
+        );
+        // Only a finite number survives; the rest is left to the server.
+        let custom = json!({ "sampling": { "source": "custom", "params": {
+            "temperature": 0.3, "top_p": "0.9", "top_k": 40.0, "min_p": null
+        } } })
+        .to_string();
+        assert_eq!(
+            sampling_policy(Some(&custom)),
+            SamplingSource::Custom(SamplingParams {
+                temperature: Some(0.3),
+                top_k: Some(40),
+                ..SamplingParams::default()
+            })
+        );
+        // Custom with nothing set sends nothing.
+        assert_eq!(
+            sampling_policy(Some(r#"{"sampling":{"source":"custom"}}"#)),
+            SamplingSource::Custom(SamplingParams::default())
+        );
+    }
+
+    #[test]
+    fn a_job_response_cap_scales_with_the_window_and_stays_under_half_of_it() {
+        // A 32K window: an eighth is under the 8K default.
+        assert_eq!(job_response_cap(None, 32_768), 8_192);
+        // 128K: an eighth. 256K and over: the 32K limit.
+        assert_eq!(job_response_cap(None, 131_072), 16_384);
+        assert_eq!(job_response_cap(None, 262_144), 32_768);
+        assert_eq!(job_response_cap(None, 1_000_000), 32_768);
+        // A setting over the scaled value stands; one under it is raised.
+        let big = json!({ "maxResponseTokens": 60_000 });
+        assert_eq!(job_response_cap(Some(&big), 262_144), 60_000);
+        let small = json!({ "maxResponseTokens": 2_048 });
+        assert_eq!(job_response_cap(Some(&small), 262_144), 32_768);
+        assert_eq!(job_response_cap(Some(&small), 32_768), 4_096);
+        // Never over half the window, and a window of unknown size changes nothing.
+        assert_eq!(job_response_cap(Some(&big), 16_384), 8_192);
+        assert_eq!(job_response_cap(Some(&big), 0), 60_000);
     }
 
     #[test]

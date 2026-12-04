@@ -196,17 +196,18 @@ pub struct JobScheduler {
 
 impl JobScheduler {
     pub fn new(core: Arc<HaruspexCore>, runner: Arc<JobRunner>) -> Self {
+        let notify = runner.schedule_changed();
         Self {
             core,
             runner,
-            notify: Arc::new(Notify::new()),
+            notify,
             cancel: CancellationToken::new(),
         }
     }
 
     /// Look for due jobs now: a job's schedule was edited or switched on.
     pub fn sync(&self) {
-        self.notify.notify_one();
+        self.runner.sync_schedule();
     }
 
     pub fn stop(&self) {
