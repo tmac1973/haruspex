@@ -5,22 +5,14 @@
 
 mod common;
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
-
-use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio_util::sync::CancellationToken;
 
 use haruspex_core::db::NewCameraEvent;
 use haruspex_core::inference::BackendKind;
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::time_util::now_ms;
-use haruspex_core::tools::{
-    ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQuestionRequest,
-};
 
-use common::{harness_with, make_job, result_of, run_job, wait_for_run, Harness, Reply};
+use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
 
 async fn harness(script: Vec<Reply>, fallback: Reply) -> Harness {
     let h = harness_with(script, fallback, 0, |_| {}).await;
@@ -152,91 +144,6 @@ async fn video_sequence_fails_when_no_video_was_produced() {
         run.error
     );
     assert!(!ws.join("video_sequence/sequence.mp4").exists());
-}
-
-/// Answers every interview question, and counts them.
-struct Interviewee {
-    asked: Arc<AtomicUsize>,
-}
-
-#[async_trait]
-impl InteractionDelegate for Interviewee {
-    async fn ask_user(
-        &self,
-        _: UserQuestionRequest,
-        _: CancellationToken,
-    ) -> Result<String, String> {
-        self.asked.fetch_add(1, Ordering::SeqCst);
-        Ok("Ship in two phases with full tests".into())
-    }
-    async fn request_approval(
-        &self,
-        _: ApprovalRequest,
-        _: CancellationToken,
-    ) -> Result<ApprovalDecision, String> {
-        Ok(ApprovalDecision::Approved)
-    }
-}
-
-const PLAN: &str =
-    "# Overview\nBuild it.\n\n## Phase 1: Core\nThe core.\n\n## Phase 2: UI\nThe UI.";
-
-#[tokio::test]
-async fn guided_planning_writes_the_plan_once_a_check_says_verified() {
-    let h = harness(vec![text(PLAN), text("VERIFIED")], Reply::Echo).await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "guided_planning", Some(&ws), None, &[]);
-    let asked = Arc::new(AtomicUsize::new(0));
-
-    let run_id = h
-        .runner
-        .run_now_with_delegate(
-            job_id,
-            "manual",
-            Arc::new(Interviewee {
-                asked: asked.clone(),
-            }),
-        )
-        .unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
-
-    assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    assert_eq!(asked.load(Ordering::SeqCst), 3);
-    assert!(h
-        .llm
-        .prompt(0)
-        .contains("Ship in two phases with full tests"));
-    assert_eq!(
-        std::fs::read_to_string(ws.join("plan/overview.md")).unwrap(),
-        PLAN
-    );
-    assert!(std::fs::read_to_string(ws.join("plan/phase-02.md"))
-        .unwrap()
-        .contains("The UI."));
-}
-
-#[tokio::test]
-async fn guided_planning_fails_when_no_check_verifies_the_plan() {
-    // Every check returns a "corrected plan" that only mentions the word.
-    let h = harness(
-        vec![text(PLAN)],
-        text("## Phase 1: Core\nNot yet VERIFIED: phase 2 has no tests."),
-    )
-    .await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "guided_planning", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(
-        run.error.as_deref(),
-        Some("The plan was not verified after 2 check(s).")
-    );
-    assert!(
-        !ws.join("plan").exists(),
-        "an unverified plan is not written"
-    );
 }
 
 #[tokio::test]

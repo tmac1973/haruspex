@@ -1,0 +1,674 @@
+//! Guided planning in `haruspex-core`, end to end against a scripted model and
+//! a scripted user: what it asks, what it writes, what it checks, and every
+//! way a run stops.
+//!
+//! The pipeline is a port in progress (#1541), so these runs opt in with
+//! `set_allow_unported`. The cases are those of the TypeScript runner in
+//! `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
+
+mod common;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use haruspex_core::db::JobRunWithSteps;
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQuestionRequest,
+};
+
+use common::{harness_with, make_job, run_job, wait_for_run, Harness, Reply};
+
+const OUT: &str = "plan/app/";
+const OVERVIEW: &str = "plan/app/overview.md";
+const PHASE_1: &str = "plan/app/phase-01-core.md";
+const PHASE_2: &str = "plan/app/phase-02-ui.md";
+const APPROVE: &str = "Approve";
+
+/// A user who gives `answers` in order, then approves everything.
+#[derive(Default)]
+struct User {
+    answers: Mutex<VecDeque<Result<String, String>>>,
+    asked: Mutex<Vec<UserQuestionRequest>>,
+}
+
+impl User {
+    fn answering(answers: &[&str]) -> Arc<Self> {
+        Self::replying(answers.iter().map(|a| Ok(a.to_string())).collect())
+    }
+
+    fn replying(answers: Vec<Result<String, String>>) -> Arc<Self> {
+        Arc::new(Self {
+            answers: Mutex::new(answers.into()),
+            asked: Mutex::default(),
+        })
+    }
+
+    fn asked(&self) -> Vec<UserQuestionRequest> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+#[async_trait]
+impl InteractionDelegate for User {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        self.asked.lock().unwrap().push(req);
+        let next = self.answers.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(APPROVE.into()))
+    }
+
+    async fn request_approval(
+        &self,
+        _: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+}
+
+fn text(s: &str) -> Reply {
+    Reply::Text(s.into())
+}
+
+fn write(path: &str, content: &str) -> Reply {
+    Reply::ToolCall(
+        "fs_write_text",
+        json!({ "path": path, "content": content }).to_string(),
+    )
+}
+
+fn overview_with(command: &str) -> String {
+    format!(
+        "# App — Project Overview\n\n## Problem\nNo app.\n\n## Constraints\nNone.\n\n\
+         ## Verification command\n\n```bash\n{command}\n```\n\n## Decisions\n- Shape: a CLI\n"
+    )
+}
+
+/// A phase file that passes the write-time gate.
+fn phase_file(nn: &str, title: &str) -> String {
+    format!(
+        "# Phase {nn} — {title}\n\nDepends on: none\nEnables: later phases\n\n## Goal\n\n{}\n\n\
+         ## Files touched\n\n- `src/app.rs`\n\n## Steps\n\n1. Add the module and its types.\n\n\
+         ## Build gate\n\n```\ncargo check\n```\n\n## Test plan\n\nRun the app.\n\n\
+         ## Rollback\n\nRevert the commit.\n",
+        "Specify the work of this phase in enough detail to build it. ".repeat(6)
+    )
+}
+
+fn outline(phases: &[(&str, &str)]) -> Reply {
+    let phases: Vec<Value> = phases
+        .iter()
+        .enumerate()
+        .map(|(i, (title, summary))| {
+            json!({ "id": format!("{:02}", i + 1), "title": title, "summary": summary })
+        })
+        .collect();
+    Reply::ToolCall(
+        "submit_plan_outline",
+        json!({ "phases": phases }).to_string(),
+    )
+}
+
+/// The model's side of an overview stage with no interview.
+fn overview_script(command: &str) -> Vec<Reply> {
+    vec![
+        write(OVERVIEW, &overview_with(command)),
+        text("Wrote the overview."),
+    ]
+}
+
+/// The model's side of a run up to the end of the Planning stage: an
+/// overview, a two-phase outline and both phase files.
+fn script_through_planning() -> Vec<Reply> {
+    let mut script = overview_script("cargo check");
+    script.push(outline(&[("Core", "The engine."), ("UI", "The screens.")]));
+    script.push(write(PHASE_1, &phase_file("01", "Core")));
+    script.push(text("Wrote phase 01."));
+    script.push(write(PHASE_2, &phase_file("02", "UI")));
+    script.push(text("Wrote phase 02."));
+    script
+}
+
+async fn harness(script: Vec<Reply>, fallback: Reply) -> Harness {
+    let h = harness_with(script, fallback, 0, |_| {}).await;
+    h.runner.set_allow_unported(true);
+    h
+}
+
+/// Run a guided planning job with `config` in a fresh folder, `user` answering.
+async fn run_with(
+    h: &Harness,
+    config: Value,
+    user: &Arc<User>,
+) -> (JobRunWithSteps, std::path::PathBuf) {
+    let ws = h.workspace("ws");
+    let mut config = config;
+    config["plan_output_dir"] = json!(OUT);
+    config["web_research"] = json!(false);
+    let job_id = make_job(&h.db, "guided_planning", Some(&ws), Some(config), &[]);
+    let run_id = h
+        .runner
+        .run_now_with_delegate(job_id, "manual", user.clone())
+        .unwrap();
+    (wait_for_run(&h.db, run_id).await, ws)
+}
+
+fn step_output(run: &JobRunWithSteps, ordering: usize) -> &str {
+    run.steps[ordering].output.as_deref().unwrap_or_default()
+}
+
+/// The index of the first request whose last message contains `needle`.
+fn request_asking(h: &Harness, needle: &str) -> usize {
+    (0..h.llm.request_count())
+        .find(|i| h.llm.prompt(*i).contains(needle))
+        .unwrap_or_else(|| panic!("no request asked {needle:?}"))
+}
+
+#[tokio::test]
+async fn an_attended_run_interviews_writes_reviews_and_asks_for_each_approval() {
+    let ask = json!({
+        "question": "What shape should the app take?",
+        "options": ["A CLI", "A web app"]
+    });
+    let mut script = vec![Reply::ToolCall("ask_user_question", ask.to_string())];
+    script.extend(script_through_planning());
+    script.push(text("PLAN OK"));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&["A CLI"]);
+
+    let (run, ws) = run_with(&h, json!({ "initial_description": "A todo app" }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(run.result_json.is_none(), "the plan is the files");
+
+    // The interview: the model's own question and options, one at a time,
+    // and its answer handed back to the model.
+    let asked = user.asked();
+    assert_eq!(asked.len(), 4);
+    assert_eq!(asked[0].question, "What shape should the app take?");
+    assert_eq!(asked[0].options, ["A CLI", "A web app"]);
+    assert_eq!(h.llm.prompt(0), "A todo app");
+    assert!(h.llm.system_prompt(0).contains("This is STAGE 1 of"));
+    assert_eq!(h.llm.prompt(1), "A CLI");
+    let interview_tools = h.llm.tool_names(0);
+    for tool in [
+        "ask_user_question",
+        "fs_write_text",
+        "fs_edit_text",
+        "fs_read_text",
+    ] {
+        assert!(interview_tools.iter().any(|t| t == tool), "{tool}");
+    }
+    assert!(!interview_tools.iter().any(|t| t.starts_with("web_")));
+
+    // The three approvals: each shows what is under review.
+    assert!(asked[1].question.starts_with(
+        "I wrote the project overview to plan/app/overview.md. Review it, then approve to continue"
+    ));
+    assert!(asked[1].question.contains("## Verification command"));
+    assert_eq!(asked[1].options, [APPROVE, "I edited it myself — re-read"]);
+    assert!(asked[2]
+        .question
+        .starts_with("Here's the plan outline — 2 phase(s), in dependency order."));
+    assert!(asked[2]
+        .question
+        .contains("**Phase 01 — Core**\n\nThe engine."));
+    assert_eq!(asked[2].options, [APPROVE]);
+    assert!(asked[3]
+        .question
+        .contains("- `phase-01-core.md`\n- `phase-02-ui.md`"));
+    assert_eq!(asked[3].options, [APPROVE, "I edited it myself — re-check"]);
+
+    // The outline turn submits; it cannot write.
+    let outline_at = request_asking(&h, "Now design the phased plan OUTLINE.");
+    let outline_tools = h.llm.tool_names(outline_at);
+    assert!(outline_tools.iter().any(|t| t == "submit_plan_outline"));
+    assert!(!outline_tools.iter().any(|t| t == "fs_write_text"));
+
+    // Each phase is written by its own turn, with the overview in its prompt.
+    let write_at = request_asking(
+        &h,
+        "Now write ONLY Phase 02 — UI to `plan/app/phase-02-ui.md`.",
+    );
+    assert!(h
+        .llm
+        .prompt(write_at)
+        .contains("Phase 01 — Core: The engine.\nPhase 02 — UI: The screens."));
+    assert!(h.llm.system_prompt(write_at).contains("- Shape: a CLI"));
+    assert!(h
+        .llm
+        .tool_names(write_at)
+        .iter()
+        .any(|t| t == "ask_user_question"));
+
+    // The reviewer reads and nothing else.
+    let review_at = request_asking(&h, "Review the phase files in plan/app/");
+    let mut review_tools = h.llm.tool_names(review_at);
+    review_tools.sort();
+    assert_eq!(
+        review_tools,
+        ["code_glob", "code_grep", "fs_list_dir", "fs_read_text"]
+    );
+
+    assert!(ws.join(OVERVIEW).exists());
+    assert_eq!(
+        std::fs::read_to_string(ws.join(PHASE_2)).unwrap(),
+        phase_file("02", "UI")
+    );
+
+    let titles: Vec<&str> = run
+        .steps
+        .iter()
+        .map(|s| s.prompt_authored.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Overview",
+            "Outline",
+            "Planning",
+            "Verification",
+            "Assets",
+            "3D models",
+            "Approval",
+            "Handoff"
+        ]
+    );
+    assert!(run.steps.iter().all(|s| s.status == "succeeded"));
+    assert!(step_output(&run, 0)
+        .starts_with("Overview approved → plan/app/overview.md\n\n---\n\nWrote the overview."));
+    assert_eq!(step_output(&run, 1), "Outline approved — 2 phase(s)");
+    assert!(step_output(&run, 2).starts_with("Wrote 2 phase file(s) to plan/app/"));
+    assert!(step_output(&run, 3)
+        .starts_with("Plan verified — dependency-ordered, no deferred decisions"));
+    assert_eq!(
+        step_output(&run, 4),
+        "Skipped — asset generation is off for this job"
+    );
+    assert_eq!(
+        step_output(&run, 5),
+        "Skipped — 3D models are off for this job"
+    );
+    assert_eq!(step_output(&run, 6), "Plan approved → plan/app/");
+    assert_eq!(step_output(&run, 7), "Skipped — run mode is \"Attended\"");
+}
+
+#[tokio::test]
+async fn a_run_nobody_can_answer_fails_before_it_asks_the_model_anything() {
+    let h = harness(vec![], text("unexpected request")).await;
+    let ws = h.workspace("ws");
+    let job_id = make_job(&h.db, "guided_planning", Some(&ws), None, &[]);
+
+    let run = run_job(&h, job_id).await;
+
+    assert_eq!(run.status, "failed");
+    assert_eq!(
+        run.error.as_deref(),
+        Some(
+            "Guided planning asks questions as it goes, and nobody can answer this run. \
+             Start it from the Haruspex window."
+        )
+    );
+    assert_eq!(h.llm.request_count(), 0);
+    assert!(!ws.join("plan").exists());
+}
+
+#[tokio::test]
+async fn settings_this_runner_cannot_honour_fail_the_run_and_say_which() {
+    for (config, needle) in [
+        (
+            json!({ "run_mode": "unattended_chain" }),
+            "\"Unattended plan + code\"",
+        ),
+        (json!({ "generate_models": true }), "3D models"),
+        (
+            json!({ "planning_skill": "game" }),
+            "planning skill (\"game\")",
+        ),
+    ] {
+        let h = harness(vec![], text("unexpected request")).await;
+        let user = User::answering(&[]);
+
+        let (run, _) = run_with(&h, config, &user).await;
+
+        assert_eq!(run.status, "failed");
+        let error = run.error.unwrap();
+        assert!(error.contains(needle), "{error}");
+        assert!(error.ends_with("Run the job from the Haruspex window."));
+        assert_eq!(h.llm.request_count(), 0);
+        assert!(user.asked().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_never_writes_the_overview_fails_the_run_after_three_reminders() {
+    let h = harness(vec![], text("I have written the overview.")).await;
+    let user = User::answering(&[]);
+
+    let (run, ws) = run_with(&h, json!({}), &user).await;
+
+    assert_eq!(run.status, "failed");
+    assert_eq!(
+        run.error.as_deref(),
+        Some(
+            "The overview was never written to plan/app/overview.md after 3 attempts. The \
+             selected model may be too small to follow the write step reliably — try a larger \
+             model."
+        )
+    );
+    assert_eq!(h.llm.request_count(), 4);
+    assert_eq!(h.llm.prompt(0), "Plan this project.");
+    assert!(h.llm.prompt(1).starts_with(
+        "I don't see plan/app/overview.md on disk yet — you may have described writing"
+    ));
+    assert!(user.asked().is_empty(), "nothing to approve");
+    assert!(!ws.join(OVERVIEW).exists());
+    assert_eq!(run.steps[0].status, "failed");
+}
+
+#[tokio::test]
+async fn the_overview_is_revised_and_re_read_until_the_user_approves_it() {
+    let mut script = overview_script("cargo check");
+    script.push(write(OVERVIEW, &overview_with("cargo test")));
+    script.push(text("Changed the command."));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&["Use cargo test", "I edited it myself — re-read"]);
+
+    let (run, ws) = run_with(&h, json!({ "overview_only": true }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let asked = user.asked();
+    assert_eq!(asked.len(), 3);
+    assert!(asked[0].question.contains("then approve to finish"));
+    assert!(asked[0].question.contains("cargo check"));
+    // After the revision, and again after the re-read, the user sees the file as it is.
+    assert!(asked[1].question.contains("cargo test"));
+    assert!(asked[2].question.contains("cargo test"));
+    let revise_at = request_asking(
+        &h,
+        "Please revise the overview. The user asked for: Use cargo test",
+    );
+    assert!(h
+        .llm
+        .system_prompt(revise_at)
+        .starts_with("You are revising the project overview you already wrote."));
+    assert!(h
+        .llm
+        .system_prompt(0)
+        .contains("no stage 2 in this session"));
+    // Overview only: one step, and nothing after it.
+    assert_eq!(run.steps.len(), 1);
+    assert_eq!(h.llm.request_count(), 4);
+    assert!(std::fs::read_to_string(ws.join(OVERVIEW))
+        .unwrap()
+        .contains("cargo test"));
+}
+
+#[tokio::test]
+async fn a_verification_command_naming_a_missing_file_is_sent_back_before_approval() {
+    let mut script = overview_script("python3 -m py_compile app.py");
+    script.push(write(
+        OVERVIEW,
+        &overview_with("python3 -m compileall -q ."),
+    ));
+    script.push(text("Replaced the command."));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({ "overview_only": true }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let repair_at = request_asking(&h, "The overview needs one fix");
+    let repair = h.llm.prompt(repair_at);
+    assert!(
+        repair.contains(
+            "runs `python3 -m py_compile app.py`, which names `app.py` — a file that does not exist"
+        ),
+        "{repair}"
+    );
+    // The user is shown the repaired overview, not the guess.
+    let asked = user.asked();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].question.contains("compileall"));
+    assert_eq!(h.llm.request_count(), 4, "one repair, since it worked");
+}
+
+#[tokio::test]
+async fn a_model_that_never_submits_an_outline_fails_the_run() {
+    let h = harness(
+        overview_script("cargo check"),
+        text("Here is the outline: 1. Core"),
+    )
+    .await;
+    let user = User::answering(&[]);
+
+    let (run, ws) = run_with(&h, json!({}), &user).await;
+
+    assert_eq!(run.status, "failed");
+    assert_eq!(
+        run.error.as_deref(),
+        Some(
+            "The model never produced a plan outline (no submit_plan_outline call) after 3 \
+             attempts. The selected model may be too small for guided planning — try a larger \
+             model."
+        )
+    );
+    assert!(h.llm.was_asked("You did not call submit_plan_outline"));
+    assert_eq!(run.steps[0].status, "succeeded");
+    assert_eq!(run.steps[1].status, "failed");
+    assert!(ws.join(OVERVIEW).exists(), "the approved overview stays");
+    assert_eq!(
+        user.asked().len(),
+        1,
+        "only the overview was up for approval"
+    );
+}
+
+#[tokio::test]
+async fn an_outline_that_builds_its_tests_last_is_sent_back_and_a_user_change_resubmits_it() {
+    let mut script = overview_script("python3 -m pytest -q");
+    script.push(outline(&[
+        ("Core", "The engine."),
+        ("Pytest suite", "All the tests."),
+    ]));
+    script.push(outline(&[
+        ("Core and its tests", "The engine."),
+        ("UI", "The screens."),
+    ]));
+    script.push(outline(&[("Core and its tests", "The engine.")]));
+    script.push(write(
+        "plan/app/phase-01-core-and-its-tests.md",
+        &phase_file("01", "Core and its tests"),
+    ));
+    script.push(text("Wrote phase 01."));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[APPROVE, "Drop the UI phase"]);
+
+    let (run, _) = run_with(&h, json!({ "verification": "skip" }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let repair_at = request_asking(&h, "The outline needs one fix");
+    let repair = h.llm.prompt(repair_at);
+    assert!(repair.contains("phase 02 (\"Pytest suite\") is where this plan creates its tests"));
+    assert!(repair.contains("so phase(s) 01 would be verified"));
+    assert!(h
+        .llm
+        .system_prompt(repair_at)
+        .starts_with("You are revising the implementation-plan OUTLINE."));
+    let asked = user.asked();
+    // The user never sees the outline the runner sent back.
+    assert!(asked[1].question.contains("2 phase(s)"));
+    assert!(asked[1].question.contains("Core and its tests"));
+    assert!(!asked[1].question.contains("Pytest suite"));
+    assert!(h
+        .llm
+        .was_asked("Please revise the outline. The user asked for: Drop the UI phase"));
+    assert!(asked[2].question.contains("1 phase(s)"));
+    assert_eq!(step_output(&run, 1), "Outline approved — 1 phase(s)");
+    assert_eq!(
+        step_output(&run, 3),
+        "Skipped — verification is off for this job"
+    );
+}
+
+#[tokio::test]
+async fn a_phase_file_that_stays_malformed_fails_the_run_and_names_the_problem() {
+    let mut script = overview_script("cargo check");
+    script.push(outline(&[("Core", "The engine.")]));
+    script.push(write(PHASE_1, "# Phase 01 — Core\n\nDepends on: none\n"));
+    let h = harness(script, text("Done.")).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({}), &user).await;
+
+    assert_eq!(run.status, "failed");
+    let error = run.error.unwrap();
+    assert!(
+        error.starts_with(
+            "Phase 01 (plan/app/phase-01-core.md) was still not written correctly after 3 \
+             attempts — plan/app/phase-01-core.md is only 35 characters long"
+        ),
+        "{error}"
+    );
+    assert!(error.ends_with("try a larger model."));
+    let retry_at = request_asking(&h, "Phase 01 is not correctly written");
+    assert!(h
+        .llm
+        .prompt(retry_at)
+        .contains("it looks truncated or empty. Do NOT ask questions."));
+    assert_eq!(run.steps[2].status, "failed");
+    assert_eq!(user.asked().len(), 2, "the plan never reached approval");
+}
+
+#[tokio::test]
+async fn an_unattended_lite_run_revises_once_and_approves_itself() {
+    let problems = "- (a) phase-02-ui.md: depends on phase 03, which does not exist";
+    let mut script = script_through_planning();
+    script.push(text(problems));
+    script.push(write(PHASE_2, &phase_file("02", "UI, revised")));
+    script.push(text("Fixed the dependency."));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+    let config = json!({ "run_mode": "unattended_plan", "verification": "lite", "use_git": false });
+
+    let (run, ws) = run_with(&h, config, &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    // The overview and the outline still need a person; the plan does not.
+    assert_eq!(user.asked().len(), 2);
+    let write_at = request_asking(&h, "Now write ONLY Phase 01");
+    assert!(!h
+        .llm
+        .tool_names(write_at)
+        .iter()
+        .any(|t| t == "ask_user_question"));
+    assert!(!h.llm.system_prompt(write_at).contains("## Commit"));
+    let revise_at = request_asking(&h, "A reviewer found problems with the phase files.");
+    assert!(h.llm.prompt(revise_at).ends_with(problems));
+    assert!(h
+        .llm
+        .system_prompt(revise_at)
+        .starts_with("You are revising the phased implementation plan."));
+    assert!(step_output(&run, 3).starts_with(
+        "Verification: lite (1 round) — revised once for 1 blocking, 0 advisory, not re-checked."
+    ));
+    assert_eq!(
+        step_output(&run, 6),
+        "Approved automatically — run mode is \"Unattended plan\""
+    );
+    assert_eq!(
+        step_output(&run, 7),
+        "Skipped — run mode is \"Unattended plan\""
+    );
+    assert!(std::fs::read_to_string(ws.join(PHASE_2))
+        .unwrap()
+        .contains("UI, revised"));
+    // One review only: nothing read the revision.
+    assert_eq!(h.llm.request_count(), revise_at + 2);
+}
+
+#[tokio::test]
+async fn a_full_review_stops_when_a_revision_writes_nothing() {
+    let mut script = script_through_planning();
+    script.push(text("- (b) phase-01-core.md: step 2 says TBD"));
+    script.push(text("I see nothing to change."));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({ "run_mode": "unattended_plan" }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(step_output(&run, 3).starts_with(
+        "Verification finished with problems still open — 1 blocking, 0 advisory. Review \
+         before approving:\n\n- (b) phase-01-core.md: step 2 says TBD"
+    ));
+    assert!(!h.llm.was_asked("unexpected"));
+}
+
+#[tokio::test]
+async fn a_review_that_breaks_fails_its_step_and_the_run_goes_on_unverified() {
+    let mut script = script_through_planning();
+    script.push(Reply::Error);
+    let h = harness(script, Reply::Error).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({ "run_mode": "unattended_plan" }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(run.steps[3].status, "failed");
+    assert!(run.steps[3].error.is_some());
+    assert_eq!(run.steps[7].status, "succeeded");
+}
+
+#[tokio::test]
+async fn a_change_asked_for_at_the_last_approval_is_made_and_reviewed_once_more() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    script.push(write(PHASE_1, &phase_file("01", "Core, with logging")));
+    script.push(text("Added logging."));
+    script.push(text("PLAN OK"));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[APPROVE, APPROVE, "Add logging to phase 01"]);
+
+    let (run, _) = run_with(&h, json!({}), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(user.asked().len(), 4, "asked again after the change");
+    let revise_at = request_asking(
+        &h,
+        "Please revise the phased plan. The user asked for: Add logging",
+    );
+    assert!(h
+        .llm
+        .prompt(revise_at + 2)
+        .starts_with("Review the phase files in plan/app/"));
+    assert_eq!(h.llm.request_count(), revise_at + 3);
+    assert!(step_output(&run, 6).starts_with("Plan approved → plan/app/\n\n---\n\nAdded logging."));
+}
+
+#[tokio::test]
+async fn dismissing_a_question_cancels_the_run_and_a_broken_one_fails_it() {
+    let h = harness(overview_script("cargo check"), text("unexpected request")).await;
+    let user = User::replying(vec![Err("Cancelled".into())]);
+    let (run, ws) = run_with(&h, json!({}), &user).await;
+    assert_eq!(run.status, "cancelled");
+    assert!(ws.join(OVERVIEW).exists());
+    assert_eq!(h.llm.request_count(), 2, "nothing ran after the question");
+
+    let h = harness(overview_script("cargo check"), text("unexpected request")).await;
+    let user = User::replying(vec![Err("Prompt channel closed".into())]);
+    let (run, _) = run_with(&h, json!({}), &user).await;
+    assert_eq!(run.status, "failed");
+    assert_eq!(
+        run.error.as_deref(),
+        Some("The run stopped because a question could not be asked: Prompt channel closed")
+    );
+    assert_eq!(h.llm.request_count(), 2);
+}

@@ -247,6 +247,12 @@ pub enum CheckpointDecision {
 /// and Owner/Guest web turns never hijack one another.
 #[async_trait]
 pub trait InteractionDelegate: Send + Sync {
+    /// Whether a person can answer `ask_user`. A job that cannot work without
+    /// answers reads this to fail before it starts, not partway through.
+    fn can_ask(&self) -> bool {
+        true
+    }
+
     async fn ask_user(
         &self,
         req: UserQuestionRequest,
@@ -293,6 +299,10 @@ pub struct HeadlessInteractionDelegate;
 
 #[async_trait]
 impl InteractionDelegate for HeadlessInteractionDelegate {
+    fn can_ask(&self) -> bool {
+        false
+    }
+
     async fn ask_user(
         &self,
         req: UserQuestionRequest,
