@@ -5,6 +5,27 @@
 //! worktree, push or open a pull request. It only asks the model to triage
 //! the request rows the desktop pipeline already stored, and does nothing
 //! when there are none.
+//!
+//! The request rows and poll cursors are in this crate (`db/github_requests`).
+//! What a real port still needs here, and today exists only in the app
+//! crate or the window:
+//!
+//! - GitHub itself. The TypeScript pipeline calls the catalog's GitHub MCP
+//!   server with no model (`mcp_call_tool` on the app's `McpSupervisor`),
+//!   and picks the server from the window's MCP state and settings
+//!   (`src/lib/github/mcp.ts`). Core has only `McpToolBridge`: prefixed tool
+//!   names for a model turn, text out, no way to ask which server is GitHub's
+//!   or whether it is connected.
+//! - Job worktrees: `job_worktree_create`, `_branch`, `_push` and `_remove`
+//!   (`src-tauri/src/code_tools/job_worktree.rs`) and `code_checkout_find`
+//!   (`code_tools/checkout.rs`).
+//! - The network-off checks of a fix: `command_sandbox_probe` and
+//!   `run_command_capture` (`src-tauri/src/command_sandbox.rs`).
+//! - `system_host_name` (`src-tauri/src/host_util.rs`), for the claim comment.
+//! - A turn in a folder other than the job's: the job has no working
+//!   directory, and each request runs in its own worktree.
+//! - `/haruspex fix` chains an `autonomous_coding` job and waits for it
+//!   across runs (`fix.ts`, `fixJob.ts`); that type runs in the window too.
 
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
 use crate::jobs::pipelines::PipelineContext;
