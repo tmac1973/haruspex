@@ -192,12 +192,19 @@ enum Hide {
 /// What to hide for a command run in `cwd` by user `uid`. Nothing that holds
 /// `cwd` is hidden, so a command whose folder is under `/tmp` still sees
 /// it; `/tmp`'s socket folders are hidden one by one instead.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", test))]
 fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
+    hides_keeping(uid, home, &[cwd])
+}
+
+/// What to hide for a command while preserving every path in `keep_paths`
+/// (e.g. both `cwd` and Python's `scratch` dir when either lives under `/tmp`).
+#[cfg(target_os = "linux")]
+fn hides_keeping(uid: u32, home: Option<&Path>, keep_paths: &[&Path]) -> Vec<Hide> {
     use std::os::unix::fs::MetadataExt;
     let mut out = Vec::new();
     let mut add = |path: PathBuf| {
-        if cwd.starts_with(&path) {
+        if keep_paths.iter().any(|k| k.starts_with(&path)) {
             return;
         }
         match std::fs::metadata(&path) {
@@ -211,7 +218,7 @@ fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
     add(PathBuf::from("/run/docker.sock"));
     add(PathBuf::from("/run/podman"));
     let tmp = Path::new("/tmp");
-    if cwd.starts_with(tmp) {
+    if keep_paths.iter().any(|k| k.starts_with(tmp)) {
         for name in [".X11-unix", ".ICE-unix", &format!("tmux-{uid}")] {
             add(tmp.join(name));
         }
@@ -251,10 +258,15 @@ struct Prepared {
 
 #[cfg(target_os = "linux")]
 fn prepare(home: Option<&Path>, cwd: &Path) -> Prepared {
+    prepare_keeping(home, &[cwd])
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_keeping(home: Option<&Path>, keep_paths: &[&Path]) -> Prepared {
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: getuid and getgid can't fail.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    let hides = hides(uid, home, cwd)
+    let hides = hides_keeping(uid, home, keep_paths)
         .into_iter()
         .filter_map(|h| {
             let (path, dir) = match h {
@@ -339,7 +351,15 @@ unsafe fn loopback_up() -> std::io::Result<()> {
 /// start-up, or a child between fork and exec.
 #[cfg(target_os = "linux")]
 unsafe fn enter(p: &Prepared) -> Result<(), Failure> {
-    let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS | libc::CLONE_NEWPID;
+    enter_with_net(p, true)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn enter_with_net(p: &Prepared, isolate_network: bool) -> Result<(), Failure> {
+    let mut flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWPID;
+    if isolate_network {
+        flags |= libc::CLONE_NEWNET;
+    }
     if libc::unshare(flags) != 0 {
         return Err(Failure::last("make its namespaces"));
     }
@@ -401,11 +421,13 @@ unsafe fn enter(p: &Prepared) -> Result<(), Failure> {
             }));
         }
     }
-    if let Err(error) = loopback_up() {
-        return Err(Failure {
-            step: "bring up loopback",
-            error,
-        });
+    if isolate_network {
+        if let Err(error) = loopback_up() {
+            return Err(Failure {
+                step: "bring up loopback",
+                error,
+            });
+        }
     }
     Ok(())
 }
@@ -531,6 +553,90 @@ fn macos_profile() -> String {
         dirs.join(" "),
         files.join(" ")
     )
+}
+
+/// Wrap a prepared `uv` Python command in the OS sandbox while preserving
+/// Python's explicitly cleared/constructed environment (and hiding the REAL
+/// user `$HOME`'s credential dirs/files even when Python sets `HOME=scratch`).
+pub fn sandboxed_python(
+    cmd: tokio::process::Command,
+    cwd: &std::path::Path,
+    scratch: &std::path::Path,
+    isolate_network: bool,
+) -> Result<tokio::process::Command, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let real_home = std::env::var_os("HOME").map(PathBuf::from);
+        let canon_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let canon_scratch =
+            std::fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
+        let prepared = prepare_keeping(real_home.as_deref(), &[&canon_cwd, &canon_scratch]);
+        let mut out = cmd;
+        // SAFETY: `enter_with_net` and `become_init` only invoke async-signal-safe syscalls.
+        unsafe {
+            out.as_std_mut().pre_exec(move || {
+                enter_with_net(&prepared, isolate_network)
+                    .and_then(|()| become_init())
+                    .map_err(|f| std::io::Error::new(f.error.kind(), f.message()))
+            });
+        }
+        Ok(out)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let std_cmd = cmd.as_std();
+        let program = std_cmd.get_program().to_os_string();
+        let args: Vec<OsString> = std_cmd.get_args().map(|a| a.to_os_string()).collect();
+        let env: Vec<(OsString, OsString)> = std_cmd
+            .get_envs()
+            .filter_map(|(k, v)| v.map(|val| (k.to_os_string(), val.to_os_string())))
+            .collect();
+        let real_home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
+            .unwrap_or_else(|| PathBuf::from("/var/empty"));
+        let canon_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let profile = if isolate_network {
+            macos_profile()
+        } else {
+            // Keep credential/mach/appleevent denials while allowing host network (`all`).
+            macos_profile().replace("(deny network*)\n", "")
+        };
+        let mut out = tokio::process::Command::new("/usr/bin/sandbox-exec");
+        out.arg("-D")
+            .arg(format!("CWD={}", canon_cwd.display()))
+            .arg("-D")
+            .arg(format!("HOME={}", real_home.display()))
+            .arg("-p")
+            .arg(profile)
+            .arg(program)
+            .args(args)
+            .env_clear()
+            .envs(env);
+        Ok(out)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (cwd, scratch, isolate_network);
+        Ok(cmd)
+    }
+}
+
+/// Adapter connecting `src-tauri::command_sandbox` to `haruspex-core`'s
+/// [`haruspex_core::tools::native::python::PythonCommandWrapper`] trait.
+pub struct OsPythonCommandWrapper;
+
+impl haruspex_core::tools::native::python::PythonCommandWrapper for OsPythonCommandWrapper {
+    fn wrap_command(
+        &self,
+        cmd: tokio::process::Command,
+        cwd: &std::path::Path,
+        scratch: &std::path::Path,
+        isolate_network: bool,
+    ) -> Result<tokio::process::Command, String> {
+        sandboxed_python(cmd, cwd, scratch, isolate_network)
+    }
 }
 
 /// `cmd`, a command about to run in `cwd`, made to run in `sandbox`. Its
@@ -1087,6 +1193,69 @@ mod tests {
             assert!(out.contains(&Hide::Dir(PathBuf::from("/tmp"))));
             let inside = hides(1000, None, Path::new("/tmp/w"));
             assert!(!inside.contains(&Hide::Dir(PathBuf::from("/tmp"))));
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn os_python_command_wrapper_isolates_netns_and_hides_credentials() {
+            if !available().await {
+                return;
+            }
+            use haruspex_core::secrets::SecretRedactor;
+            use haruspex_core::tools::native::python::{
+                PythonExecutionRequest, PythonSandboxConfig, PythonSandboxRunner,
+                UvPythonSandboxRunner,
+            };
+            let dir = temp_dir("sbx_py");
+            let mut cfg = PythonSandboxConfig::for_data_dir(&dir);
+            cfg.install_core_packages = false;
+            cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper));
+            let runner = UvPythonSandboxRunner::new(cfg);
+            let redactor = SecretRedactor::new();
+
+            // 1. In `internet` mode, the kernel netns has only `lo` (no raw host network),
+            //    HTTP_PROXY points to our UDS bridge, and ~/.ssh is empty/hidden.
+            let real_home = std::env::var("HOME").unwrap_or_default();
+            let code = format!(
+                "import os\n\
+                 with open('/proc/net/dev') as f:\n\
+                 \x20   print('NETDEV:', [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l])\n\
+                 print('HAS_PROXY:', bool(os.environ.get('HTTP_PROXY')))\n\
+                 ssh_dir = os.path.join({real_home:?}, '.ssh')\n\
+                 print('SSH_ENTRIES:', len(os.listdir(ssh_dir)) if os.path.isdir(ssh_dir) else 0)\n"
+            );
+            let res = runner
+                .run(
+                    PythonExecutionRequest {
+                        session_id: "os-sbx-1".into(),
+                        code,
+                        workdir: None,
+                        timeout_secs: Some(15),
+                        allow_network: true,
+                        net_mode: Some("internet".into()),
+                    },
+                    &redactor,
+                    haruspex_core::tools::CancellationToken::new(),
+                )
+                .await
+                .unwrap();
+            assert!(res.ok, "stderr: {}", res.stderr);
+            assert!(
+                res.stdout.contains("NETDEV: ['lo']"),
+                "expected isolated netns with only lo, got: {}",
+                res.stdout
+            );
+            assert!(
+                res.stdout.contains("HAS_PROXY: True"),
+                "expected HTTP_PROXY UDS bridge, got: {}",
+                res.stdout
+            );
+            assert!(
+                res.stdout.contains("SSH_ENTRIES: 0"),
+                "expected real ~/.ssh hidden behind empty tmpfs, got: {}",
+                res.stdout
+            );
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }

@@ -8,8 +8,44 @@
  */
 import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
 import { errMessage } from '#lib/utils/error.ts';
+
+const DESKTOP_ONLY_KEYS = new Set<string>([
+	'peersEnabled',
+	'peers',
+	'refusedPeers',
+	'sandboxEnabled',
+	'sandboxApproval',
+	'sandboxNetAccess',
+	'sandboxTimeoutSeconds',
+	'browserPath',
+	'videoFfmpegPath',
+	'videoFfprobePath',
+	'videoMeltPath',
+	'videoFfmpegChoice',
+	'videoMeltChoice',
+	'llamaServerExtraArgs',
+	'codeAutoApprove',
+	'codeCommandExec',
+	'shellBinary',
+	'shellSelection',
+	'shellFullAccessDefault',
+	'uvPath',
+	'pythonPath',
+	'ruffPath'
+]);
+
+function isDesktopOnlyKey(key: string): boolean {
+	return (
+		DESKTOP_ONLY_KEYS.has(key) ||
+		key.startsWith('ownerApi') ||
+		key.startsWith('remoteAccess') ||
+		key.endsWith('BinaryPath') ||
+		key.endsWith('ExecutablePath')
+	);
+}
 
 export type FrontendSettingsSection =
 	'inference' | 'ui' | 'integrations' | 'media' | 'cameras' | 'remote' | 'code' | 'shell';
@@ -210,14 +246,25 @@ export function persistDirtySections(
 	next: Record<string, unknown>
 ): void {
 	if (!canSyncSqlite()) return;
+	const remoteBrowser = !isTauriRuntime();
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
 	let queued = false;
 	for (const section of Object.keys(nextParts) as FrontendSettingsSection[]) {
-		const nextJson = JSON.stringify(nextParts[section]);
-		const prevJson = prevParts ? JSON.stringify(prevParts[section]) : null;
+		if (remoteBrowser && section === 'remote') continue;
+		const sectionNext = remoteBrowser
+			? Object.fromEntries(Object.entries(nextParts[section]).filter(([k]) => !isDesktopOnlyKey(k)))
+			: nextParts[section];
+		const sectionPrev =
+			prevParts && remoteBrowser
+				? Object.fromEntries(
+						Object.entries(prevParts[section]).filter(([k]) => !isDesktopOnlyKey(k))
+					)
+				: (prevParts?.[section] ?? null);
+		const nextJson = JSON.stringify(sectionNext);
+		const prevJson = sectionPrev ? JSON.stringify(sectionPrev) : null;
 		if (nextJson !== prevJson) {
-			pendingSections.set(section, nextParts[section]);
+			pendingSections.set(section, sectionNext);
 			queued = true;
 		}
 	}

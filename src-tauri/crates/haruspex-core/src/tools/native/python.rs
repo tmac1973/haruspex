@@ -3,9 +3,10 @@
 //! isolation, env scrubbing, secret redaction, timeout/output caps, and
 //! network-policy enforcement.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
@@ -18,7 +19,11 @@ use tokio_util::sync::CancellationToken;
 use ts_rs::TS;
 
 use crate::secrets::SecretRedactor;
-use crate::tools::delegates::ToolOutput;
+use crate::sync_util::LockExt;
+use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
+use crate::tools::native::python_proxy::{
+    read_bounded_stream, ProxyEndpoint, PythonNetMode, PythonNetProxy,
+};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 /// Pinned core scientific packages installed lazily when `uv` bootstraps the
@@ -36,7 +41,9 @@ pub const CORE_PYTHON_PACKAGES: &[&str] = &[
 
 /// Default execution timeout (seconds) for a single `run_python` call.
 pub const DEFAULT_PYTHON_TIMEOUT_SECS: u64 = 60;
-/// Default cap on combined stdout/stderr captured per invocation.
+/// Hard upper bound on `timeout_secs` accepted from tool/RPC callers.
+pub const MAX_PYTHON_TIMEOUT_SECS: u64 = 300;
+/// Default cap on stdout and stderr captured per invocation (256 KB each).
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -51,6 +58,12 @@ pub struct PythonExecutionRequest {
     pub timeout_secs: Option<u64>,
     #[serde(default)]
     pub allow_network: bool,
+    /// Optional explicit network mode (`none` | `internet` | `lan` | `all`).
+    /// When omitted, `allow_network == true` maps to `internet` (not `all`),
+    /// and `false` maps to `none`.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub net_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
@@ -81,8 +94,20 @@ pub trait PythonSandboxRunner: Send + Sync {
     async fn reset_session(&self, session_id: &str) -> Result<(), String>;
 }
 
+/// Pluggable OS-level command sandbox wrapper injected by the host (`src-tauri`'s
+/// `command_sandbox` using Linux user/mount/PID/net namespaces or macOS Seatbelt).
+pub trait PythonCommandWrapper: Send + Sync {
+    fn wrap_command(
+        &self,
+        cmd: Command,
+        cwd: &Path,
+        scratch: &Path,
+        isolate_network: bool,
+    ) -> Result<Command, String>;
+}
+
 /// Configuration for [`UvPythonSandboxRunner`].
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct PythonSandboxConfig {
     pub venv_dir: PathBuf,
     pub scratch_root: PathBuf,
@@ -90,6 +115,21 @@ pub struct PythonSandboxConfig {
     pub install_core_packages: bool,
     pub timeout_secs: u64,
     pub max_output_bytes: usize,
+    pub command_wrapper: Option<Arc<dyn PythonCommandWrapper>>,
+}
+
+impl std::fmt::Debug for PythonSandboxConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PythonSandboxConfig")
+            .field("venv_dir", &self.venv_dir)
+            .field("scratch_root", &self.scratch_root)
+            .field("uv_path", &self.uv_path)
+            .field("install_core_packages", &self.install_core_packages)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("max_output_bytes", &self.max_output_bytes)
+            .field("has_command_wrapper", &self.command_wrapper.is_some())
+            .finish()
+    }
 }
 
 impl PythonSandboxConfig {
@@ -101,6 +141,7 @@ impl PythonSandboxConfig {
             install_core_packages: true,
             timeout_secs: DEFAULT_PYTHON_TIMEOUT_SECS,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            command_wrapper: None,
         }
     }
 }
@@ -299,16 +340,6 @@ impl UvPythonSandboxRunner {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
         Some(format!("data:{mime};base64,{b64}"))
     }
-
-    fn truncate_output(raw: &[u8], cap: usize) -> String {
-        if raw.len() <= cap {
-            String::from_utf8_lossy(raw).into_owned()
-        } else {
-            let mut s = String::from_utf8_lossy(&raw[..cap]).into_owned();
-            s.push_str("\n...[output truncated]");
-            s
-        }
-    }
 }
 
 #[async_trait]
@@ -385,10 +416,104 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
              _hs_builtins.__import__ = _hs_import\n\
              _hs_atexit.register(_hs_save_open_figs)\n"
         );
-        // Enforce network-disabled policy inside Python when allow_network is false.
-        // Subclass `socket.socket` rather than replacing it with a function so modules
-        // like `ssl` / `urllib3` that subclass `socket.socket` can still be imported.
-        let net_block = if req.allow_network {
+        // Determine network access policy (`none` | `internet` | `lan` | `all`).
+        let net_mode = match req.net_mode.as_deref() {
+            Some(raw) => PythonNetMode::parse(raw),
+            None => {
+                if req.allow_network {
+                    PythonNetMode::Internet
+                } else {
+                    PythonNetMode::None
+                }
+            }
+        };
+
+        // For `internet` and `lan`, run a host-side policy-enforcing HTTP/HTTPS CONNECT
+        // proxy so normal Python HTTP/HTTPS calls work while blocking raw-socket bypasses
+        // and forbidden destinations (loopback/localhost, and LAN in `internet` mode).
+        let use_os_sandbox = self.cfg.command_wrapper.is_some();
+        let isolate_network = !matches!(net_mode, PythonNetMode::All);
+        let mut _proxy_guard: Option<PythonNetProxy> = None;
+        let mut proxy_preamble = String::new();
+        let mut direct_proxy_url: Option<String> = None;
+
+        if matches!(net_mode, PythonNetMode::Internet | PythonNetMode::Lan) {
+            #[cfg(unix)]
+            let started = if use_os_sandbox && cfg!(target_os = "linux") {
+                let sock_path = scratch.join(format!(".haruspex_net_{run_id}.sock"));
+                PythonNetProxy::start_unix(&sock_path, net_mode)
+            } else {
+                PythonNetProxy::start_tcp(net_mode).await
+            };
+            #[cfg(not(unix))]
+            let started = PythonNetProxy::start_tcp(net_mode).await;
+
+            match started {
+                Ok(proxy) => {
+                    match &proxy.endpoint {
+                        #[cfg(unix)]
+                        ProxyEndpoint::UnixSocket(sock_path) => {
+                            let sock_json =
+                                serde_json::to_string(&sock_path.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|_| "\"\"".into());
+                            // Inside Linux CLONE_NEWNET, bridge 127.0.0.1:<ephemeral> -> host UDS
+                            // policy proxy so standard HTTP_PROXY/HTTPS_PROXY libraries work
+                            // seamlessly while direct raw sockets have no network route out.
+                            proxy_preamble = format!(
+                                "import os as _hnp_os, socket as _hnp_sock, threading as _hnp_thr\n\
+                                 def _hnp_start_bridge(_uds_path):\n\
+                                 \x20   _srv = _hnp_sock.socket(_hnp_sock.AF_INET, _hnp_sock.SOCK_STREAM)\n\
+                                 \x20   _srv.setsockopt(_hnp_sock.SOL_SOCKET, _hnp_sock.SO_REUSEADDR, 1)\n\
+                                 \x20   _srv.bind(('127.0.0.1', 0))\n\
+                                 \x20   _srv.listen(32)\n\
+                                 \x20   _port = _srv.getsockname()[1]\n\
+                                 \x20   def _pump(a, b):\n\
+                                 \x20       try:\n\
+                                 \x20           while True:\n\
+                                 \x20               _d = a.recv(16384)\n\
+                                 \x20               if not _d: break\n\
+                                 \x20               b.sendall(_d)\n\
+                                 \x20       except Exception: pass\n\
+                                 \x20       finally:\n\
+                                 \x20           try: b.shutdown(_hnp_sock.SHUT_WR)\n\
+                                 \x20           except Exception: pass\n\
+                                 \x20   def _handle(_cli):\n\
+                                 \x20       try:\n\
+                                 \x20           _up = _hnp_sock.socket(_hnp_sock.AF_UNIX, _hnp_sock.SOCK_STREAM)\n\
+                                 \x20           _up.connect(_uds_path)\n\
+                                 \x20       except Exception:\n\
+                                 \x20           _cli.close(); return\n\
+                                 \x20       _t1 = _hnp_thr.Thread(target=_pump, args=(_cli, _up), daemon=True)\n\
+                                 \x20       _t2 = _hnp_thr.Thread(target=_pump, args=(_up, _cli), daemon=True)\n\
+                                 \x20       _t1.start(); _t2.start(); _t1.join(); _t2.join()\n\
+                                 \x20       _cli.close(); _up.close()\n\
+                                 \x20   def _accept():\n\
+                                 \x20       while True:\n\
+                                 \x20           try:\n\
+                                 \x20               _c, _ = _srv.accept()\n\
+                                 \x20               _hnp_thr.Thread(target=_handle, args=(_c,), daemon=True).start()\n\
+                                 \x20           except Exception: break\n\
+                                 \x20   _hnp_thr.Thread(target=_accept, daemon=True).start()\n\
+                                 \x20   return f'http://127.0.0.1:{{_port}}'\n\
+                                 _hnp_url = _hnp_start_bridge({sock_json})\n\
+                                 for _k in ('HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'):\n\
+                                 \x20   _hnp_os.environ[_k] = _hnp_url\n"
+                            );
+                        }
+                        ProxyEndpoint::Tcp(addr) => {
+                            direct_proxy_url = Some(format!("http://{addr}"));
+                        }
+                    }
+                    _proxy_guard = Some(proxy);
+                }
+                Err(e) => {
+                    log::warn!("[python-sandbox] failed to start policy proxy: {e}");
+                }
+            }
+        }
+
+        // Defense-in-depth Python socket block when network is disabled.
+        let net_block = if !matches!(net_mode, PythonNetMode::None) {
             String::new()
         } else {
             "import socket as _hs_sock\n\
@@ -399,7 +524,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
              _hs_sock.create_connection = _hs_block\n"
                 .to_string()
         };
-        let full_source = format!("{mpl_hook}{net_block}{}\n", req.code);
+        let full_source = format!("{mpl_hook}{proxy_preamble}{net_block}{}\n", req.code);
         tokio::fs::write(&script_path, &full_source)
             .await
             .map_err(|e| format!("failed to write python script: {e}"))?;
@@ -415,12 +540,11 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             .env("PYTHONNOUSERSITE", "1")
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("MPLBACKEND", "Agg")
-            .env("MPLCONFIGDIR", &scratch)
-            .kill_on_drop(true);
+            .env("MPLCONFIGDIR", &scratch);
         if let Ok(path_env) = std::env::var("PATH") {
             cmd.env("PATH", path_env);
         }
-        if !req.allow_network {
+        if matches!(net_mode, PythonNetMode::None) {
             cmd.env("HARUSPEX_NO_NETWORK", "1");
         } else {
             for var in [
@@ -434,38 +558,113 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                     cmd.env(var, val);
                 }
             }
-            for var in ["HTTP_PROXY", "HTTPS_PROXY"] {
-                if let Ok(val) = std::env::var(var) {
-                    // Never forward embedded proxy credentials (`user:pass@host`) into
-                    // agent-executed Python scripts where `os.environ` can read them.
-                    let scrubbed = strip_proxy_userinfo(&val);
-                    if !scrubbed.is_empty() {
-                        cmd.env(var, scrubbed);
+            if let Some(ref purl) = direct_proxy_url {
+                cmd.env("HTTP_PROXY", purl)
+                    .env("HTTPS_PROXY", purl)
+                    .env("http_proxy", purl)
+                    .env("https_proxy", purl);
+            } else if matches!(net_mode, PythonNetMode::All) {
+                for var in ["HTTP_PROXY", "HTTPS_PROXY"] {
+                    if let Ok(val) = std::env::var(var) {
+                        // Never forward embedded proxy credentials (`user:pass@host`) into
+                        // agent-executed Python scripts where `os.environ` can read them.
+                        let scrubbed = strip_proxy_userinfo(&val);
+                        if !scrubbed.is_empty() {
+                            cmd.env(var, scrubbed);
+                        }
                     }
                 }
             }
         }
 
-        let timeout = Duration::from_secs(req.timeout_secs.unwrap_or(self.cfg.timeout_secs).max(1));
-        let output_res = tokio::select! {
+        if let Some(wrapper) = &self.cfg.command_wrapper {
+            cmd = wrapper.wrap_command(cmd, &cwd, &scratch, isolate_network)?;
+            cmd.current_dir(&cwd);
+        }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        {
+            // Place the child in its own process group so timeout/cancel kills
+            // all backgrounded grandchildren cleanly via `kill(-pgid, SIGKILL)`.
+            cmd.process_group(0);
+        }
+
+        let timeout_secs = req
+            .timeout_secs
+            .unwrap_or(self.cfg.timeout_secs)
+            .clamp(1, MAX_PYTHON_TIMEOUT_SECS);
+        let timeout = Duration::from_secs(timeout_secs);
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to execute python: {e}"))?;
+        let child_pid = child.id();
+        let max_bytes = self.cfg.max_output_bytes;
+        let stdout_task = child
+            .stdout
+            .take()
+            .map(|r| tokio::spawn(read_bounded_stream(r, max_bytes)));
+        let stderr_task = child
+            .stderr
+            .take()
+            .map(|r| tokio::spawn(read_bounded_stream(r, max_bytes)));
+
+        let kill_group = |pid: Option<u32>| {
+            #[cfg(unix)]
+            if let Some(p) = pid {
+                // SAFETY: `p` is the process group leader created by `process_group(0)`.
+                unsafe {
+                    libc::kill(-(p as libc::pid_t), libc::SIGKILL);
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = pid;
+        };
+
+        let status = tokio::select! {
             _ = cancel.cancelled() => {
+                kill_group(child_pid);
+                let _ = child.kill().await;
+                let _ = child.wait().await;
                 let _ = tokio::fs::remove_file(&script_path).await;
                 return Err("Python execution cancelled".into());
             }
-            res = tokio::time::timeout(timeout, cmd.output()) => res,
+            res = tokio::time::timeout(timeout, child.wait()) => {
+                match res {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        kill_group(child_pid);
+                        let _ = tokio::fs::remove_file(&script_path).await;
+                        return Err(format!("failed waiting for python: {e}"));
+                    }
+                    Err(_) => {
+                        kill_group(child_pid);
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        let _ = tokio::fs::remove_file(&script_path).await;
+                        return Err(format!(
+                            "Python execution timed out after {}s",
+                            timeout.as_secs()
+                        ));
+                    }
+                }
+            }
         };
 
+        // Ensure any straggler background children in the process group are reaped.
+        kill_group(child_pid);
         let _ = tokio::fs::remove_file(&script_path).await;
 
-        let output = match output_res {
-            Ok(Ok(o)) => o,
-            Ok(Err(e)) => return Err(format!("failed to execute python: {e}")),
-            Err(_) => {
-                return Err(format!(
-                    "Python execution timed out after {}s",
-                    timeout.as_secs()
-                ))
-            }
+        let (raw_stdout, stdout_trunc) = match stdout_task {
+            Some(t) => t.await.unwrap_or_default(),
+            None => (Vec::new(), false),
+        };
+        let (raw_stderr, stderr_trunc) = match stderr_task {
+            Some(t) => t.await.unwrap_or_default(),
+            None => (Vec::new(), false),
         };
 
         let after_scratch = Self::list_files_snapshot(&scratch);
@@ -491,18 +690,20 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
 
-        let stdout = redactor.redact(&Self::truncate_output(
-            &output.stdout,
-            self.cfg.max_output_bytes,
-        ));
-        let stderr = redactor.redact(&Self::truncate_output(
-            &output.stderr,
-            self.cfg.max_output_bytes,
-        ));
-        let exit_code = output.status.code().unwrap_or(-1);
+        let mut stdout_str = String::from_utf8_lossy(&raw_stdout).into_owned();
+        if stdout_trunc {
+            stdout_str.push_str(&format!("\n...[truncated at {max_bytes} bytes]"));
+        }
+        let mut stderr_str = String::from_utf8_lossy(&raw_stderr).into_owned();
+        if stderr_trunc {
+            stderr_str.push_str(&format!("\n...[truncated at {max_bytes} bytes]"));
+        }
+        let stdout = redactor.redact(&stdout_str);
+        let stderr = redactor.redact(&stderr_str);
+        let exit_code = status.code().unwrap_or(-1);
 
         Ok(PythonExecutionResult {
-            ok: output.status.success(),
+            ok: status.success(),
             stdout,
             stderr,
             exit_code,
@@ -546,11 +747,15 @@ fn strip_proxy_userinfo(url: &str) -> String {
 /// Native `run_python` tool executing inside [`PythonSandboxRunner`].
 pub struct RunPythonTool {
     runner: Arc<dyn PythonSandboxRunner>,
+    approved_sessions: Mutex<HashSet<String>>,
 }
 
 impl RunPythonTool {
     pub fn new(runner: Arc<dyn PythonSandboxRunner>) -> Self {
-        Self { runner }
+        Self {
+            runner,
+            approved_sessions: Mutex::new(HashSet::new()),
+        }
     }
 }
 
@@ -564,7 +769,7 @@ impl NativeTool for RunPythonTool {
                 "type": "object",
                 "properties": {
                     "code": { "type": "string", "description": "Python source code to execute" },
-                    "timeout_secs": { "type": "integer", "description": "Optional timeout in seconds" }
+                    "timeout_secs": { "type": "integer", "description": "Optional timeout in seconds (1–300, default 60)" }
                 },
                 "required": ["code"]
             }),
@@ -590,12 +795,61 @@ impl NativeTool for RunPythonTool {
                 .ok()
                 .flatten()
         });
-        let allow_network = integrations
+        let approval_mode = integrations
+            .as_ref()
+            .and_then(|v| v.get("sandboxApproval"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("off");
+        let needs_approval = match approval_mode {
+            "every-run" => true,
+            "once-per-chat" => !self
+                .approved_sessions
+                .lock_or_recover()
+                .contains(&ctx.session_id),
+            _ => false,
+        };
+        if needs_approval {
+            let preview: String = code.chars().take(400).collect();
+            let req = ApprovalRequest {
+                session_id: ctx.session_id.clone(),
+                kind: "sandbox_python".into(),
+                title: "Run Python code in sandbox".into(),
+                detail: preview,
+                payload: json!({
+                    "toolName": "run_python",
+                    "allowSessionScope": approval_mode == "once-per-chat"
+                }),
+            };
+            match ctx
+                .interaction
+                .request_approval(req, ctx.cancel.clone())
+                .await
+            {
+                Ok(ApprovalDecision::Approved) => {
+                    if approval_mode == "once-per-chat" {
+                        self.approved_sessions
+                            .lock_or_recover()
+                            .insert(ctx.session_id.clone());
+                    }
+                }
+                Ok(ApprovalDecision::Denied { reason }) => {
+                    return ToolOutput::err(
+                        reason.unwrap_or_else(|| "User denied running Python code.".into()),
+                    );
+                }
+                Ok(ApprovalDecision::TimedOut) => {
+                    return ToolOutput::err("Approval timed out for running Python code.");
+                }
+                Err(e) => return ToolOutput::err(format!("Approval failed: {e}")),
+            }
+        }
+        let net_mode_str = integrations
             .as_ref()
             .and_then(|v| v.get("sandboxNetAccess"))
             .and_then(|v| v.as_str())
-            .map(|mode| !matches!(mode, "none" | "off" | "disabled"))
-            .unwrap_or(true);
+            .unwrap_or("internet")
+            .to_string();
+        let allow_network = !matches!(PythonNetMode::parse(&net_mode_str), PythonNetMode::None);
         let configured_timeout = integrations
             .as_ref()
             .and_then(|v| v.get("sandboxTimeoutSeconds"))
@@ -603,7 +857,8 @@ impl NativeTool for RunPythonTool {
         let timeout_secs = args
             .get("timeout_secs")
             .and_then(|v| v.as_u64())
-            .or(configured_timeout);
+            .or(configured_timeout)
+            .map(|t| t.clamp(1, MAX_PYTHON_TIMEOUT_SECS));
         let req = PythonExecutionRequest {
             session_id: ctx.session_id.clone(),
             code: code.to_string(),
@@ -613,6 +868,7 @@ impl NativeTool for RunPythonTool {
                 .map(|p| p.to_string_lossy().into_owned()),
             timeout_secs,
             allow_network,
+            net_mode: Some(net_mode_str),
         };
         match self
             .runner

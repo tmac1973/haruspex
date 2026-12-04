@@ -147,6 +147,11 @@ pub async fn execute_tool_batch(
                     detail: None,
                     images: None,
                 });
+                if !config.is_tool_permitted(&tool_name) {
+                    return ToolOutput::err(format!(
+                        "Error: tool '{tool_name}' is not permitted in this session"
+                    ));
+                }
                 registry.execute(&tool_name, args, exec_ctx).await
             }
         });
@@ -169,18 +174,27 @@ pub async fn execute_tool_batch(
             });
             let args = Value::Object(call.arguments.clone());
             let out = if call.name == LOAD_TOOLS_NAME {
-                let text = execute_load_tools(
-                    &args,
-                    registry,
-                    exec_ctx.external.is_some(),
-                    state.loaded_families,
-                    state.skill_gate.loaded_set_mut(),
-                    &config.skill_docs,
-                );
-                ToolOutput::ok(exec_ctx.redactor.redact(&text))
+                if config.tool_allowlist.is_some() {
+                    ToolOutput::err("Error: tool 'load_tools' is not permitted in this session")
+                } else {
+                    let text = execute_load_tools(
+                        &args,
+                        registry,
+                        exec_ctx.external.is_some(),
+                        state.loaded_families,
+                        state.skill_gate.loaded_set_mut(),
+                        &config.skill_docs,
+                    );
+                    ToolOutput::ok(exec_ctx.redactor.redact(&text))
+                }
             } else if call.name == RECALL_TOOL {
                 let text = execute_recall_result(&args, state.archive);
                 ToolOutput::ok(exec_ctx.redactor.redact(&text))
+            } else if !config.is_tool_permitted(&call.name) {
+                ToolOutput::err(format!(
+                    "Error: tool '{}' is not permitted in this session",
+                    call.name
+                ))
             } else {
                 registry.execute(&call.name, args, exec_ctx).await
             };

@@ -89,6 +89,7 @@ pub async fn core_run_python(
         workdir,
         timeout_secs,
         allow_network: allow_network.unwrap_or(false),
+        net_mode: None,
     };
     core.run_python(req).await
 }

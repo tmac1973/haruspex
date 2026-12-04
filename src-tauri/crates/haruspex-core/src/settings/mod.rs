@@ -20,9 +20,9 @@ use crate::time_util::now_ms;
 
 pub use migrate::{migrate_legacy_files, MigrationReport};
 pub use sections::{
-    partition_legacy_app_settings, section_for_app_key, BackgroundPrefs, CreatedFilesRecord,
-    InstanceIdentityRecord, OwnerTlsStored, SettingsSection, SettingsSnapshot,
-    CURRENT_SCHEMA_VERSION,
+    is_desktop_only_setting_key, partition_legacy_app_settings, section_for_app_key,
+    BackgroundPrefs, CreatedFilesRecord, InstanceIdentityRecord, OwnerTlsStored, SettingsSection,
+    SettingsSnapshot, CURRENT_SCHEMA_VERSION,
 };
 
 /// Load all frontend-visible settings sections from SQLite.
@@ -80,6 +80,125 @@ pub fn put_section_value(
         )
     })?;
     db.settings_put_row(section.as_str(), CURRENT_SCHEMA_VERSION, &text, now_ms())
+}
+
+/// Error returned when a remote HTTP client attempts a disallowed settings write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteSettingsError {
+    Forbidden(String),
+    BadRequest(String),
+    Internal(String),
+}
+
+/// Recursively restore existing values wherever `incoming` contains a
+/// `[REDACTED]` placeholder (from reading redacted sections over HTTP),
+/// preventing round-trip writes from corrupting stored inline secrets or
+/// proxy credentials (`http://user:pass@host`).
+pub fn preserve_redacted_values(existing: Option<&Value>, incoming: &mut Value) -> bool {
+    match incoming {
+        Value::String(s) => {
+            if s.contains("[REDACTED]") {
+                if let Some(Value::String(orig)) = existing {
+                    *s = orig.clone();
+                    return true;
+                }
+                return false;
+            }
+            true
+        }
+        Value::Object(inc_map) => {
+            let ex_map = existing.and_then(Value::as_object);
+            for (k, v) in inc_map.iter_mut() {
+                if !preserve_redacted_values(ex_map.and_then(|m| m.get(k)), v) {
+                    return false;
+                }
+            }
+            true
+        }
+        Value::Array(inc_arr) => {
+            let ex_arr = existing.and_then(Value::as_array);
+            for (idx, item) in inc_arr.iter_mut().enumerate() {
+                if !preserve_redacted_values(ex_arr.and_then(|a| a.get(idx)), item) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Merge and persist a settings section update received from a remote HTTP
+/// client:
+/// 1. Refuses non-frontend sections and `SettingsSection::Remote`.
+/// 2. Refuses any attempt to modify a Desktop-only key (`ownerApi*`,
+///    `sandboxNetAccess`, binary paths, etc.).
+/// 3. Merges incoming keys into the stored section while restoring existing
+///    values whenever `[REDACTED]` placeholders are echoed back.
+pub fn put_section_value_remote(
+    db: &Database,
+    section: SettingsSection,
+    incoming: &Value,
+) -> Result<(), RemoteSettingsError> {
+    if !section.is_frontend() || section == SettingsSection::Remote {
+        return Err(RemoteSettingsError::Forbidden(format!(
+            "Settings section '{}' cannot be modified remotely",
+            section.as_str()
+        )));
+    }
+    let Some(inc_obj) = incoming.as_object() else {
+        return Err(RemoteSettingsError::BadRequest(
+            "settings section payload must be a JSON object".into(),
+        ));
+    };
+
+    let mut merged = get_section_value(db, section)
+        .map_err(RemoteSettingsError::Internal)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+
+    for (k, raw_v) in inc_obj {
+        let mut v = raw_v.clone();
+        if !preserve_redacted_values(merged.get(k), &mut v) {
+            return Err(RemoteSettingsError::BadRequest(format!(
+                "Setting '{k}' contains a [REDACTED] placeholder with no existing value"
+            )));
+        }
+        if is_desktop_only_setting_key(k) {
+            if merged.get(k) != Some(&v) {
+                return Err(RemoteSettingsError::Forbidden(format!(
+                    "Setting '{k}' can only be changed on the desktop host"
+                )));
+            }
+            continue;
+        }
+        merged.insert(k.clone(), v);
+    }
+
+    put_section_value(db, section, &Value::Object(merged)).map_err(RemoteSettingsError::Internal)
+}
+
+/// Reset non-desktop-only frontend settings from a remote HTTP client,
+/// preserving `SettingsSection::Remote` and every Desktop-only key.
+pub fn reset_frontend_defaults_remote(db: &Database) -> Result<(), String> {
+    for &section in SettingsSection::FRONTEND_SECTIONS {
+        if section == SettingsSection::Remote {
+            continue;
+        }
+        let existing = get_section_value(db, section)?
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let kept: serde_json::Map<String, Value> = existing
+            .into_iter()
+            .filter(|(k, _)| is_desktop_only_setting_key(k))
+            .collect();
+        if kept.is_empty() && section != SettingsSection::Ui {
+            db.settings_delete_sections(&[section.as_str()])?;
+        } else {
+            put_section_value(db, section, &Value::Object(kept))?;
+        }
+    }
+    Ok(())
 }
 
 /// Reset all 8 frontend-visible sections back to defaults while preserving

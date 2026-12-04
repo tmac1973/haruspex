@@ -79,7 +79,7 @@ impl ChatTurnService {
         self.active.cancel(conversation_id)
     }
 
-    fn resolve_descriptor(&self) -> BackendDescriptor {
+    pub fn resolve_descriptor(&self) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
@@ -93,6 +93,18 @@ impl ChatTurnService {
         req: ChatSendTurnRequest,
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
+    ) -> Result<ChatTurnAck, String> {
+        self.send_turn_with_allowlist(req, interaction, external, None)
+    }
+
+    /// Start an asynchronous Chat turn with an optional strict tool allowlist
+    /// (used for `Role::Guest { allowed_tools }` sessions).
+    pub fn send_turn_with_allowlist(
+        &self,
+        req: ChatSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        tool_allowlist: Option<Vec<String>>,
     ) -> Result<ChatTurnAck, String> {
         let conv_id = req.conversation_id.clone();
         // Ensure conversation exists before saving the user message, avoiding
@@ -160,6 +172,9 @@ impl ChatTurnService {
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
+        }
+        if let Some(allow) = tool_allowlist {
+            cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
         cfg.steering = steering;
 

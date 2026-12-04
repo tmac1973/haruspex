@@ -214,6 +214,10 @@ pub struct AgentTurnConfig {
     pub reasoning_effort: String,
     /// Optional explicit tool definitions overriding `ToolRegistry::offered_definitions`.
     pub override_tools: Option<Vec<ToolDefinition>>,
+    /// Optional strict allowlist of permitted tool names (e.g. for `Role::Guest`).
+    pub tool_allowlist: Option<std::collections::HashSet<String>>,
+    /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
+    pub denied_tools: std::collections::HashSet<String>,
     /// Steering queue for mid-turn user injections.
     pub steering: SteeringQueue,
     /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
@@ -239,9 +243,22 @@ impl AgentTurnConfig {
             thinking_enabled: true,
             reasoning_effort: "medium".into(),
             override_tools: None,
+            tool_allowlist: None,
+            denied_tools: std::collections::HashSet::new(),
             steering: SteeringQueue::new(),
             skill_docs: std::collections::HashMap::new(),
         }
+    }
+
+    /// True if `tool_name` is allowed by both `denied_tools` and `tool_allowlist`.
+    pub fn is_tool_permitted(&self, tool_name: &str) -> bool {
+        if self.denied_tools.contains(tool_name) {
+            return false;
+        }
+        if let Some(allow) = &self.tool_allowlist {
+            return allow.contains(tool_name);
+        }
+        true
     }
 }
 

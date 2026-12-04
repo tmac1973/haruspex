@@ -45,7 +45,10 @@ export async function callRpc<T>(command: string, args?: Record<string, unknown>
 	const res = await fetch(`/api/v1/rpc/${encodeURIComponent(command)}`, {
 		method: 'POST',
 		credentials: 'same-origin',
-		headers: { 'Content-Type': 'application/json' },
+		headers: {
+			'Content-Type': 'application/json',
+			'X-Haruspex': '1'
+		},
 		body: JSON.stringify(args ?? {})
 	});
 	if (!res.ok) {

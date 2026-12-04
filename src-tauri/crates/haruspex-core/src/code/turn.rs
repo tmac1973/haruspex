@@ -115,6 +115,21 @@ impl CodeTurnService {
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
     ) -> Result<CodeTurnAck, String> {
+        self.send_turn_with_denied_tools(
+            req,
+            interaction,
+            external,
+            std::collections::HashSet::new(),
+        )
+    }
+
+    pub fn send_turn_with_denied_tools(
+        &self,
+        req: CodeSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        denied_tools: std::collections::HashSet<String>,
+    ) -> Result<CodeTurnAck, String> {
         let turn_id = format!("code-turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
@@ -134,6 +149,7 @@ impl CodeTurnService {
         if let Some(eff) = req.reasoning_effort {
             cfg.reasoning_effort = eff;
         }
+        cfg.denied_tools = denied_tools;
         cfg.steering = steering;
 
         let messages = vec![

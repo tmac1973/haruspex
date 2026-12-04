@@ -19,7 +19,7 @@ use crate::tools::{ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQ
 
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
-type PendingPrompts = Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>;
+type PendingPrompts = Arc<Mutex<HashMap<String, (String, oneshot::Sender<Result<Value, String>>)>>>;
 
 /// Manages pending web-client interactive prompts for `/api/v1/prompts/reply`.
 #[derive(Clone)]
@@ -36,13 +36,57 @@ impl WebInteractionDelegate {
         }
     }
 
-    /// Resolve a pending prompt by `prompt_id` from `POST /api/v1/prompts/reply`.
-    pub fn resolve(&self, prompt_id: &str, session_id: &str, payload: Value) -> bool {
-        let tx = self.pending.lock_or_recover().remove(prompt_id);
-        if let Some(tx) = tx {
+    /// Return the owning `session_id` recorded when `prompt_id` was issued,
+    /// without removing it (used for authorization checks before resolving).
+    pub fn prompt_session_id(&self, prompt_id: &str) -> Option<String> {
+        self.pending
+            .lock_or_recover()
+            .get(prompt_id)
+            .map(|(sid, _)| sid.clone())
+    }
+
+    /// Resolve a pending prompt by `prompt_id` from `POST /api/v1/prompts/reply`,
+    /// verifying that `role` is authorized for the prompt's real owning session.
+    pub fn resolve_for_role(
+        &self,
+        prompt_id: &str,
+        role: &crate::http_api::auth::Role,
+        payload: Value,
+    ) -> Result<bool, axum::http::StatusCode> {
+        let mut guard = self.pending.lock_or_recover();
+        let Some((real_session_id, _)) = guard.get(prompt_id) else {
+            return Ok(false);
+        };
+        if !role.can_drive_conversation(real_session_id) {
+            return Err(axum::http::StatusCode::FORBIDDEN);
+        }
+        if let Some((real_sid, tx)) = guard.remove(prompt_id) {
+            drop(guard);
             let _ = tx.send(Ok(payload));
             self.bus.publish(CoreEvent::PromptResolved {
-                session_id: session_id.to_string(),
+                session_id: real_sid,
+                prompt_id: prompt_id.to_string(),
+            });
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Resolve a pending prompt by `prompt_id` (requires matching `session_id`).
+    pub fn resolve(&self, prompt_id: &str, session_id: &str, payload: Value) -> bool {
+        let mut guard = self.pending.lock_or_recover();
+        let matches_session = guard
+            .get(prompt_id)
+            .is_some_and(|(sid, _)| sid == session_id);
+        if !matches_session {
+            return false;
+        }
+        if let Some((real_sid, tx)) = guard.remove(prompt_id) {
+            drop(guard);
+            let _ = tx.send(Ok(payload));
+            self.bus.publish(CoreEvent::PromptResolved {
+                session_id: real_sid,
                 prompt_id: prompt_id.to_string(),
             });
             true
@@ -60,7 +104,9 @@ impl WebInteractionDelegate {
     ) -> Result<Value, String> {
         let prompt_id = format!("web-prompt-{}", uuid::Uuid::new_v4());
         let (tx, rx) = oneshot::channel();
-        self.pending.lock_or_recover().insert(prompt_id.clone(), tx);
+        self.pending
+            .lock_or_recover()
+            .insert(prompt_id.clone(), (session_id.to_string(), tx));
 
         self.bus.publish(CoreEvent::PromptRequest {
             session_id: session_id.to_string(),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::context_budget::{RecallArchive, TokenCalibrationMap};
+use crate::agent::context_budget::{RecallArchive, TokenCalibrationMap, RECALL_TOOL};
 use crate::agent::deferred::{
     load_tools_definition, recall_result_definition, use_tool_definition,
 };
@@ -53,23 +53,34 @@ fn build_offered_tools(
     external_available: bool,
 ) -> Vec<ToolDefinition> {
     if let Some(explicit) = &config.override_tools {
-        return explicit.clone();
+        return explicit
+            .iter()
+            .filter(|d| config.is_tool_permitted(&d.function.name))
+            .cloned()
+            .collect();
     }
     let policy = ToolPolicy {
         tier: config.descriptor.capability_tier,
         profile: config.profile,
-        allowlist: None,
+        allowlist: config.tool_allowlist.clone(),
         loaded_families: loaded_families.clone(),
-        external_available,
+        external_available: external_available && config.tool_allowlist.is_none(),
     };
-    let mut defs = registry.offered_definitions(&policy);
-    if config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
+    let mut defs: Vec<ToolDefinition> = registry
+        .offered_definitions(&policy)
+        .into_iter()
+        .filter(|d| config.is_tool_permitted(&d.function.name))
+        .collect();
+    if config.tool_allowlist.is_none()
+        && config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
         && !registry.deferred_families().is_empty()
     {
         defs.push(load_tools_definition());
         defs.push(use_tool_definition());
     }
-    defs.push(recall_result_definition());
+    if config.tool_allowlist.is_none() || config.is_tool_permitted(RECALL_TOOL) {
+        defs.push(recall_result_definition());
+    }
     defs
 }
 

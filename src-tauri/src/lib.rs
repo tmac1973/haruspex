@@ -228,6 +228,9 @@ pub fn run() {
             python_cfg.uv_path = runtimes::uv_path()
                 .ok()
                 .or_else(haruspex_core::tools::native::python::discover_uv_binary);
+            python_cfg.command_wrapper = Some(std::sync::Arc::new(
+                command_sandbox::OsPythonCommandWrapper,
+            ));
             let core_python: std::sync::Arc<
                 dyn haruspex_core::tools::native::python::PythonSandboxRunner,
             > = std::sync::Arc::new(

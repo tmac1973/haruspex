@@ -280,6 +280,43 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
     }
 }
 
+/// True when `key` controls host-local security, trust, remote-shell access,
+/// sandbox policy, or local executable paths and therefore MUST NOT be modified
+/// over the remote HTTP API (Desktop-only).
+pub fn is_desktop_only_setting_key(key: &str) -> bool {
+    if key.starts_with("ownerApi") || key.starts_with("remoteAccess") {
+        return true;
+    }
+    if key.ends_with("BinaryPath") || key.ends_with("ExecutablePath") {
+        return true;
+    }
+    matches!(
+        key,
+        "peersEnabled"
+            | "peers"
+            | "refusedPeers"
+            | "sandboxEnabled"
+            | "sandboxApproval"
+            | "sandboxNetAccess"
+            | "sandboxTimeoutSeconds"
+            | "browserPath"
+            | "videoFfmpegPath"
+            | "videoFfprobePath"
+            | "videoMeltPath"
+            | "videoFfmpegChoice"
+            | "videoMeltChoice"
+            | "llamaServerExtraArgs"
+            | "codeAutoApprove"
+            | "codeCommandExec"
+            | "shellBinary"
+            | "shellSelection"
+            | "shellFullAccessDefault"
+            | "uvPath"
+            | "pythonPath"
+            | "ruffPath"
+    )
+}
+
 /// Partition a flat `0.2.x` `haruspex-settings` JSON object into per-section
 /// JSON objects.
 pub fn partition_legacy_app_settings(

@@ -11,7 +11,7 @@ use crate::http_api::auth::Role;
 /// True if `event` is permitted to be delivered to a client with `role`.
 pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
     match role {
-        Role::Owner => true,
+        Role::Owner { .. } => true,
         Role::Guest {
             conversation_id, ..
         } => match event {

@@ -15,8 +15,8 @@ pub mod static_spa;
 pub mod web_interaction;
 
 pub use auth::{
-    build_clear_session_cookie, build_session_cookie, AuthConfig, PeerIp, PeerTrustChecker, Role,
-    TokenRedeemer, TokenValidator,
+    build_clear_session_cookie, build_session_cookie, cross_site, AuthConfig, OwnerScopes, PeerIp,
+    PeerTrustChecker, Role, TokenRedeemer, TokenValidator, CSRF_HEADER,
 };
 pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};

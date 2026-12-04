@@ -104,9 +104,17 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            let safe_root = match crate::tools::native::fs::validate_remote_workdir(&a.root) {
+                Ok(p) => p.to_string_lossy().into_owned(),
+                Err(msg) => {
+                    return Some(
+                        redacted_error(&state.core, StatusCode::FORBIDDEN, &msg).into_response(),
+                    )
+                }
+            };
             let loc = CodeLocation {
                 wsl_distro: a.wsl_distro,
-                root: a.root,
+                root: safe_root,
             };
             match db.create_code_session_at(&loc, a.backend.as_deref(), a.effort.as_deref()) {
                 Ok(v) => ok_json(v),
@@ -135,9 +143,17 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            let safe_root = match crate::tools::native::fs::validate_remote_workdir(&a.root) {
+                Ok(p) => p.to_string_lossy().into_owned(),
+                Err(msg) => {
+                    return Some(
+                        redacted_error(&state.core, StatusCode::FORBIDDEN, &msg).into_response(),
+                    )
+                }
+            };
             let loc = CodeLocation {
                 wsl_distro: a.wsl_distro,
-                root: a.root,
+                root: safe_root,
             };
             match db.set_code_session_location(&a.id, &loc) {
                 Ok(v) => ok_json(v),
@@ -179,11 +195,29 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 return Some(err_500(state, "Code turn service is not configured"));
             };
             let inner = args.get("req").cloned().unwrap_or(args);
-            let req: CodeSendTurnRequest = match serde_json::from_value(inner) {
+            let mut req: CodeSendTurnRequest = match serde_json::from_value(inner) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match code_svc.send_turn(req, Some(Arc::new(state.web_interaction.clone())), None) {
+            match crate::tools::native::fs::validate_remote_workdir(&req.repo_root) {
+                Ok(p) => req.repo_root = p.to_string_lossy().into_owned(),
+                Err(msg) => {
+                    return Some(
+                        redacted_error(&state.core, StatusCode::FORBIDDEN, &msg).into_response(),
+                    )
+                }
+            }
+            let mut denied = std::collections::HashSet::new();
+            if !crate::http_api::rpc_shell::is_remote_shell_allowed(state) {
+                // Prevent Code turns from bypassing the remote-shell gate via `run_command`.
+                denied.insert("run_command".to_string());
+            }
+            match code_svc.send_turn_with_denied_tools(
+                req,
+                Some(Arc::new(state.web_interaction.clone())),
+                None,
+                denied,
+            ) {
                 Ok(ack) => ok_json(ack),
                 Err(e) => err_500(state, &e),
             }

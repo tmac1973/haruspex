@@ -23,35 +23,129 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// Resolve a path cleanly even when the final component(s) do not yet exist:
+/// canonicalize the nearest existing ancestor so symlinks anywhere in the
+/// prefix (e.g. `ws/link/new.txt` where `link -> ~/.ssh`) are followed before
+/// checking workspace containment.
+fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return Ok(canon);
+    }
+    let normalized = normalize_lexical(path);
+    let mut existing = normalized.as_path();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return Err(format!("Error: cannot resolve path '{}'", path.display()));
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return Err(format!("Error: cannot resolve path '{}'", path.display()));
+        };
+        existing = parent;
+    }
+    let mut resolved = std::fs::canonicalize(existing)
+        .map_err(|e| format!("Error canonicalizing '{}': {e}", existing.display()))?;
+    for seg in tail.into_iter().rev() {
+        resolved.push(seg);
+    }
+    Ok(resolved)
+}
+
+/// Validate a remote-supplied `workdir` or `repo_root` so HTTP callers cannot
+/// point workspace tools at filesystem roots (`/`, `C:\`) or sensitive host dirs.
+pub fn validate_remote_workdir(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Error: working directory must not be empty".into());
+    }
+    let candidate = PathBuf::from(trimmed);
+    let canon = std::fs::canonicalize(&candidate)
+        .map_err(|e| format!("Error: working directory '{}' is invalid: {e}", trimmed))?;
+    if !canon.is_dir() {
+        return Err(format!(
+            "Error: working directory '{}' is not a directory",
+            trimmed
+        ));
+    }
+    // Reject filesystem roots (`/`, `C:\`).
+    if canon.parent().is_none() {
+        return Err("Error: filesystem root cannot be used as a remote working directory".into());
+    }
+    #[cfg(unix)]
+    {
+        for blocked in [
+            "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/sbin", "/usr", "/var",
+        ] {
+            let bp = Path::new(blocked);
+            if canon == bp || canon.starts_with(bp) {
+                return Err(format!(
+                    "Error: system directory '{}' cannot be used as a remote working directory",
+                    trimmed
+                ));
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
+        let canon_home = std::fs::canonicalize(&home).unwrap_or(home);
+        if canon == canon_home {
+            return Err(
+                "Error: user home root cannot be used directly as a remote working directory; pick a project subfolder".into(),
+            );
+        }
+        for secret_dir in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            ".kube",
+            ".docker",
+            ".config/gcloud",
+        ] {
+            let sp = canon_home.join(secret_dir);
+            if canon == sp || canon.starts_with(&sp) {
+                return Err(format!(
+                    "Error: sensitive directory '{}' cannot be used as a working directory",
+                    secret_dir
+                ));
+            }
+        }
+    }
+    Ok(canon)
+}
+
 fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("Error: 'path' must not be empty".into());
     }
-    let candidate = PathBuf::from(raw);
-    if let Some(base) = workdir {
-        let canon_base = std::fs::canonicalize(base).unwrap_or_else(|_| normalize_lexical(base));
-        let joined = if candidate.is_absolute() {
-            candidate
-        } else {
-            canon_base.join(candidate)
-        };
-        let resolved =
-            std::fs::canonicalize(&joined).unwrap_or_else(|_| normalize_lexical(&joined));
-        if !resolved.starts_with(&canon_base) {
-            return Err(format!(
-                "Error: path '{}' escapes the workspace root '{}'",
-                raw,
-                canon_base.display()
-            ));
-        }
-        Ok(resolved)
-    } else if candidate.is_absolute() {
-        Ok(candidate)
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(candidate))
-            .map_err(|e| format!("Error resolving working directory: {e}"))
+    let Some(base) = workdir else {
+        return Err(
+            "Error: a working directory must be configured before filesystem tools can access files"
+                .into(),
+        );
+    };
+    let canon_base = std::fs::canonicalize(base)
+        .map_err(|e| format!("Error: workspace root '{}' is invalid: {e}", base.display()))?;
+    if canon_base.parent().is_none() {
+        return Err("Error: filesystem root cannot be used as a workspace root".into());
     }
+    let candidate = PathBuf::from(raw);
+    let joined = if candidate.is_absolute() {
+        candidate
+    } else {
+        canon_base.join(candidate)
+    };
+    let resolved = resolve_with_existing_ancestor(&joined)?;
+    if !resolved.starts_with(&canon_base) {
+        return Err(format!(
+            "Error: path '{}' escapes the workspace root '{}'",
+            raw,
+            canon_base.display()
+        ));
+    }
+    Ok(resolved)
 }
 
 pub struct FsReadTextTool;
@@ -355,6 +449,41 @@ mod tests {
             .execute(json!({ "path": "../../../etc/passwd" }), &ctx)
             .await;
         assert!(escape.is_error);
+
+        // No workdir -> refused even for absolute paths.
+        let mut no_wd_ctx = ctx_for(&dir);
+        no_wd_ctx.workdir = None;
+        let no_wd = FsReadTextTool
+            .execute(
+                json!({ "path": dir.join("notes.txt").to_string_lossy() }),
+                &no_wd_ctx,
+            )
+            .await;
+        assert!(
+            no_wd.is_error,
+            "fs tool must fail closed when workdir is None"
+        );
+
+        // Symlink inside workspace pointing outside -> writing a non-existent child is blocked.
+        #[cfg(unix)]
+        {
+            let outside = std::env::temp_dir().join(format!("hsp-fs-out-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&outside).unwrap();
+            let link_path = dir.join("escape-link");
+            std::os::unix::fs::symlink(&outside, &link_path).unwrap();
+            let sym_write = FsWriteTextTool
+                .execute(
+                    json!({ "path": "escape-link/pwned.txt", "content": "nope" }),
+                    &ctx,
+                )
+                .await;
+            assert!(
+                sym_write.is_error,
+                "writing through symlink to outside dir must be rejected"
+            );
+            assert!(!outside.join("pwned.txt").exists());
+            let _ = std::fs::remove_dir_all(&outside);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

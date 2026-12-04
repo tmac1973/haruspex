@@ -191,13 +191,65 @@ fn bad_args(err: impl std::fmt::Display) -> axum::response::Response {
         .into_response()
 }
 
+fn forbidden_msg(msg: impl Into<String>) -> axum::response::Response {
+    (StatusCode::FORBIDDEN, Json(json!({ "error": msg.into() }))).into_response()
+}
+
 #[allow(clippy::result_large_err)]
-fn require_owner(role: &Role) -> Result<(), axum::response::Response> {
-    if role.is_owner() {
+fn require_owner_read(role: &Role) -> Result<(), axum::response::Response> {
+    if role.can_read() {
         Ok(())
     } else {
         Err(forbidden())
     }
+}
+
+#[allow(clippy::result_large_err)]
+fn require_owner_drive(role: &Role) -> Result<(), axum::response::Response> {
+    if role.can_drive() {
+        Ok(())
+    } else {
+        Err(forbidden_msg("Drive scope required"))
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn require_owner_settings(role: &Role) -> Result<(), axum::response::Response> {
+    if role.can_write_settings() {
+        Ok(())
+    } else {
+        Err(forbidden_msg("Settings scope required"))
+    }
+}
+
+fn is_read_only_owner_rpc(cmd: &str) -> bool {
+    matches!(
+        cmd,
+        "db_home_cards_list"
+            | "db_recent_runs_list"
+            | "db_list_jobs"
+            | "db_get_job"
+            | "db_list_due_jobs"
+            | "db_list_job_runs"
+            | "db_get_job_run"
+            | "db_email_requests_list"
+            | "db_email_requests_open"
+            | "db_github_requests_list"
+            | "db_github_requests_open"
+            | "notebook_list"
+            | "notebook_get"
+            | "notebook_card_get"
+            | "notebook_rows_get"
+            | "notebook_card_history"
+            | "notebook_card_revision"
+            | "notebook_search_keyword"
+            | "notebook_search"
+            | "notebook_trash_list"
+            | "notebook_link_status_get"
+            | "notebook_conversation"
+            | "code_session_list"
+            | "code_session_load"
+    )
 }
 
 /// Dispatch `POST /api/v1/rpc/{cmd}` with strict Owner/Guest RBAC enforcement.
@@ -227,17 +279,26 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !role.can_access_conversation(&parsed.conversation_id) {
+            if !role.can_drive_conversation(&parsed.conversation_id) {
                 return forbidden();
             }
+            let validated_workdir = if role.is_owner() {
+                match parsed.workdir.as_deref() {
+                    Some(raw) if !raw.trim().is_empty() => {
+                        match crate::tools::native::fs::validate_remote_workdir(raw) {
+                            Ok(canon) => Some(canon.to_string_lossy().into_owned()),
+                            Err(msg) => return forbidden_msg(msg),
+                        }
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let req = ChatSendTurnRequest {
                 conversation_id: parsed.conversation_id,
                 content: parsed.content,
-                workdir: if role.is_owner() {
-                    parsed.workdir
-                } else {
-                    None
-                },
+                workdir: validated_workdir,
                 thinking_enabled: parsed.thinking_enabled,
                 reasoning_effort: parsed.reasoning_effort,
                 custom_instructions: if role.is_owner() {
@@ -246,10 +307,13 @@ pub async fn handle_rpc(
                     None
                 },
             };
-            match state
-                .chat
-                .send_turn(req, Some(Arc::new(state.web_interaction.clone())), None)
-            {
+            let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
+            match state.chat.send_turn_with_allowlist(
+                req,
+                Some(Arc::new(state.web_interaction.clone())),
+                None,
+                allowlist,
+            ) {
                 Ok(ack) => (StatusCode::OK, Json(json!(ack))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -260,7 +324,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !role.can_access_conversation(&parsed.conversation_id) {
+            if !role.can_drive_conversation(&parsed.conversation_id) {
                 return forbidden();
             }
             let cancelled = state.chat.cancel_turn(&parsed.conversation_id);
@@ -271,7 +335,7 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !role.can_access_conversation(&parsed.conversation_id) {
+            if !role.can_drive_conversation(&parsed.conversation_id) {
                 return forbidden();
             }
             let steered = state
@@ -297,20 +361,20 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !role.is_owner() && !role.can_access_conversation(&parsed.session_id) {
-                return forbidden();
+            let _ = &parsed.session_id;
+            match state
+                .web_interaction
+                .resolve_for_role(&parsed.prompt_id, &role, parsed.payload)
+            {
+                Ok(ok) => (StatusCode::OK, Json(json!(ok))).into_response(),
+                Err(StatusCode::FORBIDDEN) => forbidden(),
+                Err(code) => (code, Json(json!({ "error": "Forbidden" }))).into_response(),
             }
-            let ok = state.web_interaction.resolve(
-                &parsed.prompt_id,
-                &parsed.session_id,
-                parsed.payload,
-            );
-            (StatusCode::OK, Json(json!(ok))).into_response()
         }
 
         // --- Owner-only RPC commands ---
         "home_snapshot" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             match build_home_snapshot(&state.core.db) {
@@ -320,7 +384,7 @@ pub async fn handle_rpc(
             }
         }
         "db_list_conversations" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             match state.core.db.list_conversations() {
@@ -330,7 +394,7 @@ pub async fn handle_rpc(
             }
         }
         "db_create_conversation" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbCreateConvArgs = match serde_json::from_value(args) {
@@ -344,7 +408,7 @@ pub async fn handle_rpc(
             }
         }
         "db_delete_conversation" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbIdArgs = match serde_json::from_value(args) {
@@ -358,7 +422,7 @@ pub async fn handle_rpc(
             }
         }
         "db_search_conversations" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             let parsed: DbSearchArgs = match serde_json::from_value(args) {
@@ -372,7 +436,7 @@ pub async fn handle_rpc(
             }
         }
         "db_save_message" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbSaveMessageArgs = match serde_json::from_value(args) {
@@ -393,7 +457,7 @@ pub async fn handle_rpc(
             }
         }
         "db_rename_conversation" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbCreateConvArgs = match serde_json::from_value(args) {
@@ -407,7 +471,7 @@ pub async fn handle_rpc(
             }
         }
         "db_replace_messages" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbReplaceMessagesArgs = match serde_json::from_value(args) {
@@ -425,7 +489,7 @@ pub async fn handle_rpc(
             }
         }
         "db_truncate_messages" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbTruncateMessagesArgs = match serde_json::from_value(args) {
@@ -443,7 +507,7 @@ pub async fn handle_rpc(
             }
         }
         "db_update_last_message_steps" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbUpdateLastMessageStepsArgs = match serde_json::from_value(args) {
@@ -461,7 +525,7 @@ pub async fn handle_rpc(
             }
         }
         "db_clear_all_conversations" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             match state.core.db.clear_all_conversations() {
@@ -471,7 +535,7 @@ pub async fn handle_rpc(
             }
         }
         "db_set_conversation_unread" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbSetUnreadArgs = match serde_json::from_value(args) {
@@ -489,17 +553,25 @@ pub async fn handle_rpc(
             }
         }
         "db_set_conversation_working_dir" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: DbSetWorkdirArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
+            let safe_path = if parsed.path.trim().is_empty() {
+                String::new()
+            } else {
+                match crate::tools::native::fs::validate_remote_workdir(&parsed.path) {
+                    Ok(canon) => canon.to_string_lossy().into_owned(),
+                    Err(msg) => return forbidden_msg(msg),
+                }
+            };
             match state
                 .core
                 .db
-                .set_conversation_working_dir(&parsed.id, &parsed.path)
+                .set_conversation_working_dir(&parsed.id, &safe_path)
             {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
@@ -507,7 +579,7 @@ pub async fn handle_rpc(
             }
         }
         "chat_compact" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: ConvIdArgs = match serde_json::from_value(args) {
@@ -525,7 +597,7 @@ pub async fn handle_rpc(
             }
         }
         "jobs_run_now" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: JobsRunNowArgs = match serde_json::from_value(args) {
@@ -538,7 +610,7 @@ pub async fn handle_rpc(
             }
         }
         "jobs_cancel_run" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
             let parsed: JobsCancelRunArgs = match serde_json::from_value(args) {
@@ -549,13 +621,13 @@ pub async fn handle_rpc(
             (StatusCode::OK, Json(json!(ok))).into_response()
         }
         "jobs_active_runs" | "jobs_list_active" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             (StatusCode::OK, Json(json!(state.jobs.list_active()))).into_response()
         }
         "settings_get_all" | "settings_load_all" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             match crate::settings::load_all_frontend(&state.core.db) {
@@ -569,24 +641,37 @@ pub async fn handle_rpc(
             }
         }
         "settings_reset_defaults" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_settings(&role) {
                 return resp;
             }
-            match crate::settings::reset_frontend_defaults(&state.core.db) {
+            match crate::settings::reset_frontend_defaults_remote(&state.core.db) {
                 Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
         }
         "core_run_python" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
-            let req: crate::tools::native::python::PythonExecutionRequest =
+            if !crate::http_api::rpc_shell::is_remote_shell_allowed(&state) {
+                return forbidden_msg(
+                    "Remote code execution is disabled on this host. Enable remote shell access in Settings → Remote control.",
+                );
+            }
+            let mut req: crate::tools::native::python::PythonExecutionRequest =
                 match serde_json::from_value(args) {
                     Ok(v) => v,
                     Err(e) => return bad_args(e),
                 };
+            if let Some(raw_wd) = req.workdir.as_deref() {
+                if !raw_wd.trim().is_empty() {
+                    match crate::tools::native::fs::validate_remote_workdir(raw_wd) {
+                        Ok(canon) => req.workdir = Some(canon.to_string_lossy().into_owned()),
+                        Err(msg) => return forbidden_msg(msg),
+                    }
+                }
+            }
             match state.core.run_python(req).await {
                 Ok(res) => (StatusCode::OK, Json(json!(res))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
@@ -594,8 +679,13 @@ pub async fn handle_rpc(
             }
         }
         "core_reset_python" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_drive(&role) {
                 return resp;
+            }
+            if !crate::http_api::rpc_shell::is_remote_shell_allowed(&state) {
+                return forbidden_msg(
+                    "Remote code execution is disabled on this host. Enable remote shell access in Settings → Remote control.",
+                );
             }
             let parsed: SessionIdArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
@@ -608,7 +698,7 @@ pub async fn handle_rpc(
             }
         }
         "settings_get_section" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
             let parsed: SettingsSectionArgs = match serde_json::from_value(args) {
@@ -634,21 +724,18 @@ pub async fn handle_rpc(
             }
         }
         "settings_update_section" => {
-            if let Err(resp) = require_owner(&role) {
+            if let Err(resp) = require_owner_settings(&role) {
                 return resp;
             }
             let parsed: SettingsUpdateArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            if !parsed.section.is_frontend() {
-                return forbidden();
-            }
-            if !parsed.value.is_object() {
-                return bad_args("settings section payload must be a JSON object");
-            }
-            match crate::settings::put_section_value(&state.core.db, parsed.section, &parsed.value)
-            {
+            match crate::settings::put_section_value_remote(
+                &state.core.db,
+                parsed.section,
+                &parsed.value,
+            ) {
                 Ok(()) => {
                     let _ = state
                         .core
@@ -658,12 +745,23 @@ pub async fn handle_rpc(
                         });
                     (StatusCode::OK, Json(json!(null))).into_response()
                 }
-                Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
+                Err(crate::settings::RemoteSettingsError::Forbidden(msg)) => forbidden_msg(msg),
+                Err(crate::settings::RemoteSettingsError::BadRequest(msg)) => {
+                    redacted_error(&state.core, StatusCode::BAD_REQUEST, &msg).into_response()
+                }
+                Err(crate::settings::RemoteSettingsError::Internal(msg)) => {
+                    redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &msg)
+                        .into_response()
+                }
             }
         }
         _ => {
-            if !role.is_owner() {
-                return forbidden();
+            if is_read_only_owner_rpc(cmd.as_str()) {
+                if let Err(resp) = require_owner_read(&role) {
+                    return resp;
+                }
+            } else if let Err(resp) = require_owner_drive(&role) {
+                return resp;
             }
             if let Some(resp) =
                 crate::http_api::rpc_jobs::dispatch(&state, cmd.as_str(), args.clone())

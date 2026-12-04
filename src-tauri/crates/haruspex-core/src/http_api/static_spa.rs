@@ -76,6 +76,12 @@ pub async fn serve_spa_request(spa_dir: &Path, uri: Uri) -> impl IntoResponse {
                 [
                     (header::CONTENT_TYPE, ct.to_string()),
                     (header::CACHE_CONTROL, cache.to_string()),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+                    (header::X_FRAME_OPTIONS, "DENY".to_string()),
+                    (
+                        header::HeaderName::from_static("content-security-policy"),
+                        "frame-ancestors 'none'".to_string(),
+                    ),
                 ],
                 bytes,
             )

@@ -54,7 +54,10 @@ export async function authenticateRemoteToken(token: string): Promise<boolean> {
 		const res = await fetch('/api/v1/auth/session', {
 			method: 'POST',
 			credentials: 'same-origin',
-			headers: { 'Content-Type': 'application/json' },
+			headers: {
+				'Content-Type': 'application/json',
+				'X-Haruspex': '1'
+			},
 			body: JSON.stringify({ token: trimmed })
 		});
 		if (!res.ok) {
@@ -105,7 +108,10 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 		}
 	}
 	try {
-		const res = await fetch('/api/v1/session', { credentials: 'same-origin' });
+		const res = await fetch('/api/v1/session', {
+			credentials: 'same-origin',
+			headers: { 'X-Haruspex': '1' }
+		});
 		if (!res.ok) {
 			roleState = { status: 'unauthenticated', error: null };
 			return roleState;
@@ -121,9 +127,11 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 
 export async function logoutRemoteSession(): Promise<void> {
 	if (isTauriRuntime()) return;
-	await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(
-		() => {}
-	);
+	await fetch('/api/v1/auth/logout', {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'X-Haruspex': '1' }
+	}).catch(() => {});
 	roleState = { status: 'unauthenticated', error: null };
 }
 

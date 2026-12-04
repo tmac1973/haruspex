@@ -40,7 +40,7 @@ pub async fn get_media(
 ) -> impl IntoResponse {
     let role = match state
         .auth
-        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+        .authenticate_request_opts(&headers, peer_ip.map(|e| e.0 .0), false)
     {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
@@ -71,6 +71,7 @@ pub async fn get_media(
             [
                 (header::CONTENT_TYPE, content_type),
                 (header::CACHE_CONTROL, "private, max-age=300".to_string()),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
             ],
             bytes,
         )

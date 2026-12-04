@@ -111,8 +111,25 @@ struct AuthSessionBody {
 
 async fn auth_create_session(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
     Json(body): Json<AuthSessionBody>,
 ) -> impl IntoResponse {
+    if crate::http_api::auth::cross_site(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-site requests are refused" })),
+        )
+            .into_response();
+    }
+    let ip = peer_ip.map(|e| e.0 .0);
+    if state.auth.is_throttled(ip) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many failed attempts; wait a minute" })),
+        )
+            .into_response();
+    }
     let token = body.token.trim();
     match state.auth.redeem_or_authenticate(token) {
         Some((session_token, role)) => {
@@ -124,15 +141,25 @@ async fn auth_create_session(
             )
                 .into_response()
         }
-        None => (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "Invalid token" })),
-        )
-            .into_response(),
+        None => {
+            state.auth.record_auth_failure(ip);
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Invalid token" })),
+            )
+                .into_response()
+        }
     }
 }
 
-async fn auth_logout(State(state): State<HttpApiState>) -> impl IntoResponse {
+async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    if crate::http_api::auth::cross_site(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-site requests are refused" })),
+        )
+            .into_response();
+    }
     let cookie = build_clear_session_cookie(state.secure_cookies);
     (
         StatusCode::OK,
@@ -251,7 +278,7 @@ async fn chat_send(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.conversation_id) {
+    if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
     let req = ChatSendTurnRequest {
@@ -262,11 +289,14 @@ async fn chat_send(
         reasoning_effort: None,
         custom_instructions: None,
     };
+    let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
     // Web turns ALWAYS use WebInteractionDelegate and NEVER touch Desktop ExternalToolDelegate.
-    match state
-        .chat
-        .send_turn(req, Some(Arc::new(state.web_interaction.clone())), None)
-    {
+    match state.chat.send_turn_with_allowlist(
+        req,
+        Some(Arc::new(state.web_interaction.clone())),
+        None,
+        allowlist,
+    ) {
         Ok(ack) => (StatusCode::OK, Json(json!(ack))).into_response(),
         Err(e) => {
             redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
@@ -293,7 +323,7 @@ async fn chat_cancel(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.conversation_id) {
+    if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
     let cancelled = state.chat.cancel_turn(&body.conversation_id);
@@ -304,6 +334,8 @@ async fn chat_cancel(
 #[serde(rename_all = "camelCase")]
 struct PromptReplyBody {
     prompt_id: String,
+    #[serde(default)]
+    #[allow(dead_code)]
     session_id: String,
     payload: Value,
 }
@@ -321,13 +353,13 @@ async fn prompt_reply(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.session_id) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
-    }
-    let ok = state
+    match state
         .web_interaction
-        .resolve(&body.prompt_id, &body.session_id, body.payload);
-    (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response()
+        .resolve_for_role(&body.prompt_id, &role, body.payload)
+    {
+        Ok(ok) => (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response(),
+        Err(code) => (code, Json(json!({ "error": "Forbidden" }))).into_response(),
+    }
 }
 
 async fn list_jobs(
@@ -370,10 +402,10 @@ async fn run_job(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_drive() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Drive scope required" })),
         )
             .into_response();
     }
@@ -421,7 +453,10 @@ pub struct PeerTurnRequest {
     pub prompt: String,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    pub descriptor: crate::inference::BackendDescriptor,
+    /// Ignored for security: `peer_turn` always uses the host's configured
+    /// inference backend rather than an arbitrary caller-supplied URL (SSRF).
+    #[serde(default)]
+    pub descriptor: Option<crate::inference::BackendDescriptor>,
 }
 
 /// Direct 2-hop Rust↔Rust peer turn endpoint (no WebView hops).
@@ -438,17 +473,18 @@ async fn peer_turn(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_drive() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner/peer role required" })),
+            Json(json!({ "error": "Owner Drive scope required" })),
         )
             .into_response();
     }
+    let host_descriptor = state.chat.resolve_descriptor();
     let mut cfg = AgentTurnConfig::new(
         format!("peer-{}", uuid::Uuid::new_v4()),
         format!("peer-turn-{}", uuid::Uuid::new_v4()),
-        body.descriptor,
+        host_descriptor,
     );
     cfg.max_iterations = 4;
     let sys = body
@@ -480,7 +516,7 @@ async fn sse_events(
 ) -> impl IntoResponse {
     let role = match state
         .auth
-        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+        .authenticate_request_opts(&headers, peer_ip.map(|e| e.0 .0), false)
     {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),

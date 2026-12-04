@@ -7,6 +7,7 @@ pub mod fs;
 pub mod interaction;
 pub mod notebooks;
 pub mod python;
+pub mod python_proxy;
 pub mod web;
 
 use std::sync::Arc;

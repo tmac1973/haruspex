@@ -222,14 +222,10 @@ pub fn owner_clients_list(api: tauri::State<'_, OwnerApi>) -> Result<Vec<OwnerCl
 #[tauri::command]
 pub fn owner_client_create(
     api: tauri::State<'_, OwnerApi>,
-    auth: tauri::State<'_, haruspex_core::http_api::AuthConfig>,
     name: String,
     scopes: Vec<Scope>,
 ) -> Result<CreatedOwnerClient, String> {
-    let created = create_client(&api, &name, &scopes)?;
-    auth.add_owner_token(created.token.clone());
-    auth.add_owner_token(created.pair_code.clone());
-    Ok(created)
+    create_client(&api, &name, &scopes)
 }
 
 fn create_client(
@@ -251,13 +247,9 @@ fn create_client(
 #[tauri::command]
 pub fn owner_client_pair(
     api: tauri::State<'_, OwnerApi>,
-    auth: tauri::State<'_, haruspex_core::http_api::AuthConfig>,
     id: String,
 ) -> Result<CreatedOwnerClient, String> {
-    let created = pair_client(&api, &id)?;
-    auth.add_owner_token(created.token.clone());
-    auth.add_owner_token(created.pair_code.clone());
-    Ok(created)
+    pair_client(&api, &id)
 }
 
 fn pair_client(api: &OwnerApi, id: &str) -> Result<CreatedOwnerClient, String> {

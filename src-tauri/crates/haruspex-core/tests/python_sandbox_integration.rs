@@ -26,6 +26,7 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
                 workdir: None,
                 timeout_secs: Some(10),
                 allow_network: false,
+                net_mode: None,
             },
             &redactor,
             CancellationToken::new(),
@@ -46,6 +47,7 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
                 workdir: None,
                 timeout_secs: Some(10),
                 allow_network: false,
+                net_mode: None,
             },
             &redactor,
             CancellationToken::new(),
@@ -64,6 +66,7 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
                 workdir: None,
                 timeout_secs: Some(1),
                 allow_network: false,
+                net_mode: None,
             },
             &redactor,
             CancellationToken::new(),
@@ -81,6 +84,7 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
                 workdir: None,
                 timeout_secs: Some(15),
                 allow_network: false,
+                net_mode: None,
             },
             &redactor,
             CancellationToken::new(),
@@ -97,6 +101,48 @@ async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_
         assert!(mpl_res.image_data_urls[0].starts_with("data:image/png;base64,"));
     }
 
-    // 5. Reset cleans scratch dir.
+    // 5. Large stdout is bounded without buffering gigabytes.
+    let big_res = runner
+        .run(
+            PythonExecutionRequest {
+                session_id: "sess-1".into(),
+                code: "print('A' * 400000)".into(),
+                workdir: None,
+                timeout_secs: Some(10),
+                allow_network: false,
+                net_mode: None,
+            },
+            &redactor,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(big_res.ok);
+    assert!(big_res.stdout.contains("[truncated at"));
+
+    // 6. Internet mode routes HTTP through policy proxy and blocks loopback 127.0.0.1.
+    let loopback_res = runner
+        .run(
+            PythonExecutionRequest {
+                session_id: "sess-1".into(),
+                code: "import urllib.request, urllib.error\ntry:\n    urllib.request.urlopen('http://127.0.0.1:8788/', timeout=3)\n    print('ALLOWED')\nexcept urllib.error.HTTPError as e:\n    print('HTTP_ERR', e.code)\nexcept Exception as e:\n    print('ERR', type(e).__name__)\n".into(),
+                workdir: None,
+                timeout_secs: Some(10),
+                allow_network: true,
+                net_mode: Some("internet".into()),
+            },
+            &redactor,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(loopback_res.ok, "stderr: {}", loopback_res.stderr);
+    assert!(
+        !loopback_res.stdout.contains("ALLOWED"),
+        "loopback must be blocked in internet mode, got: {}",
+        loopback_res.stdout
+    );
+
+    // 7. Reset cleans scratch dir.
     runner.reset_session("sess-1").await.unwrap();
 }
