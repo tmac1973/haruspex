@@ -77,6 +77,17 @@ fn gate_call(
     if !hosted && !config.is_in_override_tools(name) && !is_forced_final {
         return refuse();
     }
+    // A camera tool runs only for a model the cameras may be shown to,
+    // whoever offered it (`_cameraGate.ts` makes the same check).
+    if name.starts_with("camera_") {
+        if let Some(why) = exec_ctx
+            .db
+            .as_deref()
+            .and_then(|db| crate::camera::camera_access_refusal(db, &config.descriptor))
+        {
+            return CallGate::Refuse(format!("Error: {why}"));
+        }
+    }
     if config.record_only_tools || (is_forced_final && !hosted && !registry.has_tool(name)) {
         return CallGate::Record;
     }
@@ -386,4 +397,111 @@ pub async fn execute_tool_batch(
     }
 
     calls.len() as u32
+}
+
+#[cfg(test)]
+mod camera_gate_tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::events::EventBus;
+    use crate::inference::{BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode};
+    use crate::secrets::SecretRedactor;
+    use crate::settings::{put_section_value, SettingsSection};
+    use crate::tools::native::default_tool_registry;
+    use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService, ToolModeProfile};
+    use serde_json::json;
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    fn config(kind: BackendKind, base_url: &str) -> AgentTurnConfig {
+        AgentTurnConfig::new(
+            "s",
+            "t",
+            BackendDescriptor {
+                kind,
+                capability_tier: ModelCapabilityTier::Medium,
+                base_url: base_url.into(),
+                api_key: None,
+                api_key_error: None,
+                model_id: "m".into(),
+                calibration_key: None,
+                context_size: 8192,
+                vision: false,
+                qwen_tuning: false,
+                sampling_family: None,
+                discovered_sampling: None,
+                reasoning_mode: ReasoningMode::None,
+                reasoning_supported: false,
+                reasoning_effort: None,
+                allow_parallel: true,
+                parallel_slots: None,
+                lane_model: None,
+            },
+        )
+    }
+
+    fn exec_ctx(db: Arc<Database>) -> ToolExecContext {
+        ToolExecContext {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            profile: ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: None,
+            interaction: Arc::new(HeadlessInteractionDelegate),
+            external: None,
+            screen: Arc::new(NoopScreenCaptureService),
+            db: Some(db),
+            bus: EventBus::default(),
+            redactor: SecretRedactor::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    fn refusal(gate: CallGate) -> Option<String> {
+        match gate {
+            CallGate::Refuse(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_camera_tool_runs_only_for_a_model_the_cameras_may_be_shown_to() {
+        let db = Arc::new(Database::open_in_memory());
+        let registry = default_tool_registry();
+        let ctx = exec_ctx(db.clone());
+        let gate = |config: &AgentTurnConfig| gate_call(config, &registry, &ctx, "camera_log");
+        let local = config(BackendKind::Local, "http://127.0.0.1:8765");
+        let server = config(BackendKind::Remote, "http://compute:3000/v1");
+
+        assert_eq!(
+            refusal(gate(&local)).as_deref(),
+            Some("Error: No cameras are set up. Add one in Settings → Cameras.")
+        );
+        let cameras = json!([{ "id": "porch", "name": "Porch", "permission": "allow" }]);
+        put_section_value(
+            &db,
+            SettingsSection::Cameras,
+            &json!({ "cameras": cameras }),
+        )
+        .unwrap();
+        assert!(matches!(gate(&local), CallGate::Run));
+        assert_eq!(
+            refusal(gate(&server)),
+            Some(format!("Error: {}", crate::camera::NOT_LOCAL))
+        );
+        // A tool with another name is not held to the camera rule.
+        assert!(refusal(gate_call(&server, &registry, &ctx, "notebook_list")).is_none());
+
+        put_section_value(
+            &db,
+            SettingsSection::Cameras,
+            &json!({ "cameras": cameras, "cameraTrustedServers": ["http://compute:3000/v1"] }),
+        )
+        .unwrap();
+        assert!(matches!(gate(&server), CallGate::Run));
+        let cloud = config(BackendKind::Openrouter, "https://openrouter.ai/api/v1");
+        assert!(refusal(gate(&cloud)).is_some());
+    }
 }

@@ -7,11 +7,6 @@ mod common;
 
 use serde_json::{json, Value};
 
-use haruspex_core::db::NewCameraEvent;
-use haruspex_core::inference::BackendKind;
-use haruspex_core::settings::{put_section_value, SettingsSection};
-use haruspex_core::time_util::now_ms;
-
 use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
 
 async fn harness(script: Vec<Reply>, fallback: Reply) -> Harness {
@@ -144,71 +139,6 @@ async fn video_sequence_fails_when_no_video_was_produced() {
         run.error
     );
     assert!(!ws.join("video_sequence/sequence.mp4").exists());
-}
-
-fn add_cameras(h: &Harness) {
-    put_section_value(
-        &h.db,
-        SettingsSection::Cameras,
-        &json!({ "cameras": [
-            { "id": "porch", "name": "Porch", "permission": "allow" },
-            { "id": "nursery", "name": "Nursery", "permission": "ask" }
-        ]}),
-    )
-    .unwrap();
-}
-
-fn log_event(h: &Harness, camera_id: &str, caption: &str) {
-    let now = now_ms();
-    let id =
-        h.db.insert_camera_event(&NewCameraEvent {
-            camera_id: camera_id.into(),
-            started_at: now - 60_000,
-            ended_at: now - 50_000,
-            trigger: "motion".into(),
-            level_db: -35.0,
-            transcript: String::new(),
-        })
-        .unwrap();
-    h.db.set_camera_event_caption(id, Some(caption)).unwrap();
-}
-
-#[tokio::test]
-async fn camera_digest_shows_a_model_only_the_cameras_set_to_allow() {
-    let h = harness(vec![], Reply::Echo).await;
-    let mut local = h.descriptor.clone();
-    local.kind = BackendKind::Local;
-    h.runner.set_test_descriptor(Some(local));
-    add_cameras(&h);
-    log_event(&h, "porch", "DELIVERY_AT_THE_DOOR");
-    log_event(&h, "nursery", "BABY_ASLEEP");
-    let job_id = make_job(&h.db, "camera_digest", None, None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    assert!(h.llm.was_asked("DELIVERY_AT_THE_DOOR"));
-    assert!(
-        !h.llm.was_asked("BABY_ASLEEP"),
-        "a camera set to Ask is never read by a job"
-    );
-}
-
-#[tokio::test]
-async fn camera_digest_refuses_a_model_that_is_not_local() {
-    let h = harness(vec![], Reply::Echo).await;
-    add_cameras(&h);
-    log_event(&h, "porch", "DELIVERY_AT_THE_DOOR");
-    let job_id = make_job(&h.db, "camera_digest", None, None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(
-        run.error.as_deref(),
-        Some("Camera logs are only shown to the local model.")
-    );
-    assert_eq!(h.llm.request_count(), 0);
 }
 
 #[tokio::test]

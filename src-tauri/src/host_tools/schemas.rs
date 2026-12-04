@@ -152,13 +152,14 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         entry(
             "camera_snapshot",
-            "Capture a live snapshot frame from a configured camera (requires approval).",
+            "Take one picture from one of the user's cameras so you can see it. The image is added to the conversation and you can describe it in your next response. Use it when the user asks what is happening somewhere a camera can see.",
             json!({
                 "type": "object",
                 "properties": {
-                    "camera": { "type": "string", "description": "Camera id or name" },
+                    "camera": { "type": "string", "description": "The camera's name, as camera_list gives it." },
                     "max_width": { "type": "integer" }
-                }
+                },
+                "required": ["camera"]
             }),
             "camera",
             true,
@@ -178,21 +179,6 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
             "camera",
             true,
             false,
-        ),
-        entry(
-            "camera_log",
-            "Query or search recorded camera motion/watcher events from the local SQLite log.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string" },
-                    "camera": { "type": "string" },
-                    "limit": { "type": "integer" }
-                }
-            }),
-            "camera",
-            true,
-            true,
         ),
         // --- Video & Audio editing/analysis ---
         entry(

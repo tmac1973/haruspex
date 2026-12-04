@@ -1,6 +1,7 @@
 //! Built-in native Rust tool adapters registered in [`crate::tools::ToolRegistry`].
 
 pub mod boundary;
+pub mod camera;
 pub mod code_search;
 pub mod docs;
 pub mod email;
@@ -108,6 +109,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(python::RunPythonTool::new(python.clone())));
     reg.register_native(Arc::new(python::ResetPythonTool::new(python.clone())));
     reg.register_native(Arc::new(python::InstallPackageTool::new(python)));
+    reg.register_native(Arc::new(camera::CameraLogTool));
     reg.register_native(Arc::new(notebooks::NotebookListTool));
     reg.register_native(Arc::new(notebooks::NotebookReadTool));
     reg.register_native(Arc::new(notebooks::NotebookSearchTool));

@@ -330,10 +330,39 @@ pub async fn email_reply_context(
 }
 
 /// Desktop IMAP adapter implementing `haruspex_core::tools::native::email::EmailService`.
-pub struct ImapEmailService;
+pub struct ImapEmailService {
+    /// Sends a camera alert email. The app sets it at startup: this module
+    /// must not depend on the camera module, which depends on it.
+    pub alert_sender: Option<AlertSender>,
+}
+
+/// Account, addresses, the alert as JSON, and pictures as (file name, path);
+/// the sent email's Message-ID.
+pub type AlertSender =
+    fn(
+        EmailAccount,
+        Vec<String>,
+        serde_json::Value,
+        Vec<(String, String)>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>>;
 
 #[async_trait::async_trait]
 impl haruspex_core::tools::native::email::EmailService for ImapEmailService {
+    async fn camera_alert_send(
+        &self,
+        account: serde_json::Value,
+        to: Vec<String>,
+        alert: serde_json::Value,
+        pictures: Vec<(String, String)>,
+    ) -> Result<String, String> {
+        let account: EmailAccount =
+            serde_json::from_value(account).map_err(|e| format!("Invalid account: {e}"))?;
+        let send = self
+            .alert_sender
+            .ok_or("Sending camera alerts is not set up here.")?;
+        send(account, to, alert, pictures).await
+    }
+
     async fn list_recent(
         &self,
         account: serde_json::Value,

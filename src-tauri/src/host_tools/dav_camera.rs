@@ -247,14 +247,26 @@ pub async fn execute_dav_or_camera(
             ))
         }
         "camera_snapshot" => {
-            let cams = configured_cameras(ctx);
-            let cam = match pick_camera(&cams, args.get("camera").and_then(Value::as_str)) {
-                Ok(c) => c.clone(),
-                Err(e) => return Some(ToolOutput::err(e)),
+            // The gate every camera tool passes: a camera by that name, and
+            // its Ask / Allow permission. A job never gets an Ask camera.
+            let name_arg = args.get("camera").and_then(Value::as_str).unwrap_or("");
+            let allowed = match haruspex_core::tools::native::camera::camera_gate(
+                ctx, name_arg, "look",
+            )
+            .await
+            {
+                Ok(camera) => camera,
+                Err(answer) => return Some(answer),
             };
-            if let Err(e) = approve_camera(ctx, &cam.name, name).await {
-                return Some(ToolOutput::err(e));
-            }
+            let Some(cam) = configured_cameras(ctx)
+                .into_iter()
+                .find(|c| c.id == allowed.id)
+            else {
+                return Some(ToolOutput::err(format!(
+                    "{}: its settings can't be read.",
+                    allowed.name
+                )));
+            };
             let overrides = video_binary_overrides(ctx);
             let max_width = args
                 .get("max_width")
@@ -264,12 +276,18 @@ pub async fn execute_dav_or_camera(
                 match crate::camera::commands::camera_snapshot(cam.clone(), overrides, max_width)
                     .await
                 {
-                    Ok(data_url) => ToolOutput::with_picture(
-                        format!("Captured snapshot from camera '{}'.", cam.name),
-                        format!("camera {}", cam.name),
-                        data_url,
-                    ),
-                    Err(e) => ToolOutput::err(e),
+                    Ok(data_url) => {
+                        let when = haruspex_core::camera::stamp(haruspex_core::time_util::now_ms());
+                        ToolOutput::with_picture(
+                            format!(
+                                "Took a picture from {} at {when}. You can now see it — describe or analyze it in your next response.",
+                                cam.name
+                            ),
+                            format!("camera:{} {when}", cam.name),
+                            data_url,
+                        )
+                    }
+                    Err(e) => ToolOutput::err(format!("{}: {e}", cam.name)),
                 },
             )
         }
@@ -294,31 +312,6 @@ pub async fn execute_dav_or_camera(
                     Err(e) => ToolOutput::err(e),
                 },
             )
-        }
-        "camera_log" => {
-            let Some(db) = ctx.db.as_ref() else {
-                return Some(ToolOutput::err("Database unavailable"));
-            };
-            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
-            let camera_id = args.get("camera").and_then(Value::as_str).map(String::from);
-            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(25) as u32;
-            let filter = haruspex_core::db::CameraEventFilter {
-                camera_id,
-                since: None,
-                until: None,
-                limit,
-            };
-            let res = if !query.trim().is_empty() {
-                db.search_camera_events(query, &filter)
-            } else {
-                db.list_camera_events(&filter)
-            };
-            Some(match res {
-                Ok(events) => ToolOutput::ok(
-                    serde_json::to_string_pretty(&events).unwrap_or_else(|_| "[]".into()),
-                ),
-                Err(e) => ToolOutput::err(e),
-            })
         }
         _ => None,
     }

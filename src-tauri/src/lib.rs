@@ -284,7 +284,9 @@ pub fn run() {
                         ),
                     )),
                     email: Some(std::sync::Arc::new(
-                        integrations::email::commands::ImapEmailService,
+                        integrations::email::commands::ImapEmailService {
+                            alert_sender: Some(camera::commands::camera_alert_send_headless),
+                        },
                     )),
                     tools: None,
                 },

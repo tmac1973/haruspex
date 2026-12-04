@@ -107,6 +107,18 @@ pub trait EmailService: Send + Sync {
         Err("Reading an email request is not configured in this environment".into())
     }
 
+    /// Send a camera alert email (`CameraAlert`, as JSON) from `account` to
+    /// `to`, with `pictures` (file name, path) attached. Returns its Message-ID.
+    async fn camera_alert_send(
+        &self,
+        _account: Value,
+        _to: Vec<String>,
+        _alert: Value,
+        _pictures: Vec<(String, String)>,
+    ) -> Result<String, String> {
+        Err("Sending email is not configured in this environment".into())
+    }
+
     /// Whether the reply with this Message-ID has arrived in the account.
     async fn request_reply_seen(
         &self,
