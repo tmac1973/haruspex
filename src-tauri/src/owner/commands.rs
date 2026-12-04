@@ -47,7 +47,7 @@ pub struct OwnerApiStatus {
 }
 
 /// A new device and its token, which is never shown again, with a one-time
-/// code that pairs a browser with it (`/app/#pair=<code>`, for 10 minutes).
+/// code that pairs a browser with it (`/#pair=<code>`, for 10 minutes).
 #[derive(Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -153,6 +153,41 @@ pub async fn apply_with_extra_host(
         return Ok(status(&api));
     };
     let tls = super::tls::server_config(&identity)?;
+    let mut core_api_state = haruspex_core::http_api::HttpApiState::new(
+        app.state::<Arc<haruspex_core::HaruspexCore>>()
+            .inner()
+            .clone(),
+        app.state::<Arc<haruspex_core::chat::ChatTurnService>>()
+            .inner()
+            .clone(),
+        app.state::<Arc<haruspex_core::jobs::JobRunner>>()
+            .inner()
+            .clone(),
+        app.state::<haruspex_core::http_api::AuthConfig>()
+            .inner()
+            .clone(),
+    )
+    .with_code(
+        app.state::<Arc<haruspex_core::code::CodeTurnService>>()
+            .inner()
+            .clone(),
+    )
+    .with_shell(
+        app.state::<Arc<haruspex_core::shell::ShellTurnService>>()
+            .inner()
+            .clone(),
+    )
+    .with_shell_pty(Arc::new(
+        crate::shell::remote_bridge::TauriShellPtyBridge::new(
+            app.state::<crate::shell::ShellManager>().inner().clone(),
+            app.clone(),
+        ),
+    ))
+    .with_media(Arc::new(super::AppCoreMedia(app.clone())))
+    .with_secure_cookies(true);
+    if let Some(spa_dir) = super::unified_spa_dir(app) {
+        core_api_state = core_api_state.with_spa_dir(spa_dir);
+    }
     let services = server::Services {
         dispatch: Arc::new(AppDispatch(app.clone())),
         images: Arc::new(AppImages(app.clone())),
@@ -162,6 +197,7 @@ pub async fn apply_with_extra_host(
         web_root: super::web_root(app),
         trust: api.trust.clone(),
         identity: api.identity(),
+        core_api: Some(core_api_state),
     };
     let running = server::start(services, config.port, config.bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -332,6 +368,7 @@ mod tests {
             web_root: None,
             trust: api.trust.clone(),
             identity: api.identity(),
+            core_api: None,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();

@@ -237,6 +237,7 @@ pub fn section_for_app_key(key: &str) -> SettingsSection {
         | "ownerApiAccess"
         | "ownerApiTrustedHosts"
         | "ownerApiTrustedSettings"
+        | "ownerApiAllowShell"
         | "peersEnabled"
         | "peers"
         | "refusedPeers" => SettingsSection::Remote,

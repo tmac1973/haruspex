@@ -7,7 +7,10 @@
  * (`runEphemeralTurn` in an inference slot, the history compacted to fit),
  * so a turn keeps going while you look at another tab.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
 import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop.ts';
@@ -107,7 +110,7 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 	const s = state(notebookId);
 	if (s.loaded || s.busy) return;
 	try {
-		s.conversationId = await invoke<string>('notebook_conversation', { notebookId });
+		s.conversationId = await callRpc<string>('notebook_conversation', { notebookId });
 		s.messages = visibleMessages(await dbLoadMessages(s.conversationId));
 		s.loaded = true;
 	} catch (e) {
@@ -176,6 +179,26 @@ export async function sendNotebookChat(
 	s.messages = [...s.messages, { role: 'user', content: text }];
 
 	try {
+		if (isCoreCutoverActive()) {
+			const streamed = await awaitCoreTurn({
+				sessionId: `notebook-${notebookId}`,
+				signal: abort.signal,
+				startTurn: async () => {
+					const ack = await rpc.notebook_chat_send({ notebookId, content: text });
+					return ack.turnId;
+				},
+				cancelTurn: () => rpc.chat_cancel_turn({ conversationId: `notebook-${notebookId}` }),
+				onDelta: (full) => {
+					s.streaming = full;
+				},
+				onStep: (label) => {
+					s.step = label;
+				}
+			});
+			const answer = streamed.trim() || '(No answer.)';
+			s.messages = [...s.messages, { role: 'assistant', content: answer }];
+			return;
+		}
 		const history = await dbLoadMessages(conversationId);
 		await dbSaveMessage(conversationId, { role: 'user', content: text });
 		const detail = await api.getNotebook(notebookId);

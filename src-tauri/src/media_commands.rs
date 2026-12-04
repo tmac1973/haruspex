@@ -32,11 +32,23 @@ pub async fn fs_save_cached_image(
     rel_path: String,
     overwrite: Option<bool>,
 ) -> Result<(), String> {
-    let workdir = workdir_path_for_write(&workdir)?;
-    let resolved = resolve_in_workdir(&workdir, &rel_path)?;
-    refuse_if_exists(&resolved, overwrite, &rel_path)?;
     let dir = crate::image_cache::cache_dir(&app)?;
-    let bytes = crate::image_cache::commands::read_cached(&db, &dir, &hash)
+    save_cached_image_in(&db, &dir, &hash, &workdir, &rel_path, overwrite).await
+}
+
+/// [`fs_save_cached_image`], with the cache it reads passed in.
+pub(crate) async fn save_cached_image_in(
+    db: &Database,
+    dir: &std::path::Path,
+    hash: &str,
+    workdir: &str,
+    rel_path: &str,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let workdir = workdir_path_for_write(workdir)?;
+    let resolved = resolve_in_workdir(&workdir, rel_path)?;
+    refuse_if_exists(&resolved, overwrite, rel_path)?;
+    let bytes = crate::image_cache::commands::read_cached(db, dir, hash)
         .map_err(|_| "That picture is no longer cached; make it again.".to_string())?;
     write_bytes_to_workdir(&resolved, &bytes).await
 }
@@ -54,11 +66,23 @@ pub async fn fs_save_cached_audio(
     rel_path: String,
     overwrite: Option<bool>,
 ) -> Result<(), String> {
-    let workdir = workdir_path_for_write(&workdir)?;
-    let resolved = resolve_in_workdir(&workdir, &rel_path)?;
-    refuse_if_exists(&resolved, overwrite, &rel_path)?;
     let dir = cache_dir(&app)?;
-    let bytes = crate::audio_cache::commands::read_bytes(&db, &dir, &hash)
+    save_cached_audio_in(&db, &dir, &hash, &workdir, &rel_path, overwrite).await
+}
+
+/// [`fs_save_cached_audio`], with the cache it reads passed in.
+pub(crate) async fn save_cached_audio_in(
+    db: &Database,
+    dir: &std::path::Path,
+    hash: &str,
+    workdir: &str,
+    rel_path: &str,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let workdir = workdir_path_for_write(workdir)?;
+    let resolved = resolve_in_workdir(&workdir, rel_path)?;
+    refuse_if_exists(&resolved, overwrite, rel_path)?;
+    let bytes = crate::audio_cache::commands::read_bytes(db, dir, hash)
         .map_err(|_| "That file is no longer cached; make it again.".to_string())?;
     write_bytes_to_workdir(&resolved, &bytes).await
 }

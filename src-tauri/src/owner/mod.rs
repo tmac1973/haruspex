@@ -141,6 +141,42 @@ impl OwnerApi {
     }
 }
 
+/// Where the unified SvelteKit SPA build lives: bundled `build/` resource, or
+/// in a debug build `../build` from `npm run build` (falling back to `web_root`).
+pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
+    let has_index = |p: &PathBuf| p.join("index.html").is_file();
+    let bundled = app.path().resource_dir().ok().map(|d| d.join("build"));
+    if let Some(p) = bundled.filter(has_index) {
+        return Some(p);
+    }
+    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(|p| p.join("build"));
+    if cfg!(debug_assertions) {
+        if let Some(p) = dev.filter(has_index) {
+            return Some(p);
+        }
+    }
+    web_root(app)
+}
+
+/// Real media resolver backing `/api/v1/media/{images,audio}/{id}` on `haruspex-core::http_api`.
+pub struct AppCoreMedia(pub AppHandle);
+
+impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
+    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
+        match kind {
+            "images" => protocol::load(&self.0, id)
+                .ok()
+                .map(|(mime, bytes)| (bytes, mime)),
+            "audio" => crate::audio_cache::protocol::locate(&self.0, id)
+                .ok()
+                .and_then(|(mime, path)| std::fs::read(path).ok().map(|b| (b, mime))),
+            _ => None,
+        }
+    }
+}
+
 /// Where the built web client is: the bundled `web-client/` resource, or in
 /// a debug build the folder `npm run build:web` writes, so `tauri dev` serves
 /// the latest build without bundling.

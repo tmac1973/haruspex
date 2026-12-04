@@ -5,23 +5,24 @@
 //! the newest user message, and gates shell command execution behind
 //! `InteractionDelegate::request_approval`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 
-use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::agent::{AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent};
+use crate::chat::ActiveChatTurns;
 use crate::core::HaruspexCore;
-use crate::inference::{resolve_backend_descriptor, BackendDescriptor, ResolveDescriptorInput};
+use crate::inference::BackendDescriptor;
 use crate::prompts::{build_shell_system_prompt, ShellPromptContext};
 use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
 };
 use crate::sync_util::LockExt;
 use crate::tools::{
-    HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition, ToolModeProfile,
+    ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition,
+    ToolModeProfile,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -40,6 +41,13 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub terminal_state: Option<ShellTerminalState>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub history: Option<Vec<crate::code::turn::TurnHistoryMessage>>,
+    /// Pictures attached to `content`, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
 }
 
 fn default_os() -> String {
@@ -70,14 +78,33 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
         "fs_list_dir".to_string(),
         "code_grep".to_string(),
         "code_glob".to_string(),
+        "search_code".to_string(),
         "haruspex_docs".to_string(),
         "ask_user_question".to_string(),
+        "load_skill".to_string(),
+        "read_skill_file".to_string(),
+        "shell_read".to_string(),
+        "shell_snapshot".to_string(),
+        "command_output".to_string(),
+        "notebook_list".to_string(),
+        "notebook_read".to_string(),
+        "notebook_search".to_string(),
+        "notebook_create".to_string(),
+        "notebook_add_card".to_string(),
+        "notebook_edit_card".to_string(),
+        "notebook_delete_card".to_string(),
     ]);
     if full_access {
         allow.insert("run_command".into());
+        allow.insert("shell_input".into());
+        allow.insert("shell_interrupt".into());
+        allow.insert("command_stop".into());
         if !nested_session {
             allow.insert("fs_write_text".into());
             allow.insert("fs_edit_text".into());
+            allow.insert("fs_delete".into());
+            allow.insert("fs_move".into());
+            allow.insert("write_agents_md".into());
         }
     }
     allow
@@ -86,7 +113,7 @@ pub fn shell_allowed_tools(full_access: bool, nested_session: bool) -> HashSet<S
 /// Orchestrates Shell tab turns backed by [`HaruspexCore`].
 pub struct ShellTurnService {
     core: Arc<HaruspexCore>,
-    active: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    active: ActiveChatTurns,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
 }
 
@@ -94,7 +121,7 @@ impl ShellTurnService {
     pub fn new(core: Arc<HaruspexCore>) -> Self {
         Self {
             core,
-            active: Arc::new(Mutex::new(HashMap::new())),
+            active: ActiveChatTurns::new(),
             test_descriptor_override: Arc::new(Mutex::new(None)),
         }
     }
@@ -104,20 +131,18 @@ impl ShellTurnService {
     }
 
     pub fn cancel_turn(&self, session_id: &str) -> bool {
-        if let Some(tok) = self.active.lock_or_recover().remove(session_id) {
-            tok.cancel();
-            true
-        } else {
-            false
-        }
+        self.active.cancel(session_id)
     }
 
-    fn resolve_descriptor(&self) -> BackendDescriptor {
+    pub fn steer_turn(&self, session_id: &str, message: String) -> bool {
+        self.active.steer(session_id, message)
+    }
+
+    fn descriptor_for(&self, host: &HostTurnOptions) -> BackendDescriptor {
         if let Some(d) = self.test_descriptor_override.lock_or_recover().clone() {
             return d;
         }
-        let input = ResolveDescriptorInput::default();
-        resolve_backend_descriptor(&input, Some(self.core.secrets.as_ref()))
+        host.descriptor(&self.core.db, self.core.secrets.as_ref())
     }
 
     pub fn send_turn(
@@ -125,29 +150,50 @@ impl ShellTurnService {
         req: ShellSendTurnRequest,
         interaction: Option<Arc<dyn InteractionDelegate>>,
     ) -> Result<ShellTurnAck, String> {
-        let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
-        let cancel = CancellationToken::new();
-        if let Some(prev) = self
-            .active
-            .lock_or_recover()
-            .insert(req.session_id.clone(), cancel.clone())
-        {
-            prev.cancel();
-        }
+        self.send_turn_as_host(req, interaction, None, HostTurnOptions::default())
+    }
 
-        let descriptor = self.resolve_descriptor();
+    /// Start a Shell turn for the Desktop window: with its own external
+    /// delegate (the window, and the tools it hosts) and what only it decides.
+    pub fn send_turn_as_host(
+        &self,
+        req: ShellSendTurnRequest,
+        interaction: Option<Arc<dyn InteractionDelegate>>,
+        external: Option<Arc<dyn ExternalToolDelegate>>,
+        host: HostTurnOptions,
+    ) -> Result<ShellTurnAck, String> {
+        let turn_id = format!("shell-turn-{}", uuid::Uuid::new_v4());
+        let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
+
+        let descriptor = self.descriptor_for(&host);
         let nested = req
             .terminal_state
             .as_ref()
             .and_then(detect_nested_session)
             .is_some();
-        let allowed = shell_allowed_tools(req.full_access, nested);
+        let mut allowed = shell_allowed_tools(req.full_access, nested);
+        // The MCP tools Settings allows this tab, when the host named them.
+        if let Some(mcp_tools) = &host.mcp_tools {
+            allowed.extend(mcp_tools.iter().cloned());
+        }
 
         let mut system_prompt = build_shell_system_prompt(&ShellPromptContext {
             tier: descriptor.capability_tier,
             cwd: req.cwd.clone(),
             os_name: req.os_name.clone(),
         });
+        let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
+        let skills_entries = crate::tools::native::skills::list_skill_catalog(
+            &self.core.data_dir,
+            cwd_path.as_deref(),
+            Some(&self.core.db),
+        );
+        if let Some(skills_sec) =
+            crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
+        {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(&skills_sec);
+        }
         system_prompt.push_str("\n\n");
         system_prompt.push_str(shell_syntax_hint(&req.shell_kind));
         if !req.full_access {
@@ -181,26 +227,41 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        // A Shell tab names its session after its terminal's id. A session that
+        // has no terminal yet (`shell-<name>`) drives none.
+        cfg.pty_session = req.session_id.parse().ok();
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
+        cfg.mcp_allowlist = host.mcp_tools;
+        cfg.steering = steering;
 
-        let messages = vec![
-            ChatMessage::system(system_prompt),
-            ChatMessage::user(user_content),
-        ];
+        let history = crate::code::turn::thread_history(req.history.unwrap_or_default());
+        for summary in &history.system {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(summary);
+        }
+        let mut messages = vec![ChatMessage::system(system_prompt)];
+        messages.extend(history.messages);
+        let images = req.images.unwrap_or_default();
+        messages.push(ChatMessage::user(MessageContent::from_user_input(
+            user_content,
+            &images,
+        )));
 
         let delegate = interaction
             .or_else(|| self.core.desktop_interaction_delegate())
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
+        let external = external.or_else(|| self.core.external_delegate());
         let core = self.core.clone();
         let active = self.active.clone();
         let sid = req.session_id.clone();
+        let tid = turn_id.clone();
 
         tokio::spawn(async move {
             let _ = core
-                .run_agent_turn(cfg, messages, delegate, None, cancel)
+                .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
-            active.lock_or_recover().remove(&sid);
+            active.finish(&sid, &tid);
         });
 
         Ok(ShellTurnAck {

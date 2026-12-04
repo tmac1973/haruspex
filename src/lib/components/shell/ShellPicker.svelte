@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import type { ShellCatalogEntry } from '#lib/ipc/gen/ShellCatalogEntry.ts';
 
@@ -25,7 +25,7 @@
 
 	onMount(async () => {
 		try {
-			entries = await invoke<ShellCatalogEntry[]>('shell_list_shells');
+			entries = await callRpc<ShellCatalogEntry[]>('shell_list_shells');
 		} catch {
 			entries = [];
 		}

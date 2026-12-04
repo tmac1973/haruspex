@@ -104,7 +104,7 @@ describe('Settings → Remote control', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Create link' }));
 
 		await screen.findByText('Open this link on Laptop');
-		screen.getByText('https://192.168.1.174:8788/app/#pair=abc123');
+		screen.getByText('https://192.168.1.174:8788/#pair=abc123');
 		await screen.findByRole('img', { name: /QR code/ });
 		// The token is there for scripts, behind the link.
 		screen.getByText('Token for a script');
@@ -132,7 +132,7 @@ describe('Settings → Remote control', () => {
 		backend.handle('owner_client_create', { name: 'Phone', scopes: ['read'] });
 		render(OwnerApiSection);
 		await fireEvent.click(await screen.findByRole('button', { name: 'New link' }));
-		await screen.findByText('https://192.168.1.174:8788/app/#pair=def456');
+		await screen.findByText('https://192.168.1.174:8788/#pair=def456');
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
 		await waitFor(() => expect(screen.queryByText('Phone')).toBeNull());
@@ -144,7 +144,7 @@ describe('Settings → Remote control', () => {
 		const link = screen.getByLabelText('Link address');
 		for (const given of ['http://box.lan:8788', 'box.lan:8788']) {
 			await fireEvent.input(link, { target: { value: given } });
-			await waitFor(() => screen.getByText('https://box.lan:8788/app/'));
+			await waitFor(() => screen.getByText('https://box.lan:8788/'));
 		}
 	});
 
@@ -164,7 +164,7 @@ describe('Settings → Remote control', () => {
 			access: { mode: 'trusted', trustedHosts: ['laptop', 'ghost'] }
 		});
 		// No token needed: the page's address is what to open.
-		screen.getByText('https://192.168.1.174:8788/app/');
+		screen.getByText('https://192.168.1.174:8788/');
 
 		// The certificate's fingerprint, to check against the browser's warning.
 		screen.getByText('AB:CD:EF');

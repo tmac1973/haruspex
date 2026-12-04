@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::context_budget::{RecallArchive, TokenCalibrationMap};
+use crate::agent::context_budget::{RecallArchive, TokenCalibrationMap, RECALL_TOOL};
 use crate::agent::deferred::{
     load_tools_definition, recall_result_definition, use_tool_definition,
 };
@@ -30,9 +30,12 @@ use crate::inference::{InferenceClient, InferenceError, ModelCapabilityTier};
 use crate::inference_queue::InferenceQueue;
 use crate::secrets::SecretRedactor;
 use crate::tools::{
-    ExternalToolDelegate, InteractionDelegate, ScreenCaptureService, ToolDefinition,
-    ToolExecContext, ToolPolicy, ToolRegistry,
+    CheckpointDecision, CheckpointRequest, ExternalToolDelegate, InteractionDelegate,
+    ScreenCaptureService, ToolDefinition, ToolExecContext, ToolPolicy, ToolRegistry,
 };
+
+const STUCK_CONTINUE_NUDGE: &str =
+    "The user chose to continue after repeated tool calls or errors. Do not repeat the same failing call — try a meaningfully different approach, or explain clearly what is blocking you.";
 
 /// Shared runtime services required by [`run_agent_loop`] and [`super::ephemeral::run_ephemeral_turn`].
 pub struct AgentRuntime<'a> {
@@ -46,31 +49,130 @@ pub struct AgentRuntime<'a> {
     pub db: Option<Arc<Database>>,
 }
 
+/// The tools the turn's external delegate hosts for it, less any the turn
+/// may not use.
+fn hosted_tools(
+    config: &AgentTurnConfig,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
+) -> Vec<ToolDefinition> {
+    external
+        .map(|ext| ext.hosted_definitions())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| config.is_tool_permitted(&d.function.name))
+        .collect()
+}
+
+/// An external delegate with nothing hosted: what a turn held to an allowlist
+/// (a guest's) gets. Its tools are the registry's own, so a name on its list
+/// must never reach a tool the Desktop window hosts under that name.
+struct WithoutHostedTools(Arc<dyn ExternalToolDelegate>);
+
+#[async_trait::async_trait]
+impl ExternalToolDelegate for WithoutHostedTools {
+    fn supports(&self, tool_name: &str) -> bool {
+        !self.0.hosts(tool_name) && self.0.supports(tool_name)
+    }
+
+    async fn execute(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        args: serde_json::Value,
+        cancel: CancellationToken,
+    ) -> Result<crate::tools::ToolOutput, String> {
+        self.0.execute(session_id, tool_name, args, cancel).await
+    }
+}
+
+/// The delegate a turn's tools see: `external`, without its hosted tools when
+/// the turn is held to an allowlist.
+fn turn_external(
+    config: &AgentTurnConfig,
+    external: Option<Arc<dyn ExternalToolDelegate>>,
+) -> Option<Arc<dyn ExternalToolDelegate>> {
+    let external = external?;
+    if config.tool_allowlist.is_none() {
+        return Some(external);
+    }
+    Some(Arc::new(WithoutHostedTools(external)))
+}
+
+/// `defs` with the turn's hosted tools: each replaces a tool of the same name,
+/// since that call runs in the WebView and its schema is the one to show.
+fn with_hosted_tools(
+    mut defs: Vec<ToolDefinition>,
+    hosted: Vec<ToolDefinition>,
+) -> Vec<ToolDefinition> {
+    if hosted.is_empty() {
+        return defs;
+    }
+    let names: HashSet<&str> = hosted.iter().map(|d| d.function.name.as_str()).collect();
+    defs.retain(|d| !names.contains(d.function.name.as_str()));
+    defs.extend(hosted);
+    defs
+}
+
 fn build_offered_tools(
     config: &AgentTurnConfig,
     registry: &ToolRegistry,
     loaded_families: &HashSet<String>,
-    external_available: bool,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
 ) -> Vec<ToolDefinition> {
+    let hosted = hosted_tools(config, external);
     if let Some(explicit) = &config.override_tools {
-        return explicit.clone();
+        let explicit = explicit
+            .iter()
+            .filter(|d| config.is_registry_tool_permitted(&d.function.name))
+            .cloned()
+            .collect();
+        return with_hosted_tools(explicit, hosted);
     }
     let policy = ToolPolicy {
         tier: config.descriptor.capability_tier,
         profile: config.profile,
-        allowlist: None,
+        allowlist: config.tool_allowlist.clone(),
         loaded_families: loaded_families.clone(),
-        external_available,
+        external_available: external.is_some() && config.tool_allowlist.is_none(),
     };
-    let mut defs = registry.offered_definitions(&policy);
-    if config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
+    let defs: Vec<ToolDefinition> = registry
+        .offered_definitions(&policy)
+        .into_iter()
+        .filter(|d| config.is_registry_tool_permitted(&d.function.name))
+        .collect();
+    let mut defs = with_hosted_tools(defs, hosted);
+    if config.tool_allowlist.is_none()
+        && config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
         && !registry.deferred_families().is_empty()
     {
         defs.push(load_tools_definition());
         defs.push(use_tool_definition());
     }
-    defs.push(recall_result_definition());
+    if config.tool_allowlist.is_none() || config.is_tool_permitted(RECALL_TOOL) {
+        defs.push(recall_result_definition());
+    }
     defs
+}
+
+/// Add the user's own words to the turn: what they sent while it ran, or
+/// said when it stopped to ask. Marked as theirs in the turn's transcript.
+fn push_user_words(config: &AgentTurnConfig, messages: &mut Vec<ChatMessage>, words: ChatMessage) {
+    if let Some(transcript) = &config.transcript {
+        transcript.record(messages);
+    }
+    messages.push(words);
+    if let Some(transcript) = &config.transcript {
+        transcript.record_from_user(messages);
+    }
+}
+
+/// A reply as it is saved and shown: without the blank lines a model often
+/// leaves at its start after its reasoning, and the trailing whitespace.
+fn answer_text(reply: &str) -> String {
+    reply
+        .trim_start_matches(['\n', '\r'])
+        .trim_end()
+        .to_string()
 }
 
 /// Execute a full multi-round agent turn in pure Rust.
@@ -86,6 +188,16 @@ pub async fn run_agent_loop(
     external: Option<Arc<dyn ExternalToolDelegate>>,
     cancel: CancellationToken,
 ) -> Result<AgentTurnResult, InferenceError> {
+    let external = turn_external(&config, external);
+    // The turn's own messages start after everything it was given.
+    if let Some(transcript) = &config.transcript {
+        transcript.mark_seen(&messages);
+    }
+    let record = |messages: &[ChatMessage]| {
+        if let Some(transcript) = &config.transcript {
+            transcript.record(messages);
+        }
+    };
     let user_prompt = messages
         .iter()
         .rev()
@@ -104,10 +216,15 @@ pub async fn run_agent_loop(
     let mut last_usage = None;
     let mut final_answer = String::new();
     let mut stop_reason: Option<String> = None;
+    let mut tool_steps = Vec::new();
 
     let exec_ctx = ToolExecContext {
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
+        profile: config.profile,
+        pty_session: config.pty_session,
+        deep_research: config.deep_research,
+        read_only: config.read_only,
         workdir: config.workdir.clone(),
         db: runtime.db.clone(),
         bus: runtime.bus.clone(),
@@ -126,8 +243,9 @@ pub async fn run_agent_loop(
         calibrations: runtime.calibrations,
     };
 
-    let max_iters = config.max_iterations.max(1);
-    while iterations < max_iters {
+    let initial_budget = config.max_iterations.max(1);
+    let mut max_iters: Option<u32> = Some(initial_budget);
+    while max_iters.is_none_or(|limit| iterations < limit) {
         if cancel.is_cancelled() {
             let err = InferenceError::Cancelled {
                 message: "Turn cancelled".into(),
@@ -148,14 +266,14 @@ pub async fn run_agent_loop(
         });
 
         for steered in config.steering.drain_all() {
-            messages.push(ChatMessage::user(steered));
+            push_user_words(&config, &mut messages, ChatMessage::user(steered));
         }
 
         let offered_tools = build_offered_tools(
             &config,
             runtime.registry,
             &loaded_families,
-            external.is_some(),
+            external.as_ref(),
         );
         let opts = ModelCallOptions {
             tools: if offered_tools.is_empty() {
@@ -206,6 +324,7 @@ pub async fn run_agent_loop(
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
                     skill_gate: &mut skill_gate,
+                    tool_steps: &mut tool_steps,
                 };
                 let count = execute_tool_batch(
                     &config,
@@ -217,10 +336,108 @@ pub async fn run_agent_loop(
                 )
                 .await;
                 tool_calls_executed += count;
+                // So a caller watching the turn has each batch as it ends.
+                record(&messages);
 
-                if let Some(stuck) = stuckness.stuck_event() {
-                    stop_reason = Some(format!("stuck: {}", stuck.detail));
+                if force_final_tool_already_called(&config, &messages) {
                     break;
+                }
+
+                if let Some(stuck) = stuckness.stuck_event().cloned() {
+                    let reason_str = match stuck.reason {
+                        crate::agent::stuckness::StuckReason::RepeatedTool => "repeated_tool",
+                        crate::agent::stuckness::StuckReason::PingPong => "ping_pong",
+                        crate::agent::stuckness::StuckReason::ErrorStreak => "error_streak",
+                    };
+                    let decision = exec_ctx
+                        .interaction
+                        .request_checkpoint(
+                            CheckpointRequest {
+                                session_id: config.session_id.clone(),
+                                kind: "stuck".into(),
+                                steps_taken: iterations,
+                                step_budget: max_iters,
+                                step_increment: Some(initial_budget),
+                                reason: Some(reason_str.into()),
+                                detail: Some(stuck.detail.clone()),
+                            },
+                            cancel.clone(),
+                        )
+                        .await
+                        .unwrap_or(CheckpointDecision::WrapUp);
+                    match decision {
+                        CheckpointDecision::WrapUp => {
+                            stop_reason = Some(format!("stuck: {}", stuck.detail));
+                            break;
+                        }
+                        CheckpointDecision::Unlimited { steering } => {
+                            stuckness.reset_after_continue();
+                            max_iters = None;
+                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                push_user_words(&config, &mut messages, ChatMessage::user(s));
+                            } else {
+                                messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
+                            }
+                            continue;
+                        }
+                        CheckpointDecision::Continue {
+                            extra_steps,
+                            steering,
+                        } => {
+                            stuckness.reset_after_continue();
+                            if let Some(cur) = max_iters {
+                                if extra_steps.is_some() || iterations >= cur {
+                                    max_iters =
+                                        Some(cur + extra_steps.unwrap_or(initial_budget).max(1));
+                                }
+                            }
+                            if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                push_user_words(&config, &mut messages, ChatMessage::user(s));
+                            } else {
+                                messages.push(ChatMessage::user(STUCK_CONTINUE_NUDGE));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Some(limit) = max_iters {
+                    if iterations >= limit {
+                        let decision = exec_ctx
+                            .interaction
+                            .request_checkpoint(
+                                CheckpointRequest {
+                                    session_id: config.session_id.clone(),
+                                    kind: "step_limit".into(),
+                                    steps_taken: iterations,
+                                    step_budget: Some(limit),
+                                    step_increment: Some(initial_budget),
+                                    reason: None,
+                                    detail: None,
+                                },
+                                cancel.clone(),
+                            )
+                            .await
+                            .unwrap_or(CheckpointDecision::WrapUp);
+                        match decision {
+                            CheckpointDecision::WrapUp => {}
+                            CheckpointDecision::Unlimited { steering } => {
+                                max_iters = None;
+                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
+                                }
+                            }
+                            CheckpointDecision::Continue {
+                                extra_steps,
+                                steering,
+                            } => {
+                                max_iters =
+                                    Some(limit + extra_steps.unwrap_or(initial_budget).max(1));
+                                if let Some(s) = steering.filter(|s| !s.trim().is_empty()) {
+                                    push_user_words(&config, &mut messages, ChatMessage::user(s));
+                                }
+                            }
+                        }
+                    }
                 }
                 continue;
             }
@@ -262,7 +479,7 @@ pub async fn run_agent_loop(
                     ) {
                         continue;
                     }
-                    final_answer = runtime.redactor.redact(&text);
+                    final_answer = answer_text(&runtime.redactor.redact(&text));
                     messages.push(ChatMessage::assistant(final_answer.clone()));
                     break;
                 }
@@ -281,7 +498,7 @@ pub async fn run_agent_loop(
                 &config,
                 runtime.registry,
                 &loaded_families,
-                external.is_some(),
+                external.as_ref(),
             );
             if let Ok(Some((call, _wire))) = request_forced_final_tool(
                 &config,
@@ -301,6 +518,7 @@ pub async fn run_agent_loop(
                     archive: &mut archive,
                     loaded_families: &mut loaded_families,
                     skill_gate: &mut skill_gate,
+                    tool_steps: &mut tool_steps,
                 };
                 tool_calls_executed += execute_tool_batch(
                     &config,
@@ -315,7 +533,7 @@ pub async fn run_agent_loop(
         }
     } else if final_answer.is_empty() {
         // Reached max iterations or stuckness without a final answer: run tool-less synthesis.
-        if stop_reason.is_none() && iterations >= max_iters {
+        if stop_reason.is_none() && max_iters.is_some_and(|limit| iterations >= limit) {
             stop_reason = Some("max_iterations".into());
         }
         let (synthesized, usage) =
@@ -324,10 +542,11 @@ pub async fn run_agent_loop(
         if usage.is_some() {
             last_usage = usage;
         }
-        final_answer = runtime.redactor.redact(&synthesized);
+        final_answer = answer_text(&runtime.redactor.redact(&synthesized));
         messages.push(ChatMessage::assistant(final_answer.clone()));
     }
 
+    record(&messages);
     runtime.bus.publish(CoreEvent::TurnComplete {
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
@@ -341,5 +560,17 @@ pub async fn run_agent_loop(
         tool_calls_executed,
         stop_reason,
         last_usage,
+        tool_steps,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_answer_is_kept_without_the_blank_lines_around_it() {
+        assert_eq!(super::answer_text("\n\nREADY\n"), "READY");
+        // Indentation that starts the answer is the answer's own.
+        assert_eq!(super::answer_text("\r\n    code\n"), "    code");
+        assert_eq!(super::answer_text(""), "");
+    }
 }

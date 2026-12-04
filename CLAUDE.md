@@ -5,7 +5,7 @@ Private local AI desktop app — Tauri 2.x + SvelteKit 5 + llama.cpp sidecar.
 ## Tech Stack
 
 - **Frontend**: SvelteKit 5 (Svelte 5 runes, TypeScript, static adapter for SPA)
-- **Backend**: Tauri 2.x (Rust) + headless `haruspex-core` workspace crate (`src-tauri/crates/haruspex-core/`) owning SQLite (`db` + `app_settings`), `EventBus`, model catalog, inference client, agent loop, native tools, chat/shell/code turn orchestrators, all 13 job pipelines, and unified Owner/Guest/Peer HTTP+SSE API.
+- **Backend**: Tauri 2.x (Rust) + headless `haruspex-core` workspace crate (`src-tauri/crates/haruspex-core/`) owning SQLite (`db` + `app_settings`), `EventBus`, model catalog, inference client, agent loop, native tools, chat/shell/code turn orchestrators, the job runner and scheduler (it runs the job types in `RUST_OWNED_JOB_TYPES`; the window's TypeScript runner in `src/lib/agent/jobs/` runs the rest, see #1541), and unified Owner/Guest/Peer HTTP+SSE API.
 - **LLM Inference**: llama-server sidecar (port 8765, OpenAI-compatible API)
 - **Speech-to-Text**: whisper-server sidecar (port 8766, whisper.cpp)
 - **Text-to-Speech**: koko sidecar (port 3001, Kokoros OpenAI-compatible API)
@@ -127,8 +127,7 @@ loopback.
 
 ```bash
 npm run dev          # SvelteKit dev server (port 1420)
-npm run build        # Build frontend
-npm run build:web    # Build the web client (Settings → Remote control's page); make dev runs it when src/web or src/lib changed
+npm run build        # Build unified SvelteKit SPA (Desktop + Remote Control, served from build/)
 npm run check        # TypeScript / Svelte type checking
 npm run lint         # ESLint
 npm run format       # Prettier format

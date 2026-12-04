@@ -1,15 +1,18 @@
 //! Home dashboard aggregation service directly over `haruspex-core::db`.
 
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::db::{CodeSessionSummary, ConversationSummary, Database, JobSummary};
 
-#[derive(Clone, Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize, TS)]
+#[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct HomeDashboardSnapshot {
     pub conversations: Vec<ConversationSummary>,
     pub jobs: Vec<JobSummary>,
     pub code_sessions: Vec<CodeSessionSummary>,
+    #[ts(type = "number")]
     pub memory_count: i64,
 }
 

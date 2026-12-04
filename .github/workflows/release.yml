@@ -290,14 +290,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-sdcpp.sh --target ${{ matrix.target }}
 
-      # Vendor the Pyodide runtime + wheels into static/pyodide/ (gitignored,
-      # so absent on a fresh checkout). vite build copies static/ verbatim,
-      # so without this the shipped app has no local Pyodide assets and the
-      # Python sandbox falls back to the CDN at runtime for everything.
-      - name: Vendor Pyodide runtime + wheels
-        shell: bash
-        run: ./scripts/fetch-pyodide.sh
-
       # Haruspex's Google OAuth desktop client, compiled in by build.rs so
       # releases offer "Sign in with Google". Kept out of git because secret
       # scanning flags it; see docs/google-sign-in.md. Without it the build

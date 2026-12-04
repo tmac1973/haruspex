@@ -6,8 +6,46 @@
  * SQLite on Tauri startup before routes load, and persists only dirty sections
  * on every `commit()`.
  */
+import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
+import { errMessage } from '#lib/utils/error.ts';
+
+const DESKTOP_ONLY_KEYS = new Set<string>([
+	'peersEnabled',
+	'peers',
+	'refusedPeers',
+	'sandboxEnabled',
+	'sandboxApproval',
+	'sandboxNetAccess',
+	'sandboxTimeoutSeconds',
+	'browserPath',
+	'videoFfmpegPath',
+	'videoFfprobePath',
+	'videoMeltPath',
+	'videoFfmpegChoice',
+	'videoMeltChoice',
+	'llamaServerExtraArgs',
+	'codeAutoApprove',
+	'codeCommandExec',
+	'shellBinary',
+	'shellSelection',
+	'shellFullAccessDefault',
+	'uvPath',
+	'pythonPath',
+	'ruffPath'
+]);
+
+function isDesktopOnlyKey(key: string): boolean {
+	return (
+		DESKTOP_ONLY_KEYS.has(key) ||
+		key.startsWith('ownerApi') ||
+		key.startsWith('remoteAccess') ||
+		key.endsWith('BinaryPath') ||
+		key.endsWith('ExecutablePath')
+	);
+}
 
 export type FrontendSettingsSection =
 	'inference' | 'ui' | 'integrations' | 'media' | 'cameras' | 'remote' | 'code' | 'shell';
@@ -102,6 +140,7 @@ const KEY_TO_SECTION: Record<string, FrontendSettingsSection> = {
 	ownerApiAccess: 'remote',
 	ownerApiTrustedHosts: 'remote',
 	ownerApiTrustedSettings: 'remote',
+	ownerApiAllowShell: 'remote',
 	peersEnabled: 'remote',
 	peers: 'remote',
 	refusedPeers: 'remote',
@@ -142,8 +181,10 @@ export function sectionForKey(key: string): FrontendSettingsSection {
 	return KEY_TO_SECTION[key] ?? 'ui';
 }
 
-function isTauri(): boolean {
-	return (globalThis as { isTauri?: boolean }).isTauri === true;
+function canSyncSqlite(): boolean {
+	if ((globalThis as { isTauri?: boolean }).isTauri === true) return true;
+	if (import.meta.env?.VITEST) return false;
+	return typeof window !== 'undefined' && !('__e2e' in window);
 }
 
 /** Partition a flat settings record into per-section payloads. */
@@ -185,7 +226,10 @@ async function flushSections(): Promise<void> {
 					payload
 				});
 			} catch (e) {
-				console.warn(`Saving settings section '${section}' to SQLite failed:`, e);
+				logDebug('settings', 'Saving settings section to SQLite failed', {
+					section,
+					error: errMessage(e)
+				});
 			}
 		}
 	} finally {
@@ -201,15 +245,26 @@ export function persistDirtySections(
 	prev: Record<string, unknown> | null,
 	next: Record<string, unknown>
 ): void {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
+	const remoteBrowser = !isTauriRuntime();
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
 	let queued = false;
 	for (const section of Object.keys(nextParts) as FrontendSettingsSection[]) {
-		const nextJson = JSON.stringify(nextParts[section]);
-		const prevJson = prevParts ? JSON.stringify(prevParts[section]) : null;
+		if (remoteBrowser && section === 'remote') continue;
+		const sectionNext = remoteBrowser
+			? Object.fromEntries(Object.entries(nextParts[section]).filter(([k]) => !isDesktopOnlyKey(k)))
+			: nextParts[section];
+		const sectionPrev =
+			prevParts && remoteBrowser
+				? Object.fromEntries(
+						Object.entries(prevParts[section]).filter(([k]) => !isDesktopOnlyKey(k))
+					)
+				: (prevParts?.[section] ?? null);
+		const nextJson = JSON.stringify(sectionNext);
+		const prevJson = sectionPrev ? JSON.stringify(sectionPrev) : null;
 		if (nextJson !== prevJson) {
-			pendingSections.set(section, nextParts[section]);
+			pendingSections.set(section, sectionNext);
 			queued = true;
 		}
 	}
@@ -248,7 +303,7 @@ function readLocalSettingsObject(storageKey: string): Record<string, unknown> {
  * SQLite has no stored frontend keys yet.
  */
 export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'): Promise<void> {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
 	try {
 		const snap = await rpc.settings_load_all();
 		const merged: Record<string, unknown> = {};
@@ -263,17 +318,19 @@ export async function hydrateSettingsFromSqlite(storageKey = 'haruspex-settings'
 			localStorage.setItem(storageKey, JSON.stringify({ ...existing, ...merged }));
 		}
 	} catch (e) {
-		console.warn('Could not hydrate settings from SQLite; falling back to localStorage:', e);
+		logDebug('settings', 'Could not hydrate settings from SQLite; falling back to localStorage', {
+			error: errMessage(e)
+		});
 	}
 }
 
 /** Reset all frontend-visible settings sections in SQLite back to defaults. */
 export async function resetSqliteSettings(): Promise<void> {
-	if (!isTauri()) return;
+	if (!canSyncSqlite()) return;
 	pendingSections.clear();
 	try {
 		await rpc.settings_reset_defaults();
 	} catch (e) {
-		console.warn('Resetting SQLite settings failed:', e);
+		logDebug('settings', 'Resetting SQLite settings failed', { error: errMessage(e) });
 	}
 }

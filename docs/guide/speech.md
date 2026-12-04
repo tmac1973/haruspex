@@ -62,3 +62,4 @@ Spoken audio goes in the audio cache with songs. A file that belongs to a chat o
 - No copying a voice without its owner's consent: Haruspex saves a voice only after you confirm it is yours or you may use it.
 - Kokoro can't speak in a saved voice; only a llama.cpp server can.
 - Not in the Shell tab, in subtasks, or in jobs.
+- With the window closed, speech is made with no progress card, and a file that exists is replaced only when the model was told to overwrite it. See the `tray` page.

@@ -4,7 +4,8 @@
  * confined (project tools only, every command in the `NoNetwork` sandbox)
  * and never making a branch of its own.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
+import { logDebug } from '#lib/debugLog.ts';
 import { createJob, deleteJob, getJob, type JobWithSteps } from '#lib/stores/jobs.svelte.ts';
 import type { JobRunSummary } from '#lib/stores/jobRuns.svelte.ts';
 import { modelColumnsOf } from '#lib/agent/jobs/chainModel.ts';
@@ -54,11 +55,13 @@ export async function fixJobExists(jobId: number): Promise<boolean> {
 
 /** The coding job's latest run, or null when it has none. Throws when it can't read. */
 export async function latestFixRun(jobId: number): Promise<JobRunSummary | null> {
-	const runs = await invoke<JobRunSummary[]>('db_list_job_runs', { jobId });
+	const runs = await callRpc<JobRunSummary[]>('db_list_job_runs', { jobId });
 	return runs[0] ?? null;
 }
 
 /** Delete a coding job, and so its runs. Logs rather than fails. */
 export async function removeFixJob(jobId: number): Promise<void> {
-	if (!(await deleteJob(jobId))) console.warn('github_requests: fix job removal failed', jobId);
+	if (!(await deleteJob(jobId))) {
+		logDebug('jobs', 'github_requests: fix job removal failed', { jobId });
+	}
 }

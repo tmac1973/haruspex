@@ -6,6 +6,7 @@
 
 import type { ToolDefinition } from '#lib/api.ts';
 import { getToolSchemas } from '#lib/agent/tools/index.ts';
+import type { ToolSchemaOpts } from '#lib/agent/tools/registry.ts';
 import { getDeferTools, getSettings } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { deferOn, splitTurnTools } from '#lib/agent/tools/_deferred.ts';
@@ -49,24 +50,18 @@ export type TurnToolsInput = Pick<
 >;
 
 /**
- * The turn's tool list, filtered by working-dir presence, deep-research mode,
- * vision support and the rest, then split when deferred loading is on.
- *
- * Chat and the Code tab call this before they build the system prompt, which
- * lists the deferred families, and hand the result to the loop as
- * `turnTools`, so the prompt and `load_tools` name the same families.
+ * What the registry's filters read of a turn: the same answer for the turn's
+ * own tool list and for the tools this window hosts for a `haruspex-core`
+ * turn (`#lib/delegates/hostedTools.ts`).
  */
-export function resolveTurnTools(options: TurnToolsInput): TurnTools {
-	const descriptor = resolveBackendDescriptor(options.backend);
+export function turnSchemaOpts(options: TurnToolsInput): ToolSchemaOpts {
 	const workingDir = options.workingDir ?? null;
-	const shellMode = options.shellMode ?? false;
-	const codeMode = options.codeMode ?? false;
-	const offered = getToolSchemas({
+	return {
 		hasWorkingDir: workingDir !== null,
 		deepResearch: options.deepResearch ?? false,
 		visionSupported: options.visionSupported ?? true,
-		shellMode,
-		codeMode,
+		shellMode: options.shellMode ?? false,
+		codeMode: options.codeMode ?? false,
 		codeReadOnly: options.codeReadOnly ?? false,
 		codeRemote: options.codeRemote ?? false,
 		codeHelpers: options.codeHelpers,
@@ -94,7 +89,22 @@ export function resolveTurnTools(options: TurnToolsInput): TurnTools {
 			: options.conversationId
 				? `chat:${options.conversationId}`
 				: undefined
-	});
+	};
+}
+
+/**
+ * The turn's tool list, filtered by working-dir presence, deep-research mode,
+ * vision support and the rest, then split when deferred loading is on.
+ *
+ * Chat and the Code tab call this before they build the system prompt, which
+ * lists the deferred families, and hand the result to the loop as
+ * `turnTools`, so the prompt and `load_tools` name the same families.
+ */
+export function resolveTurnTools(options: TurnToolsInput): TurnTools {
+	const descriptor = resolveBackendDescriptor(options.backend);
+	const shellMode = options.shellMode ?? false;
+	const codeMode = options.codeMode ?? false;
+	const offered = getToolSchemas(turnSchemaOpts(options));
 	const split = deferOn({
 		setting: getDeferTools(),
 		modelId: descriptor.modelId,

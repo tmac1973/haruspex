@@ -16,6 +16,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { save } from '@tauri-apps/plugin-dialog';
 	import { isWebClient } from '#lib/buildFlags.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { persistItem } from '#lib/persist.ts';
 	import { audioHashFromUrl } from '#lib/audio/url.ts';
@@ -60,7 +61,7 @@
 	async function saveAs() {
 		if (!hash || !loaded) return;
 		const name = songFileName(title, mime);
-		if (isWebClient) {
+		if (isWebClient || !isTauriRuntime()) {
 			const a = document.createElement('a');
 			a.href = loaded;
 			a.download = name;

@@ -100,6 +100,7 @@ pub struct BgProcess {
 }
 
 /// The process registry, managed as Tauri state.
+#[derive(Clone)]
 pub struct CodeBgManager {
     procs: Arc<Mutex<HashMap<String, BgProcess>>>,
     log_dir: PathBuf,

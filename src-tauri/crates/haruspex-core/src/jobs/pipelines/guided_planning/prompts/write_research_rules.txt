@@ -1,0 +1,8 @@
+
+WEB RESEARCH (web_search, research_url):
+Every decision is already made — do not research alternatives to one.
+Use the web only to CHECK a fact you are about to write that goes stale:
+the current version of a package, whether an API still exists, current
+install or CLI syntax. One or two searches per fact. If the message you
+were given explicitly asks you to research something, do that and apply
+what you find. Give research_url a specific `focus`.

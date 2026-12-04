@@ -3,6 +3,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { IPC } from '#lib/ipc/commands.ts';
+import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
@@ -28,10 +29,15 @@ import type { CodeSessionUpdateMetaArgs } from '#lib/ipc/gen/CodeSessionUpdateMe
 import type { CodeSteerTurnArgs } from '#lib/ipc/gen/CodeSteerTurnArgs.ts';
 import type { CodeSubtaskIdArgs } from '#lib/ipc/gen/CodeSubtaskIdArgs.ts';
 import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
+import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
+import type { CoreEphemeralTurnResponse } from '#lib/ipc/gen/CoreEphemeralTurnResponse.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
+import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
+import type { CoreRunPythonArgs } from '#lib/ipc/gen/CoreRunPythonArgs.ts';
 import type { DbConversationIdArgs } from '#lib/ipc/gen/DbConversationIdArgs.ts';
 import type { DbConversationTitleArgs } from '#lib/ipc/gen/DbConversationTitleArgs.ts';
 import type { DbReplaceMessagesArgs } from '#lib/ipc/gen/DbReplaceMessagesArgs.ts';
@@ -39,6 +45,7 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
 import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceCompleteArgs } from '#lib/ipc/gen/InferenceCompleteArgs.ts';
@@ -52,6 +59,7 @@ import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStart
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
+import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
@@ -60,182 +68,204 @@ import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
 import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
+import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
 	chat_cancel_turn(args: ChatConversationIdArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.chat_cancel_turn, { ...args });
+		return callRpc<boolean>(IPC.chat_cancel_turn, { ...args });
 	},
 	chat_compact(args: ChatConversationIdArgs): Promise<string> {
-		return invoke<string>(IPC.chat_compact, { ...args });
+		return callRpc<string>(IPC.chat_compact, { ...args });
 	},
 	chat_send_turn(args: ChatSendTurnArgs): Promise<ChatTurnAck> {
-		return invoke<ChatTurnAck>(IPC.chat_send_turn, { ...args });
+		return callRpc<ChatTurnAck>(IPC.chat_send_turn, { ...args });
 	},
 	chat_steer_turn(args: ChatSteerTurnArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.chat_steer_turn, { ...args });
+		return callRpc<boolean>(IPC.chat_steer_turn, { ...args });
 	},
 	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
-		return invoke<Array<BgProcess>>(IPC.code_bg_status, { ...args });
+		return callRpc<Array<BgProcess>>(IPC.code_bg_status, { ...args });
 	},
 	code_bg_stop(args: CodeBgStopArgs): Promise<void> {
-		return invoke<void>(IPC.code_bg_stop, { ...args });
+		return callRpc<void>(IPC.code_bg_stop, { ...args });
 	},
 	code_bg_stop_owner(args: CodeBgStopOwnerArgs): Promise<number> {
-		return invoke<number>(IPC.code_bg_stop_owner, { ...args });
+		return callRpc<number>(IPC.code_bg_stop_owner, { ...args });
 	},
 	code_cancel_subtask(args: CodeSubtaskIdArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.code_cancel_subtask, { ...args });
+		return callRpc<boolean>(IPC.code_cancel_subtask, { ...args });
 	},
 	code_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.code_cancel_turn, { ...args });
+		return callRpc<boolean>(IPC.code_cancel_turn, { ...args });
 	},
 	code_checkpoint_after(args: CodeCheckpointPathsArgs): Promise<void> {
-		return invoke<void>(IPC.code_checkpoint_after, { ...args });
+		return callRpc<void>(IPC.code_checkpoint_after, { ...args });
 	},
 	code_checkpoint_before(args: CodeCheckpointPathsArgs): Promise<void> {
-		return invoke<void>(IPC.code_checkpoint_before, { ...args });
+		return callRpc<void>(IPC.code_checkpoint_before, { ...args });
 	},
 	code_checkpoint_plan(args: CodeCheckpointPlanArgs): Promise<Array<RewindFile>> {
-		return invoke<Array<RewindFile>>(IPC.code_checkpoint_plan, { ...args });
+		return callRpc<Array<RewindFile>>(IPC.code_checkpoint_plan, { ...args });
 	},
 	code_checkpoint_rewind(args: CodeCheckpointRewindArgs): Promise<RewindReport> {
-		return invoke<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
+		return callRpc<RewindReport>(IPC.code_checkpoint_rewind, { ...args });
 	},
 	code_send_turn(args: CodeSendTurnArgs): Promise<CodeTurnAck> {
-		return invoke<CodeTurnAck>(IPC.code_send_turn, { ...args });
+		return callRpc<CodeTurnAck>(IPC.code_send_turn, { ...args });
 	},
 	code_session_create(args: CodeSessionCreateArgs): Promise<CodeSessionRow> {
-		return invoke<CodeSessionRow>(IPC.code_session_create, { ...args });
+		return callRpc<CodeSessionRow>(IPC.code_session_create, { ...args });
 	},
 	code_session_delete(args: CodeSessionIdArgs): Promise<void> {
-		return invoke<void>(IPC.code_session_delete, { ...args });
+		return callRpc<void>(IPC.code_session_delete, { ...args });
 	},
 	code_session_fork(args: CodeSessionForkArgs): Promise<CodeSessionRow> {
-		return invoke<CodeSessionRow>(IPC.code_session_fork, { ...args });
+		return callRpc<CodeSessionRow>(IPC.code_session_fork, { ...args });
 	},
 	code_session_list(): Promise<Array<CodeSessionSummary>> {
-		return invoke<Array<CodeSessionSummary>>(IPC.code_session_list);
+		return callRpc<Array<CodeSessionSummary>>(IPC.code_session_list);
 	},
 	code_session_load(args: CodeSessionIdArgs): Promise<CodeSessionRow> {
-		return invoke<CodeSessionRow>(IPC.code_session_load, { ...args });
+		return callRpc<CodeSessionRow>(IPC.code_session_load, { ...args });
 	},
 	code_session_save(args: CodeSessionSaveArgs): Promise<void> {
-		return invoke<void>(IPC.code_session_save, { ...args });
+		return callRpc<void>(IPC.code_session_save, { ...args });
 	},
 	code_session_set_root(args: CodeSessionSetRootArgs): Promise<CodeSessionRow> {
-		return invoke<CodeSessionRow>(IPC.code_session_set_root, { ...args });
+		return callRpc<CodeSessionRow>(IPC.code_session_set_root, { ...args });
 	},
 	code_session_update_meta(args: CodeSessionUpdateMetaArgs): Promise<void> {
-		return invoke<void>(IPC.code_session_update_meta, { ...args });
+		return callRpc<void>(IPC.code_session_update_meta, { ...args });
 	},
 	code_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.code_steer_turn, { ...args });
+		return callRpc<boolean>(IPC.code_steer_turn, { ...args });
+	},
+	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
+		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
+	},
+	core_ephemeral_turn(args: CoreEphemeralTurnArgs): Promise<CoreEphemeralTurnResponse> {
+		return callRpc<CoreEphemeralTurnResponse>(IPC.core_ephemeral_turn, { ...args });
 	},
 	core_external_tool_reply(args: CoreExternalToolReplyArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.core_external_tool_reply, { ...args });
+		return callRpc<boolean>(IPC.core_external_tool_reply, { ...args });
 	},
 	core_interaction_reply(args: CoreInteractionReplyArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.core_interaction_reply, { ...args });
+		return callRpc<boolean>(IPC.core_interaction_reply, { ...args });
+	},
+	core_reset_python(args: CoreResetPythonArgs): Promise<void> {
+		return callRpc<void>(IPC.core_reset_python, { ...args });
+	},
+	core_run_python(args: CoreRunPythonArgs): Promise<PythonExecutionResult> {
+		return callRpc<PythonExecutionResult>(IPC.core_run_python, { ...args });
 	},
 	db_clear_all_conversations(): Promise<void> {
-		return invoke<void>(IPC.db_clear_all_conversations);
+		return callRpc<void>(IPC.db_clear_all_conversations);
 	},
 	db_create_conversation(args: DbConversationTitleArgs): Promise<void> {
-		return invoke<void>(IPC.db_create_conversation, { ...args });
+		return callRpc<void>(IPC.db_create_conversation, { ...args });
 	},
 	db_delete_conversation(args: DbConversationIdArgs): Promise<void> {
-		return invoke<void>(IPC.db_delete_conversation, { ...args });
+		return callRpc<void>(IPC.db_delete_conversation, { ...args });
 	},
 	db_get_conversation(args: DbConversationIdArgs): Promise<ConversationWithMessages> {
-		return invoke<ConversationWithMessages>(IPC.db_get_conversation, { ...args });
+		return callRpc<ConversationWithMessages>(IPC.db_get_conversation, { ...args });
 	},
 	db_list_conversations(): Promise<Array<ConversationSummary>> {
-		return invoke<Array<ConversationSummary>>(IPC.db_list_conversations);
+		return callRpc<Array<ConversationSummary>>(IPC.db_list_conversations);
 	},
 	db_rename_conversation(args: DbConversationTitleArgs): Promise<void> {
-		return invoke<void>(IPC.db_rename_conversation, { ...args });
+		return callRpc<void>(IPC.db_rename_conversation, { ...args });
 	},
 	db_replace_messages(args: DbReplaceMessagesArgs): Promise<void> {
-		return invoke<void>(IPC.db_replace_messages, { ...args });
+		return callRpc<void>(IPC.db_replace_messages, { ...args });
 	},
 	db_save_message(args: DbSaveMessageArgs): Promise<number> {
-		return invoke<number>(IPC.db_save_message, { ...args });
+		return callRpc<number>(IPC.db_save_message, { ...args });
 	},
 	db_search_conversations(args: DbSearchConversationsArgs): Promise<Array<string>> {
-		return invoke<Array<string>>(IPC.db_search_conversations, { ...args });
+		return callRpc<Array<string>>(IPC.db_search_conversations, { ...args });
 	},
 	db_truncate_messages(args: DbTruncateMessagesArgs): Promise<void> {
-		return invoke<void>(IPC.db_truncate_messages, { ...args });
+		return callRpc<void>(IPC.db_truncate_messages, { ...args });
 	},
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
-		return invoke<void>(IPC.db_update_last_message_steps, { ...args });
+		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
+	},
+	home_snapshot(): Promise<HomeDashboardSnapshot> {
+		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);
 	},
 	inference_acquire(args: InferenceAcquireArgs): Promise<TicketDto> {
-		return invoke<TicketDto>(IPC.inference_acquire, { ...args });
+		return callRpc<TicketDto>(IPC.inference_acquire, { ...args });
 	},
 	inference_cancel(args: InferenceCancelArgs): Promise<void> {
-		return invoke<void>(IPC.inference_cancel, { ...args });
+		return callRpc<void>(IPC.inference_cancel, { ...args });
 	},
 	inference_complete(args: InferenceCompleteArgs): Promise<InferenceCompleteResponse> {
-		return invoke<InferenceCompleteResponse>(IPC.inference_complete, { ...args });
+		return callRpc<InferenceCompleteResponse>(IPC.inference_complete, { ...args });
 	},
 	inference_heartbeat(args: InferenceHeartbeatArgs): Promise<void> {
-		return invoke<void>(IPC.inference_heartbeat, { ...args });
+		return callRpc<void>(IPC.inference_heartbeat, { ...args });
 	},
 	inference_queue_snapshot(): Promise<Array<TicketDto>> {
-		return invoke<Array<TicketDto>>(IPC.inference_queue_snapshot);
+		return callRpc<Array<TicketDto>>(IPC.inference_queue_snapshot);
 	},
 	inference_release(args: InferenceReleaseArgs): Promise<void> {
-		return invoke<void>(IPC.inference_release, { ...args });
+		return callRpc<void>(IPC.inference_release, { ...args });
 	},
 	inference_release_window(args: InferenceReleaseWindowArgs): Promise<void> {
-		return invoke<void>(IPC.inference_release_window, { ...args });
+		return callRpc<void>(IPC.inference_release_window, { ...args });
 	},
 	inference_resolve_descriptor(args: InferenceResolveDescriptorArgs): Promise<BackendDescriptor> {
-		return invoke<BackendDescriptor>(IPC.inference_resolve_descriptor, { ...args });
+		return callRpc<BackendDescriptor>(IPC.inference_resolve_descriptor, { ...args });
 	},
 	inference_stream_cancel(args: InferenceStreamCancelArgs): Promise<void> {
-		return invoke<void>(IPC.inference_stream_cancel, { ...args });
+		return callRpc<void>(IPC.inference_stream_cancel, { ...args });
 	},
 	inference_stream_start(args: InferenceStreamStartArgs, onEvent: (item: StreamChunk) => void): Promise<void> {
+		if (!isTauriRuntime()) {
+			return Promise.reject(new UnsupportedInBrowserError(IPC.inference_stream_start));
+		}
 		const channel = new Channel<StreamChunk>();
 		channel.onmessage = onEvent;
 		return invoke<void>(IPC.inference_stream_start, { ...args, onChunk: channel });
 	},
 	jobs_cancel_run(args: JobsCancelRunArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.jobs_cancel_run, { ...args });
+		return callRpc<boolean>(IPC.jobs_cancel_run, { ...args });
 	},
 	jobs_list_active(): Promise<Array<ActiveJobRun>> {
-		return invoke<Array<ActiveJobRun>>(IPC.jobs_list_active);
+		return callRpc<Array<ActiveJobRun>>(IPC.jobs_list_active);
 	},
 	jobs_run_now(args: JobsRunNowArgs): Promise<number> {
-		return invoke<number>(IPC.jobs_run_now, { ...args });
+		return callRpc<number>(IPC.jobs_run_now, { ...args });
 	},
 	jobs_scheduler_sync(): Promise<void> {
-		return invoke<void>(IPC.jobs_scheduler_sync);
+		return callRpc<void>(IPC.jobs_scheduler_sync);
 	},
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
-		return invoke<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
+		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });
 	},
 	settings_get_section(args: SettingsGetSectionArgs): Promise<SettingsSectionPayload> {
-		return invoke<SettingsSectionPayload>(IPC.settings_get_section, { ...args });
+		return callRpc<SettingsSectionPayload>(IPC.settings_get_section, { ...args });
 	},
 	settings_load_all(): Promise<SettingsSnapshot> {
-		return invoke<SettingsSnapshot>(IPC.settings_load_all);
+		return callRpc<SettingsSnapshot>(IPC.settings_load_all);
 	},
 	settings_reset_defaults(): Promise<void> {
-		return invoke<void>(IPC.settings_reset_defaults);
+		return callRpc<void>(IPC.settings_reset_defaults);
 	},
 	settings_update_section(args: SettingsUpdateSectionArgs): Promise<void> {
-		return invoke<void>(IPC.settings_update_section, { ...args });
+		return callRpc<void>(IPC.settings_update_section, { ...args });
 	},
 	shell_cancel_turn(args: ShellSessionIdArgs): Promise<boolean> {
-		return invoke<boolean>(IPC.shell_cancel_turn, { ...args });
+		return callRpc<boolean>(IPC.shell_cancel_turn, { ...args });
 	},
 	shell_send_turn(args: ShellSendTurnArgs): Promise<ShellTurnAck> {
-		return invoke<ShellTurnAck>(IPC.shell_send_turn, { ...args });
+		return callRpc<ShellTurnAck>(IPC.shell_send_turn, { ...args });
+	},
+	shell_steer_turn(args: ShellSteerTurnArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
 	},
 } as const;

@@ -29,6 +29,7 @@ mod env_util;
 mod feedback;
 mod fs_tools;
 mod hardware;
+mod host_tools;
 mod host_util;
 mod http_util;
 mod image_cache;
@@ -67,9 +68,6 @@ mod remote;
 mod rerank;
 mod rpc_manifest;
 mod runtimes;
-mod sandbox_fetch;
-mod sandbox_save;
-mod sandbox_sync;
 mod screen_service;
 mod secrets;
 mod server;
@@ -141,19 +139,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(image_cache::protocol::webview_plugin())
-        // Custom scheme backing the Python sandbox's synchronous HTTP
-        // (requests / urllib via pyodide-http's XMLHttpRequest transport).
-        // The worker rewrites cross-origin XHRs onto this scheme; the
-        // handler fetches via reqwest (no browser CORS). See sandbox_fetch.
-        .register_asynchronous_uri_scheme_protocol("haruspexfetch", |ctx, request, responder| {
-            let net = ctx
-                .app_handle()
-                .state::<sandbox_fetch::SandboxNet>()
-                .current();
-            tauri::async_runtime::spawn(async move {
-                responder.respond(sandbox_fetch::handle_fetch_scheme(request, net).await);
-            });
-        })
         // Serves cached chat images by content hash. Registered as a scheme
         // rather than handed over IPC as data: URLs so a long conversation's
         // images stream from disk instead of sitting in webview memory. See
@@ -221,7 +206,8 @@ pub fn run() {
             // The main window starts hidden (tauri.conf.json); this shows it,
             // unless a login start can stay in the tray. See background.
             app.manage(background::Background::from_db(database.clone()));
-            background::on_startup(app.handle(), background::started_hidden(std::env::args()));
+            let starts_windowless =
+                background::on_startup(app.handle(), background::started_hidden(std::env::args()));
             // Legacy webview key store (non-settings UI keys only; settings live
             // in SQLite `app_settings`).
             app.manage(std::sync::Arc::new(webview_store::WebviewStore::new(
@@ -235,10 +221,49 @@ pub fn run() {
             let models_dir = model_manager.models_dir().to_path_buf();
             app.manage(model_manager);
             let core_redactor = haruspex_core::secrets::SecretRedactor::new();
-            core_redactor.register_all(secrets::known_values());
+            secrets::attach_core_redactor(core_redactor.clone());
             let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
                 std::sync::Arc::new(PowerInhibitor::new()),
             ));
+            // Sandboxed Python works in the cache folder, apart from the app's
+            // data, so the sandbox can hide the data from it.
+            let python_root = app
+                .path()
+                .app_cache_dir()
+                .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+                .join("python");
+            for stale in ["python-sandbox", "python-scratch"] {
+                // Where 0.3.0's first builds kept them: inside the data folder.
+                let old = data_dir.join(stale);
+                if old.exists() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = std::fs::remove_dir_all(&old) {
+                            log::warn!("[python] could not remove {}: {e}", old.display());
+                        }
+                    });
+                }
+            }
+            let mut python_cfg =
+                haruspex_core::tools::native::python::PythonSandboxConfig::in_dir(&python_root);
+            python_cfg.uv_path = runtimes::uv_path()
+                .ok()
+                .or_else(haruspex_core::tools::native::python::discover_uv_binary);
+            let own_dirs: Vec<std::path::PathBuf> = [
+                Some(data_dir.clone()),
+                app.path().app_config_dir().ok(),
+                app.path().app_log_dir().ok(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            python_cfg.command_wrapper = Some(std::sync::Arc::new(
+                command_sandbox::OsPythonCommandWrapper::new(own_dirs),
+            ));
+            let core_python: std::sync::Arc<
+                dyn haruspex_core::tools::native::python::PythonSandboxRunner,
+            > = std::sync::Arc::new(
+                haruspex_core::tools::native::python::UvPythonSandboxRunner::new(python_cfg),
+            );
             let core_facade = std::sync::Arc::new(haruspex_core::HaruspexCore::new(
                 haruspex_core::HaruspexCoreConfig {
                     db: std::sync::Arc::new(database.clone()),
@@ -251,6 +276,18 @@ pub fn run() {
                     redactor: core_redactor,
                     screen: std::sync::Arc::new(screen_service::TauriScreenCaptureService),
                     keep_awake: core_keep_awake,
+                    python: Some(core_python),
+                    web_research: Some(std::sync::Arc::new(
+                        proxy::ProxyWebResearchService::new(
+                            database.clone(),
+                            app.handle().clone(),
+                        ),
+                    )),
+                    email: Some(std::sync::Arc::new(
+                        integrations::email::commands::ImapEmailService {
+                            alert_sender: Some(camera::commands::camera_alert_send_headless),
+                        },
+                    )),
                     tools: None,
                 },
             ));
@@ -270,8 +307,10 @@ pub fn run() {
             let int_delegate = std::sync::Arc::new(
                 webview_delegates::WebViewInteractionDelegate::new(app.handle().clone()),
             );
-            core_facade.set_external_delegate(Some(ext_delegate.clone()));
-            core_facade.set_desktop_interaction_delegate(Some(int_delegate.clone()));
+            // Neither is attached to core yet: a window attaches them once it
+            // is listening (`core_attach_webview`), so a turn that starts
+            // before then (a job due at launch) is told there is no window
+            // rather than waiting on one that cannot hear it.
             let chat_service = std::sync::Arc::new(
                 haruspex_core::chat::ChatTurnService::new(core_facade.clone()),
             );
@@ -289,6 +328,7 @@ pub fn run() {
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);
+            app.manage(haruspex_core::http_api::AuthConfig::new());
             // Other clients' way into Code sessions (plan/archive/remote-api/): the
             // owner API switches it on while it runs; the e2e build keeps it on.
             let e2e = app.config().identifier.ends_with(".e2e");
@@ -373,7 +413,7 @@ pub fn run() {
             // AppHandle, which is what lets it be driven in tests; resolving it
             // needs the handle, so it is managed here rather than in the
             // builder chain.
-            app.manage(
+            let mcp_supervisor =
                 McpSupervisor::new(orphans::registry_path(app.handle(), orphans::MCP).ok())
                     // A server may add or remove tools while it is running — Godot
                     // reveals a whole toolset when the model enables one — and the
@@ -381,8 +421,65 @@ pub fn run() {
                     // invisible until a restart.
                     .on_tools_changed(integrations::mcp::commands::spawn_tools_changed_bridge(
                         app.handle().clone(),
-                    )),
+                    ));
+            let mcp_bridge = integrations::mcp::core_bridge::SupervisorMcpBridge::new(
+                mcp_supervisor.clone(),
             );
+            app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                .tools
+                .set_mcp_bridge(mcp_bridge.clone());
+            app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                .tools
+                .set_shell_pty_executor(std::sync::Arc::new(
+                    shell::remote_bridge::TauriShellPtyBridge::new(
+                        app.state::<ShellManager>().inner().clone(),
+                        app.handle().clone(),
+                    ),
+                ));
+            {
+                let core_arc = app
+                    .state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+                    .inner()
+                    .clone();
+                let host_bridge = std::sync::Arc::new(
+                    host_tools::TauriHostToolBridge::new(
+                        std::sync::Arc::downgrade(&core_arc),
+                        app.state::<ShellManager>().inner().clone(),
+                        app.state::<code_tools::background::CodeBgManager>()
+                            .inner()
+                            .clone(),
+                        app.state::<tasks::BackgroundTasks>().inner().clone(),
+                    )
+                    .with_media(
+                        app.handle().clone(),
+                        app.state::<Database>().inner().clone(),
+                    ),
+                );
+                core_arc.tools.set_host_bridge(host_bridge);
+                core_arc.set_code_write_host(std::sync::Arc::new(
+                    code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),
+                ));
+                core_arc.tools.set_command_host(std::sync::Arc::new(
+                    host_tools::command_host::TauriCommandHost::new(
+                        app.handle().clone(),
+                        app.state::<Database>().inner().clone(),
+                    ),
+                ));
+            }
+            {
+                let mcp_app = app.handle().clone();
+                let mcp_db = app.state::<Database>().inner().clone();
+                let mcp_sup = mcp_supervisor.clone();
+                let mcp_br = mcp_bridge.clone();
+                tauri::async_runtime::spawn(async move {
+                    integrations::mcp::commands::auto_start_enabled_servers(
+                        mcp_app, mcp_db, mcp_sup, mcp_br,
+                    )
+                    .await;
+                });
+            }
+            app.manage(mcp_bridge);
+            app.manage(mcp_supervisor);
 
             // Backstop reclaim of inference slots whose holder window hung
             // without releasing or heartbeating.
@@ -437,6 +534,27 @@ pub fn run() {
                         Err(e) => log::warn!("audio cache dir unavailable: {}", e),
                     }
                 });
+                let srv_app = app.handle().clone();
+                let srv_db = app.state::<Database>().inner().clone();
+                // Guest chat, if Settings has it on: started here, so it is
+                // up whether or not a window ever opens.
+                tauri::async_runtime::spawn(remote::start_from_settings(app.handle().clone()));
+                // And Remote control, for the same reason: a start into the
+                // tray is when another device is most likely to be the way in.
+                tauri::async_runtime::spawn(net_commands::owner_api_start_from_settings(
+                    app.handle().clone(),
+                ));
+                // With a window, the page starts the model server. A start
+                // into the tray has no page, so it is started from here.
+                if starts_windowless {
+                    tauri::async_runtime::spawn(async move {
+                        // The page also starts Research by email's inbox watchers.
+                        srv_app
+                            .state::<integrations::email::watch::EmailWatch>()
+                            .start_from_database(&srv_app, &srv_db);
+                        server::auto_start_local_server_if_configured(srv_app, srv_db).await;
+                    });
+                }
             }
 
             Ok(())
@@ -468,6 +586,18 @@ pub fn run() {
                 if let Some(folders) = window.try_state::<code_tools::folders::CodeFolders>() {
                     folders.release_window(window.label());
                 }
+                // A tool this window was running for a turn will never answer.
+                if let Some(ext) = window
+                    .try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
+                {
+                    ext.clear_pending_for_window(window.label());
+                }
+                // Nor can anybody answer a prompt it was showing.
+                if let Some(inter) = window
+                    .try_state::<std::sync::Arc<webview_delegates::WebViewInteractionDelegate>>()
+                {
+                    inter.clear_pending_for_window(window.label());
+                }
                 if window.label() == "main" {
                     if let Some(ext) =
                         window.try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
@@ -497,19 +627,21 @@ pub fn run() {
                         let _ = w.close();
                     }
                 }
-                // Closing the window is one quit path; RunEvent::Exit below is
-                // the other, and neither covers the rest on its own. stop is
-                // idempotent, so running both is harmless. Spawned rather than
-                // blocked on: this handler runs on the event loop, and a stop
-                // can take seconds against a server that ignores its stdin.
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn(async move {
-                    app.state::<McpSupervisor>().stop_all().await;
-                });
+                // Only stop MCP servers when the app is actually exiting — NOT
+                // when closing the main window to stay alive in the tray, so
+                // scheduled jobs and remote turns keep their MCP tools.
+                let staying_in_tray = window
+                    .try_state::<background::Background>()
+                    .is_some_and(|b| b.stays_in_background_on_close());
+                if !staying_in_tray {
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        app.state::<McpSupervisor>().stop_all().await;
+                    });
+                }
             }
         })
         .manage(LlamaServer::new())
-        .manage(sandbox_fetch::SandboxNet::default())
         .manage(artifact_frame::ArtifactFrames::default())
         .manage(preview::PreviewServer::default())
         // Nothing starts here: the image engine spawns on demand only.
@@ -555,14 +687,21 @@ pub fn run() {
             chat_commands::chat_steer_turn,
             chat_commands::chat_cancel_turn,
             chat_commands::chat_compact,
+            chat_commands::core_ephemeral_turn,
             chat_commands::notebook_chat_send,
             chat_commands::core_external_tool_reply,
             chat_commands::core_interaction_reply,
+            chat_commands::core_attach_webview,
+            chat_commands::core_run_python,
+            chat_commands::core_reset_python,
+            chat_commands::home_snapshot,
             shell_commands::shell_send_turn,
+            shell_commands::shell_steer_turn,
             shell_commands::shell_cancel_turn,
             code_commands::code_send_turn,
             code_commands::code_steer_turn,
             code_commands::code_cancel_turn,
+            code_commands::code_turn_outcome,
             code_commands::code_cancel_subtask,
             webview_store::webview_store_load,
             webview_store::webview_store_seed,
@@ -608,13 +747,6 @@ pub fn run() {
             remote::remote_link_qr,
             remote::remote_sessions,
             remote::remote_disconnect,
-            remote::remote_turn_delta,
-            remote::remote_turn_step,
-            remote::remote_turn_question,
-            remote::remote_turn_question_cleared,
-            remote::remote_turn_running,
-            remote::remote_turn_done,
-            remote::remote_turn_error,
             proxy::images::proxy_image_search,
             proxy::images::proxy_fetch_url_images,
             image_cache::commands::image_resolve,
@@ -1081,14 +1213,9 @@ pub fn run() {
             fs_tools::path::fs_find_available_path,
             lint::fs_lint_python,
             lint::lint_python_source,
-            sandbox_fetch::sandbox_fetch,
-            sandbox_fetch::sandbox_set_network,
             artifact_frame::artifact_register,
             preview::preview_serve,
             preview::preview_stop,
-            sandbox_save::sandbox_save,
-            sandbox_save::sandbox_delete_in_workdir,
-            sandbox_sync::sandbox_sync_workdir,
             integrations::email::commands::email_list_providers,
             integrations::email::commands::email_test_connection,
             integrations::email::commands::email_list_recent,

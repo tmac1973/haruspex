@@ -13,8 +13,13 @@ use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
 use crate::agent::stuckness::StucknessState;
-use crate::agent::types::{AgentTurnConfig, ChatMessage, WireToolCall, WireToolCallFunction};
+use crate::agent::tool_images::tool_images_message;
+use crate::agent::types::{
+    AgentTurnConfig, ChatMessage, PersistedArtifact, PersistedToolStep, WireToolCall,
+    WireToolCallFunction,
+};
 use crate::events::CoreEvent;
+use crate::text_util::truncate_with_note;
 use crate::tools::{ToolExecContext, ToolOutput, ToolRegistry};
 
 /// Mutable per-turn state updated across tool rounds.
@@ -25,6 +30,174 @@ pub struct ToolBatchState<'a> {
     pub archive: &'a mut RecallArchive,
     pub loaded_families: &'a mut HashSet<String>,
     pub skill_gate: &'a mut SkillGate,
+    pub tool_steps: &'a mut Vec<PersistedToolStep>,
+}
+
+/// What the model is told when a call is recorded for the caller, not executed.
+const RECORDED_REPLY: &str = "Submitted.";
+
+/// What the loop does with one tool call the model made.
+enum CallGate {
+    /// Dispatch it to the registry.
+    Run,
+    /// Keep it in the transcript for the caller to read; execute nothing.
+    Record,
+    /// Tell the model it may not call this tool here.
+    Refuse(String),
+}
+
+/// Decide whether `name` may run in this turn.
+///
+/// The model chooses the name, so being absent from the offered list proves
+/// nothing: every rule that shaped the offer is applied again here. A tool
+/// the turn's window hosts was offered by that window, for this turn, so it
+/// stands outside the registry's rules; a turn's deny list still covers it.
+fn gate_call(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    exec_ctx: &ToolExecContext,
+    name: &str,
+) -> CallGate {
+    let refuse = || {
+        CallGate::Refuse(format!(
+            "Error: tool '{name}' is not permitted in this session"
+        ))
+    };
+    if !config.is_tool_permitted(name) {
+        return refuse();
+    }
+    let hosted = exec_ctx
+        .external
+        .as_ref()
+        .is_some_and(|ext| ext.hosts(name));
+    if !hosted && config.switched_off_tools.contains(name) {
+        return refuse();
+    }
+    let is_forced_final = config.force_final_tool.as_deref() == Some(name);
+    if !hosted && !config.is_in_override_tools(name) && !is_forced_final {
+        return refuse();
+    }
+    // A camera tool runs only for a model the cameras may be shown to,
+    // whoever offered it (`_cameraGate.ts` makes the same check).
+    if name.starts_with("camera_") {
+        if let Some(why) = exec_ctx
+            .db
+            .as_deref()
+            .and_then(|db| crate::camera::camera_access_refusal(db, &config.descriptor))
+        {
+            return CallGate::Refuse(format!("Error: {why}"));
+        }
+    }
+    if config.record_only_tools || (is_forced_final && !hosted && !registry.has_tool(name)) {
+        return CallGate::Record;
+    }
+    if !hosted && !registry.is_callable_in_profile(name, config.profile) {
+        return refuse();
+    }
+    CallGate::Run
+}
+
+/// Run a call the gate let through. In a turn with a write guard (a Code
+/// turn), a registry tool that writes files or runs a command that may goes
+/// through the guard: the folder's lease first, and the files saved for
+/// Rewind around the write. A tool the window hosts takes the same lease
+/// from there.
+async fn run_tool(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    exec_ctx: &ToolExecContext,
+    name: &str,
+    args: Value,
+) -> ToolOutput {
+    use crate::code_writes::turn_writes::{writes_of, Writes};
+    // A job turn's own rules come first, whoever would run the tool.
+    if let Some(scope) = config.job_scope.as_ref() {
+        if let Some(out) = scope
+            .intercept(name, &args, exec_ctx, registry.command_host())
+            .await
+        {
+            return out;
+        }
+    }
+    let hosted = exec_ctx
+        .external
+        .as_ref()
+        .is_some_and(|ext| ext.hosts(name));
+    let Some(guard) = config.write_guard.as_ref().filter(|_| !hosted) else {
+        return registry.execute(name, args, exec_ctx).await;
+    };
+    match writes_of(name, &args) {
+        Writes::Nothing => registry.execute(name, args, exec_ctx).await,
+        Writes::Command => match guard.before_command().await {
+            Ok(()) => registry.execute(name, args, exec_ctx).await,
+            Err(refusal) => ToolOutput::err(refusal),
+        },
+        Writes::Files(paths) => {
+            let before = match guard.before_write(&paths).await {
+                Ok(before) => before,
+                Err(refusal) => return ToolOutput::err(refusal),
+            };
+            let out = registry.execute(name, args, exec_ctx).await;
+            guard.after_write(&paths, before).await;
+            out
+        }
+    }
+}
+
+/// Human-readable display label (query / URL / path / command) for a tool step.
+pub fn format_tool_step_label(tool_name: &str, args: &serde_json::Map<String, Value>) -> String {
+    let pick = |key: &str| -> Option<String> {
+        args.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(160).collect())
+    };
+    match tool_name {
+        "web_search" => pick("query"),
+        "fetch_url" => pick("url"),
+        "notebook_create" => pick("title").map(|t| format!("Create notebook: {t}")),
+        "notebook_add_card" => {
+            let kind = pick("kind").unwrap_or_else(|| "card".into());
+            let title = pick("title").or_else(|| pick("notebook"));
+            match title {
+                Some(t) => Some(format!("Add {kind}: {t}")),
+                None => Some(format!("Add {kind}")),
+            }
+        }
+        "notebook_read" => pick("notebook").map(|n| format!("Read notebook: {n}")),
+        "notebook_search" => pick("query").map(|q| format!("Search notebooks: {q}")),
+        "notebook_list" => Some("List notebooks".into()),
+        "notebook_edit_card" => pick("title").or_else(|| pick("card")),
+        "notebook_delete_card" => pick("card"),
+        "fs_move" => match (
+            pick("from").or_else(|| pick("src")),
+            pick("to").or_else(|| pick("dst")),
+        ) {
+            (Some(a), Some(b)) => Some(format!("{a} → {b}")),
+            (Some(a), None) => Some(a),
+            _ => None,
+        },
+        "run_python" => pick("code").map(|c| {
+            c.lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with('#'))
+                .unwrap_or("python")
+                .chars()
+                .take(120)
+                .collect()
+        }),
+        "load_tools" => pick("family").or_else(|| pick("name")),
+        "recall_result" => pick("id").or_else(|| pick("call_id")),
+        _ => pick("query")
+            .or_else(|| pick("url"))
+            .or_else(|| pick("path"))
+            .or_else(|| pick("command"))
+            .or_else(|| pick("pattern"))
+            .or_else(|| pick("glob"))
+            .or_else(|| pick("name")),
+    }
+    .unwrap_or_else(|| tool_name.to_string())
 }
 
 /// Append the assistant tool-call message, execute all calls (parallelizing
@@ -71,6 +244,9 @@ pub async fn execute_tool_batch(
         let futs = calls.iter().map(|call| {
             let step_id = call.id.clone();
             let tool_name = call.name.clone();
+            let label = exec_ctx
+                .redactor
+                .redact(&format_tool_step_label(&call.name, &call.arguments));
             let args = Value::Object(call.arguments.clone());
             async move {
                 exec_ctx.bus.publish(CoreEvent::ToolStep {
@@ -79,48 +255,67 @@ pub async fn execute_tool_batch(
                     step_id: step_id.clone(),
                     tool_name: tool_name.clone(),
                     status: "running".into(),
-                    label: Some(tool_name.clone()),
+                    label: Some(label),
                     detail: None,
+                    images: None,
                 });
-                registry.execute(&tool_name, args, exec_ctx).await
+                match gate_call(config, registry, exec_ctx, &tool_name) {
+                    CallGate::Refuse(message) => ToolOutput::err(message),
+                    CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
+                    CallGate::Run => run_tool(config, registry, exec_ctx, &tool_name, args).await,
+                }
             }
         });
         join_all(futs).await
     } else {
         let mut outs = Vec::with_capacity(calls.len());
         for call in calls {
+            let label = exec_ctx
+                .redactor
+                .redact(&format_tool_step_label(&call.name, &call.arguments));
             exec_ctx.bus.publish(CoreEvent::ToolStep {
                 session_id: config.session_id.clone(),
                 turn_id: config.turn_id.clone(),
                 step_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 status: "running".into(),
-                label: Some(call.name.clone()),
+                label: Some(label),
                 detail: None,
+                images: None,
             });
             let args = Value::Object(call.arguments.clone());
             let out = if call.name == LOAD_TOOLS_NAME {
-                let text = execute_load_tools(
-                    &args,
-                    registry,
-                    exec_ctx.external.is_some(),
-                    state.loaded_families,
-                    state.skill_gate.loaded_set_mut(),
-                    &config.skill_docs,
-                );
-                ToolOutput::ok(exec_ctx.redactor.redact(&text))
+                if config.tool_allowlist.is_some() {
+                    ToolOutput::err("Error: tool 'load_tools' is not permitted in this session")
+                } else {
+                    let text = execute_load_tools(
+                        &args,
+                        registry,
+                        exec_ctx.external.is_some(),
+                        state.loaded_families,
+                        state.skill_gate.loaded_set_mut(),
+                        &config.skill_docs,
+                    );
+                    ToolOutput::ok(exec_ctx.redactor.redact(&text))
+                }
             } else if call.name == RECALL_TOOL {
                 let text = execute_recall_result(&args, state.archive);
                 ToolOutput::ok(exec_ctx.redactor.redact(&text))
             } else {
-                registry.execute(&call.name, args, exec_ctx).await
+                match gate_call(config, registry, exec_ctx, &call.name) {
+                    CallGate::Refuse(message) => ToolOutput::err(message),
+                    CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
+                    CallGate::Run => run_tool(config, registry, exec_ctx, &call.name, args).await,
+                }
             };
             outs.push(out);
         }
         outs
     };
 
-    for (call, out) in calls.iter().zip(raw_outputs) {
+    let mut model_images = Vec::new();
+    for (call, mut out) in calls.iter().zip(raw_outputs) {
+        model_images.append(&mut out.model_images);
         let scrubbed_content = exec_ctx.redactor.redact(&out.content);
         let mut hero_images = out.fetched_image_urls.clone();
         hero_images.extend(extract_fetched_image_urls(&scrubbed_content));
@@ -137,19 +332,176 @@ pub async fn execute_tool_batch(
             out.is_blocked_web_read,
         );
 
-        let preview: String = scrubbed_content.chars().take(200).collect();
+        let label = exec_ctx
+            .redactor
+            .redact(&format_tool_step_label(&call.name, &call.arguments));
+        let detail_text = truncate_with_note(&scrubbed_content, 16_000)
+            .unwrap_or_else(|| scrubbed_content.clone());
+        let detail_redacted = exec_ctx.redactor.redact(&detail_text);
+        let status_str = if out.is_error { "error" } else { "done" };
+        let step_images = if out.images.is_empty() {
+            None
+        } else {
+            Some(out.images.clone())
+        };
+        let step_artifacts = if out.images.is_empty() {
+            None
+        } else {
+            Some(
+                out.images
+                    .iter()
+                    .enumerate()
+                    .map(|(i, data_url)| {
+                        let mime = data_url
+                            .strip_prefix("data:")
+                            .and_then(|s| s.split(';').next())
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("image/png")
+                            .to_string();
+                        PersistedArtifact {
+                            kind: "image".into(),
+                            mime,
+                            data_url: data_url.clone(),
+                            alt: Some(format!("plot {}", i + 1)),
+                        }
+                    })
+                    .collect(),
+            )
+        };
         exec_ctx.bus.publish(CoreEvent::ToolStep {
             session_id: config.session_id.clone(),
             turn_id: config.turn_id.clone(),
             step_id: call.id.clone(),
             tool_name: call.name.clone(),
-            status: if out.is_error { "error" } else { "done" }.into(),
-            label: Some(call.name.clone()),
-            detail: Some(exec_ctx.redactor.redact(&preview)),
+            status: status_str.into(),
+            label: Some(label.clone()),
+            detail: Some(detail_redacted.clone()),
+            images: step_images,
+        });
+        state.tool_steps.push(PersistedToolStep {
+            id: call.id.clone(),
+            tool_name: call.name.clone(),
+            query: label,
+            status: "done".into(),
+            result: Some(detail_redacted),
+            args: Some(Value::Object(call.arguments.clone())),
+            artifacts: step_artifacts,
         });
 
         state.messages.push(ChatMessage::tool(&call.id, annotated));
     }
+    // After every result of the round, so no tool message is separated from
+    // the assistant message that called it.
+    if config.descriptor.vision {
+        state.messages.extend(tool_images_message(&model_images));
+    }
 
     calls.len() as u32
+}
+
+#[cfg(test)]
+mod camera_gate_tests {
+    use super::*;
+    use crate::db::Database;
+    use crate::events::EventBus;
+    use crate::inference::{BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode};
+    use crate::secrets::SecretRedactor;
+    use crate::settings::{put_section_value, SettingsSection};
+    use crate::tools::native::default_tool_registry;
+    use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService, ToolModeProfile};
+    use serde_json::json;
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+
+    fn config(kind: BackendKind, base_url: &str) -> AgentTurnConfig {
+        AgentTurnConfig::new(
+            "s",
+            "t",
+            BackendDescriptor {
+                kind,
+                capability_tier: ModelCapabilityTier::Medium,
+                base_url: base_url.into(),
+                api_key: None,
+                api_key_error: None,
+                model_id: "m".into(),
+                calibration_key: None,
+                context_size: 8192,
+                vision: false,
+                qwen_tuning: false,
+                sampling_family: None,
+                discovered_sampling: None,
+                reasoning_mode: ReasoningMode::None,
+                reasoning_supported: false,
+                reasoning_effort: None,
+                allow_parallel: true,
+                parallel_slots: None,
+                lane_model: None,
+            },
+        )
+    }
+
+    fn exec_ctx(db: Arc<Database>) -> ToolExecContext {
+        ToolExecContext {
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            profile: ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: None,
+            interaction: Arc::new(HeadlessInteractionDelegate),
+            external: None,
+            screen: Arc::new(NoopScreenCaptureService),
+            db: Some(db),
+            bus: EventBus::default(),
+            redactor: SecretRedactor::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    fn refusal(gate: CallGate) -> Option<String> {
+        match gate {
+            CallGate::Refuse(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_camera_tool_runs_only_for_a_model_the_cameras_may_be_shown_to() {
+        let db = Arc::new(Database::open_in_memory());
+        let registry = default_tool_registry();
+        let ctx = exec_ctx(db.clone());
+        let gate = |config: &AgentTurnConfig| gate_call(config, &registry, &ctx, "camera_log");
+        let local = config(BackendKind::Local, "http://127.0.0.1:8765");
+        let server = config(BackendKind::Remote, "http://compute:3000/v1");
+
+        assert_eq!(
+            refusal(gate(&local)).as_deref(),
+            Some("Error: No cameras are set up. Add one in Settings → Cameras.")
+        );
+        let cameras = json!([{ "id": "porch", "name": "Porch", "permission": "allow" }]);
+        put_section_value(
+            &db,
+            SettingsSection::Cameras,
+            &json!({ "cameras": cameras }),
+        )
+        .unwrap();
+        assert!(matches!(gate(&local), CallGate::Run));
+        assert_eq!(
+            refusal(gate(&server)),
+            Some(format!("Error: {}", crate::camera::NOT_LOCAL))
+        );
+        // A tool with another name is not held to the camera rule.
+        assert!(refusal(gate_call(&server, &registry, &ctx, "notebook_list")).is_none());
+
+        put_section_value(
+            &db,
+            SettingsSection::Cameras,
+            &json!({ "cameras": cameras, "cameraTrustedServers": ["http://compute:3000/v1"] }),
+        )
+        .unwrap();
+        assert!(matches!(gate(&server), CallGate::Run));
+        let cloud = config(BackendKind::Openrouter, "https://openrouter.ai/api/v1");
+        assert!(refusal(gate(&cloud)).is_some());
+    }
 }

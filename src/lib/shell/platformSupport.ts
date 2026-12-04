@@ -4,7 +4,7 @@
  * the kept answer; a turn that offers a shell tool loads it first.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 
 let supported: boolean | null = null;
 
@@ -17,7 +17,7 @@ export function shellPlatformSupported(): boolean | null {
 export async function loadShellPlatformSupported(): Promise<boolean | null> {
 	if (supported !== null) return supported;
 	try {
-		const ok = await invoke<boolean>('shell_platform_supported');
+		const ok = await callRpc<boolean>('shell_platform_supported');
 		if (typeof ok === 'boolean') supported = ok;
 	} catch {
 		// Unknown stays unknown.

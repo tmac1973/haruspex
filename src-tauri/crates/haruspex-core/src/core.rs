@@ -18,7 +18,12 @@ use crate::inference_queue::InferenceQueue;
 use crate::keep_awake::{KeepAwakeGuard, NoopKeepAwakeGuard};
 use crate::models::ModelManager;
 use crate::secrets::{MemorySecretStore, SecretRedactor, SecretStore};
-use crate::tools::native::default_tool_registry;
+use crate::tools::native::default_tool_registry_full;
+use crate::tools::native::email::{EmailService, NoopEmailService};
+use crate::tools::native::python::{
+    PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
+};
+use crate::tools::native::web::{NoopWebResearchService, WebResearchService};
 use crate::tools::{
     ExternalToolDelegate, InteractionDelegate, NoopScreenCaptureService, ScreenCaptureService,
     ToolRegistry,
@@ -34,6 +39,9 @@ pub struct HaruspexCoreConfig {
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
+    pub python: Option<Arc<dyn PythonSandboxRunner>>,
+    pub web_research: Option<Arc<dyn WebResearchService>>,
+    pub email: Option<Arc<dyn EmailService>>,
     pub tools: Option<ToolRegistry>,
 }
 
@@ -49,6 +57,9 @@ impl HaruspexCoreConfig {
             redactor: SecretRedactor::new(),
             screen: Arc::new(NoopScreenCaptureService),
             keep_awake: Arc::new(NoopKeepAwakeGuard),
+            python: None,
+            web_research: None,
+            email: None,
             tools: None,
         }
     }
@@ -57,6 +68,7 @@ impl HaruspexCoreConfig {
 /// Top-level facade mounted as `Arc<HaruspexCore>` in Tauri managed state (desktop)
 /// or owned directly by headless daemons / tests.
 pub struct HaruspexCore {
+    pub data_dir: PathBuf,
     pub db: Arc<Database>,
     pub models: ModelManager,
     pub events: EventBus,
@@ -67,17 +79,45 @@ pub struct HaruspexCore {
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
+    pub python: Arc<dyn PythonSandboxRunner>,
+    pub email: Arc<dyn EmailService>,
+    /// The host's web search and fetch, for a pipeline that reads the web
+    /// itself (a news feed) rather than through a model's tool call.
+    pub web_research: Arc<dyn WebResearchService>,
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
+    code_write_host: Arc<RwLock<Arc<dyn crate::code_writes::CodeWriteHost>>>,
 }
 
 impl HaruspexCore {
     pub fn new(cfg: HaruspexCoreConfig) -> Self {
+        let python_data_dir = cfg
+            .models_dir
+            .parent()
+            .unwrap_or(&cfg.models_dir)
+            .to_path_buf();
+        let python: Arc<dyn PythonSandboxRunner> = cfg.python.unwrap_or_else(|| {
+            Arc::new(UvPythonSandboxRunner::new(PythonSandboxConfig::in_dir(
+                &python_data_dir,
+            )))
+        });
+        let web_research: Arc<dyn WebResearchService> = cfg
+            .web_research
+            .unwrap_or_else(|| Arc::new(NoopWebResearchService));
+        let email: Arc<dyn EmailService> = cfg.email.unwrap_or_else(|| Arc::new(NoopEmailService));
         let models = ModelManager::new(cfg.models_dir, cfg.events.clone());
         let inference = InferenceClient::new(cfg.redactor.clone());
-        let tools = Arc::new(cfg.tools.unwrap_or_else(default_tool_registry));
+        let tools = Arc::new(cfg.tools.unwrap_or_else(|| {
+            default_tool_registry_full(
+                python.clone(),
+                web_research.clone(),
+                email.clone(),
+                python_data_dir.clone(),
+            )
+        }));
         Self {
+            data_dir: python_data_dir,
             db: cfg.db,
             models,
             events: cfg.events,
@@ -88,15 +128,46 @@ impl HaruspexCore {
             redactor: cfg.redactor,
             screen: cfg.screen,
             keep_awake: cfg.keep_awake,
+            python,
+            email,
+            web_research,
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),
+            code_write_host: Arc::new(RwLock::new(Arc::new(
+                crate::code_writes::LocalCodeWriteHost::default(),
+            ))),
         }
+    }
+
+    /// Execute Python code through the configured host-side sandbox runner.
+    pub async fn run_python(
+        &self,
+        req: crate::tools::native::python::PythonExecutionRequest,
+    ) -> Result<crate::tools::native::python::PythonExecutionResult, String> {
+        self.python
+            .run(req, &self.redactor, CancellationToken::new())
+            .await
     }
 
     pub fn set_external_delegate(&self, delegate: Option<Arc<dyn ExternalToolDelegate>>) {
         if let Ok(mut guard) = self.desktop_external.write() {
             *guard = delegate;
+        }
+    }
+
+    /// The host that keeps Code folders' leases and the files saved for
+    /// Rewind. One per core, so every turn in it is held to the same leases.
+    pub fn set_code_write_host(&self, host: Arc<dyn crate::code_writes::CodeWriteHost>) {
+        if let Ok(mut guard) = self.code_write_host.write() {
+            *guard = host;
+        }
+    }
+
+    pub fn code_write_host(&self) -> Arc<dyn crate::code_writes::CodeWriteHost> {
+        match self.code_write_host.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
 
@@ -138,7 +209,24 @@ impl HaruspexCore {
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
         let runtime = self.agent_runtime();
+        let config = self.without_switched_off_tools(config);
         run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
+    }
+
+    /// `config`, told which of the registry's tools the user has switched
+    /// off in Settings.
+    fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
+        use crate::tools::settings_gates::{families_switched_off, tools_without_a_backend};
+        let mut off = self
+            .tools
+            .names_in_families(&families_switched_off(&self.db));
+        off.extend(
+            tools_without_a_backend(&self.db)
+                .into_iter()
+                .map(String::from),
+        );
+        config.switched_off_tools = off;
+        config
     }
 
     /// Run an ephemeral single-turn evaluation with an explicit per-turn `InteractionDelegate`.
@@ -153,6 +241,7 @@ impl HaruspexCore {
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
         let runtime = self.agent_runtime();
+        let config = self.without_switched_off_tools(config);
         run_ephemeral_turn(
             config,
             system_prompt,

@@ -4,6 +4,7 @@
  * (see `isConflict`), which callers answer by re-reading the card.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { NotebookSummary } from '#lib/ipc/gen/NotebookSummary.ts';
 import type { NotebookDetail } from '#lib/ipc/gen/NotebookDetail.ts';
 import type { NotebookCard } from '#lib/ipc/gen/NotebookCard.ts';
@@ -71,22 +72,22 @@ export function parseMeta<T = Record<string, unknown>>(json: string): T {
 const src = (s: NotebookSource) => JSON.stringify(s);
 
 export function listNotebooks(includeDeleted = false): Promise<NotebookSummary[]> {
-	return invoke<NotebookSummary[]>('notebook_list', { includeDeleted });
+	return callRpc<NotebookSummary[]>('notebook_list', { includeDeleted });
 }
 
 export function getNotebook(id: string): Promise<NotebookDetail> {
-	return invoke<NotebookDetail>('notebook_get', { id });
+	return callRpc<NotebookDetail>('notebook_get', { id });
 }
 
 export function createNotebook(title: string, tags: string[] = []): Promise<NotebookSummary> {
-	return invoke<NotebookSummary>('notebook_create', { title, tags });
+	return callRpc<NotebookSummary>('notebook_create', { title, tags });
 }
 
 export function updateNotebook(
 	id: string,
 	patch: { title?: string; pinned?: boolean; tags?: string[] }
 ): Promise<NotebookSummary> {
-	return invoke<NotebookSummary>('notebook_update', {
+	return callRpc<NotebookSummary>('notebook_update', {
 		id,
 		title: patch.title ?? null,
 		pinned: patch.pinned ?? null,
@@ -95,19 +96,19 @@ export function updateNotebook(
 }
 
 export function deleteNotebook(id: string): Promise<void> {
-	return invoke<void>('notebook_delete', { id });
+	return callRpc<void>('notebook_delete', { id });
 }
 
 export function restoreNotebook(id: string): Promise<void> {
-	return invoke<void>('notebook_restore', { id });
+	return callRpc<void>('notebook_restore', { id });
 }
 
 export function purgeNotebook(id: string): Promise<void> {
-	return invoke<void>('notebook_purge', { id });
+	return callRpc<void>('notebook_purge', { id });
 }
 
 export function getCard(cardId: string): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_card_get', { cardId });
+	return callRpc<NotebookCard>('notebook_card_get', { cardId });
 }
 
 export function addCard(
@@ -116,7 +117,7 @@ export function addCard(
 	source: NotebookSource,
 	afterCardId: string | null = null
 ): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_card_add', {
+	return callRpc<NotebookCard>('notebook_card_add', {
 		notebookId,
 		afterCardId,
 		card,
@@ -130,7 +131,7 @@ export function updateCard(
 	patch: { title?: string; body?: string; meta?: string },
 	source: NotebookSource
 ): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_card_update', {
+	return callRpc<NotebookCard>('notebook_card_update', {
 		cardId,
 		expectedVersion,
 		title: patch.title ?? null,
@@ -142,23 +143,23 @@ export function updateCard(
 
 /** Put a card right after `afterCardId`, or first when null. */
 export function moveCard(cardId: string, afterCardId: string | null): Promise<void> {
-	return invoke<void>('notebook_card_move', { cardId, afterCardId });
+	return callRpc<void>('notebook_card_move', { cardId, afterCardId });
 }
 
 export function deleteCard(cardId: string): Promise<void> {
-	return invoke<void>('notebook_card_delete', { cardId });
+	return callRpc<void>('notebook_card_delete', { cardId });
 }
 
 export function restoreCard(cardId: string): Promise<void> {
-	return invoke<void>('notebook_card_restore', { cardId });
+	return callRpc<void>('notebook_card_restore', { cardId });
 }
 
 export function purgeCard(cardId: string): Promise<void> {
-	return invoke<void>('notebook_card_purge', { cardId });
+	return callRpc<void>('notebook_card_purge', { cardId });
 }
 
 export function getRows(cardId: string, offset: number, limit: number): Promise<NotebookRow[]> {
-	return invoke<NotebookRow[]>('notebook_rows_get', { cardId, offset, limit });
+	return callRpc<NotebookRow[]>('notebook_rows_get', { cardId, offset, limit });
 }
 
 export function applyRows(
@@ -167,7 +168,7 @@ export function applyRows(
 	ops: RowOp[],
 	source: NotebookSource
 ): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_rows_apply', {
+	return callRpc<NotebookCard>('notebook_rows_apply', {
 		cardId,
 		expectedVersion,
 		ops,
@@ -181,7 +182,7 @@ export function setColumns(
 	columns: unknown[],
 	source: NotebookSource
 ): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_columns_set', {
+	return callRpc<NotebookCard>('notebook_columns_set', {
 		cardId,
 		expectedVersion,
 		columns: JSON.stringify(columns),
@@ -190,11 +191,11 @@ export function setColumns(
 }
 
 export function cardHistory(cardId: string): Promise<CardHistoryEntry[]> {
-	return invoke<CardHistoryEntry[]>('notebook_card_history', { cardId });
+	return callRpc<CardHistoryEntry[]>('notebook_card_history', { cardId });
 }
 
 export function cardRevision(revisionId: number): Promise<CardSnapshot> {
-	return invoke<CardSnapshot>('notebook_card_revision', { revisionId });
+	return callRpc<CardSnapshot>('notebook_card_revision', { revisionId });
 }
 
 export function rollbackCard(
@@ -202,7 +203,7 @@ export function rollbackCard(
 	revisionId: number,
 	source: NotebookSource
 ): Promise<NotebookCard> {
-	return invoke<NotebookCard>('notebook_card_rollback', {
+	return callRpc<NotebookCard>('notebook_card_rollback', {
 		cardId,
 		revisionId,
 		source: src(source)
@@ -210,12 +211,12 @@ export function rollbackCard(
 }
 
 export function searchKeyword(query: string, limit = 50): Promise<NotebookSearchHit[]> {
-	return invoke<NotebookSearchHit[]>('notebook_search_keyword', { query, limit });
+	return callRpc<NotebookSearchHit[]>('notebook_search_keyword', { query, limit });
 }
 
 /** Search notebooks: keyword hits, merged with meaning-based ones when `semantic`. */
 export function search(query: string, semantic: boolean, limit = 50): Promise<NotebookSearchHit[]> {
-	return invoke<NotebookSearchHit[]>('notebook_search', { query, limit, semantic });
+	return callRpc<NotebookSearchHit[]>('notebook_search', { query, limit, semantic });
 }
 
 export interface SemanticStatus {
@@ -224,16 +225,16 @@ export interface SemanticStatus {
 }
 
 export function semanticStatus(): Promise<SemanticStatus> {
-	return invoke<SemanticStatus>('notebook_semantic_status');
+	return callRpc<SemanticStatus>('notebook_semantic_status');
 }
 
 /** Embed up to `limit` changed cards; how many still wait. */
 export function embedPending(limit = 16): Promise<number> {
-	return invoke<number>('notebook_embed_pending', { limit });
+	return callRpc<number>('notebook_embed_pending', { limit });
 }
 
 export function trashList(): Promise<NotebookTrash> {
-	return invoke<NotebookTrash>('notebook_trash_list');
+	return callRpc<NotebookTrash>('notebook_trash_list');
 }
 
 /** Keep a copy of a file the user picked or dropped. */

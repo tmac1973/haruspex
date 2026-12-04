@@ -1,23 +1,23 @@
 //! Remote web chat: a limited chat client served over HTTP to browsers on the
 //! host's network.
 //!
-//! The split is forced by where the agent lives. Every tool call, every model
-//! call and the whole streaming loop are TypeScript running in the webview, so
-//! Rust's job here is transport and admission control only: serve the page,
-//! authenticate the caller, and broker prompts to the frontend that can
-//! actually answer them ([`relay`]).
+//! Three parts. [`server`] is transport and admission control: serve the
+//! page, authenticate the caller, accept prompts. [`relay`] holds what each
+//! guest's page shows, and fans a turn's progress out to it. [`turns`] runs
+//! each turn in `haruspex-core`, so no window is needed to answer a guest.
 //!
 //! What this is not: a mirror of the desktop UI. A guest gets their own
 //! session, independent of whoever is sitting at the machine. Contention is
 //! the inference queue's business — the local lane serialises, a
-//! parallel-capable remote backend does not — and the driver simply asks for a
-//! slot like any other consumer.
+//! parallel-capable remote backend does not — and a guest's turn asks for a
+//! slot like any other.
 
 pub mod auth;
 pub mod commands;
 pub mod link;
 pub mod relay;
 pub mod server;
+pub mod turns;
 
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +33,8 @@ use server::Running;
 /// individual server lifetimes only in the sense that it is cleared on stop.
 pub struct RemoteServer {
     running: Mutex<Option<Running>>,
+    /// What runs the guests' turns while the server is up.
+    host: Mutex<Option<Arc<dyn server::Host>>>,
     relay: Arc<Relay>,
     /// Who may chat without the link; outlives restarts, and changes in place.
     trust: Arc<Trust>,
@@ -48,6 +50,7 @@ impl RemoteServer {
     pub fn new() -> Self {
         RemoteServer {
             running: Mutex::new(None),
+            host: Mutex::new(None),
             relay: Arc::new(Relay::new()),
             trust: Arc::new(Trust::default()),
         }
@@ -91,13 +94,22 @@ impl RemoteServer {
         })
     }
 
-    pub fn install(&self, server: Running) {
+    pub fn install(&self, server: Running, host: Arc<dyn server::Host>) {
+        *self.host.lock_or_recover() = Some(host);
         let previous = {
             let mut running = self.running.lock_or_recover();
             running.replace(server)
         };
         if let Some(previous) = previous {
             previous.stop();
+        }
+    }
+
+    /// Stop a guest's turn, by the relay's id for it.
+    pub fn cancel_turn(&self, turn_id: &str) {
+        let host = self.host.lock_or_recover().clone();
+        if let Some(host) = host {
+            host.cancel(turn_id);
         }
     }
 
@@ -108,6 +120,7 @@ impl RemoteServer {
         // Taken out of the lock first: waiting for the port to come free can't
         // hold it.
         let previous = self.running.lock_or_recover().take();
+        *self.host.lock_or_recover() = None;
         let Some(previous) = previous else {
             self.relay.clear();
             return;

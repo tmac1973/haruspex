@@ -1,0 +1,119 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { commandReasons, routeCoreApproval } from '#lib/delegates/approvalRouter.ts';
+import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
+import {
+	codeApprovalKey,
+	getPendingCommandApproval,
+	resetSessionApproval,
+	resolveCommandApproval,
+	SHELL_APPROVAL_KEY,
+	type CommandApprovalChoice
+} from '#lib/stores/codeCommandApproval.svelte.ts';
+
+describe('commandReasons', () => {
+	it("lists core's reasons, naming a reach into the app apart from a risky command", () => {
+		const request = {
+			detail: 'rm -rf ~/.local/share/com.haruspex.app',
+			payload: {
+				command: 'rm -rf ~/.local/share/com.haruspex.app',
+				reasons: ["touches Haruspex's data directory", 'looks destructive or hard to undo']
+			}
+		};
+		expect(commandReasons(request)).toEqual([
+			{ label: 'outside the project', description: "touches Haruspex's data directory" },
+			{ label: 'risky command', description: 'looks destructive or hard to undo' }
+		]);
+	});
+
+	it('gives none for a request without them', () => {
+		expect(commandReasons({ detail: 'ls' })).toEqual([]);
+		expect(commandReasons({ payload: { reasons: 'nope' } })).toEqual([]);
+		expect(commandReasons({ payload: { reasons: [3, ''] } })).toEqual([]);
+	});
+});
+
+describe('routeCoreApproval, for a command', () => {
+	const risky = (sessionId: string, kind = 'command') => ({
+		kind,
+		session_id: sessionId,
+		title: 'Run shell command',
+		detail: 'rm -rf build',
+		payload: { command: 'rm -rf build', reasons: ['looks destructive or hard to undo'] }
+	});
+	const intoTheApp = (sessionId: string) => ({
+		...risky(sessionId),
+		detail: 'cat ~/.local/share/com.haruspex.app/haruspex.db',
+		payload: { reasons: ["touches Haruspex's data directory"] }
+	});
+
+	/** Start an approval and answer its dialog, once it is up. */
+	async function answer(request: Record<string, unknown>, choice: CommandApprovalChoice) {
+		const reply = routeCoreApproval(request);
+		await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+		resolveCommandApproval(choice);
+		return reply;
+	}
+
+	afterEach(() => {
+		for (const key of [codeApprovalKey('s1'), codeApprovalKey('s2'), SHELL_APPROVAL_KEY]) {
+			resetSessionApproval(key);
+		}
+	});
+
+	it('asks each time until the user allows the session', async () => {
+		expect(await answer(risky('s1'), 'allow_once')).toBe('approved');
+		expect(await answer(risky('s1'), 'allow_session')).toBe('approved');
+		// Not asked again: no dialog is waiting, and the answer is already in.
+		expect(await routeCoreApproval(risky('s1'))).toBe('approved');
+		expect(getPendingCommandApproval()).toBeNull();
+	});
+
+	it("keeps one session's answer to that session, and the Shell tab's to the Shell tab", async () => {
+		await answer(risky('s1'), 'allow_session');
+		expect(await answer(risky('s2'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
+		// A terminal command is asked about on its own.
+		expect(await answer(risky('s1', 'shell_command'), 'allow_once')).toBe('approved');
+	});
+
+	it('asks about every command of a read-only session, whatever was allowed', async () => {
+		await answer(risky('s1'), 'allow_session');
+		const reading = {
+			...risky('s1'),
+			detail: 'ls',
+			payload: {
+				reasons: ['this session only reads, so every command it runs is checked with you'],
+				alwaysAsk: true
+			}
+		};
+		expect(await answer(reading, 'allow_session')).toBe('approved');
+		expect(await answer(reading, 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+
+	it('names the Code session that asks, when this window started its turn', async () => {
+		const end = beginHostedTurn('s2', {
+			requester: () => 'Fix the login bug'
+		} as HostedTurnContext);
+		try {
+			const reply = routeCoreApproval(risky('s2'));
+			await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+			expect(getPendingCommandApproval()?.requester).toBe('Fix the login bug');
+			resolveCommandApproval('deny');
+			await reply;
+		} finally {
+			end();
+		}
+		// A turn this window did not start is not given the title of the request.
+		const other = routeCoreApproval(risky('s1'));
+		await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+		expect(getPendingCommandApproval()?.requester).toBeNull();
+		resolveCommandApproval('deny');
+		await other;
+	});
+
+	it('asks about a command that reaches into the app every time', async () => {
+		await answer(risky('s1'), 'allow_session');
+		expect(await answer(intoTheApp('s1'), 'allow_session')).toBe('approved');
+		// "For the session" did not stick for it.
+		expect(await answer(intoTheApp('s1'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+});

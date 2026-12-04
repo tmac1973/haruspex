@@ -444,6 +444,16 @@
       ]
     },
     {
+      "name": "core_ephemeral_turn",
+      "args": "CoreEphemeralTurnArgs",
+      "channel": null,
+      "ret": "CoreEphemeralTurnResponse",
+      "imports": [
+        "CoreEphemeralTurnArgs",
+        "CoreEphemeralTurnResponse"
+      ]
+    },
+    {
       "name": "notebook_chat_send",
       "args": "NotebookChatSendArgs",
       "channel": null,
@@ -472,6 +482,34 @@
       ]
     },
     {
+      "name": "core_run_python",
+      "args": "CoreRunPythonArgs",
+      "channel": null,
+      "ret": "PythonExecutionResult",
+      "imports": [
+        "CoreRunPythonArgs",
+        "PythonExecutionResult"
+      ]
+    },
+    {
+      "name": "core_reset_python",
+      "args": "CoreResetPythonArgs",
+      "channel": null,
+      "ret": "void",
+      "imports": [
+        "CoreResetPythonArgs"
+      ]
+    },
+    {
+      "name": "home_snapshot",
+      "args": null,
+      "channel": null,
+      "ret": "HomeDashboardSnapshot",
+      "imports": [
+        "HomeDashboardSnapshot"
+      ]
+    },
+    {
       "name": "shell_send_turn",
       "args": "ShellSendTurnArgs",
       "channel": null,
@@ -479,6 +517,15 @@
       "imports": [
         "ShellSendTurnArgs",
         "ShellTurnAck"
+      ]
+    },
+    {
+      "name": "shell_steer_turn",
+      "args": "ShellSteerTurnArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ShellSteerTurnArgs"
       ]
     },
     {
@@ -515,6 +562,16 @@
       "channel": null,
       "ret": "boolean",
       "imports": [
+        "ShellSessionIdArgs"
+      ]
+    },
+    {
+      "name": "code_turn_outcome",
+      "args": "ShellSessionIdArgs",
+      "channel": null,
+      "ret": "CodeTurnOutcome | null",
+      "imports": [
+        "CodeTurnOutcome",
         "ShellSessionIdArgs"
       ]
     },

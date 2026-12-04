@@ -38,6 +38,9 @@ pub enum CoreEvent {
         label: Option<String>,
         #[ts(optional = nullable)]
         detail: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        images: Option<Vec<String>>,
     },
     /// Loop recovery / self-check nudge notice.
     Nudge {
@@ -107,6 +110,10 @@ pub enum CoreEvent {
     },
     /// A settings section was updated in SQLite `app_settings`.
     SettingsChanged { section: String },
+    /// Interactive Shell PTY output bytes (base64-encoded), Owner-only.
+    ShellOutput { session_id: String, base64: String },
+    /// Interactive Shell PTY exited, Owner-only.
+    ShellExit { session_id: String },
     /// Emitted to a lagging subscriber when events were dropped from the bounded ring.
     ResyncRequired {
         #[ts(type = "number")]

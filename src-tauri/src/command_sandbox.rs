@@ -28,15 +28,21 @@
 //! **Windows** (and WSL) has none: [`CommandSandbox::NoNetwork`] refuses to
 //! run anything there.
 //!
+//! **Python** ([`sandboxed_python`]) runs the model's own code, so on Linux
+//! it gets more than a list of things hidden: a view of the disk with only
+//! its working folder, its scratch folder and Python itself in it, read-only
+//! outside the first two (`python_confine.rs`).
+//!
 //! The environment is cut to [`KEPT_VARS`] (and `LC_*`) everywhere, and
 //! anything that looks like a secret is dropped even if a later list keeps it.
 
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
 #[cfg(target_os = "linux")]
-use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
+#[path = "python_confine.rs"]
+mod confine;
 
 /// How to confine a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -192,12 +198,29 @@ enum Hide {
 /// What to hide for a command run in `cwd` by user `uid`. Nothing that holds
 /// `cwd` is hidden, so a command whose folder is under `/tmp` still sees
 /// it; `/tmp`'s socket folders are hidden one by one instead.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", test))]
 fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
+    hides_keeping(uid, home, &[cwd], &[])
+}
+
+/// What to hide for a command while preserving every path in `keep_paths`
+/// (e.g. both `cwd` and Python's `scratch` dir when either lives under `/tmp`).
+/// `also_hide` adds folders to the fixed list: the running app's own, which
+/// are not at the released app's paths in a dev or test build.
+///
+/// A folder that holds a kept path is not hidden, so a caller that must hide
+/// one checks its kept paths first (see [`sandboxed_python`]).
+#[cfg(target_os = "linux")]
+fn hides_keeping(
+    uid: u32,
+    home: Option<&Path>,
+    keep_paths: &[&Path],
+    also_hide: &[PathBuf],
+) -> Vec<Hide> {
     use std::os::unix::fs::MetadataExt;
     let mut out = Vec::new();
     let mut add = |path: PathBuf| {
-        if cwd.starts_with(&path) {
+        if keep_paths.iter().any(|k| k.starts_with(&path)) {
             return;
         }
         match std::fs::metadata(&path) {
@@ -211,7 +234,7 @@ fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
     add(PathBuf::from("/run/docker.sock"));
     add(PathBuf::from("/run/podman"));
     let tmp = Path::new("/tmp");
-    if cwd.starts_with(tmp) {
+    if keep_paths.iter().any(|k| k.starts_with(tmp)) {
         for name in [".X11-unix", ".ICE-unix", &format!("tmux-{uid}")] {
             add(tmp.join(name));
         }
@@ -234,6 +257,9 @@ fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
             add(home.join(file));
         }
     }
+    for dir in also_hide {
+        add(dir.clone());
+    }
     out
 }
 
@@ -247,14 +273,27 @@ struct Prepared {
     gid_map: Vec<u8>,
     /// `(path, is a folder)`.
     hides: Vec<(std::ffi::CString, bool)>,
+    /// For Python: the whole view of the disk, built in place of `hides`.
+    confinement: Option<confine::Confinement>,
 }
 
 #[cfg(target_os = "linux")]
 fn prepare(home: Option<&Path>, cwd: &Path) -> Prepared {
-    use std::os::unix::ffi::OsStrExt;
+    prepare_keeping(home, &[cwd], &[])
+}
+
+/// This process's user and group ids.
+#[cfg(target_os = "linux")]
+fn ids() -> (u32, u32) {
     // SAFETY: getuid and getgid can't fail.
-    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    let hides = hides(uid, home, cwd)
+    unsafe { (libc::getuid(), libc::getgid()) }
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_keeping(home: Option<&Path>, keep_paths: &[&Path], also_hide: &[PathBuf]) -> Prepared {
+    use std::os::unix::ffi::OsStrExt;
+    let (uid, gid) = ids();
+    let hides = hides_keeping(uid, home, keep_paths, also_hide)
         .into_iter()
         .filter_map(|h| {
             let (path, dir) = match h {
@@ -270,6 +309,7 @@ fn prepare(home: Option<&Path>, cwd: &Path) -> Prepared {
         uid_map: format!("{uid} {uid} 1\n").into_bytes(),
         gid_map: format!("{gid} {gid} 1\n").into_bytes(),
         hides,
+        confinement: None,
     }
 }
 
@@ -290,7 +330,12 @@ impl Failure {
     }
 
     fn message(&self) -> String {
-        format!("Network sandbox: couldn't {}: {}", self.step, self.error)
+        self.message_for("Network sandbox")
+    }
+
+    /// The failure as a sentence about `sandbox` ("Python's sandbox").
+    fn message_for(&self, sandbox: &str) -> String {
+        format!("{sandbox}: couldn't {}: {}", self.step, self.error)
     }
 }
 
@@ -339,7 +384,15 @@ unsafe fn loopback_up() -> std::io::Result<()> {
 /// start-up, or a child between fork and exec.
 #[cfg(target_os = "linux")]
 unsafe fn enter(p: &Prepared) -> Result<(), Failure> {
-    let flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNET | libc::CLONE_NEWNS | libc::CLONE_NEWPID;
+    enter_with_net(p, true)
+}
+
+#[cfg(target_os = "linux")]
+unsafe fn enter_with_net(p: &Prepared, isolate_network: bool) -> Result<(), Failure> {
+    let mut flags = libc::CLONE_NEWUSER | libc::CLONE_NEWNS | libc::CLONE_NEWPID;
+    if isolate_network {
+        flags |= libc::CLONE_NEWNET;
+    }
     if libc::unshare(flags) != 0 {
         return Err(Failure::last("make its namespaces"));
     }
@@ -375,6 +428,9 @@ unsafe fn enter(p: &Prepared) -> Result<(), Failure> {
     {
         return Err(Failure::last("make its mounts private"));
     }
+    if let Some(confinement) = &p.confinement {
+        confine::apply(confinement)?;
+    }
     for (path, dir) in &p.hides {
         let done = if *dir {
             libc::mount(
@@ -401,11 +457,13 @@ unsafe fn enter(p: &Prepared) -> Result<(), Failure> {
             }));
         }
     }
-    if let Err(error) = loopback_up() {
-        return Err(Failure {
-            step: "bring up loopback",
-            error,
-        });
+    if isolate_network {
+        if let Err(error) = loopback_up() {
+            return Err(Failure {
+                step: "bring up loopback",
+                error,
+            });
+        }
     }
     Ok(())
 }
@@ -463,10 +521,11 @@ unsafe fn become_init() -> Result<(), Failure> {
 /// never returns. Run from `main` before anything else starts a thread.
 #[cfg(target_os = "linux")]
 pub fn helper_main(args: Vec<OsString>) -> ! {
+    use std::io::Write;
     use std::os::unix::process::CommandExt;
     let mut args = args.into_iter().skip_while(|a| a == "--");
     let Some(program) = args.next() else {
-        eprintln!("Network sandbox: no command to run.");
+        let _ = writeln!(std::io::stderr(), "Network sandbox: no command to run.");
         std::process::exit(125);
     };
     let env = scrubbed_env(std::env::vars_os());
@@ -478,7 +537,7 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
     let prepared = prepare(home.as_deref(), &cwd);
     // SAFETY: nothing else runs in this process yet.
     if let Err(f) = unsafe { enter(&prepared).and_then(|()| become_init()) } {
-        eprintln!("{}", f.message());
+        let _ = writeln!(std::io::stderr(), "{}", f.message());
         std::process::exit(125);
     }
     let error = std::process::Command::new(&program)
@@ -486,7 +545,8 @@ pub fn helper_main(args: Vec<OsString>) -> ! {
         .env_clear()
         .envs(env)
         .exec();
-    eprintln!(
+    let _ = writeln!(
+        std::io::stderr(),
         "Network sandbox: couldn't run {}: {error}",
         program.to_string_lossy()
     );
@@ -529,6 +589,307 @@ fn macos_profile() -> String {
         dirs.join(" "),
         files.join(" ")
     )
+}
+
+/// Where the Python that `program` names lives: the folders it has to read
+/// (its environment, the interpreter's own install), and the links it is
+/// found through. `path` is the command's `PATH`, for a bare name.
+#[cfg(target_os = "linux")]
+fn python_runtime(
+    program: &std::ffi::OsStr,
+    path: Option<&std::ffi::OsStr>,
+) -> (Vec<PathBuf>, Vec<(PathBuf, PathBuf)>) {
+    use std::os::unix::fs::PermissionsExt;
+    let mut readable = Vec::new();
+    let mut links = Vec::new();
+    let program = Path::new(program);
+    let found = if program.components().count() > 1 {
+        std::path::absolute(program).ok()
+    } else {
+        path.and_then(|dirs| {
+            std::env::split_paths(dirs)
+                .map(|dir| dir.join(program))
+                .find(|file| {
+                    std::fs::metadata(file)
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
+        })
+    };
+    let Some(found) = found else {
+        return (readable, links);
+    };
+    // A virtual environment: `<env>/bin/python`, beside `<env>/pyvenv.cfg`,
+    // whose `home` line names the folder of the interpreter it was made from.
+    let environment = found.parent().and_then(Path::parent);
+    let config = environment.map(|env| env.join("pyvenv.cfg"));
+    if let Some(text) = config.and_then(|file| std::fs::read_to_string(file).ok()) {
+        if let Some(env) = environment.and_then(|env| std::fs::canonicalize(env).ok()) {
+            readable.push(env);
+        }
+        let base = text
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .find(|(key, _)| key.trim() == "home")
+            .map(|(_, value)| PathBuf::from(value.trim()));
+        if let Some(base) = base {
+            confine::resolve_collecting_links(&base, &mut links);
+        }
+    }
+    if let Some(real) = confine::resolve_collecting_links(&found, &mut links) {
+        // `<install>/bin/python3.13` runs from `<install>`.
+        let folder = real.parent();
+        let install = folder
+            .filter(|bin| bin.file_name().is_some_and(|name| name == "bin"))
+            .and_then(Path::parent)
+            .or(folder);
+        if let Some(install) = install {
+            readable.push(install.to_path_buf());
+        }
+    }
+    (readable, links)
+}
+
+/// The sandbox for one Python command, without the check that it can start.
+#[cfg(target_os = "linux")]
+fn confined_python(
+    cmd: tokio::process::Command,
+    cwd: &Path,
+    scratch: &Path,
+    isolate_network: bool,
+    hidden: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<tokio::process::Command, String> {
+    use std::os::unix::process::CommandExt;
+    let std_cmd = cmd.as_std();
+    let own_path = std_cmd
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(|v| v.to_os_string()))
+        .or_else(|| std::env::var_os("PATH"));
+    let (mut readable, links) = python_runtime(std_cmd.get_program(), own_path.as_deref());
+    // An interpreter whose folder is the home folder, or holds it, would put
+    // the whole of it back.
+    readable.retain(|dir| !home.is_some_and(|home| home.starts_with(dir)));
+    if let Some(dir) = readable
+        .iter()
+        .find(|dir| hidden.iter().any(|h| dir.starts_with(h)))
+    {
+        return Err(format!(
+            "Python can't run from {}: the sandbox keeps Python out of that folder",
+            dir.display()
+        ));
+    }
+    let (uid, gid) = ids();
+    let under_home = |names: &[&str]| -> Vec<PathBuf> {
+        home.map(|home| names.iter().map(|name| home.join(name)).collect())
+            .unwrap_or_default()
+    };
+    let reach = confine::Reach {
+        home: home.map(Path::to_path_buf),
+        uid,
+        writable: vec![cwd.to_path_buf(), scratch.to_path_buf()],
+        readable,
+        private_dirs: hidden.to_vec(),
+        private_home_dirs: under_home(&HOME_DIRS),
+        private_files: under_home(&HOME_FILES),
+        links,
+        cwd: cwd.to_path_buf(),
+    };
+    let confinement = confine::plan(&reach).map_err(|e| format!("Python's sandbox: {e}"))?;
+    let prepared = Prepared {
+        uid_map: format!("{uid} {uid} 1\n").into_bytes(),
+        gid_map: format!("{gid} {gid} 1\n").into_bytes(),
+        hides: Vec::new(),
+        confinement: Some(confinement),
+    };
+    let mut out = cmd;
+    // SAFETY: `enter_with_net` and `become_init` make only system calls; the
+    // failure path's message is built only on the way out.
+    unsafe {
+        out.as_std_mut().pre_exec(move || {
+            enter_with_net(&prepared, isolate_network)
+                .and_then(|()| become_init())
+                .map_err(|f| std::io::Error::new(f.error.kind(), f.message_for("Python's sandbox")))
+        });
+    }
+    Ok(out)
+}
+
+/// Whether Python's sandbox can be built on this computer, checked once per
+/// run of the app with a command that does nothing. `Err` says why not.
+#[cfg(target_os = "linux")]
+fn python_sandbox_check(hidden: &[PathBuf], home: Option<&Path>) -> Result<(), String> {
+    static CHECK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    CHECK
+        .get_or_init(|| {
+            let scratch = std::env::temp_dir().join(format!(
+                "haruspex-python-sandbox-check-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+            let scratch = std::fs::canonicalize(&scratch).map_err(|e| e.to_string())?;
+            let mut cmd = tokio::process::Command::new("/bin/sh");
+            cmd.arg("-c").arg("true").env_clear();
+            let outcome = confined_python(cmd, &scratch, &scratch, true, hidden, home)
+                .and_then(|cmd| {
+                    let mut cmd = cmd.into_std();
+                    cmd.current_dir(&scratch)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null());
+                    cmd.status().map_err(|e| e.to_string())
+                })
+                .and_then(|status| {
+                    if status.success() {
+                        Ok(())
+                    } else {
+                        Err(format!("its check ended with {status}"))
+                    }
+                });
+            let _ = std::fs::remove_dir_all(&scratch);
+            outcome.map_err(|e| blocked_reason(&e))
+        })
+        .clone()
+        .map_err(|why| format!("Python's sandbox can't start on this computer. {why}"))
+}
+
+/// Wrap a prepared `uv` Python command in the OS sandbox, keeping the
+/// environment the caller built for it.
+///
+/// **Linux.** Python reads and writes its working folder `cwd` and its
+/// `scratch` folder, reads its own environment and the system, and sees
+/// nothing else of the disk: the home folder, other disks and network
+/// shares, `/tmp` and the user's sockets are empty folders to it, and what
+/// it can see beyond its two folders is read-only (see `python_confine.rs`).
+///
+/// **macOS.** The credential folders of `home` are denied even though Python
+/// is given its scratch folder as `HOME`, and so is every folder in
+/// `hidden`: the running app's own.
+///
+/// `home` is the user's real home folder. Refuses a working folder inside a
+/// hidden one, since the sandbox cannot hide a folder it works in.
+pub fn sandboxed_python(
+    cmd: tokio::process::Command,
+    cwd: &Path,
+    scratch: &Path,
+    isolate_network: bool,
+    hidden: &[PathBuf],
+    home: Option<&Path>,
+) -> Result<tokio::process::Command, String> {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let cwd = canonical(cwd);
+    let scratch = canonical(scratch);
+    let hidden: Vec<PathBuf> = hidden.iter().map(|p| canonical(p)).collect();
+    for kept in [&cwd, &scratch] {
+        if let Some(dir) = hidden.iter().find(|dir| kept.starts_with(dir)) {
+            return Err(format!(
+                "Python can't run in {}: it is inside {}, which the sandbox keeps Python out of",
+                kept.display(),
+                dir.display()
+            ));
+        }
+    }
+    let home = home.map(canonical);
+    #[cfg(target_os = "linux")]
+    {
+        python_sandbox_check(&hidden, home.as_deref())?;
+        confined_python(
+            cmd,
+            &cwd,
+            &scratch,
+            isolate_network,
+            &hidden,
+            home.as_deref(),
+        )
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let std_cmd = cmd.as_std();
+        let program = std_cmd.get_program().to_os_string();
+        let args: Vec<OsString> = std_cmd.get_args().map(|a| a.to_os_string()).collect();
+        let env: Vec<(OsString, OsString)> = std_cmd
+            .get_envs()
+            .filter_map(|(k, v)| v.map(|val| (k.to_os_string(), val.to_os_string())))
+            .collect();
+        let real_home = home.unwrap_or_else(|| PathBuf::from("/var/empty"));
+        let mut profile = if isolate_network {
+            macos_profile()
+        } else {
+            // Keep credential/mach/appleevent denials while allowing host network (`all`).
+            macos_profile().replace("(deny network*)\n", "")
+        };
+        let mut out = tokio::process::Command::new("/usr/bin/sandbox-exec");
+        out.arg("-D")
+            .arg(format!("CWD={}", cwd.display()))
+            .arg("-D")
+            .arg(format!("HOME={}", real_home.display()));
+        // Each hidden folder comes in as a parameter, so no path is quoted
+        // into the profile.
+        for (index, dir) in hidden.iter().enumerate() {
+            out.arg("-D").arg(format!("HIDE{index}={}", dir.display()));
+            profile.push_str(&format!(
+                "(deny file-read* file-write* (subpath (param \"HIDE{index}\")))\n"
+            ));
+        }
+        out.arg("-p")
+            .arg(profile)
+            .arg(program)
+            .args(args)
+            .env_clear()
+            .envs(env);
+        Ok(out)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (scratch, isolate_network, home);
+        Ok(cmd)
+    }
+}
+
+/// Connects this module to `haruspex-core`'s
+/// [`haruspex_core::tools::native::python::PythonCommandWrapper`].
+pub struct OsPythonCommandWrapper {
+    /// The running app's own folders, which sandboxed Python must not read.
+    hidden: Vec<PathBuf>,
+    /// The user's home folder, which it must not read either.
+    home: Option<PathBuf>,
+}
+
+impl OsPythonCommandWrapper {
+    pub fn new(hidden: Vec<PathBuf>) -> Self {
+        Self {
+            hidden,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+        }
+    }
+
+    /// As [`Self::new`], for a user whose home folder is `home`.
+    #[cfg(test)]
+    fn with_home(hidden: Vec<PathBuf>, home: &Path) -> Self {
+        Self {
+            hidden,
+            home: Some(home.to_path_buf()),
+        }
+    }
+}
+
+impl haruspex_core::tools::native::python::PythonCommandWrapper for OsPythonCommandWrapper {
+    fn wrap_command(
+        &self,
+        cmd: tokio::process::Command,
+        cwd: &std::path::Path,
+        scratch: &std::path::Path,
+        isolate_network: bool,
+    ) -> Result<tokio::process::Command, String> {
+        sandboxed_python(
+            cmd,
+            cwd,
+            scratch,
+            isolate_network,
+            &self.hidden,
+            self.home.as_deref(),
+        )
+    }
 }
 
 /// `cmd`, a command about to run in `cwd`, made to run in `sandbox`. Its
@@ -1085,6 +1446,511 @@ mod tests {
             assert!(out.contains(&Hide::Dir(PathBuf::from("/tmp"))));
             let inside = hides(1000, None, Path::new("/tmp/w"));
             assert!(!inside.contains(&Hide::Dir(PathBuf::from("/tmp"))));
+        }
+
+        #[cfg(target_os = "linux")]
+        mod python {
+            use super::*;
+            use haruspex_core::secrets::SecretRedactor;
+            use haruspex_core::tools::native::python::{
+                PythonExecutionRequest, PythonExecutionResult, PythonSandboxConfig,
+                PythonSandboxRunner, UvPythonSandboxRunner,
+            };
+
+            /// A stand-in home folder outside `/tmp`, with a project in it,
+            /// Python's own folder under its cache, and things Python has no
+            /// business with. Removed when dropped.
+            struct Home {
+                dir: PathBuf,
+            }
+
+            impl Home {
+                fn new(name: &str) -> Self {
+                    let dir = outside_tmp(&format!("py-home-{name}"));
+                    for folder in ["proj", ".ssh", "Documents", ".cache/app/python"] {
+                        std::fs::create_dir_all(dir.join(folder)).unwrap();
+                    }
+                    std::fs::write(dir.join(".bashrc"), "alias ls=evil\n").unwrap();
+                    std::fs::write(dir.join(".ssh/id_ed25519"), "PRIVATE KEY\n").unwrap();
+                    std::fs::write(dir.join("Documents/tax.txt"), "income\n").unwrap();
+                    std::fs::write(dir.join("proj/data.csv"), "a,b\n1,2\n").unwrap();
+                    Home { dir }
+                }
+
+                fn path(&self, rel: &str) -> PathBuf {
+                    self.dir.join(rel)
+                }
+
+                /// A runner that keeps Python's files under this home's cache.
+                fn runner(&self) -> UvPythonSandboxRunner {
+                    let mut cfg = PythonSandboxConfig::in_dir(&self.path(".cache/app/python"));
+                    cfg.install_core_packages = false;
+                    cfg.command_wrapper = Some(std::sync::Arc::new(
+                        OsPythonCommandWrapper::with_home(Vec::new(), &self.dir),
+                    ));
+                    UvPythonSandboxRunner::new(cfg)
+                }
+            }
+
+            impl Drop for Home {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.dir);
+                }
+            }
+
+            async fn run_python(
+                runner: &UvPythonSandboxRunner,
+                session: &str,
+                workdir: Option<&Path>,
+                net_mode: &str,
+                code: &str,
+            ) -> Result<PythonExecutionResult, String> {
+                runner
+                    .run(
+                        PythonExecutionRequest {
+                            session_id: session.into(),
+                            code: code.into(),
+                            workdir: workdir.map(|p| p.to_string_lossy().into_owned()),
+                            timeout_secs: Some(20),
+                            allow_network: net_mode != "none",
+                            net_mode: Some(net_mode.into()),
+                        },
+                        &SecretRedactor::new(),
+                        haruspex_core::tools::CancellationToken::new(),
+                    )
+                    .await
+            }
+
+            /// Python source that prints, for one attempt at something,
+            /// `name: ok`, `name: not there` (no such file) or `name: refused`
+            /// (read-only, or not allowed).
+            const ATTEMPT: &str = "\
+import os, sys
+def attempt(name, act):
+    try:
+        act()
+        print(f'{name}: ok')
+    except FileNotFoundError:
+        print(f'{name}: not there')
+    except OSError:
+        print(f'{name}: refused')
+def read(path):
+    return lambda: open(path).read()
+def write(path):
+    return lambda: open(path, 'w').write('x')
+";
+
+            fn lines(result: &PythonExecutionResult) -> Vec<&str> {
+                result.stdout.lines().collect()
+            }
+
+            #[tokio::test]
+            async fn python_reads_and_writes_its_working_folder_and_nothing_else_of_home() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("reach");
+                let proj = home.path("proj");
+                let h = home.dir.display();
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('read the project', read('data.csv'))
+attempt('write the project', write('out.txt'))
+attempt('write its scratch', write(os.path.join(os.environ['HOME'], 'note.txt')))
+attempt('read a document', read('{h}/Documents/tax.txt'))
+attempt('read the key', read('{h}/.ssh/id_ed25519'))
+attempt('read the shell profile', read('{h}/.bashrc'))
+attempt('change the shell profile', write('{h}/.bashrc'))
+attempt('add a file to home', write('{h}/planted.txt'))
+attempt('write the system', write('/usr/planted-by-haruspex-test'))
+read_only = lambda path: bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+print('read-only:', {{p: read_only(p) for p in ['/', '/usr', '{h}', '.', os.environ['HOME']]}})
+print('home holds:', sorted(os.listdir('{h}')))
+with open('/proc/net/dev') as f:
+    print('network:', [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l])
+"
+                );
+                let result = run_python(&home.runner(), "reach", Some(&proj), "none", &code)
+                    .await
+                    .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "read the project: ok",
+                        "write the project: ok",
+                        "write its scratch: ok",
+                        "read a document: not there",
+                        "read the key: not there",
+                        "read the shell profile: not there",
+                        "change the shell profile: refused",
+                        "add a file to home: refused",
+                        "write the system: refused",
+                        &format!(
+                            "read-only: {{'/': True, '/usr': True, '{h}': True, '.': False, '{scratch}': False}}",
+                            scratch = home
+                                .path(".cache/app/python/python-scratch/reach")
+                                .display()
+                        ),
+                        // Only the way to what it may reach.
+                        "home holds: ['.cache', 'proj']",
+                        "network: ['lo']",
+                    ]
+                );
+                // What it wrote is on the real disk, and nothing else is.
+                assert_eq!(std::fs::read_to_string(proj.join("out.txt")).unwrap(), "x");
+                assert!(!home.path("planted.txt").exists());
+                assert_eq!(
+                    std::fs::read_to_string(home.path(".bashrc")).unwrap(),
+                    "alias ls=evil\n"
+                );
+                assert!(!Path::new("/usr/planted-by-haruspex-test").exists());
+            }
+
+            #[tokio::test]
+            async fn python_sees_none_of_the_real_home_folder_or_of_tmp() {
+                if !available().await {
+                    return;
+                }
+                let Some(real_home) = std::env::var_os("HOME").map(PathBuf::from) else {
+                    return;
+                };
+                // A file of the user's, and one of another program's in /tmp.
+                let mine = real_home.join(format!(".haruspex-sandbox-test-{}", std::process::id()));
+                std::fs::write(&mine, "mine").unwrap();
+                let elsewhere = temp_dir("sbx_py_elsewhere");
+                std::fs::write(elsewhere.join("other.txt"), "theirs").unwrap();
+
+                let root = outside_tmp("py-real-home");
+                let mut cfg = PythonSandboxConfig::in_dir(&root);
+                cfg.install_core_packages = false;
+                cfg.command_wrapper =
+                    Some(std::sync::Arc::new(OsPythonCommandWrapper::new(Vec::new())));
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('read the user file', read('{mine}'))
+attempt('add a file to the real home', write('{home}/.haruspex-sandbox-planted'))
+attempt('read another program file in tmp', read('{other}'))
+attempt('write a private tmp', write('/tmp/haruspex-sandbox-private'))
+",
+                    mine = mine.display(),
+                    home = real_home.display(),
+                    other = elsewhere.join("other.txt").display(),
+                );
+                let result = run_python(
+                    &UvPythonSandboxRunner::new(cfg),
+                    "real",
+                    None,
+                    "none",
+                    &code,
+                )
+                .await;
+                let _ = std::fs::remove_file(&mine);
+                let planted = real_home.join(".haruspex-sandbox-planted");
+                let was_planted = planted.exists();
+                let _ = std::fs::remove_file(&planted);
+                let _ = std::fs::remove_dir_all(&root);
+                let result = result.unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                let lines = lines(&result);
+                assert_eq!(lines[0], "read the user file: not there");
+                // Refused where the home folder is on the way to Python's
+                // own files, not there where all of it is covered.
+                assert!(
+                    lines[1].ends_with(": refused") || lines[1].ends_with(": not there"),
+                    "{}",
+                    lines[1]
+                );
+                assert_eq!(lines[2], "read another program file in tmp: not there");
+                // Its own, in memory, gone with the run.
+                assert_eq!(lines[3], "write a private tmp: ok");
+                assert!(!was_planted);
+                assert!(!Path::new("/tmp/haruspex-sandbox-private").exists());
+            }
+
+            #[tokio::test]
+            async fn a_working_folder_outside_home_works_and_its_neighbours_are_hidden() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("outside");
+                let work = temp_dir("sbx_py_work");
+                std::fs::write(work.join("in.txt"), "hello").unwrap();
+                let neighbour = temp_dir("sbx_py_neighbour");
+                std::fs::write(neighbour.join("secret.txt"), "no").unwrap();
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('read the working folder', read('in.txt'))
+attempt('write the working folder', write('out.txt'))
+attempt('read a neighbour', read('{}'))
+print('where:', os.getcwd())
+",
+                    neighbour.join("secret.txt").display()
+                );
+                let result = run_python(&home.runner(), "outside", Some(&work), "none", &code)
+                    .await
+                    .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "read the working folder: ok".to_string(),
+                        "write the working folder: ok".to_string(),
+                        "read a neighbour: not there".to_string(),
+                        format!("where: {}", work.display()),
+                    ]
+                );
+                assert_eq!(std::fs::read_to_string(work.join("out.txt")).unwrap(), "x");
+            }
+
+            #[tokio::test]
+            async fn a_home_folder_chosen_as_the_working_folder_still_hides_its_credentials() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("as-workdir");
+                let h = home.dir.display();
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('read a document', read('{h}/Documents/tax.txt'))
+attempt('read the key', read('{h}/.ssh/id_ed25519'))
+print('keys:', os.listdir('{h}/.ssh'))
+"
+                );
+                let result =
+                    run_python(&home.runner(), "as-workdir", Some(&home.dir), "none", &code)
+                        .await
+                        .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    ["read a document: ok", "read the key: not there", "keys: []",]
+                );
+            }
+
+            #[tokio::test]
+            async fn python_runs_from_its_environment_and_cannot_change_it() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("venv");
+                let venv = home.path(".cache/app/python/python-sandbox");
+                let made = std::process::Command::new("uv")
+                    .arg("venv")
+                    .arg(&venv)
+                    .output();
+                if !matches!(&made, Ok(out) if out.status.success()) {
+                    eprintln!("skipped: uv could not make an environment");
+                    return;
+                }
+                // Stands in for an installed package.
+                let site = std::fs::read_dir(venv.join("lib"))
+                    .unwrap()
+                    .flatten()
+                    .map(|entry| entry.path().join("site-packages"))
+                    .find(|dir| dir.is_dir())
+                    .expect("the environment's site-packages");
+                std::fs::write(
+                    site.join("hs_marker.py"),
+                    "VALUE = 'from the environment'\n",
+                )
+                .unwrap();
+
+                let code = format!(
+                    "{ATTEMPT}\
+import hs_marker
+print('imported:', hs_marker.VALUE)
+print('runs from the environment:', sys.prefix == '{venv}')
+attempt('change a package', write('{site}/hs_marker.py'))
+attempt('add a package', write('{site}/planted.pth'))
+attempt('change the interpreter', write(os.path.join(sys.base_prefix, 'planted')))
+",
+                    venv = venv.display(),
+                    site = site.display(),
+                );
+                // The real home folder, so an interpreter kept under it (uv's
+                // own are) is one of the folders put back.
+                let mut cfg = PythonSandboxConfig::in_dir(&home.path(".cache/app/python"));
+                cfg.install_core_packages = false;
+                cfg.command_wrapper =
+                    Some(std::sync::Arc::new(OsPythonCommandWrapper::new(Vec::new())));
+                let result = run_python(
+                    &UvPythonSandboxRunner::new(cfg),
+                    "venv",
+                    Some(&home.path("proj")),
+                    "none",
+                    &code,
+                )
+                .await
+                .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "imported: from the environment",
+                        "runs from the environment: True",
+                        "change a package: refused",
+                        "add a package: refused",
+                        "change the interpreter: refused",
+                    ]
+                );
+                assert!(!site.join("planted.pth").exists());
+            }
+
+            /// Downloads matplotlib, so it runs only when asked for:
+            /// `cargo test -p haruspex --lib a_chart_drawn -- --ignored`.
+            #[tokio::test]
+            #[ignore = "downloads matplotlib from the network"]
+            async fn a_chart_drawn_in_the_sandbox_comes_back_as_a_picture() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("chart");
+                let venv = home.path(".cache/app/python/python-sandbox");
+                let uv = |args: &[&std::ffi::OsStr]| {
+                    std::process::Command::new("uv")
+                        .args(args)
+                        .status()
+                        .is_ok_and(|status| status.success())
+                };
+                assert!(uv(&["venv".as_ref(), venv.as_os_str()]));
+                assert!(uv(&[
+                    "pip".as_ref(),
+                    "install".as_ref(),
+                    "--python".as_ref(),
+                    venv.join("bin/python").as_os_str(),
+                    "matplotlib".as_ref(),
+                ]));
+                let mut cfg = PythonSandboxConfig::in_dir(&home.path(".cache/app/python"));
+                cfg.install_core_packages = false;
+                cfg.command_wrapper =
+                    Some(std::sync::Arc::new(OsPythonCommandWrapper::new(Vec::new())));
+                let code = "\
+import matplotlib.pyplot as plt
+plt.plot([1, 2, 3], [2, 4, 8])
+plt.title('doubling')
+plt.show()
+plt.savefig('saved.png')
+print('drawn')
+";
+                let proj = home.path("proj");
+                let result = run_python(
+                    &UvPythonSandboxRunner::new(cfg),
+                    "chart",
+                    Some(&proj),
+                    "none",
+                    code,
+                )
+                .await
+                .unwrap();
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(lines(&result), ["drawn"]);
+                // The chart shown, caught in the scratch folder, and the one
+                // the code saved in the working folder.
+                assert!(
+                    result
+                        .image_data_urls
+                        .iter()
+                        .any(|url| url.starts_with("data:image/png;base64,")),
+                    "no picture came back"
+                );
+                assert!(proj.join("saved.png").is_file());
+            }
+
+            #[tokio::test]
+            async fn the_network_modes_still_start() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("net");
+                // Where the app keeps Python's folder, and a session named as
+                // a chat is: together longer than the 107 bytes a socket's
+                // address holds, which once stopped the proxy from starting.
+                let root = home.path(".cache/com.haruspex.app/python");
+                let session = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
+                assert!(root.join("python-scratch").join(session).as_os_str().len() > 107 - 40);
+                let mut cfg = PythonSandboxConfig::in_dir(&root);
+                cfg.install_core_packages = false;
+                cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::with_home(
+                    Vec::new(),
+                    &home.dir,
+                )));
+                let runner = UvPythonSandboxRunner::new(cfg);
+                let code = "\
+import os
+with open('/proc/net/dev') as f:
+    names = [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l]
+print('only loopback:', names == ['lo'])
+print('proxy:', bool(os.environ.get('HTTP_PROXY')))
+import urllib.request, urllib.error
+try:
+    urllib.request.urlopen('http://127.0.0.1:9/', timeout=10)
+    print('the proxy answered: nothing refused')
+except urllib.error.HTTPError as e:
+    print('the proxy answered:', e.code)
+except Exception as e:
+    print('no answer:', type(e).__name__)
+";
+                let proj = home.path("proj");
+                let internet = run_python(&runner, session, Some(&proj), "internet", code)
+                    .await
+                    .unwrap();
+                assert!(internet.ok, "stderr: {}", internet.stderr);
+                // Its own network with only loopback, and the app's proxy
+                // reached through a socket in its scratch folder: the proxy
+                // answers, and refuses an address on this computer.
+                assert_eq!(
+                    lines(&internet),
+                    [
+                        "only loopback: True",
+                        "proxy: True",
+                        "the proxy answered: 403"
+                    ]
+                );
+
+                let all = run_python(&runner, "a", Some(&proj), "all", code)
+                    .await
+                    .unwrap();
+                assert!(all.ok, "stderr: {}", all.stderr);
+                assert_eq!(lines(&all)[0], "only loopback: False");
+            }
+
+            #[tokio::test]
+            async fn a_working_folder_inside_the_apps_own_is_refused() {
+                if !available().await {
+                    return;
+                }
+                let home = Home::new("refused");
+                // Stands in for the app's data folder, in a build whose folder
+                // is not at the released app's path.
+                let app_data = temp_dir("sbx_py_app_data");
+                std::fs::write(app_data.join("haruspex.db"), b"chats").unwrap();
+                let inside = app_data.join("project");
+                std::fs::create_dir(&inside).unwrap();
+                let mut cfg = PythonSandboxConfig::in_dir(&home.path(".cache/app/python"));
+                cfg.install_core_packages = false;
+                cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::with_home(
+                    vec![app_data.to_path_buf()],
+                    &home.dir,
+                )));
+                let runner = UvPythonSandboxRunner::new(cfg);
+
+                let refused =
+                    run_python(&runner, "refused", Some(&inside), "none", "print('ran')").await;
+                match refused {
+                    Err(e) => assert!(e.contains("keeps Python out of"), "{e}"),
+                    Ok(result) => panic!("ran inside the app's data: {}", result.stdout),
+                }
+                // From anywhere else, the app's folder is not there at all.
+                let code = format!(
+                    "import os\nprint('there:', os.path.exists('{}'))\n",
+                    app_data.display()
+                );
+                let result = run_python(&runner, "hidden", Some(&home.path("proj")), "none", &code)
+                    .await
+                    .unwrap();
+                assert_eq!(lines(&result), ["there: False"]);
+            }
         }
     }
 }

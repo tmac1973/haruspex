@@ -65,6 +65,18 @@ const TABLE: Record<string, Handler> = {
 	settings_get_section: none,
 	settings_update_section: none,
 	settings_reset_defaults: none,
+	core_attach_webview: none,
+	core_reset_python: none,
+	core_run_python: () => ({
+		ok: true,
+		stdout: '',
+		stderr: '',
+		exitCode: 0,
+		createdFiles: [],
+		imageDataUrls: []
+	}),
+	core_external_tool_reply: none,
+	core_interaction_reply: none,
 	power_inhibit_release: none,
 	power_inhibit_acquire: none,
 	shell_platform_supported: () => true,

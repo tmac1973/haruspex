@@ -9,6 +9,8 @@
  * startup still carries its key.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { logDebug } from '#lib/debugLog.ts';
+import { errMessage } from '#lib/utils/error.ts';
 import {
 	addApiKey,
 	deleteApiKey,
@@ -45,11 +47,16 @@ export function apiKeysReady(): Promise<void> {
 					rememberApiKey(k.id, value);
 				} else {
 					markApiKeyProblem(k.id, 'missing');
-					console.warn(`The API key "${k.name}" is marked as stored, but the store has no value.`);
+					logDebug('settings', 'API key marked as stored, but store has no value', {
+						keyId: k.id
+					});
 				}
 			} catch (e) {
 				markApiKeyProblem(k.id, 'unreadable');
-				console.warn(`Could not read the API key "${k.name}":`, e);
+				logDebug('settings', 'Could not read API key from secret store', {
+					keyId: k.id,
+					error: errMessage(e)
+				});
 			}
 		}
 	})();
@@ -92,7 +99,10 @@ export async function migrateApiKeys(): Promise<void> {
 		try {
 			await setSecret(apiKeySecretKey(k.id), k.value);
 		} catch (e) {
-			console.warn(`Could not move the API key "${k.name}" out of the settings:`, e);
+			logDebug('settings', 'Could not move API key out of settings', {
+				keyId: k.id,
+				error: errMessage(e)
+			});
 			continue;
 		}
 		rememberApiKey(k.id, k.value);
@@ -134,7 +144,10 @@ export async function migrateJobApiKeys(): Promise<void> {
 				ctx: { jobId: job.id }
 			});
 		} catch (e) {
-			console.warn(`Could not move the API key of job ${job.id} out of the database:`, e);
+			logDebug('settings', 'Could not move job API key out of database', {
+				jobId: job.id,
+				error: errMessage(e)
+			});
 		}
 	}
 	await loadJobs();

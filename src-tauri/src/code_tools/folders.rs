@@ -279,7 +279,7 @@ fn prune(db: &Database, now: i64) -> Result<(), String> {
 /// The folder as leases and notices compare it: a host folder canonical when
 /// it exists, a WSL one (`wsl_distro`) as [`wsl_key`]. Its stored root is
 /// canonical already (resolved in the distro); the host can't canonicalize it.
-fn key(folder: &str, wsl_distro: Option<&str>) -> String {
+pub(super) fn key(folder: &str, wsl_distro: Option<&str>) -> String {
     match wsl_distro {
         Some(d) => wsl_key(d, folder),
         // As session roots are stored: without `\\?\` on Windows.

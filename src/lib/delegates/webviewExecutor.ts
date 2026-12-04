@@ -1,8 +1,35 @@
-import { isTauri } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
+import type { UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import {
+	executeTool,
+	type PendingImage,
+	type ToolContext,
+	type ToolExecOutput
+} from '#lib/agent/tools/index.ts';
+import { isToolErrorResult } from '#lib/agent/tools/_toolResult.ts';
+import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import {
+	routeCoreApproval,
+	routeCoreCheckpoint,
+	routeCoreFileConflict,
+	routeCoreReviewEditor
+} from '#lib/delegates/approvalRouter.ts';
+import { hostedTurnContext, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
+import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
+import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
 import { errMessage } from '#lib/utils/error.ts';
+
+/**
+ * The argument core puts the turn's working folder under, for a turn this
+ * window did not start (`FORWARDED_WORKDIR_ARG` in haruspex-core's
+ * `tools/registry.rs`). Taken back out before the tool sees its arguments.
+ */
+const FORWARDED_WORKDIR_ARG = '__haruspex_workdir';
 
 interface ExternalToolRequest {
 	requestId: string;
@@ -20,113 +47,166 @@ interface InteractionRequest {
 let initialized = false;
 let unlistenFns: UnlistenFn[] = [];
 
-async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
+/** Tool calls running here, so core can stop one (`core://external-tool-cancel`). */
+const running = new Map<string, AbortController>();
+
+/**
+ * Prompts on screen here for core, so core can take one down
+ * (`core://interaction-cancel`): the turn that asked has stopped, and an
+ * answer would go nowhere.
+ */
+const asking = new Map<string, AbortController>();
+
+/**
+ * What a tool runs with when this window did not start the turn: a remote
+ * turn or a job using the document builders or the media tools. The folder
+ * is the one core names, and nobody is known to be at this window's dialogs
+ * beyond what those tools already assume.
+ */
+function unboundContext(sessionId: string, workdir: string | null): HostedTurnContext {
+	return {
+		workingDir: workdir ?? getWorkingDirFor(sessionId),
+		conversationId: sessionId,
+		deepResearch: false,
+		filesWrittenThisTurn: new Set(),
+		shellMode: false,
+		codeMode: false,
+		codeAutoApprove: false,
+		interactive: true
+	};
+}
+
+/** The step's picture: what the tool made for the user to see. */
+function stepImages(out: ToolExecOutput): string[] {
+	return out.thumbDataUrl ? [out.thumbDataUrl] : [];
+}
+
+/** What the tool handed the model to look at (`ToolContext.pendingImages`). */
+function modelImages(pending: PendingImage[]): { label: string; dataUrl: string }[] {
+	return pending.map((p) => ({ label: p.path, dataUrl: p.dataUrl }));
+}
+
+/** Run the tool core asked for and say what to send back. */
+async function runExternalTool(
+	req: ExternalToolRequest,
+	signal: AbortSignal
+): Promise<Omit<CoreExternalToolReplyArgs, 'requestId'>> {
 	try {
-		if (req.toolName === 'run_python') {
-			const { runPython } = await import('#lib/sandbox/sandbox.ts');
-			const code = typeof req.args.code === 'string' ? req.args.code : '';
-			const res = await runPython(code, req.sessionId);
-			const text = [res.stdout, res.stderr, res.error].filter(Boolean).join('\n') || '(no output)';
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: !res.error,
-				content: text,
-				images: []
-			});
-			return;
+		const { [FORWARDED_WORKDIR_ARG]: forwarded, ...args } = req.args;
+		const workdir = typeof forwarded === 'string' && forwarded ? forwarded : null;
+		const pendingImages: PendingImage[] = [];
+		const ctx: ToolContext = {
+			...(hostedTurnContext(req.sessionId) ?? unboundContext(req.sessionId, workdir)),
+			pendingImages,
+			signal
+		};
+		const out = await executeTool(req.toolName, args, ctx);
+		if (out.artifacts && out.artifacts.length > 0) {
+			recordExternalStepArtifacts(req.toolName, out.artifacts);
 		}
-		if (req.toolName === 'reset_python') {
-			const { resetSandbox } = await import('#lib/sandbox/sandbox.ts');
-			await resetSandbox(req.sessionId);
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: true,
-				content: 'Python sandbox reset.'
-			});
-			return;
-		}
-		if (req.toolName === 'render_3d_preview') {
-			const spec = req.args.spec ?? req.args;
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: true,
-				content: `Rendered 3D preview for spec (${JSON.stringify(spec).slice(0, 120)})`,
-				images: []
-			});
-			return;
-		}
-		await rpc.core_external_tool_reply({
-			requestId: req.requestId,
-			ok: false,
-			content: `External tool '${req.toolName}' is not registered in this WebView`
-		});
+		return {
+			ok: !isToolErrorResult(out.result),
+			content: out.result,
+			images: stepImages(out),
+			modelImages: modelImages(pendingImages)
+		};
 	} catch (e) {
-		await rpc.core_external_tool_reply({
-			requestId: req.requestId,
-			ok: false,
-			content: errMessage(e)
-		});
+		return { ok: false, content: errMessage(e) };
 	}
 }
 
-async function handleInteraction(req: InteractionRequest): Promise<void> {
+async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
+	const abort = new AbortController();
+	running.set(req.requestId, abort);
 	try {
-		if (req.kind === 'ask_user') {
-			const question = typeof req.payload.question === 'string' ? req.payload.question : '';
-			const options = Array.isArray(req.payload.options)
-				? req.payload.options.filter((v): v is string => typeof v === 'string')
-				: [];
-			const answer = await askUserQuestion({
-				question,
-				options: options.map((label) => ({ label }))
-			});
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: { answer: answer ?? '' }
-			});
-			return;
-		}
-		if (req.kind === 'show_preview') {
-			return;
-		}
-		await rpc.core_interaction_reply({
-			requestId: req.requestId,
-			ok: false,
-			payload: null,
-			error: `Unsupported interaction kind '${req.kind}'`
-		});
+		const reply = await runExternalTool(req, abort.signal);
+		await rpc.core_external_tool_reply({ requestId: req.requestId, ...reply });
 	} catch (e) {
+		// Core is left to its own timeout or the turn's Stop: there is no
+		// other way to tell it.
+		console.warn(`core: the result of ${req.toolName} could not be sent back:`, errMessage(e));
+	} finally {
+		running.delete(req.requestId);
+	}
+}
+
+/** Ask the user what core asked, and return what to send back. */
+async function answerInteraction(req: InteractionRequest, signal: AbortSignal): Promise<unknown> {
+	if (req.kind === 'ask_user') {
+		const answer = await askUserQuestion(coreQuestionRequest(req.payload), signal);
+		return { answer: coreAnswerText(answer) };
+	}
+	if (req.kind === 'request_approval') return routeCoreApproval(req.payload, signal);
+	if (req.kind === 'request_checkpoint') return routeCoreCheckpoint(req.payload);
+	if (req.kind === 'resolve_file_conflict') return routeCoreFileConflict(req.payload, signal);
+	if (req.kind === 'open_review_editor') return routeCoreReviewEditor(req.payload, signal);
+	throw new Error(`Unsupported interaction kind '${req.kind}'`);
+}
+
+async function handleInteraction(req: InteractionRequest): Promise<void> {
+	const abort = new AbortController();
+	asking.set(req.requestId, abort);
+	try {
+		const payload = await answerInteraction(req, abort.signal);
+		// Core withdrew it: it is not waiting, and has no use for an answer.
+		if (abort.signal.aborted) return;
+		await rpc.core_interaction_reply({ requestId: req.requestId, ok: true, payload });
+	} catch (e) {
+		if (abort.signal.aborted) return;
 		await rpc.core_interaction_reply({
 			requestId: req.requestId,
 			ok: false,
 			payload: null,
 			error: errMessage(e)
 		});
+	} finally {
+		asking.delete(req.requestId);
 	}
 }
 
 /**
- * Subscribe the Desktop WebView to `haruspex-core` delegate requests
- * (`core://external-tool-request` and `core://interaction-request`).
- * Safe to call multiple times; no-op outside real Tauri.
+ * Subscribe this window to `haruspex-core` delegate requests
+ * (`core://external-tool-request` and `core://interaction-request`), then
+ * tell core it is here. Safe to call multiple times; no-op outside real Tauri.
  */
 export async function initWebviewExecutor(): Promise<void> {
-	if (initialized || !isTauri() || (typeof window !== 'undefined' && '__e2e' in window)) {
+	if (initialized || !isTauriRuntime() || (typeof window !== 'undefined' && '__e2e' in window)) {
 		return;
 	}
 	initialized = true;
-	const u1 = await listen<ExternalToolRequest>('core://external-tool-request', (ev) => {
-		void handleExternalTool(ev.payload);
-	});
-	const u2 = await listen<InteractionRequest>('core://interaction-request', (ev) => {
-		void handleInteraction(ev.payload);
-	});
-	unlistenFns = [u1, u2];
+	// On this window, not the global `listen`: core sends each request to one
+	// window (`emit_to`), which a global listener never receives, and a
+	// broadcast would run the tool once in every open window.
+	const here = getCurrentWebviewWindow();
+	unlistenFns = await Promise.all([
+		here.listen<ExternalToolRequest>('core://external-tool-request', (ev) => {
+			void handleExternalTool(ev.payload);
+		}),
+		here.listen<{ requestId: string }>('core://external-tool-cancel', (ev) => {
+			running.get(ev.payload.requestId)?.abort();
+		}),
+		here.listen<InteractionRequest>('core://interaction-request', (ev) => {
+			void handleInteraction(ev.payload);
+		}),
+		here.listen<{ requestId: string }>('core://interaction-cancel', (ev) => {
+			asking.get(ev.payload.requestId)?.abort();
+		})
+	]);
+	// Only now, with the listeners up: core attaches this window's delegates
+	// on this call, and a request sent before anything listened would wait
+	// out its whole timeout. It matters after the main window is closed to
+	// the tray and opened again, which detaches them.
+	await invoke('core_attach_webview').catch((e: unknown) =>
+		console.warn('core: this window could not attach its tool delegates:', errMessage(e))
+	);
 }
 
 export function disposeWebviewExecutor(): void {
 	for (const fn of unlistenFns) fn();
 	unlistenFns = [];
+	for (const abort of running.values()) abort.abort();
+	running.clear();
+	for (const abort of asking.values()) abort.abort();
+	asking.clear();
 	initialized = false;
 }

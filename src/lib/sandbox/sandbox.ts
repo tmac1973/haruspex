@@ -1,45 +1,102 @@
-// Public surface for the python sandbox. Dispatches through the
-// per-chat WorkerPool (one Web Worker per chat, LRU cap 3). Every call
-// names its chat: turns in several chats can run Python at once. A job
-// run is a "chat" here too, under `jobSandboxId`.
+// Public surface for the Python sandbox.
+// Executes via the host-side sandboxed `uv` Python runner in `haruspex-core`
+// (`rpc.core_run_python` / `rpc.core_reset_python`) so Python works identically
+// across Desktop, headless tray, and Remote Browser turns.
 
-import { getWorkerPool } from '#lib/sandbox/workerPool.ts';
-import type { RunOptions } from '#lib/sandbox/workerManager.ts';
-import type { ToolResult } from '#lib/sandbox/protocol.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import type { Artifact, InstallPhase, ToolResult } from '#lib/sandbox/protocol.ts';
+import { noteRunError } from '#lib/sandbox/availability.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
-export function runPython(chatId: string, code: string, opts?: RunOptions): Promise<ToolResult> {
-	return getWorkerPool().runPython(chatId, code, opts);
+export interface RunOptions {
+	timeoutMs?: number;
+	onStatus?: (status: string, phase?: InstallPhase) => void;
+	onInstall?: (pkg: string, phase: InstallPhase) => void;
+	onOutput?: (chunk: string) => void;
+	signal?: AbortSignal;
+	replay?: boolean;
+	workdir?: string | null;
+	allowNetwork?: boolean;
 }
 
-export function installPackage(
+function resolveTimeoutSecs(timeoutMs?: number): number | null {
+	return typeof timeoutMs === 'number' && timeoutMs > 0
+		? Math.max(1, Math.ceil(timeoutMs / 1000))
+		: null;
+}
+
+function makeErrorResult(msg: string, started: number): ToolResult {
+	return {
+		stdout: '',
+		stderr: msg,
+		result: '',
+		error: msg,
+		artifacts: 0,
+		artifactsList: [],
+		notes: [],
+		duration_ms: Date.now() - started
+	};
+}
+
+export async function runPython(
+	chatId: string,
+	code: string,
+	opts?: RunOptions
+): Promise<ToolResult> {
+	const started = Date.now();
+	try {
+		const res = await rpc.core_run_python({
+			sessionId: chatId,
+			code,
+			workdir: opts?.workdir ?? null,
+			timeoutSecs: resolveTimeoutSecs(opts?.timeoutMs),
+			allowNetwork: opts?.allowNetwork ?? false
+		});
+		if (res.stdout && opts?.onOutput) opts.onOutput(res.stdout);
+		const notes =
+			res.createdFiles.length > 0 ? [`Created files: ${res.createdFiles.join(', ')}`] : [];
+		const errText = res.stderr.trim() || `Python exited with code ${res.exitCode}`;
+		if (!res.ok) noteRunError(errText);
+		return {
+			stdout: res.stdout,
+			stderr: res.stderr,
+			result: res.stdout.trim(),
+			error: res.ok ? null : errText,
+			artifacts: 0,
+			artifactsList: [],
+			notes,
+			duration_ms: Date.now() - started
+		};
+	} catch (e) {
+		const message = errMessage(e);
+		noteRunError(message);
+		return makeErrorResult(message, started);
+	}
+}
+
+export async function installPackage(
 	chatId: string,
 	packageName: string,
 	opts?: RunOptions
 ): Promise<ToolResult> {
-	return getWorkerPool().installPackage(chatId, packageName, opts);
+	return runPython(
+		chatId,
+		`import importlib.util\nassert importlib.util.find_spec(${JSON.stringify(packageName)}) is not None, "Package not preinstalled in sandbox venv"`,
+		opts
+	);
 }
 
-/**
- * Snapshot the names bound in the chat's persistent Python globals.
- * Returns [] if no worker is alive for this chat (first run — no prior
- * state). Used by the pre-run lint pass to suppress F821 on names defined
- * by an earlier run_python call.
- */
-export function listSandboxGlobals(chatId: string): Promise<string[]> {
-	return getWorkerPool().listGlobals(chatId);
+export async function listSandboxGlobals(chatId: string): Promise<string[]> {
+	void chatId;
+	return [];
 }
 
 export async function resetSandbox(chatId: string): Promise<void> {
-	await getWorkerPool().reset(chatId);
+	await rpc.core_reset_python({ sessionId: chatId });
 }
 
-/**
- * Cancel the chat's in-flight run (if any) by terminating its Worker. The
- * Worker respawns lazily on the next call. Used by the Cancel button on the
- * in-progress tool-result card.
- */
 export function cancelRun(chatId: string): void {
-	getWorkerPool().cancel(chatId);
+	void chatId;
 }
 
 /** The sandbox a job run's turns share, apart from every chat's. */
@@ -47,24 +104,17 @@ export function jobSandboxId(runId: number): string {
 	return `job:${runId}`;
 }
 
-/** Drop the sandbox's Worker for good: its job run has ended. */
 export function releaseSandbox(chatId: string): void {
-	getWorkerPool().release(chatId);
+	void rpc.core_reset_python({ sessionId: chatId }).catch(() => {});
 }
 
-/** True if the chat has a live Worker (Python state intact). Used by
- *  the chat store's session-restore path to skip replay when state is
- *  still warm. */
 export function hasLiveWorkerFor(chatId: string): boolean {
-	return getWorkerPool().hasWorkerFor(chatId);
+	void chatId;
+	return false;
 }
 
-// Legacy test seam — kept exported so importers don't break, but a no-op.
-// Tests that need to mock the sandbox now mock the whole module via
-// vi.mock('#lib/sandbox/sandbox.ts', ...) (see chat.test.ts / sandbox.test.ts).
 export function __setManagerForTesting(): void {
 	// no-op
 }
 
-export type { Artifact, ToolResult } from '#lib/sandbox/protocol.ts';
-export type { RunOptions } from '#lib/sandbox/workerManager.ts';
+export type { Artifact, ToolResult };

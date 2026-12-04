@@ -1,0 +1,283 @@
+/**
+ * Routes core `request_approval` and `request_checkpoint` interaction events
+ * from `haruspex-core` to the appropriate Desktop Svelte approval modal.
+ */
+
+import type { CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
+import { askCameraUse, type CameraAction } from '#lib/stores/cameraApproval.svelte.ts';
+import {
+	approveSession,
+	askCommandApproval,
+	codeApprovalKey,
+	isSessionApproved,
+	SHELL_APPROVAL_KEY
+} from '#lib/stores/codeCommandApproval.svelte.ts';
+import { askFileConflict } from '#lib/stores/fileConflict.svelte.ts';
+import {
+	askMcpApproval,
+	isAlwaysAllowed,
+	rememberAlwaysAllow
+} from '#lib/stores/mcpApproval.svelte.ts';
+import {
+	approveMemorySession,
+	askMemoryApproval,
+	isMemorySessionApproved
+} from '#lib/stores/memoryApproval.svelte.ts';
+import {
+	approveChatSandbox,
+	askApproval as askSandboxApproval,
+	isChatSandboxApproved
+} from '#lib/stores/sandboxApproval.svelte.ts';
+import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
+import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
+import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
+import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
+import { hostedTurnContext } from '#lib/delegates/hostedTools.ts';
+
+type ApprovalReply = 'approved' | { denied: { reason: string } };
+
+function str(obj: Record<string, unknown>, key: string, fallback = ''): string {
+	return typeof obj[key] === 'string' ? (obj[key] as string) : fallback;
+}
+
+function record(val: unknown): Record<string, unknown> {
+	return val && typeof val === 'object' && !Array.isArray(val)
+		? (val as Record<string, unknown>)
+		: {};
+}
+
+async function routeMcpApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const inner = record(payload.payload);
+	const serverId = str(inner, 'serverId', 'mcp');
+	const serverLabel = str(inner, 'serverLabel', serverId);
+	const toolName = str(inner, 'toolName', str(payload, 'title', 'tool'));
+	if (isAlwaysAllowed(serverId, toolName)) return 'approved';
+	const choice = await askMcpApproval(
+		{
+			serverId,
+			serverLabel,
+			toolName,
+			description: str(payload, 'detail') || null,
+			annotations: null,
+			args: record(inner.args)
+		},
+		signal
+	);
+	if (choice === 'allow_always') {
+		rememberAlwaysAllow(serverId, toolName);
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied MCP tool' } };
+}
+
+async function routeSandboxApproval(
+	payload: Record<string, unknown>,
+	sessionId: string | null,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const inner = record(payload.payload);
+	const mode = str(inner, 'mode') === 'every-run' ? 'every-run' : 'once-per-chat';
+	if (mode === 'once-per-chat' && isChatSandboxApproved(sessionId)) return 'approved';
+	const choice = await askSandboxApproval(
+		{ code: str(inner, 'code', str(payload, 'detail')), mode, chatId: sessionId },
+		signal
+	);
+	if (choice === 'allow_chat') {
+		approveChatSandbox(sessionId);
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied Python run' } };
+}
+
+async function routeMemoryApproval(
+	payload: Record<string, unknown>,
+	sessionId: string | null,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	if (isMemorySessionApproved()) return 'approved';
+	const inner = record(payload.payload);
+	const cat = str(inner, 'category', 'fact') as MemoryCategory;
+	const choice = await askMemoryApproval(
+		{ content: str(inner, 'content', str(payload, 'detail')), category: cat, chatId: sessionId },
+		signal
+	);
+	if (choice === 'allow_session') {
+		approveMemorySession();
+		return 'approved';
+	}
+	return choice === 'allow_once' ? 'approved' : { denied: { reason: 'User denied memory write' } };
+}
+
+export async function routeCoreReviewEditor(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<{ accepted: boolean; payload: Record<string, unknown> }> {
+	const inner = record(payload.payload);
+	let savedText = str(inner, 'text', str(payload, 'detail'));
+	const res = await askSkillApproval(
+		{
+			kind: str(inner, 'kind') === 'agentsMd' ? 'agentsMd' : 'skill',
+			update: Boolean(inner.update),
+			name: str(inner, 'name', str(payload, 'title', 'skill')),
+			dir: str(inner, 'dir'),
+			project: Boolean(inner.project),
+			text: savedText,
+			current: typeof inner.current === 'string' ? inner.current : null,
+			save: async (edited) => {
+				savedText = edited;
+			}
+		},
+		signal
+	);
+	return {
+		accepted: res.kind === 'saved',
+		payload: res.kind === 'saved' ? { text: savedText } : { reason: res.reason }
+	};
+}
+
+async function routeSkillApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const res = await routeCoreReviewEditor(payload, signal);
+	return res.accepted
+		? 'approved'
+		: { denied: { reason: str(res.payload, 'reason', 'User denied skill write') } };
+}
+
+/**
+ * Ask the user what core's approval request asks. `signal` withdraws the
+ * prompt: core aborts it when the turn that asked has stopped.
+ */
+export async function routeCoreApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const kind = str(payload, 'kind', 'command');
+	const sessionId = str(payload, 'session_id') || null;
+	if (kind === 'mcp') return routeMcpApproval(payload, signal);
+	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId, signal);
+	if (kind === 'memory') return routeMemoryApproval(payload, sessionId, signal);
+	if (kind === 'skill') return routeSkillApproval(payload, signal);
+	if (kind === 'screen') {
+		const inner = record(payload.payload);
+		const target = str(inner, 'target') === 'window' ? 'window' : 'screen';
+		const choice = await askScreenCapture({ target, chatId: sessionId, sessionId }, signal);
+		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied screen capture' } };
+	}
+	if (kind === 'camera') {
+		const inner = record(payload.payload);
+		const cameras = Array.isArray(inner.cameras)
+			? inner.cameras.filter((c): c is string => typeof c === 'string')
+			: [str(inner, 'camera', 'Camera')];
+		const action = (str(inner, 'action', 'snapshot') as CameraAction) || 'snapshot';
+		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId }, signal);
+		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
+	}
+	return routeCommandApproval(payload, kind, sessionId, signal);
+}
+
+/**
+ * "Run this command?". "Allow for this session" is remembered here, per Code
+ * session or for the Shell tab, as it was when the tools ran in this window.
+ * It never covers a command core asks about every time (`alwaysAsk`): one
+ * that reaches into Haruspex itself, or any command of a read-only session.
+ */
+async function routeCommandApproval(
+	payload: Record<string, unknown>,
+	kind: string,
+	sessionId: string | null,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const reasons = commandReasons(payload);
+	// Core says which commands are asked about every time: one that reaches
+	// into Haruspex, and any command of a session that only reads.
+	const alwaysAsk =
+		record(payload.payload).alwaysAsk === true ||
+		reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
+	const key = kind === 'command' && sessionId ? codeApprovalKey(sessionId) : SHELL_APPROVAL_KEY;
+	if (!alwaysAsk && isSessionApproved(key)) return 'approved';
+	const choice = await askCommandApproval({
+		command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
+		reasons,
+		requester: requesterOf(sessionId),
+		sessionId,
+		signal
+	});
+	if (choice === 'deny') return { denied: { reason: 'User denied' } };
+	if (choice === 'allow_session' && !alwaysAsk) approveSession(key);
+	return 'approved';
+}
+
+const OUTSIDE_THE_PROJECT = 'outside the project';
+
+/**
+ * Who is asking, as the dialog names them: the Code session or Shell tab
+ * whose turn this window started (`beginHostedTurn`). Core's request names
+ * only the kind of thing it asks about, so a turn this window did not start
+ * gets no name.
+ */
+function requesterOf(sessionId: string | null): string | null {
+	if (!sessionId) return null;
+	return hostedTurnContext(sessionId)?.requester?.() || null;
+}
+
+/** Why core is asking about a command (`payload.reasons`), as the approval dialog lists them. */
+export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
+	const reasons = record(request.payload).reasons;
+	if (!Array.isArray(reasons)) return [];
+	return reasons
+		.filter((r): r is string => typeof r === 'string' && r.length > 0)
+		.map((description) => ({
+			label: description.includes("Haruspex's")
+				? OUTSIDE_THE_PROJECT
+				: description.startsWith('this session only reads')
+					? 'read-only session'
+					: 'risky command',
+			description
+		}));
+}
+
+export async function routeCoreCheckpoint(
+	payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+	const sessionId = str(payload, 'sessionId') || str(payload, 'session_id');
+	const kind = str(payload, 'kind');
+	const stepsTaken = typeof payload.stepsTaken === 'number' ? payload.stepsTaken : 0;
+	const event: CheckpointEvent =
+		kind === 'stuck'
+			? {
+					kind: 'stuck',
+					reason:
+						(str(payload, 'reason', 'repeated_tool') as
+							'repeated_tool' | 'ping_pong' | 'error_streak') || 'repeated_tool',
+					detail: str(payload, 'detail', 'Agent appears stuck'),
+					stepsTaken
+				}
+			: {
+					kind: 'step_limit',
+					stepsTaken,
+					stepBudget: typeof payload.stepBudget === 'number' ? payload.stepBudget : stepsTaken,
+					stepIncrement: typeof payload.stepIncrement === 'number' ? payload.stepIncrement : 10
+				};
+	const decision = await promptSessionCheckpoint(sessionId, event);
+	if (decision.action === 'wrap_up') return { action: 'wrap_up' };
+	const steering = decision.steering?.text?.trim() || undefined;
+	if (decision.action === 'unlimited') return { action: 'unlimited', steering };
+	return { action: 'continue', extraSteps: decision.extraSteps, steering };
+}
+
+export async function routeCoreFileConflict(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<string | { saveAs: string }> {
+	const path = str(payload, 'path');
+	const choice = await askFileConflict(path, undefined, { signal });
+	if (choice === 'overwrite') return 'overwrite';
+	if (choice === 'counter') return { saveAs: `${path}.new` };
+	return 'keepExisting';
+}

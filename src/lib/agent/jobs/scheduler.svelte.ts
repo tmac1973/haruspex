@@ -6,10 +6,13 @@
  * After enqueue we recompute and persist the next due time, so cadence
  * stays steady even if the runner queues the work behind other runs.
  *
- * The app must be open for this to fire. A job that came due while the
- * app was closed is due at the first tick after launch, so it runs once
+ * The window must be open for this to fire. A job that came due while it
+ * was closed is due at the first tick after it opens, so it runs once
  * then, however many runs it missed: `computeNextDueAt` steps the next
  * due time past now. The job editor's schedule field says so.
+ *
+ * The job types `haruspex-core` runs (rustBridge.ts) are not scheduled
+ * here: the core schedules them itself, with the window closed too.
  *
  * The 30-second tick interval is loose on purpose. Sub-minute precision
  * would add cost (queries + clock work) for no real-world benefit — the
@@ -25,6 +28,7 @@ import {
 } from '#lib/stores/jobs.svelte.ts';
 import { enqueue } from '#lib/agent/jobs/runner.svelte.ts';
 import { shouldUseRustJobRunner } from '#lib/agent/jobs/rustBridge.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { cardUsesExistingJob, getHomeCards, loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { getJobType } from '#lib/agent/jobs/types/index.ts';
@@ -37,7 +41,9 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let ticking = false;
 
 export function startScheduler(): void {
-	if (timer !== null) return;
+	// The desktop window schedules the jobs it runs. A browser (Settings →
+	// Remote control) runs none of them, so it schedules none.
+	if (timer !== null || !isTauriRuntime()) return;
 	// Fire one tick immediately so a just-due job doesn't wait the full
 	// interval after app start.
 	void tick();
@@ -78,8 +84,9 @@ export async function tick(): Promise<void> {
 }
 
 async function processDueJob(job: JobSummary, now: number): Promise<void> {
-	// In desktop Tauri, the 8 migrated unattended job types are scheduled directly
-	// by `haruspex-core::jobs::JobScheduler` so TS never double-fires them.
+	// The job types haruspex-core runs are scheduled there too
+	// (`jobs::JobScheduler`), window open or not. This scheduler leaves them
+	// alone, due time included, so no job is started twice.
 	if (shouldUseRustJobRunner(job.job_type)) return;
 	// Interactive types open with an interview. Firing one unattended parks
 	// the run on a question modal with nobody there to answer it, holding the

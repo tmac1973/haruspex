@@ -236,7 +236,8 @@ fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
 /// At startup: the icon when the tray is on, and the window unless a login
 /// start can stay in the tray. A login start with the tray off shows the
 /// window, since nothing else would let the user find it.
-pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
+/// Returns whether the app starts in the tray with no window.
+pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> bool {
     let bg = app.state::<Background>();
     let mut tray = bg.tray_enabled();
     if tray {
@@ -245,7 +246,8 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
             tray = false;
         }
     }
-    if hidden && tray {
+    let windowless = hidden && tray;
+    if windowless {
         // Destroy the initial hidden WebView so login-to-tray starts with zero
         // renderer processes while HaruspexCore keeps running in Rust.
         if let Some(w) = app.get_webview_window("main") {
@@ -264,6 +266,7 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
             }
         }
     }
+    windowless
 }
 
 /// Whether the OS starts Haruspex at login.

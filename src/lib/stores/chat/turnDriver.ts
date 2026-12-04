@@ -1,3 +1,7 @@
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
+import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -14,7 +18,7 @@ import {
 	setActiveConversationId,
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
-import { isAbortError } from '#lib/utils/error.ts';
+import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -142,6 +146,7 @@ export async function initChatStore(): Promise<void> {
 		await loadConversationMessages(loaded[0].id);
 	}
 	setChatTaskHandler(onTaskEnded);
+	startChatLiveSync();
 	void initTasks()
 		.then(() => {
 			for (const owner of ownersWithNotices('chat:')) void deliverNotices(owner.slice(5));
@@ -238,7 +243,11 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
 
 	try {
-		await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
+		if (isCoreCutoverActive()) {
+			await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
+		} else {
+			await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
+		}
 	} catch (e) {
 		if (isAbortError(e)) {
 			commitPartialOnAbort(conversation, run, turnStats);
@@ -286,6 +295,36 @@ export function sendMessage(
 	return sendMessageTo(getActiveConversationId(), content, images, skill);
 }
 
+function trySteerRunningChat(id: string | null, content: string, images: string[]): boolean {
+	const running = id ? runs.get(id) : undefined;
+	if (!running) return false;
+	if (running.generating && running.checkpoint) {
+		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
+		return true;
+	}
+	if (!running.busy) return false;
+	if (isCoreCutoverActive() && id) {
+		const steering = { text: content.trim(), images };
+		void rpc
+			.chat_steer_turn({
+				conversationId: id,
+				message: steering.text,
+				images: images.length ? images : null
+			})
+			.then((taken) => {
+				// The turn ended first: hand the message back to the composer.
+				if (!taken) running.handBack([steering]);
+			})
+			.catch((e: unknown) => {
+				console.warn('chat: steering was not delivered:', errMessage(e));
+				running.handBack([steering]);
+			});
+	} else {
+		running.steer({ text: content.trim(), images });
+	}
+	return true;
+}
+
 /** Append the user's message to `id` (or a new conversation) and dispatch the turn. */
 export async function sendMessageTo(
 	id: string | null,
@@ -294,15 +333,7 @@ export async function sendMessageTo(
 	skill?: SkillDoc
 ): Promise<boolean> {
 	if (!content.trim() && images.length === 0) return false;
-	const running = id ? runs.get(id) : undefined;
-	if (running?.generating && running.checkpoint) {
-		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
-		return true;
-	}
-	if (running?.busy) {
-		running.steer({ text: content.trim(), images });
-		return true;
-	}
+	if (trySteerRunningChat(id, content, images)) return true;
 	const conversation = sendableConversation(id);
 	if (!conversation) return false;
 	const run = runFor(conversation.id);
@@ -311,8 +342,10 @@ export async function sendMessageTo(
 		await loadConversationMessages(conversation.id);
 	}
 	run.contextNotice = null;
-	await compactIfNeeded(conversation, run, content);
-	finalizeUserTurn(conversation, content, images, skill);
+	if (!isCoreCutoverActive()) {
+		await compactIfNeeded(conversation, run, content);
+	}
+	finalizeUserTurn(conversation, content, images, skill, !isCoreCutoverActive());
 
 	if (getServerState().status === 'starting') {
 		queueTurnForStartup(run);

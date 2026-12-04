@@ -525,9 +525,12 @@ pub(crate) async fn upload_json(
 
 /// A call to `to` whose answer is bytes, such as a finished image.
 pub(crate) async fn bytes_from(call: ComfyCall, to: ImageServer) -> Result<Response, ComfyError> {
-    cancellable(call, to, Vec::new(), FormShape::RequestPart)
-        .await
-        .map(Response::new)
+    raw_from(call, to).await.map(Response::new)
+}
+
+/// [`bytes_from`] for a caller in Rust, which wants the bytes themselves.
+pub(crate) async fn raw_from(call: ComfyCall, to: ImageServer) -> Result<Vec<u8>, ComfyError> {
+    cancellable(call, to, Vec::new(), FormShape::RequestPart).await
 }
 
 /// A call whose answer is JSON (or text, or nothing).

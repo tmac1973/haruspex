@@ -57,8 +57,13 @@ pub fn detect_nested_session(state: &ShellTerminalState) -> Option<&'static str>
 
 /// Shell-specific syntax guidance appended to the Shell system prompt.
 pub fn shell_syntax_hint(shell_kind: &str) -> &'static str {
-    match shell_kind.to_ascii_lowercase().as_str() {
-        "fish" => "Active shell is `fish`: use `set VAR val` instead of `VAR=val`, `and`/`or` or `; and` instead of `&&`, and `(cmd)` instead of `$(cmd)`.",
+    let base = shell_kind
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(shell_kind)
+        .to_ascii_lowercase();
+    match base.as_str() {
+        "fish" => "Active shell is `fish` (NOT POSIX/bash): use `$status` instead of `$?`, `set VAR val` instead of `VAR=val`, `for x in ...; ...; end` instead of `do ... done`, and avoid bash heredocs (`<<EOF`). For complex POSIX scripts, run `bash -c '...'`.",
         "powershell" | "pwsh" => "Active shell is PowerShell: use `$env:VAR = 'val'`, `;` or `&&` (PS7+), and PowerShell cmdlets/quoting.",
         _ => "Active shell is POSIX (`bash`/`zsh`/`sh`): standard POSIX pipelines, quoting, and `&&` chaining apply.",
     }

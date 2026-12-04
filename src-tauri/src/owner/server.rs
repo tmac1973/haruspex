@@ -124,6 +124,9 @@ pub struct Services {
     pub trust: Arc<Trust>,
     /// Which Haruspex this is, answered by health (`identity.rs`).
     pub identity: Arc<InstanceIdentity>,
+    /// Unified `haruspex-core` HTTP/SSE/SPA state (when `Some`, serves the
+    /// unified SvelteKit SPA and `/api/v1/rpc/*`, `/api/v1/auth/*`, `/api/v1/media/*`).
+    pub core_api: Option<haruspex_core::http_api::HttpApiState>,
 }
 
 #[derive(Clone)]
@@ -172,6 +175,7 @@ pub async fn start(
     bind_all: bool,
     tls: Arc<rustls::ServerConfig>,
 ) -> Result<Running, String> {
+    let core_api = services.core_api;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -186,6 +190,135 @@ pub async fn start(
             own_name: super::trust::system_hostname().map(Arc::from),
             identity: services.identity,
         };
+        if let Some(core_state) = core_api {
+            fn scopes_from_client(
+                client: &super::clients::OwnerClient,
+            ) -> haruspex_core::http_api::OwnerScopes {
+                let read = client.scopes.contains(&super::clients::Scope::Read);
+                let drive = client.scopes.contains(&super::clients::Scope::Drive);
+                let approve = client.scopes.contains(&super::clients::Scope::Approve);
+                let settings = client.scopes.contains(&super::clients::Scope::Settings);
+                haruspex_core::http_api::OwnerScopes {
+                    read: read || drive || approve || settings,
+                    drive,
+                    approve,
+                    settings,
+                }
+            }
+            struct OwnerTrustChecker {
+                trust: Arc<Trust>,
+                own_name: Option<Arc<str>>,
+            }
+            impl haruspex_core::http_api::PeerTrustChecker for OwnerTrustChecker {
+                fn trusted_role(
+                    &self,
+                    peer_ip: IpAddr,
+                    headers: &HeaderMap,
+                ) -> Option<haruspex_core::http_api::Role> {
+                    if !self.trust.trusts_cached(peer_ip) {
+                        return None;
+                    }
+                    let host = headers
+                        .get(HOST)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("");
+                    let access = self.trust.access();
+                    if !host_is_ours(host, self.own_name.as_deref(), access.extra_host.as_deref()) {
+                        return None;
+                    }
+                    Some(haruspex_core::http_api::Role::owner_with_scopes(
+                        // Everything a device can do, bar changing settings
+                        // unless Settings → Remote control allows that too.
+                        haruspex_core::http_api::OwnerScopes {
+                            read: true,
+                            drive: true,
+                            approve: true,
+                            settings: access.trusted_settings,
+                        },
+                    ))
+                }
+            }
+            struct OwnerTokenValidator {
+                clients: Arc<Clients>,
+            }
+            impl haruspex_core::http_api::TokenValidator for OwnerTokenValidator {
+                fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+                    self.clients.authenticate(candidate).map(|client| {
+                        haruspex_core::http_api::Role::owner_with_scopes(scopes_from_client(
+                            &client,
+                        ))
+                    })
+                }
+            }
+            struct OwnerPairingRedeemer {
+                pairing: Arc<PairingCodes>,
+                clients: Arc<Clients>,
+            }
+            impl haruspex_core::http_api::TokenRedeemer for OwnerPairingRedeemer {
+                fn redeem(
+                    &self,
+                    candidate: &str,
+                ) -> Option<(String, haruspex_core::http_api::Role)> {
+                    let tok = self.pairing.redeem(candidate)?;
+                    // Re-verify the underlying device token so revoked devices cannot
+                    // redeem an old pairing code, and inherit the device's exact scopes.
+                    let client = self.clients.authenticate(&tok)?;
+                    Some((
+                        tok,
+                        haruspex_core::http_api::Role::owner_with_scopes(scopes_from_client(
+                            &client,
+                        )),
+                    ))
+                }
+            }
+
+            core_state
+                .auth
+                .set_peer_trust(Some(Arc::new(OwnerTrustChecker {
+                    trust: state.trust.clone(),
+                    own_name: state.own_name.clone(),
+                })));
+            core_state
+                .auth
+                .set_token_validator(Some(Arc::new(OwnerTokenValidator {
+                    clients: state.clients.clone(),
+                })));
+            core_state
+                .auth
+                .set_token_redeemer(Some(Arc::new(OwnerPairingRedeemer {
+                    pairing: state.pairing.clone(),
+                    clients: state.clients.clone(),
+                })));
+
+            async fn inject_peer_ip(
+                mut req: axum::extract::Request,
+                next: axum::middleware::Next,
+            ) -> Response {
+                if let Some(ConnectInfo(PeerAddr(addr))) =
+                    req.extensions().get::<ConnectInfo<PeerAddr>>().copied()
+                {
+                    req.extensions_mut()
+                        .insert(haruspex_core::http_api::PeerIp(addr.ip()));
+                }
+                next.run(req).await
+            }
+
+            let legacy_meta = Router::new()
+                .route("/api/v1/health", get(health))
+                .route("/api/v1/pair", post(pair))
+                .route("/api/v1/logout", post(logout))
+                .route("/api/v1/op", post(op))
+                .route("/api/v1/images", post(images))
+                .route("/api/v1/image/{hash}", get(image))
+                .route("/api/v1/upload", post(upload))
+                .route("/api/v1/audio/{hash}", get(audio))
+                .with_state(state);
+            return haruspex_core::http_api::build_router(core_state)
+                .merge(legacy_meta)
+                .layer(axum::middleware::from_fn(inject_peer_ip))
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+                .layer(axum::middleware::map_response(no_referrer));
+        }
         Router::new()
             .route("/", get(to_app))
             .route("/app", get(to_app))
@@ -1073,6 +1206,7 @@ mod tests {
             web_root: Some(web.to_path_buf()),
             trust: trust.clone(),
             identity: identity.clone(),
+            core_api: None,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1806,6 +1940,7 @@ mod tests {
             web_root: None,
             trust: h.trust.clone(),
             identity: h.identity.clone(),
+            core_api: None,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());

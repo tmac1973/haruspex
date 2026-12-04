@@ -1,0 +1,114 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+	askUserQuestion: vi.fn(),
+	askCommandApproval: vi.fn(),
+	core_interaction_reply: vi.fn(),
+	isTauriRuntime: vi.fn(() => false)
+}));
+
+vi.mock('#lib/ipc/transport.ts', () => ({
+	isTauriRuntime: mocks.isTauriRuntime
+}));
+
+vi.mock('#lib/ipc/rpc.ts', () => ({
+	rpc: {
+		core_interaction_reply: mocks.core_interaction_reply
+	}
+}));
+
+vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
+	askUserQuestion: mocks.askUserQuestion
+}));
+
+// Only the dialog is faked: the approval router keeps "for this session" in
+// the real store.
+vi.mock('#lib/stores/codeCommandApproval.svelte.ts', async (original) => ({
+	...(await original<typeof import('#lib/stores/codeCommandApproval.svelte.ts')>()),
+	askCommandApproval: mocks.askCommandApproval
+}));
+
+import {
+	__emitCoreEventForTest,
+	registerCoreEventListener
+} from '#lib/stores/coreEventBridge.svelte.ts';
+
+describe('coreEventBridge browser prompt handlers', () => {
+	beforeEach(() => {
+		mocks.askUserQuestion.mockReset();
+		mocks.askCommandApproval.mockReset();
+		mocks.core_interaction_reply.mockReset().mockResolvedValue(true);
+		mocks.isTauriRuntime.mockReturnValue(false);
+	});
+
+	it('replies with user answer on ask_user promptRequest in browser mode', async () => {
+		mocks.askUserQuestion.mockResolvedValueOnce({ kind: 'selected', labels: ['Yes'] });
+		const seen: unknown[] = [];
+		const unsub = registerCoreEventListener((ev) => seen.push(ev));
+
+		__emitCoreEventForTest(
+			{
+				type: 'promptRequest',
+				session_id: 's1',
+				prompt_id: 'p1',
+				kind: 'ask_user',
+				payload: { question: 'Proceed?', options: ['Yes', 'No'] }
+			},
+			1
+		);
+		await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+		expect(mocks.askUserQuestion).toHaveBeenCalledWith({
+			question: 'Proceed?',
+			options: [{ label: 'Yes' }, { label: 'No' }]
+		});
+		// Core reads the answer as one string: the option, as it offered it.
+		expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+			requestId: 'p1',
+			ok: true,
+			payload: { answer: 'Yes' }
+		});
+		expect(seen).toHaveLength(1);
+		unsub();
+	});
+
+	it('replies ok:false when ask_user is cancelled/aborted', async () => {
+		mocks.askUserQuestion.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+		__emitCoreEventForTest(
+			{
+				type: 'promptRequest',
+				session_id: 's1',
+				prompt_id: 'p2',
+				kind: 'ask_user',
+				payload: { question: 'Continue?', options: [] }
+			},
+			2
+		);
+		await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+		expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+			requestId: 'p2',
+			ok: false,
+			payload: null,
+			error: expect.stringContaining('Aborted')
+		});
+	});
+
+	it('maps request_approval allow/deny choices to core_interaction_reply', async () => {
+		mocks.askCommandApproval.mockResolvedValueOnce('deny');
+		__emitCoreEventForTest(
+			{
+				type: 'promptRequest',
+				session_id: 's1',
+				prompt_id: 'p3',
+				kind: 'request_approval',
+				payload: { title: 'Run shell command', detail: 'rm -rf /tmp/x' }
+			},
+			3
+		);
+		await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+		expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
+			requestId: 'p3',
+			ok: true,
+			payload: { denied: { reason: 'User denied' } }
+		});
+	});
+});

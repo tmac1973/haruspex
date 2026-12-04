@@ -78,7 +78,7 @@ pdf-extract = "0.12"
 # the default (pdfium_latest) binds functions an older libpdfium lacks, the bind
 # fails, and every PDF silently falls back to pdf-extract.
 pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7763", "image_latest", "thread_safe"] }
-calamine = "0.38"
+calamine = "0.39"
 zip = "9.0"
 image = "0.25"
 base64 = "0.23"
@@ -212,3 +212,5 @@ devtools = ["tauri/devtools"]
 [dev-dependencies]
 # Unique, self-removing scratch directories for tests; see src/test_util.rs.
 tempfile = "3"
+# A paused clock, so a test of a polling wait does not take the wait.
+tokio = { version = "1.50.0", features = ["test-util"] }

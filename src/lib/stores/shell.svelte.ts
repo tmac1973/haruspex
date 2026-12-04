@@ -17,6 +17,7 @@
  */
 
 import { prepareTurnSkills, skillsPromptSection, type TurnSkills } from '#lib/skills/turn.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import { knownShellProject, setRepoTrusted, shellProject } from '#lib/skills/project.ts';
 import { renderSlashMessage } from '#lib/skills/content.ts';
@@ -24,7 +25,6 @@ import { knownTrustedRoot } from '#lib/slash/slash.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { agentsMdPromptSection } from '#lib/skills/agentsMd.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
-import { invoke } from '@tauri-apps/api/core';
 import { isPtyBusy } from '#lib/stores/shellPtyBusy.svelte.ts';
 
 import {
@@ -42,7 +42,10 @@ import type {
 	SearchStep,
 	SteeringMessage
 } from '#lib/agent/loop.ts';
-import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
+import {
+	CheckpointGate,
+	registerSessionCheckpointHandler
+} from '#lib/agent/loop/checkpointGate.ts';
 import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
 import { describeContextManaged } from '#lib/agent/contextBudget.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -69,6 +72,11 @@ import {
 	resetSessionApproval,
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { toTurnHistory } from '#lib/stores/coreHistory.ts';
+import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
 import { runShellTurn } from '#lib/shell/runShellTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
@@ -430,7 +438,7 @@ export class ShellSession {
 			return;
 		}
 		try {
-			const res = await invoke<ShellContextResponse>('shell_get_context', {
+			const res = await callRpc<ShellContextResponse>('shell_get_context', {
 				sessionId: this.activeSession.sessionId
 			});
 			this.integrationMarkerCount = res.marker_count;
@@ -534,14 +542,14 @@ export class ShellSession {
 		nestedSession: NestedSession | null;
 	} | null> => {
 		if (!this.activeSession) return null;
-		const ctxRes = await invoke<ShellContextResponse>('shell_get_context', {
+		const ctxRes = await callRpc<ShellContextResponse>('shell_get_context', {
 			sessionId: this.activeSession.sessionId
 		});
 		// The shell *history file* (~/.bash_history etc.) spans other terminals
 		// and previous sessions, so it's gated behind a Settings → Shell switch
 		// (on by default; the sidebar disclosure shows exactly what was sent).
 		const history = getSettings().shellIncludeHistoryFile
-			? await invoke<string[]>('shell_get_recent_history', {
+			? await callRpc<string[]>('shell_get_recent_history', {
 					sessionId: this.activeSession.sessionId,
 					limit: 10
 				})
@@ -550,7 +558,7 @@ export class ShellSession {
 		// cwd above froze at whatever the local shell last reported and the file
 		// tools no longer describe what the terminal shows. The prompt has to say
 		// so, so classify the in-flight command every turn.
-		const pending = await invoke<string | null>('shell_pending_command', {
+		const pending = await callRpc<string | null>('shell_pending_command', {
 			sessionId: this.activeSession.sessionId
 		}).catch(() => null);
 		return {
@@ -596,7 +604,7 @@ export class ShellSession {
 	): Promise<CapturedRegion[]> => {
 		if (!enabled) return [];
 		const { resumePending = true } = options;
-		const regions = await invoke<CapturedRegion[]>('shell_get_recent_commands', {
+		const regions = await callRpc<CapturedRegion[]>('shell_get_recent_commands', {
 			sessionId,
 			limit: count,
 			pendingFrom: resumePending ? this.lastPendingOutputEnd : 0
@@ -998,6 +1006,75 @@ export class ShellSession {
 		const turnStartedAt = Date.now();
 
 		try {
+			if (isCoreCutoverActive()) {
+				const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
+				const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
+				const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
+				const images = payload.images ?? [];
+				const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event) =>
+					this.checkpointGate.prompt(event, signal)
+				);
+				const hosted = startShellHostedTurn({
+					sessionId,
+					messages: turnMessages,
+					fullAccess: this.fullAccess,
+					cwd: payload.currentCwd ?? null,
+					ptyId: this.boundSessionId ?? null,
+					name: () => this.name,
+					images
+				});
+				try {
+					const streamed = await awaitCoreTurn({
+						sessionId,
+						signal,
+						startTurn: async () => {
+							const ack = await rpc.shell_send_turn({
+								req: {
+									sessionId,
+									content: payload.body,
+									cwd: payload.currentCwd ?? '',
+									osName:
+										payload.sessionContext.os ||
+										(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
+									shellKind: payload.sessionContext.shellName || 'bash',
+									fullAccess: this.fullAccess,
+									terminalState: {
+										cwd: payload.currentCwd ?? null,
+										lastCommand: payload.recentHistory.at(-1) ?? null,
+										lastExitCode: null,
+										recentOutput,
+										foregroundProcess: payload.nestedSession?.command ?? null
+									},
+									history,
+									images: images.length > 0 ? images : null
+								},
+								desktop: hosted.desktop
+							});
+							return ack.turnId;
+						},
+						cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
+						onDelta: (full) => (this.streamingContent = full),
+						onToolStep: (step) => {
+							this.searchSteps = applyCoreToolStep(this.searchSteps, step);
+						},
+						onUsage: (u) => {
+							this.lastUsage = { promptTokens: u.promptTokens, contextSize };
+						}
+					});
+					if (streamed) {
+						const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
+						if (doneSteps.length > 0) {
+							this.messageSteps = { ...this.messageSteps, [this.messages.length]: doneSteps };
+						}
+						this.messages = [...this.messages, { role: 'assistant', content: streamed }];
+						this.searchSteps = [];
+					}
+				} finally {
+					unregisterCheckpoint();
+					hosted.end();
+				}
+				return;
+			}
 			const result = await runShellTurn({
 				messages: turnMessages,
 				contextSize,
@@ -1154,7 +1231,7 @@ export function closeShellSession(id: string): void {
 	if (ptyId != null) {
 		clearWatchesForSession(ptyId);
 		forgetUnwatchedForSession(ptyId);
-		void invoke('shell_kill', { sessionId: ptyId }).catch(() => {});
+		void callRpc('shell_kill', { sessionId: ptyId }).catch(() => {});
 	}
 	dropSession(idx, id);
 }
@@ -1192,7 +1269,7 @@ export function reattachShellSession(
 	if (sessions.some((s) => s.attachPtyId === ptyId || s.boundSessionId === ptyId)) return null;
 	const num = nextSessionNum++;
 	const session = new ShellSession(`shell-${num}`, name || `Shell ${num}`, ptyId, fullAccess);
-	void invoke<string | null>('shell_take_chat', { sessionId: ptyId })
+	void callRpc<string | null>('shell_take_chat', { sessionId: ptyId })
 		.then((json) => session.hydrateChat(json))
 		.catch(() => {});
 	sessions.push(session);

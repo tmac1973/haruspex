@@ -12,15 +12,17 @@ use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
-use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
 };
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
+use haruspex_core::services::home::HomeDashboardSnapshot;
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
+use haruspex_core::tools::native::python::PythonExecutionResult;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -503,6 +505,17 @@ pub struct JobsCancelRunArgs {
 #[serde(rename_all = "camelCase")]
 pub struct ChatSendTurnArgs {
     pub req: ChatSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreEphemeralTurnArgs {
+    pub req: haruspex_core::chat::CoreEphemeralTurnRequest,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -511,6 +524,10 @@ pub struct ChatSendTurnArgs {
 pub struct ChatSteerTurnArgs {
     pub conversation_id: String,
     pub message: String,
+    /// Pictures attached to the message, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -538,6 +555,10 @@ pub struct CoreExternalToolReplyArgs {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub images: Option<Vec<String>>,
+    /// Pictures for the model to look at, each `{ label, dataUrl }`.
+    #[serde(default)]
+    #[ts(optional = nullable, type = "Array<{ label: string; dataUrl: string }>")]
+    pub model_images: Option<Vec<Value>>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -558,6 +579,10 @@ pub struct CoreInteractionReplyArgs {
 #[serde(rename_all = "camelCase")]
 pub struct ShellSendTurnArgs {
     pub req: ShellSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -572,12 +597,29 @@ pub struct ShellSessionIdArgs {
 #[serde(rename_all = "camelCase")]
 pub struct CodeSendTurnArgs {
     pub req: CodeSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeSteerTurnArgs {
+    pub session_id: String,
+    pub message: String,
+    /// Pictures attached to the message, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
+}
+
+/// Arguments for `shell_steer_turn`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSteerTurnArgs {
     pub session_id: String,
     pub message: String,
 }
@@ -587,6 +629,24 @@ pub struct CodeSteerTurnArgs {
 #[serde(rename_all = "camelCase")]
 pub struct CodeSubtaskIdArgs {
     pub subtask_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreRunPythonArgs {
+    pub session_id: String,
+    pub code: String,
+    pub workdir: Option<String>,
+    pub timeout_secs: Option<f64>,
+    pub allow_network: Option<bool>,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreResetPythonArgs {
+    pub session_id: String,
 }
 
 typed_commands! {
@@ -638,14 +698,20 @@ typed_commands! {
     chat_steer_turn(ChatSteerTurnArgs) -> bool;
     chat_cancel_turn(ChatConversationIdArgs) -> bool;
     chat_compact(ChatConversationIdArgs) -> String;
+    core_ephemeral_turn(CoreEphemeralTurnArgs) -> haruspex_core::chat::CoreEphemeralTurnResponse;
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
+    core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;
+    core_reset_python(CoreResetPythonArgs) -> ();
+    home_snapshot() -> HomeDashboardSnapshot;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
+    shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
     code_cancel_turn(ShellSessionIdArgs) -> bool;
+    code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
 }
 

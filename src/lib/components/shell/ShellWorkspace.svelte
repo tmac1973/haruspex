@@ -1,6 +1,7 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import ShellPane from '#lib/components/shell/ShellPane.svelte';
 	import ShellTabStrip from '#lib/components/shell/ShellTabStrip.svelte';
 	import { getActiveTab } from '#lib/stores/activeTab.svelte.ts';
@@ -17,26 +18,34 @@
 	// unsupported platforms (Windows, until Phase 17).
 	let platformSupported = $state<boolean>(true);
 
+	const isDesktop = isTauriRuntime();
+	const remoteShellAllowed = $derived(isDesktop || getLiveSettings().ownerApiAllowShell);
+
 	const sessions = $derived(getShellSessions());
 	const activeId = $derived(getActiveShellId());
 
-	// Make sure there's always at least one shell once the workspace mounts.
-	ensureShellSession();
+	// Make sure there's always at least one shell once the workspace is allowed.
+	$effect(() => {
+		if (remoteShellAllowed) ensureShellSession();
+	});
 
 	onMount(() => {
-		void invoke<boolean>('shell_platform_supported')
-			.then((ok) => (platformSupported = ok))
-			.catch(() => (platformSupported = true));
-		// Adopt shells handed back from detached windows (this is the main
-		// window — ShellWorkspace only mounts here).
+		if (remoteShellAllowed) {
+			void callRpc<boolean>('shell_platform_supported')
+				.then((ok) => (platformSupported = ok))
+				.catch(() => (platformSupported = true));
+		}
+		// Adopt shells handed back from detached windows (Desktop only).
 		let unlistenReattach: UnlistenFn | null = null;
 		let unmounted = false;
-		void listenForReattach()
-			.then((un) => {
-				if (unmounted) un();
-				else unlistenReattach = un;
-			})
-			.catch((e: unknown) => console.warn('Detached shells cannot be handed back:', e));
+		if (isDesktop) {
+			void listenForReattach()
+				.then((un) => {
+					if (unmounted) un();
+					else unlistenReattach = un;
+				})
+				.catch((e: unknown) => console.warn('Detached shells cannot be handed back:', e));
+		}
 		return () => {
 			unmounted = true;
 			document.body.classList.remove('shell-tab-active');
@@ -57,7 +66,20 @@
 </script>
 
 <div class="workspace">
-	{#if !platformSupported}
+	{#if !remoteShellAllowed}
+		<div class="platform-placeholder">
+			<div class="platform-card">
+				<h2>Remote shell access is disabled</h2>
+				<p>
+					Interactive terminal and Shell AI access from a remote browser is turned off on this host.
+				</p>
+				<p>
+					To enable it, turn on <strong>Allow remote shell access</strong> in
+					<strong>Settings → Remote control</strong> on the host computer.
+				</p>
+			</div>
+		</div>
+	{:else if !platformSupported}
 		<div class="platform-placeholder">
 			<div class="platform-card">
 				<h2>Shell tab not available on this platform</h2>

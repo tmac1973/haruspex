@@ -42,8 +42,9 @@ export const SECRET_FIELDS = new Set([
 export const NOT_SECRETS = new Set([
 	// The API-key store: each entry's `value` is blanked below.
 	'apiKeys',
-	// A number.
+	// Numbers: LLM token limits, not auth tokens.
 	'maxResponseTokens',
+	'maxTokens',
 	// LLM token counts on stream usage and context-overflow errors, not auth tokens.
 	'prompt_tokens',
 	'completion_tokens',

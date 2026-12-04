@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
+	import { logDebug } from '#lib/debugLog.ts';
+	import { errMessage } from '#lib/utils/error.ts';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import Terminal, { type TerminalHandle } from '#lib/components/shell/Terminal.svelte';
 	import {
@@ -47,7 +50,7 @@
 			setTimeout(() => (copyFeedback = null), 1200);
 			return true;
 		} catch (e) {
-			console.warn('clipboard.writeText failed', e);
+			logDebug('shell', 'clipboard.writeText failed', { error: errMessage(e) });
 			return false;
 		}
 	}
@@ -65,7 +68,7 @@
 			handle.focus();
 			return true;
 		} catch (e) {
-			console.warn('clipboard_read_text failed', e);
+			logDebug('shell', 'clipboard_read_text failed', { error: errMessage(e) });
 			return false;
 		}
 	}
@@ -81,7 +84,7 @@
 			handle.paste(text);
 			handle.focus();
 		} catch (e) {
-			console.error('clipboard_read_primary failed', e);
+			logDebug('shell', 'clipboard_read_primary failed', { error: errMessage(e) });
 		}
 	}
 
@@ -229,9 +232,9 @@
 	 */
 	async function bracketedPasteSafe(sessionId: number): Promise<boolean> {
 		try {
-			return (await invoke<string | null>('shell_pending_command', { sessionId })) == null;
+			return (await callRpc<string | null>('shell_pending_command', { sessionId })) == null;
 		} catch (e) {
-			console.error('shell_pending_command failed', e);
+			logDebug('shell', 'shell_pending_command failed', { error: errMessage(e) });
 			return true;
 		}
 	}
@@ -243,13 +246,13 @@
 		const sessionId = handle.sessionId;
 		const bracketed = await bracketedPasteSafe(sessionId);
 		try {
-			await invoke('shell_write', {
+			await callRpc('shell_write', {
 				sessionId,
 				data: toPtyPaste(cleaned, { bracketed })
 			});
 			handle?.focus();
 		} catch (e) {
-			console.error('shell_write (paste) failed', e);
+			logDebug('shell', 'shell_write (paste) failed', { error: errMessage(e) });
 		}
 	}
 
@@ -300,13 +303,13 @@
 			// command(s) literally (no quote/highlight mangling) then runs.
 			const sessionId = handle.sessionId;
 			const bracketed = await bracketedPasteSafe(sessionId);
-			await invoke('shell_write', {
+			await callRpc('shell_write', {
 				sessionId,
 				data: toPtyPaste(cleaned, { execute: true, bracketed })
 			});
 			handle.focus();
 		} catch (e) {
-			console.error('shell_write (run) failed', e);
+			logDebug('shell', 'shell_write (run) failed', { error: errMessage(e) });
 		}
 	}
 

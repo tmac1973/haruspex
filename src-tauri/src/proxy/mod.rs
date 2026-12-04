@@ -28,7 +28,7 @@ use std::time::Instant;
 use tauri::Emitter;
 
 pub use bypass::ProxyUse;
-pub(crate) use bypass::{apply_proxy, apply_proxy_with, routes_through_proxy};
+pub(crate) use bypass::{apply_proxy, apply_proxy_with};
 pub(crate) use child_env::proxy_env;
 pub use config::ProxyConfig;
 use config::RATE_LIMIT_INTERVAL;
@@ -363,10 +363,203 @@ pub async fn proxy_fetch(
     Ok(content)
 }
 
+/// Implementation of `haruspex_core::tools::native::web::WebResearchService`
+/// backed by `proxy`'s existing search engines, page extractor, and caches.
+/// Holds `db` directly so headless callers work without `AppHandle`.
+pub struct ProxyWebResearchService {
+    db: crate::db::Database,
+    app: Option<tauri::AppHandle>,
+}
+
+impl ProxyWebResearchService {
+    pub fn new(db: crate::db::Database, app: tauri::AppHandle) -> Self {
+        Self { db, app: Some(app) }
+    }
+
+    #[allow(dead_code)]
+    pub fn headless(db: crate::db::Database) -> Self {
+        Self { db, app: None }
+    }
+
+    /// The proxy web research goes through, read from Settings → Network.
+    fn search_proxy(&self) -> Option<ProxyConfig> {
+        let integrations = haruspex_core::settings::get_section_value(
+            &self.db,
+            haruspex_core::settings::SettingsSection::Integrations,
+        )
+        .ok()
+        .flatten()?;
+        search_proxy_from_settings(&integrations)
+    }
+}
+
+/// The search proxy, as `getSearchProxy` in `stores/settings/integrations.ts`
+/// decides it: `searchProxy.mode` "network" means "the same as the network
+/// proxy", and anything else is the search proxy's own setting. Read as a
+/// plain `ProxyConfig`, "network" is an unknown mode and so no proxy at all.
+fn search_proxy_from_settings(integrations: &serde_json::Value) -> Option<ProxyConfig> {
+    let search = integrations.get("searchProxy");
+    let follows_network = search
+        .and_then(|s| s.get("mode"))
+        .and_then(|m| m.as_str())
+        .is_none_or(|m| m == "network");
+    let chosen = if follows_network {
+        integrations.get("proxy")
+    } else {
+        search
+    };
+    chosen.and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok())
+}
+
+#[async_trait::async_trait]
+impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchService {
+    async fn search(
+        &self,
+        query: &str,
+        recency: Option<&str>,
+        deep: bool,
+    ) -> Result<Vec<haruspex_core::tools::native::web::WebSearchHit>, String> {
+        let integrations = haruspex_core::settings::get_section_value(
+            &self.db,
+            haruspex_core::settings::SettingsSection::Integrations,
+        )
+        .ok()
+        .flatten();
+        let provider = integrations
+            .as_ref()
+            .and_then(|v| v.get("searchProvider"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .or_else(|| Some("auto".to_string()));
+        let instance_url = integrations
+            .as_ref()
+            .and_then(|v| v.get("searxngUrl"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let default_recency = integrations
+            .as_ref()
+            .and_then(|v| v.get("searchRecency"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let browser_path = integrations
+            .as_ref()
+            .and_then(|v| v.get("browserPath"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+        let proxy_cfg = integrations.as_ref().and_then(search_proxy_from_settings);
+
+        let results = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            let stats = app.state::<SearchStats>();
+            let sink = app.state::<StatSinkHandle>();
+            let session = app.state::<browser::search::BrowserSessionHandle>();
+            proxy_search(
+                app.clone(),
+                state,
+                stats,
+                sink,
+                session,
+                query.to_string(),
+                provider,
+                None,
+                instance_url,
+                recency.map(|s| s.to_string()).or(default_recency),
+                Some(deep),
+                proxy_cfg,
+                browser_path,
+            )
+            .await?
+        } else {
+            let eff_recency = recency.or(default_recency.as_deref());
+            search_duckduckgo(query, eff_recency.unwrap_or("any"), proxy_cfg.as_ref())
+                .await
+                .map_err(|e| e.message)?
+        };
+
+        Ok(results
+            .into_iter()
+            .map(|r| haruspex_core::tools::native::web::WebSearchHit {
+                title: r.title,
+                url: r.url,
+                snippet: r.snippet,
+            })
+            .collect())
+    }
+
+    async fn fetch_url(
+        &self,
+        url: &str,
+    ) -> Result<haruspex_core::tools::native::web::WebFetchedPage, String> {
+        let proxy_cfg = self.search_proxy();
+
+        let page = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            proxy_fetch(state, url.to_string(), Some("fetch_url".into()), proxy_cfg).await?
+        } else {
+            fetch_and_extract(url, proxy_cfg.as_ref()).await?
+        };
+        Ok(haruspex_core::tools::native::web::WebFetchedPage {
+            url: url.to_string(),
+            title: None,
+            text: page.text,
+        })
+    }
+
+    async fn fetch_document(&self, url: &str) -> Result<String, String> {
+        // The network proxy, as the window's `proxy_fetch` callers pass it
+        // for a feed: never the search proxy.
+        let proxy_cfg = haruspex_core::settings::get_section_value(
+            &self.db,
+            haruspex_core::settings::SettingsSection::Integrations,
+        )
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("proxy").cloned())
+        .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
+
+        let page = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            proxy_fetch(state, url.to_string(), Some("job-feed".into()), proxy_cfg).await?
+        } else {
+            fetch_and_extract(url, proxy_cfg.as_ref()).await?
+        };
+        Ok(page.text)
+    }
+
+    async fn page_images(&self, url: &str) -> Result<Vec<serde_json::Value>, String> {
+        let found = images::proxy_fetch_url_images(url.to_string(), self.search_proxy()).await?;
+        to_json_list(&found)
+    }
+
+    async fn image_search(
+        &self,
+        query: &str,
+        max_results: usize,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let found =
+            images::proxy_image_search(query.to_string(), Some(max_results), self.search_proxy())
+                .await?;
+        to_json_list(&found)
+    }
+}
+
+/// `items` as the JSON the model is shown, one value each.
+fn to_json_list<T: serde::Serialize>(items: &[T]) -> Result<Vec<serde_json::Value>, String> {
+    items
+        .iter()
+        .map(|item| serde_json::to_value(item).map_err(|e| e.to_string()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use stats::{EngineStatDelta, LifetimeStatsSnapshot, SearchFailureKind};
+
     use std::sync::Mutex;
 
     /// Records which engines the lifetime store was told about.
@@ -447,5 +640,42 @@ mod tests {
             Some(&1)
         );
         assert_eq!(sink.engines.lock().unwrap().len(), 1);
+    }
+
+    fn proxy_url(integrations: serde_json::Value) -> Option<String> {
+        search_proxy_from_settings(&integrations).map(|p| format!("{}:{}", p.mode, p.url))
+    }
+
+    #[test]
+    fn web_research_follows_the_network_proxy_unless_search_has_its_own() {
+        let network = serde_json::json!({ "mode": "manual", "url": "http://corp:3128" });
+        // "network" is the search proxy's way of saying "the same as the network one".
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "network", "url": "" }
+            })),
+            Some("manual:http://corp:3128".into())
+        );
+        // No search proxy stored yet: the default is to follow the network.
+        assert_eq!(
+            proxy_url(serde_json::json!({ "proxy": network })),
+            Some("manual:http://corp:3128".into())
+        );
+        // Its own setting wins, including "none" while the network has one.
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "manual", "url": "socks5://tor:9050" }
+            })),
+            Some("manual:socks5://tor:9050".into())
+        );
+        assert_eq!(
+            proxy_url(serde_json::json!({
+                "proxy": network,
+                "searchProxy": { "mode": "none", "url": "" }
+            })),
+            Some("none:".into())
+        );
     }
 }

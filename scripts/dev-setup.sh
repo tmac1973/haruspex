@@ -121,14 +121,6 @@ done
 mkdir -p "$BINARIES_DIR/media"
 echo
 
-# ---- Download Pyodide runtime (Python sandbox) ----
-# Phase 11 — needed by the in-browser Python code-execution tool.
-# Idempotent and self-contained; safe to re-run.
-if [ "$SKIP_PYODIDE" = false ]; then
-    "$SCRIPT_DIR/fetch-pyodide.sh"
-    echo
-fi
-
 # ---- Symlink libs for dev mode ----
 echo ">> Symlinking shared libraries for dev mode..."
 "$SCRIPT_DIR/link-sidecar-libs.sh"

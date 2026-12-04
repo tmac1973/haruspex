@@ -8,10 +8,19 @@
  * (Rust). This script parses both and fails on any mismatch, so a port
  * change that touches only one side breaks CI instead of a user.
  *
- * Also covered: the Pyodide npm package (the JS loader) against the runtime
- * `scripts/fetch-pyodide.sh` vendors into static/pyodide/. loadPyodide
- * refuses a mismatch ("Pyodide version does not match"), so a drift breaks
- * every run_python, in dev and in release builds alike.
+ * Also covered: the sd-server pin, in `scripts/fetch-sdcpp.sh` and in
+ * `docs/image-generation.md`.
+ *
+ * And the job types haruspex-core runs: `RUST_OWNED_JOB_TYPES` is written
+ * once in Rust and once in TypeScript, and the two lists must name the same
+ * types.
+ *
+ * And which settings section each setting is saved in. The page
+ * splits a settings change into sections with `KEY_TO_SECTION`
+ * (`src/lib/stores/settings/sqliteSync.ts`), and Rust finds a setting with
+ * `section_for_app_key` (`haruspex-core/src/settings/sections.rs`). A key
+ * the two place differently is saved in one section and read from another,
+ * so Rust sees the default for ever.
  *
  * Deliberately NOT covered: context-size defaults — server/mod.rs
  * documents that the user-facing default lives in TS and the Rust side
@@ -34,16 +43,18 @@ function extract(source, regex, label, file) {
 	return m[1];
 }
 
+/** The quoted names in a list literal's body, sorted, as one comparable string. */
+function quotedList(body) {
+	return [...body.matchAll(/['"]([a-z_]+)['"]/g)]
+		.map((m) => m[1])
+		.sort()
+		.join(', ');
+}
+
+const jobTypesTs = 'src/lib/agent/jobs/rustBridge.ts';
+const jobTypesRs = 'src-tauri/crates/haruspex-core/src/jobs/pipelines/mod.rs';
+
 const sdcpp = readFileSync(join(root, 'scripts/fetch-sdcpp.sh'), 'utf8');
-const fetchPyodide = readFileSync(join(root, 'scripts/fetch-pyodide.sh'), 'utf8');
-const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
-const pyodideRuntime = extract(
-	fetchPyodide,
-	/PYODIDE_VERSION="([^"]+)"/,
-	'PYODIDE_VERSION',
-	'fetch-pyodide.sh'
-);
 const sdcppDoc = readFileSync(join(root, 'docs/image-generation.md'), 'utf8');
 
 const ts = readFileSync(join(root, 'src/lib/ports.ts'), 'utf8');
@@ -73,30 +84,97 @@ const pairs = [
 		tsFile: 'scripts/fetch-sdcpp.sh',
 		rsFile: 'docs/image-generation.md',
 		ts: extract(sdcpp, /SDCPP_VERSION="([^"]+)"/, 'SDCPP_VERSION', 'fetch-sdcpp.sh'),
-		rs: extract(sdcppDoc, /\| Pinned version \| `([^`]+)` \|/, 'the pinned version row', 'image-generation.md')
-	},
-	{
-		// Pinned exactly in package.json, not a range: `npm update` would
-		// otherwise move the loader past the runtime the script fetches.
-		name: 'Pyodide npm pin',
-		tsFile: 'scripts/fetch-pyodide.sh',
-		rsFile: 'package.json',
-		ts: pyodideRuntime,
-		rs: pkg.dependencies?.pyodide ?? '(missing)'
-	},
-	{
-		name: 'Pyodide installed version',
-		tsFile: 'scripts/fetch-pyodide.sh',
-		rsFile: 'package-lock.json',
-		ts: pyodideRuntime,
-		rs: lock.packages?.['node_modules/pyodide']?.version ?? '(missing)'
+		rs: extract(
+			sdcppDoc,
+			/\| Pinned version \| `([^`]+)` \|/,
+			'the pinned version row',
+			'image-generation.md'
+		)
 	},
 	{
 		name: 'loopback host',
 		ts: extract(ts, /LOOPBACK = '([^']+)'/, 'LOOPBACK', 'ports.ts'),
 		rs: extract(rs, /const LOOPBACK: &str = "([^"]+)";/, 'LOOPBACK', 'sidecar_util.rs')
+	},
+	{
+		// The job types haruspex-core runs. The window's runner skips them and
+		// the core's refuses the rest, so a type in one list only would run
+		// twice or not at all.
+		name: 'Rust-owned job types',
+		tsFile: jobTypesTs,
+		rsFile: jobTypesRs,
+		ts: quotedList(
+			extract(
+				readFileSync(join(root, jobTypesTs), 'utf8'),
+				/RUST_OWNED_JOB_TYPES[^=]*= new Set\(\[([^\]]*)\]\)/,
+				'RUST_OWNED_JOB_TYPES',
+				jobTypesTs
+			)
+		),
+		rs: quotedList(
+			extract(
+				readFileSync(join(root, jobTypesRs), 'utf8'),
+				// rustfmt breaks after the `=` once the list is long.
+				/pub const RUST_OWNED_JOB_TYPES: &\[&str\] =\s*&\[([^\]]*)\];/,
+				'RUST_OWNED_JOB_TYPES',
+				jobTypesRs
+			)
+		)
 	}
 ];
+
+/** `key → section` from the TypeScript `KEY_TO_SECTION` literal. */
+function tsSettingsSections() {
+	const file = 'src/lib/stores/settings/sqliteSync.ts';
+	const body = extract(
+		readFileSync(join(root, file), 'utf8'),
+		/const KEY_TO_SECTION[^=]*=\s*\{([\s\S]*?)\n\};/,
+		'KEY_TO_SECTION',
+		file
+	);
+	return new Map([...body.matchAll(/^\s*(\w+):\s*'(\w+)',?\s*$/gm)].map((m) => [m[1], m[2]]));
+}
+
+/** `key → section` from the arms of Rust's `section_for_app_key`. */
+function rustSettingsSections() {
+	const file = 'src-tauri/crates/haruspex-core/src/settings/sections.rs';
+	const body = extract(
+		readFileSync(join(root, file), 'utf8'),
+		/pub fn section_for_app_key[^{]*\{\s*match key \{([\s\S]*?)\n {4}\}\n\}/,
+		'section_for_app_key',
+		file
+	);
+	const sections = new Map();
+	// Each arm is a run of quoted keys, then `=> SettingsSection::Name`, which
+	// rustfmt wraps in braces when the keys fill the line.
+	const arms = /((?:\s*\|?\s*"\w+")+)\s*=>\s*\{?\s*SettingsSection::(\w+)/g;
+	for (const arm of body.matchAll(arms)) {
+		for (const key of arm[1].matchAll(/"(\w+)"/g)) sections.set(key[1], arm[2].toLowerCase());
+	}
+	return sections;
+}
+
+/** Settings the two sides save in different sections; unlisted means `ui` on both. */
+function settingsSectionDrift() {
+	const ts = tsSettingsSections();
+	const rust = rustSettingsSections();
+	if (ts.size === 0 || rust.size === 0) {
+		console.error('check-constants: could not read the settings section maps');
+		process.exit(1);
+	}
+	return [...new Set([...ts.keys(), ...rust.keys()])]
+		.map((key) => ({ key, ts: ts.get(key) ?? 'ui', rust: rust.get(key) ?? 'ui' }))
+		.filter((entry) => entry.ts !== entry.rust);
+}
+
+const misplaced = settingsSectionDrift();
+for (const { key, ts: tsSection, rust } of misplaced) {
+	console.error(
+		`check-constants: setting ${key} is saved in section "${tsSection}" by ` +
+			`src/lib/stores/settings/sqliteSync.ts and read from "${rust}" by ` +
+			`haruspex-core/src/settings/sections.rs`
+	);
+}
 
 const drifted = pairs.filter((p) => p.ts !== p.rs);
 if (drifted.length > 0) {
@@ -109,7 +187,9 @@ if (drifted.length > 0) {
 				`${p.rsFile ?? 'src-tauri/src/sidecar_util.rs'} has ${p.rs}`
 		);
 	}
-	process.exit(1);
 }
+if (drifted.length > 0 || misplaced.length > 0) process.exit(1);
 
-console.log(`check-constants: OK — ${pairs.length} hand-synced constants match`);
+console.log(
+	`check-constants: OK — ${pairs.length} hand-synced constants and the settings sections match`
+);

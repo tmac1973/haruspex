@@ -3,4 +3,16 @@
 /**
  * Snapshot of an in-flight (queued or running) Rust-owned job run.
  */
-export type ActiveJobRun = { jobId: number, runId: number, jobType: string, status: string, startedAt: number, detail?: string | null, };
+export type ActiveJobRun = { jobId: number, runId: number, jobType: string, 
+/**
+ * `"queued"` or `"running"`.
+ */
+status: string, 
+/**
+ * What started the run: `manual`, `scheduled`, `chained`, `email`, ...
+ */
+trigger: string, 
+/**
+ * When it was queued, then when it started.
+ */
+startedAt: number, };

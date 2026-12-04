@@ -71,6 +71,14 @@ impl StucknessState {
         self.stuck.as_ref()
     }
 
+    pub fn reset_after_continue(&mut self) {
+        self.last_sig = None;
+        self.identical_count = 0;
+        self.recent_calls.clear();
+        self.consecutive_errors = 0;
+        self.stuck = None;
+    }
+
     /// Record one completed tool call and return `result` plus any appended hint.
     pub fn record_tool_call(
         &mut self,

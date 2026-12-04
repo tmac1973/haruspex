@@ -1,0 +1,180 @@
+//! The settings that turn tools off: a switch for a whole family, or a
+//! backend that is not set up.
+//!
+//! Such a tool is neither offered nor run: the turn gets its name in
+//! `AgentTurnConfig::switched_off_tools`, which the loop applies to the
+//! registry's offer and again to each call.
+
+use serde_json::Value;
+
+use crate::db::Database;
+use crate::settings::{get_section_value, section_for_app_key};
+
+/// One switch: the setting, what it is when never saved, and the tool
+/// families it turns off when false.
+struct Switch {
+    setting: &'static str,
+    default_on: bool,
+    families: &'static [&'static str],
+}
+
+/// The defaults are the ones in `src/lib/stores/settings/defaults.ts`.
+const SWITCHES: &[Switch] = &[
+    Switch {
+        setting: "sandboxEnabled",
+        default_on: true,
+        families: &["python"],
+    },
+    Switch {
+        setting: "screenCaptureEnabled",
+        default_on: false,
+        families: &["screen"],
+    },
+    Switch {
+        setting: "notebooksTab",
+        default_on: true,
+        families: &["notebooks"],
+    },
+    Switch {
+        setting: "videoEditingEnabled",
+        default_on: false,
+        families: &["video"],
+    },
+];
+
+fn setting(db: &Database, key: &str) -> Option<Value> {
+    get_section_value(db, section_for_app_key(key))
+        .ok()
+        .flatten()
+        .and_then(|section| section.get(key).cloned())
+}
+
+/// The entries of a list of models that are on: an entry is turned off with
+/// `disabled: true` (`src/lib/generation/entry.ts`).
+fn enabled_entries(db: &Database, key: &str) -> usize {
+    setting(db, key)
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.get("disabled").and_then(Value::as_bool) != Some(true))
+        .count()
+}
+
+/// The generation tools whose backend is not set up in Settings: pictures
+/// need an image model, songs a music server, video a video model. The same
+/// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
+/// `src/lib/agent/tools/registry/schema.ts`.
+pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
+    let mut off = Vec::new();
+    if enabled_entries(db, "imageModels") == 0 {
+        off.extend(["generate_image", "edit_image", "upscale_image"]);
+    }
+    let music = setting(db, "musicBackendKind");
+    if music.as_ref().and_then(Value::as_str).unwrap_or("none") == "none" {
+        off.extend(["generate_music", "edit_music"]);
+    }
+    if enabled_entries(db, "videoModels") == 0 {
+        off.extend(["generate_video", "upscale_video"]);
+    }
+    off
+}
+
+/// The tool families switched off in Settings right now.
+pub fn families_switched_off(db: &Database) -> Vec<&'static str> {
+    let mut off: Vec<&'static str> = SWITCHES
+        .iter()
+        .filter(|switch| {
+            !setting(db, switch.setting)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(switch.default_on)
+        })
+        .flat_map(|switch| switch.families.iter().copied())
+        .collect();
+    // Camera tools need a camera.
+    let has_camera = setting(db, "cameras")
+        .and_then(|v| v.as_array().map(|cameras| !cameras.is_empty()))
+        .unwrap_or(false);
+    if !has_camera {
+        off.push("camera");
+    }
+    off
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::put_section_value;
+    use serde_json::json;
+
+    fn db() -> (tempfile::TempDir, Database) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("gates.db")).unwrap();
+        (dir, db)
+    }
+
+    fn save(db: &Database, key: &str, value: Value) {
+        let section = section_for_app_key(key);
+        let mut stored = get_section_value(db, section)
+            .unwrap()
+            .unwrap_or_else(|| json!({}));
+        stored[key] = value;
+        put_section_value(db, section, &stored).unwrap();
+    }
+
+    #[test]
+    fn nothing_saved_means_the_defaults() {
+        let (_dir, db) = db();
+        let mut off = families_switched_off(&db);
+        off.sort_unstable();
+        // Python and notebooks are on until switched off; the rest are off
+        // until switched on, and there is no camera.
+        assert_eq!(off, ["camera", "screen", "video"]);
+    }
+
+    #[test]
+    fn a_generation_tool_needs_its_backend() {
+        let (_dir, db) = db();
+        // Nothing is set up on a new install.
+        assert_eq!(
+            tools_without_a_backend(&db),
+            [
+                "generate_image",
+                "edit_image",
+                "upscale_image",
+                "generate_music",
+                "edit_music",
+                "generate_video",
+                "upscale_video"
+            ]
+        );
+        save(
+            &db,
+            "imageModels",
+            json!([{ "name": "Ming", "disabled": false }]),
+        );
+        save(&db, "musicBackendKind", json!("llama-toolchest"));
+        // A model that is listed and switched off is no backend.
+        save(
+            &db,
+            "videoModels",
+            json!([{ "name": "wan", "disabled": true }]),
+        );
+        assert_eq!(
+            tools_without_a_backend(&db),
+            ["generate_video", "upscale_video"]
+        );
+    }
+
+    #[test]
+    fn each_switch_turns_its_families_off_and_on() {
+        let (_dir, db) = db();
+        save(&db, "sandboxEnabled", json!(false));
+        save(&db, "screenCaptureEnabled", json!(true));
+        save(&db, "videoEditingEnabled", json!(true));
+        save(&db, "notebooksTab", json!(false));
+        save(&db, "cameras", json!([{ "id": "front-door" }]));
+        let mut off = families_switched_off(&db);
+        off.sort_unstable();
+        assert_eq!(off, ["notebooks", "python"]);
+    }
+}

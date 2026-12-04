@@ -106,10 +106,10 @@ pub struct Tls {
 /// handling especially — and standing up an `AppHandle` to do it is not
 /// realistic.
 pub trait Host: Send + Sync + 'static {
-    /// Hand a prompt to whoever runs turns — in the app, a Tauri event to the
-    /// webview, which is the only thing that can run one. An error means nobody
-    /// is listening, and the caller fails the turn rather than leaving the
-    /// client waiting on an answer that will never come.
+    /// Hand a prompt to whoever runs turns: in the app, `haruspex-core`
+    /// (`super::turns`). An error means the turn did not start, and the caller
+    /// fails it rather than leaving the client waiting on an answer that will
+    /// never come.
     fn dispatch(&self, request: PromptRequest) -> Result<(), String>;
 
     fn cancel(&self, turn_id: &str);
@@ -448,17 +448,16 @@ async fn chat(
     {
         Ok(request) => {
             let turn_id = request.turn_id.clone();
-            // The frontend is the only thing that can run a turn; if the
-            // handoff fails there is nobody to answer, so the turn is failed
-            // rather than left waiting forever.
+            // If the turn does not start there is nobody to answer, so it is
+            // failed rather than left waiting forever.
             if let Err(e) = state.host.dispatch(request) {
                 let _ = state
                     .relay
-                    .fail(&turn_id, "the desktop app is not listening".into());
-                log::error!("[remote] could not hand off prompt: {e}");
+                    .fail(&turn_id, "the turn could not be started".into());
+                log::error!("[remote] could not start a guest's turn: {e}");
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "the desktop app is not ready",
+                    "Haruspex could not start the turn",
                 )
                     .into_response();
             }
@@ -1673,7 +1672,7 @@ mod http_tests {
             .await
             .unwrap();
         assert_eq!(stream.status(), 200);
-        remote.install(running);
+        remote.install(running, sink.clone());
 
         remote.shutdown().await;
         let again = start_with_tts_port(

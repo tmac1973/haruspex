@@ -25,10 +25,6 @@ ensure-resource-dirs:
 		touch src-tauri/binaries/espeak-ng-data/lang/placeholder/.placeholder; \
 	fi
 
-.PHONY: ensure-pyodide
-ensure-pyodide: ## Vendor the Pyodide runtime + wheels into static/pyodide/
-	@./scripts/fetch-pyodide.sh
-
 .PHONY: ensure-ruff
 ensure-ruff: ## Download the ruff Python-linter sidecar when missing
 	@./scripts/fetch-ruff.sh --target $(TARGET)
@@ -82,17 +78,17 @@ ensure-node-modules: ## Install npm deps when package-lock.json is newer than th
 	fi
 
 .PHONY: ensure-web-client
-ensure-web-client: ensure-node-modules ## Build the web client (Settings → Remote control's page) when its sources changed
-	@out=src-tauri/web-client/index.html; \
-	if [ ! -f $$out ] || [ -n "$$(find src/web src/lib vite.web.config.ts package-lock.json -newer $$out -print -quit)" ]; then \
-		echo ">> Web client out of date — running npm run build:web..."; \
-		npm run build:web; \
+ensure-web-client: ensure-node-modules ## Build the unified SvelteKit SPA (build/) served by Remote control
+	@out=build/index.html; \
+	if [ ! -f $$out ] || [ -n "$$(find src/routes src/lib package-lock.json -newer $$out -print -quit)" ]; then \
+		echo ">> Unified SPA out of date — running npm run build..."; \
+		npm run build; \
 	else \
-		echo ">> Web client up to date"; \
+		echo ">> Unified SPA up to date"; \
 	fi
 
 .PHONY: app
-app: ensure-resource-dirs ensure-pyodide ## Build the Tauri app (requires sidecars)
+app: ensure-resource-dirs ## Build the Tauri app (requires sidecars)
 	npm ci
 ifeq ($(OS),Windows_NT)
 	source scripts/msvc-path-fix.sh && npm run tauri build -- --bundles nsis,msi $(TAURI_ARGS)
@@ -139,7 +135,7 @@ ensure-sidecars: ## Rebuild sidecars only when missing or their pinned version c
 	fi
 
 .PHONY: dev
-dev: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-node ensure-uv ensure-pyodide ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
+dev: ensure-sidecars ensure-sdcpp ensure-media ensure-pdfium ensure-ruff ensure-node ensure-uv ensure-node-modules ensure-web-client ensure-libs-linked ## Run the app in dev mode
 	GDK_BACKEND=x11 npm run tauri dev; stty sane
 
 # The two check-*.mjs guards mirror the frontend CI job. They used to run ONLY

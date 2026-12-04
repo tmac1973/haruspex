@@ -27,11 +27,6 @@ use crate::sync_util::LockExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-/// Emitted to the webview when a remote client submits a prompt.
-pub const EVENT_PROMPT: &str = "remote://prompt";
-/// Emitted to the webview when an in-flight remote turn should stop.
-pub const EVENT_CANCEL: &str = "remote://cancel";
-
 /// Buffered SSE events per session. Generous, because a lagging subscriber
 /// costs a resync rather than a dropped connection — but bounded, because a
 /// browser that stops reading must not grow this without limit.
@@ -367,8 +362,8 @@ impl Relay {
         inner.sessions.get(session_id).map(|s| s.snapshot())
     }
 
-    /// Accept a prompt and register the turn. The caller emits [`EVENT_PROMPT`]
-    /// with the returned request; nothing runs until the frontend picks it up.
+    /// Accept a prompt and register the turn. The caller hands the returned
+    /// request to whoever runs turns; nothing runs until it does.
     pub fn begin_turn(
         &self,
         session_id: &str,
@@ -641,8 +636,8 @@ impl Relay {
         Ok(())
     }
 
-    /// The turn to cancel for a session, if any. The caller emits
-    /// [`EVENT_CANCEL`]; the driver's abort path does the actual stopping and
+    /// The turn to cancel for a session, if any. The caller asks whoever runs
+    /// turns to stop it; that path does the actual stopping and
     /// reports back through [`Relay::fail`].
     pub fn in_flight_turn(&self, session_id: &str) -> Option<String> {
         let inner = self.inner.lock_or_recover();

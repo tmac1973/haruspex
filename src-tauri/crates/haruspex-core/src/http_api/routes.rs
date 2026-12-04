@@ -13,21 +13,32 @@ use serde_json::{json, Value};
 
 use crate::agent::AgentTurnConfig;
 use crate::chat::{ChatSendTurnRequest, ChatTurnService};
+use crate::code::CodeTurnService;
 use crate::core::HaruspexCore;
-use crate::http_api::auth::AuthConfig;
+use crate::http_api::auth::{build_clear_session_cookie, build_session_cookie, AuthConfig};
+use crate::http_api::media::{get_media, EmptyMediaResolver, MediaResolver};
+use crate::http_api::rpc_dispatch::handle_rpc;
+use crate::http_api::rpc_shell::ShellPtyBridge;
 use crate::http_api::sse::event_stream;
 use crate::http_api::web_interaction::WebInteractionDelegate;
 use crate::jobs::JobRunner;
 use crate::services::home::build_home_snapshot;
+use crate::shell::ShellTurnService;
 use crate::tools::HeadlessInteractionDelegate;
 
 #[derive(Clone)]
 pub struct HttpApiState {
     pub core: Arc<HaruspexCore>,
     pub chat: Arc<ChatTurnService>,
+    pub code: Option<Arc<CodeTurnService>>,
+    pub shell: Option<Arc<ShellTurnService>>,
+    pub shell_pty: Option<Arc<dyn ShellPtyBridge>>,
     pub jobs: Arc<JobRunner>,
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
+    pub media: Arc<dyn MediaResolver>,
+    pub secure_cookies: bool,
+    pub spa_dir: Option<std::path::PathBuf>,
 }
 
 impl HttpApiState {
@@ -41,33 +52,153 @@ impl HttpApiState {
         Self {
             core,
             chat,
+            code: None,
+            shell: None,
+            shell_pty: None,
             jobs,
             auth,
             web_interaction,
+            media: Arc::new(EmptyMediaResolver),
+            secure_cookies: false,
+            spa_dir: None,
+        }
+    }
+
+    pub fn with_code(mut self, code: Arc<CodeTurnService>) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    pub fn with_shell(mut self, shell: Arc<ShellTurnService>) -> Self {
+        self.shell = Some(shell);
+        self
+    }
+
+    pub fn with_shell_pty(mut self, pty: Arc<dyn ShellPtyBridge>) -> Self {
+        self.shell_pty = Some(pty);
+        self
+    }
+
+    pub fn with_media(mut self, media: Arc<dyn MediaResolver>) -> Self {
+        self.media = media;
+        self
+    }
+
+    pub fn with_secure_cookies(mut self, secure: bool) -> Self {
+        self.secure_cookies = secure;
+        self
+    }
+
+    pub fn with_spa_dir(mut self, spa_dir: std::path::PathBuf) -> Self {
+        self.spa_dir = Some(spa_dir);
+        self
+    }
+}
+
+pub(crate) fn redacted_error(
+    core: &HaruspexCore,
+    status: StatusCode,
+    msg: &str,
+) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "error": core.redactor.redact(msg) })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AuthSessionBody {
+    token: String,
+}
+
+async fn auth_create_session(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+    Json(body): Json<AuthSessionBody>,
+) -> impl IntoResponse {
+    if crate::http_api::auth::cross_site(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-site requests are refused" })),
+        )
+            .into_response();
+    }
+    let ip = peer_ip.map(|e| e.0 .0);
+    if state.auth.is_throttled(ip) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many failed attempts; wait a minute" })),
+        )
+            .into_response();
+    }
+    let token = body.token.trim();
+    match state.auth.redeem_or_authenticate(token) {
+        Some((session_token, role)) => {
+            let cookie = build_session_cookie(&session_token, state.secure_cookies);
+            (
+                StatusCode::OK,
+                [(axum::http::header::SET_COOKIE, cookie)],
+                Json(json!(role)),
+            )
+                .into_response()
+        }
+        None => {
+            state.auth.record_auth_failure(ip);
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Invalid token" })),
+            )
+                .into_response()
         }
     }
 }
 
-fn redacted_error(core: &HaruspexCore, status: StatusCode, msg: &str) -> (StatusCode, Json<Value>) {
-    (status, Json(json!({ "error": core.redactor.redact(msg) })))
+async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
+    if crate::http_api::auth::cross_site(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-site requests are refused" })),
+        )
+            .into_response();
+    }
+    let cookie = build_clear_session_cookie(state.secure_cookies);
+    (
+        StatusCode::OK,
+        [(axum::http::header::SET_COOKIE, cookie)],
+        Json(json!({ "ok": true })),
+    )
+        .into_response()
 }
 
-async fn get_session(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    match state.auth.authenticate_headers(&headers) {
+async fn get_session(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
         Err(code) => (code, Json(json!({ "error": "Unauthorized" }))).into_response(),
     }
 }
 
-async fn get_home(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn get_home(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
@@ -81,9 +212,13 @@ async fn get_home(State(state): State<HttpApiState>, headers: HeaderMap) -> impl
 
 async fn list_conversations(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -103,10 +238,14 @@ async fn list_conversations(
 
 async fn get_conversation(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -128,14 +267,18 @@ struct WebChatSendBody {
 
 async fn chat_send(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<WebChatSendBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.conversation_id) {
+    if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
     let req = ChatSendTurnRequest {
@@ -145,12 +288,18 @@ async fn chat_send(
         thinking_enabled: None,
         reasoning_effort: None,
         custom_instructions: None,
+        images: None,
+        max_iterations: None,
+        deep_research: None,
     };
+    let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
     // Web turns ALWAYS use WebInteractionDelegate and NEVER touch Desktop ExternalToolDelegate.
-    match state
-        .chat
-        .send_turn(req, Some(Arc::new(state.web_interaction.clone())), None)
-    {
+    match state.chat.send_turn_with_allowlist(
+        req,
+        Some(Arc::new(state.web_interaction.clone())),
+        None,
+        allowlist,
+    ) {
         Ok(ack) => (StatusCode::OK, Json(json!(ack))).into_response(),
         Err(e) => {
             redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
@@ -166,14 +315,18 @@ struct WebChatCancelBody {
 
 async fn chat_cancel(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<WebChatCancelBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.conversation_id) {
+    if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
     let cancelled = state.chat.cancel_turn(&body.conversation_id);
@@ -184,37 +337,50 @@ async fn chat_cancel(
 #[serde(rename_all = "camelCase")]
 struct PromptReplyBody {
     prompt_id: String,
+    #[serde(default)]
+    #[allow(dead_code)]
     session_id: String,
     payload: Value,
 }
 
 async fn prompt_reply(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<PromptReplyBody>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.can_access_conversation(&body.session_id) {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
-    }
-    let ok = state
+    match state
         .web_interaction
-        .resolve(&body.prompt_id, &body.session_id, body.payload);
-    (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response()
+        .resolve_for_role(&body.prompt_id, &role, body.payload)
+    {
+        Ok(ok) => (StatusCode::OK, Json(json!({ "resolved": ok }))).into_response(),
+        Err(code) => (code, Json(json!({ "error": "Forbidden" }))).into_response(),
+    }
 }
 
-async fn list_jobs(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn list_jobs(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
@@ -228,17 +394,21 @@ async fn list_jobs(State(state): State<HttpApiState>, headers: HeaderMap) -> imp
 
 async fn run_job(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_drive() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Drive scope required" })),
         )
             .into_response();
     }
@@ -248,23 +418,29 @@ async fn run_job(
     }
 }
 
-async fn get_settings(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn get_settings(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_read() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner role required" })),
+            Json(json!({ "error": "Owner Read scope required" })),
         )
             .into_response();
     }
     match crate::settings::load_all_frontend(&state.core.db) {
         Ok(snap) => {
-            let raw = serde_json::to_string(&snap).unwrap_or_else(|_| "{}".into());
-            let scrubbed = state.core.redactor.redact(&raw);
-            let val: Value = serde_json::from_str(&scrubbed).unwrap_or(json!({}));
+            let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
+            crate::settings::redact_for_remote(&mut val, &state.core.redactor);
             (StatusCode::OK, Json(val)).into_response()
         }
         Err(e) => {
@@ -279,32 +455,42 @@ pub struct PeerTurnRequest {
     pub prompt: String,
     #[serde(default)]
     pub system_prompt: Option<String>,
-    pub descriptor: crate::inference::BackendDescriptor,
+    /// Ignored for security: `peer_turn` always uses the host's configured
+    /// inference backend rather than an arbitrary caller-supplied URL (SSRF).
+    #[serde(default)]
+    pub descriptor: Option<crate::inference::BackendDescriptor>,
 }
 
 /// Direct 2-hop Rust↔Rust peer turn endpoint (no WebView hops).
 async fn peer_turn(
     State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Json(body): Json<PeerTurnRequest>,
 ) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+    let role = match state
+        .auth
+        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !role.is_owner() {
+    if !role.can_drive() {
         return (
             StatusCode::FORBIDDEN,
-            Json(json!({ "error": "Owner/peer role required" })),
+            Json(json!({ "error": "Owner Drive scope required" })),
         )
             .into_response();
     }
+    let host_descriptor = state.chat.resolve_descriptor();
     let mut cfg = AgentTurnConfig::new(
         format!("peer-{}", uuid::Uuid::new_v4()),
         format!("peer-turn-{}", uuid::Uuid::new_v4()),
-        body.descriptor,
+        host_descriptor,
     );
     cfg.max_iterations = 4;
+    // A peer borrows this computer's model, not its files, terminal or accounts.
+    cfg.profile = crate::tools::ToolModeProfile::Guest;
     let sys = body
         .system_prompt
         .unwrap_or_else(|| "You are a peer Haruspex node answering a direct request.".into());
@@ -327,8 +513,15 @@ async fn peer_turn(
     }
 }
 
-async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
-    let role = match state.auth.authenticate_headers(&headers) {
+async fn sse_events(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let role = match state
+        .auth
+        .authenticate_request_opts(&headers, peer_ip.map(|e| e.0 .0), false)
+    {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
@@ -336,13 +529,45 @@ async fn sse_events(State(state): State<HttpApiState>, headers: HeaderMap) -> im
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.trim().parse::<u64>().ok());
-    event_stream(state.core.events.clone(), role, last_id).into_response()
+    event_stream(
+        state.core.events.clone(),
+        role,
+        last_id,
+        Some(state.core.db.clone()),
+    )
+    .into_response()
+}
+
+async fn redirect_app_to_root(uri: axum::http::Uri) -> impl IntoResponse {
+    let target = match uri.query() {
+        Some(q) if !q.is_empty() => format!("/?{q}"),
+        _ => "/".to_string(),
+    };
+    (StatusCode::FOUND, [(axum::http::header::LOCATION, target)]).into_response()
+}
+
+async fn spa_fallback(
+    State(state): State<HttpApiState>,
+    uri: axum::http::Uri,
+) -> impl IntoResponse {
+    match &state.spa_dir {
+        Some(dir) => crate::http_api::static_spa::serve_spa_request(dir, uri)
+            .await
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "Not found").into_response(),
+    }
 }
 
 /// Build the unified Axum HTTP/SSE router directly over `HttpApiState`.
 pub fn build_router(state: HttpApiState) -> Router {
     Router::new()
+        .route("/app", get(redirect_app_to_root))
+        .route("/app/", get(redirect_app_to_root))
         .route("/api/v1/session", get(get_session))
+        .route("/api/v1/auth/session", post(auth_create_session))
+        .route("/api/v1/auth/logout", post(auth_logout))
+        .route("/api/v1/rpc/{cmd}", post(handle_rpc))
+        .route("/api/v1/media/{kind}/{id}", get(get_media))
         .route("/api/v1/home", get(get_home))
         .route("/api/v1/conversations", get(list_conversations))
         .route("/api/v1/conversations/{id}", get(get_conversation))
@@ -354,5 +579,6 @@ pub fn build_router(state: HttpApiState) -> Router {
         .route("/api/v1/settings", get(get_settings))
         .route("/api/v1/peer/turn", post(peer_turn))
         .route("/api/v1/events", get(sse_events))
+        .fallback(spa_fallback)
         .with_state(state)
 }

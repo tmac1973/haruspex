@@ -13,7 +13,7 @@
  * wait as "closed".
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { listen } from '@tauri-apps/api/event';
 import { sleep } from '#lib/utils/async.ts';
 import { toPtyPaste } from '#lib/shell/commandBlock.ts';
@@ -95,7 +95,7 @@ export async function openForCommand(
 		});
 		if ('stop' in ready) return ready.stop;
 		// A fresh shell at its prompt: bracketed paste is what its line editor reads.
-		await invoke('shell_write', { sessionId: ptyId, data: toPtyPaste(req.command) });
+		await callRpc('shell_write', { sessionId: ptyId, data: toPtyPaste(req.command) });
 		req.onOpened?.({ name: shellName, focus: () => deps.show(session.id) });
 		if (!req.wait || !ready.ok) return { kind: 'opened', shellName, integration: !!ready.ok };
 
@@ -152,7 +152,7 @@ async function watchExit(ptyId: number): Promise<{ readonly exited: boolean; sto
 /** The PTY's counters, or null once it is gone. */
 async function context(ptyId: number): Promise<ShellCtx | null> {
 	try {
-		return await invoke<ShellCtx>('shell_get_context', { sessionId: ptyId });
+		return await callRpc<ShellCtx>('shell_get_context', { sessionId: ptyId });
 	} catch {
 		return null;
 	}
@@ -161,7 +161,7 @@ async function context(ptyId: number): Promise<ShellCtx | null> {
 /** The newest finished command's region. */
 async function lastRegion(ptyId: number): Promise<CapturedRegion | null> {
 	try {
-		const regions = await invoke<CapturedRegion[]>('shell_get_recent_commands', {
+		const regions = await callRpc<CapturedRegion[]>('shell_get_recent_commands', {
 			sessionId: ptyId,
 			limit: 1
 		});

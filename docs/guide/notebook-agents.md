@@ -42,3 +42,4 @@ In Chat, with an email account that has **Allow sending** on, ask "email the Tri
 - They don't look in your notebooks unless you ask, and Memory never reads them (see the `memory` page).
 - They can't open the files a notebook keeps. They can only attach one to an email draft you review.
 - With Settings → General → **Show the Notebooks tab** off, or in lean mode, agents and jobs have no notebook tools.
+- With the window closed, a job or a turn from another device can't add a file or picture card, and a Python card it writes isn't run until you run it (see the `tray` page).

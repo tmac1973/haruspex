@@ -92,7 +92,8 @@ impl Log for AppLogger {
             Level::Trace => "TRACE",
         };
         let target = record.target();
-        let message = crate::text_util::redact_secrets(&record.args().to_string(), &[]);
+        let known = crate::secrets::known_values();
+        let message = crate::text_util::redact_secrets(&record.args().to_string(), &known);
         let line = format!("[{}] [{}] [{}] {}", ts, level_tag, target, message);
 
         // Mirror to stderr for dev / terminal launches (always — terminal

@@ -4,7 +4,6 @@
 	import { agentPowershell } from '#lib/code/powershell.ts';
 	import { loadScratchRoot } from '#lib/agent/scratch.ts';
 	import { refreshVideoBinaries, syncMediaShims } from '#lib/video/binaries.ts';
-	import { probePythonRuntime } from '#lib/sandbox/availability.ts';
 	import { initTasks } from '#lib/tasks/store.svelte.ts';
 	import { startTaskRunner } from '#lib/tasks/followers.ts';
 	import { seedAllUpscalers } from '#lib/upscale/seed.ts';
@@ -95,6 +94,14 @@
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
+	import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
+	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
+	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
+	import { reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
+	import RemoteAuthGate from '#lib/components/RemoteAuthGate.svelte';
+	import RemoteGuestShell from '#lib/components/RemoteGuestShell.svelte';
 	import { syncRemoteServer } from '#lib/remote/service.ts';
 	import '#lib/styles/app.css';
 	import { startEngine } from '#lib/engine/index.ts';
@@ -111,7 +118,10 @@
 		syncEmailWatch
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
 	import { syncGitHubRequestsWatch } from '#lib/agent/jobs/types/github-requests/watch.svelte.ts';
-	import { getJobs } from '#lib/stores/jobs.svelte.ts';
+	import { getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
+	import { CoreJobRunsDriver } from '#lib/stores/jobs/coreDriver.ts';
+	import { applyCoreJobProgress, syncCoreActiveRuns } from '#lib/agent/jobs/runner.svelte.ts';
+	import { loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 	import { watchCameraWatchers } from '#lib/stores/cameraActivity.svelte.ts';
 	import { messageText, type ChatMessage } from '#lib/api.ts';
 	import { installMarkdownActions } from '#lib/markdownActions.ts';
@@ -221,8 +231,6 @@
 			void syncMediaShims();
 		}
 	});
-	// Likewise whether the Python runtime is here decides run_python.
-	onMount(() => void probePythonRuntime());
 	// Memory does nothing until it knows the embedding model is on disk.
 	onMount(() => void initMemory());
 	// Background tasks report progress and their end as events; every window
@@ -256,8 +264,52 @@
 
 	// Other clients' way into this window's Code sessions (plan/archive/remote-api/).
 	// Does nothing outside the main and Code windows, or while Rust has it off.
+	let sessionRole = $derived(getSessionRole());
+
+	let remoteHydrated = false;
+	$effect(() => {
+		if (isTauriRuntime() || remoteHydrated || sessionRole.status !== 'owner') return;
+		remoteHydrated = true;
+		void (async () => {
+			await hydrateSettingsFromSqlite();
+			reloadSettingsFromStorage();
+			const backend = getSettings().inferenceBackend;
+			if (backend.mode === 'remote' && backend.remoteBaseUrl) {
+				enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
+			} else {
+				void initServerStore();
+			}
+			void initChatStore();
+			void loadJobs();
+			void loadHomeCards();
+			void startCoreEventBridge();
+		})();
+	});
+
 	onMount(() => void startEngine());
 	onMount(() => void initWebviewExecutor());
+	onMount(() => {
+		if (!isTauriRuntime()) {
+			void resolveSessionRole();
+		}
+		if (typeof window !== 'undefined' && !('__e2e' in window)) {
+			void startCoreEventBridge();
+		}
+		if (isCoreCutoverActive()) {
+			// The job runs haruspex-core owns, shown beside this window's own.
+			const driver = new CoreJobRunsDriver({
+				onActiveRuns: syncCoreActiveRuns,
+				onJobProgress: applyCoreJobProgress,
+				// A finished run changes a Home card's result and a job's due time.
+				onRunSettled: () => {
+					void loadHomeCards();
+					void loadJobs();
+				}
+			});
+			driver.start();
+			return () => driver.stop();
+		}
+	});
 
 	// Bring up the user's MCP servers in the background. Their tools only exist
 	// in the registry while a server is running, so nothing starting them meant
@@ -535,9 +587,9 @@
 		startFetchedCards();
 		// Notebook semantic search's index, when Settings → Notebooks has it on.
 		startNotebookIndexer();
-		// Remote web chat, if Settings has it on. Only the main window does
-		// this: the driver answers a process-wide event, so a second listener
-		// in a detached shell would race it for every guest prompt.
+		// Guest chat, if Settings has it on. Rust starts it too, from the saved
+		// settings, so this usually finds it running; it mints the link's
+		// token the first time, and starts listening for what guests do.
 		void syncRemoteServer();
 		// Settings → Remote control, if it is on. Main window only, like
 		// remote chat: one server for the app.
@@ -868,7 +920,12 @@
 	<UserQuestionModal />
 {/snippet}
 
-{#if detached}
+{#if !isTauriRuntime() && sessionRole.status === 'unauthenticated'}
+	<RemoteAuthGate />
+{:else if !isTauriRuntime() && sessionRole.status === 'guest'}
+	<RemoteGuestShell conversationId={sessionRole.conversationId} />
+	<UserQuestionModal />
+{:else if detached}
 	{@render children()}
 	<!-- Detached Code and Shell windows run turns, so they ask their own
 	     approvals: each window has its own approval stores. -->

@@ -1,25 +1,34 @@
-//! Background job runner inside `haruspex-core`: manages run lifecycle,
-//! DB persistence, `KeepAwakeGuard`, per-job backend overrides, exclusivity
-//! (same-job, working-dir, and `1×` / Lean Mode serialization), cancellation,
-//! and `CoreEvent::JobProgress` emissions.
+//! The job runner inside `haruspex-core`: a run's lifecycle, its rows in the
+//! database, the queue (one run of a job at a time, one run per working
+//! folder, and one run in all under One run at a time or lean mode), the
+//! keep-awake hold, cancellation, and `CoreEvent::JobProgress`.
+//!
+//! It runs the types in `RUST_OWNED_JOB_TYPES` and refuses the rest: those
+//! run in the desktop window (see `pipelines`).
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
-use crate::db::JobWithSteps;
+use crate::db::{Database, JobWithSteps};
 use crate::events::CoreEvent;
 use crate::inference::{
     resolve_backend_descriptor, BackendDescriptor, BackendOverride, ModelCapabilityTier,
     ResolveDescriptorInput,
 };
-use crate::jobs::pipelines::{dispatch_pipeline, is_rust_owned_job_type, PipelineContext};
+use crate::jobs::pipelines::{
+    dispatch_pipeline, is_rust_owned_job_type, plan_step_prompts, PipelineContext,
+    UNPORTED_JOB_TYPES,
+};
+use crate::jobs::scheduler::is_paused_by_lean;
+use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
 use crate::tools::{HeadlessInteractionDelegate, InteractionDelegate};
@@ -34,391 +43,691 @@ pub struct ActiveJobRun {
     #[ts(type = "number")]
     pub run_id: i64,
     pub job_type: String,
+    /// `"queued"` or `"running"`.
     pub status: String,
+    /// What started the run: `manual`, `scheduled`, `chained`, `email`, ...
+    pub trigger: String,
+    /// When it was queued, then when it started.
     #[ts(type = "number")]
     pub started_at: i64,
-    #[ts(optional = nullable)]
-    pub detail: Option<String>,
 }
 
 struct ActiveEntry {
     job_id: i64,
     run_id: i64,
     job_type: String,
+    trigger: String,
     working_dir: Option<String>,
-    status: String,
     started_at: i64,
-    detail: Option<String>,
     cancel: CancellationToken,
     running: bool,
+    priority: u8,
+    /// Whether this run keeps the computer awake while it is queued or running.
+    holds_awake: bool,
 }
 
-/// Manages execution of Rust-owned unattended job runs backed by [`HaruspexCore`].
-pub struct JobRunner {
+/// A run started by hand goes first, then a chain's next stage, then a run
+/// something arriving started, then a scheduled one.
+fn trigger_priority(trigger: &str) -> u8 {
+    match trigger {
+        "manual" => 0,
+        "chained" => 1,
+        "email" | "github" | "watch" => 2,
+        _ => 3,
+    }
+}
+
+/// The job types that run in the background of other work (`background: true`
+/// in their TypeScript definition): under Settings → General → Keep the
+/// computer awake's default, they don't hold the machine awake.
+fn is_background_job_type(job_type: &str) -> bool {
+    matches!(
+        job_type,
+        "email_digest"
+            | "news_digest"
+            | "email_research"
+            | "camera_digest"
+            | "github_requests"
+            | "notebook_refresh"
+    )
+}
+
+fn ui_settings(db: &Database) -> Value {
+    get_section_value(db, SettingsSection::Ui)
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null)
+}
+
+/// Whether a run of `job_type` holds the computer awake, by Settings →
+/// General → Keep the computer awake (`all`, `never`, or all but Home's jobs).
+fn holds_awake(ui: &Value, job_type: &str) -> bool {
+    match ui.get("jobKeepAwake").and_then(Value::as_str) {
+        Some("all") => true,
+        Some("never") => false,
+        _ => !is_background_job_type(job_type),
+    }
+}
+
+/// The state every run task shares with the runner.
+struct Shared {
     core: Arc<HaruspexCore>,
-    active: Arc<Mutex<HashMap<i64, ActiveEntry>>>,
-    serialize_all: Arc<AtomicBool>,
-    /// Optional descriptor override used by tests to point jobs at a mock LLM server.
-    test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
+    active: Mutex<HashMap<i64, ActiveEntry>>,
+    /// Woken whenever a run starts or leaves, for queued runs to look again.
+    queue_changed: Notify,
+    /// Woken when a job's schedule may have changed, for the scheduler to
+    /// look for due jobs. Kept here so that whoever holds the runner (the
+    /// HTTP API) can reach the scheduler built on it.
+    schedule_changed: Arc<Notify>,
+    serialize_all: AtomicBool,
+    allow_unported: AtomicBool,
+    write_guard: Arc<crate::code::CodeWriteGuard>,
+    /// A descriptor tests point every run at, in place of the job's model.
+    test_descriptor: Mutex<Option<BackendDescriptor>>,
+    /// Per job, the follow-up runs its last arrival still has to come.
+    arrivals: Mutex<HashMap<i64, Arc<FollowUps>>>,
+    /// When follow-up runs may start, counted from the arrival.
+    follow_up_delays: Mutex<Vec<Duration>>,
+}
+
+/// When follow-up runs may start after something arrived for a job.
+const FOLLOW_UP_DELAYS_MIN: [u64; 4] = [2, 5, 15, 30];
+
+/// The follow-ups one arrival started. A newer arrival for the same job
+/// replaces them.
+#[derive(Default)]
+struct FollowUps {
+    /// Something arrived while the job was busy: run once it isn't.
+    again: AtomicBool,
+    cancel: CancellationToken,
+}
+
+/// Runs Rust-owned jobs against [`HaruspexCore`].
+#[derive(Clone)]
+pub struct JobRunner {
+    shared: Arc<Shared>,
 }
 
 impl JobRunner {
     pub fn new(core: Arc<HaruspexCore>) -> Self {
         Self {
-            core,
-            active: Arc::new(Mutex::new(HashMap::new())),
-            serialize_all: Arc::new(AtomicBool::new(false)),
-            test_descriptor_override: Arc::new(Mutex::new(None)),
+            shared: Arc::new(Shared {
+                core,
+                active: Mutex::new(HashMap::new()),
+                queue_changed: Notify::new(),
+                schedule_changed: Arc::new(Notify::new()),
+                serialize_all: AtomicBool::new(false),
+                allow_unported: AtomicBool::new(false),
+                write_guard: Arc::new(crate::code::CodeWriteGuard::new()),
+                test_descriptor: Mutex::new(None),
+                arrivals: Mutex::new(HashMap::new()),
+                follow_up_delays: Mutex::new(
+                    FOLLOW_UP_DELAYS_MIN
+                        .iter()
+                        .map(|minutes| Duration::from_secs(minutes * 60))
+                        .collect(),
+                ),
+            }),
         }
     }
 
-    pub fn set_serialize_all(&self, enabled: bool) {
-        self.serialize_all.store(enabled, Ordering::SeqCst);
+    /// Have the scheduler built on this runner look for due jobs now: a job's
+    /// schedule was edited or switched on. Without a scheduler it does nothing.
+    pub fn sync_schedule(&self) {
+        self.shared.schedule_changed.notify_one();
     }
 
-    pub fn serialize_all(&self) -> bool {
-        self.serialize_all.load(Ordering::SeqCst)
+    /// What [`JobRunner::sync_schedule`] wakes; the scheduler waits on it.
+    pub(crate) fn schedule_changed(&self) -> Arc<Notify> {
+        self.shared.schedule_changed.clone()
     }
 
-    /// Override the resolved [`BackendDescriptor`] for integration tests.
-    pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
-        *self.test_descriptor_override.lock_or_recover() = descriptor;
+    /// Set when follow-up runs may start after an arrival, in tests.
+    pub fn set_follow_up_delays(&self, delays: Vec<Duration>) {
+        *self.shared.follow_up_delays.lock_or_recover() = delays;
     }
 
-    /// Return all currently queued or running Rust-owned job runs.
-    pub fn list_active(&self) -> Vec<ActiveJobRun> {
-        let guard = self.active.lock_or_recover();
-        let mut out: Vec<ActiveJobRun> = guard
+    /// Whether job `job_id` has a run queued or running.
+    fn is_busy(&self, job_id: i64) -> bool {
+        self.shared
+            .active
+            .lock_or_recover()
             .values()
-            .map(|e| ActiveJobRun {
-                job_id: e.job_id,
-                run_id: e.run_id,
-                job_type: e.job_type.clone(),
-                status: e.status.clone(),
-                started_at: e.started_at,
-                detail: e.detail.clone(),
-            })
-            .collect();
-        out.sort_by_key(|r| r.run_id);
-        out
+            .any(|e| e.job_id == job_id)
     }
 
-    /// Cancel an active or queued run by `run_id`. Returns `true` if found.
-    pub fn cancel_run(&self, run_id: i64) -> bool {
-        let guard = self.active.lock_or_recover();
-        if let Some(entry) = guard.get(&run_id) {
-            entry.cancel.cancel();
+    fn start_arrival_run(&self, job_id: i64) {
+        match self.run_now(job_id, "email") {
+            Ok(run_id) => log::info!("jobs: something arrived for job {job_id} (run {run_id})"),
+            Err(e) => log::warn!("jobs: job {job_id} did not start on an arrival: {e}"),
+        }
+    }
+
+    /// Something arrived for job `job_id` (a request in the inbox its watcher
+    /// saw): run it now, or after the run it has.
+    ///
+    /// An arrival is only a hint, and one run can miss what it hints at: a
+    /// request whose copy reaches Sent after it reaches the Inbox, and an
+    /// arrival while the job was already running, whose scan may have been too
+    /// early to see it. So follow-up runs may start at each of the follow-up
+    /// delays: one does when an arrival came while the job was busy, or a
+    /// request still waits for its Sent copy; when neither holds, the
+    /// follow-ups end. A newer arrival replaces the ones before it.
+    ///
+    /// The Rust side of `onEmailWatchHit` in
+    /// `src/lib/agent/jobs/types/email-research/watch.svelte.ts`.
+    pub fn request_arrived(&self, job_id: i64) {
+        let mine = Arc::new(FollowUps::default());
+        if let Some(earlier) = self
+            .shared
+            .arrivals
+            .lock_or_recover()
+            .insert(job_id, mine.clone())
+        {
+            earlier.cancel.cancel();
+        }
+        if self.is_busy(job_id) {
+            mine.again.store(true, Ordering::SeqCst);
+        } else {
+            self.start_arrival_run(job_id);
+        }
+
+        let runner = self.clone();
+        let delays = self.shared.follow_up_delays.lock_or_recover().clone();
+        tokio::spawn(async move {
+            let started = tokio::time::Instant::now();
+            for delay in delays {
+                tokio::select! {
+                    _ = mine.cancel.cancelled() => return,
+                    _ = tokio::time::sleep_until(started + delay) => {}
+                }
+                if !runner.follow_up(job_id, &mine) {
+                    break;
+                }
+            }
+            // Done, unless a newer arrival took this job's place meanwhile.
+            let mut arrivals = runner.shared.arrivals.lock_or_recover();
+            if arrivals.get(&job_id).is_some_and(|f| Arc::ptr_eq(f, &mine)) {
+                arrivals.remove(&job_id);
+            }
+        });
+    }
+
+    /// One follow-up of an arrival. `false` when there is nothing left to
+    /// follow up.
+    fn follow_up(&self, job_id: i64, mine: &FollowUps) -> bool {
+        // Still going: the next follow-up looks again.
+        if self.is_busy(job_id) {
+            mine.again.store(true, Ordering::SeqCst);
+            return true;
+        }
+        let waiting = self
+            .shared
+            .core
+            .db
+            .email_requests_open(job_id)
+            .is_ok_and(|rows| rows.iter().any(|r| r.state == "waiting_sent"));
+        if mine.again.swap(false, Ordering::SeqCst) || waiting {
+            self.start_arrival_run(job_id);
             true
         } else {
             false
         }
     }
 
-    /// Enqueue and spawn a Rust-owned job run using [`HeadlessInteractionDelegate`].
+    /// Run one run at a time, whatever the settings say.
+    pub fn set_serialize_all(&self, enabled: bool) {
+        self.shared.serialize_all.store(enabled, Ordering::SeqCst);
+    }
+
+    pub fn serialize_all(&self) -> bool {
+        self.shared.serialize_all.load(Ordering::SeqCst)
+    }
+
+    /// Let this runner run the unported pipelines too. For tests of the ports
+    /// in progress only: the app never sets it.
+    pub fn set_allow_unported(&self, allowed: bool) {
+        self.shared.allow_unported.store(allowed, Ordering::SeqCst);
+    }
+
+    /// Point every run at `descriptor` instead of the job's model, in tests.
+    pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
+        *self.shared.test_descriptor.lock_or_recover() = descriptor;
+    }
+
+    /// Whether this runner runs jobs of `job_type`.
+    pub fn runs_job_type(&self, job_type: &str) -> bool {
+        is_rust_owned_job_type(job_type)
+            || (self.shared.allow_unported.load(Ordering::SeqCst)
+                && UNPORTED_JOB_TYPES.contains(&job_type))
+    }
+
+    /// Whether this runner runs job `job_id`; false for one that is gone.
+    pub fn owns_job(&self, job_id: i64) -> bool {
+        self.shared
+            .core
+            .db
+            .get_job(job_id)
+            .is_ok_and(|job| self.runs_job_type(&job.job_type))
+    }
+
+    /// The runs queued or running now, oldest first.
+    pub fn list_active(&self) -> Vec<ActiveJobRun> {
+        let guard = self.shared.active.lock_or_recover();
+        let mut out: Vec<ActiveJobRun> = guard
+            .values()
+            .map(|e| ActiveJobRun {
+                job_id: e.job_id,
+                run_id: e.run_id,
+                job_type: e.job_type.clone(),
+                status: if e.running { "running" } else { "queued" }.into(),
+                trigger: e.trigger.clone(),
+                started_at: e.started_at,
+            })
+            .collect();
+        out.sort_by_key(|r| r.run_id);
+        out
+    }
+
+    /// Cancel a queued or running run. `false` when this runner has no such run.
+    pub fn cancel_run(&self, run_id: i64) -> bool {
+        let guard = self.shared.active.lock_or_recover();
+        match guard.get(&run_id) {
+            Some(entry) => {
+                entry.cancel.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Queue a run nobody is there to answer for.
     pub fn run_now(&self, job_id: i64, trigger: &str) -> Result<i64, String> {
         self.run_now_with_delegate(job_id, trigger, Arc::new(HeadlessInteractionDelegate))
     }
 
-    /// Enqueue and spawn a Rust-owned job run with an explicit per-run [`InteractionDelegate`].
+    /// Queue a run of job `job_id`, with the delegate its turns ask through.
+    /// Returns the run's id; `Err` when the job can't run here or as it stands.
     pub fn run_now_with_delegate(
         &self,
         job_id: i64,
         trigger: &str,
         interaction: Arc<dyn InteractionDelegate>,
     ) -> Result<i64, String> {
-        let job = self.core.db.get_job(job_id)?;
-        if !is_rust_owned_job_type(&job.job_type) {
+        let db = &self.shared.core.db;
+        let job = db.get_job(job_id)?;
+        if !self.runs_job_type(&job.job_type) {
             return Err(format!(
-                "Job type '{}' is not handled by the Rust job runner",
+                "{} jobs run in the Haruspex window, not in the background.",
                 job.job_type
             ));
         }
-
-        let step_prompts: Vec<String> = if job.steps.is_empty() {
-            vec![format!("Run {} job", job.job_type)]
-        } else {
-            job.steps.iter().map(|s| s.prompt.clone()).collect()
-        };
-        let run_id = self
-            .core
-            .db
-            .create_job_run(job_id, trigger, &step_prompts)?;
+        if is_paused_by_lean(db, &job.job_type) {
+            return Err("Lean mode pauses this job type.".into());
+        }
+        let step_prompts = plan_step_prompts(&job)?;
+        let run_id = db.create_job_run(job_id, trigger, &step_prompts)?;
 
         let cancel = CancellationToken::new();
-        let queued_at = now_ms();
-        {
-            let mut guard = self.active.lock_or_recover();
-            guard.insert(
+        self.shared.active.lock_or_recover().insert(
+            run_id,
+            ActiveEntry {
+                job_id,
                 run_id,
-                ActiveEntry {
-                    job_id,
-                    run_id,
-                    job_type: job.job_type.clone(),
-                    working_dir: if job.working_dir.trim().is_empty() {
-                        None
-                    } else {
-                        Some(job.working_dir.clone())
-                    },
-                    status: "queued".into(),
-                    started_at: queued_at,
-                    detail: None,
-                    cancel: cancel.clone(),
-                    running: false,
-                },
-            );
-        }
-
-        self.core.events.publish(CoreEvent::JobProgress {
+                job_type: job.job_type.clone(),
+                trigger: trigger.to_string(),
+                working_dir: Some(job.working_dir.trim().to_string()).filter(|d| !d.is_empty()),
+                started_at: now_ms(),
+                cancel: cancel.clone(),
+                running: false,
+                priority: trigger_priority(trigger),
+                holds_awake: holds_awake(&ui_settings(db), &job.job_type),
+            },
+        );
+        self.shared.core.events.publish(CoreEvent::JobProgress {
             job_id,
             run_id,
             status: "queued".into(),
             detail: None,
         });
 
-        let core = self.core.clone();
-        let active = self.active.clone();
-        let serialize_all = self.serialize_all.clone();
-        let test_desc = self.test_descriptor_override.clone();
-
+        let shared = self.shared.clone();
         tokio::spawn(async move {
-            execute_run_task(
-                core,
-                active,
-                serialize_all,
-                test_desc,
-                job,
-                run_id,
-                interaction,
-                cancel,
-            )
-            .await;
+            shared.sync_keep_awake().await;
+            shared.execute(job, run_id, interaction, cancel).await;
         });
-
         Ok(run_id)
     }
 }
 
-fn resolve_job_descriptor(
-    job: &JobWithSteps,
-    core: &HaruspexCore,
-    test_override: &Mutex<Option<BackendDescriptor>>,
-) -> BackendDescriptor {
-    if let Some(desc) = test_override.lock_or_recover().clone() {
-        return desc;
-    }
-    let inference_val =
-        crate::settings::get_section_value(&core.db, crate::settings::SettingsSection::Inference)
-            .ok()
-            .flatten();
-    let mode = inference_val
-        .as_ref()
-        .and_then(|v| v.get("mode"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("local")
-        .to_string();
-    let remote_base_url = inference_val
-        .as_ref()
-        .and_then(|v| v.get("remoteBaseUrl"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let remote_model_id = inference_val
-        .as_ref()
-        .and_then(|v| v.get("remoteModelId"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let context_size = inference_val
-        .as_ref()
-        .and_then(|v| v.get("contextSize"))
-        .and_then(|v| v.as_u64())
-        .map(|n| n as u32)
-        .unwrap_or(32_768);
-
-    let per_job_override = job.model_remote_base_url.as_ref().and_then(|url| {
-        let trimmed = url.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(BackendOverride {
-                base_url: trimmed.to_string(),
-                api_key: job.model_remote_api_key.clone(),
-                api_key_id: job.model_remote_api_key_id.clone(),
-                model_id: job.model_remote_model_id.clone(),
-                context_size: job.model_remote_context_size.map(|n| n as u32),
-                vision_supported: job.model_remote_vision_supported,
-                discovered: None,
-            })
-        }
-    });
-
+/// The model a job's turns run on: the job's own when it names one, else
+/// Settings → Inference.
+fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDescriptor {
+    let own_model = job
+        .model_remote_base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty());
+    let Some(base_url) = own_model else {
+        return crate::inference::resolve_descriptor_from_db(&core.db, core.secrets.as_ref());
+    };
     let input = ResolveDescriptorInput {
-        mode,
-        remote_base_url,
-        remote_model_id,
-        context_size,
-        r#override: per_job_override,
+        r#override: Some(BackendOverride {
+            base_url: base_url.to_string(),
+            api_key: job.model_remote_api_key.clone(),
+            api_key_id: job.model_remote_api_key_id.clone(),
+            model_id: job.model_remote_model_id.clone(),
+            context_size: job.model_remote_context_size.map(|n| n as u32),
+            vision_supported: job.model_remote_vision_supported,
+            discovered: None,
+        }),
         ..Default::default()
     };
     resolve_backend_descriptor(&input, Some(core.secrets.as_ref()))
 }
 
+/// Whether run `me` may start now, beside the runs already there. It waits
+/// behind a queued run of higher priority, and, when runs go one at a time,
+/// behind every running run and every earlier run of its own priority.
+/// Side by side, it waits for a running run of the same job or the same
+/// working folder.
 fn can_start_now(
-    guard: &HashMap<i64, ActiveEntry>,
-    run_id: i64,
-    job_id: i64,
-    working_dir: Option<&str>,
-    strict_serial: bool,
+    active: &HashMap<i64, ActiveEntry>,
+    me: &ActiveEntry,
+    one_at_a_time: bool,
 ) -> bool {
-    for (other_id, entry) in guard {
-        if *other_id == run_id || !entry.running {
-            continue;
+    active.values().filter(|e| e.run_id != me.run_id).all(|e| {
+        if !e.running {
+            let ahead = e.priority < me.priority
+                || (one_at_a_time && e.priority == me.priority && e.run_id < me.run_id);
+            return !ahead;
         }
-        if strict_serial {
+        if one_at_a_time || e.job_id == me.job_id {
             return false;
         }
-        if entry.job_id == job_id {
-            return false;
+        match (&me.working_dir, &e.working_dir) {
+            (Some(mine), Some(theirs)) => mine != theirs,
+            _ => true,
         }
-        if let (Some(wd), Some(other_wd)) = (working_dir, entry.working_dir.as_deref()) {
-            if !wd.trim().is_empty() && wd == other_wd {
+    })
+}
+
+impl Shared {
+    /// Whether runs go one at a time now: the test switch, Jobs → One run at a
+    /// time, lean mode, or a model too small to share.
+    fn one_at_a_time(&self, descriptor: &BackendDescriptor) -> bool {
+        if self.serialize_all.load(Ordering::SeqCst)
+            || descriptor.capability_tier == ModelCapabilityTier::SmallLean
+        {
+            return true;
+        }
+        let ui = ui_settings(&self.core.db);
+        let on = |key: &str| ui.get(key).and_then(Value::as_bool).unwrap_or(false);
+        on("jobsOneAtATime") || on("leanMode")
+    }
+
+    /// Hold the computer awake while a run that asks for it is queued or
+    /// running, and let go when none is.
+    async fn sync_keep_awake(&self) {
+        let wanted = self
+            .active
+            .lock_or_recover()
+            .values()
+            .any(|e| e.holds_awake);
+        let changed = if wanted {
+            self.core.keep_awake.acquire().await
+        } else {
+            self.core.keep_awake.release().await
+        };
+        if let Err(e) = changed {
+            log::warn!("jobs: keep-awake not updated: {e}");
+        }
+    }
+
+    /// Wait until run `run_id` may start, and mark it running. `false` when
+    /// it was cancelled first.
+    async fn wait_for_turn(
+        &self,
+        run_id: i64,
+        descriptor: &BackendDescriptor,
+        cancel: &CancellationToken,
+    ) -> bool {
+        loop {
+            // Registered before the check, so a change between the check and
+            // the wait is not missed.
+            let changed = self.queue_changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+
+            if cancel.is_cancelled() {
                 return false;
             }
+            let one_at_a_time = self.one_at_a_time(descriptor);
+            {
+                let mut active = self.active.lock_or_recover();
+                let may_start = active
+                    .get(&run_id)
+                    .is_some_and(|me| can_start_now(&active, me, one_at_a_time));
+                if may_start {
+                    if let Some(me) = active.get_mut(&run_id) {
+                        me.running = true;
+                        me.started_at = now_ms();
+                    }
+                    drop(active);
+                    // A run behind this one in priority may start beside it.
+                    self.queue_changed.notify_waiters();
+                    return true;
+                }
+            }
+            tokio::select! {
+                _ = cancel.cancelled() => return false,
+                _ = &mut changed => {}
+            }
         }
     }
-    true
-}
 
-#[allow(clippy::too_many_arguments)]
-async fn execute_run_task(
-    core: Arc<HaruspexCore>,
-    active: Arc<Mutex<HashMap<i64, ActiveEntry>>>,
-    serialize_all: Arc<AtomicBool>,
-    test_override: Arc<Mutex<Option<BackendDescriptor>>>,
-    job: JobWithSteps,
-    run_id: i64,
-    interaction: Arc<dyn InteractionDelegate>,
-    cancel: CancellationToken,
-) {
-    let descriptor = resolve_job_descriptor(&job, &core, &test_override);
-    let strict_serial = serialize_all.load(Ordering::SeqCst)
-        || descriptor.capability_tier == ModelCapabilityTier::SmallLean;
+    async fn execute(
+        self: Arc<Self>,
+        job: JobWithSteps,
+        run_id: i64,
+        interaction: Arc<dyn InteractionDelegate>,
+        cancel: CancellationToken,
+    ) {
+        let core = &self.core;
+        let descriptor = self
+            .test_descriptor
+            .lock_or_recover()
+            .clone()
+            .unwrap_or_else(|| resolve_job_descriptor(&job, core));
 
-    // Wait for exclusivity slot (same-job, shared working_dir, or 1x / Lean Mode).
-    loop {
-        if cancel.is_cancelled() {
-            finish_run(
-                &core,
-                &active,
-                job.id,
-                run_id,
-                "cancelled",
-                Some("Cancelled before start"),
-            )
-            .await;
+        if !self.wait_for_turn(run_id, &descriptor, &cancel).await {
+            self.finish(job.id, run_id, "cancelled", Some("Cancelled while queued"))
+                .await;
             return;
         }
-        let acquired = {
-            let mut guard = active.lock_or_recover();
-            if can_start_now(
-                &guard,
+
+        let started_at = now_ms();
+        log_db_error("run start", core.db.mark_run_started(run_id, started_at));
+        log_db_error(
+            "run environment",
+            core.db.set_run_environment(
                 run_id,
-                job.id,
-                (!job.working_dir.trim().is_empty()).then_some(job.working_dir.as_str()),
-                strict_serial,
-            ) {
-                if let Some(entry) = guard.get_mut(&run_id) {
-                    entry.running = true;
-                    entry.status = "running".into();
-                    entry.started_at = now_ms();
+                Some(&descriptor.model_id),
+                Some(descriptor.reasoning_supported),
+                None,
+                Some(descriptor.context_size as i64),
+            ),
+        );
+        core.events.publish(CoreEvent::JobProgress {
+            job_id: job.id,
+            run_id,
+            status: "running".into(),
+            detail: None,
+        });
+
+        let ctx = PipelineContext::new(
+            core.clone(),
+            job.clone(),
+            run_id,
+            descriptor,
+            interaction,
+            self.write_guard.clone(),
+            cancel.clone(),
+        );
+        match dispatch_pipeline(&ctx).await {
+            Ok(outcome) => {
+                if let Some(result) = &outcome.result {
+                    log_db_error(
+                        "run result",
+                        core.db.set_run_result(run_id, &result.to_string()),
+                    );
                 }
-                true
-            } else {
-                false
+                if !ctx.steps_marked() {
+                    // A pipeline that left its steps alone ran as one step.
+                    ctx.start_step(0, &job.name);
+                    ctx.finish_step(
+                        0,
+                        outcome.fallback_step_output.as_deref().unwrap_or(""),
+                        None,
+                    );
+                }
+                self.finish(job.id, run_id, "succeeded", None).await;
             }
-        };
-        if acquired {
-            break;
-        }
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                finish_run(&core, &active, job.id, run_id, "cancelled", Some("Cancelled while queued")).await;
-                return;
+            Err(err) => {
+                let status = if cancel.is_cancelled() {
+                    "cancelled"
+                } else {
+                    "failed"
+                };
+                let scrubbed = core.redactor.redact(&err);
+                if !ctx.steps_marked() {
+                    ctx.start_step(0, &job.name);
+                }
+                let done_so_far = ctx
+                    .take_failure_output()
+                    .map(|output| core.redactor.redact(&output));
+                ctx.close_step(
+                    ctx.live_step(),
+                    status,
+                    done_so_far.as_deref(),
+                    Some(&scrubbed),
+                    None,
+                );
+                self.finish(job.id, run_id, status, Some(&scrubbed)).await;
             }
-            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
         }
     }
 
-    let _ = core.keep_awake.acquire().await;
-    let started_at = now_ms();
-    let _ = core.db.mark_run_started(run_id, started_at);
-    let _ = core.db.set_run_environment(
-        run_id,
-        Some(&descriptor.model_id),
-        Some(descriptor.reasoning_supported),
-        None,
-        Some(descriptor.context_size as i64),
-    );
-    core.events.publish(CoreEvent::JobProgress {
-        job_id: job.id,
-        run_id,
-        status: "running".into(),
-        detail: Some(format!("Running {}", job.job_type)),
-    });
-
-    let pctx = PipelineContext {
-        core: core.clone(),
-        job: job.clone(),
-        run_id,
-        descriptor,
-        workdir: (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir)),
-        interaction,
-        cancel: cancel.clone(),
-    };
-
-    let outcome = dispatch_pipeline(&pctx).await;
-
-    match outcome {
-        Ok(output) => {
-            if let Err(e) = output.persist(&core.db, run_id) {
-                log::warn!("jobs: failed to persist run {run_id} result: {e}");
-            }
-            finish_run(&core, &active, job.id, run_id, "succeeded", None).await;
-        }
-        Err(err) if cancel.is_cancelled() || err.contains("Cancelled") => {
-            finish_run(&core, &active, job.id, run_id, "cancelled", Some(&err)).await;
-        }
-        Err(err) => {
-            let scrubbed = core.redactor.redact(&err);
-            finish_run(&core, &active, job.id, run_id, "failed", Some(&scrubbed)).await;
-        }
+    async fn finish(&self, job_id: i64, run_id: i64, status: &str, error: Option<&str>) {
+        log_db_error(
+            "run end",
+            self.core
+                .db
+                .mark_run_finished(run_id, status, now_ms(), error),
+        );
+        self.active.lock_or_recover().remove(&run_id);
+        self.queue_changed.notify_waiters();
+        self.sync_keep_awake().await;
+        self.core.events.publish(CoreEvent::JobProgress {
+            job_id,
+            run_id,
+            status: status.to_string(),
+            detail: error.map(String::from),
+        });
     }
 }
 
-async fn finish_run(
-    core: &HaruspexCore,
-    active: &Mutex<HashMap<i64, ActiveEntry>>,
-    job_id: i64,
-    run_id: i64,
-    status: &str,
-    error: Option<&str>,
-) {
-    let finished_at = now_ms();
-    let _ = core
-        .db
-        .mark_run_finished(run_id, status, finished_at, error);
-    let any_remaining = {
-        let mut guard = active.lock_or_recover();
-        guard.remove(&run_id);
-        guard.values().any(|e| e.running)
-    };
-    if !any_remaining {
-        let _ = core.keep_awake.release().await;
+/// A run's bookkeeping write that failed must not stop the run, but it must
+/// not vanish either.
+fn log_db_error(what: &str, result: Result<(), String>) {
+    if let Err(e) = result {
+        log::warn!("jobs: {what} not saved: {e}");
     }
-    core.events.publish(CoreEvent::JobProgress {
-        job_id,
-        run_id,
-        status: status.to_string(),
-        detail: error.map(String::from),
-    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn entry(
+        run_id: i64,
+        job_id: i64,
+        dir: Option<&str>,
+        running: bool,
+        priority: u8,
+    ) -> ActiveEntry {
+        ActiveEntry {
+            job_id,
+            run_id,
+            job_type: "research".into(),
+            trigger: "manual".into(),
+            working_dir: dir.map(String::from),
+            started_at: 0,
+            cancel: CancellationToken::new(),
+            running,
+            priority,
+            holds_awake: true,
+        }
+    }
+
+    fn active(entries: Vec<ActiveEntry>) -> HashMap<i64, ActiveEntry> {
+        entries.into_iter().map(|e| (e.run_id, e)).collect()
+    }
+
+    #[test]
+    fn a_run_waits_for_its_own_job_and_its_own_folder() {
+        let runs = active(vec![
+            entry(1, 10, Some("/repo"), true, 0),
+            entry(2, 10, None, false, 0),
+            entry(3, 11, Some("/repo"), false, 0),
+            entry(4, 12, Some("/other"), false, 0),
+        ]);
+        assert!(!can_start_now(&runs, &runs[&2], false), "same job");
+        assert!(!can_start_now(&runs, &runs[&3], false), "same folder");
+        assert!(can_start_now(&runs, &runs[&4], false));
+    }
+
+    #[test]
+    fn one_at_a_time_runs_in_priority_then_queue_order() {
+        let runs = active(vec![
+            entry(1, 10, None, false, 3),
+            entry(2, 11, None, false, 0),
+            entry(3, 12, None, false, 0),
+        ]);
+        assert!(can_start_now(&runs, &runs[&2], true));
+        assert!(!can_start_now(&runs, &runs[&3], true), "run 2 is ahead");
+        assert!(!can_start_now(&runs, &runs[&1], true), "lower priority");
+
+        let busy = active(vec![
+            entry(1, 10, None, true, 3),
+            entry(2, 11, None, false, 0),
+        ]);
+        assert!(!can_start_now(&busy, &busy[&2], true));
+        assert!(can_start_now(&busy, &busy[&2], false));
+    }
+
+    #[test]
+    fn a_queued_run_of_higher_priority_goes_first_even_side_by_side() {
+        let runs = active(vec![
+            entry(1, 10, None, false, 0),
+            entry(2, 11, None, false, 3),
+        ]);
+        assert!(!can_start_now(&runs, &runs[&2], false));
+        assert!(can_start_now(&runs, &runs[&1], false));
+    }
+
+    #[test]
+    fn keep_awake_follows_the_setting() {
+        assert!(holds_awake(&Value::Null, "research"));
+        assert!(!holds_awake(&Value::Null, "news_digest"));
+        assert!(holds_awake(
+            &json!({ "jobKeepAwake": "all" }),
+            "news_digest"
+        ));
+        assert!(!holds_awake(
+            &json!({ "jobKeepAwake": "never" }),
+            "research"
+        ));
+    }
 }

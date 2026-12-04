@@ -173,6 +173,7 @@ export const defaults: AppSettings = {
 	ownerApiAccess: 'tokens',
 	ownerApiTrustedHosts: [],
 	ownerApiTrustedSettings: false,
+	ownerApiAllowShell: false,
 	peersEnabled: false,
 	peers: [],
 	refusedPeers: [],

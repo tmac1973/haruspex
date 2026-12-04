@@ -53,6 +53,15 @@ impl ToolDefinition {
 pub struct ToolExecContext {
     pub session_id: String,
     pub turn_id: String,
+    /// The kind of turn this call belongs to.
+    pub profile: ToolModeProfile,
+    /// The Shell tab terminal this turn drives, when it drives one.
+    pub pty_session: Option<u32>,
+    /// The turn is deep research: a search asks for more results.
+    pub deep_research: bool,
+    /// The turn only reads: it has no file-writing tools, and every command
+    /// it runs is checked with the user first.
+    pub read_only: bool,
     pub workdir: Option<PathBuf>,
     pub db: Option<Arc<Database>>,
     pub bus: EventBus,
@@ -82,6 +91,110 @@ pub trait NativeTool: Send + Sync {
     fn definition(&self) -> ToolDefinition;
     fn meta(&self) -> ToolMeta;
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput;
+}
+
+/// Host-supplied bridge exposing connected MCP server tools (`mcp__<server>__<tool>`)
+/// to `haruspex-core` agent turns without coupling `haruspex-core` to Tauri or `rmcp`.
+#[async_trait]
+pub trait McpToolBridge: Send + Sync {
+    /// Synchronously return the cached tool definitions for all currently connected MCP servers.
+    fn list_tools_sync(&self) -> Vec<ToolDefinition>;
+    /// Invoke a prefixed MCP tool (`mcp__<server>__<tool>`).
+    async fn call_tool(&self, prefixed_name: &str, args: Value) -> ToolOutput;
+}
+
+/// Host-supplied bridge for executing a shell command inside a live interactive PTY
+/// so the user watches the command and its output in real time inside the Shell terminal.
+#[async_trait]
+pub trait ShellPtyExecutor: Send + Sync {
+    async fn run_in_pty(
+        &self,
+        pty_session_id: u32,
+        command: &str,
+        cancel: CancellationToken,
+    ) -> Result<String, String>;
+}
+
+/// How one `run_command` ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandOutcome {
+    pub stdout: String,
+    pub stderr: String,
+    /// `None` when a signal ended the process.
+    pub exit_code: Option<i32>,
+    /// The timeout or a cancel ended it.
+    pub killed: bool,
+    pub duration_ms: u32,
+    /// The kernel ended it for going over its memory limit.
+    pub out_of_memory: bool,
+}
+
+/// How a command is confined (the host's `command_sandbox`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandSandbox {
+    /// No network but localhost, a scrubbed environment, no local sockets
+    /// or credential files.
+    NoNetwork,
+}
+
+/// Whether [`CommandSandbox::NoNetwork`] works on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxProbe {
+    pub available: bool,
+    /// Why not, in a sentence; `None` when it is available.
+    pub reason: Option<String>,
+}
+
+/// What `run_command` needs from the computer it runs on, outside a terminal.
+#[async_trait]
+pub trait CommandHost: Send + Sync {
+    /// The app's own folders and local services, which a project's commands
+    /// leave alone (see `tools::native::boundary`).
+    fn protected_targets(&self) -> crate::tools::native::boundary::ProtectedTargets;
+
+    /// Run `command` in a fresh shell in `cwd` until it ends, `timeout_secs`
+    /// pass, or `cancel` fires. Every process it started stops with it.
+    async fn run(
+        &self,
+        command: &str,
+        cwd: &std::path::Path,
+        timeout_secs: u64,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String>;
+
+    /// Whether this host can run a command in [`CommandSandbox::NoNetwork`].
+    async fn sandbox_probe(&self) -> SandboxProbe {
+        SandboxProbe {
+            available: false,
+            reason: Some("this host has no command sandbox".into()),
+        }
+    }
+
+    /// [`Self::run`], inside `sandbox` when one is given. A host with no
+    /// sandbox refuses such a command; it never runs it unconfined.
+    async fn run_sandboxed(
+        &self,
+        command: &str,
+        cwd: &std::path::Path,
+        timeout_secs: u64,
+        sandbox: Option<CommandSandbox>,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        match sandbox {
+            None => self.run(command, cwd, timeout_secs, cancel).await,
+            Some(_) => Err("this host has no command sandbox".into()),
+        }
+    }
+}
+
+/// Host-supplied bridge exposing Rust-owned host tools (PDFium/DOCX/XLSX,
+/// CalDAV/CardDAV, camera, video/whisper/voices, interactive shell/background
+/// commands/tasks, 3D/delegate) headlessly to `haruspex-core` without coupling
+/// `haruspex-core` to Tauri.
+#[async_trait]
+pub trait HostToolBridge: Send + Sync {
+    fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)>;
+    async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> Option<ToolOutput>;
 }
 
 /// Mode profile controlling which tool families are offered on a turn.
@@ -120,16 +233,60 @@ impl Default for ToolPolicy {
     }
 }
 
-/// Central registry of native Rust tools and external tool schemas.
+/// Central registry of native Rust tools, external tool schemas, and optional MCP/PTY/host bridges.
 #[derive(Default)]
 pub struct ToolRegistry {
     native: BTreeMap<String, Arc<dyn NativeTool>>,
     external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
+    mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
+    shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
+    command_host: std::sync::RwLock<Option<Arc<dyn CommandHost>>>,
+    host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn set_host_bridge(&self, bridge: Arc<dyn HostToolBridge>) {
+        if let Ok(mut guard) = self.host_tools.write() {
+            *guard = Some(bridge);
+        }
+    }
+
+    fn host_bridge(&self) -> Option<Arc<dyn HostToolBridge>> {
+        self.host_tools.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_mcp_bridge(&self, bridge: Arc<dyn McpToolBridge>) {
+        if let Ok(mut guard) = self.mcp.write() {
+            *guard = Some(bridge);
+        }
+    }
+
+    pub fn set_shell_pty_executor(&self, exec: Arc<dyn ShellPtyExecutor>) {
+        if let Ok(mut guard) = self.shell_pty.write() {
+            *guard = Some(exec);
+        }
+    }
+
+    pub fn shell_pty_executor(&self) -> Option<Arc<dyn ShellPtyExecutor>> {
+        self.shell_pty.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_command_host(&self, host: Arc<dyn CommandHost>) {
+        if let Ok(mut guard) = self.command_host.write() {
+            *guard = Some(host);
+        }
+    }
+
+    pub fn command_host(&self) -> Option<Arc<dyn CommandHost>> {
+        self.command_host.read().ok().and_then(|g| g.clone())
+    }
+
+    fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
+        self.mcp.read().ok().and_then(|g| g.clone())
     }
 
     pub fn register_native(&mut self, tool: Arc<dyn NativeTool>) {
@@ -143,6 +300,15 @@ impl ToolRegistry {
 
     pub fn get_native(&self, name: &str) -> Option<Arc<dyn NativeTool>> {
         self.native.get(name).cloned()
+    }
+
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.native.contains_key(name)
+            || self.external_schemas.contains_key(name)
+            || self
+                .host_bridge()
+                .map(|h| h.definitions().iter().any(|(_, m)| m.name == name))
+                .unwrap_or(false)
     }
 
     pub fn is_parallel_safe(&self, name: &str) -> bool {
@@ -167,6 +333,59 @@ impl ToolRegistry {
         names
     }
 
+    /// Metadata for a registered tool, wherever it is hosted.
+    fn meta_for(&self, name: &str) -> Option<ToolMeta> {
+        if let Some(tool) = self.native.get(name) {
+            return Some(tool.meta());
+        }
+        if let Some((_, meta)) = self.external_schemas.get(name) {
+            return Some(meta.clone());
+        }
+        self.host_bridge()?
+            .definitions()
+            .into_iter()
+            .find_map(|(_, meta)| (meta.name == name).then_some(meta))
+    }
+
+    /// True when a turn running under `profile` may execute `name`.
+    ///
+    /// This is the execution-side twin of [`Self::offered_definitions`]: a
+    /// model can name any tool it likes, so the loop has to refuse one that
+    /// its profile would never have been offered. Lean-tier deferral is not
+    /// applied here, because a deferred tool is reachable through `use_tool`.
+    /// A name nothing registered is let through for `execute` to report.
+    pub fn is_callable_in_profile(&self, name: &str, profile: ToolModeProfile) -> bool {
+        if name.starts_with(MCP_TOOL_PREFIX) {
+            return profile_allows_mcp(profile);
+        }
+        match self.meta_for(name) {
+            Some(meta) => profile_allows_family(profile, &meta.family),
+            None => true,
+        }
+    }
+
+    /// The names of every registered tool in one of `families`.
+    pub fn names_in_families(&self, families: &[&str]) -> HashSet<String> {
+        let in_families = |meta: &ToolMeta| families.contains(&meta.family.as_str());
+        let mut names: HashSet<String> = self
+            .native
+            .values()
+            .map(|tool| tool.meta())
+            .chain(self.external_schemas.values().map(|(_, meta)| meta.clone()))
+            .filter(|meta| in_families(meta))
+            .map(|meta| meta.name)
+            .collect();
+        if let Some(host) = self.host_bridge() {
+            names.extend(
+                host.definitions()
+                    .into_iter()
+                    .filter(|(_, meta)| in_families(meta))
+                    .map(|(_, meta)| meta.name),
+            );
+        }
+        names
+    }
+
     /// Return the schemas offered directly to the model for `policy`.
     /// Deferred tools on `SmallLean` (whose family isn't yet loaded) are omitted
     /// from the direct tool list and reachable via `load_tools` / `use_tool`.
@@ -174,14 +393,37 @@ impl ToolRegistry {
         let mut out = Vec::new();
         for tool in self.native.values() {
             let meta = tool.meta();
-            if self.is_directly_offered(&meta, policy, false) {
+            if self.is_directly_offered(&meta, policy) {
                 out.push(tool.definition());
+            }
+        }
+        if let Some(host) = self.host_bridge() {
+            for (def, meta) in host.definitions() {
+                if self.is_directly_offered(&meta, policy) {
+                    out.push(def);
+                }
             }
         }
         if policy.external_available {
             for (def, meta) in self.external_schemas.values() {
-                if self.is_directly_offered(meta, policy, true) {
+                if self.is_directly_offered(meta, policy) {
                     out.push(def.clone());
+                }
+            }
+        }
+        // One schema a name: a tool the host can run with no window is also
+        // one the window answers while it is there.
+        let mut seen = HashSet::new();
+        out.retain(|def: &ToolDefinition| seen.insert(def.function.name.clone()));
+        if profile_allows_mcp(policy.profile) {
+            if let Some(mcp) = self.mcp_bridge() {
+                for def in mcp.list_tools_sync() {
+                    if let Some(allow) = &policy.allowlist {
+                        if !allow.contains(&def.function.name) {
+                            continue;
+                        }
+                    }
+                    out.push(def);
                 }
             }
         }
@@ -198,6 +440,13 @@ impl ToolRegistry {
         for tool in self.native.values() {
             if tool.meta().family == family {
                 out.push(tool.definition());
+            }
+        }
+        if let Some(host) = self.host_bridge() {
+            for (def, meta) in host.definitions() {
+                if meta.family == family {
+                    out.push(def);
+                }
             }
         }
         if external_available {
@@ -219,6 +468,13 @@ impl ToolRegistry {
                 map.entry(meta.family).or_insert(meta.covering_skill);
             }
         }
+        if let Some(host) = self.host_bridge() {
+            for (_, meta) in host.definitions() {
+                if meta.deferred_on_lean {
+                    map.entry(meta.family).or_insert(meta.covering_skill);
+                }
+            }
+        }
         for (_, meta) in self.external_schemas.values() {
             if meta.deferred_on_lean {
                 map.entry(meta.family.clone())
@@ -231,20 +487,76 @@ impl ToolRegistry {
     /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
     /// scrubbing any leaked secrets from the output via `ctx.redactor`.
     pub async fn execute(&self, name: &str, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let mut output = if let Some(tool) = self.native.get(name) {
+        // A tool the Desktop WebView hosts for this turn runs there, even when
+        // Rust has one of the same name: on Desktop the WebView's is the one
+        // the user's settings, approvals and windows belong to, and Rust's is
+        // what a turn with no WebView falls back to.
+        let hosted = ctx.external.as_ref().filter(|ext| ext.hosts(name));
+        let mut output = if let Some(ext) = hosted {
+            forward_to_external(ext.as_ref(), name, args, ctx).await
+        } else if name == "run_command" {
+            crate::tools::native::interaction::execute_shell_command(
+                args,
+                ctx,
+                self.shell_pty_executor(),
+                self.command_host(),
+            )
+            .await
+        } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
-        } else if let Some(ext) = &ctx.external {
-            if ext.supports(name) {
-                match ext
-                    .execute(&ctx.session_id, name, args, ctx.cancel.clone())
-                    .await
-                {
-                    Ok(out) => out,
+        } else if name.starts_with(MCP_TOOL_PREFIX) {
+            if let Some(mcp) = self.mcp_bridge() {
+                let parts: Vec<&str> = name.splitn(3, "__").collect();
+                let server_id = parts.get(1).copied().unwrap_or("mcp");
+                let tool_name = parts.get(2).copied().unwrap_or(name);
+                let approval = ctx
+                    .interaction
+                    .request_approval(
+                        crate::tools::delegates::ApprovalRequest {
+                            session_id: ctx.session_id.clone(),
+                            kind: "mcp".into(),
+                            title: format!("MCP tool: {server_id}/{tool_name}"),
+                            detail: format!("Run MCP tool '{tool_name}' on server '{server_id}'"),
+                            payload: serde_json::json!({
+                                "serverId": server_id,
+                                "serverLabel": server_id,
+                                "toolName": tool_name,
+                                "args": args,
+                            }),
+                        },
+                        ctx.cancel.clone(),
+                    )
+                    .await;
+                match approval {
+                    Ok(crate::tools::delegates::ApprovalDecision::Approved) => {
+                        mcp.call_tool(name, args).await
+                    }
+                    Ok(crate::tools::delegates::ApprovalDecision::Denied { reason }) => {
+                        ToolOutput::err(format!(
+                            "The user declined to run MCP tool '{name}' ({})",
+                            reason.unwrap_or_else(|| "denied".into())
+                        ))
+                    }
+                    Ok(crate::tools::delegates::ApprovalDecision::TimedOut) => {
+                        ToolOutput::err(format!("Error: MCP tool '{name}' approval timed out"))
+                    }
                     Err(e) => ToolOutput::err(format!("Error: {e}")),
                 }
             } else {
-                ToolOutput::err(format!("Error: Unknown tool '{name}'"))
+                ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'"))
             }
+        } else if let Some(host_out) = match self.host_bridge() {
+            Some(host) => host.execute(name, args.clone(), ctx).await,
+            None => None,
+        } {
+            host_out
+        } else if let Some(ext) = ctx.external.as_ref().filter(|ext| ext.supports(name)) {
+            forward_to_external(ext.as_ref(), name, args, ctx).await
+        } else if self.external_schemas.contains_key(name) {
+            // Registered, and hosted by the Desktop window, which is not there.
+            ToolOutput::err(format!(
+                "Error: '{name}' runs in the Haruspex window, which is not open."
+            ))
         } else {
             ToolOutput::err(format!("Error: Unknown tool '{name}'"))
         };
@@ -254,15 +566,13 @@ impl ToolRegistry {
         output
     }
 
-    fn is_directly_offered(&self, meta: &ToolMeta, policy: &ToolPolicy, _is_ext: bool) -> bool {
+    fn is_directly_offered(&self, meta: &ToolMeta, policy: &ToolPolicy) -> bool {
         if let Some(allow) = &policy.allowlist {
             if !allow.contains(&meta.name) {
                 return false;
             }
         }
-        if policy.profile == ToolModeProfile::Guest
-            && !matches!(meta.family.as_str(), "web" | "docs" | "core" | "deferred")
-        {
+        if !profile_allows_family(policy.profile, &meta.family) {
             return false;
         }
         if policy.tier == ModelCapabilityTier::SmallLean
@@ -275,83 +585,217 @@ impl ToolRegistry {
     }
 }
 
-/// Register the standard external WebView-hosted tool schemas (`run_python`, etc.).
+/// Prefix of every tool a connected MCP server contributes (`mcp__<server>__<tool>`).
+pub const MCP_TOOL_PREFIX: &str = "mcp__";
+
+/// Which tool families a profile may use at all. Guests get the read-only
+/// research families; Chat and Job turns never get the terminal.
+fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
+    match profile {
+        ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
+        ToolModeProfile::Chat | ToolModeProfile::Job => family != "shell",
+        ToolModeProfile::Code | ToolModeProfile::Shell => true,
+    }
+}
+
+/// MCP tools run only in the interactive owner profiles.
+fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
+    matches!(
+        profile,
+        ToolModeProfile::Chat | ToolModeProfile::Code | ToolModeProfile::Shell
+    )
+}
+
+/// The argument a forwarded call carries its turn's working folder under. The
+/// WebView takes it back out before the tool sees its arguments.
+pub const FORWARDED_WORKDIR_ARG: &str = "__haruspex_workdir";
+
+/// Run `name` in the Desktop WebView through `ext`, telling it the turn's
+/// working folder: a turn the WebView did not start (a remote one, a job)
+/// has no other way to say where its files go.
+pub async fn forward_to_external(
+    ext: &dyn ExternalToolDelegate,
+    name: &str,
+    mut args: Value,
+    ctx: &ToolExecContext,
+) -> ToolOutput {
+    if let (Some(dir), Some(map)) = (&ctx.workdir, args.as_object_mut()) {
+        map.insert(
+            FORWARDED_WORKDIR_ARG.into(),
+            Value::String(dir.to_string_lossy().into_owned()),
+        );
+    }
+    match ext
+        .execute(&ctx.session_id, name, args, ctx.cancel.clone())
+        .await
+    {
+        Ok(out) => out,
+        // A tool's own failure already reads "Error: ...".
+        Err(e) if e.trim_start().starts_with("Error:") => ToolOutput::err(e),
+        Err(e) => ToolOutput::err(format!("Error: {e}")),
+    }
+}
+
+/// Register the standard Desktop-only external WebView-hosted tool schemas
+/// (`fs_write_document`, `fs_write_spreadsheet`, `fs_write_slides`).
 pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
     registry.register_external_schema(
         ToolDefinition::function(
-            "run_python",
-            "Execute Python code in the local Pyodide sandbox and return stdout/stderr and charts.",
+            "fs_write_document",
+            "Create a Word (.docx), PDF (.pdf), or LibreOffice (.odt) document from markdown. The path's extension picks the format; use .odt only when asked.",
             json!({
                 "type": "object",
                 "properties": {
-                    "code": { "type": "string", "description": "Python source code to execute" }
+                    "path": { "type": "string", "description": "Relative path ending in .docx, .pdf, or .odt." },
+                    "content": { "type": "string", "description": "Full document as markdown (# / ## / ### headings, paragraphs, tables, lists, code, bold/italic, links, images)." },
+                    "page_size": { "type": "string", "enum": ["letter", "a4", "legal"], "description": "Optional page size." },
+                    "style": { "type": "string", "enum": ["plain", "report", "letter"], "description": "Document style: plain (default), report (blue headings), or letter (wide margins)." },
+                    "title": { "type": "string", "description": "Optional title printed at the top." },
+                    "toc": { "type": "boolean", "description": "Include a table of contents page." }
                 },
-                "required": ["code"]
+                "required": ["path", "content"]
             }),
         ),
         ToolMeta {
-            name: "run_python".into(),
-            family: "python".into(),
+            name: "fs_write_document".into(),
+            family: "documents".into(),
             deferred_on_lean: false,
             covering_skill: None,
             parallel_safe: false,
         },
     );
+
     registry.register_external_schema(
         ToolDefinition::function(
-            "reset_python",
-            "Reset the local Pyodide sandbox interpreter state.",
-            json!({ "type": "object", "properties": {} }),
+            "fs_write_spreadsheet",
+            "Create an Excel (.xlsx) or LibreOffice (.ods) spreadsheet from structured sheet rows. The path's extension picks the format.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path ending in .xlsx or .ods." },
+                    "sheets": {
+                        "type": "array",
+                        "description": "Sheets to write, each with a name and 2D array of cell rows.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "rows": { "type": "array", "items": { "type": "array" } }
+                            },
+                            "required": ["name", "rows"]
+                        }
+                    }
+                },
+                "required": ["path", "sheets"]
+            }),
         ),
         ToolMeta {
-            name: "reset_python".into(),
-            family: "python".into(),
+            name: "fs_write_spreadsheet".into(),
+            family: "documents".into(),
             deferred_on_lean: true,
             covering_skill: None,
             parallel_safe: false,
         },
     );
-    for (name, desc, skill) in [
-        (
-            "build_pptx",
-            "Build a PowerPoint (.pptx) presentation from a slide spec.",
-            Some("slides"),
+
+    registry.register_external_schema(
+        ToolDefinition::function(
+            "fs_write_slides",
+            "Create a PowerPoint (.pptx) or LibreOffice (.odp) slide deck from structured slides. The path's extension picks the format.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path ending in .pptx or .odp." },
+                    "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+                    "theme": { "type": "string", "enum": ["light", "dark", "bold", "warm", "calm"] },
+                    "slides": {
+                        "type": "array",
+                        "description": "Ordered slides with title, subtitle, layout, bullets, table, chart, or image.",
+                        "items": { "type": "object" }
+                    }
+                },
+                "required": ["path", "slides"]
+            }),
         ),
-        (
-            "build_docx",
-            "Build a Word (.docx) document from structured blocks.",
-            Some("documents"),
-        ),
-        (
-            "build_odt",
-            "Build an OpenDocument (.odt) text document from structured blocks.",
-            Some("documents"),
-        ),
-        (
-            "render_3d_preview",
-            "Render a Three.js 3D preview image of a scene or model.",
-            Some("3d-models"),
-        ),
-    ] {
-        registry.register_external_schema(
-            ToolDefinition::function(
-                name,
-                desc,
-                json!({
-                    "type": "object",
-                    "properties": {
-                        "spec": { "type": "object", "description": "Structured builder specification" }
-                    },
-                    "required": ["spec"]
-                }),
-            ),
-            ToolMeta {
-                name: name.into(),
-                family: "office-3d".into(),
-                deferred_on_lean: true,
-                covering_skill: skill.map(String::from),
-                parallel_safe: false,
-            },
-        );
+        ToolMeta {
+            name: "fs_write_slides".into(),
+            family: "documents".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::EXTERNAL_TOOL_NAMES;
+
+    /// The names the WebView delegate answers to and the schemas registered
+    /// for them are two lists: every current name needs a schema, or the
+    /// model is never told the tool exists, and every schema needs a name, or
+    /// the call has nowhere to go. `build_*` are retired names, kept callable
+    /// and never offered.
+    #[test]
+    fn every_external_tool_has_a_schema_and_every_schema_a_tool() {
+        let mut registry = ToolRegistry::new();
+        register_default_external_schemas(&mut registry);
+        let mut registered: Vec<&str> = registry
+            .external_schemas
+            .keys()
+            .map(String::as_str)
+            .collect();
+        registered.sort_unstable();
+        let mut current: Vec<&str> = EXTERNAL_TOOL_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("build_"))
+            .collect();
+        current.sort_unstable();
+        assert_eq!(registered, current);
+    }
+
+    /// A host that can make speech itself, as the app does with no window.
+    struct SpeechHost;
+
+    #[async_trait]
+    impl HostToolBridge for SpeechHost {
+        fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+            crate::tools::native::media_gen::generation_tool("generate_speech")
+                .into_iter()
+                .collect()
+        }
+
+        async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_tool_the_host_and_the_window_both_run_is_offered_once() {
+        let mut registry = ToolRegistry::new();
+        crate::tools::native::media_gen::register_media_tools(&mut registry, std::env::temp_dir());
+        registry.set_host_bridge(Arc::new(SpeechHost));
+        let offered = |external_available: bool| {
+            let policy = ToolPolicy {
+                profile: ToolModeProfile::Chat,
+                external_available,
+                ..ToolPolicy::default()
+            };
+            let names: Vec<String> = registry
+                .offered_definitions(&policy)
+                .into_iter()
+                .map(|def| def.function.name)
+                .collect();
+            (
+                names.iter().filter(|n| *n == "generate_speech").count(),
+                names.iter().any(|n| n == "generate_image"),
+            )
+        };
+        // No window: the host's speech, and no pictures.
+        assert_eq!(offered(false), (1, false));
+        // A window: one schema for speech still, and the window's pictures.
+        assert_eq!(offered(true), (1, true));
     }
 }

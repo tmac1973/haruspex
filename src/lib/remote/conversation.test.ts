@@ -18,7 +18,7 @@ vi.mock('#lib/agent/contextBudget.ts', () => ({
 	getTokenCalibration: mocks.getTokenCalibration
 }));
 
-import { conversationIdFor, prepareHistory, titleFor } from '#lib/remote/conversation.ts';
+import { prepareHistory } from '#lib/remote/conversation.ts';
 
 function history(turns: number): ChatMessage[] {
 	return Array.from({ length: turns * 2 }, (_, i) => ({
@@ -30,36 +30,6 @@ function history(turns: number): ChatMessage[] {
 beforeEach(() => {
 	mocks.compactConversation.mockReset();
 	mocks.shouldCompact.mockReset().mockReturnValue(false);
-});
-
-describe('where a guest’s conversation lives', () => {
-	it('derives the id from the session so a reload continues it', () => {
-		// Not random: the same guest coming back — even after the host
-		// restarted Haruspex — must land in their own thread, not a new one.
-		expect(conversationIdFor('abc123')).toBe(conversationIdFor('abc123'));
-		expect(conversationIdFor('abc123')).not.toBe(conversationIdFor('def456'));
-	});
-
-	it('names it after the first thing asked, like any other conversation', () => {
-		// A sidebar of rows all reading "Remote — Dave" says nothing about any
-		// of them.
-		expect(titleFor('Dave', 'what is a haruspex?')).toBe('Dave: what is a haruspex?');
-		expect(titleFor(null, 'what is a haruspex?')).toBe('Guest: what is a haruspex?');
-		expect(titleFor('Dave', '')).toBe('Dave: new chat');
-	});
-
-	it('keeps titles to a sidebar’s width', () => {
-		const long = 'a'.repeat(200);
-		expect(titleFor('Dave', long)).toBe(`Dave: ${'a'.repeat(50)}`);
-		expect(titleFor('Dave', 'line one\nline two')).toBe('Dave: line one line two');
-	});
-
-	it('does not let a guest’s name break the title', () => {
-		expect(titleFor('  Dave  ', 'hi')).toBe('Dave: hi');
-		expect(titleFor('Da\nve', 'hi')).toBe('Da ve: hi');
-		expect(titleFor('x'.repeat(200), 'hi')).toBe(`${'x'.repeat(40)}: hi`);
-		expect(titleFor('   ', 'hi')).toBe('Guest: hi');
-	});
 });
 
 describe('keeping a long session inside the window', () => {

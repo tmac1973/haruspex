@@ -52,9 +52,12 @@ const tauriCore = mockTauriCore();
 export const mocks = {
 	runEphemeralTurn: vi.fn(),
 	getJob: vi.fn(),
+	getJobs: vi.fn((): unknown[] => []),
 	createJob: vi.fn(),
 	updateJob: vi.fn(async () => true),
 	createJobRun: vi.fn(),
+	getJobRun: vi.fn(),
+	loadRunsForJob: vi.fn(async () => {}),
 	markRunStarted: vi.fn(),
 	markRunFinished: vi.fn(),
 	markRunStepStarted: vi.fn(),
@@ -195,9 +198,16 @@ export const mockModules = {
 	tauriCore: () => tauriCore,
 	runEphemeralTurn: () => ({ runEphemeralTurn: mocks.runEphemeralTurn }),
 	userQuestion: () => ({ askUserQuestion: mocks.askUserQuestion }),
-	jobs: () => ({ getJob: mocks.getJob, createJob: mocks.createJob, updateJob: mocks.updateJob }),
+	jobs: () => ({
+		getJob: mocks.getJob,
+		getJobs: mocks.getJobs,
+		createJob: mocks.createJob,
+		updateJob: mocks.updateJob
+	}),
 	jobRuns: () => ({
 		createJobRun: mocks.createJobRun,
+		getJobRun: mocks.getJobRun,
+		loadRunsForJob: mocks.loadRunsForJob,
 		markRunStarted: mocks.markRunStarted,
 		markRunFinished: mocks.markRunFinished,
 		markRunStepStarted: mocks.markRunStepStarted,
@@ -265,6 +275,9 @@ export function useRunnerFixtures() {
 		laneState.slots = {};
 		mocks.runEphemeralTurn.mockReset();
 		mocks.getJob.mockReset();
+		mocks.getJobs.mockReset().mockReturnValue([]);
+		mocks.getJobRun.mockReset().mockResolvedValue(null);
+		mocks.loadRunsForJob.mockReset().mockResolvedValue(undefined);
 		mocks.createJob.mockReset().mockResolvedValue(900);
 		mocks.updateJob.mockReset().mockResolvedValue(true);
 		mocks.createJobRun.mockReset();

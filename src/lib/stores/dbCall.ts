@@ -5,7 +5,7 @@
  * skeleton so the error-logging convention and the "refresh the cached list
  * after a mutation" step can't drift between stores.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import type { IpcCommand } from '#lib/ipc/commands.ts';
@@ -34,7 +34,7 @@ export async function dbQuery<T>(
 		// Match a bare `invoke(cmd)` for no-arg commands rather than passing an
 		// explicit `undefined` second argument.
 		const result =
-			opts.args === undefined ? await invoke<T>(opts.cmd) : await invoke<T>(opts.cmd, opts.args);
+			opts.args === undefined ? await callRpc<T>(opts.cmd) : await callRpc<T>(opts.cmd, opts.args);
 		await opts.onSuccess?.();
 		return result;
 	} catch (e) {
@@ -52,8 +52,8 @@ export async function dbMutate(
 	opts: DbCallBase & { onSuccess?: () => void | Promise<void> }
 ): Promise<boolean> {
 	try {
-		if (opts.args === undefined) await invoke(opts.cmd);
-		else await invoke(opts.cmd, opts.args);
+		if (opts.args === undefined) await callRpc(opts.cmd);
+		else await callRpc(opts.cmd, opts.args);
 		await opts.onSuccess?.();
 		return true;
 	} catch (e) {

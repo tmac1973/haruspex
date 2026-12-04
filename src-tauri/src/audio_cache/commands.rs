@@ -49,21 +49,41 @@ pub async fn audio_store_url(
     code_session_id: Option<String>,
 ) -> Result<StoredAudio, String> {
     let dir = cache_dir(&app)?;
-    let fetched = download(
-        crate::http_util::lan_client(),
-        &url,
-        api_key.as_deref().unwrap_or(""),
-        &dir,
-    )
-    .await?;
-    store_download(
+    store_url_in(
         &db,
         &dir,
-        fetched,
+        &url,
+        api_key.as_deref().unwrap_or(""),
         mime_hint.as_deref(),
         title,
         conversation_id.as_deref(),
         code_session_id.as_deref(),
+    )
+    .await
+}
+
+/// [`audio_store_url`], with the cache it stores in passed in, so a caller
+/// in Rust can be tested.
+#[allow(clippy::too_many_arguments)]
+pub async fn store_url_in(
+    db: &Database,
+    dir: &Path,
+    url: &str,
+    api_key: &str,
+    mime_hint: Option<&str>,
+    title: Option<String>,
+    conversation_id: Option<&str>,
+    code_session_id: Option<&str>,
+) -> Result<StoredAudio, String> {
+    let fetched = download(crate::http_util::lan_client(), url, api_key, dir).await?;
+    store_download(
+        db,
+        dir,
+        fetched,
+        mime_hint,
+        title,
+        conversation_id,
+        code_session_id,
     )
 }
 

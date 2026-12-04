@@ -6,6 +6,7 @@ pub(crate) mod kind;
 // `platform` and `wsl_distros` are also used by code_tools (WSL sessions).
 pub(crate) mod platform;
 mod pty;
+pub(crate) mod remote_bridge;
 mod session;
 mod winps;
 mod wsl;
@@ -22,28 +23,45 @@ use tauri::{AppHandle, Manager, State};
 
 pub(crate) use catalog::wsl_distros;
 use context::{read_recent_history, SessionContext};
-use integration::CapturedRegion;
+pub use integration::CapturedRegion;
 use session::Session;
 pub use session::SessionId;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ShellManager {
-    sessions: Mutex<HashMap<SessionId, Session>>,
-    next_id: AtomicU32,
+    sessions: std::sync::Arc<Mutex<HashMap<SessionId, Session>>>,
+    next_id: std::sync::Arc<AtomicU32>,
     /// Chat threads handed off across windows during shell-tab detach /
     /// re-attach, keyed by PTY session id. In-memory only (a detached chat
     /// survives the move but not an app restart) — see plan Phase 3.
-    chat_stash: Mutex<HashMap<SessionId, String>>,
+    chat_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
     /// Serialized terminal grid snapshot (xterm SerializeAddon output) handed
     /// off alongside the chat, so the adopting window repaints history cleanly
     /// rather than replaying the raw byte stream (which reflows badly at a
     /// different window width). Keyed by PTY session id; consumed once.
-    scrollback_stash: Mutex<HashMap<SessionId, String>>,
+    scrollback_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
 }
 
 impl ShellManager {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn write_input(&self, session_id: SessionId, data: &[u8]) -> Result<(), String> {
+        self.with_session(session_id, |s| s.write(data))
+    }
+
+    /// The session's most recent command: the one still running if there is
+    /// one, else the last to finish. `None` before anything has run.
+    pub fn last_region(&self, session_id: SessionId) -> Result<Option<CapturedRegion>, String> {
+        self.with_session(session_id, |s| {
+            Ok(s.capture_recent_commands_with_pending(1, 0).pop())
+        })
+    }
+
+    /// How many commands the session has finished since it started.
+    pub fn completed_total(&self, session_id: SessionId) -> Result<u64, String> {
+        self.with_session(session_id, |s| Ok(s.completed_command_total()))
     }
 
     fn alloc_id(&self) -> SessionId {

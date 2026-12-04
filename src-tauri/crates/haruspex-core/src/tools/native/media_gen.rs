@@ -1,0 +1,423 @@
+//! Making pictures, music, speech and video, and saving what was made.
+//!
+//! The eight generation tools run in the Desktop window, which holds the
+//! backends (ComfyUI graphs, the bundled image engine, job polling, progress
+//! cards). Core has no implementation of them, so they are registered as
+//! schemas the window answers: offered while a window is attached, and
+//! switched off with their backend (see `tools::settings_gates`). A turn with
+//! no window, in the tray or on a server, is not offered them.
+//!
+//! `save_generated` copies something already made into the working folder,
+//! which needs no window.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+
+use crate::tools::delegates::ToolOutput;
+use crate::tools::registry::{
+    forward_to_external, NativeTool, ToolDefinition, ToolExecContext, ToolMeta, ToolRegistry,
+};
+
+/// The family every tool here belongs to.
+const FAMILY: &str = "media";
+
+fn media_tool(
+    name: &str,
+    description: &str,
+    parameters: Value,
+    deferred_on_lean: bool,
+) -> (ToolDefinition, ToolMeta) {
+    (
+        ToolDefinition::function(name, description, parameters),
+        ToolMeta {
+            name: name.into(),
+            family: FAMILY.into(),
+            deferred_on_lean,
+            covering_skill: None,
+            parallel_safe: false,
+        },
+    )
+}
+
+/// The Kokoro voices `generate_speech` may use: the ids of `TTS_VOICES` in
+/// `src/lib/audio/voices.ts`, which a test here reads to keep the two the same.
+pub const KOKORO_VOICES: &[&str] = &[
+    "af_heart",
+    "af_sky",
+    "af_nicole",
+    "af_bella",
+    "af_nova",
+    "af_sarah",
+    "af_alloy",
+    "af_river",
+    "am_adam",
+    "am_michael",
+    "am_echo",
+    "am_eric",
+    "am_liam",
+    "ef_dora",
+    "em_alex",
+];
+
+/// The most characters one `generate_speech` call speaks: about 15 minutes,
+/// under the audio cache's 50 MB a file.
+pub const SPEECH_MAX_CHARS: usize = 12_000;
+
+/// The most `lines` one `generate_speech` call speaks.
+pub const SPEECH_MAX_LINES: usize = 40;
+
+/// One generation tool's schema and metadata, by name: what the model is
+/// shown whether the Desktop window or the host runs the call.
+pub fn generation_tool(name: &str) -> Option<(ToolDefinition, ToolMeta)> {
+    generation_tools()
+        .into_iter()
+        .find(|(_, meta)| meta.name == name)
+}
+
+/// The generation tools, as the window's schemas for them read.
+fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
+    vec![
+        media_tool(
+            "generate_image",
+            "Generate a picture from a description using the image generation backend configured in Settings -> Image. Use when the user asks you to draw, paint, illustrate, or generate an image.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "What to draw: subject, setting, style." },
+                    "shape": { "type": "string", "enum": ["square", "landscape", "portrait"], "description": "Aspect shape. Default square." },
+                    "transparent": { "type": "boolean", "description": "Transparent background for isolated objects. Default false." },
+                    "path": { "type": "string", "description": "Optional relative path in the working folder ending in .png." },
+                    "overwrite": { "type": "boolean", "description": "Replace existing file. Default false." },
+                    "background": { "type": "boolean", "description": "Run in background and deliver via notification." },
+                    "model": { "type": "string", "description": "Optional configured image model name." }
+                },
+                "required": ["prompt"]
+            }),
+            false,
+        ),
+        media_tool(
+            "edit_image",
+            "Edit an existing image from this conversation or working folder using the configured image generation backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "prompt": { "type": "string", "description": "Describe the edit to make." },
+                    "path": { "type": "string", "description": "Optional relative path to save the edited .png." },
+                    "overwrite": { "type": "boolean" },
+                    "model": { "type": "string" }
+                },
+                "required": ["image", "prompt"]
+            }),
+            true,
+        ),
+        media_tool(
+            "upscale_image",
+            "Upscale an existing image from this conversation or working folder to higher resolution.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
+                    "scale": { "type": "integer", "enum": [2, 4], "description": "Upscale factor (2 or 4)." },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["image"]
+            }),
+            true,
+        ),
+        media_tool(
+            "generate_music",
+            "Make a song or instrumental from a description, with the music generation set up in Settings → Music generation. Takes a minute or more. Use it when the user asks for music, a song or a soundtrack.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "caption": { "type": "string", "description": "Genre, mood, instruments and tempo feel, as comma-separated tags." },
+                    "lyrics": { "type": "string", "description": "Song lyrics with [verse]/[chorus] section tags. Every line is sung, so no stage directions. Omit for an instrumental." },
+                    "instrumental": { "type": "boolean", "description": "No vocals. Default: true without lyrics." },
+                    "duration_seconds": { "type": "number", "description": "Length, 5 to 240. Default from Settings → Music generation." },
+                    "bpm": { "type": "integer", "description": "Tempo, 40 to 220. Omit to let it choose." },
+                    "key": { "type": "string", "description": "Key, e.g. \"C major\". Omit to let it choose." },
+                    "language": { "type": "string", "description": "ISO code of the lyrics, e.g. \"en\"." },
+                    "time_signature": { "type": "string", "enum": ["2/4", "3/4", "4/4", "6/8"], "description": "Omit to let it choose." },
+                    "seed": { "type": "integer", "description": "Reuse the seed of an earlier song to change one thing and keep the rest. Omit for a new one." },
+                    "format": { "type": "string", "enum": ["mp3", "wav"], "description": "Default mp3." },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .mp3 or .wav." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "style_reference": { "type": "string", "description": "A song whose sound (voice, timbre) to borrow: \"attached\" for audio the user attached, a haruspex-audio:// URL from this conversation, or an audio file in the working folder. For just a voice, pass vocals that edit_music extract_instrument pulled out." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for several songs or a long one. The answer says it started, and the song arrives later as a notification. Default false." }
+                },
+                "required": ["caption"]
+            }),
+            false,
+        ),
+        media_tool(
+            "edit_music",
+            "Edit, repaint, cover, or extract stems from an existing song using the configured music backend.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string", "description": "Audio source: 'attached', a haruspex-audio:// URL, or a file path." },
+                    "action": { "type": "string", "description": "Edit operation (e.g. cover, repaint, extract_instrument, add_instrument)." },
+                    "caption": { "type": "string" },
+                    "lyrics": { "type": "string" },
+                    "title": { "type": "string" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["source", "action"]
+            }),
+            true,
+        ),
+        media_tool(
+            "generate_speech",
+            "Speak text aloud into an audio file, with a voice on this computer: a voiceover, narration, or lines for a game. Write the text to be heard: plain sentences, numbers and abbreviations as they are said, no markdown.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": format!("What to say, up to {SPEECH_MAX_CHARS} characters. Leave it out when you give lines.")
+                    },
+                    "lines": {
+                        "type": "array",
+                        "description": format!("Instead of text: up to {SPEECH_MAX_LINES} lines, each spoken into its own file in its own voice, such as a scene's character lines for a game."),
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "text": { "type": "string", "description": "What this line says." },
+                                "voice": { "type": "string", "description": "Its voice; default the call's \"voice\"." },
+                                "speed": { "type": "number", "description": "Its speed; default the call's \"speed\"." },
+                                "title": { "type": "string", "description": "A short title; default the file name." },
+                                "path": { "type": "string", "description": "Save it here, in the working folder, ending .wav." }
+                            },
+                            "required": ["text"]
+                        }
+                    },
+                    "voice": {
+                        "type": "string",
+                        "description": format!("With Kokoro: {} (af_/am_ American female/male, ef_/em_ European; default from Settings → Audio). With a llama.cpp speech server: a saved voice's name, or leave it out for the model's own voice.", KOKORO_VOICES.join(", "))
+                    },
+                    "speed": { "type": "number", "description": "0.5 to 2; 1 is normal." },
+                    "seed": {
+                        "type": "integer",
+                        "description": "llama.cpp server only: a different seed makes another take. The same seed does not make the same take again, so keep a take you like."
+                    },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .wav." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." }
+                },
+                "required": []
+            }),
+            false,
+        ),
+        media_tool(
+            "generate_video",
+            "Make a short video clip from a description (and optional start/end/reference images or speech audio) using Settings -> Video generation.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": "What happens in the clip: subject, action, camera, and style." },
+                    "negative_prompt": { "type": "string" },
+                    "seconds": { "type": "number" },
+                    "orientation": { "type": "string", "enum": ["landscape", "portrait"] },
+                    "start_image": { "type": "string" },
+                    "end_image": { "type": "string" },
+                    "reference_images": { "type": "array", "items": { "type": "string" } },
+                    "audio": { "type": "string" },
+                    "sound": { "type": "boolean" },
+                    "model": { "type": "string" },
+                    "seed": { "type": "integer" },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["prompt"]
+            }),
+            false,
+        ),
+        media_tool(
+            "upscale_video",
+            "Upscale an existing generated video clip to higher resolution.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "video": { "type": "string", "description": "Video source: haruspex-video:// URL or relative file path." },
+                    "path": { "type": "string" },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["video"]
+            }),
+            true,
+        ),
+    ]
+}
+
+/// Register the generation tools as window-hosted schemas, and
+/// `save_generated`, which reads the media caches under `data_dir`.
+pub fn register_media_tools(registry: &mut ToolRegistry, data_dir: PathBuf) {
+    for (definition, meta) in generation_tools() {
+        registry.register_external_schema(definition, meta);
+    }
+    registry.register_native(Arc::new(SaveGeneratedTool { data_dir }));
+}
+
+/// `save_generated`: copy a generated picture, song, clip or voice line from
+/// the app's cache into the working folder.
+pub struct SaveGeneratedTool {
+    data_dir: PathBuf,
+}
+
+impl SaveGeneratedTool {
+    fn execute_save_generated(&self, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(url) = args.get("url").and_then(Value::as_str) else {
+            return ToolOutput::err("save_generated requires 'url'");
+        };
+        let Some(rel_path) = args.get("path").and_then(Value::as_str) else {
+            return ToolOutput::err("save_generated requires 'path'");
+        };
+        let Some(workdir) = ctx.workdir.as_deref() else {
+            return ToolOutput::err("save_generated requires a working directory to be selected.");
+        };
+        let (subdir, hash) = if let Some(h) = url
+            .strip_prefix("haruspex-img://localhost/")
+            .or_else(|| url.strip_prefix("/api/v1/media/images/"))
+            .or_else(|| url.strip_prefix("/api/v1/image/"))
+        {
+            ("images", h)
+        } else if let Some(h) = url
+            .strip_prefix("haruspex-audio://localhost/")
+            .or_else(|| url.strip_prefix("haruspex-video://localhost/"))
+            .or_else(|| url.strip_prefix("/api/v1/media/audio/"))
+            .or_else(|| url.strip_prefix("/api/v1/media/video/"))
+        {
+            ("audio", h)
+        } else {
+            return ToolOutput::err(
+                "url must be a haruspex-img://, haruspex-audio:// or haruspex-video:// URL from something made here.",
+            );
+        };
+        let clean_hash = hash.split(['?', '#']).next().unwrap_or(hash);
+        if clean_hash.is_empty()
+            || clean_hash.contains('/')
+            || clean_hash.contains('\\')
+            || clean_hash.contains("..")
+        {
+            return ToolOutput::err("Invalid generated media hash");
+        }
+        let cache_dir = self.data_dir.join(subdir);
+        let source = std::fs::read_dir(&cache_dir)
+            .ok()
+            .and_then(|rd| {
+                rd.flatten()
+                    .find(|e| e.file_name().to_string_lossy().starts_with(clean_hash))
+            })
+            .map(|e| e.path());
+        let Some(src_path) = source else {
+            return ToolOutput::err(format!("Cached generated asset '{clean_hash}' not found."));
+        };
+
+        // Resolve destination safely inside workdir.
+        let canon_wd = match std::fs::canonicalize(workdir) {
+            Ok(p) => p,
+            Err(e) => return ToolOutput::err(format!("Invalid working directory: {e}")),
+        };
+        let dest = canon_wd.join(rel_path);
+        if let Some(parent) = dest.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                return ToolOutput::err(format!("Failed creating parent directory: {e}"));
+            }
+            let canon_parent = match std::fs::canonicalize(parent) {
+                Ok(p) => p,
+                Err(e) => return ToolOutput::err(format!("Invalid destination path: {e}")),
+            };
+            if !canon_parent.starts_with(&canon_wd) {
+                return ToolOutput::err("Destination path escapes the working directory.");
+            }
+        }
+        match std::fs::copy(&src_path, &dest) {
+            Ok(bytes) => ToolOutput::ok(format!("Saved {bytes} bytes to {}", dest.display())),
+            Err(e) => ToolOutput::err(format!("Failed saving generated asset: {e}")),
+        }
+    }
+}
+
+#[async_trait]
+impl NativeTool for SaveGeneratedTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "save_generated",
+            "Save a previously generated image, audio, or video from this conversation into the working folder.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "The haruspex-img://, haruspex-audio://, or haruspex-video:// URL of something made here." },
+                    "path": { "type": "string", "description": "Destination relative path in the working folder (.png, .mp3, .wav, .webm)." },
+                    "overwrite": { "type": "boolean" }
+                },
+                "required": ["url", "path"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "save_generated".into(),
+            family: FAMILY.into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        // The window's own save asks before it replaces a file. Without a
+        // window, the copy below refuses nothing but a path outside the folder.
+        match ctx
+            .external
+            .as_ref()
+            .filter(|ext| ext.supports("save_generated"))
+        {
+            Some(ext) => forward_to_external(ext.as_ref(), "save_generated", args, ctx).await,
+            None => self.execute_save_generated(&args, ctx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kokoro_voices_are_the_pages() {
+        let page = include_str!("../../../../../../src/lib/audio/voices.ts");
+        let ids: Vec<&str> = page
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("{ id: '"))
+            .filter_map(|rest| rest.split('\'').next())
+            .collect();
+        assert_eq!(ids, KOKORO_VOICES);
+    }
+
+    #[test]
+    fn every_generation_tool_is_found_by_name() {
+        for name in [
+            "generate_image",
+            "edit_image",
+            "upscale_image",
+            "generate_music",
+            "edit_music",
+            "generate_speech",
+            "generate_video",
+            "upscale_video",
+        ] {
+            let (definition, meta) = generation_tool(name).expect(name);
+            assert_eq!(definition.function.name, name);
+            assert_eq!(meta.family, "media");
+        }
+        assert!(generation_tool("save_generated").is_none());
+    }
+}

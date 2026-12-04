@@ -424,12 +424,44 @@ pub async fn camera_alert_send(
         Ok(out)
     })
     .await?;
+    send_alert(&account, &mailboxes, &alert, pictures).await
+}
+
+/// Build and send one alert email; its Message-ID.
+async fn send_alert(
+    account: &EmailAccount,
+    mailboxes: &[lettre::message::Mailbox],
+    alert: &CameraAlert,
+    pictures: Vec<(String, Vec<u8>)>,
+) -> Result<String, String> {
     let date = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let sent = smtp_client::send_built(&account, |from, message_id| {
-        alert_mail::build(from, &mailboxes, &alert, pictures, message_id, &date)
+    let sent = smtp_client::send_built(account, |from, message_id| {
+        alert_mail::build(from, mailboxes, alert, pictures, message_id, &date)
     })
     .await?;
     Ok(sent.message_id)
+}
+
+/// `camera_alert_send` for a run with no window (a camera digest job in
+/// core): the same checks and the same email, with the pictures read from
+/// the paths core looked up.
+pub fn camera_alert_send_headless(
+    account: EmailAccount,
+    to: Vec<String>,
+    alert: serde_json::Value,
+    pictures: Vec<(String, String)>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String, String>> + Send>> {
+    Box::pin(async move {
+        let alert: CameraAlert =
+            serde_json::from_value(alert).map_err(|e| format!("Invalid alert: {e}"))?;
+        let mailboxes = alert_mail::recipients(&to)?;
+        let pictures = pictures
+            .into_iter()
+            .take(MAX_ATTACHMENTS)
+            .filter_map(|(name, path)| std::fs::read(&path).ok().map(|jpeg| (name, jpeg)))
+            .collect();
+        send_alert(&account, &mailboxes, &alert, pictures).await
+    })
 }
 
 fn app_data(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {

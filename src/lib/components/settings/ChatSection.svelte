@@ -178,16 +178,16 @@
 	<h2>Python Sandbox</h2>
 	<label
 		class="toggle-row"
-		title={'The model runs Python in a Pyodide WebAssembly sandbox ' +
-			'(run_python / install_package / reset_python). numpy, pandas, matplotlib, ' +
-			'scipy, scikit-learn, sympy, pillow and plotly are bundled; other packages ' +
-			'install on first import. Charts show in the chat, and files written from ' +
-			'Python land in your working directory.'}
+		title={'The model runs Python on this computer in a sandbox that reaches only ' +
+			'its working folder (run_python / install_package / reset_python). numpy, ' +
+			'pandas, matplotlib, scipy, pillow, openpyxl, python-docx and requests are ' +
+			'installed; install_package adds others. Charts show in the chat, and files ' +
+			'written from Python land in your working directory.'}
 	>
 		<input type="checkbox" checked={sandboxEnabled} onchange={toggleSandboxEnabled} />
 		<div>
 			<strong>Enable Python sandbox</strong>
-			<span>Lets the model run Python in an in-app sandbox.</span>
+			<span>Lets the model run Python in a sandbox.</span>
 		</div>
 	</label>
 

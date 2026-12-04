@@ -29,21 +29,21 @@ test('generates plain, zero-arg, and void RPC wrappers with sorted imports', () 
 		]
 	});
 
-	assert.match(source, /import \{ invoke \} from '@tauri-apps\/api\/core';/);
+	assert.match(source, /import \{ callRpc \} from '#lib\/ipc\/transport\.ts';/);
 	assert.doesNotMatch(source, /Channel/);
 	assert.match(source, /import type \{ InferenceAcquireArgs \} from '#lib\/ipc\/gen\/InferenceAcquireArgs\.ts';/);
 	assert.match(source, /import type \{ TicketDto \} from '#lib\/ipc\/gen\/TicketDto\.ts';/);
 	assert.match(
 		source,
-		/inference_acquire\(args: InferenceAcquireArgs\): Promise<TicketDto> \{\n\t\treturn invoke<TicketDto>\(IPC\.inference_acquire, \{ \.\.\.args \}\);/
+		/inference_acquire\(args: InferenceAcquireArgs\): Promise<TicketDto> \{\n\t\treturn callRpc<TicketDto>\(IPC\.inference_acquire, \{ \.\.\.args \}\);/
 	);
 	assert.match(
 		source,
-		/inference_heartbeat\(args: InferenceHeartbeatArgs\): Promise<void> \{\n\t\treturn invoke<void>\(IPC\.inference_heartbeat, \{ \.\.\.args \}\);/
+		/inference_heartbeat\(args: InferenceHeartbeatArgs\): Promise<void> \{\n\t\treturn callRpc<void>\(IPC\.inference_heartbeat, \{ \.\.\.args \}\);/
 	);
 	assert.match(
 		source,
-		/inference_queue_snapshot\(\): Promise<Array<TicketDto>> \{\n\t\treturn invoke<Array<TicketDto>>\(IPC\.inference_queue_snapshot\);/
+		/inference_queue_snapshot\(\): Promise<Array<TicketDto>> \{\n\t\treturn callRpc<Array<TicketDto>>\(IPC\.inference_queue_snapshot\);/
 	);
 });
 
@@ -63,6 +63,6 @@ test('generates Channel<Item> streaming wrappers and imports Channel', () => {
 	assert.match(source, /import \{ Channel, invoke \} from '@tauri-apps\/api\/core';/);
 	assert.match(
 		source,
-		/chat_stream\(args: ChatStreamArgs, onEvent: \(item: ChatStreamEvent\) => void\): Promise<void> \{\n\t\tconst channel = new Channel<ChatStreamEvent>\(\);\n\t\tchannel\.onmessage = onEvent;\n\t\treturn invoke<void>\(IPC\.chat_stream, \{ \.\.\.args, onEvent: channel \}\);/
+		/chat_stream\(args: ChatStreamArgs, onEvent: \(item: ChatStreamEvent\) => void\): Promise<void> \{\n\t\tif \(!isTauriRuntime\(\)\) \{\n\t\t\treturn Promise\.reject\(new UnsupportedInBrowserError\(IPC\.chat_stream\)\);\n\t\t\}\n\t\tconst channel = new Channel<ChatStreamEvent>\(\);\n\t\tchannel\.onmessage = onEvent;\n\t\treturn invoke<void>\(IPC\.chat_stream, \{ \.\.\.args, onEvent: channel \}\);/
 	);
 });

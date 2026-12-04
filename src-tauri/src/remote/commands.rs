@@ -1,8 +1,13 @@
-//! The IPC surface between the webview and the remote server.
+//! The IPC surface between the webview and the guest chat server.
 //!
-//! Two directions meet here. The frontend starts and stops the server (it owns
-//! settings, including the token), and the frontend reports turn progress back
-//! so the relay can fan it out to HTTP clients.
+//! The window starts and stops the server when Settings → Guest chat changes
+//! (it owns the settings, and mints the link's token), and reads who is
+//! connected. Turns are not its business: [`super::turns`] runs them in
+//! `haruspex-core`, and this module only tells the window what guests are
+//! doing, for the panel in Settings.
+//!
+//! The server is also started here from the saved settings when the app
+//! starts ([`start_from_settings`]), so guests are served with no window open.
 //!
 //! All of these are `async` deliberately: a synchronous `#[tauri::command]`
 //! runs on the main thread, where any stall shows up as a frozen window. None
@@ -10,50 +15,35 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
+use haruspex_core::settings::{get_section_value, SettingsSection};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::owner::trust::TrustedHost;
+use crate::owner::trust::{OwnerAccess, TrustedHost};
 use crate::tts::TtsEngine;
 
 use super::link::{self, QrMatrix};
-use super::relay::{
-    Answer, PromptRequest, Question, SessionInfo, Step, TurnStatus, EVENT_CANCEL, EVENT_PROMPT,
-};
-use super::server::{self, BoxFuture, Host, RemoteConfig, RemoteStatus};
+use super::relay::SessionInfo;
+use super::server::{self, BoxFuture, RemoteConfig, RemoteStatus};
+use super::turns::{GuestActivity, GuestSurface, GuestTurns};
 use super::RemoteServer;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CancelEvent {
-    turn_id: String,
-}
+/// Emitted to the windows for each thing a guest's turn does, for Settings →
+/// Guest chat's panel and the sidebar (`src/lib/remote/activityEvents.ts`).
+pub const EVENT_ACTIVITY: &str = "remote://activity";
 
-/// Connects the HTTP server to the running app: prompts go to the webview,
-/// which is the only thing in the process that can run an agent turn, and
-/// speech goes through the same sidecar the host's own Listen button uses.
-struct AppBridge(AppHandle);
+/// Where the link's token is kept in the secret store
+/// (`src/lib/stores/remoteSecrets.ts`).
+const TOKEN_SECRET: &str = "remote:token";
 
-impl Host for AppBridge {
-    fn dispatch(&self, request: PromptRequest) -> Result<(), String> {
-        self.0
-            .emit(EVENT_PROMPT, request)
-            .map_err(|e| e.to_string())
-    }
+/// The port guest chat is served on when Settings has never named one.
+const DEFAULT_PORT: u16 = 8787;
 
-    fn cancel(&self, turn_id: &str) {
-        let _ = self.0.emit(
-            EVENT_CANCEL,
-            CancelEvent {
-                turn_id: turn_id.to_string(),
-            },
-        );
-    }
+/// What guest turns need from the running app: the speech engine the owner's
+/// own Listen button uses, and the windows to tell.
+struct AppSurface(AppHandle);
 
-    fn answer(&self, turn_id: &str, answer: &Answer) {
-        let _ = self.0.emit(EVENT_ANSWER, AnswerEvent { turn_id, answer });
-    }
-
+impl GuestSurface for AppSurface {
     fn ensure_speech(&self) -> BoxFuture<Result<(), String>> {
         let app = self.0.clone();
         Box::pin(async move {
@@ -68,23 +58,17 @@ impl Host for AppBridge {
                 .map_err(|_| "the speech engine did not become ready".to_string())
         })
     }
+
+    fn activity(&self, activity: GuestActivity) {
+        // With no window open there is nobody to tell, which is not an error.
+        let _ = self.0.emit(EVENT_ACTIVITY, activity);
+    }
 }
 
-/// Emitted to the webview when a guest answers a question the model asked.
-const EVENT_ANSWER: &str = "remote://answer";
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct AnswerEvent<'a> {
-    turn_id: &'a str,
-    #[serde(flatten)]
-    answer: &'a Answer,
-}
-
-#[tauri::command]
-pub async fn remote_start(
-    app: AppHandle,
-    state: State<'_, RemoteServer>,
+/// Start the server on `config`, or leave it be when it already runs on it.
+async fn start(
+    app: &AppHandle,
+    state: &RemoteServer,
     config: RemoteConfig,
 ) -> Result<RemoteStatus, String> {
     // Who can connect, and the link address, change in place: no restart,
@@ -110,10 +94,130 @@ pub async fn remote_start(
         config: crate::owner::tls::server_config(&identity)?,
         fingerprint: identity.fingerprint,
     };
-    let bridge = Arc::new(AppBridge(app));
-    let running = server::start(bridge, state.relay(), state.trust(), config, tls).await?;
-    state.install(running);
+    let turns = Arc::new(GuestTurns::new(
+        app.state::<Arc<haruspex_core::HaruspexCore>>()
+            .inner()
+            .clone(),
+        app.state::<Arc<haruspex_core::chat::ChatTurnService>>()
+            .inner()
+            .clone(),
+        state.relay(),
+        Arc::new(AppSurface(app.clone())),
+    ));
+    let running = server::start(turns.clone(), state.relay(), state.trust(), config, tls).await?;
+    state.install(running, turns);
     Ok(state.status())
+}
+
+/// The name in Settings → Guest chat → Link address, however it was typed
+/// (`box.lan`, `https://box.lan:8787/`), or `None` when there is none.
+fn link_host_name(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let with_scheme = if text.contains("://") {
+        text.to_string()
+    } else {
+        format!("https://{text}")
+    };
+    let host = url::Url::parse(&with_scheme).ok()?.host_str()?.to_string();
+    let host = host.trim_end_matches('.');
+    (!host.is_empty()).then(|| host.to_string())
+}
+
+/// What Settings → Guest chat asks for, read from the saved settings, with
+/// `token` as the link's secret. `None` when guest chat is off.
+fn config_from_settings(remote: &Value, token: String) -> Option<RemoteConfig> {
+    if remote.get("remoteAccessEnabled").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let port = remote
+        .get("remoteAccessPort")
+        .and_then(Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .unwrap_or(DEFAULT_PORT);
+    let access = OwnerAccess {
+        mode: remote
+            .get("remoteAccessMode")
+            .cloned()
+            .and_then(|mode| serde_json::from_value(mode).ok())
+            .unwrap_or_default(),
+        trusted_hosts: remote
+            .get("remoteAccessTrustedHosts")
+            .cloned()
+            .and_then(|hosts| serde_json::from_value(hosts).ok())
+            .unwrap_or_default(),
+        extra_host: remote
+            .get("remoteAccessLinkHost")
+            .and_then(Value::as_str)
+            .and_then(link_host_name),
+        // Guests have no settings to change.
+        trusted_settings: false,
+    };
+    Some(RemoteConfig {
+        port,
+        token,
+        // The entire point is reaching this computer from another one.
+        bind_all: true,
+        access,
+    })
+}
+
+/// Start guest chat if Settings has it on, from what is saved: for a start
+/// with no window, where no page will ask for it. A window that opens later
+/// asks again with the same settings, which changes nothing.
+///
+/// Does nothing when guest chat is off, or has no link yet: the token is
+/// minted by Settings the first time it is turned on.
+pub async fn start_from_settings(app: AppHandle) {
+    let db = app.state::<crate::db::Database>().inner().clone();
+    let remote = match get_section_value(&db, SettingsSection::Remote) {
+        Ok(Some(remote)) => remote,
+        Ok(None) => return,
+        Err(e) => {
+            log::warn!("[remote] could not read the guest chat settings: {e}");
+            return;
+        }
+    };
+    let stored = match crate::secrets::get(TOKEN_SECRET).await {
+        Ok(stored) => stored,
+        Err(e) => {
+            log::warn!("[remote] could not read the guest link's token: {e}");
+            None
+        }
+    };
+    // Kept inline in the settings only where no secret store works.
+    let token = stored
+        .or_else(|| {
+            remote
+                .get("remoteAccessToken")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    if token.trim().is_empty() {
+        return;
+    }
+    let Some(config) = config_from_settings(&remote, token) else {
+        return;
+    };
+    let port = config.port;
+    match start(&app, &app.state::<RemoteServer>(), config).await {
+        Ok(_) => log::info!("[remote] guest chat is on port {port}"),
+        // A port already in use is the likely case, and it must not take the
+        // app down with it: guest chat stays off until Settings is applied.
+        Err(e) => log::warn!("[remote] guest chat did not start: {e}"),
+    }
+}
+
+#[tauri::command]
+pub async fn remote_start(
+    app: AppHandle,
+    state: State<'_, RemoteServer>,
+    config: RemoteConfig,
+) -> Result<RemoteStatus, String> {
+    start(&app, &state, config).await
 }
 
 #[tauri::command]
@@ -159,145 +263,92 @@ pub async fn remote_sessions(state: State<'_, RemoteServer>) -> Result<Vec<Sessi
 /// Throw one guest off without disturbing anyone else.
 #[tauri::command]
 pub async fn remote_disconnect(
-    app: AppHandle,
     state: State<'_, RemoteServer>,
     session_id: String,
 ) -> Result<(), String> {
     if let Some(turn_id) = state.relay().disconnect(&session_id) {
-        AppBridge(app).cancel(&turn_id);
+        state.cancel_turn(&turn_id);
     }
-    Ok(())
-}
-
-/// Report a tool call so the guest can see the turn working rather than
-/// watching a cursor blink.
-#[tauri::command]
-pub async fn remote_turn_step(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-    step: Step,
-) -> Result<(), String> {
-    let _ = state.relay().push_step(&turn_id, step);
-    Ok(())
-}
-
-/// Park the turn on a question for the guest to answer.
-#[tauri::command]
-pub async fn remote_turn_question(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-    question: Question,
-) -> Result<(), String> {
-    state
-        .relay()
-        .ask(&turn_id, question)
-        .map_err(|e| e.message().to_string())
-}
-
-/// Take the question down — answered elsewhere, or waited out.
-#[tauri::command]
-pub async fn remote_turn_question_cleared(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-) -> Result<(), String> {
-    let _ = state.relay().clear_question(&turn_id);
-    Ok(())
-}
-
-/// The whole answer so far, not the newest fragment. The relay derives the
-/// suffix, which keeps one authoritative buffer instead of two that can drift.
-#[tauri::command]
-pub async fn remote_turn_delta(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-    text: String,
-) -> Result<(), String> {
-    // A delta for a turn that has already ended is expected — the driver may
-    // still be unwinding when a cancel lands — and is dropped, not an error.
-    let _ = state.relay().push_text(&turn_id, &text);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn remote_turn_running(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-) -> Result<(), String> {
-    let _ = state.relay().set_status(&turn_id, TurnStatus::Running);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn remote_turn_done(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-    text: String,
-) -> Result<(), String> {
-    let _ = state.relay().finish(&turn_id, text);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn remote_turn_error(
-    state: State<'_, RemoteServer>,
-    turn_id: String,
-    message: String,
-) -> Result<(), String> {
-    let _ = state.relay().fail(&turn_id, message);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::owner::trust::AccessMode;
     use serde_json::json;
 
-    // The webview listens for these payloads by field name, so their shape is
-    // the contract with `src/lib/remote/`.
-
     #[test]
-    fn a_cancel_event_names_its_turn_in_camel_case() {
-        let ev = CancelEvent {
-            turn_id: "t1".to_string(),
-        };
-        assert_eq!(serde_json::to_value(ev).unwrap(), json!({ "turnId": "t1" }));
+    fn a_link_address_is_read_however_it_was_typed() {
+        assert_eq!(link_host_name("box.lan").as_deref(), Some("box.lan"));
+        assert_eq!(
+            link_host_name(" https://box.lan:8787/ ").as_deref(),
+            Some("box.lan")
+        );
+        assert_eq!(link_host_name("box.lan.").as_deref(), Some("box.lan"));
+        assert_eq!(link_host_name(""), None);
+        assert_eq!(link_host_name("not a host"), None);
     }
 
     #[test]
-    fn an_answer_event_flattens_the_answer_beside_the_turn_id() {
-        let answer = Answer {
-            question_id: "q1".to_string(),
-            labels: vec!["Yes".to_string()],
-            text: Some("and more".to_string()),
-        };
-        let ev = AnswerEvent {
-            turn_id: "t1",
-            answer: &answer,
+    fn guest_chat_starts_from_the_saved_settings_only_when_it_is_on() {
+        let saved = json!({
+            "remoteAccessEnabled": true,
+            "remoteAccessPort": 9000,
+            "remoteAccessMode": "trusted",
+            "remoteAccessTrustedHosts": ["phone.lan"],
+            "remoteAccessLinkHost": "https://box.lan:9000/"
+        });
+        let config = config_from_settings(&saved, "tok".into()).unwrap();
+        assert_eq!(config.port, 9000);
+        assert_eq!(config.token, "tok");
+        assert!(config.bind_all);
+        assert_eq!(config.access.mode, AccessMode::Trusted);
+        assert_eq!(config.access.trusted_hosts, ["phone.lan"]);
+        assert_eq!(config.access.extra_host.as_deref(), Some("box.lan"));
+        assert!(!config.access.trusted_settings);
+
+        // Never saved: the defaults Settings shows.
+        let bare =
+            config_from_settings(&json!({ "remoteAccessEnabled": true }), "tok".into()).unwrap();
+        assert_eq!(bare.port, 8787);
+        assert_eq!(bare.access.mode, AccessMode::Tokens);
+
+        assert!(
+            config_from_settings(&json!({ "remoteAccessEnabled": false }), "t".into()).is_none()
+        );
+        assert!(config_from_settings(&json!({}), "t".into()).is_none());
+    }
+
+    #[test]
+    fn the_panel_is_told_what_a_guest_does_by_field_name() {
+        // `src/lib/remote/activityEvents.ts` reads these payloads.
+        let prompt = GuestActivity::Prompt {
+            session_id: "s1".into(),
+            label: Some("Dave".into()),
+            prompt: "hi".into(),
+            conversation_id: "remote-s1".into(),
+            title: "Dave: hi".into(),
         };
         assert_eq!(
-            serde_json::to_value(ev).unwrap(),
+            serde_json::to_value(prompt).unwrap(),
             json!({
-                "turnId": "t1",
-                "questionId": "q1",
-                "labels": ["Yes"],
-                "text": "and more"
+                "kind": "prompt",
+                "sessionId": "s1",
+                "label": "Dave",
+                "prompt": "hi",
+                "conversationId": "remote-s1",
+                "title": "Dave: hi"
             })
         );
-    }
-
-    #[test]
-    fn an_answer_event_without_free_text_sends_null_text() {
-        let answer = Answer {
-            question_id: "q1".to_string(),
-            labels: Vec::new(),
-            text: None,
+        let finished = GuestActivity::Finished {
+            session_id: "s1".into(),
+            failed: true,
+            text: "no model".into(),
         };
-        let ev = AnswerEvent {
-            turn_id: "t1",
-            answer: &answer,
-        };
-        let v = serde_json::to_value(ev).unwrap();
-        assert_eq!(v["text"], serde_json::Value::Null);
-        assert_eq!(v["labels"], json!([]));
+        assert_eq!(
+            serde_json::to_value(finished).unwrap(),
+            json!({ "kind": "finished", "sessionId": "s1", "failed": true, "text": "no model" })
+        );
     }
 }

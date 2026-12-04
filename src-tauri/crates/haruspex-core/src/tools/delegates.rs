@@ -1,6 +1,7 @@
 //! Pluggable delegates for host-provided capabilities:
-//! - [`ExternalToolDelegate`]: WebView-hosted tools (`run_python`, `reset_python`,
-//!   `build_pptx`, `build_docx`, `build_odt`, `render_3d_preview`).
+//! - [`ExternalToolDelegate`]: tools that run in the Desktop WebView (the office
+//!   document builders, and whatever a Desktop turn declares through
+//!   [`ExternalToolDelegate::hosted_definitions`]).
 //! - [`InteractionDelegate`]: per-turn interactive prompts, approvals, previews,
 //!   review editors, file-conflict resolution, and job proposals.
 //! - [`ScreenCaptureService`]: OS/window-dependent screen capture injected by
@@ -11,14 +12,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Tools hosted outside Rust (e.g. Pyodide, JS office builders, Three.js 3D checks).
+/// The office document builders: JavaScript that runs in the Desktop WebView.
+/// Any turn may use them while a WebView is attached, so their schemas are
+/// registered in Rust (`register_default_external_schemas`). `build_*` are
+/// retired names the WebView still routes to them.
+///
+/// Every other WebView tool is declared per turn by the Desktop driver that
+/// starts the turn ([`ExternalToolDelegate::hosted_definitions`]): its schema,
+/// and whether the turn is offered it, come from the WebView's own registry.
 pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
-    "run_python",
-    "reset_python",
+    "fs_write_document",
+    "fs_write_spreadsheet",
+    "fs_write_slides",
     "build_pptx",
     "build_docx",
     "build_odt",
-    "render_3d_preview",
+];
+
+/// The media tools the Desktop WebView answers: the eight that generate, which
+/// run nowhere else, and `save_generated`, which core runs itself when no
+/// window is attached.
+pub const MEDIA_GEN_TOOL_NAMES: &[&str] = &[
+    "generate_image",
+    "edit_image",
+    "upscale_image",
+    "generate_music",
+    "edit_music",
+    "generate_speech",
+    "generate_video",
+    "upscale_video",
+    "save_generated",
 ];
 
 /// Outcome of executing a tool (either native Rust or external delegate).
@@ -27,9 +50,16 @@ pub struct ToolOutput {
     pub content: String,
     #[serde(default)]
     pub is_error: bool,
-    /// Optional image data URLs or cache URLs surfaced by the tool (e.g. screenshots, hero images).
+    /// Image data URLs or cache URLs shown to the user on the tool's step
+    /// (plots, generated pictures, a thumbnail). The model does not see these.
     #[serde(default)]
     pub images: Vec<String>,
+    /// Pictures the tool hands the model to look at (a camera frame, a
+    /// rendered page, a terminal capture). A vision model gets them as one
+    /// `user` message after the round's tool results; see
+    /// `agent::tool_images`.
+    #[serde(default)]
+    pub model_images: Vec<ModelImage>,
     /// Optional hero/fetched image URLs from web reads, eligible for markdown rendering without `image_search`.
     #[serde(default)]
     pub fetched_image_urls: Vec<String>,
@@ -38,12 +68,22 @@ pub struct ToolOutput {
     pub is_blocked_web_read: bool,
 }
 
+/// One picture a tool hands the model, with the name it is listed under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelImage {
+    /// What the picture is: a file path, a camera's name, "terminal".
+    pub label: String,
+    pub data_url: String,
+}
+
 impl ToolOutput {
     pub fn ok(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
             is_error: false,
             images: Vec::new(),
+            model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
         }
@@ -54,17 +94,52 @@ impl ToolOutput {
             content: message.into(),
             is_error: true,
             images: Vec::new(),
+            model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
         }
     }
+
+    /// A result whose picture both the user (on the step) and the model see:
+    /// what a tool that looks at something returns.
+    pub fn with_picture(
+        content: impl Into<String>,
+        label: impl Into<String>,
+        data_url: impl Into<String>,
+    ) -> Self {
+        let data_url = data_url.into();
+        Self {
+            images: vec![data_url.clone()],
+            model_images: vec![ModelImage {
+                label: label.into(),
+                data_url,
+            }],
+            ..Self::ok(content)
+        }
+    }
 }
 
-/// Pluggable delegate for WebView-hosted tools (`run_python`, `build_pptx`, etc.).
+/// Pluggable delegate for tools that run outside Rust, in the Desktop WebView.
 #[async_trait]
 pub trait ExternalToolDelegate: Send + Sync {
     /// Returns true if this delegate handles `tool_name`.
     fn supports(&self, tool_name: &str) -> bool;
+
+    /// The tools this delegate hosts for the one turn it is bound to, beyond
+    /// the registry's own. They are offered to the model as given and run
+    /// through [`ExternalToolDelegate::execute`]. Empty for a delegate that is
+    /// not bound to a turn, so a remote or unattended turn is offered none.
+    fn hosted_definitions(&self) -> Vec<crate::tools::ToolDefinition> {
+        Vec::new()
+    }
+
+    /// Whether `tool_name` is one of [`ExternalToolDelegate::hosted_definitions`].
+    /// A hosted tool runs here even when the registry has one of that name.
+    fn hosts(&self, tool_name: &str) -> bool {
+        self.hosted_definitions()
+            .iter()
+            .any(|d| d.function.name == tool_name)
+    }
 
     /// Execute `tool_name` with JSON `args` for `session_id`.
     async fn execute(
@@ -106,15 +181,6 @@ pub enum ApprovalDecision {
     TimedOut,
 }
 
-/// Request to show a rich preview (HTML, PDF, 3D model, image) to the user.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct PreviewRequest {
-    pub session_id: String,
-    pub kind: String,
-    pub title: String,
-    pub path_or_url: String,
-}
-
 /// Request to open an interactive review editor (e.g. email draft, document diff).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewEditorRequest {
@@ -145,13 +211,35 @@ pub enum FileConflictDecision {
     SaveAs(String),
 }
 
-/// Request to propose a new scheduled/background job to the user.
+/// Interactive checkpoint request when the agent loop hits a step limit or stuckness.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct JobProposalRequest {
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointRequest {
     pub session_id: String,
-    pub name: String,
-    pub job_type: String,
-    pub config: Value,
+    /// `"step_limit"` or `"stuck"`.
+    pub kind: String,
+    pub steps_taken: u32,
+    pub step_budget: Option<u32>,
+    pub step_increment: Option<u32>,
+    pub reason: Option<String>,
+    pub detail: Option<String>,
+}
+
+/// User decision at an interactive loop checkpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum CheckpointDecision {
+    Continue {
+        #[serde(default, alias = "extraSteps")]
+        extra_steps: Option<u32>,
+        #[serde(default)]
+        steering: Option<String>,
+    },
+    Unlimited {
+        #[serde(default)]
+        steering: Option<String>,
+    },
+    WrapUp,
 }
 
 /// Per-turn interactive delegate. Every turn entrypoint receives its own
@@ -159,6 +247,12 @@ pub struct JobProposalRequest {
 /// and Owner/Guest web turns never hijack one another.
 #[async_trait]
 pub trait InteractionDelegate: Send + Sync {
+    /// Whether a person can answer `ask_user`. A job that cannot work without
+    /// answers reads this to fail before it starts, not partway through.
+    fn can_ask(&self) -> bool {
+        true
+    }
+
     async fn ask_user(
         &self,
         req: UserQuestionRequest,
@@ -171,56 +265,12 @@ pub trait InteractionDelegate: Send + Sync {
         cancel: CancellationToken,
     ) -> Result<ApprovalDecision, String>;
 
-    async fn show_preview(&self, req: PreviewRequest) -> Result<(), String>;
-
-    async fn open_review_editor(
+    async fn request_checkpoint(
         &self,
-        req: ReviewEditorRequest,
-        cancel: CancellationToken,
-    ) -> Result<ReviewEditorResponse, String>;
-
-    async fn resolve_file_conflict(
-        &self,
-        req: FileConflictRequest,
-        cancel: CancellationToken,
-    ) -> Result<FileConflictDecision, String>;
-
-    async fn propose_job(
-        &self,
-        req: JobProposalRequest,
-        cancel: CancellationToken,
-    ) -> Result<bool, String>;
-}
-
-/// Default non-interactive delegate used by unattended background jobs and headless tests.
-#[derive(Clone, Debug, Default)]
-pub struct HeadlessInteractionDelegate;
-
-#[async_trait]
-impl InteractionDelegate for HeadlessInteractionDelegate {
-    async fn ask_user(
-        &self,
-        req: UserQuestionRequest,
+        _req: CheckpointRequest,
         _cancel: CancellationToken,
-    ) -> Result<String, String> {
-        Err(format!(
-            "Interactive user question '{}' is unavailable in headless mode",
-            req.question
-        ))
-    }
-
-    async fn request_approval(
-        &self,
-        _req: ApprovalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<ApprovalDecision, String> {
-        Ok(ApprovalDecision::Denied {
-            reason: Some("Approval unavailable in headless mode".into()),
-        })
-    }
-
-    async fn show_preview(&self, _req: PreviewRequest) -> Result<(), String> {
-        Ok(())
+    ) -> Result<CheckpointDecision, String> {
+        Ok(CheckpointDecision::WrapUp)
     }
 
     async fn open_review_editor(
@@ -241,13 +291,37 @@ impl InteractionDelegate for HeadlessInteractionDelegate {
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::KeepExisting)
     }
+}
 
-    async fn propose_job(
+/// Default non-interactive delegate used by unattended background jobs and headless tests.
+#[derive(Clone, Debug, Default)]
+pub struct HeadlessInteractionDelegate;
+
+#[async_trait]
+impl InteractionDelegate for HeadlessInteractionDelegate {
+    fn can_ask(&self) -> bool {
+        false
+    }
+
+    async fn ask_user(
         &self,
-        _req: JobProposalRequest,
+        req: UserQuestionRequest,
         _cancel: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(false)
+    ) -> Result<String, String> {
+        Err(format!(
+            "Interactive user question '{}' is unavailable in headless mode",
+            req.question
+        ))
+    }
+
+    async fn request_approval(
+        &self,
+        _req: ApprovalRequest,
+        _cancel: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Denied {
+            reason: Some("Approval unavailable in headless mode".into()),
+        })
     }
 }
 

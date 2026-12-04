@@ -70,3 +70,30 @@ export class CheckpointGate {
 		this.onChange(null);
 	}
 }
+
+type SessionCheckpointHandler = (event: CheckpointEvent) => Promise<CheckpointDecision>;
+const sessionCheckpointHandlers = new Map<string, SessionCheckpointHandler>();
+
+/** Register an active turn's checkpoint handler so core `request_checkpoint`
+ *  interactions route to the right Chat/Code/Shell tab's CheckpointGate. */
+export function registerSessionCheckpointHandler(
+	sessionId: string,
+	handler: SessionCheckpointHandler
+): () => void {
+	sessionCheckpointHandlers.set(sessionId, handler);
+	return () => {
+		if (sessionCheckpointHandlers.get(sessionId) === handler) {
+			sessionCheckpointHandlers.delete(sessionId);
+		}
+	};
+}
+
+/** Prompt the active session's registered checkpoint handler, or wrap up if none. */
+export async function promptSessionCheckpoint(
+	sessionId: string,
+	event: CheckpointEvent
+): Promise<CheckpointDecision> {
+	const handler = sessionCheckpointHandlers.get(sessionId);
+	if (!handler) return { action: 'wrap_up' };
+	return handler(event);
+}

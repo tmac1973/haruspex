@@ -114,6 +114,22 @@ fn mock_descriptor(base_url: String) -> BackendDescriptor {
     }
 }
 
+struct StubMediaResolver;
+
+impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
+    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
+        match (kind, id) {
+            ("images", "owner-img") => Some((b"OWNER-PNG".to_vec(), "image/png".into())),
+            ("images", "guest-img") => Some((b"GUEST-PNG".to_vec(), "image/png".into())),
+            _ => None,
+        }
+    }
+
+    fn guest_can_access(&self, conversation_id: &str, kind: &str, id: &str) -> bool {
+        conversation_id == "guest-conv" && kind == "images" && id == "guest-img"
+    }
+}
+
 async fn spawn_api_node(
     llm_url: &str,
 ) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
@@ -132,9 +148,24 @@ async fn spawn_api_node(
 
     let auth = AuthConfig::new();
     auth.add_owner_token("owner-tok-123");
-    auth.add_guest_token("guest-tok-456", "guest-conv", vec!["web_search".into()]);
+    auth.add_guest_token(
+        "guest-tok-456",
+        "guest-conv",
+        vec!["web_search".into(), "ask_user_question".into()],
+    );
 
-    let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone());
+    let spa_dir = dir.path().join("spa");
+    std::fs::create_dir_all(spa_dir.join("assets")).unwrap();
+    std::fs::write(
+        spa_dir.join("index.html"),
+        "<!doctype html><div id=app></div>",
+    )
+    .unwrap();
+    std::fs::write(spa_dir.join("assets/app.js"), "console.log('haruspex');").unwrap();
+
+    let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone())
+        .with_media(Arc::new(StubMediaResolver))
+        .with_spa_dir(spa_dir);
     let router = build_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -147,7 +178,7 @@ async fn spawn_api_node(
 #[tokio::test]
 async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
     let llm_url = spawn_mock_llm().await;
-    let (_dir, api_url, core, _auth) = spawn_api_node(&llm_url).await;
+    let (_dir, api_url, core, auth) = spawn_api_node(&llm_url).await;
     let client = reqwest::Client::new();
 
     // 1. Unauthenticated -> 401.
@@ -234,6 +265,33 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let pid = prompt_id.expect("expected PromptRequest event");
+
+    // An owner's device that may drive sessions but not approve cannot answer
+    // for the user, and the prompt stays open for someone who can.
+    struct DriveOnly;
+    impl haruspex_core::http_api::TokenValidator for DriveOnly {
+        fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+            (candidate == "drive-only-tok").then(|| {
+                haruspex_core::http_api::Role::owner_with_scopes(
+                    haruspex_core::http_api::OwnerScopes::READ_DRIVE,
+                )
+            })
+        }
+    }
+    auth.set_token_validator(Some(Arc::new(DriveOnly)));
+    let unapproved = client
+        .post(format!("{api_url}/api/v1/prompts/reply"))
+        .bearer_auth("drive-only-tok")
+        .json(&json!({
+            "promptId": pid,
+            "sessionId": "guest-conv",
+            "payload": { "answer": "red" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unapproved.status(), StatusCode::FORBIDDEN);
+
     let reply_resp = client
         .post(format!("{api_url}/api/v1/prompts/reply"))
         .bearer_auth("guest-tok-456")
@@ -257,14 +315,14 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    // 6. Direct 2-hop Rust<->Rust peer turn execution.
+    // 6. Direct 2-hop Rust<->Rust peer turn execution (ignores attacker-supplied URL, uses host backend).
     let peer_resp: Value = client
         .post(format!("{api_url}/api/v1/peer/turn"))
         .bearer_auth("owner-tok-123")
         .json(&PeerTurnRequest {
             prompt: "hello peer".into(),
             system_prompt: None,
-            descriptor: mock_descriptor(llm_url),
+            descriptor: Some(mock_descriptor("http://127.0.0.1:1".into())),
         })
         .send()
         .await
@@ -273,4 +331,396 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
         .await
         .unwrap();
     assert!(peer_resp["answer"].as_str().unwrap().contains("hello peer"));
+}
+
+#[tokio::test]
+async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, _auth) = spawn_api_node(&llm_url).await;
+    let client = reqwest::Client::new();
+
+    // 1. Exchange Owner token for HttpOnly SameSite=Strict session cookie.
+    let login_owner = client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "owner-tok-123" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(login_owner.status(), StatusCode::OK);
+    let owner_cookie = login_owner
+        .headers()
+        .get(reqwest::header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(owner_cookie.contains("haruspex_session=owner-tok-123"));
+    assert!(owner_cookie.contains("HttpOnly"));
+    assert!(owner_cookie.contains("SameSite=Strict"));
+
+    // 2. Owner cookie WITHOUT X-Haruspex header is rejected (CSRF defence).
+    let missing_csrf = client
+        .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_csrf.status(), StatusCode::FORBIDDEN);
+
+    // Owner calls /api/v1/rpc/home_snapshot (with X-Haruspex: 1) and /api/v1/media/images/owner-img via cookie.
+    let home_rpc = client
+        .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header("X-Haruspex", "1")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(home_rpc.status(), StatusCode::OK);
+    let owner_img = client
+        .get(format!("{api_url}/api/v1/media/images/owner-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(owner_img.status(), StatusCode::OK);
+    assert_eq!(
+        owner_img
+            .headers()
+            .get(reqwest::header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|v| v.to_str().ok()),
+        Some("nosniff")
+    );
+    assert_eq!(owner_img.bytes().await.unwrap().as_ref(), b"OWNER-PNG");
+
+    // 3. Guest cookie can read own conversation + own image, but gets 403 on owner RPCs & owner image.
+    let guest_conv = client
+        .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header("X-Haruspex", "1")
+        .json(&json!({ "id": "guest-conv" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_conv.status(), StatusCode::OK);
+
+    let guest_other = client
+        .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header("X-Haruspex", "1")
+        .json(&json!({ "id": "owner-conv" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_other.status(), StatusCode::FORBIDDEN);
+
+    let guest_settings = client
+        .post(format!("{api_url}/api/v1/rpc/settings_get_all"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .header("X-Haruspex", "1")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_settings.status(), StatusCode::FORBIDDEN);
+
+    let guest_own_img = client
+        .get(format!("{api_url}/api/v1/media/images/guest-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_own_img.status(), StatusCode::OK);
+
+    let guest_owner_img = client
+        .get(format!("{api_url}/api/v1/media/images/owner-img"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_owner_img.status(), StatusCode::FORBIDDEN);
+
+    // 4. Unified SvelteKit SPA static serving + CSP frame-ancestors 'none' + client-route fallback + /api/ 404.
+    let index_resp = client.get(format!("{api_url}/")).send().await.unwrap();
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    assert_eq!(
+        index_resp
+            .headers()
+            .get("content-security-policy")
+            .and_then(|v| v.to_str().ok()),
+        Some("frame-ancestors 'none'")
+    );
+    assert_eq!(
+        index_resp
+            .headers()
+            .get("x-frame-options")
+            .and_then(|v| v.to_str().ok()),
+        Some("DENY")
+    );
+    assert!(index_resp.text().await.unwrap().contains("id=app"));
+
+    let asset_resp = client
+        .get(format!("{api_url}/assets/app.js"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(asset_resp.status(), StatusCode::OK);
+    assert!(asset_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("javascript"));
+
+    let spa_route = client
+        .get(format!("{api_url}/chat/guest-conv"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(spa_route.status(), StatusCode::OK);
+    assert!(spa_route.text().await.unwrap().contains("id=app"));
+
+    let api_missing = client
+        .get(format!("{api_url}/api/v1/does-not-exist"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(api_missing.status(), StatusCode::NOT_FOUND);
+
+    // 5. Security guards: internal & remote settings sections rejected with 403.
+    for sec in ["owner_tls", "owner_clients"] {
+        let get_sec = client
+            .post(format!("{api_url}/api/v1/rpc/settings_get_section"))
+            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header("X-Haruspex", "1")
+            .json(&json!({ "section": sec }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(get_sec.status(), StatusCode::FORBIDDEN);
+
+        let put_sec = client
+            .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header("X-Haruspex", "1")
+            .json(&json!({ "section": sec, "value": {} }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(put_sec.status(), StatusCode::FORBIDDEN);
+    }
+
+    // Remote section and desktop-only keys (ownerApiAllowShell, sandboxNetAccess, binary paths) refused.
+    let put_remote = client
+        .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "section": "remote", "value": { "ownerApiAllowShell": true } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_remote.status(), StatusCode::FORBIDDEN);
+
+    let put_browser_path = client
+        .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "section": "integrations", "value": { "browserPath": "/bin/sh" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_browser_path.status(), StatusCode::FORBIDDEN);
+
+    let put_sandbox_net = client
+        .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "section": "integrations", "value": { "sandboxNetAccess": "all" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_sandbox_net.status(), StatusCode::FORBIDDEN);
+
+    // 6. Remote shell gate: shell_*, core_run_python, core_reset_python all 403 when ownerApiAllowShell is false.
+    for (cmd, body) in [
+        ("shell_list_shells", json!({})),
+        (
+            "core_run_python",
+            json!({ "sessionId": "s1", "code": "print(1)", "allowNetwork": false }),
+        ),
+        ("core_reset_python", json!({ "sessionId": "s1" })),
+    ] {
+        let denied = client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+            .header("X-Haruspex", "1")
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            denied.status(),
+            StatusCode::FORBIDDEN,
+            "{cmd} should be forbidden when remote shell is disabled"
+        );
+    }
+
+    // 7. Cross-site Origin check -> 403.
+    let cross_origin = client
+        .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
+        .bearer_auth("owner-tok-123")
+        .header(reqwest::header::ORIGIN, "https://evil.example")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_origin.status(), StatusCode::FORBIDDEN);
+
+    // 8. Owner RPCs across notebooks, jobs, and code dispatch cleanly.
+    let nb_create = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_create"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header("X-Haruspex", "1")
+        .json(&json!({ "title": "HTTP Test NB", "tags": ["audit"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nb_create.status(), StatusCode::OK);
+    let nb_list = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_list"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header("X-Haruspex", "1")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nb_list.status(), StatusCode::OK);
+    assert!(nb_list.text().await.unwrap().contains("HTTP Test NB"));
+
+    let jobs_list = client
+        .post(format!("{api_url}/api/v1/rpc/db_list_jobs"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header("X-Haruspex", "1")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(jobs_list.status(), StatusCode::OK);
+
+    let code_list = client
+        .post(format!("{api_url}/api/v1/rpc/code_session_list"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .header("X-Haruspex", "1")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(code_list.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
+    use haruspex_core::http_api::{OwnerScopes, Role, TokenValidator};
+
+    struct ScopedValidator;
+    impl TokenValidator for ScopedValidator {
+        fn validate(&self, candidate: &str) -> Option<Role> {
+            match candidate {
+                "read-only-tok" => Some(Role::owner_with_scopes(OwnerScopes::READ_ONLY)),
+                "drive-no-settings-tok" => Some(Role::owner_with_scopes(OwnerScopes::READ_DRIVE)),
+                _ => None,
+            }
+        }
+    }
+
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, core, auth) = spawn_api_node(&llm_url).await;
+    auth.set_token_validator(Some(Arc::new(ScopedValidator)));
+    let client = reqwest::Client::new();
+
+    // Read-only device can list conversations & read settings, but cannot drive or write settings.
+    let read_ok = client
+        .post(format!("{api_url}/api/v1/rpc/db_list_conversations"))
+        .bearer_auth("read-only-tok")
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read_ok.status(), StatusCode::OK);
+
+    let read_drive_denied = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_create"))
+        .bearer_auth("read-only-tok")
+        .json(&json!({ "title": "Nope", "tags": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(read_drive_denied.status(), StatusCode::FORBIDDEN);
+
+    // Drive-without-Settings (e.g. trusted LAN with trusted_settings=false) can drive, cannot write settings.
+    let drive_ok = client
+        .post(format!("{api_url}/api/v1/rpc/notebook_create"))
+        .bearer_auth("drive-no-settings-tok")
+        .json(&json!({ "title": "Allowed", "tags": [] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(drive_ok.status(), StatusCode::OK);
+
+    let drive_settings_denied = client
+        .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+        .bearer_auth("drive-no-settings-tok")
+        .json(&json!({ "section": "ui", "value": { "theme": "dark" } }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(drive_settings_denied.status(), StatusCode::FORBIDDEN);
+
+    // Redacted settings round-trip preserves inline secrets instead of overwriting with [REDACTED].
+    core.redactor.register("super-secret-proxy-pass");
+    haruspex_core::settings::put_section_value(
+        &core.db,
+        haruspex_core::settings::SettingsSection::Integrations,
+        &json!({
+            "proxy": { "mode": "custom", "url": "http://alice:super-secret-proxy-pass@proxy:8080" },
+            "memoryEnabled": true
+        }),
+    )
+    .unwrap();
+    let write_back = client
+        .post(format!("{api_url}/api/v1/rpc/settings_update_section"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({
+            "section": "integrations",
+            "value": {
+                "proxy": { "mode": "custom", "url": "http://alice:[REDACTED]@proxy:8080" },
+                "memoryEnabled": false
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(write_back.status(), StatusCode::OK);
+    let stored = haruspex_core::settings::get_section_value(
+        &core.db,
+        haruspex_core::settings::SettingsSection::Integrations,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        stored["proxy"]["url"],
+        "http://alice:super-secret-proxy-pass@proxy:8080"
+    );
+    assert_eq!(stored["memoryEnabled"], false);
+
+    // Remote workdir validation blocks filesystem root `/`.
+    let root_wd = client
+        .post(format!(
+            "{api_url}/api/v1/rpc/db_set_conversation_working_dir"
+        ))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "id": "owner-conv", "path": "/" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(root_wd.status(), StatusCode::FORBIDDEN);
 }

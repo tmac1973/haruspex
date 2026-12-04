@@ -1,0 +1,1700 @@
+//! `generate_image` with no window, on a llama-toolchest server.
+//!
+//! The rules, the request and the answer are the window tool's
+//! (`src/lib/agent/tools/image-gen.ts`, `src/lib/image/route.ts`,
+//! `src/lib/image/toolchest/`): the image models of Settings → Image
+//! generation are tried in the user's order, the picture is a job on the
+//! server's queue where its build has them (`/v1/images/jobs`) and one
+//! blocking request where it has not, and it is kept in the image cache.
+//!
+//! What differs, because nobody is there:
+//!
+//! - an image model on ComfyUI, the bundled engine, Lemonade or OpenRouter is
+//!   passed over, since only the window speaks to those;
+//! - `background` is not honoured: the call waits for its picture;
+//! - the answer never says the picture is attached, since a tool here cannot
+//!   tell whether the model sees. A model that does is still handed it.
+
+use std::time::Duration;
+
+use base64::Engine;
+use haruspex_core::inference::CancellationToken;
+use haruspex_core::tools::{ModelImage, ToolExecContext, ToolOutput};
+use serde_json::{json, Value};
+
+use super::music::{call_error, served_by, CallError, Server};
+use super::{
+    api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
+    trimmed, HeadlessMedia,
+};
+use crate::db::Database;
+
+/// The image backend this module speaks to.
+pub const TOOLCHEST: &str = "llama-toolchest";
+
+pub(super) const SECTION: &str = "Settings → Image generation";
+const MODELS_ROUTE: &str = "/v1/models";
+const GENERATE_ROUTE: &str = "/v1/images/generations";
+const JOBS_ROUTE: &str = "/v1/images/jobs";
+/// The blocking route waits through the queue and the render.
+const SYNC_TIMEOUT_MS: u64 = 900_000;
+/// sd-server fails above about this many characters of parameters.
+pub(super) const MAX_EXTRAS_CHARS: usize = 20_000;
+/// The strength Ming's clear canvas is started at (`CLEAR_START_STRENGTH`).
+const CLEAR_START_STRENGTH: &str = "0.9";
+/// How often a job is asked how it is doing.
+const POLL: Duration = Duration::from_secs(1);
+/// Polls that may fail in a row before the job is given up on.
+const MAX_FAILED_POLLS: u32 = 20;
+
+const NOT_SET_UP: &str =
+    "Image generation is not set up. The user can add an image model in Settings → Image generation.";
+const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
+const BLANK_NOTE: &str = "It came out blank, one flat colour with nothing in it: the model failed even though the server said it was done. Try again with another seed, or another model.";
+const NO_ALPHA_NOTE: &str = "No part of it is transparent: the background is solid, and a checkerboard in it is painted, not real transparency. Say so to the user rather than using it as a cutout.";
+
+fn job_route(id: &str) -> String {
+    format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
+}
+
+/// Whether an image model on `backend` can be run from here.
+pub fn runs_here(backend: &str) -> bool {
+    backend == TOOLCHEST || backend == super::image_lemonade::LEMONADE
+}
+
+/// One image model of Settings → Image generation (`ImageModelEntry`).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub backend: String,
+    pub url: String,
+    pub key_id: String,
+    /// The key's value, read just before a call (`with_keys`): never printed.
+    pub api_key: String,
+    pub model: String,
+    pub disabled: bool,
+    /// Whether it makes transparent pictures, once a probe has said.
+    pub transparency: Option<bool>,
+}
+
+/// By hand, so a `{:?}` in a log or an error never prints the API key.
+impl std::fmt::Debug for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Entry")
+            .field("name", &self.name)
+            .field("backend", &self.backend)
+            .field("model", &self.model)
+            .field("disabled", &self.disabled)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Every image model in Settings, in the user's order, turned off or not.
+pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
+    let text = |entry: &Value, key: &str| trimmed(entry.get(key)).to_string();
+    saved
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|entry| Entry {
+            name: text(entry, "name"),
+            backend: text(entry, "backend"),
+            url: text(entry, "url"),
+            key_id: text(entry, "keyId"),
+            api_key: String::new(),
+            model: text(entry, "model"),
+            disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
+            transparency: entry
+                .get("caps")
+                .filter(|caps| caps.is_object())
+                .map(|caps| caps.get("transparency").and_then(Value::as_bool) == Some(true)),
+        })
+        .collect()
+}
+
+/// The backends of the image models that are on.
+pub fn backends_on(db: &Database) -> Vec<String> {
+    read_entries(setting(db, "imageModels").as_ref())
+        .into_iter()
+        .filter(|entry| !entry.disabled)
+        .map(|entry| entry.backend)
+        .collect()
+}
+
+/// What a call asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageArgs {
+    pub prompt: String,
+    pub width: u32,
+    pub height: u32,
+    pub transparent: bool,
+    pub path: String,
+    pub overwrite: bool,
+    /// The image model the call named, if it named one.
+    pub model: String,
+}
+
+/// The size of a shape: square unless the call says wide or tall.
+fn size_of(shape: Option<&Value>) -> (u32, u32) {
+    let shape = shape.and_then(Value::as_str).unwrap_or("").to_lowercase();
+    if shape.starts_with("land") || shape == "wide" {
+        (1344, 768)
+    } else if shape.starts_with("port") || shape == "tall" {
+        (768, 1344)
+    } else {
+        (1024, 1024)
+    }
+}
+
+/// Alt text from the prompt: its first eight words.
+pub fn alt_of(prompt: &str) -> String {
+    let words = prompt
+        .replace(['[', ']', '(', ')'], "")
+        .split_whitespace()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if words.is_empty() {
+        "generated image".to_string()
+    } else {
+        words
+    }
+}
+
+/// Parse the arguments, or say what is wrong.
+pub fn parse_args(args: &Value) -> Result<ImageArgs, String> {
+    let prompt = trimmed(args.get("prompt"));
+    if prompt.is_empty() {
+        return Err("generate_image needs a \"prompt\".".into());
+    }
+    let path = trimmed(args.get("path"));
+    if !path.is_empty() && !path.to_lowercase().ends_with(".png") {
+        return Err("path must end in .png.".into());
+    }
+    let (width, height) = size_of(args.get("shape"));
+    Ok(ImageArgs {
+        prompt: prompt.to_string(),
+        width,
+        height,
+        transparent: args.get("transparent").and_then(Value::as_bool) == Some(true),
+        path: path.to_string(),
+        overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
+        model: trimmed(args.get("model")).to_string(),
+    })
+}
+
+/// Why a model made no picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Miss {
+    /// The next model may be tried: this one is not set up, or not answering.
+    pub pass_over: bool,
+    pub message: String,
+}
+
+impl Miss {
+    pub(super) fn pass(message: impl Into<String>) -> Self {
+        Self {
+            pass_over: true,
+            message: message.into(),
+        }
+    }
+
+    pub(super) fn stop(message: impl Into<String>) -> Self {
+        Self {
+            pass_over: false,
+            message: message.into(),
+        }
+    }
+}
+
+/// A server that could not start the model, not a request it refused
+/// (`couldNotStart`): the next model may fit.
+pub(super) fn could_not_start(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "starting the backend",
+        "not enough vram",
+        "failed to load the model",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+/// A failed call while drawing: a server that is gone is passed over, a
+/// request it refused is not, unless it could not start the model.
+fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
+    use crate::comfy::ComfyError;
+    let unreachable = matches!(e, ComfyError::Unreachable { .. });
+    let message = call_error(e, path).message();
+    Miss {
+        pass_over: unreachable || could_not_start(&message),
+        message,
+    }
+}
+
+/// The catalogue family of an instance's recipe (`familyOfRecipe`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Ming,
+    Qwen21,
+}
+
+fn family_of(recipe: &str) -> Option<Family> {
+    if recipe.starts_with("ming-image") {
+        Some(Family::Ming)
+    } else if recipe.starts_with("qwen-image-21") || recipe.starts_with("qwen-image-2.1") {
+        Some(Family::Qwen21)
+    } else {
+        None
+    }
+}
+
+/// An image instance, as the server lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Instance {
+    pub id: String,
+    pub recipe: String,
+    pub capabilities: Vec<String>,
+    /// The routes this build serves; an old build lists none and has the
+    /// blocking one.
+    pub api: Vec<String>,
+}
+
+impl Instance {
+    fn family(&self) -> Option<Family> {
+        family_of(&self.recipe)
+    }
+
+    fn has(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
+
+    fn can_be_transparent(&self) -> bool {
+        self.has("alpha") || self.family().is_some()
+    }
+
+    fn has_jobs(&self) -> bool {
+        self.api.iter().any(|route| route == "images.jobs")
+    }
+}
+
+fn strings(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_string))
+        .collect()
+}
+
+/// The image instance an entry names, checked against its server.
+async fn ready_instance(server: &Server, chosen: &str) -> Result<Instance, String> {
+    if server.base_url.is_empty() {
+        return Err(format!("No llama-toolchest server is set — {SECTION}."));
+    }
+    if chosen.is_empty() {
+        return Err(format!("No image model is chosen — {SECTION}."));
+    }
+    let listed = crate::toolchest::toolchest_json(server.request("GET", MODELS_ROUTE, None))
+        .await
+        .map_err(|e| call_error(e, MODELS_ROUTE).message())?;
+    let found = listed
+        .get("data")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m.get("owned_by").and_then(Value::as_str) == Some(TOOLCHEST)
+                && m.pointer("/meta/kind").and_then(Value::as_str) == Some("image")
+        })
+        .find(|m| m.get("id").and_then(Value::as_str) == Some(chosen));
+    let Some(found) = found else {
+        return Err(format!(
+            "{chosen} is not on {} any more — {SECTION}.",
+            server.host()
+        ));
+    };
+    let meta = found.get("meta");
+    let state = trimmed(meta.and_then(|m| m.get("state")));
+    if ["failed", "error", "disabled"].contains(&state) {
+        return Err(format!(
+            "{chosen} is {state} — check it in llama-toolchest."
+        ));
+    }
+    let api = meta.and_then(|m| m.get("api"));
+    Ok(Instance {
+        id: chosen.to_string(),
+        recipe: trimmed(meta.and_then(|m| m.get("recipe"))).to_string(),
+        capabilities: strings(meta.and_then(|m| m.get("capabilities"))),
+        api: if api.is_some_and(Value::is_array) {
+            strings(api)
+        } else {
+            vec!["images.sync".to_string()]
+        },
+    })
+}
+
+/// sd-server's own fields for a picture, as the JSON the window writes: the
+/// same fields in the same order. A known family gets the sampler it was
+/// measured with; with none the server keeps its own.
+pub(super) fn extras_block(
+    seed: u64,
+    (width, height): (u32, u32),
+    family: Option<Family>,
+    clear_start: Option<&str>,
+) -> String {
+    let mut block = format!("{{\"seed\":{seed},\"width\":{width},\"height\":{height}");
+    let steps = match family {
+        Some(Family::Ming) => Some(12),
+        Some(Family::Qwen21) => Some(8),
+        None => None,
+    };
+    if let Some(steps) = steps {
+        block.push_str(&format!(
+            ",\"sample_params\":{{\"sample_steps\":{steps},\"sample_method\":\"euler\",\"guidance\":{{\"txt_cfg\":1}}}}"
+        ));
+    }
+    if let Some(canvas) = clear_start {
+        block.push_str(&format!(
+            ",\"init_image\":\"{canvas}\",\"strength\":{CLEAR_START_STRENGTH}"
+        ));
+    }
+    block.push('}');
+    block
+}
+
+/// The request for one picture: OpenAI's, with sd-server's own fields in a
+/// block at the front of the prompt, in the order the window writes them.
+pub fn image_body(
+    instance: &Instance,
+    prompt: &str,
+    seed: u64,
+    (width, height): (u32, u32),
+    clear_start: Option<&str>,
+) -> Result<Value, String> {
+    let block = extras_block(seed, (width, height), instance.family(), clear_start);
+    if block.len() > MAX_EXTRAS_CHARS {
+        return Err(format!(
+            "This request is too large for sd-server ({} characters of parameters; it fails above about {MAX_EXTRAS_CHARS}).",
+            block.len()
+        ));
+    }
+    Ok(json!({
+        "model": instance.id,
+        "prompt": format!("<sd_cpp_extra_args>{block}</sd_cpp_extra_args> {prompt}"),
+        "size": format!("{width}x{height}"),
+        "n": 1,
+        "response_format": "b64_json"
+    }))
+}
+
+/// The prompt to send and the clear canvas to start from, for a transparent
+/// picture: Ming needs both, Qwen its phrase alone, and an instance of
+/// neither family that says `alpha` is started as Ming is.
+fn transparent_start(
+    instance: &Instance,
+    args: &ImageArgs,
+    transparent: bool,
+) -> Result<(String, Option<String>), String> {
+    let family = match instance.family() {
+        Some(family) => family,
+        None if instance.has("alpha") => Family::Ming,
+        None => return Ok((args.prompt.clone(), None)),
+    };
+    start_for(family, args, transparent)
+}
+
+/// The prompt and the clear canvas a transparent picture of `family` starts
+/// from (`transparentStart`); the prompt as it came when it is not one.
+pub(super) fn start_for(
+    family: Family,
+    args: &ImageArgs,
+    transparent: bool,
+) -> Result<(String, Option<String>), String> {
+    if !transparent {
+        return Ok((args.prompt.clone(), None));
+    }
+    match family {
+        Family::Qwen21 => Ok((
+            format!(
+                "This is an RGBA format image with transparency. {} The image has an alpha channel and a transparent background.",
+                args.prompt
+            ),
+            None,
+        )),
+        Family::Ming => {
+            let canvas = crate::image_gen::commands::image_clear_canvas(args.width, args.height)?;
+            Ok((
+                format!("RGBA, 4-channel, transparent background. {}", args.prompt),
+                Some(base64::engine::general_purpose::STANDARD.encode(canvas)),
+            ))
+        }
+    }
+}
+
+/// An image job, as toolchest has it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Job {
+    pub id: String,
+    pub status: String,
+    /// Paths of the finished pictures, in order.
+    pub images: Vec<String>,
+    pub error: Option<String>,
+}
+
+impl Job {
+    fn ended(&self) -> bool {
+        self.status != "queued" && self.status != "running"
+    }
+}
+
+/// A job from the server's JSON, or `None` when it has no id.
+pub fn read_job(v: &Value) -> Option<Job> {
+    let id = v
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
+    let status = v
+        .get("status")
+        .and_then(Value::as_str)
+        .filter(|s| ["queued", "running", "succeeded", "failed", "cancelled"].contains(s))
+        .unwrap_or("queued");
+    Some(Job {
+        id: id.to_string(),
+        status: status.to_string(),
+        images: v
+            .get("images")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|image| image.get("url").and_then(Value::as_str))
+            .filter(|url| url.starts_with('/'))
+            .map(str::to_string)
+            .collect(),
+        error: v
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    })
+}
+
+/// Ask the server to drop a job, without waiting on the answer.
+fn remove_job(server: &Server, id: &str) {
+    let call = server.request("DELETE", &job_route(id), None);
+    tokio::spawn(async move {
+        let _ = crate::toolchest::toolchest_json(call).await;
+    });
+}
+
+/// Follow `job` until it ends. A stopped turn deletes it.
+async fn follow_job(
+    server: &Server,
+    mut job: Job,
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<Job, Miss> {
+    let mut failed_polls = 0;
+    while !job.ended() {
+        tokio::select! {
+            _ = cancel.cancelled() => {
+                remove_job(server, &job.id);
+                return Err(Miss::stop("Cancelled."));
+            }
+            _ = tokio::time::sleep(every) => {}
+        }
+        let path = job_route(&job.id);
+        match crate::toolchest::toolchest_json(server.request("GET", &path, None)).await {
+            Ok(v) => {
+                if let Some(next) = read_job(&v) {
+                    job = next;
+                }
+                failed_polls = 0;
+            }
+            Err(e) => match call_error(e, &path) {
+                CallError::Cancelled => return Err(Miss::stop("Cancelled.")),
+                CallError::Refused { status: 404, .. } => {
+                    return Err(Miss::stop(
+                        "llama-toolchest no longer has this job: it was deleted, or ended over a day ago.",
+                    ));
+                }
+                other => {
+                    failed_polls += 1;
+                    if failed_polls >= MAX_FAILED_POLLS {
+                        return Err(Miss::stop(other.message()));
+                    }
+                }
+            },
+        }
+    }
+    Ok(job)
+}
+
+/// One call that a stopped turn drops (`comfy_cancel`, as the window does).
+/// `miss` words a failure for the server it went to.
+pub(super) async fn stoppable<T, F>(
+    mut call: crate::comfy::ComfyCall,
+    cancel: &CancellationToken,
+    send: fn(crate::comfy::ComfyCall) -> F,
+    miss: fn(crate::comfy::ComfyError, &str) -> Miss,
+) -> Result<T, Miss>
+where
+    F: std::future::Future<Output = Result<T, crate::comfy::ComfyError>>,
+{
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = call.path.clone();
+    call.id = Some(id.clone());
+    tokio::select! {
+        _ = cancel.cancelled() => {
+            crate::comfy::comfy_cancel(id);
+            Err(Miss::stop("Cancelled."))
+        }
+        out = send(call) => out.map_err(|e| miss(e, &path)),
+    }
+}
+
+/// Draw with `instance`: the PNG bytes of its first picture.
+async fn draw(
+    server: &Server,
+    body: Value,
+    instance: &Instance,
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<Vec<u8>, Miss> {
+    let none = || Miss::stop("llama-toolchest returned no image.");
+    if !instance.has_jobs() {
+        let mut call = server.request("POST", GENERATE_ROUTE, Some(body));
+        call.timeout_ms = SYNC_TIMEOUT_MS;
+        let answer = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
+        let b64 = answer
+            .pointer("/data/0/b64_json")
+            .and_then(Value::as_str)
+            .ok_or_else(none)?;
+        return base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|_| none());
+    }
+    let call = server.request("POST", JOBS_ROUTE, Some(body));
+    let created = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
+    let created = read_job(&created).ok_or_else(|| Miss::stop("llama-toolchest made no job."))?;
+    let job = follow_job(server, created, cancel, every).await?;
+    match job.status.as_str() {
+        "cancelled" => return Err(Miss::stop("Cancelled.")),
+        "failed" => {
+            let message = format!(
+                "llama-toolchest: {}",
+                job.error.as_deref().unwrap_or("the job failed")
+            );
+            return Err(Miss {
+                pass_over: could_not_start(&message),
+                message,
+            });
+        }
+        _ => {}
+    }
+    let file = job.images.first().ok_or_else(none)?;
+    let fetch = server.request("GET", file, None);
+    let bytes = stoppable(fetch, cancel, crate::toolchest::toolchest_raw, miss_of).await?;
+    remove_job(server, &job.id);
+    Ok(bytes)
+}
+
+/// A picture a model made, with what the answer says about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub bytes: Vec<u8>,
+    pub seed: u64,
+    pub model: String,
+    pub served_by: String,
+    pub notes: Vec<String>,
+}
+
+/// A seed for a picture, as the window draws one.
+fn random_seed() -> u64 {
+    u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
+}
+
+/// What the picture shows that the server's "done" does not (`resultNotes`):
+/// a blank frame, or a transparent request with no alpha.
+pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
+    let Ok(check) = crate::image_gen::commands::image_result_check(bytes.to_vec()) else {
+        return Vec::new();
+    };
+    let mut seen = Vec::new();
+    if check.blank {
+        seen.push(BLANK_NOTE.to_string());
+    }
+    if transparent && check.transparent == 0.0 {
+        seen.push(NO_ALPHA_NOTE.to_string());
+    }
+    seen
+}
+
+pub(super) const NON_COMMERCIAL: &str =
+    "The model that drew it is licensed for non-commercial use only.";
+
+/// Draw on one entry's server.
+async fn draw_on(
+    entry: &Entry,
+    server: &Server,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<Made, Miss> {
+    // What a probe does in the window: a server that is not there, or that
+    // has not got the model, is one to pass over.
+    let instance = ready_instance(server, &entry.model)
+        .await
+        .map_err(Miss::pass)?;
+    let mut notes = Vec::new();
+    let transparent = args.transparent && instance.can_be_transparent();
+    if args.transparent && !transparent {
+        notes.push(
+            "This model cannot make transparent images, so the background is solid.".to_string(),
+        );
+    }
+    let (prompt, canvas) = transparent_start(&instance, args, transparent).map_err(Miss::stop)?;
+    let size = (args.width, args.height);
+    let body = image_body(&instance, &prompt, seed, size, canvas.as_deref()).map_err(Miss::stop)?;
+    let bytes = draw(server, body, &instance, cancel, every).await?;
+
+    notes.splice(0..0, seen_notes(&bytes, transparent));
+    if instance.family() == Some(Family::Qwen21) {
+        notes.push(NON_COMMERCIAL.to_string());
+    }
+    Ok(Made {
+        bytes,
+        seed,
+        model: instance.id,
+        served_by: served_by(server),
+        notes,
+    })
+}
+
+/// Where an entry is, for an error: its host, or this computer.
+fn place_of(entry: &Entry) -> String {
+    if entry.url.is_empty() {
+        "this computer".to_string()
+    } else {
+        Server {
+            base_url: entry.url.clone(),
+            api_key: String::new(),
+        }
+        .host()
+    }
+}
+
+/// The entries to try for a drawing, in order: those known to do what it
+/// would like first, then the other known ones, then those no probe has
+/// answered for (`capableEntries`).
+fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
+    let wanted = |e: &&Entry| e.transparency.is_some_and(|can| can || !transparent);
+    let known_not = |e: &&Entry| e.transparency.is_some_and(|can| !can && transparent);
+    let unknown = |e: &&Entry| e.transparency.is_none();
+    let mut order: Vec<&Entry> = entries.iter().filter(wanted).collect();
+    order.extend(entries.iter().filter(known_not));
+    order.extend(entries.iter().filter(unknown));
+    order
+}
+
+/// The entry a call named, or why there is none (`routeNamed`).
+fn named_entry<'a>(all: &'a [Entry], on: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
+    let want = name.trim().to_lowercase();
+    if let Some(entry) = on
+        .iter()
+        .find(|e| e.name == name)
+        .or_else(|| on.iter().find(|e| e.name.to_lowercase() == want))
+    {
+        return Ok(entry);
+    }
+    let names = on
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let off = all
+        .iter()
+        .find(|e| e.disabled && e.name.to_lowercase() == want);
+    Err(match off {
+        Some(off) => format!(
+            "{} is turned off in {SECTION}. The models on are: {names}.",
+            off.name
+        ),
+        None => format!("There is no image model called \"{name}\". The models are: {names}."),
+    })
+}
+
+/// What a drawing waits on, and the proxy settings a download of the
+/// user's goes through.
+#[derive(Clone)]
+pub struct Env {
+    /// How often a job is asked how it is doing.
+    pub poll: Duration,
+    /// How long before a request sd-server dropped is sent again.
+    pub retry_wait: Duration,
+    /// Settings → Network (`proxy`).
+    pub proxy: Option<crate::proxy::ProxyConfig>,
+}
+
+/// Draw on `entry`, one of `models_on` that are on, if it can be run here.
+async fn try_on(
+    entry: &Entry,
+    models_on: usize,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Made, Miss> {
+    let server = Server {
+        base_url: entry.url.clone(),
+        api_key: entry.api_key.clone(),
+    };
+    let mut made = match entry.backend.as_str() {
+        TOOLCHEST => draw_on(entry, &server, args, seed, cancel, env.poll).await?,
+        super::image_lemonade::LEMONADE => {
+            super::image_lemonade::draw_on(entry, &server, args, seed, cancel, env).await?
+        }
+        other => {
+            return Err(Miss::pass(format!(
+                "{NEEDS_WINDOW} (its backend is {other})."
+            )))
+        }
+    };
+    if models_on > 1 && entry.name != made.model {
+        made.notes.push(format!("Made with {}.", entry.name));
+    }
+    Ok(made)
+}
+
+/// Make the picture on the model the call named, or on the first that
+/// answers (`routeImage`).
+pub async fn route(
+    all: &[Entry],
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Made, String> {
+    let on: Vec<Entry> = all.iter().filter(|e| !e.disabled).cloned().collect();
+    if on.is_empty() {
+        return Err(NOT_SET_UP.into());
+    }
+
+    if !args.model.is_empty() {
+        let entry = named_entry(all, &on, &args.model)?;
+        let tried = try_on(entry, on.len(), args, seed, cancel, env).await;
+        return tried.map_err(|miss| {
+            if miss.pass_over {
+                format!("{} isn't ready: {}", entry.name, miss.message)
+            } else {
+                miss.message
+            }
+        });
+    }
+
+    let mut missed: Vec<(&Entry, String)> = Vec::new();
+    for entry in order_for(&on, args.transparent) {
+        match try_on(entry, on.len(), args, seed, cancel, env).await {
+            Ok(made) => return Ok(made),
+            Err(miss) if miss.pass_over => missed.push((entry, miss.message)),
+            Err(miss) => return Err(miss.message),
+        }
+    }
+    if let [(_, only)] = missed.as_slice() {
+        return Err(only.clone());
+    }
+    let each = missed
+        .iter()
+        .map(|(entry, message)| format!("{} ({}): {message}", entry.name, place_of(entry)))
+        .collect::<Vec<_>>()
+        .join("; ");
+    Err(format!("No image model answered: {each}."))
+}
+
+/// The answer for a finished picture (`imageAnswerText`, for a model that is
+/// not told it sees).
+pub fn answer(made: &Made, size: (u32, u32), markdown: &str, saved: Option<&str>) -> String {
+    let backend = if made.served_by.is_empty() {
+        String::new()
+    } else {
+        format!(", backend: {}", made.served_by)
+    };
+    let mut lines = vec![
+        format!(
+            "Image ready ({}×{}, {}, seed {}{backend}).",
+            size.0, size.1, made.model, made.seed
+        ),
+        format!("Put {markdown} in your answer where it belongs; it needs no other images."),
+        saved
+            .unwrap_or("It is only in the chat: no file was saved.")
+            .to_string(),
+    ];
+    lines.extend(made.notes.iter().cloned());
+    lines.join(" ")
+}
+
+/// Keep a picture in the image cache in `dir`, for the chat or Code session
+/// `owner` (`image_store_bytes`); its hash.
+fn keep_picture(
+    db: &Database,
+    dir: &std::path::Path,
+    bytes: &[u8],
+    (width, height): (u32, u32),
+    (conversation_id, code_session_id): (Option<String>, Option<String>),
+) -> Result<String, String> {
+    let hash = crate::image_cache::commands::store_generated(
+        db,
+        dir,
+        bytes,
+        "image/png".to_string(),
+        width,
+        height,
+        conversation_id.as_deref(),
+    )?;
+    if let Some(id) = code_session_id {
+        db.link_code_session_image(&id, &hash)?;
+    }
+    Ok(hash)
+}
+
+/// `generate_image`.
+pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+    let parsed = match parse_args(args) {
+        Ok(parsed) => parsed,
+        Err(e) => return failed(e),
+    };
+    let target = if parsed.path.is_empty() {
+        None
+    } else {
+        match prepare_save(ctx, &parsed.path, parsed.overwrite) {
+            Ok(target) => Some(target),
+            Err(e) => return failed(e),
+        }
+    };
+
+    let mut all = read_entries(setting(&media.db, "imageModels").as_ref());
+    for entry in all
+        .iter_mut()
+        .filter(|e| !e.disabled && runs_here(&e.backend))
+    {
+        entry.api_key = api_key(&media.db, &entry.key_id).await.unwrap_or_default();
+    }
+    let env = Env {
+        poll: POLL,
+        retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
+        proxy: setting(&media.db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
+    };
+    let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
+        Ok(made) => made,
+        Err(e) => return failed(format!("Could not draw it: {e}")),
+    };
+
+    let size = (parsed.width, parsed.height);
+    let cache = match crate::image_cache::cache_dir(&media.app) {
+        Ok(cache) => cache,
+        Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
+    };
+    let hash = match keep_picture(&media.db, &cache, &made.bytes, size, owner_of(ctx)) {
+        Ok(hash) => hash,
+        Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
+    };
+    let url = cache_url("haruspex-img", &hash);
+
+    let saved = match &target {
+        Some(target) => {
+            let written = save_image_in(&media.db, &cache, target, &hash).await;
+            Some(saved_line(target, written))
+        }
+        None => None,
+    };
+    let markdown = format!("![{}]({url})", alt_of(&parsed.prompt));
+    let mut out = ToolOutput::ok(answer(&made, size, &markdown, saved.as_deref()));
+    // The loop hands this to a model that sees, and to no other.
+    out.model_images.push(ModelImage {
+        label: url,
+        data_url: format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&made.bytes)
+        ),
+    });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{Path, State};
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::{get, post};
+    use axum::Json;
+    use std::sync::{Arc, Mutex};
+
+    const KEY: &str = "sk-toolchest-secret";
+
+    fn fast() -> Env {
+        Env {
+            poll: Duration::from_millis(5),
+            retry_wait: Duration::from_millis(5),
+            proxy: None,
+        }
+    }
+
+    fn args(extra: Value) -> ImageArgs {
+        let mut call = json!({ "prompt": "a red fox in the snow" });
+        for (k, v) in extra.as_object().unwrap() {
+            call[k] = v.clone();
+        }
+        parse_args(&call).unwrap()
+    }
+
+    /// A small real PNG: half red, half blue, so it is not blank.
+    fn png() -> Vec<u8> {
+        let mut img = image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255]));
+        for x in 0..2 {
+            for y in 0..4 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 255, 255]));
+            }
+        }
+        let mut out = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn a_prompt_alone_is_a_square_picture_kept_in_the_chat() {
+        let parsed = args(json!({}));
+        assert_eq!((parsed.width, parsed.height), (1024, 1024));
+        assert!(!parsed.transparent);
+        assert_eq!(parsed.path, "");
+        assert_eq!(
+            parse_args(&json!({ "prompt": "  " })).unwrap_err(),
+            "generate_image needs a \"prompt\"."
+        );
+    }
+
+    #[test]
+    fn the_shape_and_the_path_are_read_as_the_window_reads_them() {
+        let wide = args(json!({ "shape": "Landscape" }));
+        assert_eq!((wide.width, wide.height), (1344, 768));
+        let tall = args(json!({ "shape": "tall" }));
+        assert_eq!((tall.width, tall.height), (768, 1344));
+        assert_eq!(args(json!({ "shape": "round" })).width, 1024);
+        assert_eq!(args(json!({ "path": "art/Fox.PNG" })).path, "art/Fox.PNG");
+        assert_eq!(
+            parse_args(&json!({ "prompt": "x", "path": "fox.jpg" })).unwrap_err(),
+            "path must end in .png."
+        );
+    }
+
+    #[test]
+    fn alt_text_is_the_prompts_first_eight_words() {
+        assert_eq!(
+            alt_of("a [red] fox (running) in the deep snow at dusk, oil"),
+            "a red fox running in the deep snow"
+        );
+        assert_eq!(alt_of(" () "), "generated image");
+    }
+
+    #[test]
+    fn entries_are_read_with_their_switch_and_what_a_probe_said() {
+        let saved = json!([
+            { "name": "Ming", "backend": "llama-toolchest", "url": " http://c:3000 ", "keyId": "k1",
+              "model": "ming", "caps": { "transparency": true } },
+            { "name": "Comfy", "backend": "comfyui", "url": "http://a:8188", "keyId": null,
+              "model": "chroma", "caps": null, "disabled": true }
+        ]);
+        let entries = read_entries(Some(&saved));
+        assert_eq!(entries[0].url, "http://c:3000");
+        assert_eq!(entries[0].key_id, "k1");
+        assert_eq!(entries[0].transparency, Some(true));
+        assert!(!entries[0].disabled);
+        assert_eq!(entries[1].transparency, None);
+        assert!(entries[1].disabled);
+        assert!(read_entries(None).is_empty());
+    }
+
+    fn instance(recipe: &str, capabilities: &[&str]) -> Instance {
+        Instance {
+            id: "img".into(),
+            recipe: recipe.into(),
+            capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
+            api: vec!["images.jobs".into()],
+        }
+    }
+
+    #[test]
+    fn the_request_is_the_one_the_window_sends() {
+        let ming = instance("ming-image-0.2", &[]);
+        let body = image_body(&ming, "a fox", 7, (1024, 1024), None).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "model": "img",
+                "prompt": "<sd_cpp_extra_args>{\"seed\":7,\"width\":1024,\"height\":1024,\"sample_params\":{\"sample_steps\":12,\"sample_method\":\"euler\",\"guidance\":{\"txt_cfg\":1}}}</sd_cpp_extra_args> a fox",
+                "size": "1024x1024",
+                "n": 1,
+                "response_format": "b64_json"
+            })
+        );
+        // A model Haruspex does not know keeps the server's own sampler.
+        let other =
+            image_body(&instance("flux2-klein", &[]), "a fox", 7, (768, 1344), None).unwrap();
+        assert_eq!(
+            other["prompt"],
+            "<sd_cpp_extra_args>{\"seed\":7,\"width\":768,\"height\":1344}</sd_cpp_extra_args> a fox"
+        );
+        assert_eq!(other["size"], "768x1344");
+        let qwen = image_body(&instance("qwen-image-2.1", &[]), "x", 1, (8, 8), None).unwrap();
+        assert!(qwen["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("\"sample_steps\":8"));
+    }
+
+    #[test]
+    fn a_transparent_picture_starts_as_its_family_needs() {
+        let call = args(json!({ "transparent": true }));
+        let (prompt, canvas) =
+            transparent_start(&instance("ming-image-0.2", &[]), &call, true).unwrap();
+        assert_eq!(
+            prompt,
+            "RGBA, 4-channel, transparent background. a red fox in the snow"
+        );
+        let canvas = canvas.unwrap();
+        let body = image_body(
+            &instance("ming-image-0.2", &[]),
+            &prompt,
+            7,
+            (1024, 1024),
+            Some(&canvas),
+        )
+        .unwrap();
+        let sent = body["prompt"].as_str().unwrap();
+        assert!(sent.contains(&format!(",\"init_image\":\"{canvas}\",\"strength\":0.9}}")));
+
+        let (prompt, canvas) =
+            transparent_start(&instance("qwen-image-21-q4", &[]), &call, true).unwrap();
+        assert_eq!(
+            prompt,
+            "This is an RGBA format image with transparency. a red fox in the snow The image has an alpha channel and a transparent background."
+        );
+        assert_eq!(canvas, None);
+
+        // Neither family, but it says alpha: started as Ming is.
+        let (prompt, canvas) =
+            transparent_start(&instance("other", &["alpha"]), &call, true).unwrap();
+        assert!(prompt.starts_with("RGBA, 4-channel"));
+        assert!(canvas.is_some());
+        // Not asked for, or not able: the prompt as it came.
+        let plain = transparent_start(&instance("ming-image-0.2", &[]), &call, false).unwrap();
+        assert_eq!(plain, ("a red fox in the snow".to_string(), None));
+        assert!(!instance("other", &[]).can_be_transparent());
+    }
+
+    #[test]
+    fn a_request_too_large_for_sd_server_is_refused_here() {
+        let huge = "A".repeat(MAX_EXTRAS_CHARS);
+        let refused = image_body(&instance("ming-image", &[]), "x", 1, (8, 8), Some(&huge));
+        assert!(refused
+            .unwrap_err()
+            .starts_with("This request is too large for sd-server ("));
+    }
+
+    #[test]
+    fn a_job_is_read_as_toolchest_writes_it() {
+        assert_eq!(read_job(&json!({ "status": "running" })), None);
+        let job = read_job(&json!({
+            "id": "j1", "status": "succeeded",
+            "images": [{ "url": "/v1/images/jobs/j1/0" }, { "url": "http://x/1" }, {}]
+        }))
+        .unwrap();
+        assert!(job.ended());
+        assert_eq!(job.images, ["/v1/images/jobs/j1/0"]);
+        assert_eq!(
+            read_job(&json!({ "id": "j2", "status": "odd" }))
+                .unwrap()
+                .status,
+            "queued"
+        );
+    }
+
+    #[test]
+    fn the_answer_reads_as_the_windows_does() {
+        let made = Made {
+            bytes: Vec::new(),
+            seed: 7,
+            model: "ming".into(),
+            served_by: "llama-toolchest at compute:3000".into(),
+            notes: vec!["Made with Ming.".into()],
+        };
+        assert_eq!(
+            answer(
+                &made,
+                (1024, 1024),
+                "![a fox](haruspex-img://localhost/x)",
+                None
+            ),
+            "Image ready (1024×1024, ming, seed 7, backend: llama-toolchest at compute:3000). \
+             Put ![a fox](haruspex-img://localhost/x) in your answer where it belongs; it needs no \
+             other images. It is only in the chat: no file was saved. Made with Ming."
+        );
+        let bare = Made {
+            served_by: String::new(),
+            notes: Vec::new(),
+            ..made
+        };
+        assert!(answer(&bare, (8, 8), "![x](y)", Some("Wrote fox.png."))
+            .ends_with("(8×8, ming, seed 7). Put ![x](y) in your answer where it belongs; it needs no other images. Wrote fox.png."));
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_kept_in_the_cache_and_saved_where_the_call_said() {
+        use super::super::SaveTarget;
+        let db = Database::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
+        let cache = crate::test_util::temp_dir("media_image_cache");
+        let folder = crate::test_util::temp_dir("media_image_folder");
+
+        let owner = (Some("chat-1".to_string()), None);
+        let hash = keep_picture(&db, &cache, &png(), (4, 4), owner).unwrap();
+        let kept = crate::image_cache::commands::read_cached(&db, &cache, &hash).unwrap();
+        assert_eq!(kept, png());
+        // Nothing at all is not kept.
+        assert!(keep_picture(&db, &cache, b"", (4, 4), (None, None)).is_err());
+
+        let mut target = SaveTarget {
+            workdir: folder.to_string_lossy().into_owned(),
+            path: "art/fox.png".into(),
+            overwrite: false,
+        };
+        let written = save_image_in(&db, &cache, &target, &hash).await;
+        assert_eq!(saved_line(&target, written), "Wrote art/fox.png.");
+        let file = folder.join("art").join("fox.png");
+        assert_eq!(std::fs::read(&file).unwrap(), png());
+        // Nobody is there to ask, so a file is replaced only when told to.
+        std::fs::write(&file, b"mine").unwrap();
+        let again = save_image_in(&db, &cache, &target, &hash).await;
+        let line = saved_line(&target, again);
+        assert!(
+            line.starts_with("It is in the chat, but Could not write art/fox.png: "),
+            "{line}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        target.overwrite = true;
+        let replaced = save_image_in(&db, &cache, &target, &hash).await;
+        assert_eq!(saved_line(&target, replaced), "Wrote art/fox.png.");
+        assert_eq!(std::fs::read(&file).unwrap(), png());
+    }
+
+    #[test]
+    fn an_entry_never_prints_its_key() {
+        let printed = format!("{:?}", toolchest("Ming", "http://c:3000"));
+        assert!(printed.contains("Ming"));
+        assert!(!printed.contains(KEY), "{printed}");
+    }
+
+    #[test]
+    fn entries_known_to_do_what_is_wanted_go_first() {
+        let entry = |name: &str, transparency: Option<bool>| Entry {
+            name: name.into(),
+            transparency,
+            ..Entry::default()
+        };
+        let entries = [
+            entry("unknown", None),
+            entry("opaque", Some(false)),
+            entry("alpha", Some(true)),
+        ];
+        let names = |transparent| {
+            order_for(&entries, transparent)
+                .iter()
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(true), ["alpha", "opaque", "unknown"]);
+        assert_eq!(names(false), ["opaque", "alpha", "unknown"]);
+    }
+
+    /// A toolchest with image instances and one job.
+    #[derive(Clone, Default)]
+    struct Fake {
+        /// `meta` of the instance `img`.
+        meta: Arc<Mutex<Value>>,
+        posted: Arc<Mutex<Vec<(String, Value)>>>,
+        /// What each poll answers, in turn; the last one repeats.
+        polls: Arc<Mutex<Vec<(StatusCode, Value)>>>,
+        asked: Arc<Mutex<usize>>,
+        deleted: Arc<Mutex<Vec<String>>>,
+        /// What a POST answers, when not the usual.
+        created: Arc<Mutex<Option<(StatusCode, Value)>>>,
+        keys: Arc<Mutex<Vec<String>>>,
+        /// The picture a finished job or a blocking call hands back.
+        picture: Arc<Mutex<Vec<u8>>>,
+    }
+
+    fn note_key(fake: &Fake, headers: &HeaderMap) {
+        let key = headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        fake.keys.lock().unwrap().push(key);
+    }
+
+    async fn serve(fake: Fake) -> String {
+        if fake.meta.lock().unwrap().is_null() {
+            *fake.meta.lock().unwrap() = json!({
+                "kind": "image", "state": "running", "recipe": "ming-image-0.2",
+                "capabilities": ["alpha"], "api": ["images.sync", "images.jobs"]
+            });
+        }
+        if fake.picture.lock().unwrap().is_empty() {
+            *fake.picture.lock().unwrap() = png();
+        }
+        let app = axum::Router::new()
+            .route(
+                "/v1/models",
+                get(|State(fake): State<Fake>, headers: HeaderMap| async move {
+                    note_key(&fake, &headers);
+                    let meta = fake.meta.lock().unwrap().clone();
+                    Json(json!({ "data": [
+                        { "id": "ace", "owned_by": "llama-toolchest", "meta": { "kind": "music", "state": "running" } },
+                        { "id": "img", "owned_by": "llama-toolchest", "meta": meta }
+                    ] }))
+                }),
+            )
+            .route(
+                "/v1/images/jobs",
+                post(|State(fake): State<Fake>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    note_key(&fake, &headers);
+                    fake.posted.lock().unwrap().push(("jobs".into(), body));
+                    let answer = fake.created.lock().unwrap().clone();
+                    let (status, body) = answer
+                        .unwrap_or((StatusCode::ACCEPTED, json!({ "id": "j1", "status": "queued" })));
+                    (status, Json(body))
+                }),
+            )
+            .route(
+                "/v1/images/generations",
+                post(|State(fake): State<Fake>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                    note_key(&fake, &headers);
+                    fake.posted.lock().unwrap().push(("generations".into(), body));
+                    let b64 = base64::engine::general_purpose::STANDARD
+                        .encode(fake.picture.lock().unwrap().clone());
+                    let answer = fake.created.lock().unwrap().clone();
+                    let (status, body) = answer
+                        .unwrap_or((StatusCode::OK, json!({ "data": [{ "b64_json": b64 }] })));
+                    (status, Json(body))
+                }),
+            )
+            .route(
+                "/v1/images/jobs/{id}",
+                get(|State(fake): State<Fake>, Path(_id): Path<String>| async move {
+                    let polls = fake.polls.lock().unwrap().clone();
+                    let mut asked = fake.asked.lock().unwrap();
+                    let (status, body) = polls[(*asked).min(polls.len() - 1)].clone();
+                    *asked += 1;
+                    (status, Json(body))
+                })
+                .delete(|State(fake): State<Fake>, Path(id): Path<String>| async move {
+                    fake.deleted.lock().unwrap().push(id);
+                    StatusCode::NO_CONTENT
+                }),
+            )
+            .route(
+                "/v1/images/jobs/{id}/{n}",
+                get(|State(fake): State<Fake>, headers: HeaderMap| async move {
+                    note_key(&fake, &headers);
+                    fake.picture.lock().unwrap().clone()
+                }),
+            )
+            .with_state(fake);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    fn done() -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({ "id": "j1", "status": "succeeded", "images": [{ "url": "/v1/images/jobs/j1/0" }] }),
+        )
+    }
+
+    fn running() -> (StatusCode, Value) {
+        (
+            StatusCode::OK,
+            json!({ "id": "j1", "status": "running", "phase": "generating" }),
+        )
+    }
+
+    fn toolchest(name: &str, url: &str) -> Entry {
+        Entry {
+            name: name.into(),
+            backend: TOOLCHEST.into(),
+            url: url.into(),
+            key_id: "k1".into(),
+            api_key: KEY.into(),
+            model: "img".into(),
+            ..Entry::default()
+        }
+    }
+
+    async fn make(entries: &[Entry], call: &ImageArgs) -> Result<Made, String> {
+        route(entries, call, 7, &CancellationToken::new(), &fast()).await
+    }
+
+    async fn wait_for_delete(fake: &Fake) {
+        for _ in 0..50 {
+            if !fake.deleted.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_queued_followed_fetched_and_the_job_deleted() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![running(), done()];
+        let url = serve(fake.clone()).await;
+
+        let made = make(&[toolchest("Ming", &url)], &args(json!({})))
+            .await
+            .unwrap();
+        assert_eq!(made.bytes, png());
+        assert_eq!((made.seed, made.model.as_str()), (7, "img"));
+        assert!(made.served_by.starts_with("llama-toolchest at 127.0.0.1:"));
+        // One model, and the picture is neither blank nor asked transparent.
+        assert_eq!(made.notes, Vec::<String>::new());
+        assert_eq!(*fake.asked.lock().unwrap(), 2);
+        let posted = fake.posted.lock().unwrap().clone();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0].0, "jobs");
+        assert_eq!(posted[0].1["model"], "img");
+        assert_eq!(posted[0].1["size"], "1024x1024");
+        assert!(posted[0].1["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with("</sd_cpp_extra_args> a red fox in the snow"));
+        assert!(fake
+            .keys
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|key| key == &format!("Bearer {KEY}")));
+        wait_for_delete(&fake).await;
+        assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);
+    }
+
+    #[tokio::test]
+    async fn an_older_build_draws_with_one_blocking_request() {
+        let fake = Fake::default();
+        *fake.meta.lock().unwrap() =
+            json!({ "kind": "image", "state": "running", "recipe": "qwen-image-2.1" });
+        let url = serve(fake.clone()).await;
+
+        let made = make(&[toolchest("Qwen", &url)], &args(json!({})))
+            .await
+            .unwrap();
+        assert_eq!(made.bytes, png());
+        assert_eq!(fake.posted.lock().unwrap()[0].0, "generations");
+        assert_eq!(
+            made.notes,
+            ["The model that drew it is licensed for non-commercial use only."]
+        );
+
+        // An answer with no picture in it.
+        *fake.created.lock().unwrap() = Some((StatusCode::OK, json!({ "data": [] })));
+        assert_eq!(
+            make(&[toolchest("Qwen", &url)], &args(json!({})))
+                .await
+                .unwrap_err(),
+            "llama-toolchest returned no image."
+        );
+    }
+
+    #[tokio::test]
+    async fn what_the_picture_shows_is_said() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        // One flat, opaque colour: blank, and not the cutout asked for.
+        let mut flat = Vec::new();
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            4,
+            4,
+            image::Rgba([0, 0, 0, 255]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut flat),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        *fake.picture.lock().unwrap() = flat;
+        let url = serve(fake.clone()).await;
+
+        let made = make(
+            &[toolchest("Ming", &url)],
+            &args(json!({ "transparent": true })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(made.notes, [BLANK_NOTE, NO_ALPHA_NOTE]);
+        let sent = fake.posted.lock().unwrap()[0].1["prompt"].to_string();
+        assert!(sent.contains("init_image"));
+        assert!(sent.contains("RGBA, 4-channel, transparent background. a red fox"));
+
+        // A model that cannot: drawn opaque, with a note and no canvas.
+        *fake.meta.lock().unwrap() = json!({
+            "kind": "image", "state": "running", "recipe": "flux2-klein", "api": ["images.jobs"]
+        });
+        *fake.asked.lock().unwrap() = 0;
+        let made = make(
+            &[toolchest("Klein", &url)],
+            &args(json!({ "transparent": true })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            made.notes,
+            [
+                BLANK_NOTE,
+                "This model cannot make transparent images, so the background is solid."
+            ]
+        );
+        assert!(!fake.posted.lock().unwrap()[1].1["prompt"]
+            .to_string()
+            .contains("init_image"));
+    }
+
+    #[tokio::test]
+    async fn a_model_that_is_gone_or_stopped_is_said_before_anything_is_sent() {
+        let fake = Fake::default();
+        let url = serve(fake.clone()).await;
+        let host = url.trim_start_matches("http://").to_string();
+        let one = |model: &str| {
+            let mut entry = toolchest("Ming", &url);
+            entry.model = model.into();
+            [entry]
+        };
+        let call = args(json!({}));
+
+        assert_eq!(
+            make(&one(""), &call).await.unwrap_err(),
+            "No image model is chosen — Settings → Image generation."
+        );
+        assert_eq!(
+            make(&one("old"), &call).await.unwrap_err(),
+            format!("old is not on {host} any more — Settings → Image generation.")
+        );
+        // A music instance of the same server is not an image model.
+        assert!(make(&one("ace"), &call)
+            .await
+            .unwrap_err()
+            .contains("not on"));
+        fake.meta.lock().unwrap()["state"] = json!("failed");
+        assert_eq!(
+            make(&one("img"), &call).await.unwrap_err(),
+            "img is failed — check it in llama-toolchest."
+        );
+        assert_eq!(
+            make(&[toolchest("Ming", "")], &call).await.unwrap_err(),
+            "No llama-toolchest server is set — Settings → Image generation."
+        );
+        assert!(fake.posted.lock().unwrap().is_empty());
+        assert_eq!(make(&[], &call).await.unwrap_err(), NOT_SET_UP);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_a_failed_job_and_a_bad_answer_are_sentences_without_the_key() {
+        let fake = Fake::default();
+        let url = serve(fake.clone()).await;
+        let entries = [toolchest("Ming", &url)];
+        let call = args(json!({}));
+        let mut said = Vec::new();
+
+        *fake.created.lock().unwrap() = Some((
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": { "message": "busy", "code": "queue_full" } }),
+        ));
+        said.push(make(&entries, &call).await.unwrap_err());
+        assert_eq!(
+            said[0],
+            "llama-toolchest's queue is full; try again in a minute."
+        );
+
+        *fake.created.lock().unwrap() = Some((StatusCode::UNAUTHORIZED, json!({})));
+        said.push(make(&entries, &call).await.unwrap_err());
+        assert_eq!(said[1], "llama-toolchest refused the API key.");
+
+        *fake.created.lock().unwrap() = Some((StatusCode::OK, json!({ "ok": true })));
+        assert_eq!(
+            make(&entries, &call).await.unwrap_err(),
+            "llama-toolchest made no job."
+        );
+
+        *fake.created.lock().unwrap() = None;
+        *fake.polls.lock().unwrap() = vec![(
+            StatusCode::OK,
+            json!({ "id": "j1", "status": "failed", "error": "out of VRAM" }),
+        )];
+        said.push(make(&entries, &call).await.unwrap_err());
+        assert_eq!(said[2], "llama-toolchest: out of VRAM");
+
+        // Ended well, with no picture.
+        *fake.polls.lock().unwrap() =
+            vec![(StatusCode::OK, json!({ "id": "j1", "status": "succeeded" }))];
+        assert_eq!(
+            make(&entries, &call).await.unwrap_err(),
+            "llama-toolchest returned no image."
+        );
+
+        // The server forgot the job.
+        *fake.asked.lock().unwrap() = 0;
+        *fake.polls.lock().unwrap() = vec![running(), (StatusCode::NOT_FOUND, json!({}))];
+        assert_eq!(
+            make(&entries, &call).await.unwrap_err(),
+            "llama-toolchest no longer has this job: it was deleted, or ended over a day ago."
+        );
+        assert!(said.iter().all(|message| !message.contains(KEY)));
+    }
+
+    /// The address of a port nothing listens on.
+    async fn dead() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_model_that_does_not_answer_is_passed_over_for_the_next() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        let url = serve(fake.clone()).await;
+        let down = dead().await;
+        let comfy = Entry {
+            name: "Chroma".into(),
+            backend: "comfyui".into(),
+            url: "http://asmodean:8188".into(),
+            ..Entry::default()
+        };
+        let call = args(json!({}));
+
+        let entries = [
+            comfy.clone(),
+            toolchest("Down", &down),
+            toolchest("Ming", &url),
+        ];
+        let made = make(&entries, &call).await.unwrap();
+        // Which model ran is said when there is more than one.
+        assert_eq!(made.notes, ["Made with Ming."]);
+
+        // None answered: each one's reason, without the key.
+        let none = make(&[comfy.clone(), toolchest("Down", &down)], &call)
+            .await
+            .unwrap_err();
+        assert!(none.starts_with(
+            "No image model answered: Chroma (asmodean:8188): it needs the Haruspex window open on this computer (its backend is comfyui).; Down (127.0.0.1:"
+        ), "{none}");
+        assert!(!none.contains(KEY));
+
+        // One model: its own reason.
+        let alone = make(&[toolchest("Down", &down)], &call).await.unwrap_err();
+        assert!(!alone.starts_with("No image model answered"), "{alone}");
+        assert!(!alone.contains(KEY));
+
+        // A request the server refuses is not tried elsewhere.
+        *fake.created.lock().unwrap() = Some((
+            StatusCode::BAD_REQUEST,
+            json!({ "error": { "message": "prompt too long" } }),
+        ));
+        let before = fake.posted.lock().unwrap().len();
+        let refused = make(&[toolchest("Ming", &url), toolchest("Second", &url)], &call)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            "llama-toolchest refused /v1/images/jobs: prompt too long"
+        );
+        assert_eq!(fake.posted.lock().unwrap().len(), before + 1);
+
+        // Unless it could not start the model: the next may fit.
+        *fake.created.lock().unwrap() = Some((
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": { "message": "not enough VRAM for img" } }),
+        ));
+        let both = make(&[toolchest("Ming", &url), toolchest("Second", &url)], &call)
+            .await
+            .unwrap_err();
+        assert!(
+            both.starts_with("No image model answered: Ming ("),
+            "{both}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_named_model_alone_is_tried() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        let url = serve(fake.clone()).await;
+        let down = dead().await;
+        let mut off = toolchest("Old", &url);
+        off.disabled = true;
+        let comfy = Entry {
+            name: "Chroma".into(),
+            backend: "comfyui".into(),
+            ..Entry::default()
+        };
+        let entries = [
+            toolchest("Down", &down),
+            toolchest("Ming", &url),
+            off,
+            comfy,
+        ];
+        let named = |name: &str| args(json!({ "model": name }));
+
+        // Found whatever its capitals.
+        assert!(make(&entries, &named("ming")).await.is_ok());
+        assert_eq!(
+            make(&entries, &named("Flux")).await.unwrap_err(),
+            "There is no image model called \"Flux\". The models are: Down, Ming, Chroma."
+        );
+        assert_eq!(
+            make(&entries, &named("old")).await.unwrap_err(),
+            "Old is turned off in Settings → Image generation. The models on are: Down, Ming, Chroma."
+        );
+        // It is not passed over for one that works.
+        let unready = make(&entries, &named("Down")).await.unwrap_err();
+        assert!(unready.starts_with("Down isn't ready: "), "{unready}");
+        assert_eq!(
+            make(&entries, &named("Chroma")).await.unwrap_err(),
+            "Chroma isn't ready: it needs the Haruspex window open on this computer (its backend is comfyui)."
+        );
+    }
+
+    #[tokio::test]
+    async fn stopping_the_turn_deletes_the_job() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![running()];
+        let url = serve(fake.clone()).await;
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let polled = fake.asked.clone();
+        // Once the job is there and being followed.
+        tokio::spawn(async move {
+            while *polled.lock().unwrap() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            stop.cancel();
+        });
+        let entries = [toolchest("Ming", &url)];
+        let stopped = route(&entries, &args(json!({})), 7, &cancel, &fast()).await;
+        assert_eq!(stopped.unwrap_err(), "Cancelled.");
+        wait_for_delete(&fake).await;
+        assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);
+    }
+}

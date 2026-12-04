@@ -13,6 +13,7 @@
  */
 import { getJob, type JobSummary } from '#lib/stores/jobs.svelte.ts';
 import { enqueue, getActiveRunForJob, getPendingQueue } from '#lib/agent/jobs/runner.svelte.ts';
+import { jobRunnerFor } from '#lib/agent/jobs/rustBridge.ts';
 import { getGitHubRequestCursor, openGitHubRequests } from '#lib/stores/githubRequests.ts';
 import { changedIssues } from '#lib/github/requests.ts';
 import { serverNotice } from '#lib/home/github.ts';
@@ -65,11 +66,17 @@ export async function tick(jobId: number): Promise<void> {
 	}
 }
 
-/** Keep one timer per GitHub requests job that isn't archived. */
+/**
+ * Keep one timer per GitHub requests job that isn't archived. Only where this
+ * window runs the job: a browser can't, so it doesn't poll for one either.
+ */
 export function syncGitHubRequestsWatch(jobs: JobSummary[]): void {
-	const wanted = jobs
-		.filter((j) => j.job_type === 'github_requests' && j.archived_at === null)
-		.map((j) => j.id);
+	const wanted =
+		jobRunnerFor('github_requests') === 'window'
+			? jobs
+					.filter((j) => j.job_type === 'github_requests' && j.archived_at === null)
+					.map((j) => j.id)
+			: [];
 	for (const [id, timer] of timers) {
 		if (wanted.includes(id)) continue;
 		clearInterval(timer);

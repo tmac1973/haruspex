@@ -313,16 +313,21 @@ fn normalize_base_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
+/// The secret store's name for a key saved in Settings → API keys, less its id.
+pub const API_KEY_SECRET_PREFIX: &str = "apikey:";
+
 fn resolve_api_key(
     key_id: Option<&str>,
     inline_key: Option<&str>,
     secrets: Option<&dyn SecretStore>,
 ) -> (Option<String>, Option<String>) {
     if let (Some(id), Some(store)) = (key_id.filter(|s| !s.trim().is_empty()), secrets) {
+        // Settings → API keys keeps each key under `apikey:<id>`
+        // (`src/lib/stores/apiKeySecrets.ts`).
         let store_key = if id.contains(':') {
             id.to_string()
         } else {
-            format!("api:{id}")
+            format!("{API_KEY_SECRET_PREFIX}{id}")
         };
         match store.get_secret(&store_key) {
             Ok(Some(v)) if !v.trim().is_empty() => return (Some(v.trim().to_string()), None),
@@ -653,6 +658,124 @@ fn resolve_override_descriptor(
     }
 }
 
+/// Resolve the active [`BackendDescriptor`] directly from SQLite `app_settings`
+/// (`SettingsSection::Inference` + `SettingsSection::Ui`) and the configured [`SecretStore`].
+pub fn resolve_descriptor_from_db(
+    db: &crate::db::Database,
+    secrets: &dyn SecretStore,
+) -> BackendDescriptor {
+    let inf_section =
+        crate::settings::get_section_value(db, crate::settings::SettingsSection::Inference)
+            .ok()
+            .flatten();
+    let ui_section = crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
+        .ok()
+        .flatten();
+    let backend = inf_section
+        .as_ref()
+        .and_then(|v| v.get("inferenceBackend"))
+        .or(inf_section.as_ref());
+
+    let get_str = |obj: Option<&serde_json::Value>, key: &str| -> Option<String> {
+        obj.and_then(|v| v.get(key))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    };
+    let mode = get_str(backend, "mode").unwrap_or_else(|| "local".to_string());
+    let remote_base_url = get_str(backend, "remoteBaseUrl").unwrap_or_default();
+    let remote_model_id = get_str(backend, "remoteModelId").unwrap_or_default();
+    let remote_backend_kind = get_str(backend, "remoteBackendKind").unwrap_or_default();
+    let remote_api_key = get_str(backend, "remoteApiKey").filter(|s| !s.is_empty());
+
+    // Look up `remoteApiKeyId` directly or by matching `remoteBaseUrl` in `savedServers`.
+    let norm_url = remote_base_url.trim_end_matches('/');
+    let remote_api_key_id = get_str(backend, "remoteApiKeyId")
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            backend
+                .and_then(|v| v.get("savedServers"))
+                .and_then(|v| v.as_array())
+                .and_then(|arr| {
+                    arr.iter().find_map(|srv| {
+                        let url = srv
+                            .get("url")
+                            .or_else(|| srv.get("baseUrl"))
+                            .and_then(|v| v.as_str())?
+                            .trim_end_matches('/');
+                        if !norm_url.is_empty() && url.eq_ignore_ascii_case(norm_url) {
+                            srv.get("apiKeyId")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                })
+        });
+
+    let remote_reasoning = backend
+        .and_then(|v| v.get("remoteReasoning"))
+        .and_then(|v| serde_json::from_value::<RemoteReasoningCaps>(v.clone()).ok());
+    let remote_sampling = backend
+        .and_then(|v| v.get("remoteSampling"))
+        .and_then(|v| serde_json::from_value::<RemoteSamplingCaps>(v.clone()).ok());
+    let remote_parallel = backend
+        .and_then(|v| v.get("remoteParallel"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32);
+    let allow_parallel_inference = backend
+        .and_then(|v| v.get("allowParallelInference"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let context_size = backend
+        .and_then(|v| v.get("remoteContextSize"))
+        .and_then(|v| v.as_u64())
+        .or_else(|| {
+            inf_section
+                .as_ref()
+                .and_then(|v| v.get("contextSize"))
+                .and_then(|v| v.as_u64())
+        })
+        .map(|n| n as u32)
+        .unwrap_or(32_768);
+    let active_local_model_filename =
+        get_str(inf_section.as_ref(), "activeLocalModelFilename").unwrap_or_default();
+    let local_parallel_slots = inf_section
+        .as_ref()
+        .and_then(|v| v.get("localParallelSlots"))
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32)
+        .unwrap_or(1);
+    let desired_reasoning_effort =
+        get_str(inf_section.as_ref(), "reasoningEffort").filter(|s| !s.is_empty());
+    let lean_mode = ui_section
+        .as_ref()
+        .and_then(|v| v.get("leanMode"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let input = ResolveDescriptorInput {
+        mode,
+        remote_base_url,
+        remote_model_id,
+        remote_backend_kind,
+        remote_api_key,
+        remote_api_key_id,
+        remote_reasoning,
+        remote_sampling,
+        remote_parallel,
+        allow_parallel_inference,
+        active_local_model_filename,
+        context_size,
+        local_parallel_slots,
+        lean_mode,
+        desired_reasoning_effort,
+        ..Default::default()
+    };
+    resolve_backend_descriptor(&input, Some(secrets))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,7 +861,7 @@ mod tests {
 
     #[test]
     fn remote_openrouter_resolves_effort_and_secret_store_key() {
-        let secrets = MemorySecretStore::new().with_secret("api:or-main", "sk-or-secret-999");
+        let secrets = MemorySecretStore::new().with_secret("apikey:or-main", "sk-or-secret-999");
         let input = ResolveDescriptorInput {
             mode: "remote".into(),
             remote_base_url: "https://openrouter.ai/api".into(),

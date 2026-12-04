@@ -6,6 +6,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { CodeClaim } from '#lib/ipc/gen/CodeClaim.ts';
 import type { CodeBgWatch } from '#lib/shell/backgroundWatch.ts';
 import type { Prefill } from '#lib/code/fork.ts';
@@ -33,12 +34,14 @@ export interface Claimed {
  * counts as free.
  */
 export async function claimSession(id: string): Promise<Claimed> {
+	if (!isTauriRuntime()) return { owner: null, handoff: null };
 	const res = await invoke<CodeClaim | null | undefined>('code_session_claim', { id });
 	return { owner: res?.owner ?? null, handoff: parseHandoff(res?.handoff ?? null) };
 }
 
 /** Let go of `id`, leaving `handoff` for the next window that claims it. */
 export async function releaseSession(id: string, handoff: Handoff | null = null): Promise<void> {
+	if (!isTauriRuntime()) return;
 	await invoke('code_session_release', {
 		id,
 		handoff: handoff ? JSON.stringify(handoff) : null
@@ -71,6 +74,7 @@ function parseDraft(raw: unknown): Prefill | null {
 
 /** The sessions open in any window, this one included. Empty when the check fails. */
 export async function openSessionIds(): Promise<string[]> {
+	if (!isTauriRuntime()) return [];
 	try {
 		return (await invoke<string[] | null>('code_session_open_ids')) ?? [];
 	} catch {
@@ -83,6 +87,7 @@ export async function openSessionIds(): Promise<string[]> {
  * window holding sessions closes. Resolves to the function that stops it.
  */
 export async function onClaimsChanged(cb: () => void): Promise<() => void> {
+	if (!isTauriRuntime()) return () => {};
 	try {
 		return await listen(CLAIMS_EVENT, () => cb());
 	} catch {
@@ -92,6 +97,7 @@ export async function onClaimsChanged(cb: () => void): Promise<() => void> {
 
 /** Bring a window to the front. */
 export async function raiseWindow(label: string): Promise<void> {
+	if (!isTauriRuntime()) return;
 	const w = await WebviewWindow.getByLabel(label).catch(() => null);
 	if (!w) return;
 	await w.unminimize().catch(() => {});

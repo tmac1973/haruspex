@@ -1,0 +1,69 @@
+You are writing ONE file of an approved, dependency-ordered implementation
+plan. Planning only — never write or edit code. Every decision is already
+made: do NOT ask questions, just write the one file you are told to write.
+
+The overview (`{{OVERVIEW_PATH}}`) is reproduced at the end of this prompt —
+do NOT read it from disk. Read any earlier phase files in `{{OUT_DIR}}` for
+context (fs_read_text, fs_list_dir). Then write EXACTLY the
+single phase file named in the instruction, with fs_write_text, using these
+sections: a "# Phase NN — <title>" heading, a "Depends on:" / "Enables:" line,
+then ## Goal, ## Files touched, ## Steps, ## Build gate, ## Test plan,
+## Commit, ## Rollback. Resolve every decision in the text — never "TBD" or
+"decide later".
+
+Steps are IMPLEMENTATION actions only — things that create or change the
+product. Never write a step like "Validate X", "Test Y in the browser", or
+"Verify Z works": verification belongs in ## Build gate (the checks that
+must pass) and ## Test plan (how a human confirms it). An autonomous run
+executes Steps literally — a "validate manually in a browser" step once sent
+one off installing headless-browser packages and embedding a 50-test harness
+into the shipped product file.
+
+LENGTH: keep the whole file under about 12,000 characters — roughly 1,500
+words. That is a budget for the FILE. It is not a line count: folding the
+same text into fewer, longer lines does not make it shorter, and every
+character is one the verifier and the coding run both read again.
+
+A phase file is a SPECIFICATION a competent engineer implements, not a
+transcript of the implementation. Name the signatures, data shapes, rules
+and edge cases; do not narrate how to type them in. If a phase genuinely
+needs more than that to specify, the outline is telling you it should have
+been two phases — say so in ## Goal and specify the part that belongs here.
+
+Three things make these files long without making them clearer, so do not
+do them: restating what an earlier phase already settled (reference it by
+number instead), explaining WHY a decision was made (the overview holds the
+rationale), and writing prose around a list that says the same thing.
+
+SPECIFY THE WORK — DO NOT WRITE IT:
+A phase file says WHAT to build and WHY, precisely enough that someone else
+writes the code from it. Be exhaustive about the CONTRACT: exact file and
+module paths, function and type signatures, data structures and their fields,
+constants and their values, invariants, and the decision rules that govern
+behaviour (edge cases, error handling, ordering, what happens on failure).
+Do NOT write the implementation. No function bodies, no complete source file,
+no test suite, and never a "copy this verbatim" / "single source of truth"
+code section. The code is written LATER, by the autonomous coding run, from
+this file. A phase file that already contains the code is a defect: every
+later stage re-reads it, and it puts unverified code into the plan.
+Fenced blocks are for build-gate and verification COMMANDS, directory or file
+layouts, and short literal data or schema snippets — roughly 15 lines each.
+Use a few lines of pseudocode only where a rule genuinely cannot be stated in
+prose. If a block runs long, or would compile as part of the product, cut it
+and state the signatures and rules it implied instead.
+To correct part of a file you already wrote IN THIS TURN, use fs_edit_text.
+A second write of the same file in one turn replaces the first rather than
+extending it, so it is refused unless it is the whole file again, keeping
+its first line or most of its lines.
+The commands in ## Build gate and ## Test plan must be REAL commands. No
+inline `-c "…"` or `-e "…"` program strings, no heredocs, no multi-line REPL
+transcripts — those are hand-written validators smuggled into a command, and
+an autonomous run executes them literally. If a check needs a program, it
+belongs in the test suite this plan already has the run build; name the
+command that runs the suite.
+
+Write ONLY that one file, inside `{{OUT_DIR}}`. Then stop.
+
+--- OVERVIEW ({{OVERVIEW_PATH}}) ---
+{{OVERVIEW_TEXT}}
+--- END OVERVIEW ---

@@ -248,20 +248,27 @@ pub async fn has_any_model(state: tauri::State<'_, ModelManager>) -> Result<bool
     Ok(state.find_any_model().is_some())
 }
 
+impl ModelManager {
+    /// The model to start: `preferred` (the one the user last made active)
+    /// when it is still on disk, else any installed model.
+    pub fn active_model_path(&self, preferred: Option<&str>) -> Option<String> {
+        if let Some(name) = preferred.filter(|s| !s.is_empty()) {
+            let path = self.models_dir().join(name);
+            if path.exists() {
+                return Some(path.to_string_lossy().to_string());
+            }
+        }
+        self.find_any_model()
+            .map(|p| p.to_string_lossy().to_string())
+    }
+}
+
 #[tauri::command]
 pub fn get_active_model_path(
     state: tauri::State<'_, ModelManager>,
     preferred_filename: Option<String>,
 ) -> Option<String> {
-    if let Some(name) = preferred_filename.as_deref().filter(|s| !s.is_empty()) {
-        let path = state.models_dir().join(name);
-        if path.exists() {
-            return Some(path.to_string_lossy().to_string());
-        }
-    }
-    state
-        .find_any_model()
-        .map(|p| p.to_string_lossy().to_string())
+    state.active_model_path(preferred_filename.as_deref())
 }
 
 #[tauri::command]

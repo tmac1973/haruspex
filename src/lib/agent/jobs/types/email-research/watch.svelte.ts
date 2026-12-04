@@ -18,6 +18,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { jobRunnerFor } from '#lib/agent/jobs/rustBridge.ts';
 import { getJob, isJobsLoaded, loadJobs, type JobSummary } from '#lib/stores/jobs.svelte.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import { openEmailRequests } from '#lib/stores/emailRequests.ts';
@@ -102,7 +103,7 @@ export async function syncEmailWatch(jobs: JobSummary[], accounts: EmailAccount[
 	} catch (e) {
 		// Try again on the next change.
 		if (lastKey === key) lastKey = null;
-		console.warn('Email watch:', errMessage(e));
+		logDebug('jobs', 'Email watch failed', { error: errMessage(e) });
 	}
 }
 
@@ -140,7 +141,7 @@ export async function onEmailWatchHit(jobId: number): Promise<void> {
 	f.timers = FOLLOW_UPS_MS.map((ms, i) =>
 		setTimeout(() => {
 			void followUp(jobId, f, i === FOLLOW_UPS_MS.length - 1).catch((e: unknown) =>
-				console.warn('Email watch follow-up:', errMessage(e))
+				logDebug('jobs', 'Email watch follow-up failed', { error: errMessage(e) })
 			);
 		}, ms)
 	);
@@ -173,12 +174,18 @@ export function startEmailWatch(): void {
 	started = true;
 	if (!isJobsLoaded()) void loadJobs();
 	void listen<EmailWatchHit>('email://watch-hit', (e) => {
+		// Only the runner that runs the job starts it: when haruspex-core owns
+		// Research by email it starts the run itself (`watch.rs`), and a
+		// browser runs no job of this type at all.
+		if (jobRunnerFor('email_research') !== 'window') return;
 		void onEmailWatchHit(e.payload.jobId).catch((err: unknown) =>
-			console.warn('Email watch:', errMessage(err))
+			logDebug('jobs', 'Email watch error', { error: errMessage(err) })
 		);
-	}).catch((e: unknown) => console.warn('Email watch: listening failed', errMessage(e)));
+	}).catch((e: unknown) =>
+		logDebug('jobs', 'Email watch listening failed', { error: errMessage(e) })
+	);
 	void listen<EmailWatchStatus[]>('email://watch-status', (e) => setStates(e.payload)).catch(
-		(e: unknown) => console.warn('Email watch: listening failed', errMessage(e))
+		(e: unknown) => logDebug('jobs', 'Email watch listening failed', { error: errMessage(e) })
 	);
 }
 

@@ -26,6 +26,9 @@ import type { MemoryPair } from '#lib/ipc/gen/MemoryPair.ts';
 import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { getToolSchemas } from '#lib/agent/tools/index.ts';
 import {
 	GROUP_MEMORIES_TOOL,
 	RESOLVE_MEMORIES_TOOL,
@@ -130,23 +133,41 @@ function reviewMessage(items: ReviewItem[]): string {
  */
 export async function reviewCandidates(items: ReviewItem[]): Promise<Decision[]> {
 	let args: unknown;
-	await withInferenceSlot({ consumer: 'memory' }, () =>
-		runEphemeralTurn({
-			userMessage: reviewMessage(items),
-			systemPrompt: reviewSystemPrompt(),
-			workingDir: null,
-			contextSize: resolveBackendDescriptor().contextSize,
-			visionSupported: false,
-			interactive: false,
-			thinkingEnabled: false,
-			maxIterations: 2,
-			toolAllowlist: [RESOLVE_MEMORIES_TOOL],
-			forceFinalTool: RESOLVE_MEMORIES_TOOL,
-			onToolStart: (call) => {
-				if (call.name === RESOLVE_MEMORIES_TOOL) args = call.arguments;
+	if (isCoreCutoverActive()) {
+		const tools = getToolSchemas({
+			hasWorkingDir: false,
+			toolAllowlist: [RESOLVE_MEMORIES_TOOL]
+		}) as unknown as Record<string, unknown>[];
+		const res = await rpc.core_ephemeral_turn({
+			req: {
+				systemPrompt: reviewSystemPrompt(),
+				userMessage: reviewMessage(items),
+				thinkingEnabled: false,
+				maxIterations: 2,
+				forceFinalTool: RESOLVE_MEMORIES_TOOL,
+				overrideTools: tools
 			}
-		})
-	);
+		});
+		args = res.forcedToolArgs;
+	} else {
+		await withInferenceSlot({ consumer: 'memory' }, () =>
+			runEphemeralTurn({
+				userMessage: reviewMessage(items),
+				systemPrompt: reviewSystemPrompt(),
+				workingDir: null,
+				contextSize: resolveBackendDescriptor().contextSize,
+				visionSupported: false,
+				interactive: false,
+				thinkingEnabled: false,
+				maxIterations: 2,
+				toolAllowlist: [RESOLVE_MEMORIES_TOOL],
+				forceFinalTool: RESOLVE_MEMORIES_TOOL,
+				onToolStart: (call) => {
+					if (call.name === RESOLVE_MEMORIES_TOOL) args = call.arguments;
+				}
+			})
+		);
+	}
 	return parseDecisions(args, items);
 }
 
@@ -233,23 +254,41 @@ export async function findDuplicateGroups(): Promise<DuplicateGroup[]> {
 		shown.set(p.b.id, p.b);
 	}
 	let args: unknown;
-	await withInferenceSlot({ consumer: 'memory' }, () =>
-		runEphemeralTurn({
-			userMessage: groupMessage([...shown.values()], pairs),
-			systemPrompt: groupSystemPrompt(),
-			workingDir: null,
-			contextSize: resolveBackendDescriptor().contextSize,
-			visionSupported: false,
-			interactive: false,
-			thinkingEnabled: false,
-			maxIterations: 2,
-			toolAllowlist: [GROUP_MEMORIES_TOOL],
-			forceFinalTool: GROUP_MEMORIES_TOOL,
-			onToolStart: (call) => {
-				if (call.name === GROUP_MEMORIES_TOOL) args = call.arguments;
+	if (isCoreCutoverActive()) {
+		const tools = getToolSchemas({
+			hasWorkingDir: false,
+			toolAllowlist: [GROUP_MEMORIES_TOOL]
+		}) as unknown as Record<string, unknown>[];
+		const res = await rpc.core_ephemeral_turn({
+			req: {
+				systemPrompt: groupSystemPrompt(),
+				userMessage: groupMessage([...shown.values()], pairs),
+				thinkingEnabled: false,
+				maxIterations: 2,
+				forceFinalTool: GROUP_MEMORIES_TOOL,
+				overrideTools: tools
 			}
-		})
-	);
+		});
+		args = res.forcedToolArgs;
+	} else {
+		await withInferenceSlot({ consumer: 'memory' }, () =>
+			runEphemeralTurn({
+				userMessage: groupMessage([...shown.values()], pairs),
+				systemPrompt: groupSystemPrompt(),
+				workingDir: null,
+				contextSize: resolveBackendDescriptor().contextSize,
+				visionSupported: false,
+				interactive: false,
+				thinkingEnabled: false,
+				maxIterations: 2,
+				toolAllowlist: [GROUP_MEMORIES_TOOL],
+				forceFinalTool: GROUP_MEMORIES_TOOL,
+				onToolStart: (call) => {
+					if (call.name === GROUP_MEMORIES_TOOL) args = call.arguments;
+				}
+			})
+		);
+	}
 	return parseGroups(args, shown);
 }
 

@@ -34,6 +34,11 @@ pub async fn toolchest_bytes(call: ComfyCall) -> Result<Response, ComfyError> {
     crate::comfy::bytes_from(call, TOOLCHEST).await
 }
 
+/// [`toolchest_bytes`] for a caller in Rust (`host_tools::media`).
+pub(crate) async fn toolchest_raw(call: ComfyCall) -> Result<Vec<u8>, ComfyError> {
+    crate::comfy::raw_from(call, TOOLCHEST).await
+}
+
 /// A multipart POST with songs or pictures. Music jobs take the body in a
 /// `request` part; `/v1/images/edits` (with `fields`) takes each field as a
 /// text part of its own, beside `image[]` and `mask`.

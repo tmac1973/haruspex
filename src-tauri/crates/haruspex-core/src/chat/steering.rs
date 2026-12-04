@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::SteeringQueue;
+use crate::agent::{MessageContent, SteeringQueue};
 use crate::sync_util::LockExt;
 
 struct ActiveTurn {
@@ -45,7 +45,7 @@ impl ActiveChatTurns {
         (cancel, steering)
     }
 
-    pub fn steer(&self, conversation_id: &str, message: String) -> bool {
+    pub fn steer(&self, conversation_id: &str, message: impl Into<MessageContent>) -> bool {
         let guard = self.inner.lock_or_recover();
         if let Some(active) = guard.get(conversation_id) {
             active.steering.push(message);

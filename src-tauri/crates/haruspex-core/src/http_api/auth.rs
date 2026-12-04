@@ -1,17 +1,111 @@
 //! Role-based Bearer/cookie auth distinguishing `Role::Owner` and `Role::Guest`.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, RwLock};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::net_auth::token_matches;
 
+/// Custom header required on cookie- or trusted-peer-authenticated requests
+/// (except `GET /api/v1/media/*` and `GET /api/v1/events`) to prevent CSRF.
+pub const CSRF_HEADER: &str = "x-haruspex";
+
+const THROTTLE_WINDOW: Duration = Duration::from_secs(60);
+const THROTTLE_MAX_FAILURES: usize = 10;
+
+/// Returns true when the request carries a cross-site `Origin` whose authority
+/// does not match the `Host` header.
+pub fn cross_site(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let authority = origin.split_once("://").map(|(_, a)| a).unwrap_or(origin);
+    !authority.eq_ignore_ascii_case(host)
+}
+
+/// Request extension populated by the server listener with the peer's IP address.
+#[derive(Clone, Copy, Debug)]
+pub struct PeerIp(pub IpAddr);
+
+/// Granular capability scopes granted to an authenticated Owner session.
+///
+/// Paired devices carry explicit scopes (`Read`, `Drive`, `Settings`), and
+/// trusted LAN peers receive `Read + Drive` plus `Settings` only when
+/// `ownerApiTrustedSettings` is enabled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerScopes {
+    pub read: bool,
+    pub drive: bool,
+    /// Answer "Run this command?" and the agent's questions.
+    #[serde(default)]
+    pub approve: bool,
+    pub settings: bool,
+}
+
+impl OwnerScopes {
+    pub const ALL: Self = Self {
+        read: true,
+        drive: true,
+        approve: true,
+        settings: true,
+    };
+    pub const READ_ONLY: Self = Self {
+        read: true,
+        drive: false,
+        approve: false,
+        settings: false,
+    };
+    pub const READ_DRIVE: Self = Self {
+        read: true,
+        drive: true,
+        approve: false,
+        settings: false,
+    };
+}
+
+impl Default for OwnerScopes {
+    fn default() -> Self {
+        Self::ALL
+    }
+}
+
+/// Pluggable peer-network trust policy ("My whole network" / "These computers").
+/// Kept behind a trait so future headless multi-user deployments can swap in
+/// custom auth / SSO / user-login providers cleanly.
+pub trait PeerTrustChecker: Send + Sync {
+    /// Return the scoped [`Role`] granted to a trusted peer, or `None` if not trusted.
+    fn trusted_role(&self, peer_ip: IpAddr, headers: &HeaderMap) -> Option<Role>;
+}
+
+/// Pluggable live token validator (e.g. backed by `owner::clients::Clients` so
+/// persisted device tokens work across restarts and revocations take effect immediately).
+pub trait TokenValidator: Send + Sync {
+    fn validate(&self, candidate: &str) -> Option<Role>;
+}
+
+/// Pluggable one-time pairing-code redeemer (e.g. `#pair=<code>` links from
+/// Settings → Remote control, or future user-login credential exchange).
+/// Returns `Some((session_token, Role))` on success.
+pub trait TokenRedeemer: Send + Sync {
+    fn redeem(&self, candidate: &str) -> Option<(String, Role)>;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase")]
 pub enum Role {
-    Owner,
+    Owner {
+        #[serde(default)]
+        scopes: OwnerScopes,
+    },
     Guest {
         conversation_id: String,
         #[serde(default)]
@@ -20,17 +114,103 @@ pub enum Role {
 }
 
 impl Role {
+    pub fn owner_all() -> Self {
+        Role::Owner {
+            scopes: OwnerScopes::ALL,
+        }
+    }
+
+    pub fn owner_with_scopes(scopes: OwnerScopes) -> Self {
+        Role::Owner { scopes }
+    }
+
     pub fn is_owner(&self) -> bool {
-        matches!(self, Role::Owner)
+        matches!(self, Role::Owner { .. })
+    }
+
+    pub fn can_read(&self) -> bool {
+        matches!(
+            self,
+            Role::Owner { scopes } if scopes.read || scopes.drive || scopes.settings
+        )
+    }
+
+    pub fn can_drive(&self) -> bool {
+        matches!(self, Role::Owner { scopes } if scopes.drive)
+    }
+
+    /// Whether this client may answer a prompt raised by `session_id`: an
+    /// owner's device with Approve, or the guest whose conversation it is.
+    pub fn can_answer_prompt(&self, session_id: &str) -> bool {
+        match self {
+            Role::Owner { scopes } => scopes.approve,
+            Role::Guest {
+                conversation_id, ..
+            } => conversation_id == session_id,
+        }
+    }
+
+    pub fn can_write_settings(&self) -> bool {
+        matches!(self, Role::Owner { scopes } if scopes.settings)
     }
 
     pub fn can_access_conversation(&self, conv_id: &str) -> bool {
         match self {
-            Role::Owner => true,
+            Role::Owner { scopes } => scopes.read || scopes.drive || scopes.settings,
             Role::Guest {
                 conversation_id, ..
             } => conversation_id == conv_id,
         }
+    }
+
+    pub fn can_drive_conversation(&self, conv_id: &str) -> bool {
+        match self {
+            Role::Owner { scopes } => scopes.drive,
+            Role::Guest {
+                conversation_id, ..
+            } => conversation_id == conv_id,
+        }
+    }
+
+    pub fn guest_allowed_tools(&self) -> Option<&[String]> {
+        match self {
+            Role::Owner { .. } => None,
+            Role::Guest { allowed_tools, .. } => Some(allowed_tools.as_slice()),
+        }
+    }
+}
+
+/// Per-IP sliding-window throttle for failed authentication attempts.
+#[derive(Clone, Default)]
+struct AuthThrottle {
+    failures: Arc<Mutex<HashMap<IpAddr, Vec<Instant>>>>,
+}
+
+impl AuthThrottle {
+    fn is_blocked(&self, ip: IpAddr) -> bool {
+        let now = Instant::now();
+        let Ok(mut map) = self.failures.lock() else {
+            return false;
+        };
+        let Some(times) = map.get_mut(&ip) else {
+            return false;
+        };
+        times.retain(|t| now.duration_since(*t) < THROTTLE_WINDOW);
+        let blocked = times.len() >= THROTTLE_MAX_FAILURES;
+        if times.is_empty() {
+            map.remove(&ip);
+        }
+        blocked
+    }
+
+    fn record_failure(&self, ip: IpAddr) {
+        let now = Instant::now();
+        let Ok(mut map) = self.failures.lock() else {
+            return;
+        };
+        let times = map.entry(ip).or_default();
+        times.retain(|t| now.duration_since(*t) < THROTTLE_WINDOW);
+        times.push(now);
     }
 }
 
@@ -39,6 +219,10 @@ impl Role {
 pub struct AuthConfig {
     owner_tokens: Arc<RwLock<HashSet<String>>>,
     guest_tokens: Arc<RwLock<HashMap<String, Role>>>,
+    peer_trust: Arc<RwLock<Option<Arc<dyn PeerTrustChecker>>>>,
+    token_validator: Arc<RwLock<Option<Arc<dyn TokenValidator>>>>,
+    token_redeemer: Arc<RwLock<Option<Arc<dyn TokenRedeemer>>>>,
+    throttle: AuthThrottle,
 }
 
 impl AuthConfig {
@@ -46,10 +230,35 @@ impl AuthConfig {
         Self::default()
     }
 
+    pub fn set_peer_trust(&self, checker: Option<Arc<dyn PeerTrustChecker>>) {
+        if let Ok(mut g) = self.peer_trust.write() {
+            *g = checker;
+        }
+    }
+
+    pub fn set_token_validator(&self, validator: Option<Arc<dyn TokenValidator>>) {
+        if let Ok(mut g) = self.token_validator.write() {
+            *g = validator;
+        }
+    }
+
+    pub fn set_token_redeemer(&self, redeemer: Option<Arc<dyn TokenRedeemer>>) {
+        if let Ok(mut g) = self.token_redeemer.write() {
+            *g = redeemer;
+        }
+    }
+
     pub fn add_owner_token(&self, token: impl Into<String>) {
         if let Ok(mut g) = self.owner_tokens.write() {
             g.insert(token.into());
         }
+    }
+
+    pub fn remove_owner_token(&self, token: &str) -> bool {
+        if let Ok(mut g) = self.owner_tokens.write() {
+            return g.remove(token);
+        }
+        false
     }
 
     pub fn add_guest_token(
@@ -69,13 +278,30 @@ impl AuthConfig {
         }
     }
 
+    pub fn remove_guest_token(&self, token: &str) -> bool {
+        if let Ok(mut g) = self.guest_tokens.write() {
+            return g.remove(token).is_some();
+        }
+        false
+    }
+
+    pub fn is_throttled(&self, peer_ip: Option<IpAddr>) -> bool {
+        peer_ip.is_some_and(|ip| self.throttle.is_blocked(ip))
+    }
+
+    pub fn record_auth_failure(&self, peer_ip: Option<IpAddr>) {
+        if let Some(ip) = peer_ip {
+            self.throttle.record_failure(ip);
+        }
+    }
+
     pub fn authenticate_token(&self, candidate: &str) -> Option<Role> {
         if candidate.is_empty() {
             return None;
         }
         if let Ok(owners) = self.owner_tokens.read() {
             if owners.iter().any(|tok| token_matches(tok, candidate)) {
-                return Some(Role::Owner);
+                return Some(Role::owner_all());
             }
         }
         if let Ok(guests) = self.guest_tokens.read() {
@@ -85,13 +311,68 @@ impl AuthConfig {
                 }
             }
         }
+        if let Ok(val) = self.token_validator.read() {
+            if let Some(v) = val.as_ref() {
+                if let Some(role) = v.validate(candidate) {
+                    return Some(role);
+                }
+            }
+        }
+        None
+    }
+
+    /// Authenticate an existing token OR redeem a one-time pairing code via `token_redeemer`.
+    /// Returns `(session_token_for_cookie, Role)`.
+    pub fn redeem_or_authenticate(&self, candidate: &str) -> Option<(String, Role)> {
+        if let Some(role) = self.authenticate_token(candidate) {
+            return Some((candidate.to_string(), role));
+        }
+        if let Ok(red) = self.token_redeemer.read() {
+            if let Some(r) = red.as_ref() {
+                return r.redeem(candidate);
+            }
+        }
         None
     }
 
     /// Extract Bearer token (or `haruspex_session=` cookie) from HTTP headers.
     pub fn authenticate_headers(&self, headers: &HeaderMap) -> Result<Role, StatusCode> {
+        self.authenticate_request(headers, None)
+    }
+
+    /// Authenticate HTTP headers (Bearer token or session cookie), falling back
+    /// to the pluggable `PeerTrustChecker` ("My whole network" / "These computers")
+    /// when no explicit credential was supplied. Enforces cross-site `Origin` check,
+    /// IP failure throttle, and `X-Haruspex: 1` CSRF header on cookie/trusted-peer calls.
+    pub fn authenticate_request(
+        &self,
+        headers: &HeaderMap,
+        peer_ip: Option<IpAddr>,
+    ) -> Result<Role, StatusCode> {
+        self.authenticate_request_opts(headers, peer_ip, true)
+    }
+
+    /// Authenticate with explicit control over whether `X-Haruspex: 1` is required
+    /// on cookie/trusted-peer requests (`false` only for `GET /api/v1/media/*` and
+    /// `GET /api/v1/events`, where browsers cannot attach custom headers).
+    pub fn authenticate_request_opts(
+        &self,
+        headers: &HeaderMap,
+        peer_ip: Option<IpAddr>,
+        require_csrf_header: bool,
+    ) -> Result<Role, StatusCode> {
+        if cross_site(headers) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if self.is_throttled(peer_ip) {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let has_csrf_header =
+            !require_csrf_header || headers.get(CSRF_HEADER).is_some_and(|v| v == "1");
+
+        let mut saw_invalid_bearer = false;
         if let Some(auth) = headers
-            .get(axum::http::header::AUTHORIZATION)
+            .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
         {
             if let Some(tok) = auth
@@ -101,20 +382,54 @@ impl AuthConfig {
                 if let Some(role) = self.authenticate_token(tok.trim()) {
                     return Ok(role);
                 }
+                saw_invalid_bearer = true;
             }
         }
-        if let Some(cookie_hdr) = headers
-            .get(axum::http::header::COOKIE)
-            .and_then(|v| v.to_str().ok())
-        {
+        if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
             for part in cookie_hdr.split(';') {
                 if let Some(val) = part.trim().strip_prefix("haruspex_session=") {
                     if let Some(role) = self.authenticate_token(val.trim()) {
+                        if !has_csrf_header {
+                            return Err(StatusCode::FORBIDDEN);
+                        }
                         return Ok(role);
                     }
                 }
             }
         }
+        if !saw_invalid_bearer {
+            if let Some(ip) = peer_ip {
+                if let Ok(trust) = self.peer_trust.read() {
+                    if let Some(checker) = trust.as_ref() {
+                        if let Some(role) = checker.trusted_role(ip, headers) {
+                            if !has_csrf_header {
+                                return Err(StatusCode::FORBIDDEN);
+                            }
+                            return Ok(role);
+                        }
+                    }
+                }
+            }
+        }
+        self.record_auth_failure(peer_ip);
         Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+/// Format the `Set-Cookie` header value for an authenticated session.
+pub fn build_session_cookie(token: &str, secure: bool) -> String {
+    if secure {
+        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
+    } else {
+        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/")
+    }
+}
+
+/// Format the `Set-Cookie` header value that clears `haruspex_session`.
+pub fn build_clear_session_cookie(secure: bool) -> String {
+    if secure {
+        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure".to_string()
+    } else {
+        "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_string()
     }
 }

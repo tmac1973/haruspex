@@ -7,7 +7,7 @@
 
 import { mediaUrls } from '#lib/utils/mediaUrl.ts';
 
-const urls = mediaUrls('haruspex-video', '/api/v1/audio/');
+const urls = mediaUrls('haruspex-video', '/api/v1/media/audio/');
 
 /** Either platform's form of a clip's URL, with the hash captured. */
 export const LOCAL_VIDEO_URL = urls.pattern;

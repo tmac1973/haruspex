@@ -1,0 +1,186 @@
+//! `run_command` outside a terminal: the app's own boundary, and the runner
+//! the coding tools have always used (a fresh shell, a memory ceiling, and a
+//! kill that takes the whole process tree).
+
+use std::path::Path;
+
+use async_trait::async_trait;
+use haruspex_core::db::Database;
+use haruspex_core::inference::CancellationToken;
+use haruspex_core::settings::{get_section_value, section_for_app_key};
+use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedPort, ProtectedTargets};
+use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
+use serde_json::Value;
+use tauri::AppHandle;
+
+use crate::code_tools;
+
+/// The share of memory a command may use when Settings has never said.
+const DEFAULT_MEMORY_LIMIT_PERCENT: u8 = 50;
+
+pub struct TauriCommandHost {
+    app: AppHandle,
+    db: Database,
+}
+
+impl TauriCommandHost {
+    pub fn new(app: AppHandle, db: Database) -> Self {
+        Self { app, db }
+    }
+
+    fn setting(&self, key: &str) -> Option<Value> {
+        get_section_value(&self.db, section_for_app_key(key))
+            .ok()
+            .flatten()
+            .and_then(|section| section.get(key).cloned())
+    }
+
+    /// The ports of the ComfyUI servers Settings → Image generation names
+    /// that run on this computer: the user's, but Haruspex's to guard.
+    fn local_image_backend_ports(&self) -> Vec<code_tools::ProtectedPort> {
+        let models = self.setting("imageModels");
+        let mut ports: Vec<u16> = models
+            .as_ref()
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|model| model.get("backend").and_then(Value::as_str) == Some("comfyui"))
+            .filter(|model| model.get("enabled").and_then(Value::as_bool) != Some(false))
+            .filter_map(|model| model.get("url").and_then(Value::as_str))
+            .filter_map(local_port)
+            .collect();
+        ports.sort_unstable();
+        ports.dedup();
+        ports
+            .into_iter()
+            .map(|port| code_tools::ProtectedPort {
+                port,
+                label: "image backend".into(),
+            })
+            .collect()
+    }
+}
+
+/// The port of `url` when it names this computer. `0.0.0.0` is how a server
+/// bound to every interface is often written.
+fn local_port(url: &str) -> Option<u16> {
+    let url = url::Url::parse(url.trim()).ok()?;
+    let local = match url.host()? {
+        url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_unspecified(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    local.then(|| url.port_or_known_default()).flatten()
+}
+
+#[async_trait]
+impl CommandHost for TauriCommandHost {
+    fn protected_targets(&self) -> ProtectedTargets {
+        let own =
+            code_tools::app_protected_targets(self.app.clone(), self.local_image_backend_ports());
+        ProtectedTargets {
+            home: own.home,
+            paths: own
+                .paths
+                .into_iter()
+                .map(|p| ProtectedPath {
+                    path: p.path,
+                    label: p.label,
+                })
+                .collect(),
+            ports: own
+                .ports
+                .into_iter()
+                .map(|p| ProtectedPort {
+                    port: p.port,
+                    label: p.label,
+                })
+                .collect(),
+            scratch_root: crate::fs_tools::scratch::root()
+                .map(|root| root.to_string_lossy().into_owned()),
+        }
+    }
+
+    async fn run(
+        &self,
+        command: &str,
+        cwd: &Path,
+        timeout_secs: u64,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        self.run_sandboxed(command, cwd, timeout_secs, None, cancel)
+            .await
+    }
+
+    async fn sandbox_probe(&self) -> SandboxProbe {
+        let probe = crate::command_sandbox::command_sandbox_probe().await;
+        SandboxProbe {
+            available: probe.available,
+            reason: probe.reason,
+        }
+    }
+
+    async fn run_sandboxed(
+        &self,
+        command: &str,
+        cwd: &Path,
+        timeout_secs: u64,
+        sandbox: Option<CommandSandbox>,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        let sandbox = sandbox.map(|kind| match kind {
+            CommandSandbox::NoNetwork => crate::command_sandbox::CommandSandbox::NoNetwork,
+        });
+        let command_id = uuid::Uuid::new_v4().to_string();
+        let memory_limit = self
+            .setting("commandMemoryLimitPercent")
+            .and_then(|v| v.as_u64())
+            .and_then(|percent| u8::try_from(percent).ok())
+            .unwrap_or(DEFAULT_MEMORY_LIMIT_PERCENT);
+        let capture = code_tools::run_command_capture(
+            command.to_string(),
+            cwd.to_string_lossy().into_owned(),
+            Some(timeout_secs),
+            command_id.clone(),
+            None,
+            Some(memory_limit),
+            sandbox,
+        );
+        tokio::pin!(capture);
+        let result = tokio::select! {
+            result = &mut capture => result,
+            _ = cancel.cancelled() => {
+                // Kills the process tree; the capture then ends with what it had.
+                if let Err(e) = code_tools::run_command_cancel(command_id).await {
+                    log::warn!("[run_command] cancel failed: {e}");
+                }
+                capture.await
+            }
+        }?;
+        Ok(CommandOutcome {
+            stdout: result.stdout,
+            stderr: result.stderr,
+            exit_code: result.exit_code,
+            killed: result.killed,
+            duration_ms: result.duration_ms,
+            out_of_memory: result.out_of_memory,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_server_on_this_computer_has_a_port_to_guard() {
+        assert_eq!(local_port("http://127.0.0.1:8188"), Some(8188));
+        assert_eq!(local_port(" http://localhost:8188/ "), Some(8188));
+        assert_eq!(local_port("http://0.0.0.0:9000"), Some(9000));
+        assert_eq!(local_port("http://[::1]:8188"), Some(8188));
+        assert_eq!(local_port("https://localhost"), Some(443));
+        assert_eq!(local_port("http://asmodean:8188"), None);
+        assert_eq!(local_port("http://192.168.1.20:8188"), None);
+        assert_eq!(local_port("not a url"), None);
+    }
+}

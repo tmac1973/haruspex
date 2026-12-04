@@ -9,7 +9,7 @@ architecture/complexity audits with findings referenced below.
 ## Canonical commands
 
 - `make dev` — full dev entrypoint. Runs all `ensure-*` targets (sidecars,
-  pdfium, ruff, pyodide, node_modules, lib symlinks) then
+  pdfium, ruff, node_modules, lib symlinks) then
   `GDK_BACKEND=x11 npm run tauri dev`. Prefer this over raw
   `npm run tauri dev`, which assumes sidecars + libs are already in place.
 - `make check` — the one-command pre-PR gate. Runs, in order: `npm run lint`,
@@ -69,10 +69,9 @@ koko `3001`.
   builds llama-server, whisper-server, koko. `make ensure-sidecars` only
   rebuilds when the binary is missing or the pinned version file
   (`LLAMA_CPP_VERSION` / `WHISPER_CPP_VERSION`) changed.
-- `make ensure-pdfium`, `make ensure-ruff`, `make ensure-pyodide` — fetch
-  PDFium, the ruff linter sidecar, and the Pyodide runtime + wheels into
-  `static/pyodide/` (vite copies `static/` verbatim, so without this the
-  shipped app has no local Pyodide and falls back to CDN at runtime).
+- `make ensure-pdfium`, `make ensure-ruff` — fetch PDFium and the ruff linter
+  sidecar. Python execution (`run_python`) runs in a host-side `uv` sandbox
+  managed by `haruspex-core` (`tools/native/python.rs`) rather than Pyodide.
 - `./scripts/link-sidecar-libs.sh` (or `make ensure-libs-linked`) — symlinks
   sidecar shared libs into `src-tauri/target/debug/` so dev mode finds them.
 - First-time setup: `./scripts/dev-setup.sh` (builds sidecars + downloads

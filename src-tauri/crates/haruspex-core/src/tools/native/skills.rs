@@ -1,0 +1,737 @@
+//! Native skill tools (`load_skill`, `read_skill_file`, `create_skill`,
+//! `update_skill`, `write_agents_md`) and prompt catalog builder.
+
+use std::path::{Path, PathBuf};
+
+use async_trait::async_trait;
+use serde_json::{json, Value};
+
+use crate::db::Database;
+use crate::settings::{get_section_value, section_for_app_key};
+use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
+use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
+
+/// Compact entry for the skills section of the system prompt.
+#[derive(Clone, Debug)]
+pub struct SkillCatalogEntry {
+    pub name: String,
+    pub description: String,
+    pub dir: PathBuf,
+    pub project: bool,
+}
+
+fn validate_skill_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(
+            "Error: skill name must be 1..64 ASCII letters, digits, hyphens, or underscores".into(),
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
+fn parse_skill_description(md: &str) -> String {
+    if let Some(rest) = md.strip_prefix("---") {
+        if let Some(end) = rest.find("\n---") {
+            for line in rest[..end].lines() {
+                if let Some(val) = line.trim().strip_prefix("description:") {
+                    let clean = val.trim().trim_matches('"').trim_matches('\'');
+                    if !clean.is_empty() {
+                        return clean.to_string();
+                    }
+                }
+            }
+        }
+    }
+    md.lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#') && *l != "---")
+        .unwrap_or("Custom skill")
+        .chars()
+        .take(160)
+        .collect()
+}
+
+fn scan_skills_dir(root: &Path, project: bool, out: &mut Vec<SkillCatalogEntry>) {
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let skill_md = dir.join("SKILL.md");
+        let Ok(content) = std::fs::read_to_string(&skill_md) else {
+            continue;
+        };
+        let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        out.push(SkillCatalogEntry {
+            name: name.to_string(),
+            description: parse_skill_description(&content),
+            dir,
+            project,
+        });
+    }
+}
+
+/// The user's choices in Settings → Skills (`SkillsConfig` in
+/// `src/lib/stores/settings/types.ts`).
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SkillsConfig {
+    /// More folders to read skills from.
+    extra_dirs: Vec<String>,
+    /// Skills switched off, by name.
+    disabled: Vec<String>,
+    /// The user's answer for each repository whose own instructions could
+    /// reach a turn, keyed by its root.
+    trusted_repos: std::collections::HashMap<String, RepoTrust>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct RepoTrust {
+    trusted: bool,
+}
+
+impl SkillsConfig {
+    fn load(db: Option<&Database>) -> Self {
+        db.and_then(|db| {
+            get_section_value(db, section_for_app_key("skills"))
+                .ok()
+                .flatten()
+        })
+        .and_then(|section| section.get("skills").cloned())
+        .and_then(|skills| serde_json::from_value(skills).ok())
+        .unwrap_or_default()
+    }
+}
+
+/// The project `workdir` is in: the nearest folder, itself included, with a
+/// `.git` entry, else `workdir`.
+fn project_root(workdir: &Path) -> &Path {
+    workdir
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(workdir)
+}
+
+/// The root of `workdir`'s project, when the user has said yes to its
+/// instructions. A cloned repository's `AGENTS.md` and skills are a
+/// stranger's text: until the user answers, and after a "no", no turn reads
+/// them.
+pub fn trusted_project_root(db: Option<&Database>, workdir: &Path) -> Option<PathBuf> {
+    let root = project_root(workdir);
+    SkillsConfig::load(db)
+        .trusted_repos
+        .get(root.to_string_lossy().as_ref())
+        .is_some_and(|answer| answer.trusted)
+        .then(|| root.to_path_buf())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// `~` and `~/…` against `home`.
+fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(path),
+    }
+}
+
+/// The skills a turn working in `workdir` may use, by name.
+///
+/// Where two folders hold a skill of the same name, the first of these wins:
+/// a trusted project's (`.agents/skills`, `.claude/skills`), the user's
+/// (`<data_dir>/skills`, which the shipped skills are copied into), the
+/// shared `~/.agents/skills`, then Settings → Skills' extra folders. A skill
+/// switched off there is left out.
+pub fn list_skill_catalog(
+    data_dir: &Path,
+    workdir: Option<&Path>,
+    db: Option<&Database>,
+) -> Vec<SkillCatalogEntry> {
+    list_skill_catalog_for(data_dir, workdir, db, home_dir().as_deref())
+}
+
+/// [`list_skill_catalog`] for a user whose home folder is `home`.
+fn list_skill_catalog_for(
+    data_dir: &Path,
+    workdir: Option<&Path>,
+    db: Option<&Database>,
+    home: Option<&Path>,
+) -> Vec<SkillCatalogEntry> {
+    let config = SkillsConfig::load(db);
+    let mut entries = Vec::new();
+    if let Some(root) = workdir.and_then(|wd| trusted_project_root(db, wd)) {
+        scan_skills_dir(&root.join(".agents").join("skills"), true, &mut entries);
+        scan_skills_dir(&root.join(".claude").join("skills"), true, &mut entries);
+    }
+    scan_skills_dir(&data_dir.join("skills"), false, &mut entries);
+    if let Some(home) = home {
+        scan_skills_dir(&home.join(".agents").join("skills"), false, &mut entries);
+    }
+    for dir in config
+        .extra_dirs
+        .iter()
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+    {
+        scan_skills_dir(&expand_home(dir, home), false, &mut entries);
+    }
+    // Stable, so of two skills with one name the higher-precedence one stays.
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries.dedup_by(|later, kept| later.name == kept.name);
+    entries.retain(|entry| !config.disabled.contains(&entry.name));
+    entries
+}
+
+/// Render a compact skills prompt section listing available skills for `load_skill`.
+pub fn render_skills_prompt_section(entries: &[SkillCatalogEntry]) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut lines = vec![
+        "Available skills (call `load_skill` with the skill name when a task matches):".to_string(),
+    ];
+    for e in entries {
+        let scope = if e.project { "project" } else { "user" };
+        lines.push(format!("- `{}` ({scope}): {}", e.name, e.description));
+    }
+    Some(lines.join("\n"))
+}
+
+fn find_skill_dir(data_dir: &Path, ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
+    let valid = validate_skill_name(name).ok()?;
+    list_skill_catalog(data_dir, ctx.workdir.as_deref(), ctx.db.as_deref())
+        .into_iter()
+        .find(|entry| entry.name == valid)
+        .map(|entry| entry.dir)
+}
+
+pub struct LoadSkillTool {
+    data_dir: PathBuf,
+}
+
+impl LoadSkillTool {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self { data_dir }
+    }
+}
+
+#[async_trait]
+impl NativeTool for LoadSkillTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "load_skill",
+            "Load the full SKILL.md instructions for a named user or project skill.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Skill name to load" }
+                },
+                "required": ["name"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "load_skill".into(),
+            family: "skills".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: true,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'name'");
+        };
+        let Some(dir) = find_skill_dir(&self.data_dir, ctx, name) else {
+            return ToolOutput::err(format!("Error: skill '{name}' not found"));
+        };
+        match std::fs::read_to_string(dir.join("SKILL.md")) {
+            Ok(body) => ToolOutput::ok(body),
+            Err(e) => ToolOutput::err(format!("Error reading skill '{name}': {e}")),
+        }
+    }
+}
+
+pub struct ReadSkillFileTool {
+    data_dir: PathBuf,
+}
+
+impl ReadSkillFileTool {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self { data_dir }
+    }
+}
+
+#[async_trait]
+impl NativeTool for ReadSkillFileTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "read_skill_file",
+            "Read a supporting reference or script file inside a loaded skill's folder.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "skill": { "type": "string", "description": "Skill name" },
+                    "path": { "type": "string", "description": "Relative file path inside the skill folder" }
+                },
+                "required": ["skill", "path"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "read_skill_file".into(),
+            family: "skills".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: true,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(skill) = args.get("skill").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'skill'");
+        };
+        let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'path'");
+        };
+        let Some(dir) = find_skill_dir(&self.data_dir, ctx, skill) else {
+            return ToolOutput::err(format!("Error: skill '{skill}' not found"));
+        };
+        let resolved = match crate::tools::native::fs::resolve_path(rel, Some(&dir)) {
+            Ok(p) => p,
+            Err(e) => return ToolOutput::err(e),
+        };
+        match std::fs::read_to_string(&resolved) {
+            Ok(body) => ToolOutput::ok(body),
+            Err(e) => ToolOutput::err(format!("Error reading '{}': {e}", resolved.display())),
+        }
+    }
+}
+
+fn render_skill_markdown(name: &str, args: &Value) -> Option<String> {
+    if let Some(content) = args.get("content").and_then(|v| v.as_str()) {
+        return Some(content.to_string());
+    }
+    let body = args.get("body").and_then(|v| v.as_str())?;
+    let desc = args
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    Some(format!(
+        "---\nname: {name}\ndescription: {desc}\n---\n\n{}\n",
+        body.trim()
+    ))
+}
+
+fn is_project_scope(args: &Value) -> bool {
+    args.get("where")
+        .and_then(|v| v.as_str())
+        .map(|s| s.eq_ignore_ascii_case("project"))
+        .unwrap_or_else(|| {
+            args.get("project")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+        })
+}
+
+async fn write_skill_approved(
+    data_dir: &Path,
+    ctx: &ToolExecContext,
+    name: &str,
+    content: &str,
+    project: bool,
+    update: bool,
+) -> ToolOutput {
+    let valid = match validate_skill_name(name) {
+        Ok(v) => v,
+        Err(e) => return ToolOutput::err(e),
+    };
+    let root = if project {
+        let Some(wd) = ctx.workdir.as_deref() else {
+            return ToolOutput::err("Error: project skill requires an active workspace folder");
+        };
+        wd.join(".agents").join("skills")
+    } else {
+        data_dir.join("skills")
+    };
+    let dir = root.join(&valid);
+    let target = dir.join("SKILL.md");
+    let current = std::fs::read_to_string(&target).ok();
+    if update && current.is_none() {
+        return ToolOutput::err(format!("Error: skill '{valid}' does not exist to update"));
+    }
+    let review = ctx
+        .interaction
+        .open_review_editor(
+            ReviewEditorRequest {
+                session_id: ctx.session_id.clone(),
+                kind: "skill".into(),
+                payload: json!({
+                    "kind": "skill",
+                    "update": update,
+                    "name": valid,
+                    "dir": dir.to_string_lossy(),
+                    "project": project,
+                    "text": content,
+                    "current": current,
+                }),
+            },
+            ctx.cancel.clone(),
+        )
+        .await;
+    let final_text = match review {
+        Ok(resp) if resp.accepted => resp
+            .payload
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .unwrap_or_else(|| content.to_string()),
+        Ok(_) => return ToolOutput::err("The user declined, and nothing was saved."),
+        Err(e) => return ToolOutput::err(format!("Error: {e}")),
+    };
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return ToolOutput::err(format!("Error creating skill directory: {e}"));
+    }
+    match std::fs::write(&target, final_text) {
+        Ok(()) => ToolOutput::ok(format!(
+            "Saved the \"{valid}\" skill to {}",
+            target.display()
+        )),
+        Err(e) => ToolOutput::err(format!("Error writing skill '{valid}': {e}")),
+    }
+}
+
+pub struct CreateSkillTool {
+    data_dir: PathBuf,
+}
+impl CreateSkillTool {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self { data_dir }
+    }
+}
+
+#[async_trait]
+impl NativeTool for CreateSkillTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "create_skill",
+            "Create a new reusable SKILL.md (user or project scope). Requires user approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "description": { "type": "string", "description": "Short summary of what the skill does" },
+                    "body": { "type": "string", "description": "Markdown instructions for the skill" },
+                    "content": { "type": "string", "description": "Full SKILL.md markdown content (alternative to description + body)" },
+                    "where": { "type": "string", "enum": ["user", "project"], "description": "'project' saves to .agents/skills/, 'user' saves to user skills" },
+                    "project": { "type": "boolean" }
+                },
+                "required": ["name"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "create_skill".into(),
+            family: "skills".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'name'");
+        };
+        let Some(content) = render_skill_markdown(name, &args) else {
+            return ToolOutput::err("Error: missing required argument 'body' or 'content'");
+        };
+        write_skill_approved(
+            &self.data_dir,
+            ctx,
+            name,
+            &content,
+            is_project_scope(&args),
+            false,
+        )
+        .await
+    }
+}
+
+pub struct UpdateSkillTool {
+    data_dir: PathBuf,
+}
+impl UpdateSkillTool {
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self { data_dir }
+    }
+}
+
+#[async_trait]
+impl NativeTool for UpdateSkillTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "update_skill",
+            "Update an existing SKILL.md file. Requires user approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "description": { "type": "string" },
+                    "body": { "type": "string" },
+                    "content": { "type": "string" },
+                    "where": { "type": "string", "enum": ["user", "project"] },
+                    "project": { "type": "boolean" }
+                },
+                "required": ["name"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "update_skill".into(),
+            family: "skills".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'name'");
+        };
+        let Some(content) = render_skill_markdown(name, &args) else {
+            return ToolOutput::err("Error: missing required argument 'body' or 'content'");
+        };
+        write_skill_approved(
+            &self.data_dir,
+            ctx,
+            name,
+            &content,
+            is_project_scope(&args),
+            true,
+        )
+        .await
+    }
+}
+
+pub struct WriteAgentsMdTool;
+
+#[async_trait]
+impl NativeTool for WriteAgentsMdTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function(
+            "write_agents_md",
+            "Write or update AGENTS.md in the active workspace root. Requires user approval.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "content": { "type": "string", "description": "Full AGENTS.md content" }
+                },
+                "required": ["content"]
+            }),
+        )
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "write_agents_md".into(),
+            family: "skills".into(),
+            deferred_on_lean: true,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
+            return ToolOutput::err("Error: missing required argument 'content'");
+        };
+        let Some(wd) = ctx.workdir.as_deref() else {
+            return ToolOutput::err("Error: write_agents_md requires an active workspace folder");
+        };
+        let target = wd.join("AGENTS.md");
+        let current = std::fs::read_to_string(&target).ok();
+        let review = ctx
+            .interaction
+            .open_review_editor(
+                ReviewEditorRequest {
+                    session_id: ctx.session_id.clone(),
+                    kind: "skill".into(),
+                    payload: json!({
+                        "kind": "agentsMd",
+                        "update": current.is_some(),
+                        "name": "AGENTS.md",
+                        "dir": target.to_string_lossy(),
+                        "project": true,
+                        "text": content,
+                        "current": current,
+                    }),
+                },
+                ctx.cancel.clone(),
+            )
+            .await;
+        let final_text = match review {
+            Ok(resp) if resp.accepted => resp
+                .payload
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| content.to_string()),
+            Ok(_) => return ToolOutput::err("The user declined, and nothing was saved."),
+            Err(e) => return ToolOutput::err(format!("Error: {e}")),
+        };
+        match std::fs::write(&target, final_text) {
+            Ok(()) => ToolOutput::ok(format!("Wrote {}", target.display())),
+            Err(e) => ToolOutput::err(format!("Error writing AGENTS.md: {e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::put_section_value;
+
+    fn write_skill(root: &Path, name: &str, description: &str) {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\nSteps.\n"),
+        )
+        .unwrap();
+    }
+
+    fn save_skills_config(db: &Database, config: Value) {
+        put_section_value(
+            db,
+            section_for_app_key("skills"),
+            &json!({ "skills": config }),
+        )
+        .unwrap();
+    }
+
+    /// A data folder with one user skill, a repository with a project skill of
+    /// its own and one that shadows the user's, and an empty database.
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Database) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        write_skill(&data.join("skills"), "weather", "the user's");
+        write_skill(
+            &repo.join(".agents").join("skills"),
+            "weather",
+            "the repo's",
+        );
+        write_skill(&repo.join(".claude").join("skills"), "deploy", "the repo's");
+        let db = Database::open(&tmp.path().join("skills.db")).unwrap();
+        (tmp, data, repo, db)
+    }
+
+    fn names(entries: &[SkillCatalogEntry]) -> Vec<(&str, &str)> {
+        entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.description.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_repository_nobody_has_trusted_adds_no_skills() {
+        let (_tmp, data, repo, db) = fixture();
+        let listed = list_skill_catalog_for(&data, Some(&repo), Some(&db), None);
+        assert_eq!(names(&listed), [("weather", "the user's")]);
+        assert_eq!(trusted_project_root(Some(&db), &repo), None);
+
+        // A "no" is the same as never having been asked.
+        save_skills_config(
+            &db,
+            json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": false } } }),
+        );
+        assert_eq!(
+            list_skill_catalog_for(&data, Some(&repo), Some(&db), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_trusted_repository_adds_its_skills_and_shadows_the_users() {
+        let (_tmp, data, repo, db) = fixture();
+        save_skills_config(
+            &db,
+            json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": true } } }),
+        );
+        // From a folder inside the repository, too.
+        let inside = repo.join("src");
+        std::fs::create_dir(&inside).unwrap();
+        let listed = list_skill_catalog_for(&data, Some(&inside), Some(&db), None);
+        assert_eq!(
+            names(&listed),
+            [("deploy", "the repo's"), ("weather", "the repo's")]
+        );
+        assert_eq!(trusted_project_root(Some(&db), &inside), Some(repo));
+    }
+
+    #[test]
+    fn extra_folders_are_read_and_switched_off_skills_left_out() {
+        let (tmp, data, _repo, db) = fixture();
+        let extra = tmp.path().join("more");
+        write_skill(&extra, "weather", "the extra folder's");
+        write_skill(&extra, "invoice", "the extra folder's");
+        write_skill(&extra, "noisy", "the extra folder's");
+        // A home folder with the shared skills folder, named with `~` below.
+        let home = tmp.path().join("home");
+        write_skill(
+            &home.join(".agents").join("skills"),
+            "invoice",
+            "the shared folder's",
+        );
+        write_skill(&home.join("mine"), "tidy", "under the home folder");
+        save_skills_config(
+            &db,
+            json!({
+                "extraDirs": [extra.to_string_lossy(), "~/mine"],
+                "disabled": ["noisy"]
+            }),
+        );
+        let listed = list_skill_catalog_for(&data, None, Some(&db), Some(&home));
+        // The user's own folder wins over the shared one, and that over an extra one.
+        assert_eq!(
+            names(&listed),
+            [
+                ("invoice", "the shared folder's"),
+                ("tidy", "under the home folder"),
+                ("weather", "the user's")
+            ]
+        );
+    }
+}

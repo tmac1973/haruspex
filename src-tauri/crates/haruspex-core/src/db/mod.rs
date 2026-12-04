@@ -88,8 +88,10 @@ pub struct JobStepInput {
     pub deep_research: bool,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
 pub struct JobSummary {
+    #[ts(type = "number")]
     pub id: i64,
     pub name: String,
     pub description: Option<String>,
@@ -100,17 +102,24 @@ pub struct JobSummary {
     pub job_type: String,
     pub schedule_kind: String,
     pub schedule_config: Option<String>,
+    #[ts(type = "number | null")]
     pub next_due_at: Option<i64>,
+    #[ts(type = "number")]
     pub created_at: i64,
+    #[ts(type = "number")]
     pub updated_at: i64,
+    #[ts(type = "number")]
     pub step_count: i64,
     /// The job whose run created this one (guided planning → assets →
     /// coding), and that run. NULL for a job made by hand, and for one whose
     /// parent was deleted. The Jobs list nests a job under its parent.
+    #[ts(type = "number | null")]
     pub parent_job_id: Option<i64>,
+    #[ts(type = "number | null")]
     pub parent_run_id: Option<i64>,
     /// When the user archived the job; NULL when they haven't. The Jobs list
     /// hides it until "Show archived" is on.
+    #[ts(type = "number | null")]
     pub archived_at: Option<i64>,
 }
 

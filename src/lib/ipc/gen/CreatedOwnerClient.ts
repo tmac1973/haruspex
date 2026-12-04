@@ -3,6 +3,6 @@ import type { OwnerClient } from "./OwnerClient";
 
 /**
  * A new device and its token, which is never shown again, with a one-time
- * code that pairs a browser with it (`/app/#pair=<code>`, for 10 minutes).
+ * code that pairs a browser with it (`/#pair=<code>`, for 10 minutes).
  */
 export type CreatedOwnerClient = { client: OwnerClient, token: string, pairCode: string, };

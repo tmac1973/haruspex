@@ -18,6 +18,12 @@ pub async fn settings_get_section(
     db: State<'_, Database>,
     section: SettingsSection,
 ) -> Result<Option<Value>, String> {
+    if !section.is_frontend() {
+        return Err(format!(
+            "section '{}' is managed internally by Rust",
+            section.as_str()
+        ));
+    }
     db.run(move |db| get_section_value(db, section)).await
 }
 
