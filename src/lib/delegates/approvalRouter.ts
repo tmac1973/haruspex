@@ -33,6 +33,7 @@ import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
 import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
 import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
+import { hostedTurnContext } from '#lib/delegates/hostedTools.ts';
 
 type ApprovalReply = 'approved' | { denied: { reason: string } };
 
@@ -203,7 +204,7 @@ async function routeCommandApproval(
 	const choice = await askCommandApproval({
 		command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
 		reasons,
-		requester: str(payload, 'title', 'Agent'),
+		requester: requesterOf(sessionId),
 		sessionId,
 		signal
 	});
@@ -213,6 +214,17 @@ async function routeCommandApproval(
 }
 
 const OUTSIDE_THE_PROJECT = 'outside the project';
+
+/**
+ * Who is asking, as the dialog names them: the Code session or Shell tab
+ * whose turn this window started (`beginHostedTurn`). Core's request names
+ * only the kind of thing it asks about, so a turn this window did not start
+ * gets no name.
+ */
+function requesterOf(sessionId: string | null): string | null {
+	if (!sessionId) return null;
+	return hostedTurnContext(sessionId)?.requester?.() || null;
+}
 
 /** Why core is asking about a command (`payload.reasons`), as the approval dialog lists them. */
 export function commandReasons(request: Record<string, unknown>): RiskMatch[] {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commandReasons, routeCoreApproval } from '#lib/delegates/approvalRouter.ts';
+import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
 	getPendingCommandApproval,
@@ -86,6 +87,27 @@ describe('routeCoreApproval, for a command', () => {
 		};
 		expect(await answer(reading, 'allow_session')).toBe('approved');
 		expect(await answer(reading, 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+
+	it('names the Code session that asks, when this window started its turn', async () => {
+		const end = beginHostedTurn('s2', {
+			requester: () => 'Fix the login bug'
+		} as HostedTurnContext);
+		try {
+			const reply = routeCoreApproval(risky('s2'));
+			await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+			expect(getPendingCommandApproval()?.requester).toBe('Fix the login bug');
+			resolveCommandApproval('deny');
+			await reply;
+		} finally {
+			end();
+		}
+		// A turn this window did not start is not given the title of the request.
+		const other = routeCoreApproval(risky('s1'));
+		await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+		expect(getPendingCommandApproval()?.requester).toBeNull();
+		resolveCommandApproval('deny');
+		await other;
 	});
 
 	it('asks about a command that reaches into the app every time', async () => {
