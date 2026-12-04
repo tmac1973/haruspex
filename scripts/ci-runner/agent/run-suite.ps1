@@ -7,6 +7,8 @@ suite runner (the Mac has run-suite.sh).
             through tauri-driver and msedgedriver (needs you signed in)
   drive     the e2e build, then .remote-drive.ps1 from the tree: a script of
             scripts/drive.mjs runs against a real model (needs you signed in)
+  sandbox   the Python sandbox's AppContainer tests, which need a desktop
+            (docs/windows-python-sandbox.md; needs you signed in)
   live      npm run e2e:live    } added by plan/misc_futures phase 14
                                 } part 3; until then it says so and fails
 #>
@@ -79,6 +81,24 @@ function Use-TestBuild {
     Npm-Script 'e2e:app:build'
 }
 
+# The real uv, kept in the cache by version: the tree's is a placeholder.
+function Get-Uv {
+    $version = (Get-Content UV_VERSION).Trim()
+    $uv = Join-Path $cache "uv-$version.exe"
+    if (-not (Test-Path $uv)) {
+        $zip = Join-Path $cache 'uv.zip'
+        $unpacked = Join-Path $cache 'uv-unpacked'
+        Write-Output "== fetch uv $version"
+        Invoke-WebRequest -UseBasicParsing -OutFile $zip `
+            "https://github.com/astral-sh/uv/releases/download/$version/uv-x86_64-pc-windows-msvc.zip"
+        Remove-Item -Recurse -Force $unpacked -ErrorAction SilentlyContinue
+        Expand-Archive $zip $unpacked
+        Move-Item (Join-Path $unpacked 'uv.exe') $uv
+        Remove-Item -Recurse -Force $unpacked, $zip
+    }
+    $uv
+}
+
 try {
     switch ($Suite) {
         'unit' {
@@ -98,8 +118,22 @@ try {
             Use-TestBuild
             Run 'drive' { powershell -NoProfile -ExecutionPolicy Bypass -File .remote-drive.ps1 }
         }
+        'sandbox' {
+            # The app is the sandbox's helper, so the tests start a built one.
+            if (-not (Test-Path 'build\index.html')) {
+                New-Item -ItemType Directory -Force -Path build | Out-Null
+                Set-Content 'build\index.html' '<html></html>'
+            }
+            Run 'cargo build' { cargo build --manifest-path src-tauri/Cargo.toml -p haruspex }
+            $env:HARUSPEX_WINDOWS_SANDBOX_TESTS = '1'
+            $env:HARUSPEX_APP_EXE = Join-Path $env:CARGO_TARGET_DIR 'debug\haruspex.exe'
+            $env:HARUSPEX_TEST_UV = Get-Uv
+            Run 'cargo test windows_tests' {
+                cargo test --manifest-path src-tauri/Cargo.toml --lib windows_tests -- --test-threads=1
+            }
+        }
         'live' { Npm-Script 'e2e:live' }
-        default { throw "unknown suite: $Suite (unit, e2e-app, drive, live)" }
+        default { throw "unknown suite: $Suite (unit, e2e-app, drive, sandbox, live)" }
     }
     Write-Output "== $Suite passed"
     exit 0

@@ -436,7 +436,11 @@ pub async fn handle_rpc(
                 Err(e) => return bad_args(e),
             };
             match state.core.db.delete_conversation(&parsed.id) {
-                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Ok(()) => {
+                    let core = state.core.clone();
+                    tokio::spawn(async move { core.forget_python_sessions(vec![parsed.id]).await });
+                    (StatusCode::OK, Json(json!(null))).into_response()
+                }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
@@ -548,8 +552,13 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
+            let ids = conversation_ids(&state.core.db);
             match state.core.db.clear_all_conversations() {
-                Ok(()) => (StatusCode::OK, Json(json!(null))).into_response(),
+                Ok(()) => {
+                    let core = state.core.clone();
+                    tokio::spawn(async move { core.forget_python_sessions(ids).await });
+                    (StatusCode::OK, Json(json!(null))).into_response()
+                }
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
@@ -820,4 +829,13 @@ pub async fn handle_rpc(
                 .into_response()
         }
     }
+}
+
+/// Every chat's id, for what goes with them when they're all cleared.
+fn conversation_ids(db: &crate::db::Database) -> Vec<String> {
+    db.list_conversations()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|c| c.id)
+        .collect()
 }

@@ -182,7 +182,11 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Err(e) => return Some(bad_args(e)),
             };
             match db.delete_code_session(&a.id) {
-                Ok(()) => ok_json(Value::Null),
+                Ok(()) => {
+                    let core = state.core.clone();
+                    tokio::spawn(async move { core.forget_python_sessions(vec![a.id]).await });
+                    ok_json(Value::Null)
+                }
                 Err(e) => err_500(state, &e),
             }
         }

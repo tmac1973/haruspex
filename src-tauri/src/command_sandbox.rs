@@ -906,7 +906,8 @@ fn windows_python(
     scratch: &Path,
     isolate_network: bool,
 ) -> Result<tokio::process::Command, String> {
-    use crate::python_container::{interpreter_folders, Launch, Net};
+    use crate::python_container::{check_folder, interpreter_folders, Launch, Net};
+    check_folder(cwd)?;
     let std_cmd = cmd.as_std();
     let program = PathBuf::from(std_cmd.get_program());
     let launch = Launch {
@@ -1004,6 +1005,16 @@ impl haruspex_core::tools::native::python::PythonCommandWrapper for OsPythonComm
             &self.hidden,
             self.home.as_deref(),
         )
+    }
+
+    fn release_folders(&self, in_use: &[PathBuf], python: &Path) {
+        #[cfg(windows)]
+        crate::python_container::release_folders(
+            in_use,
+            &crate::python_container::interpreter_folders(python),
+        );
+        #[cfg(not(windows))]
+        let _ = (in_use, python);
     }
 }
 
@@ -2369,6 +2380,10 @@ mod windows_tests {
     };
     use std::io::{Read, Write};
 
+    /// One test at a time: giving back unused folders deletes every
+    /// container another test is still using.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     fn enabled() -> bool {
         let on = std::env::var_os("HARUSPEX_WINDOWS_SANDBOX_TESTS").is_some();
         if !on {
@@ -2475,6 +2490,7 @@ def fetch(url): return lambda: urllib.request.urlopen(url, timeout=20).read(1)
         if !enabled() {
             return;
         }
+        let _one = ONE_AT_A_TIME.lock().await;
         let home = Home::new();
         let venv = home.path("python/python-sandbox");
         let code = format!(
@@ -2510,6 +2526,7 @@ attempt('change its environment', write(r'{venv}\\pyvenv.cfg'))
         if !enabled() {
             return;
         }
+        let _one = ONE_AT_A_TIME.lock().await;
         let home = Home::new();
         let runner = home.runner();
         let port = local_service();
@@ -2567,6 +2584,7 @@ attempt('fetch from this computer', fetch('http://127.0.0.1:{port}/'))
         if !enabled() {
             return;
         }
+        let _one = ONE_AT_A_TIME.lock().await;
         let home = Home::new();
         let started = home.path("proj/started.txt");
         let marker = home.path("proj/late.txt");
@@ -2601,5 +2619,76 @@ time.sleep(60)\n",
         assert!(started.exists(), "Python didn't start");
         std::thread::sleep(std::time::Duration::from_secs(10));
         assert!(!marker.exists(), "Python's child outlived the timeout");
+    }
+
+    /// Folders on a network share or a FAT drive, which need setting up by
+    /// hand: `HARUSPEX_TEST_UNCONFINABLE`, separated by `;`.
+    #[tokio::test]
+    async fn folders_it_cant_keep_python_to_are_refused() {
+        let Some(list) = std::env::var_os("HARUSPEX_TEST_UNCONFINABLE") else {
+            eprintln!("skipped: set HARUSPEX_TEST_UNCONFINABLE to a network and a FAT folder");
+            return;
+        };
+        let home = Home::new();
+        let runner = home.runner();
+        for folder in std::env::split_paths(&list) {
+            let outcome = runner
+                .run(
+                    PythonExecutionRequest {
+                        session_id: "win".into(),
+                        code: "print('ran')".into(),
+                        workdir: Some(folder.to_string_lossy().into_owned()),
+                        timeout_secs: Some(30),
+                        allow_network: false,
+                        net_mode: Some("none".into()),
+                    },
+                    &SecretRedactor::new(),
+                    haruspex_core::tools::CancellationToken::new(),
+                )
+                .await;
+            match outcome {
+                Err(e) => eprintln!("{}: {e}", folder.display()),
+                Ok(r) => panic!("ran in {}: {} {}", folder.display(), r.stdout, r.stderr),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_no_session_uses_is_given_back() {
+        use crate::python_container::{check_folder, container_sid_of, holds_grant};
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = Home::new();
+        let runner = home.runner();
+        let (gone, kept) = (home.path("proj"), home.path("Documents"));
+        let venv = home.path("python/python-sandbox");
+        assert!(check_folder(&gone).is_ok());
+        let mut sids = Vec::new();
+        for folder in [&gone, &kept] {
+            let result = run(&runner, folder, "none", "print('hi')", 60).await;
+            assert!(result.ok, "stderr: {}", result.stderr);
+            let sid = container_sid_of(folder).expect("no container");
+            assert!(holds_grant(&sid, folder) && holds_grant(&sid, &venv));
+            sids.push(sid);
+        }
+
+        runner.forget_sessions(&[], vec![kept.clone()]).await;
+
+        assert!(
+            container_sid_of(&gone).is_none(),
+            "the container is still there"
+        );
+        assert!(!holds_grant(&sids[0], &gone), "the folder kept its grant");
+        assert!(
+            !holds_grant(&sids[0], &venv),
+            "the environment kept its entry"
+        );
+        assert!(container_sid_of(&kept).is_some());
+        assert!(holds_grant(&sids[1], &kept) && holds_grant(&sids[1], &venv));
+        // And it runs there again.
+        let again = run(&runner, &gone, "none", "print('hi')", 60).await;
+        assert!(again.ok, "stderr: {}", again.stderr);
     }
 }

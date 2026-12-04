@@ -27,6 +27,9 @@ Suites:
 - `drive` (Windows): builds the e2e app, then runs `.remote-drive.ps1` from the
   tree, a script of `scripts/drive.mjs` passes against a real model. The
   `release-test` skill keeps one (`.claude/skills/release-test/`).
+- `sandbox` (Windows): builds the app and runs the Python sandbox's
+  AppContainer tests, which can't run over SSH or on GitHub's runners because
+  an AppContainer needs a desktop (`docs/windows-python-sandbox.md`).
 - `smoke` (Mac): launches the e2e build on your desktop, checks it starts its
   model server, kills it outright, and checks a relaunch clears the orphan.
 - `e2e-mac` and `live`: not written yet; they say so.
