@@ -255,6 +255,26 @@ async fn save_staged(
     write_bytes_to_workdir(&resolved, &bytes).await
 }
 
+/// Copy each file a result links in server `id`'s own output folder (one
+/// Playwright named itself) into `.haruspex/playwright/` in `workdir`, and
+/// answer the text with the links pointing there. See
+/// `haruspex_core::tools::mcp::saved::bring_outputs`.
+#[tauri::command]
+pub async fn mcp_outputs_bring(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+    text: String,
+    workdir: String,
+) -> Result<String, String> {
+    let Some(folder) = supervisor.folder(&id).await else {
+        return Ok(text);
+    };
+    let workdir = crate::fs_tools::path::workdir_path_for_write(&workdir)?;
+    tokio::task::spawn_blocking(move || saved::bring_outputs(&text, &folder, &workdir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Remove a staged file that will not be saved.
 #[tauri::command]
 pub async fn mcp_saved_file_discard(

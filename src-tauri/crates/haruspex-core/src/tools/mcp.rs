@@ -244,6 +244,26 @@ fn finish_save(save: &saved::Staged, ctx: &ToolExecContext) -> String {
     }
 }
 
+/// The result text with each file Playwright named itself in its own folder
+/// copied into the turn's folder and linked there (`saved::bring_outputs`).
+async fn bring_outputs(
+    bridge: &dyn McpToolBridge,
+    info: &McpToolInfo,
+    text: &str,
+    ctx: &ToolExecContext,
+) -> String {
+    if ctx.read_only || !text.contains(saved::SERVER_OUTPUT_DIR) {
+        return text.to_string();
+    }
+    let (Some(workdir), Some(folder)) = (
+        ctx.workdir.as_deref(),
+        bridge.server_folder(&info.server_id).await,
+    ) else {
+        return text.to_string();
+    };
+    saved::bring_outputs(text, &folder, workdir)
+}
+
 /// An `image` block's picture as a data URL, or `None` for anything else.
 fn image_data_url(block: &Value) -> Option<String> {
     if block.get("type")?.as_str()? != "image" {
@@ -505,6 +525,7 @@ pub async fn execute(
                             .push_str(&format!("\n{}", finish_save(save, ctx)));
                     }
                 }
+                out.content = bring_outputs(bridge, &info, &out.content, ctx).await;
                 return out;
             }
             Ok(McpRound::InputRequired {

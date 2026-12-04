@@ -134,3 +134,29 @@ export async function keepSave(save: StagedSave, ctx: ToolContext): Promise<stri
 	ctx.filesWrittenThisTurn.add(target.path);
 	return `Saved as ${target.path} in the working folder.`;
 }
+
+/** Where Playwright puts a file it names itself, inside its own folder. */
+const SERVER_OUTPUT_DIR = '.playwright-mcp';
+
+/**
+ * A file Playwright named itself (a screenshot or PDF taken without a name,
+ * the console log, a download) is in its own folder too. Rust copies each one
+ * the result links into `.haruspex/playwright/` in the turn's folder, which
+ * git ignores, and the links are pointed there. A read-only Code session, or
+ * a turn with no folder, keeps the text as it is.
+ */
+export async function bringOutputs(
+	serverId: string,
+	text: string,
+	ctx: ToolContext
+): Promise<string> {
+	if (!text.includes(SERVER_OUTPUT_DIR) || ctx.codeReadOnly || ctx.shellMode) return text;
+	const workdir = fsWorkdir(ctx);
+	if (!workdir) return text;
+	try {
+		return await invoke<string>('mcp_outputs_bring', { id: serverId, text, workdir });
+	} catch (e) {
+		console.warn('[mcp] could not copy Playwright output:', errMessage(e));
+		return text;
+	}
+}

@@ -129,3 +129,76 @@ impl Drop for Staged {
         discard(&self.folder, &self.staged);
     }
 }
+
+/// Where Playwright puts a file it names itself (a screenshot or PDF taken
+/// without a name, the console log, a download), inside its own folder.
+pub const SERVER_OUTPUT_DIR: &str = ".playwright-mcp";
+
+/// Where those files are copied in the turn's folder, ignored by git.
+pub const OUTPUT_DIR: &str = ".haruspex/playwright";
+
+/// The files under [`SERVER_OUTPUT_DIR`] that `text` links, as Playwright
+/// writes them (with `/`, or `\` on Windows), each with its path inside
+/// that folder. A console link's `#L1-L4` is not part of the path.
+fn output_links(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for sep in ['/', '\\'] {
+        let prefix = format!("{SERVER_OUTPUT_DIR}{sep}");
+        let mut rest = text;
+        while let Some(at) = rest.find(&prefix) {
+            let tail = &rest[at + prefix.len()..];
+            let end = tail
+                .find(|c: char| c.is_whitespace() || "()[]\"'`#<>".contains(c))
+                .unwrap_or(tail.len());
+            let inner = tail[..end].trim_end_matches(['.', ',', ':', ';']);
+            let link = format!("{prefix}{inner}");
+            let parts: Vec<&str> = inner.split(['/', '\\']).collect();
+            let safe = !inner.is_empty()
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && *p != "." && *p != "..");
+            if safe && !found.iter().any(|(l, _)| *l == link) {
+                found.push((link, parts.join("/")));
+            }
+            rest = &tail[end..];
+        }
+    }
+    found
+}
+
+/// Copy each file in the server's output folder that `text` links into
+/// [`OUTPUT_DIR`] in `workdir`, so the file tools can read it, and point the
+/// links there. A link that can't be copied is left as it was.
+pub fn bring_outputs(text: &str, server_folder: &Path, workdir: &Path) -> String {
+    let links = output_links(text);
+    if links.is_empty() {
+        return text.to_string();
+    }
+    let mut out = text.to_string();
+    let mut copied = false;
+    for (link, inner) in links {
+        let source = server_folder.join(SERVER_OUTPUT_DIR).join(&inner);
+        // Only a plain file Playwright wrote: never a link out of its folder.
+        if !std::fs::symlink_metadata(&source).is_ok_and(|m| m.is_file()) {
+            continue;
+        }
+        let dest_rel = format!("{OUTPUT_DIR}/{inner}");
+        let Ok(dest) = crate::path_util::resolve_within(workdir, &dest_rel) else {
+            continue;
+        };
+        let ok = dest
+            .parent()
+            .is_some_and(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::copy(&source, &dest).is_ok();
+        if ok {
+            out = out.replace(&link, &dest_rel);
+            copied = true;
+        }
+    }
+    if copied {
+        // The folder ignores itself, as `.haruspex-request/` does: copies of
+        // a browser's output never belong in the project's history.
+        let _ = std::fs::write(workdir.join(OUTPUT_DIR).join(".gitignore"), "*\n");
+    }
+    out
+}

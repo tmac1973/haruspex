@@ -51,7 +51,13 @@ import { MAX_PENDING_IMAGES } from '#lib/agent/tools/fs-read.ts';
 import { waitOnUser } from '#lib/agent/tools/_helpers.ts';
 import { capWithSpill } from '#lib/agent/tools/_ptyExec.ts';
 import { saveScreenshot, takeScreenshotName } from '#lib/agent/tools/_playwrightShot.ts';
-import { discardSave, keepSave, relink, stageSave } from '#lib/agent/tools/_playwrightSave.ts';
+import {
+	bringOutputs,
+	discardSave,
+	keepSave,
+	relink,
+	stageSave
+} from '#lib/agent/tools/_playwrightSave.ts';
 import { fileNavigationRefusal, isLocalNavigation } from '#lib/agent/tools/_playwrightNavigate.ts';
 import {
 	OVERSIZED_MESSAGE_MAX_TOKENS,
@@ -238,7 +244,11 @@ async function executeMcpTool(
 	const staged = shot ? null : await stageSave(serverId, descriptor, args);
 	try {
 		return await callRounds(entry, shot?.args ?? staged?.args ?? args, ctx, async (outcome) => {
-			const output = await withImages(outcome, descriptor.name, ctx);
+			const rendered = await withImages(outcome, descriptor.name, ctx);
+			const output = {
+				...rendered,
+				result: await bringOutputs(serverId, rendered.result, ctx)
+			};
 			if (staged) {
 				const result = relink(output.result, staged.save);
 				if (outcome.isError) return { ...output, result };

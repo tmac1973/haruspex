@@ -815,3 +815,40 @@ describe('a file Playwright saves by name', () => {
 		expect(calls('mcp_saved_file_stage')).toHaveLength(0);
 	});
 });
+
+describe('a file Playwright names itself', () => {
+	const click = tool('browser_click');
+	const LINKED = '### Result\n- New console entries: .playwright-mcp/console-1.log#L1-L2';
+
+	it('is copied into the working folder and linked there', async () => {
+		registerMcpTools(SERVER, 'Browser', [click], ['browser_click']);
+		vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+			if (cmd === 'mcp_call_tool') return complete(LINKED);
+			if (cmd === 'mcp_outputs_bring') {
+				const { text } = args as { text: string };
+				return text.replace('.playwright-mcp/', '.haruspex/playwright/');
+			}
+			return undefined;
+		});
+		const out = await executeTool(
+			'mcp__srv-1__browser_click',
+			{},
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj' })
+		);
+		const bring = vi.mocked(invoke).mock.calls.find(([c]) => c === 'mcp_outputs_bring');
+		expect(bring?.[1]).toEqual({ id: SERVER, text: LINKED, workdir: '/proj' });
+		expect(out.result).toContain('.haruspex/playwright/console-1.log#L1-L2');
+	});
+
+	it('stays where it is in a read-only session, and nothing is asked of Rust', async () => {
+		registerMcpTools(SERVER, 'Browser', [click], ['browser_click']);
+		vi.mocked(invoke).mockResolvedValue(complete(LINKED));
+		const out = await executeTool(
+			'mcp__srv-1__browser_click',
+			{},
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj', codeReadOnly: true })
+		);
+		expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'mcp_outputs_bring')).toBe(false);
+		expect(out.result).toContain('.playwright-mcp/console-1.log');
+	});
+});

@@ -1308,6 +1308,7 @@ pub fn run() {
             integrations::mcp::commands::mcp_saved_file_stage,
             integrations::mcp::commands::mcp_saved_file_save,
             integrations::mcp::commands::mcp_saved_file_discard,
+            integrations::mcp::commands::mcp_outputs_bring,
             integrations::mcp::commands::mcp_server_logs,
             integrations::mcp::commands::mcp_clear_server_logs,
             integrations::mcp::commands::mcp_catalog,

@@ -416,6 +416,7 @@ export const IPC = {
 	mcp_install_server: 'mcp_install_server',
 	mcp_installed_manifests: 'mcp_installed_manifests',
 	mcp_list_tools: 'mcp_list_tools',
+	mcp_outputs_bring: 'mcp_outputs_bring',
 	mcp_place_setup_file: 'mcp_place_setup_file',
 	mcp_probe_companion: 'mcp_probe_companion',
 	mcp_remote_clear_own_app: 'mcp_remote_clear_own_app',

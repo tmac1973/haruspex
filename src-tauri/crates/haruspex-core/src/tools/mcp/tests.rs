@@ -381,6 +381,65 @@ async fn a_file_playwright_saves_by_name_lands_in_the_folder_not_the_servers() {
     );
 }
 
+#[tokio::test]
+async fn a_file_playwright_names_itself_is_copied_into_the_folder_and_linked() {
+    let project = tempfile::tempdir().unwrap();
+    let server_dir = tempfile::tempdir().unwrap();
+    let output = server_dir.path().join(".playwright-mcp");
+    std::fs::create_dir_all(&output).unwrap();
+    std::fs::write(output.join("console-1.log"), "[  12ms] boom\n").unwrap();
+    std::fs::write(output.join("page-1.png"), "png").unwrap();
+    let mut server = FakeServer::new(
+        info("browser_click", json!({ "properties": {} }), true),
+        vec![done(json!([{ "type": "text", "text":
+            "### Result\n- [Screenshot of viewport](.playwright-mcp/page-1.png)\n\
+             - New console entries: .playwright-mcp/console-1.log#L1-L1\n\
+             - [Gone](.playwright-mcp/gone.png) [Escape](.playwright-mcp/../package.json)"
+        }]))],
+    );
+    server.folder = Some(server_dir.path().to_path_buf());
+    let out = execute(
+        &server,
+        "mcp__srv1__browser_click",
+        json!({}),
+        &ctx(Arc::new(User::default()), None, Some(project.path())),
+    )
+    .await;
+
+    let copied = project.path().join(".haruspex/playwright");
+    assert_eq!(
+        std::fs::read_to_string(copied.join("console-1.log")).unwrap(),
+        "[  12ms] boom\n"
+    );
+    assert!(copied.join("page-1.png").is_file());
+    assert_eq!(
+        std::fs::read_to_string(copied.join(".gitignore")).unwrap(),
+        "*\n"
+    );
+    assert!(
+        out.content.contains("(.haruspex/playwright/page-1.png)"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content
+            .contains(".haruspex/playwright/console-1.log#L1-L1"),
+        "{}",
+        out.content
+    );
+    // A file that isn't there, or a path out of the folder, stays as it was.
+    assert!(
+        out.content.contains("(.playwright-mcp/gone.png)"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("(.playwright-mcp/../package.json)"),
+        "{}",
+        out.content
+    );
+}
+
 #[test]
 fn only_a_name_from_stage_reaches_the_servers_folder() {
     let dir = tempfile::tempdir().unwrap();
