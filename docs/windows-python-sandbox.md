@@ -131,7 +131,10 @@ needs an administrator. That's a difference from Linux and macOS that the
   that holds no permissions (FAT32, exFAT). `check_folder` refuses the run
   with a message before the helper starts, rather than running unconfined.
 - `run_command` (`CommandSandbox::NoNetwork`) still refuses to run on
-  Windows. The helper could serve it later with the same container.
+  Windows. The helper doesn't fit it as it is: `NoNetwork` promises only no
+  network, but an AppContainer also shuts out the user's files, so `cargo`
+  and `npm` would lose their toolchains (`~\.cargo`, `~\.rustup`,
+  `AppData`) unless those were granted too.
 - Files Python creates are owned by the user and carry the container's
   entry by inheritance; removing the grant clears it from those too.
 
