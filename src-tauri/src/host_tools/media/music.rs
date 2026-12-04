@@ -324,7 +324,7 @@ pub struct Server {
 
 impl Server {
     /// The server's host, for a sentence.
-    fn host(&self) -> String {
+    pub(super) fn host(&self) -> String {
         url::Url::parse(&self.base_url)
             .ok()
             .and_then(|u| {
@@ -339,7 +339,7 @@ impl Server {
 
 /// Why a call failed, in the words the window uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum CallError {
+pub(super) enum CallError {
     Cancelled,
     /// The server answered no, with this status.
     Refused {
@@ -350,7 +350,7 @@ enum CallError {
 }
 
 impl CallError {
-    fn message(self) -> String {
+    pub(super) fn message(self) -> String {
         match self {
             Self::Cancelled => "Cancelled.".to_string(),
             Self::Refused { message, .. } | Self::Other(message) => message,
@@ -395,24 +395,35 @@ async fn call(
     path: &str,
     body: Option<Value>,
 ) -> Result<Value, CallError> {
-    let sent = crate::toolchest::toolchest_json(ComfyCall {
-        base_url: server.base_url.clone(),
-        api_key: server.api_key.clone(),
-        method: method.to_string(),
-        path: path.to_string(),
-        body,
-        timeout_ms: CALL_TIMEOUT_MS,
-        id: None,
-    })
-    .await;
-    sent.map_err(|e| match e {
+    let sent = crate::toolchest::toolchest_json(server.request(method, path, body)).await;
+    sent.map_err(|e| call_error(e, path))
+}
+
+impl Server {
+    /// One call to this server, with the usual time to answer in.
+    pub(super) fn request(&self, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
+        ComfyCall {
+            base_url: self.base_url.clone(),
+            api_key: self.api_key.clone(),
+            method: method.to_string(),
+            path: path.to_string(),
+            body,
+            timeout_ms: CALL_TIMEOUT_MS,
+            id: None,
+        }
+    }
+}
+
+/// A failed call to `path`, as a [`CallError`].
+pub(super) fn call_error(e: ComfyError, path: &str) -> CallError {
+    match e {
         ComfyError::Cancelled => CallError::Cancelled,
         ComfyError::Rejected { status, body } => CallError::Refused {
             status,
             message: refusal(status, &body, path),
         },
         other => CallError::Other(other.to_string()),
-    })
+    }
 }
 
 /// The music instance Settings chose, checked against the server: its id.
@@ -538,7 +549,7 @@ pub async fn make_song(
 }
 
 /// "llama-toolchest at compute2:3000", or just the name when the host says it.
-fn served_by(server: &Server) -> String {
+pub(super) fn served_by(server: &Server) -> String {
     let host = server.host();
     if server.base_url.is_empty() || host.to_lowercase().contains(TOOLCHEST) {
         TOOLCHEST.to_string()

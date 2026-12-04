@@ -1,4 +1,4 @@
-//! Making speech and music with no window open.
+//! Making speech, music and pictures with no window open.
 //!
 //! The generation tools belong to the Desktop window, which holds the image
 //! and video backends, the progress cards and the dialogs. While a window is
@@ -7,12 +7,15 @@
 //! faithfully, by the same rules and with the same answers as the window's:
 //!
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
-//! - `generate_music`, on a llama-toolchest server.
+//! - `generate_music`, on a llama-toolchest server;
+//! - `generate_image`, on a llama-toolchest server's image models.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Pictures and video are not here: see `docs/guide/tray.md`.
+//! window is needed. Editing and upscaling pictures, the other image
+//! backends and video are not here: see `docs/guide/tray.md`.
 
+pub mod image;
 pub mod music;
 pub mod speech;
 
@@ -40,6 +43,9 @@ pub struct HeadlessMedia {
 pub struct MediaSetup {
     /// Settings → Music generation's backend (`musicBackendKind`).
     pub music_backend: String,
+    /// The backends of the image models that are on in Settings → Image
+    /// generation (`imageModels`).
+    pub image_backends: Vec<String>,
 }
 
 impl MediaSetup {
@@ -49,6 +55,9 @@ impl MediaSetup {
         let mut tools = vec!["generate_speech"];
         if self.music_backend == music::TOOLCHEST {
             tools.push("generate_music");
+        }
+        if self.image_backends.iter().any(|b| image::runs_here(b)) {
+            tools.push("generate_image");
         }
         tools
     }
@@ -62,6 +71,7 @@ impl HeadlessMedia {
     fn setup(&self) -> MediaSetup {
         MediaSetup {
             music_backend: text_setting(&self.db, "musicBackendKind"),
+            image_backends: image::backends_on(&self.db),
         }
     }
 
@@ -96,6 +106,7 @@ impl HeadlessMedia {
         Some(match name {
             "generate_speech" => speech::run(self, args, ctx).await,
             "generate_music" => music::run(self, args, ctx).await,
+            "generate_image" => image::run(self, args, ctx).await,
             _ => return None,
         })
     }
@@ -253,13 +264,32 @@ mod tests {
         assert_eq!(MediaSetup::default().tools(), ["generate_speech"]);
         let toolchest = MediaSetup {
             music_backend: "llama-toolchest".into(),
+            ..MediaSetup::default()
         };
         assert_eq!(toolchest.tools(), ["generate_speech", "generate_music"]);
         // An ace-server's songs still need the window.
         let ace = MediaSetup {
             music_backend: "ace-server".into(),
+            ..MediaSetup::default()
         };
         assert_eq!(ace.tools(), ["generate_speech"]);
+    }
+
+    #[test]
+    fn pictures_are_drawn_here_when_one_image_model_is_on_a_toolchest_server() {
+        let with = |backends: &[&str]| MediaSetup {
+            image_backends: backends.iter().map(|b| b.to_string()).collect(),
+            ..MediaSetup::default()
+        };
+        assert_eq!(
+            with(&["comfyui", "llama-toolchest"]).tools(),
+            ["generate_speech", "generate_image"]
+        );
+        // The window's own backends still need the window.
+        assert_eq!(
+            with(&["comfyui", "local", "lemonade", "openrouter"]).tools(),
+            ["generate_speech"]
+        );
     }
 
     #[test]
