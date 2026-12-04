@@ -50,6 +50,13 @@ let unlistenFns: UnlistenFn[] = [];
 const running = new Map<string, AbortController>();
 
 /**
+ * Prompts on screen here for core, so core can take one down
+ * (`core://interaction-cancel`): the turn that asked has stopped, and an
+ * answer would go nowhere.
+ */
+const asking = new Map<string, AbortController>();
+
+/**
  * What a tool runs with when this window did not start the turn: a remote
  * turn or a job using the document builders or the media tools. The folder
  * is the one core names, and nobody is known to be at this window's dialogs
@@ -122,73 +129,44 @@ async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 	}
 }
 
+/** Ask the user what core asked, and return what to send back. */
+async function answerInteraction(req: InteractionRequest, signal: AbortSignal): Promise<unknown> {
+	if (req.kind === 'ask_user') {
+		const question = typeof req.payload.question === 'string' ? req.payload.question : '';
+		const options = Array.isArray(req.payload.options)
+			? req.payload.options.filter((v): v is string => typeof v === 'string')
+			: [];
+		const answer = await askUserQuestion(
+			{ question, options: options.map((label) => ({ label })) },
+			signal
+		);
+		return { answer: answer ?? '' };
+	}
+	if (req.kind === 'request_approval') return routeCoreApproval(req.payload, signal);
+	if (req.kind === 'request_checkpoint') return routeCoreCheckpoint(req.payload);
+	if (req.kind === 'resolve_file_conflict') return routeCoreFileConflict(req.payload, signal);
+	if (req.kind === 'open_review_editor') return routeCoreReviewEditor(req.payload, signal);
+	throw new Error(`Unsupported interaction kind '${req.kind}'`);
+}
+
 async function handleInteraction(req: InteractionRequest): Promise<void> {
+	const abort = new AbortController();
+	asking.set(req.requestId, abort);
 	try {
-		if (req.kind === 'ask_user') {
-			const question = typeof req.payload.question === 'string' ? req.payload.question : '';
-			const options = Array.isArray(req.payload.options)
-				? req.payload.options.filter((v): v is string => typeof v === 'string')
-				: [];
-			const answer = await askUserQuestion({
-				question,
-				options: options.map((label) => ({ label }))
-			});
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: { answer: answer ?? '' }
-			});
-			return;
-		}
-		if (req.kind === 'request_approval') {
-			const reply = await routeCoreApproval(req.payload);
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: reply
-			});
-			return;
-		}
-		if (req.kind === 'request_checkpoint') {
-			const decision = await routeCoreCheckpoint(req.payload);
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: decision
-			});
-			return;
-		}
-		if (req.kind === 'resolve_file_conflict') {
-			const decision = await routeCoreFileConflict(req.payload);
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: decision
-			});
-			return;
-		}
-		if (req.kind === 'open_review_editor') {
-			const reply = await routeCoreReviewEditor(req.payload);
-			await rpc.core_interaction_reply({
-				requestId: req.requestId,
-				ok: true,
-				payload: reply
-			});
-			return;
-		}
-		await rpc.core_interaction_reply({
-			requestId: req.requestId,
-			ok: false,
-			payload: null,
-			error: `Unsupported interaction kind '${req.kind}'`
-		});
+		const payload = await answerInteraction(req, abort.signal);
+		// Core withdrew it: it is not waiting, and has no use for an answer.
+		if (abort.signal.aborted) return;
+		await rpc.core_interaction_reply({ requestId: req.requestId, ok: true, payload });
 	} catch (e) {
+		if (abort.signal.aborted) return;
 		await rpc.core_interaction_reply({
 			requestId: req.requestId,
 			ok: false,
 			payload: null,
 			error: errMessage(e)
 		});
+	} finally {
+		asking.delete(req.requestId);
 	}
 }
 
@@ -215,6 +193,9 @@ export async function initWebviewExecutor(): Promise<void> {
 		}),
 		here.listen<InteractionRequest>('core://interaction-request', (ev) => {
 			void handleInteraction(ev.payload);
+		}),
+		here.listen<{ requestId: string }>('core://interaction-cancel', (ev) => {
+			asking.get(ev.payload.requestId)?.abort();
 		})
 	]);
 	// Only now, with the listeners up: core attaches this window's delegates
@@ -231,5 +212,7 @@ export function disposeWebviewExecutor(): void {
 	unlistenFns = [];
 	for (const abort of running.values()) abort.abort();
 	running.clear();
+	for (const abort of asking.values()) abort.abort();
+	asking.clear();
 	initialized = false;
 }

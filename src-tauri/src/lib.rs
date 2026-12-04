@@ -572,6 +572,12 @@ pub fn run() {
                 {
                     ext.clear_pending_for_window(window.label());
                 }
+                // Nor can anybody answer a prompt it was showing.
+                if let Some(inter) = window
+                    .try_state::<std::sync::Arc<webview_delegates::WebViewInteractionDelegate>>()
+                {
+                    inter.clear_pending_for_window(window.label());
+                }
                 if window.label() == "main" {
                     if let Some(ext) =
                         window.try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()

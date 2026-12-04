@@ -40,20 +40,26 @@ function record(val: unknown): Record<string, unknown> {
 		: {};
 }
 
-async function routeMcpApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+async function routeMcpApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
 	const serverId = str(inner, 'serverId', 'mcp');
 	const serverLabel = str(inner, 'serverLabel', serverId);
 	const toolName = str(inner, 'toolName', str(payload, 'title', 'tool'));
 	if (isAlwaysAllowed(serverId, toolName)) return 'approved';
-	const choice = await askMcpApproval({
-		serverId,
-		serverLabel,
-		toolName,
-		description: str(payload, 'detail') || null,
-		annotations: null,
-		args: record(inner.args)
-	});
+	const choice = await askMcpApproval(
+		{
+			serverId,
+			serverLabel,
+			toolName,
+			description: str(payload, 'detail') || null,
+			annotations: null,
+			args: record(inner.args)
+		},
+		signal
+	);
 	if (choice === 'allow_always') {
 		rememberAlwaysAllow(serverId, toolName);
 		return 'approved';
@@ -63,16 +69,16 @@ async function routeMcpApproval(payload: Record<string, unknown>): Promise<Appro
 
 async function routeSandboxApproval(
 	payload: Record<string, unknown>,
-	sessionId: string | null
+	sessionId: string | null,
+	signal?: AbortSignal
 ): Promise<ApprovalReply> {
 	const inner = record(payload.payload);
 	const mode = str(inner, 'mode') === 'every-run' ? 'every-run' : 'once-per-chat';
 	if (mode === 'once-per-chat' && isChatSandboxApproved(sessionId)) return 'approved';
-	const choice = await askSandboxApproval({
-		code: str(inner, 'code', str(payload, 'detail')),
-		mode,
-		chatId: sessionId
-	});
+	const choice = await askSandboxApproval(
+		{ code: str(inner, 'code', str(payload, 'detail')), mode, chatId: sessionId },
+		signal
+	);
 	if (choice === 'allow_chat') {
 		approveChatSandbox(sessionId);
 		return 'approved';
@@ -82,16 +88,16 @@ async function routeSandboxApproval(
 
 async function routeMemoryApproval(
 	payload: Record<string, unknown>,
-	sessionId: string | null
+	sessionId: string | null,
+	signal?: AbortSignal
 ): Promise<ApprovalReply> {
 	if (isMemorySessionApproved()) return 'approved';
 	const inner = record(payload.payload);
 	const cat = str(inner, 'category', 'fact') as MemoryCategory;
-	const choice = await askMemoryApproval({
-		content: str(inner, 'content', str(payload, 'detail')),
-		category: cat,
-		chatId: sessionId
-	});
+	const choice = await askMemoryApproval(
+		{ content: str(inner, 'content', str(payload, 'detail')), category: cat, chatId: sessionId },
+		signal
+	);
 	if (choice === 'allow_session') {
 		approveMemorySession();
 		return 'approved';
@@ -100,46 +106,60 @@ async function routeMemoryApproval(
 }
 
 export async function routeCoreReviewEditor(
-	payload: Record<string, unknown>
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
 ): Promise<{ accepted: boolean; payload: Record<string, unknown> }> {
 	const inner = record(payload.payload);
 	let savedText = str(inner, 'text', str(payload, 'detail'));
-	const res = await askSkillApproval({
-		kind: str(inner, 'kind') === 'agentsMd' ? 'agentsMd' : 'skill',
-		update: Boolean(inner.update),
-		name: str(inner, 'name', str(payload, 'title', 'skill')),
-		dir: str(inner, 'dir'),
-		project: Boolean(inner.project),
-		text: savedText,
-		current: typeof inner.current === 'string' ? inner.current : null,
-		save: async (edited) => {
-			savedText = edited;
-		}
-	});
+	const res = await askSkillApproval(
+		{
+			kind: str(inner, 'kind') === 'agentsMd' ? 'agentsMd' : 'skill',
+			update: Boolean(inner.update),
+			name: str(inner, 'name', str(payload, 'title', 'skill')),
+			dir: str(inner, 'dir'),
+			project: Boolean(inner.project),
+			text: savedText,
+			current: typeof inner.current === 'string' ? inner.current : null,
+			save: async (edited) => {
+				savedText = edited;
+			}
+		},
+		signal
+	);
 	return {
 		accepted: res.kind === 'saved',
 		payload: res.kind === 'saved' ? { text: savedText } : { reason: res.reason }
 	};
 }
 
-async function routeSkillApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
-	const res = await routeCoreReviewEditor(payload);
+async function routeSkillApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
+	const res = await routeCoreReviewEditor(payload, signal);
 	return res.accepted
 		? 'approved'
 		: { denied: { reason: str(res.payload, 'reason', 'User denied skill write') } };
 }
 
-export async function routeCoreApproval(payload: Record<string, unknown>): Promise<ApprovalReply> {
+/**
+ * Ask the user what core's approval request asks. `signal` withdraws the
+ * prompt: core aborts it when the turn that asked has stopped.
+ */
+export async function routeCoreApproval(
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
+): Promise<ApprovalReply> {
 	const kind = str(payload, 'kind', 'command');
 	const sessionId = str(payload, 'session_id') || null;
-	if (kind === 'mcp') return routeMcpApproval(payload);
-	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId);
-	if (kind === 'memory') return routeMemoryApproval(payload, sessionId);
-	if (kind === 'skill') return routeSkillApproval(payload);
+	if (kind === 'mcp') return routeMcpApproval(payload, signal);
+	if (kind === 'sandbox') return routeSandboxApproval(payload, sessionId, signal);
+	if (kind === 'memory') return routeMemoryApproval(payload, sessionId, signal);
+	if (kind === 'skill') return routeSkillApproval(payload, signal);
 	if (kind === 'screen') {
 		const inner = record(payload.payload);
 		const target = str(inner, 'target') === 'window' ? 'window' : 'screen';
-		const choice = await askScreenCapture({ target, chatId: sessionId, sessionId });
+		const choice = await askScreenCapture({ target, chatId: sessionId, sessionId }, signal);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied screen capture' } };
 	}
 	if (kind === 'camera') {
@@ -148,7 +168,7 @@ export async function routeCoreApproval(payload: Record<string, unknown>): Promi
 			? inner.cameras.filter((c): c is string => typeof c === 'string')
 			: [str(inner, 'camera', 'Camera')];
 		const action = (str(inner, 'action', 'snapshot') as CameraAction) || 'snapshot';
-		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId });
+		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId }, signal);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
 	}
 	const command = str(payload, 'detail') || str(payload, 'title', 'Run command');
@@ -157,7 +177,8 @@ export async function routeCoreApproval(payload: Record<string, unknown>): Promi
 		command,
 		reasons: commandReasons(payload),
 		requester,
-		sessionId
+		sessionId,
+		signal
 	});
 	return choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved';
 }
@@ -204,10 +225,11 @@ export async function routeCoreCheckpoint(
 }
 
 export async function routeCoreFileConflict(
-	payload: Record<string, unknown>
+	payload: Record<string, unknown>,
+	signal?: AbortSignal
 ): Promise<string | { saveAs: string }> {
 	const path = str(payload, 'path');
-	const choice = await askFileConflict(path);
+	const choice = await askFileConflict(path, undefined, { signal });
 	if (choice === 'overwrite') return 'overwrite';
 	if (choice === 'counter') return { saveAs: `${path}.new` };
 	return 'keepExisting';

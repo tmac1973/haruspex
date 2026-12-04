@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -19,8 +18,6 @@ use crate::tools::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, InteractionDelegate,
     UserQuestionRequest,
 };
-
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 
 type PendingPrompts = Arc<Mutex<HashMap<String, (String, oneshot::Sender<Result<Value, String>>)>>>;
 
@@ -118,14 +115,16 @@ impl WebInteractionDelegate {
             payload,
         });
 
+        // A person answers it, so it waits as long as they take. Only the
+        // turn stopping ends the wait, and then the clients take it down.
         tokio::select! {
             _ = cancel.cancelled() => {
                 self.pending.lock_or_recover().remove(&prompt_id);
+                self.bus.publish(CoreEvent::PromptResolved {
+                    session_id: session_id.to_string(),
+                    prompt_id,
+                });
                 Err("Cancelled".into())
-            }
-            _ = tokio::time::sleep(PROMPT_TIMEOUT) => {
-                self.pending.lock_or_recover().remove(&prompt_id);
-                Err(format!("Web prompt '{kind}' timed out"))
             }
             res = rx => {
                 res.unwrap_or_else(|_| Err("Prompt channel closed".into()))
@@ -171,5 +170,45 @@ impl InteractionDelegate for WebInteractionDelegate {
             .ask_web(&req.session_id, "request_checkpoint", json!(req), cancel)
             .await?;
         serde_json::from_value(val).map_err(|e| format!("Invalid checkpoint reply: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A person answers a prompt, so it has no limit of its own; the turn
+    /// stopping is what ends it, and the clients are told to take it down.
+    #[tokio::test]
+    async fn a_stopped_turn_withdraws_its_prompt_from_the_clients() {
+        let bus = EventBus::new(16);
+        let mut events = bus.subscribe();
+        let delegate = WebInteractionDelegate::new(bus);
+        let cancel = CancellationToken::new();
+        let asking = {
+            let delegate = delegate.clone();
+            let cancel = cancel.clone();
+            tokio::spawn(async move { delegate.ask_web("s1", "ask_user", json!({}), cancel).await })
+        };
+        let asked = events.recv().await.expect("the prompt is published");
+        let CoreEvent::PromptRequest { prompt_id, .. } = asked.event else {
+            panic!("expected the prompt, got {:?}", asked.event);
+        };
+        assert!(!asking.is_finished());
+
+        cancel.cancel();
+        assert_eq!(asking.await.unwrap(), Err("Cancelled".to_string()));
+        assert!(delegate.pending.lock_or_recover().is_empty());
+        let withdrawn = events.recv().await.expect("the withdrawal is published");
+        match withdrawn.event {
+            CoreEvent::PromptResolved {
+                session_id,
+                prompt_id: resolved,
+            } => {
+                assert_eq!(session_id, "s1");
+                assert_eq!(resolved, prompt_id);
+            }
+            other => panic!("expected the prompt to be withdrawn, got {other:?}"),
+        }
     }
 }
