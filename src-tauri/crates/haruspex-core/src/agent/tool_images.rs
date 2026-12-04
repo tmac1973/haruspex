@@ -10,14 +10,7 @@
 //! [`ToolOutput::model_images`]: crate::tools::ToolOutput::model_images
 
 use crate::agent::types::{ChatMessage, ImageUrlPart, MessageContent, MessageContentPart};
-use crate::tools::ModelImage;
-
-/// What a tool's result says where a picture it returned goes to the model.
-/// The window's hosted tools write the same words (`agent/tools/mcp.ts`).
-pub const IMAGE_ATTACHED_NOTE: &str = "[image attached: it follows the tool results]";
-
-/// What that line becomes when the turn's model can't read images.
-pub const IMAGE_OMITTED_NOTE: &str = "[image omitted: this model can't read images]";
+use crate::tools::{ModelImage, IMAGE_ATTACHED_NOTE, IMAGE_OMITTED_NOTE};
 
 /// `content` for a model that can't see: a result that promises a picture
 /// says it was left out instead. The pictures are dropped for such a model,

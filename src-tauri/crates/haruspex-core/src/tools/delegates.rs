@@ -68,6 +68,13 @@ pub struct ToolOutput {
     pub is_blocked_web_read: bool,
 }
 
+/// What a tool's result says where a picture it returned goes to the model.
+/// The window's hosted tools write the same words (`agent/tools/mcp.ts`).
+pub const IMAGE_ATTACHED_NOTE: &str = "[image attached: it follows the tool results]";
+
+/// What that line becomes when the turn's model can't read images.
+pub const IMAGE_OMITTED_NOTE: &str = "[image omitted: this model can't read images]";
+
 /// One picture a tool hands the model, with the name it is listed under.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
