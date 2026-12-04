@@ -469,6 +469,9 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                             proxy_preamble = format!(
                                 "import os as _hnp_os, socket as _hnp_sock, threading as _hnp_thr\n\
                                  def _hnp_start_bridge(_uds_path):\n\
+                                 \x20   # A socket address holds 107 bytes; reach it through a handle on its folder.\n\
+                                 \x20   _uds_dir = _hnp_os.open(_hnp_os.path.dirname(_uds_path), _hnp_os.O_RDONLY | _hnp_os.O_DIRECTORY)\n\
+                                 \x20   _uds_short = '/proc/self/fd/' + str(_uds_dir) + '/' + _hnp_os.path.basename(_uds_path)\n\
                                  \x20   _srv = _hnp_sock.socket(_hnp_sock.AF_INET, _hnp_sock.SOCK_STREAM)\n\
                                  \x20   _srv.setsockopt(_hnp_sock.SOL_SOCKET, _hnp_sock.SO_REUSEADDR, 1)\n\
                                  \x20   _srv.bind(('127.0.0.1', 0))\n\
@@ -487,7 +490,7 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
                                  \x20   def _handle(_cli):\n\
                                  \x20       try:\n\
                                  \x20           _up = _hnp_sock.socket(_hnp_sock.AF_UNIX, _hnp_sock.SOCK_STREAM)\n\
-                                 \x20           _up.connect(_uds_path)\n\
+                                 \x20           _up.connect(_uds_short)\n\
                                  \x20       except Exception:\n\
                                  \x20           _cli.close(); return\n\
                                  \x20       _t1 = _hnp_thr.Thread(target=_pump, args=(_cli, _up), daemon=True)\n\

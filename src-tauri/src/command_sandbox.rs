@@ -1863,10 +1863,12 @@ print('drawn')
                     return;
                 }
                 let home = Home::new("net");
-                // Python's folder in /tmp, for a short path: the proxy's
-                // socket lies in the scratch folder, and a socket's path has
-                // room for 107 bytes.
-                let root = temp_dir("n");
+                // Where the app keeps Python's folder, and a session named as
+                // a chat is: together longer than the 107 bytes a socket's
+                // address holds, which once stopped the proxy from starting.
+                let root = home.path(".cache/com.haruspex.app/python");
+                let session = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
+                assert!(root.join("python-scratch").join(session).as_os_str().len() > 107 - 40);
                 let mut cfg = PythonSandboxConfig::in_dir(&root);
                 cfg.install_core_packages = false;
                 cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::with_home(
@@ -1880,15 +1882,31 @@ with open('/proc/net/dev') as f:
     names = [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l]
 print('only loopback:', names == ['lo'])
 print('proxy:', bool(os.environ.get('HTTP_PROXY')))
+import urllib.request, urllib.error
+try:
+    urllib.request.urlopen('http://127.0.0.1:9/', timeout=10)
+    print('the proxy answered: nothing refused')
+except urllib.error.HTTPError as e:
+    print('the proxy answered:', e.code)
+except Exception as e:
+    print('no answer:', type(e).__name__)
 ";
                 let proj = home.path("proj");
-                let internet = run_python(&runner, "i", Some(&proj), "internet", code)
+                let internet = run_python(&runner, session, Some(&proj), "internet", code)
                     .await
                     .unwrap();
                 assert!(internet.ok, "stderr: {}", internet.stderr);
                 // Its own network with only loopback, and the app's proxy
-                // reached through a socket in its scratch folder.
-                assert_eq!(lines(&internet), ["only loopback: True", "proxy: True"]);
+                // reached through a socket in its scratch folder: the proxy
+                // answers, and refuses an address on this computer.
+                assert_eq!(
+                    lines(&internet),
+                    [
+                        "only loopback: True",
+                        "proxy: True",
+                        "the proxy answered: 403"
+                    ]
+                );
 
                 let all = run_python(&runner, "a", Some(&proj), "all", code)
                     .await

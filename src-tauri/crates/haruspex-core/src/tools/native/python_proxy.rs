@@ -347,6 +347,24 @@ async fn handle_proxy_stream<S>(
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
 }
 
+/// A socket's address holds 107 bytes, and a scratch folder's path alone can
+/// be longer (`~/.cache/<app>/python/python-scratch/<session id>/`). On Linux,
+/// name the socket through a handle on its folder, which is short whatever the
+/// folder is. The handle must stay open until the address has been used.
+#[cfg(unix)]
+fn short_socket_path(socket_path: &Path) -> std::io::Result<(PathBuf, Option<std::fs::File>)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let (Some(folder), Some(name)) = (socket_path.parent(), socket_path.file_name()) {
+            let folder = std::fs::File::open(folder)?;
+            let through = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd())).join(name);
+            return Ok((through, Some(folder)));
+        }
+    }
+    Ok((socket_path.to_path_buf(), None))
+}
+
 /// Active per-run proxy endpoint (either a Unix domain socket bridged into a
 /// Linux `CLONE_NEWNET` sandbox, or a host loopback TCP listener).
 pub enum ProxyEndpoint {
@@ -371,7 +389,9 @@ impl PythonNetProxy {
     pub fn start_unix(socket_path: &Path, mode: PythonNetMode) -> Result<Self, String> {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::remove_file(socket_path);
-        let listener = tokio::net::UnixListener::bind(socket_path)
+        let (bind_at, _folder) = short_socket_path(socket_path)
+            .map_err(|e| format!("Failed to open the Python proxy socket's folder: {e}"))?;
+        let listener = tokio::net::UnixListener::bind(&bind_at)
             .map_err(|e| format!("Failed to bind Python proxy socket: {e}"))?;
         let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600));
         let task = tokio::spawn(async move {
@@ -537,6 +557,22 @@ mod tests {
             proxy.tcp_url().unwrap(),
             format!("http://haruspex:{key}@{addr}")
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_socket_binds_in_a_folder_whose_path_is_longer_than_an_address() {
+        let dir = tempfile::tempdir().unwrap();
+        // Longer than the 107 bytes a socket address holds.
+        let deep = dir.path().join("s".repeat(60)).join("t".repeat(60));
+        std::fs::create_dir_all(&deep).unwrap();
+        let socket = deep.join(".haruspex_net_0123456789abcdef.sock");
+        assert!(socket.as_os_str().len() > 107);
+
+        let proxy = PythonNetProxy::start_unix(&socket, PythonNetMode::Internet).unwrap();
+        assert!(socket.exists());
+        drop(proxy);
+        assert!(!socket.exists(), "the socket is removed with the proxy");
     }
 
     #[tokio::test]
