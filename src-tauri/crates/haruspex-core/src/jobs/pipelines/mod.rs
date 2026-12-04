@@ -79,6 +79,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
             Ok(job.steps.iter().map(|s| s.prompt.clone()).collect())
         }
         "email_digest" | "news_digest" => Ok(vec!["Fetch".into(), "Pick".into()]),
+        "github_requests" => Ok(github_requests::plan_step_prompts()),
         "email_research" => Ok(email_research::plan_step_prompts()),
         "notebook_refresh" => Ok(notebook_refresh::plan_step_prompts()),
         "camera_digest" => Ok(camera_digest::plan_step_prompts()),
@@ -154,6 +155,9 @@ pub struct TurnSpec<'a> {
     pub thinking: Option<bool>,
     /// The turn runs as Deep research: its tools get the deeper limits.
     pub deep_research: bool,
+    /// The folder the turn works in, when not the job's own (a GitHub
+    /// request's worktree).
+    pub workdir: Option<PathBuf>,
 }
 
 impl<'a> TurnSpec<'a> {
@@ -172,6 +176,7 @@ impl<'a> TurnSpec<'a> {
             force_final_tool: None,
             thinking: None,
             deep_research: false,
+            workdir: None,
         }
     }
 }
@@ -377,6 +382,9 @@ impl PipelineContext {
         cfg.max_iterations = Some(spec.max_iterations);
         cfg.force_final_tool = spec.force_final_tool;
         cfg.deep_research = spec.deep_research;
+        if let Some(dir) = spec.workdir {
+            cfg.workdir = Some(dir);
+        }
         if spec.thinking == Some(false) {
             cfg.thinking_enabled = false;
         }
@@ -640,7 +648,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "news_digest" => news_digest::run(ctx).await,
         "email_research" => email_research::run(ctx).await,
         "camera_digest" => camera_digest::run(ctx).await,
-        "github_requests" => github_requests::run(ctx).await.map(Into::into),
+        "github_requests" => github_requests::run(ctx).await,
         "notebook_refresh" => notebook_refresh::run(ctx).await,
         "audit" => audit::run(ctx).await,
         "autonomous_coding" => autonomous_coding::run(ctx).await,

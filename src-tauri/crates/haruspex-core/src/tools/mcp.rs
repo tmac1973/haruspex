@@ -85,6 +85,14 @@ pub trait McpToolBridge: Send + Sync {
     fn list_tools_sync(&self) -> Vec<ToolDefinition>;
     /// The tool behind `prefixed_name`, while its server is connected.
     fn tool_info(&self, prefixed_name: &str) -> Option<McpToolInfo>;
+    /// Whether `server_id` is connected: its tools are known only while it is.
+    fn server_connected(&self, server_id: &str) -> bool {
+        let prefix = format!("mcp__{server_id}__");
+        self.list_tools_sync()
+            .iter()
+            .any(|t| t.function.name.starts_with(&prefix))
+    }
+
     /// One round trip of a call.
     async fn call_round(
         &self,

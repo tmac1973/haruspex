@@ -277,7 +277,8 @@ impl ToolRegistry {
         self.command_host.read().ok().and_then(|g| g.clone())
     }
 
-    fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
+    /// The host's MCP servers, for a pipeline that calls one with no model.
+    pub fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
         self.mcp.read().ok().and_then(|g| g.clone())
     }
 

@@ -7,7 +7,7 @@ mod common;
 
 use serde_json::{json, Value};
 
-use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
+use common::{harness_with, make_job, run_job, Harness, Reply};
 
 async fn harness(script: Vec<Reply>, fallback: Reply) -> Harness {
     let h = harness_with(script, fallback, 0, |_| {}).await;
@@ -139,18 +139,4 @@ async fn video_sequence_fails_when_no_video_was_produced() {
         run.error
     );
     assert!(!ws.join("video_sequence/sequence.mp4").exists());
-}
-
-#[tokio::test]
-async fn github_requests_asks_no_model_when_nothing_is_tracked() {
-    let h = harness(vec![], Reply::Echo).await;
-    let ws = h.workspace("repo");
-    let job_id = make_job(&h.db, "github_requests", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "succeeded");
-    assert_eq!(result_of(&run)["summary"], "No open GitHub requests.");
-    assert_eq!(h.llm.request_count(), 0, "nothing real to triage");
-    assert!(!ws.join("GITHUB_TRIAGE.md").exists());
 }

@@ -1,18 +1,6 @@
-//! This computer's name, for text that tells the user which computer did
-//! something: the Remote control page's notice, and a GitHub request's
-//! "picked up on" comment.
+//! [`host_name`] (core's), for the webview.
 
-/// The computer's host name. Best effort by design: the fallback still says
-/// something true.
-pub fn host_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .ok()
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this computer".to_string())
-}
+pub use haruspex_core::host_util::host_name;
 
 /// [`host_name`], for the webview.
 #[tauri::command]
@@ -25,10 +13,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_host_name_is_never_empty() {
-        let name = host_name();
-        assert!(!name.trim().is_empty());
-        assert_eq!(name, name.trim());
-        assert_eq!(system_host_name(), name);
+    fn the_webview_gets_the_same_name() {
+        assert_eq!(system_host_name(), host_name());
     }
 }

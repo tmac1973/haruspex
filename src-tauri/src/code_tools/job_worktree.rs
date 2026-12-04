@@ -667,6 +667,59 @@ pub async fn job_worktree_remove(path: String, wsl_distro: Option<String>) -> Re
     remove_in(&Place::new(wsl_distro), &path).await
 }
 
+/// The job worktrees core's GitHub requests pipeline asks for, on this
+/// computer (no WSL: a job's checkout is a local path).
+pub struct AppJobWorktreeHost;
+
+#[async_trait::async_trait]
+impl haruspex_core::job_worktree::JobWorktreeHost for AppJobWorktreeHost {
+    async fn find_checkout(&self, repo: &str, roots: &[String]) -> Option<String> {
+        let (repo, roots) = (repo.to_string(), roots.to_vec());
+        tokio::task::spawn_blocking(move || super::checkout::code_checkout_find(repo, roots))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    async fn create(
+        &self,
+        checkout: &str,
+        key: &str,
+    ) -> Result<haruspex_core::job_worktree::JobWorktree, String> {
+        let wt = create_in(&Place::new(None), checkout, key).await?;
+        Ok(haruspex_core::job_worktree::JobWorktree {
+            path: wt.path,
+            default_branch: wt.default_branch,
+            remote_haruspex_branches: wt.remote_haruspex_branches,
+            local_haruspex_branches: wt.local_haruspex_branches,
+            warning: wt.warning,
+        })
+    }
+
+    async fn branch(&self, path: &str, branch: &str, from: &str) -> Result<(), String> {
+        branch_in(&Place::new(None), path, branch, from).await
+    }
+
+    async fn push(
+        &self,
+        path: &str,
+        branch: &str,
+        issue: i64,
+        base_ref: &str,
+        repo: &str,
+    ) -> Result<haruspex_core::job_worktree::JobWorktreePush, String> {
+        let issue = u64::try_from(issue).map_err(|_| format!("{issue} is not an issue number"))?;
+        let pushed = push_in(&Place::new(None), path, branch, issue, base_ref, repo).await?;
+        Ok(haruspex_core::job_worktree::JobWorktreePush {
+            commit_subjects: pushed.commit_subjects,
+        })
+    }
+
+    async fn remove(&self, path: &str) -> Result<(), String> {
+        remove_in(&Place::new(None), path).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

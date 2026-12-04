@@ -88,6 +88,7 @@ pub struct HaruspexCore {
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
     code_write_host: Arc<RwLock<Arc<dyn crate::code_writes::CodeWriteHost>>>,
+    job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
 }
 
 impl HaruspexCore {
@@ -137,6 +138,7 @@ impl HaruspexCore {
             code_write_host: Arc::new(RwLock::new(Arc::new(
                 crate::code_writes::LocalCodeWriteHost::default(),
             ))),
+            job_worktrees: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -180,6 +182,17 @@ impl HaruspexCore {
             Ok(guard) => guard.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         }
+    }
+
+    /// The host's git for job worktrees (a GitHub request's checkout).
+    pub fn set_job_worktree_host(&self, host: Arc<dyn crate::job_worktree::JobWorktreeHost>) {
+        if let Ok(mut guard) = self.job_worktrees.write() {
+            *guard = Some(host);
+        }
+    }
+
+    pub fn job_worktree_host(&self) -> Option<Arc<dyn crate::job_worktree::JobWorktreeHost>> {
+        self.job_worktrees.read().ok().and_then(|g| g.clone())
     }
 
     pub fn external_delegate(&self) -> Option<Arc<dyn ExternalToolDelegate>> {
