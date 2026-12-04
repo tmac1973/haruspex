@@ -159,7 +159,9 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
             }
             _ => Writes::Nothing,
         },
-        _ => Writes::Nothing,
+        // A named Playwright screenshot is saved into the folder.
+        _ => crate::tools::mcp::screenshot_target(name, args)
+            .map_or(Writes::Nothing, |file| Writes::Files(vec![file])),
     }
 }
 

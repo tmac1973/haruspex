@@ -84,6 +84,7 @@ pub async fn auto_start_enabled_servers(
             continue;
         }
         let id = config.id.clone();
+        let label = config.label.clone();
         // Skip if already running or connecting.
         if matches!(
             supervisor.status(&id).await,
@@ -96,7 +97,7 @@ pub async fn auto_start_enabled_servers(
                 Ok(spawn) => match supervisor.start(spawn).await {
                     Ok(()) => {
                         if let Ok(tools) = supervisor.list_tools(&id).await {
-                            bridge.set_server_tools(&id, &tools);
+                            bridge.set_server_tools(&id, Some(&label), &tools);
                         }
                     }
                     Err(e) => {
@@ -167,9 +168,12 @@ pub async fn mcp_list_tools(
     supervisor: State<'_, McpSupervisor>,
     bridge: State<'_, std::sync::Arc<super::core_bridge::SupervisorMcpBridge>>,
     id: String,
+    label: Option<String>,
 ) -> Result<Vec<McpToolDescriptor>, String> {
     let tools = supervisor.list_tools(&id).await?;
-    bridge.set_server_tools(&id, &tools);
+    // The server's name, for a core turn's approval prompt and its tools'
+    // descriptions.
+    bridge.set_server_tools(&id, label.as_deref(), &tools);
     Ok(tools)
 }
 

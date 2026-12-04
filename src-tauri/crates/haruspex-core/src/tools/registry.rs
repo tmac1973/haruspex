@@ -93,15 +93,7 @@ pub trait NativeTool: Send + Sync {
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput;
 }
 
-/// Host-supplied bridge exposing connected MCP server tools (`mcp__<server>__<tool>`)
-/// to `haruspex-core` agent turns without coupling `haruspex-core` to Tauri or `rmcp`.
-#[async_trait]
-pub trait McpToolBridge: Send + Sync {
-    /// Synchronously return the cached tool definitions for all currently connected MCP servers.
-    fn list_tools_sync(&self) -> Vec<ToolDefinition>;
-    /// Invoke a prefixed MCP tool (`mcp__<server>__<tool>`).
-    async fn call_tool(&self, prefixed_name: &str, args: Value) -> ToolOutput;
-}
+pub use super::mcp::{McpToolBridge, MCP_TOOL_PREFIX};
 
 /// Host-supplied bridge for executing a shell command inside a live interactive PTY
 /// so the user watches the command and its output in real time inside the Shell terminal.
@@ -505,45 +497,9 @@ impl ToolRegistry {
         } else if let Some(tool) = self.native.get(name) {
             tool.execute(args, ctx).await
         } else if name.starts_with(MCP_TOOL_PREFIX) {
-            if let Some(mcp) = self.mcp_bridge() {
-                let parts: Vec<&str> = name.splitn(3, "__").collect();
-                let server_id = parts.get(1).copied().unwrap_or("mcp");
-                let tool_name = parts.get(2).copied().unwrap_or(name);
-                let approval = ctx
-                    .interaction
-                    .request_approval(
-                        crate::tools::delegates::ApprovalRequest {
-                            session_id: ctx.session_id.clone(),
-                            kind: "mcp".into(),
-                            title: format!("MCP tool: {server_id}/{tool_name}"),
-                            detail: format!("Run MCP tool '{tool_name}' on server '{server_id}'"),
-                            payload: serde_json::json!({
-                                "serverId": server_id,
-                                "serverLabel": server_id,
-                                "toolName": tool_name,
-                                "args": args,
-                            }),
-                        },
-                        ctx.cancel.clone(),
-                    )
-                    .await;
-                match approval {
-                    Ok(crate::tools::delegates::ApprovalDecision::Approved) => {
-                        mcp.call_tool(name, args).await
-                    }
-                    Ok(crate::tools::delegates::ApprovalDecision::Denied { reason }) => {
-                        ToolOutput::err(format!(
-                            "The user declined to run MCP tool '{name}' ({})",
-                            reason.unwrap_or_else(|| "denied".into())
-                        ))
-                    }
-                    Ok(crate::tools::delegates::ApprovalDecision::TimedOut) => {
-                        ToolOutput::err(format!("Error: MCP tool '{name}' approval timed out"))
-                    }
-                    Err(e) => ToolOutput::err(format!("Error: {e}")),
-                }
-            } else {
-                ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'"))
+            match self.mcp_bridge() {
+                Some(mcp) => super::mcp::execute(mcp.as_ref(), name, args, ctx).await,
+                None => ToolOutput::err(format!("Error: MCP bridge unavailable for '{name}'")),
             }
         } else if let Some(host_out) = match self.host_bridge() {
             Some(host) => host.execute(name, args.clone(), ctx).await,
@@ -584,9 +540,6 @@ impl ToolRegistry {
         true
     }
 }
-
-/// Prefix of every tool a connected MCP server contributes (`mcp__<server>__<tool>`).
-pub const MCP_TOOL_PREFIX: &str = "mcp__";
 
 /// Which tool families a profile may use at all. Guests get the read-only
 /// research families; Chat and Job turns never get the terminal. A job's model

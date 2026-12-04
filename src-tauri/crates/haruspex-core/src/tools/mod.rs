@@ -1,6 +1,7 @@
 //! Tool registry, pluggable delegates, and native Rust tool adapters.
 
 pub mod delegates;
+pub mod mcp;
 pub mod native;
 pub mod registry;
 pub mod settings_gates;

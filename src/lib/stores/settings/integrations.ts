@@ -49,7 +49,7 @@ export function setMcpServers(servers: McpServerConfig[]): void {
 		...getSettings(),
 		integrations: {
 			...getSettings().integrations,
-			mcp: { servers }
+			mcp: { ...getSettings().integrations.mcp, servers }
 		}
 	});
 }
