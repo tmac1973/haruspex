@@ -235,6 +235,10 @@ pub async fn run_agent_loop(
                 .await;
                 tool_calls_executed += count;
 
+                if force_final_tool_already_called(&config, &messages) {
+                    break;
+                }
+
                 if let Some(stuck) = stuckness.stuck_event().cloned() {
                     let reason_str = match stuck.reason {
                         crate::agent::stuckness::StuckReason::RepeatedTool => "repeated_tool",

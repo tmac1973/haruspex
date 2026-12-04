@@ -455,3 +455,79 @@ async fn all_upgraded_pipelines_produce_real_artefacts_and_scheduler_honors_paus
         &db, "research"
     ));
 }
+
+async fn audit_tool_mock_handler(Json(body): Json<Value>) -> impl IntoResponse {
+    let has_verdict = body["tools"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .any(|t| t["function"]["name"] == "submit_verdict")
+        })
+        .unwrap_or(false);
+    let (tool_name, args) = if has_verdict {
+        ("submit_verdict", r#"{"verdict":"pass","summary":"Clean"}"#)
+    } else {
+        ("submit_findings", r#"{"findings":[]}"#)
+    };
+    let sse = format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call_1",
+                        "type": "function",
+                        "function": { "name": tool_name, "arguments": args }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        }),
+        json!({
+            "choices": [{ "delta": {}, "finish_reason": "tool_calls" }],
+            "usage": { "prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20 }
+        })
+    );
+    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
+}
+
+#[tokio::test]
+async fn audit_forced_submit_findings_completes_in_one_model_call() {
+    let app = Router::new().route("/v1/chat/completions", post(audit_tool_mock_handler));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("repo");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join("lib.rs"), "pub fn ok() {}\n").unwrap();
+
+    let db = Arc::new(Database::open(&dir.path().join("audit.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let runner = Arc::new(JobRunner::new(core));
+    runner.set_test_descriptor(Some(mock_descriptor(format!("http://{addr}"))));
+
+    let mut inp = job_input("Audit One Call", "audit", &ws.to_string_lossy());
+    inp.type_config = Some(json!({ "num_runs": 2 }).to_string());
+    let job_id = db.create_job(&inp).unwrap();
+    let run_id = runner.run_now(job_id, "manual").unwrap();
+    assert_eq!(wait_done(&db, run_id).await, "succeeded");
+
+    let run = db.get_job_run(run_id).unwrap();
+    // 2 sample steps + 1 synthesis/verification step (matches e2e/app/specs/audit.e2e.mjs).
+    assert_eq!(run.steps.len(), 3);
+    for st in &run.steps[..run.steps.len() - 1] {
+        let stats = st.stats.as_ref().expect("audit step must persist stats");
+        assert_eq!(
+            stats.model_calls, 1,
+            "forced final tool must complete each audit sample in 1 model call"
+        );
+    }
+}

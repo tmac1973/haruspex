@@ -210,6 +210,15 @@ impl ToolRegistry {
         self.native.get(name).cloned()
     }
 
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.native.contains_key(name)
+            || self.external_schemas.contains_key(name)
+            || self
+                .host_bridge()
+                .map(|h| h.definitions().iter().any(|(_, m)| m.name == name))
+                .unwrap_or(false)
+    }
+
     pub fn is_parallel_safe(&self, name: &str) -> bool {
         if let Some(t) = self.native.get(name) {
             return t.meta().parallel_safe;

@@ -1324,46 +1324,41 @@ export function syncCoreActiveRuns(activeRuns: ActiveJobRun[]): void {
 	runs = runs.filter((r) => runningIds.includes(r.id) || r.id === focusedId || !isActive(r));
 }
 
+function upsertRun(next: RunState): void {
+	runs = liveRun(next.id) ? runs.map((r) => (r.id === next.id ? next : r)) : [...runs, next];
+	if (focusedId === null) focusedId = next.id;
+}
+
+const TERMINAL_JOB_STATUSES = ['succeeded', 'completed', 'failed', 'cancelled'];
+
 /** Apply a single `CoreEvent::JobProgress` event to live Jobs UI state. */
 export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress' }>): void {
 	const meta = getJobs().find((j) => j.id === ev.job_id);
-	const terminal =
-		ev.status === 'succeeded' ||
-		ev.status === 'completed' ||
-		ev.status === 'failed' ||
-		ev.status === 'cancelled';
+	const name = meta?.name ?? '';
+	const jobType = meta?.job_type ?? 'research';
+	const existing = liveRun(ev.run_id);
 
-	if (!terminal && ev.status !== 'queued') {
-		const next = buildCoreRunState(
+	if (TERMINAL_JOB_STATUSES.includes(ev.status)) {
+		void fetchCoreRunWithSteps(ev.run_id).then((dbRun) => {
+			if (!dbRun) return;
+			upsertRun(mergeDbRunIntoState(dbRun, name, jobType, liveRun(ev.run_id)));
+		});
+		return;
+	}
+	if (ev.status === 'queued') return;
+
+	upsertRun(
+		buildCoreRunState(
 			{
 				jobId: ev.job_id,
 				runId: ev.run_id,
-				jobType: meta?.job_type ?? 'research',
+				jobType,
 				status: ev.status,
-				startedAt: liveRun(ev.run_id)?.startedAt ?? Date.now(),
+				startedAt: existing?.startedAt ?? Date.now(),
 				detail: ev.detail ?? null
 			},
-			meta?.name ?? '',
-			liveRun(ev.run_id)
-		);
-		runs = liveRun(ev.run_id) ? runs.map((r) => (r.id === ev.run_id ? next : r)) : [...runs, next];
-		if (focusedId === null) focusedId = ev.run_id;
-		return;
-	}
-
-	if (terminal) {
-		void fetchCoreRunWithSteps(ev.run_id).then((dbRun) => {
-			if (!dbRun) return;
-			const merged = mergeDbRunIntoState(
-				dbRun,
-				meta?.name ?? '',
-				meta?.job_type ?? 'research',
-				liveRun(ev.run_id)
-			);
-			runs = liveRun(ev.run_id)
-				? runs.map((r) => (r.id === ev.run_id ? merged : r))
-				: [...runs, merged];
-			if (focusedId === null) focusedId = ev.run_id;
-		});
-	}
+			name,
+			existing
+		)
+	);
 }

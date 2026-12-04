@@ -34,16 +34,22 @@ async function syncSeededSettingsToSqlite(rawSettings) {
 		const parsed = JSON.parse(rawSettings);
 		if (!parsed || typeof parsed !== 'object') return;
 		const inference = {};
+		const media = {};
 		const ui = {};
 		for (const [k, v] of Object.entries(parsed)) {
 			if (k === 'inferenceBackend' || k === 'deferTools' || k === 'contextSize') {
 				inference[k] = v;
+			} else if (k === 'imageModels' || k === 'musicModels' || k === 'videoModels') {
+				media[k] = v;
 			} else {
 				ui[k] = v;
 			}
 		}
 		if (Object.keys(inference).length > 0) {
 			await invoke('settings_update_section', { section: 'inference', payload: inference });
+		}
+		if (Object.keys(media).length > 0) {
+			await invoke('settings_update_section', { section: 'media', payload: media });
 		}
 		if (Object.keys(ui).length > 0) {
 			await invoke('settings_update_section', { section: 'ui', payload: ui });

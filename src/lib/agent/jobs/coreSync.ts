@@ -85,18 +85,17 @@ export function buildCoreRunState(
 	};
 }
 
-export function mergeDbRunIntoState(
-	dbRun: JobRunWithSteps,
-	jobName: string,
-	jobType: JobType,
-	existing?: RunState
-): RunState {
-	const steps: RunStepState[] = dbRun.steps.map((st, idx) => ({
+function mapDbStep(
+	st: JobRunWithSteps['steps'][number],
+	idx: number,
+	prev?: RunStepState
+): RunStepState {
+	return {
 		index: idx,
 		promptAuthored: st.prompt_authored,
 		promptRendered: st.prompt_rendered ?? st.prompt_authored,
 		deepResearch: false,
-		description: existing?.steps[idx]?.description ?? null,
+		description: prev?.description ?? null,
 		checklist: null,
 		status: toStepStatus(st.status),
 		streaming: '',
@@ -105,23 +104,39 @@ export function mergeDbRunIntoState(
 		usage: null,
 		thinking: null,
 		error: st.error ?? null,
-		searchSteps: existing?.steps[idx]?.searchSteps ?? [],
+		searchSteps: prev?.searchSteps ?? [],
 		sizeWarning: null,
 		startedAt: st.started_at ?? null,
 		finishedAt: st.finished_at ?? null
-	}));
+	};
+}
+
+function mergeEnvironment(
+	dbRun: JobRunWithSteps,
+	prev?: RunState['environment']
+): RunState['environment'] {
+	return {
+		modelId: dbRun.model_id ?? prev?.modelId ?? null,
+		modelThinking: dbRun.model_thinking ?? prev?.modelThinking ?? null,
+		modelEffort: dbRun.model_effort ?? prev?.modelEffort ?? null,
+		contextSize: dbRun.context_size ?? prev?.contextSize ?? null
+	};
+}
+
+export function mergeDbRunIntoState(
+	dbRun: JobRunWithSteps,
+	jobName: string,
+	jobType: JobType,
+	existing?: RunState
+): RunState {
+	const steps = dbRun.steps.map((st, idx) => mapDbStep(st, idx, existing?.steps[idx]));
 	return {
 		id: dbRun.id,
 		jobId: dbRun.job_id,
 		jobName: jobName || existing?.jobName || `Job #${dbRun.job_id}`,
 		jobType: existing?.jobType ?? jobType,
 		contextSize: dbRun.context_size ?? existing?.contextSize ?? 32768,
-		environment: {
-			modelId: dbRun.model_id ?? existing?.environment.modelId ?? null,
-			modelThinking: dbRun.model_thinking ?? existing?.environment.modelThinking ?? null,
-			modelEffort: dbRun.model_effort ?? existing?.environment.modelEffort ?? null,
-			contextSize: dbRun.context_size ?? existing?.environment.contextSize ?? null
-		},
+		environment: mergeEnvironment(dbRun, existing?.environment),
 		steps,
 		currentStepIndex: Math.max(0, steps.length - 1),
 		status: toRunStatus(dbRun.status),

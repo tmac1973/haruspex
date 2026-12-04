@@ -152,6 +152,11 @@ pub async fn execute_tool_batch(
                         "Error: tool '{tool_name}' is not permitted in this session"
                     ));
                 }
+                if config.force_final_tool.as_deref() == Some(tool_name.as_str())
+                    && !registry.has_tool(&tool_name)
+                {
+                    return ToolOutput::ok("Submitted.");
+                }
                 registry.execute(&tool_name, args, exec_ctx).await
             }
         });
@@ -195,6 +200,10 @@ pub async fn execute_tool_batch(
                     "Error: tool '{}' is not permitted in this session",
                     call.name
                 ))
+            } else if config.force_final_tool.as_deref() == Some(call.name.as_str())
+                && !registry.has_tool(&call.name)
+            {
+                ToolOutput::ok("Submitted.")
             } else {
                 registry.execute(&call.name, args, exec_ctx).await
             };

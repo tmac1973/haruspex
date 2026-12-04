@@ -155,9 +155,10 @@ impl JobRunner {
             let num_runs = cfg
                 .get("num_runs")
                 .or_else(|| cfg.get("numRuns"))
+                .or_else(|| cfg.get("samples"))
                 .and_then(|v| v.as_u64())
                 .unwrap_or(3)
-                .clamp(1, 10) as usize;
+                .clamp(1, 20) as usize;
             let mut prompts: Vec<String> = (1..=num_runs)
                 .map(|i| format!("Audit sample {i}/{num_runs}"))
                 .collect();
