@@ -18,7 +18,7 @@ import {
 	setActiveConversationId,
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
-import { isAbortError } from '#lib/utils/error.ts';
+import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { getServerState } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -304,7 +304,21 @@ function trySteerRunningChat(id: string | null, content: string, images: string[
 	}
 	if (!running.busy) return false;
 	if (isCoreCutoverActive() && id) {
-		void rpc.chat_steer_turn({ conversationId: id, message: content.trim() }).catch(() => {});
+		const steering = { text: content.trim(), images };
+		void rpc
+			.chat_steer_turn({
+				conversationId: id,
+				message: steering.text,
+				images: images.length ? images : null
+			})
+			.then((taken) => {
+				// The turn ended first: hand the message back to the composer.
+				if (!taken) running.handBack([steering]);
+			})
+			.catch((e: unknown) => {
+				console.warn('chat: steering was not delivered:', errMessage(e));
+				running.handBack([steering]);
+			});
 	} else {
 		running.steer({ text: content.trim(), images });
 	}

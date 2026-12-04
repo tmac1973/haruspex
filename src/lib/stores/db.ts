@@ -15,7 +15,8 @@ export type DbConversationSummary = ConversationSummary;
 // Marker prefix for multimodal content arrays stored in the DB.
 const MULTIMODAL_PREFIX = '\x00MM\x00';
 
-function serializeContent(content: ChatMessage['content']): string {
+/** A message's content as one string: its text, or the marker and its parts as JSON. */
+export function serializeMessageContent(content: ChatMessage['content']): string {
 	if (typeof content === 'string') return content;
 	return MULTIMODAL_PREFIX + JSON.stringify(content);
 }
@@ -85,7 +86,7 @@ export async function dbSaveMessage(
 		args: {
 			conversationId,
 			role: msg.role,
-			content: serializeContent(msg.content),
+			content: serializeMessageContent(msg.content),
 			toolCalls: msg.tool_calls ? JSON.stringify(msg.tool_calls) : null,
 			toolCallId: msg.tool_call_id || null,
 			steps: stepsJson ?? null
@@ -303,7 +304,7 @@ export async function dbReplaceMessages(
 			conversationId,
 			messages: messages.map((m, i) => ({
 				role: m.role,
-				content: serializeContent(m.content),
+				content: serializeMessageContent(m.content),
 				tool_calls: m.tool_calls ? JSON.stringify(m.tool_calls) : null,
 				tool_call_id: m.tool_call_id || null,
 				// Without this, replacing messages (compaction) silently

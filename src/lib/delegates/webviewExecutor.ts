@@ -1,8 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { executeTool } from '#lib/agent/tools/index.ts';
+import type { UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import {
+	executeTool,
+	type PendingImage,
+	type ToolContext,
+	type ToolExecOutput
+} from '#lib/agent/tools/index.ts';
 import { isToolErrorResult } from '#lib/agent/tools/_toolResult.ts';
-import { IPC } from '#lib/ipc/commands.ts';
+import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import {
@@ -11,43 +17,18 @@ import {
 	routeCoreFileConflict,
 	routeCoreReviewEditor
 } from '#lib/delegates/approvalRouter.ts';
+import { hostedTurnContext, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
-const WEBVIEW_EXTERNAL_TOOLS = new Set([
-	'fs_write_document',
-	'fs_write_spreadsheet',
-	'fs_write_slides',
-	'build_docx',
-	'build_pptx',
-	'build_odt',
-	'generate_image',
-	'edit_image',
-	'upscale_image',
-	'generate_music',
-	'edit_music',
-	'generate_speech',
-	'generate_video',
-	'upscale_video',
-	'save_generated',
-	'haruspex_feedback',
-	'video_render',
-	'video_normalize',
-	'video_captions',
-	'video_chapters',
-	'video_frames',
-	'video_scenes',
-	'video_silences',
-	'video_speech_edits',
-	'video_still',
-	'video_thumbnail',
-	'video_transcribe',
-	'transcribe_audio',
-	'voice_from_clip',
-	'camera_listen'
-]);
+/**
+ * The argument core puts the turn's working folder under, for a turn this
+ * window did not start (`FORWARDED_WORKDIR_ARG` in haruspex-core's
+ * `tools/registry.rs`). Taken back out before the tool sees its arguments.
+ */
+const FORWARDED_WORKDIR_ARG = '__haruspex_workdir';
 
 interface ExternalToolRequest {
 	requestId: string;
@@ -65,59 +46,79 @@ interface InteractionRequest {
 let initialized = false;
 let unlistenFns: UnlistenFn[] = [];
 
-async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
+/** Tool calls running here, so core can stop one (`core://external-tool-cancel`). */
+const running = new Map<string, AbortController>();
+
+/**
+ * What a tool runs with when this window did not start the turn: a remote
+ * turn or a job using the document builders or the media tools. The folder
+ * is the one core names, and nobody is known to be at this window's dialogs
+ * beyond what those tools already assume.
+ */
+function unboundContext(sessionId: string, workdir: string | null): HostedTurnContext {
+	return {
+		workingDir: workdir ?? getWorkingDirFor(sessionId),
+		conversationId: sessionId,
+		deepResearch: false,
+		filesWrittenThisTurn: new Set(),
+		shellMode: false,
+		codeMode: false,
+		codeAutoApprove: false,
+		interactive: true
+	};
+}
+
+/** The step's picture: what the tool made for the user to see. */
+function stepImages(out: ToolExecOutput): string[] {
+	return out.thumbDataUrl ? [out.thumbDataUrl] : [];
+}
+
+/** What the tool handed the model to look at (`ToolContext.pendingImages`). */
+function modelImages(pending: PendingImage[]): { label: string; dataUrl: string }[] {
+	return pending.map((p) => ({ label: p.path, dataUrl: p.dataUrl }));
+}
+
+/** Run the tool core asked for and say what to send back. */
+async function runExternalTool(
+	req: ExternalToolRequest,
+	signal: AbortSignal
+): Promise<Omit<CoreExternalToolReplyArgs, 'requestId'>> {
 	try {
-		if (WEBVIEW_EXTERNAL_TOOLS.has(req.toolName)) {
-			const cleanArgs = { ...req.args };
-			const coreWorkdir =
-				typeof cleanArgs.__haruspex_workdir === 'string' && cleanArgs.__haruspex_workdir
-					? cleanArgs.__haruspex_workdir
-					: null;
-			delete cleanArgs.__haruspex_workdir;
-			const out = await executeTool(req.toolName, cleanArgs, {
-				workingDir: coreWorkdir ?? getWorkingDirFor(req.sessionId),
-				conversationId: req.sessionId,
-				pendingImages: [],
-				deepResearch: false,
-				filesWrittenThisTurn: new Set(),
-				shellMode: false,
-				codeMode: false,
-				codeAutoApprove: false,
-				interactive: true
-			});
-			const images = out.thumbDataUrl ? [out.thumbDataUrl] : [];
-			if (out.artifacts && out.artifacts.length > 0) {
-				recordExternalStepArtifacts(req.toolName, out.artifacts);
-			}
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: !isToolErrorResult(out.result),
-				content: out.result,
-				images
-			});
-			return;
+		const { [FORWARDED_WORKDIR_ARG]: forwarded, ...args } = req.args;
+		const workdir = typeof forwarded === 'string' && forwarded ? forwarded : null;
+		const pendingImages: PendingImage[] = [];
+		const ctx: ToolContext = {
+			...(hostedTurnContext(req.sessionId) ?? unboundContext(req.sessionId, workdir)),
+			pendingImages,
+			signal
+		};
+		const out = await executeTool(req.toolName, args, ctx);
+		if (out.artifacts && out.artifacts.length > 0) {
+			recordExternalStepArtifacts(req.toolName, out.artifacts);
 		}
-		if (req.toolName === 'render_3d_preview') {
-			const spec = req.args.spec ?? req.args;
-			await rpc.core_external_tool_reply({
-				requestId: req.requestId,
-				ok: true,
-				content: `Rendered 3D preview for spec (${JSON.stringify(spec).slice(0, 120)})`,
-				images: []
-			});
-			return;
-		}
-		await rpc.core_external_tool_reply({
-			requestId: req.requestId,
-			ok: false,
-			content: `External tool '${req.toolName}' is not registered in this WebView`
-		});
+		return {
+			ok: !isToolErrorResult(out.result),
+			content: out.result,
+			images: stepImages(out),
+			modelImages: modelImages(pendingImages)
+		};
 	} catch (e) {
-		await rpc.core_external_tool_reply({
-			requestId: req.requestId,
-			ok: false,
-			content: errMessage(e)
-		});
+		return { ok: false, content: errMessage(e) };
+	}
+}
+
+async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
+	const abort = new AbortController();
+	running.set(req.requestId, abort);
+	try {
+		const reply = await runExternalTool(req, abort.signal);
+		await rpc.core_external_tool_reply({ requestId: req.requestId, ...reply });
+	} catch (e) {
+		// Core is left to its own timeout or the turn's Stop: there is no
+		// other way to tell it.
+		console.warn(`core: the result of ${req.toolName} could not be sent back:`, errMessage(e));
+	} finally {
+		running.delete(req.requestId);
 	}
 }
 
@@ -175,9 +176,6 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
 			});
 			return;
 		}
-		if (req.kind === 'show_preview') {
-			return;
-		}
 		await rpc.core_interaction_reply({
 			requestId: req.requestId,
 			ok: false,
@@ -195,29 +193,43 @@ async function handleInteraction(req: InteractionRequest): Promise<void> {
 }
 
 /**
- * Subscribe the Desktop WebView to `haruspex-core` delegate requests
- * (`core://external-tool-request` and `core://interaction-request`).
- * Safe to call multiple times; no-op outside real Tauri.
+ * Subscribe this window to `haruspex-core` delegate requests
+ * (`core://external-tool-request` and `core://interaction-request`), then
+ * tell core it is here. Safe to call multiple times; no-op outside real Tauri.
  */
 export async function initWebviewExecutor(): Promise<void> {
 	if (initialized || !isTauriRuntime() || (typeof window !== 'undefined' && '__e2e' in window)) {
 		return;
 	}
 	initialized = true;
-	const u1 = await listen<ExternalToolRequest>('core://external-tool-request', (ev) => {
-		void handleExternalTool(ev.payload);
-	});
-	const u2 = await listen<InteractionRequest>('core://interaction-request', (ev) => {
-		void handleInteraction(ev.payload);
-	});
-	unlistenFns = [u1, u2];
-	// Re-announce the live Desktop WebView to HaruspexCore so recreating the
-	// main window after closing to tray re-attaches external & interaction delegates.
-	void invoke(IPC.core_attach_webview).catch(() => {});
+	// On this window, not the global `listen`: core sends each request to one
+	// window (`emit_to`), which a global listener never receives, and a
+	// broadcast would run the tool once in every open window.
+	const here = getCurrentWebviewWindow();
+	unlistenFns = await Promise.all([
+		here.listen<ExternalToolRequest>('core://external-tool-request', (ev) => {
+			void handleExternalTool(ev.payload);
+		}),
+		here.listen<{ requestId: string }>('core://external-tool-cancel', (ev) => {
+			running.get(ev.payload.requestId)?.abort();
+		}),
+		here.listen<InteractionRequest>('core://interaction-request', (ev) => {
+			void handleInteraction(ev.payload);
+		})
+	]);
+	// Only now, with the listeners up: core attaches this window's delegates
+	// on this call, and a request sent before anything listened would wait
+	// out its whole timeout. It matters after the main window is closed to
+	// the tray and opened again, which detaches them.
+	await invoke('core_attach_webview').catch((e: unknown) =>
+		console.warn('core: this window could not attach its tool delegates:', errMessage(e))
+	);
 }
 
 export function disposeWebviewExecutor(): void {
 	for (const fn of unlistenFns) fn();
 	unlistenFns = [];
+	for (const abort of running.values()) abort.abort();
+	running.clear();
 	initialized = false;
 }

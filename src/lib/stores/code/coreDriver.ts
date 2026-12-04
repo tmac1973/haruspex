@@ -1,193 +1,31 @@
 /**
- * `haruspex-core` Shell & Code turn driver.
- *
- * Routes Shell (`rpc.shell_send_turn`, `rpc.shell_cancel_turn`) and Code
- * (`rpc.code_send_turn`, `rpc.code_steer_turn`, `rpc.code_cancel_turn`,
- * `rpc.code_cancel_subtask`) turns to Rust and reduces `CoreEvent` updates from
- * `coreEventBridge` into per-session live state.
+ * A Code tab turn in `haruspex-core`: what the session sends (its message,
+ * its earlier thread, what this window decides for the turn) and how the
+ * streamed result lands back in the session.
  */
 
 import type { SearchStep } from '#lib/agent/loop.ts';
-import type { CodeSendTurnRequest } from '#lib/ipc/gen/CodeSendTurnRequest.ts';
-import type { CodeSessionRow } from '#lib/ipc/gen/CodeSessionRow.ts';
-import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
-import type { ShellSendTurnRequest } from '#lib/ipc/gen/ShellSendTurnRequest.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import {
-	registerCoreEventListener,
-	registerResyncListener
-} from '#lib/stores/coreEventBridge.svelte.ts';
 import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
-import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+import {
+	messageText,
+	unansweredNotice,
+	withNotice,
+	type BackendOverride,
+	type ChatMessage,
+	type ToolDefinition
+} from '#lib/api.ts';
+import { modelThread } from '#lib/code/compaction.ts';
+import type { SessionHelperConfig } from '#lib/code/db.ts';
+import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
+import { helperPrompts, sessionHelpers } from '#lib/helpers/registry.ts';
 import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
+import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { shellProject } from '#lib/skills/project.ts';
-
-export interface CoreSessionTurnState {
-	busy: boolean;
-	streamingText: string;
-	reasoningText: string;
-	activeStepLabel: string | null;
-	error: string | null;
-}
-
-export interface CoreShellCodeCallbacks {
-	onStateChange: (sessionId: string, state: CoreSessionTurnState) => void;
-	onReloadCodeSession?: (sessionId: string, row: CodeSessionRow) => void;
-}
-
-export function blankSessionTurnState(): CoreSessionTurnState {
-	return {
-		busy: false,
-		streamingText: '',
-		reasoningText: '',
-		activeStepLabel: null,
-		error: null
-	};
-}
-
-export class CoreShellCodeDriver {
-	private states = new Map<string, CoreSessionTurnState>();
-	private codeSessions = new Set<string>();
-	private unsubEvents: (() => void) | null = null;
-	private unsubResync: (() => void) | null = null;
-
-	constructor(private callbacks: CoreShellCodeCallbacks) {}
-
-	start(): void {
-		if (this.unsubEvents) return;
-		this.unsubEvents = registerCoreEventListener((event) => this.handleEvent(event));
-		this.unsubResync = registerResyncListener(() => {
-			for (const sessionId of this.codeSessions) {
-				void this.reloadCodeSession(sessionId);
-			}
-		});
-	}
-
-	stop(): void {
-		this.unsubEvents?.();
-		this.unsubResync?.();
-		this.unsubEvents = null;
-		this.unsubResync = null;
-	}
-
-	getState(sessionId: string): CoreSessionTurnState {
-		return this.states.get(sessionId) ?? blankSessionTurnState();
-	}
-
-	async sendShellTurn(req: ShellSendTurnRequest): Promise<string> {
-		this.update(req.sessionId, {
-			busy: true,
-			streamingText: '',
-			reasoningText: '',
-			activeStepLabel: null,
-			error: null
-		});
-		const ack = await rpc.shell_send_turn({ req });
-		return ack.turnId;
-	}
-
-	cancelShellTurn(sessionId: string): Promise<boolean> {
-		return rpc.shell_cancel_turn({ sessionId });
-	}
-
-	async sendCodeTurn(req: CodeSendTurnRequest): Promise<string> {
-		this.codeSessions.add(req.sessionId);
-		this.update(req.sessionId, {
-			busy: true,
-			streamingText: '',
-			reasoningText: '',
-			activeStepLabel: null,
-			error: null
-		});
-		const ack = await rpc.code_send_turn({ req });
-		return ack.turnId;
-	}
-
-	steerCodeTurn(sessionId: string, message: string): Promise<boolean> {
-		return rpc.code_steer_turn({ sessionId, message });
-	}
-
-	cancelCodeTurn(sessionId: string): Promise<boolean> {
-		return rpc.code_cancel_turn({ sessionId });
-	}
-
-	cancelCodeSubtask(subtaskId: string): Promise<boolean> {
-		return rpc.code_cancel_subtask({ subtaskId });
-	}
-
-	async reloadCodeSession(sessionId: string): Promise<void> {
-		if (!this.callbacks.onReloadCodeSession) return;
-		try {
-			const row = await rpc.code_session_load({ id: sessionId });
-			if (row) this.callbacks.onReloadCodeSession(sessionId, row);
-		} catch {
-			// Session may have been deleted
-		}
-	}
-
-	handleEvent(event: CoreEvent): void {
-		switch (event.type) {
-			case 'tokenDelta': {
-				const cur = this.getState(event.session_id);
-				this.update(event.session_id, {
-					...cur,
-					busy: true,
-					streamingText: cur.streamingText + event.delta
-				});
-				break;
-			}
-			case 'reasoningDelta': {
-				const cur = this.getState(event.session_id);
-				this.update(event.session_id, {
-					...cur,
-					busy: true,
-					reasoningText: cur.reasoningText + event.delta
-				});
-				break;
-			}
-			case 'toolStep': {
-				const cur = this.getState(event.session_id);
-				this.update(event.session_id, {
-					...cur,
-					busy: true,
-					activeStepLabel: event.label ?? event.tool_name
-				});
-				break;
-			}
-			case 'turnComplete': {
-				const cur = this.getState(event.session_id);
-				this.update(event.session_id, {
-					...cur,
-					busy: false,
-					activeStepLabel: null
-				});
-				if (this.codeSessions.has(event.session_id)) {
-					void this.reloadCodeSession(event.session_id);
-				}
-				break;
-			}
-			case 'turnError': {
-				const cur = this.getState(event.session_id);
-				this.update(event.session_id, {
-					...cur,
-					busy: false,
-					activeStepLabel: null,
-					error: event.message
-				});
-				break;
-			}
-			default:
-				break;
-		}
-	}
-
-	private update(sessionId: string, next: CoreSessionTurnState): void {
-		this.states.set(sessionId, next);
-		this.callbacks.onStateChange(sessionId, next);
-	}
-}
+import { errMessage } from '#lib/utils/error.ts';
 
 function appendCoreCodeResult(
 	host: {
@@ -239,45 +77,108 @@ function appendCoreCodeResult(
 	}
 }
 
+/**
+ * Whether core can run this session's turns. A WSL session cannot: core's
+ * file tools and commands work on this computer's own paths, and the
+ * session's folder is a path inside the distro.
+ */
+export function coreRunsCodeSession(host: Pick<CodeSessionHost, 'wslDistro'>): boolean {
+	return !host.wslDistro;
+}
+
+/** The TOOLS lines of the session's helpers whose tools this turn is offered. */
+function hostedHelperLines(host: CodeSessionHost, hosted: HostedTurn): string {
+	const offered = new Set(
+		(hosted.desktop?.hostedTools as ToolDefinition[] | undefined)?.map((t) => t.function.name)
+	);
+	const defs = sessionHelpers(host.helpers).filter((h) => h.tools.some((t) => offered.has(t)));
+	return helperPrompts(defs, host.readOnly, host.helperConfig)
+		.flatMap((h) => (h.prompt ? [h.prompt] : []))
+		.join('\n');
+}
+
+/** What this window decides for the session's turn, and its hosted tools' context. */
+function hostCodeTurn(
+	host: CodeSessionHost,
+	thread: ChatMessage[],
+	backend: BackendOverride | null,
+	vision: boolean,
+	images: string[]
+): HostedTurn {
+	const helperConfig = host.helperConfig
+		? (host.snapshotPlain(host.helperConfig) as SessionHelperConfig)
+		: null;
+	const session = {
+		codeReadOnly: host.readOnly,
+		codeRemote: host.remote,
+		codeSessionId: host.id,
+		codeHelperConfig: helperConfig,
+		codeMcpServers: host.mcpServers ? [...host.mcpServers] : null
+	};
+	return startHostedTurn(
+		host.id,
+		{
+			...session,
+			messages: thread,
+			workingDir: host.root,
+			codeMode: true,
+			shellMode: false,
+			codeHelpers: host.helpers ? [...host.helpers] : null,
+			visionSupported: vision,
+			interactive: true,
+			backend: backend ?? undefined
+		},
+		{
+			...session,
+			workingDir: host.root,
+			codeMode: true,
+			shellMode: false,
+			codeWriteGuard: host.turnGuard ?? undefined,
+			codeAutoApprove: getSettings().codeAutoApprove,
+			codeEffort: host.effort,
+			requester: () => host.title,
+			interactive: true,
+			visionSupported: vision,
+			userImages: images,
+			backend,
+			deepResearch: false,
+			filesWrittenThisTurn: new Set(),
+			filesRewritableThisTurn: new Set()
+		}
+	);
+}
+
+/**
+ * Run one Code turn in `haruspex-core`. `notice` is what the session has to
+ * tell the model before its message (files changed under it, a new branch).
+ */
 export async function runLiveCoreCodeTurn(
-	host: {
-		id: string;
-		root: string;
-		readOnly?: boolean;
-		effort?: string | null;
-		live: { streamingContent: string };
-		searchSteps?: SearchStep[];
-		messageSteps?: Record<number, SearchStep[]>;
-		usage?: { promptTokens: number; completionTokens: number; contextSize: number } | null;
-		checkpointGate?: {
-			prompt(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision>;
-		};
-		messages: Array<{
-			role: string;
-			content: unknown;
-			tool_calls?: unknown[];
-			tool_call_id?: string;
-		}>;
-	},
-	signal: AbortSignal
+	host: CodeSessionHost,
+	signal: AbortSignal,
+	notice: string | null
 ): Promise<void> {
 	// Ask the user to trust any repo AGENTS.md / project skills before starting the turn.
-	await shellProject(host.root).catch(() => null);
+	await shellProject(host.root).catch((e: unknown) => {
+		console.warn('code: could not check whether the project is trusted:', errMessage(e));
+	});
 	if (signal.aborted) return;
 
-	const last = host.messages.at(-1);
-	const content = last && typeof last.content === 'string' ? last.content : '';
-	const history = host.messages
-		.slice(0, -1)
-		.filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-		.map((m) => ({ role: m.role, content: m.content as string }));
+	const stored = host.snapshotPlain(host.messages) as ChatMessage[];
+	const notes = [unansweredNotice(stored), notice].filter((n): n is string => !!n).join('\n\n');
+	const thread = notes ? withNotice(stored, notes) : stored;
+	const opening = thread.at(-1);
+	const earlier = modelThread({ messages: thread, compaction: host.compaction }).slice(0, -1);
 	const s = getSettings();
-	const ctxSize = resolveBackendDescriptor().contextSize;
-	const unregisterCheckpoint = host.checkpointGate
-		? registerSessionCheckpointHandler(host.id, (event) =>
-				host.checkpointGate!.prompt(event, signal)
-			)
-		: () => {};
+	const backend = host.backend ? (host.snapshotPlain(host.backend) as BackendOverride) : null;
+	const descriptor = resolveBackendDescriptor(backend ?? undefined);
+	const images = opening ? imagesOf(opening) : [];
+	const hosted = hostCodeTurn(host, thread, backend, descriptor.vision, images);
+	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
+		.filter(Boolean)
+		.join('\n\n');
+	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event) =>
+		host.checkpointGate.prompt(event, signal)
+	);
 	let streamed: string;
 	try {
 		streamed = await awaitCoreTurn({
@@ -288,14 +189,16 @@ export async function runLiveCoreCodeTurn(
 					req: {
 						sessionId: host.id,
 						repoRoot: host.root,
-						content,
+						content: opening ? messageText(opening.content) : '',
+						images: images.length > 0 ? images : null,
 						thinkingEnabled: s.thinkingEnabled ?? null,
 						reasoningEffort: host.effort ?? s.reasoningEffort ?? null,
-						history,
-						readOnly: Boolean(host.readOnly),
-						customInstructions: s.codeCustomSystemPrompt?.trim() || null,
+						history: toTurnHistory(earlier),
+						readOnly: host.readOnly,
+						customInstructions: instructions || null,
 						maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null
-					}
+					},
+					desktop: hosted.desktop
 				});
 				return ack.turnId;
 			},
@@ -304,20 +207,19 @@ export async function runLiveCoreCodeTurn(
 				host.live.streamingContent = full;
 			},
 			onToolStep: (step) => {
-				if (host.searchSteps) {
-					host.searchSteps = applyCoreToolStep(host.searchSteps, step);
-				}
+				host.searchSteps = applyCoreToolStep(host.searchSteps, step);
 			},
 			onUsage: (u) => {
 				host.usage = {
 					promptTokens: u.promptTokens,
 					completionTokens: u.completionTokens,
-					contextSize: ctxSize
+					contextSize: descriptor.contextSize
 				};
 			}
 		});
 	} finally {
 		unregisterCheckpoint();
+		hosted.end();
 	}
 	appendCoreCodeResult(host, streamed);
 }

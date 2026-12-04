@@ -9,6 +9,7 @@
 
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
 import type { SearchStep } from '#lib/agent/loop.ts';
 import { appendStreamDelta, createThinkStreamState } from '#lib/agent/thinkStream.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -400,6 +401,8 @@ export async function runLiveCoreChatTurn(args: {
 	customInstructions: string | null;
 	maxIterations?: number | null;
 	deepResearch?: boolean;
+	/** What this window decides for the turn (`#lib/delegates/hostedTools.ts`). */
+	desktop?: DesktopTurnOptions | null;
 	signal: AbortSignal;
 	onDelta: (text: string) => void;
 	onUsage?: (usage: CoreUsageUpdate) => void;
@@ -421,7 +424,8 @@ export async function runLiveCoreChatTurn(args: {
 					images: args.images && args.images.length > 0 ? args.images : null,
 					maxIterations: args.maxIterations ?? null,
 					deepResearch: args.deepResearch ?? null
-				}
+				},
+				desktop: args.desktop ?? null
 			});
 			return ack.turnId;
 		},
