@@ -5,6 +5,7 @@
 //! these commands is testable without a running Tauri app — this file is the
 //! only place the two worlds meet.
 
+use haruspex_core::tools::mcp::saved;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use tauri::State;
@@ -195,6 +196,96 @@ pub async fn mcp_call_tool(
     supervisor
         .call_tool(&id, &name, arguments, input_responses, request_state)
         .await
+}
+
+/// Make a fresh folder inside server `id`'s own for a file a Playwright tool
+/// saves by name, and answer the name to send in place of the model's;
+/// `None` when the server has no folder here (a remote one). See
+/// `haruspex_core::tools::mcp::saved`.
+#[tauri::command]
+pub async fn mcp_saved_file_stage(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+    filename: String,
+) -> Result<Option<String>, String> {
+    let Some(folder) = supervisor.folder(&id).await else {
+        return Ok(None);
+    };
+    saved::stage(&folder, &filename).map(Some)
+}
+
+/// Move a staged file into `workdir` at `rel_path`, as the other fs writes
+/// do: inside the folder, and an existing file replaced only with
+/// `overwrite`. Read here, so a large file never crosses the bridge.
+#[tauri::command]
+pub async fn mcp_saved_file_save(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+    staged: String,
+    workdir: String,
+    rel_path: String,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let folder = supervisor
+        .folder(&id)
+        .await
+        .ok_or_else(|| "the server has stopped.".to_string())?;
+    let result = save_staged(&folder, &staged, &workdir, &rel_path, overwrite).await;
+    saved::discard(&folder, &staged);
+    result
+}
+
+async fn save_staged(
+    folder: &std::path::Path,
+    staged: &str,
+    workdir: &str,
+    rel_path: &str,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    use crate::fs_tools::path::{
+        refuse_if_exists, resolve_in_workdir, workdir_path_for_write, write_bytes_to_workdir,
+    };
+    let source = saved::staged_path(folder, staged)?;
+    let workdir = workdir_path_for_write(workdir)?;
+    let resolved = resolve_in_workdir(&workdir, rel_path)?;
+    refuse_if_exists(&resolved, overwrite, rel_path)?;
+    let bytes = tokio::fs::read(&source)
+        .await
+        .map_err(|_| "the server saved no file.".to_string())?;
+    write_bytes_to_workdir(&resolved, &bytes).await
+}
+
+/// Copy each file a result links in server `id`'s own output folder (one
+/// Playwright named itself) into `.haruspex/playwright/` in `workdir`, and
+/// answer the text with the links pointing there. See
+/// `haruspex_core::tools::mcp::saved::bring_outputs`.
+#[tauri::command]
+pub async fn mcp_outputs_bring(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+    text: String,
+    workdir: String,
+) -> Result<String, String> {
+    let Some(folder) = supervisor.folder(&id).await else {
+        return Ok(text);
+    };
+    let workdir = crate::fs_tools::path::workdir_path_for_write(&workdir)?;
+    tokio::task::spawn_blocking(move || saved::bring_outputs(&text, &folder, &workdir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Remove a staged file that will not be saved.
+#[tauri::command]
+pub async fn mcp_saved_file_discard(
+    supervisor: State<'_, McpSupervisor>,
+    id: String,
+    staged: String,
+) -> Result<(), String> {
+    if let Some(folder) = supervisor.folder(&id).await {
+        saved::discard(&folder, &staged);
+    }
+    Ok(())
 }
 
 #[tauri::command]

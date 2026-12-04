@@ -740,3 +740,115 @@ describe('a named Playwright screenshot', () => {
 		expect(out.result).not.toContain('saved');
 	});
 });
+
+describe('a file Playwright saves by name', () => {
+	const evaluate = tool('browser_evaluate', {
+		inputSchema: {
+			type: 'object',
+			properties: { function: { type: 'string' }, filename: { type: 'string' } }
+		}
+	});
+	const STAGED = '.haruspex-saves/0123456789abcdef0123456789abcdef/frames.json';
+
+	/** Answer each command as Rust would; the server links the name it was sent. */
+	function serve(stage: string | null = STAGED) {
+		vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+			if (cmd === 'mcp_saved_file_stage') return stage;
+			if (cmd === 'mcp_call_tool') {
+				const sent = (args as { arguments: { filename?: string } }).arguments;
+				return complete(`### Result\n- [Result](${sent.filename})`);
+			}
+			return undefined;
+		});
+	}
+	const calls = (cmd: string) =>
+		vi
+			.mocked(invoke)
+			.mock.calls.filter(([c]) => c === cmd)
+			.map(([, a]) => a as Record<string, unknown>);
+
+	it("is saved into the Code session's project, not the server's folder", async () => {
+		registerMcpTools(SERVER, 'Browser', [evaluate], ['browser_evaluate']);
+		serve();
+		const out = await executeTool(
+			'mcp__srv-1__browser_evaluate',
+			{ function: '() => 1', filename: 'out/frames.json' },
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj' })
+		);
+		expect(calls('mcp_saved_file_stage')[0]).toEqual({ id: SERVER, filename: 'out/frames.json' });
+		expect(calls('mcp_call_tool')[0].arguments).toEqual({
+			function: '() => 1',
+			filename: STAGED
+		});
+		expect(calls('mcp_saved_file_save')[0]).toMatchObject({
+			id: SERVER,
+			staged: STAGED,
+			workdir: '/proj',
+			relPath: '/proj/out/frames.json'
+		});
+		expect(calls('mcp_saved_file_discard')[0]).toEqual({ id: SERVER, staged: STAGED });
+		// The model sees the name it asked for, never the staged one.
+		expect(out.result).not.toContain('.haruspex-saves');
+		expect(out.result).toContain('[Result](out/frames.json)');
+		expect(out.result).toContain('Saved as /proj/out/frames.json in the working folder.');
+	});
+
+	it('goes out as it is when the server has no folder here', async () => {
+		registerMcpTools(SERVER, 'Browser', [evaluate], ['browser_evaluate']);
+		serve(null);
+		await executeTool(
+			'mcp__srv-1__browser_evaluate',
+			{ function: '() => 1', filename: 'frames.json' },
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj' })
+		);
+		expect(calls('mcp_call_tool')[0].arguments).toEqual({
+			function: '() => 1',
+			filename: 'frames.json'
+		});
+		expect(calls('mcp_saved_file_save')).toHaveLength(0);
+	});
+
+	it('leaves a call without a name alone', async () => {
+		registerMcpTools(SERVER, 'Browser', [evaluate], ['browser_evaluate']);
+		serve();
+		await executeTool('mcp__srv-1__browser_evaluate', { function: '() => 1' }, ctx());
+		expect(calls('mcp_saved_file_stage')).toHaveLength(0);
+	});
+});
+
+describe('a file Playwright names itself', () => {
+	const click = tool('browser_click');
+	const LINKED = '### Result\n- New console entries: .playwright-mcp/console-1.log#L1-L2';
+
+	it('is copied into the working folder and linked there', async () => {
+		registerMcpTools(SERVER, 'Browser', [click], ['browser_click']);
+		vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) => {
+			if (cmd === 'mcp_call_tool') return complete(LINKED);
+			if (cmd === 'mcp_outputs_bring') {
+				const { text } = args as { text: string };
+				return text.replace('.playwright-mcp/', '.haruspex/playwright/');
+			}
+			return undefined;
+		});
+		const out = await executeTool(
+			'mcp__srv-1__browser_click',
+			{},
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj' })
+		);
+		const bring = vi.mocked(invoke).mock.calls.find(([c]) => c === 'mcp_outputs_bring');
+		expect(bring?.[1]).toEqual({ id: SERVER, text: LINKED, workdir: '/proj' });
+		expect(out.result).toContain('.haruspex/playwright/console-1.log#L1-L2');
+	});
+
+	it('stays where it is in a read-only session, and nothing is asked of Rust', async () => {
+		registerMcpTools(SERVER, 'Browser', [click], ['browser_click']);
+		vi.mocked(invoke).mockResolvedValue(complete(LINKED));
+		const out = await executeTool(
+			'mcp__srv-1__browser_click',
+			{},
+			ctx({ codeSessionId: 'code-1', workingDir: '/proj', codeReadOnly: true })
+		);
+		expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'mcp_outputs_bring')).toBe(false);
+		expect(out.result).toContain('.playwright-mcp/console-1.log');
+	});
+});

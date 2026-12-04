@@ -166,6 +166,9 @@ struct ServerHandle {
     /// is genuinely fine when this is `Disconnected`. See `companion.rs`.
     companion: CompanionStatus,
     consecutive_timeouts: u32,
+    /// The folder a local server runs in, where it saves a file given a
+    /// relative name. `None` for a remote one.
+    folder: Option<PathBuf>,
 }
 
 /// Tauri-managed state: every MCP server this app has spawned.
@@ -408,6 +411,7 @@ impl McpSupervisor {
                 connection: None,
                 companion: CompanionStatus::Unknown,
                 consecutive_timeouts: 0,
+                folder: None,
             },
         );
 
@@ -541,6 +545,7 @@ impl McpSupervisor {
                 connection: None,
                 companion: CompanionStatus::Unknown,
                 consecutive_timeouts: 0,
+                folder: config.cwd.clone().or_else(|| std::env::current_dir().ok()),
             },
         );
 
@@ -671,6 +676,11 @@ impl McpSupervisor {
         for id in ids {
             let _ = self.stop(&id).await;
         }
+    }
+
+    /// The folder server `id` runs in (see [`ServerHandle::folder`]).
+    pub async fn folder(&self, id: &str) -> Option<PathBuf> {
+        self.servers.lock().await.get(id)?.folder.clone()
     }
 
     /// The child's pid. Only the tests need it — the UI shows status and logs,
@@ -1618,6 +1628,7 @@ mod tests {
                 connection: None,
                 companion: CompanionStatus::Unknown,
                 consecutive_timeouts: 0,
+                folder: None,
             },
         );
 
@@ -1642,6 +1653,7 @@ mod tests {
                 connection: None,
                 companion: CompanionStatus::Unknown,
                 consecutive_timeouts: 0,
+                folder: None,
             },
         );
 

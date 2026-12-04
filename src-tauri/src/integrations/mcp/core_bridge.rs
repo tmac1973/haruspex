@@ -151,4 +151,8 @@ impl McpToolBridge for SupervisorMcpBridge {
             },
         })
     }
+
+    async fn server_folder(&self, server_id: &str) -> Option<std::path::PathBuf> {
+        self.supervisor.folder(server_id).await
+    }
 }

@@ -51,6 +51,13 @@ import { MAX_PENDING_IMAGES } from '#lib/agent/tools/fs-read.ts';
 import { waitOnUser } from '#lib/agent/tools/_helpers.ts';
 import { capWithSpill } from '#lib/agent/tools/_ptyExec.ts';
 import { saveScreenshot, takeScreenshotName } from '#lib/agent/tools/_playwrightShot.ts';
+import {
+	bringOutputs,
+	discardSave,
+	keepSave,
+	relink,
+	stageSave
+} from '#lib/agent/tools/_playwrightSave.ts';
 import { fileNavigationRefusal, isLocalNavigation } from '#lib/agent/tools/_playwrightNavigate.ts';
 import {
 	OVERSIZED_MESSAGE_MAX_TOKENS,
@@ -231,18 +238,48 @@ async function executeMcpTool(
 		);
 	}
 
-	let inputResponses: Record<string, unknown> | null = null;
-	let requestState: string | null = null;
 	// A named Playwright screenshot: sent unnamed, saved here (`_playwrightShot.ts`).
 	const shot = takeScreenshotName(descriptor, args);
+	// Another file Playwright saves by name: moved here (`_playwrightSave.ts`).
+	const staged = shot ? null : await stageSave(serverId, descriptor, args);
+	try {
+		return await callRounds(entry, shot?.args ?? staged?.args ?? args, ctx, async (outcome) => {
+			const rendered = await withImages(outcome, descriptor.name, ctx);
+			const output = {
+				...rendered,
+				result: await bringOutputs(serverId, rendered.result, ctx)
+			};
+			if (staged) {
+				const result = relink(output.result, staged.save);
+				if (outcome.isError) return { ...output, result };
+				return { ...output, result: `${result}\n${await keepSave(staged.save, ctx)}` };
+			}
+			if (!shot || outcome.isError) return output;
+			const saved = await saveScreenshot(shot.filename, outcome.content, ctx);
+			return { ...output, result: `${output.result}\n${saved}` };
+		});
+	} finally {
+		if (staged) await discardSave(staged.save);
+	}
+}
 
+/** The call's question rounds, until it completes; `done` renders the result. */
+async function callRounds(
+	entry: McpToolEntry,
+	args: Record<string, unknown>,
+	ctx: ToolContext,
+	done: (outcome: Extract<McpCallOutcome, { type: 'complete' }>) => Promise<ToolExecOutput>
+): Promise<ToolExecOutput> {
+	const { serverId, descriptor } = entry;
+	let inputResponses: Record<string, unknown> | null = null;
+	let requestState: string | null = null;
 	for (let round = 0; round < MAX_MRTR_ROUNDS; round++) {
 		let outcome: McpCallOutcome;
 		try {
 			outcome = await invoke<McpCallOutcome>('mcp_call_tool', {
 				id: serverId,
 				name: descriptor.name,
-				arguments: shot?.args ?? args,
+				arguments: args,
 				inputResponses,
 				requestState
 			});
@@ -251,12 +288,7 @@ async function executeMcpTool(
 			return toolResult(toolError(`${descriptor.name} failed: ${errMessage(e)}`));
 		}
 
-		if (outcome.type === 'complete') {
-			const output = await withImages(outcome, descriptor.name, ctx);
-			if (!shot || outcome.isError) return output;
-			const saved = await saveScreenshot(shot.filename, outcome.content, ctx);
-			return { ...output, result: `${output.result}\n${saved}` };
-		}
+		if (outcome.type === 'complete') return done(outcome);
 
 		// The server asked something. Answering needs a person.
 		const answers = await answerInputRequests(outcome.requests, entry, ctx);
