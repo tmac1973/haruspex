@@ -1102,7 +1102,12 @@ fn blocked_reason_on(error: &str, apparmor: bool, container: bool) -> String {
     if error.contains("mount its /proc") {
         return IN_CONTAINER.to_string();
     }
-    if !(error.contains("make its namespaces") || error.contains("map its")) {
+    // Where a refused user namespace shows: Ubuntu's AppArmor rule lets
+    // `unshare` through and refuses the first write after it (setgroups).
+    let namespace_step = ["make its namespaces", "turn off setgroups", "map its"]
+        .iter()
+        .any(|step| error.contains(step));
+    if !namespace_step {
         return error.to_string();
     }
     if apparmor {
@@ -1265,6 +1270,10 @@ mod tests {
         // A hidden /proc means a container even where no marker says so.
         assert_eq!(blocked_reason_on(proc, false, false), in_container);
         assert!(blocked_reason_on(ns, true, true).contains("AppArmor"));
+        // Ubuntu 24.04: the namespaces are made, and setgroups is refused.
+        let ubuntu =
+            "Network sandbox: couldn't turn off setgroups: Permission denied (os error 13)";
+        assert!(blocked_reason_on(ubuntu, true, false).contains("AppArmor"));
         assert_eq!(blocked_reason_on(ns, false, true), in_container);
         assert!(blocked_reason_on(ns, false, false).contains("doesn't allow unprivileged"));
         // Anything else is passed on as it is.
