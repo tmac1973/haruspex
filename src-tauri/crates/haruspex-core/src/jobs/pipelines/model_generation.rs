@@ -1,10 +1,13 @@
-//! `model_generation` multi-stage 3D pipeline:
-//! 1. Structured 3D model specification (`spec.json`)
-//! 2. Procedural mesh generation (writing a real `.obj` geometry file + builder script
-//!    inside `<workdir>/<output_dir>/` headlessly, running `run_python` when script provided)
-//! 3. Optional Three.js `render_3d_preview` check when Desktop WebView is attached
+//! `model_generation`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/model-generation/` (#1541): the desktop window
+//! runs this job type. It has no Create and Animate stages; it asks the model
+//! for a mesh and saves what comes back:
+//! 1. A 3D model specification (`spec.json`).
+//! 2. A Wavefront OBJ mesh: the model's own ```obj block, or the output of
+//!    its ```python builder script. A run with no mesh fails.
+//! 3. A `render_3d_preview` check when a desktop window is attached.
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::code::run_check_3d;
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
@@ -19,27 +22,16 @@ fn extract_fenced_block(text: &str, lang: &str) -> Option<String> {
     Some(after_nl[..end].trim().to_string())
 }
 
-/// Minimal valid Wavefront OBJ unit-cube fallback when the model emits prose
-/// instead of a geometry block, ensuring a real verifiable 3D mesh artefact exists.
-const FALLBACK_UNIT_BOX_OBJ: &str = "\
-# Haruspex generated 3D placeholder mesh\n\
-o model\n\
-v -0.5 -0.5  0.5\n\
-v  0.5 -0.5  0.5\n\
-v  0.5  0.5  0.5\n\
-v -0.5  0.5  0.5\n\
-v -0.5 -0.5 -0.5\n\
-v  0.5 -0.5 -0.5\n\
-v  0.5  0.5 -0.5\n\
-v -0.5  0.5 -0.5\n\
-f 1 2 3 4\n\
-f 5 8 7 6\n\
-f 1 5 6 2\n\
-f 2 6 7 3\n\
-f 3 7 8 4\n\
-f 5 1 4 8\n";
+/// Whether `text` is an OBJ mesh: at least one vertex and one face.
+fn is_obj_mesh(text: &str) -> bool {
+    let has = |prefix: &str| text.lines().any(|l| l.trim_start().starts_with(prefix));
+    has("v ") && has("f ")
+}
 
 pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
+    let Some(workdir) = ctx.workdir.clone() else {
+        return Err("Model generation needs a working folder to save the model in.".into());
+    };
     let cfg = ctx.type_config();
     let prompt = cfg
         .get("prompt")
@@ -72,63 +64,64 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
 
     let mut items = Vec::new();
     let mut written_paths = Vec::new();
+    let saved = |what: &str, e: std::io::Error| format!("{what} was not saved: {e}");
 
-    if let Some(wd) = &ctx.workdir {
-        if let Ok(out_base) = crate::tools::native::fs::resolve_path(output_dir, Some(wd)) {
-            let _ = std::fs::create_dir_all(&out_base);
-            let spec_json = json!({
-                "job": ctx.job.name,
-                "prompt": prompt,
-                "spec": spec_text,
-            });
-            let spec_path = out_base.join("spec.json");
-            if std::fs::write(
-                &spec_path,
-                serde_json::to_string_pretty(&spec_json).unwrap_or_default(),
+    let out_base = crate::tools::native::fs::resolve_path(output_dir, Some(&workdir))?;
+    std::fs::create_dir_all(&out_base).map_err(|e| saved("The output folder", e))?;
+    let spec_json = json!({
+        "job": ctx.job.name,
+        "prompt": prompt,
+        "spec": spec_text,
+    });
+    std::fs::write(
+        out_base.join("spec.json"),
+        serde_json::to_string_pretty(&spec_json).unwrap_or_default(),
+    )
+    .map_err(|e| saved("spec.json", e))?;
+    let rel = format!("{output_dir}/spec.json");
+    written_paths.push(rel.clone());
+    items.push(JobOutputItem {
+        title: rel,
+        url: None,
+        summary: "3D geometry specification".into(),
+    });
+
+    // The mesh is the job's whole point: a run that has none fails, rather
+    // than leave a stand-in that looks like a result.
+    let obj_path = out_base.join("model.obj");
+    if let Some(obj_src) = extract_fenced_block(&spec_text, "obj") {
+        std::fs::write(&obj_path, obj_src).map_err(|e| saved("model.obj", e))?;
+    } else if let Some(py_src) = extract_fenced_block(&spec_text, "python") {
+        std::fs::write(out_base.join("build_model.py"), &py_src)
+            .map_err(|e| saved("build_model.py", e))?;
+        written_paths.push(format!("{output_dir}/build_model.py"));
+        let tool_ctx = ctx.tool_exec_ctx("build_3d");
+        let built = ctx
+            .core
+            .tools
+            .execute(
+                "run_python",
+                json!({ "code": py_src, "timeout_secs": 60 }),
+                &tool_ctx,
             )
-            .is_ok()
-            {
-                let rel = format!("{output_dir}/spec.json");
-                written_paths.push(rel.clone());
-                items.push(JobOutputItem {
-                    title: rel,
-                    url: None,
-                    summary: "3D geometry specification".into(),
-                });
-            }
-
-            let obj_path = out_base.join("model.obj");
-            if let Some(obj_src) = extract_fenced_block(&spec_text, "obj") {
-                let _ = std::fs::write(&obj_path, obj_src);
-            } else if let Some(py_src) = extract_fenced_block(&spec_text, "python") {
-                let py_path = out_base.join("build_model.py");
-                let _ = std::fs::write(&py_path, &py_src);
-                written_paths.push(format!("{output_dir}/build_model.py"));
-                let tool_ctx = ctx.tool_exec_ctx("build_3d");
-                let _ = ctx
-                    .core
-                    .tools
-                    .execute(
-                        "run_python",
-                        json!({ "code": py_src, "timeout_secs": 60 }),
-                        &tool_ctx,
-                    )
-                    .await;
-            }
-            if !obj_path.exists() {
-                let _ = std::fs::write(&obj_path, FALLBACK_UNIT_BOX_OBJ);
-            }
-            if obj_path.exists() {
-                let rel = format!("{output_dir}/model.obj");
-                written_paths.push(rel.clone());
-                items.push(JobOutputItem {
-                    title: rel,
-                    url: None,
-                    summary: "Generated 3D Wavefront OBJ mesh".into(),
-                });
-            }
+            .await;
+        if built.is_error {
+            return Err(format!("The mesh builder script failed: {}", built.content));
         }
     }
+    // With neither block, the model may have written the file with its tools.
+    let mesh = std::fs::read_to_string(&obj_path)
+        .map_err(|_| format!("The run produced no mesh: there is no {output_dir}/model.obj."))?;
+    if !is_obj_mesh(&mesh) {
+        return Err("model.obj is not a mesh: it has no vertices or no faces.".into());
+    }
+    let rel = format!("{output_dir}/model.obj");
+    written_paths.push(rel.clone());
+    items.push(JobOutputItem {
+        title: rel,
+        url: None,
+        summary: "Generated 3D Wavefront OBJ mesh".into(),
+    });
 
     let mut preview_note = String::new();
     if let Some(ext) = ctx.core.external_delegate() {
@@ -147,26 +140,17 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         }
     }
 
-    let files_note = if written_paths.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\n## Generated Artefacts\n\n{}",
-            written_paths
-                .iter()
-                .map(|p| format!("- `{p}`"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        )
-    };
+    let files_note = format!(
+        "\n\n## Generated Artefacts\n\n{}",
+        written_paths
+            .iter()
+            .map(|p| format!("- `{p}`"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
     let markdown = format!("## 3D Model Spec\n\n{spec_text}{files_note}{preview_note}");
-    let summary = if written_paths.is_empty() {
-        "3D model generation complete".into()
-    } else {
-        format!("Generated 3D model artefacts: {}", written_paths.join(", "))
-    };
+    let summary = format!("Generated 3D model artefacts: {}", written_paths.join(", "));
 
-    let _ = Value::Null;
     Ok(JobRunOutput {
         kind: "model_generation".into(),
         title: ctx.job.name.clone(),

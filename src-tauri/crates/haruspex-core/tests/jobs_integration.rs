@@ -1,253 +1,600 @@
-//! Integration tests for `haruspex-core::jobs` covering all 8 unattended pipelines,
-//! SQLite persistence, `CoreEvent::JobProgress` transitions, cancellation, `1x`
-//! serialization, and `JobScheduler` ticks.
+//! `haruspex-core::jobs` end to end, against a scripted model: the three
+//! Rust-owned pipelines (research, email digest, news digest) and what they
+//! leave in the database, the types the runner refuses, cancel, the queue,
+//! and the scheduler with its two pauses.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+mod common;
+
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
-use axum::routing::post;
-use axum::{Json, Router};
+use async_trait::async_trait;
 use serde_json::{json, Value};
-use tokio::net::TcpListener;
+use sha2::{Digest, Sha256};
 
-use haruspex_core::db::{Database, JobInput};
+use haruspex_core::db::{Database, JobInput, JobStepInput};
 use haruspex_core::events::CoreEvent;
-use haruspex_core::inference::{
-    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
-};
-use haruspex_core::jobs::{JobRunner, JobScheduler, RUST_OWNED_JOB_TYPES};
-use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES, UNPORTED_JOB_TYPES};
+use haruspex_core::settings::{put_section_value, SettingsSection};
+use haruspex_core::tools::native::email::{EmailListingSummary, EmailService};
+use haruspex_core::tools::native::web::{WebFetchedPage, WebResearchService, WebSearchHit};
 
-#[derive(Clone)]
-struct MockState {
-    delay_ms: u64,
-    in_flight: Arc<AtomicUsize>,
-    max_concurrent: Arc<AtomicUsize>,
+use common::{harness_with, job_input, result_of, wait_for_run, Harness, Reply};
+
+/// A harness whose core has an inbox and a web, and whose model echoes once
+/// its script runs out.
+async fn harness(script: Vec<Reply>, delay_ms: u64) -> Harness {
+    harness_with(script, Reply::Echo, delay_ms, |config| {
+        config.email = Some(Arc::new(TwoMessageInbox));
+        config.web_research = Some(Arc::new(OneFeedWeb));
+    })
+    .await
 }
 
-async fn mock_handler(
-    State(state): State<MockState>,
-    Json(body): Json<Value>,
-) -> impl IntoResponse {
-    let cur = state.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-    state.max_concurrent.fetch_max(cur, Ordering::SeqCst);
-    if state.delay_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(state.delay_ms)).await;
-    }
-    state.in_flight.fetch_sub(1, Ordering::SeqCst);
+/// An inbox that lists the same two unread messages for every account.
+struct TwoMessageInbox;
 
-    let prompt = body["messages"]
-        .as_array()
-        .and_then(|arr| arr.last())
-        .and_then(|m| m["content"].as_str())
-        .unwrap_or("job");
-    let sse = format!(
-        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
-        json!({ "choices": [{ "delta": { "content": format!("Report for: {prompt}") }, "finish_reason": null }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20 } })
+#[async_trait]
+impl EmailService for TwoMessageInbox {
+    async fn list_recent(
+        &self,
+        account: Value,
+        _hours: Option<u32>,
+        _max_results: Option<u32>,
+        _unseen_only: bool,
+        _folder: Option<String>,
+    ) -> Result<Vec<EmailListingSummary>, String> {
+        let account_id = account["id"].as_str().unwrap_or_default().to_string();
+        let listing = |message_id: &str, name: &str, subject: &str| EmailListingSummary {
+            account_id: account_id.clone(),
+            message_id: message_id.into(),
+            from_name: name.into(),
+            from_email: format!("{}@example.com", name.to_lowercase()),
+            subject: subject.into(),
+            date: "2026-12-01T09:00:00Z".into(),
+            snippet: format!("About {subject}"),
+        };
+        Ok(vec![
+            listing("m1", "Ann", "Invoice due"),
+            listing("m2", "Bob", "Lunch?"),
+        ])
+    }
+
+    async fn read_message(&self, _account: Value, _message_id: &str) -> Result<String, String> {
+        Err("not used".into())
+    }
+}
+
+const FEED_URL: &str = "https://news.example/rss";
+const FEED: &str = r#"<rss><channel><title>Example News</title>
+<item><title>Rust 2.0 released</title><link>https://news.example/rust</link><guid>g-rust</guid><description>&lt;p&gt;Big &amp;amp; fast&lt;/p&gt;</description></item>
+<item><title>Weather</title><link>https://news.example/weather</link><guid>g-weather</guid></item>
+</channel></rss>"#;
+
+/// A web that serves one feed and fails every other address.
+struct OneFeedWeb;
+
+#[async_trait]
+impl WebResearchService for OneFeedWeb {
+    async fn search(&self, _q: &str, _r: Option<&str>) -> Result<Vec<WebSearchHit>, String> {
+        Err("not used".into())
+    }
+    async fn fetch_url(&self, _url: &str) -> Result<WebFetchedPage, String> {
+        Err("not used".into())
+    }
+    async fn fetch_document(&self, url: &str) -> Result<String, String> {
+        if url == FEED_URL {
+            Ok(FEED.into())
+        } else {
+            Err("HTTP 503".into())
+        }
+    }
+}
+
+fn scheduled(mut input: JobInput, kind: &str, config: Option<&str>, due: i64) -> JobInput {
+    input.schedule_kind = kind.into();
+    input.schedule_config = config.map(String::from);
+    input.next_due_at = Some(due);
+    input
+}
+
+fn research_job(db: &Database, name: &str, steps: &[(&str, bool)]) -> i64 {
+    let job_id = db.create_job(&job_input(name, "research")).unwrap();
+    let steps: Vec<JobStepInput> = steps
+        .iter()
+        .map(|(prompt, deep_research)| JobStepInput {
+            prompt: (*prompt).into(),
+            deep_research: *deep_research,
+        })
+        .collect();
+    db.replace_job_steps(job_id, &steps).unwrap();
+    job_id
+}
+
+fn digest_job(db: &Database, job_type: &str, config: Value) -> i64 {
+    let mut input = job_input(job_type, job_type);
+    input.type_config = Some(config.to_string());
+    db.create_job(&input).unwrap()
+}
+
+fn add_email_account(db: &Database) {
+    put_section_value(
+        db,
+        SettingsSection::Integrations,
+        &json!({ "integrations": { "email": { "accounts": [
+            { "id": "acct", "label": "Work", "enabled": true }
+        ]}}}),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn research_feeds_each_step_the_output_of_the_one_before() {
+    let h = harness(vec![Reply::Text("Findings A".into())], 0).await;
+    let job_id = research_job(&h.db, "Chain", &[("Find A", false), ("Summarise it", true)]);
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded");
+    assert_eq!(h.llm.prompt(0), "Find A");
+    assert_eq!(h.llm.prompt(1), "Findings A\n\nSummarise it");
+    assert_eq!(run.steps.len(), 2);
+    assert_eq!(run.steps[0].status, "succeeded");
+    assert_eq!(run.steps[0].output.as_deref(), Some("Findings A"));
+    assert_eq!(run.steps[1].prompt_rendered, "Findings A\n\nSummarise it");
+    assert_eq!(
+        run.steps[1].output.as_deref(),
+        Some("Report for: Findings A\n\nSummarise it")
     );
-    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
-}
-
-async fn spawn_mock_llm(delay_ms: u64) -> (String, Arc<AtomicUsize>) {
-    let max_concurrent = Arc::new(AtomicUsize::new(0));
-    let state = MockState {
-        delay_ms,
-        in_flight: Arc::new(AtomicUsize::new(0)),
-        max_concurrent: max_concurrent.clone(),
-    };
-    let app = Router::new()
-        .route("/v1/chat/completions", post(mock_handler))
-        .with_state(state);
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        let _ = axum::serve(listener, app).await;
-    });
-    (format!("http://{addr}"), max_concurrent)
-}
-
-fn mock_descriptor(base_url: String) -> BackendDescriptor {
-    BackendDescriptor {
-        kind: BackendKind::Remote,
-        capability_tier: ModelCapabilityTier::Medium,
-        base_url,
-        api_key: None,
-        api_key_error: None,
-        model_id: "mock-job-model".into(),
-        calibration_key: Some("mock-job".into()),
-        context_size: 8192,
-        vision: false,
-        qwen_tuning: false,
-        sampling_family: None,
-        discovered_sampling: None,
-        reasoning_mode: ReasoningMode::None,
-        reasoning_supported: false,
-        reasoning_effort: None,
-        allow_parallel: true,
-        parallel_slots: Some(4),
-        lane_model: None,
-    }
-}
-
-fn make_job_input(name: &str, job_type: &str, next_due_at: Option<i64>) -> JobInput {
-    JobInput {
-        name: name.into(),
-        description: Some(format!("Test {job_type} job")),
-        working_dir: String::new(),
-        auto_approve_tools: true,
-        job_type: job_type.into(),
-        schedule_kind: if next_due_at.is_some() {
-            "interval".into()
-        } else {
-            "manual".into()
-        },
-        schedule_config: if next_due_at.is_some() {
-            Some(r#"{"everyMinutes": 30}"#.into())
-        } else {
-            None
-        },
-        next_due_at,
-        type_config: None,
-        model_remote_base_url: None,
-        model_remote_api_key: None,
-        model_remote_model_id: None,
-        model_remote_context_size: None,
-        model_remote_vision_supported: None,
-        model_remote_api_key_id: None,
-        model_advanced: None,
-        parent_job_id: None,
-        parent_run_id: None,
-    }
-}
-
-async fn wait_for_run_done(db: &Database, run_id: i64) -> String {
-    for _ in 0..100 {
-        let run = db.get_job_run(run_id).unwrap();
-        if run.status != "queued" && run.status != "running" {
-            return run.status;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("run {run_id} did not finish in time");
+    assert_eq!(
+        run.steps[0].stats.as_ref().map(|s| s.model_calls),
+        Some(1),
+        "a step records what it spent"
+    );
+    assert!(
+        run.result_json.is_none(),
+        "a research run stores no result, as its steps are the result"
+    );
 }
 
 #[tokio::test]
-async fn all_eight_unattended_pipelines_execute_and_persist_results() {
-    let (base_url, _) = spawn_mock_llm(0).await;
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("jobs.db")).unwrap());
-    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        db.clone(),
-        dir.path().join("models"),
-    )));
-    let runner = Arc::new(JobRunner::new(core.clone()));
-    runner.set_test_descriptor(Some(mock_descriptor(base_url)));
+async fn a_failed_research_step_is_the_one_marked_failed_and_later_steps_stay_pending() {
+    // Step one answers; after that the model is down for good, however often
+    // the client tries again.
+    let mut script = vec![Reply::Echo];
+    script.extend(std::iter::repeat_n(Reply::Error, 20));
+    let h = harness(script, 0).await;
+    let job_id = research_job(
+        &h.db,
+        "Breaks",
+        &[("One", false), ("Two", false), ("Three", false)],
+    );
 
-    let mut rx = core.events.subscribe();
-    let ws_dir = dir.path().join("ws");
-    std::fs::create_dir_all(&ws_dir).unwrap();
-    let ws_str = ws_dir.to_string_lossy().into_owned();
-    for &job_type in RUST_OWNED_JOB_TYPES {
-        let mut input = make_job_input(&format!("Job {job_type}"), job_type, None);
-        if job_type == "autonomous_coding" {
-            input.working_dir = ws_str.clone();
-        }
-        let job_id = db.create_job(&input).unwrap();
-        let run_id = runner.run_now(job_id, "manual").unwrap();
-        let status = wait_for_run_done(&db, run_id).await;
-        assert_eq!(status, "succeeded", "pipeline {job_type} failed");
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
 
-        let run = db.get_job_run(run_id).unwrap();
-        let res_json = run.result_json.expect("expected result_json");
-        assert!(res_json.contains(job_type));
-        if matches!(
-            job_type,
-            "email_digest" | "news_digest" | "email_research" | "camera_digest"
-        ) {
-            assert!(res_json.contains("\"items\":[]"));
-        } else {
-            assert!(!res_json.is_empty());
-        }
-    }
-
-    let mut succeeded_events = 0usize;
-    while let Some(ev) = rx.try_recv() {
-        if matches!(ev.event, CoreEvent::JobProgress { ref status, .. } if status == "succeeded") {
-            succeeded_events += 1;
-        }
-    }
-    assert_eq!(succeeded_events, RUST_OWNED_JOB_TYPES.len());
+    assert_eq!(run.status, "failed");
+    assert!(run.error.is_some());
+    let statuses: Vec<&str> = run.steps.iter().map(|s| s.status.as_str()).collect();
+    assert_eq!(statuses, vec!["succeeded", "failed", "pending"]);
+    assert!(run.steps[1].error.is_some());
+    let asked_step_three = (0..h.llm.request_count()).any(|i| h.llm.prompt(i).ends_with("Three"));
+    assert!(!asked_step_three, "step three never ran");
 }
 
 #[tokio::test]
-async fn cancel_run_aborts_in_flight_job_and_marks_cancelled() {
-    let (base_url, _) = spawn_mock_llm(500).await;
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("cancel.db")).unwrap());
-    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        db.clone(),
-        dir.path().join("models"),
-    )));
-    let runner = Arc::new(JobRunner::new(core.clone()));
-    runner.set_test_descriptor(Some(mock_descriptor(base_url)));
+async fn a_research_job_with_no_steps_does_not_start() {
+    let h = harness(vec![], 0).await;
+    let job_id = h.db.create_job(&job_input("Empty", "research")).unwrap();
 
-    let job_id = db
-        .create_job(&make_job_input("Slow Research", "research", None))
-        .unwrap();
-    let run_id = runner.run_now(job_id, "manual").unwrap();
-    tokio::time::sleep(Duration::from_millis(40)).await;
-    assert!(runner.cancel_run(run_id));
+    let err = h.runner.run_now(job_id, "manual").unwrap_err();
 
-    let status = wait_for_run_done(&db, run_id).await;
-    assert_eq!(status, "cancelled");
+    assert_eq!(err, "This job has no steps.");
+    assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn serialize_all_enforces_one_run_at_a_time_and_scheduler_ticks_due_jobs() {
-    let (base_url, max_concurrent) = spawn_mock_llm(80).await;
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(Database::open(&dir.path().join("sched.db")).unwrap());
-    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
-        db.clone(),
-        dir.path().join("models"),
-    )));
-    let runner = Arc::new(JobRunner::new(core.clone()));
-    runner.set_test_descriptor(Some(mock_descriptor(base_url)));
-    runner.set_serialize_all(true);
+async fn email_digest_keeps_only_listed_mail_and_shows_what_imap_said() {
+    let pick = json!({ "items": [
+        { "id": "acct|m1", "why": "A bill is due" },
+        { "id": "acct|made-up", "why": "Not a real message" }
+    ]});
+    let h = harness(vec![Reply::Text(format!("```json\n{pick}\n```"))], 0).await;
+    add_email_account(&h.db);
+    let job_id = digest_job(
+        &h.db,
+        "email_digest",
+        json!({ "accountIds": ["acct", "gone"], "rule": "bills", "hours": 12, "max": 5 }),
+    );
 
-    let j1 = db
-        .create_job(&make_job_input("Due 1", "news_digest", Some(1000)))
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let prompts: Vec<&str> = run
+        .steps
+        .iter()
+        .map(|s| s.prompt_authored.as_str())
+        .collect();
+    assert_eq!(prompts, vec!["Fetch", "Pick"]);
+    let fetched = run.steps[0].output.as_deref().unwrap();
+    assert!(fetched.contains("- Work: 2 unread"));
+    assert!(fetched.contains("was removed in Settings → Integrations → Email"));
+
+    assert!(h.llm.prompt(0).contains("Important means: bills"));
+    assert!(h.llm.prompt(0).contains("1. id: acct|m1"));
+
+    let result = result_of(&run);
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "the made-up id is dropped");
+    assert_eq!(items[0]["id"], "acct|m1");
+    assert_eq!(items[0]["why"], "A bill is due");
+    assert_eq!(items[0]["source"]["subject"], "Invoice due");
+    assert_eq!(items[0]["source"]["from"], "Ann <ann@example.com>");
+    assert_eq!(items[0]["source"]["messageId"], "m1");
+
+    let picked = run.steps[1].output.as_deref().unwrap();
+    assert!(picked.contains("- Invoice due — A bill is due"));
+    assert!(picked.contains("Ignored 1 id(s) the model made up."));
+}
+
+#[tokio::test]
+async fn a_pick_that_cannot_be_read_is_asked_again_and_then_fails_the_run() {
+    let h = harness(
+        vec![
+            Reply::Text("I think the first one matters.".into()),
+            Reply::Text("Still no JSON, sorry.".into()),
+        ],
+        0,
+    )
+    .await;
+    add_email_account(&h.db);
+    let job_id = digest_job(&h.db, "email_digest", json!({ "accountIds": ["acct"] }));
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(
+        run.status, "failed",
+        "an unreadable pick is not an empty one"
+    );
+    assert_eq!(run.error.as_deref(), Some("The reply has no JSON object."));
+    assert_eq!(run.steps[0].status, "succeeded");
+    assert_eq!(run.steps[1].status, "failed");
+    assert_eq!(h.llm.request_count(), 2);
+    assert!(h
+        .llm
+        .prompt(1)
+        .contains("Your last reply could not be used: The reply has no JSON object."));
+    assert!(run.result_json.is_none());
+}
+
+#[tokio::test]
+async fn an_email_digest_with_no_mail_asks_no_model() {
+    let h = harness(vec![], 0).await;
+    let job_id = digest_job(&h.db, "email_digest", json!({ "accountIds": [] }));
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded");
+    assert_eq!(run.steps[0].output.as_deref(), Some("No accounts to read."));
+    assert_eq!(
+        run.steps[1].output.as_deref(),
+        Some("No unread mail to pick from.")
+    );
+    assert_eq!(result_of(&run), json!({ "items": [] }));
+    assert_eq!(h.llm.request_count(), 0);
+}
+
+#[tokio::test]
+async fn news_digest_reads_feeds_through_the_web_service_and_shows_what_the_feed_said() {
+    // An item's id is the first 16 hex characters of SHA-256 over its feed's
+    // URL and its guid: the same from one fetch to the next, so the card can
+    // tell which headlines are new.
+    let id: String = Sha256::digest(format!("{FEED_URL}\ng-rust").as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let pick = json!({ "items": [{ "id": id, "summary": "Rust ships 2.0" }] });
+    let h = harness(vec![Reply::Text(pick.to_string())], 0).await;
+    let job_id = digest_job(
+        &h.db,
+        "news_digest",
+        json!({ "feeds": [FEED_URL, "https://down.example/rss"], "interests": "rust" }),
+    );
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let fetched = run.steps[0].output.as_deref().unwrap();
+    assert!(fetched.contains("- Example News: 2 items"));
+    assert!(fetched.contains("- Skipped https://down.example/rss: HTTP 503"));
+
+    let prompt = h.llm.prompt(0);
+    assert!(prompt.starts_with("Here are 2 news items."));
+    assert!(prompt.contains(&format!(
+        "id: {id}\n   Rust 2.0 released (Example News)\n   Big & fast"
+    )));
+    assert!(prompt.contains("Which of them match these interests: rust"));
+
+    let result = result_of(&run);
+    let items = result["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], id.as_str());
+    assert_eq!(items[0]["summary"], "Rust ships 2.0");
+    assert_eq!(items[0]["source"]["title"], "Rust 2.0 released");
+    assert_eq!(items[0]["source"]["link"], "https://news.example/rust");
+    assert_eq!(items[0]["source"]["source"], "Example News");
+    assert_eq!(items[0]["source"]["excerpt"], "Big & fast");
+    assert_eq!(
+        run.steps[1].output.as_deref(),
+        Some("- Rust 2.0 released — Rust ships 2.0")
+    );
+}
+
+#[tokio::test]
+async fn the_runner_refuses_every_type_it_does_not_own() {
+    let h = harness(vec![], 0).await;
+    for job_type in UNPORTED_JOB_TYPES {
+        let job_id = h.db.create_job(&job_input("Not here", job_type)).unwrap();
+        assert!(!h.runner.owns_job(job_id));
+        let err = h.runner.run_now(job_id, "manual").unwrap_err();
+        assert!(
+            err.contains("run in the Haruspex window"),
+            "{job_type}: {err}"
+        );
+        assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
+    }
+    for job_type in RUST_OWNED_JOB_TYPES {
+        let job_id = h.db.create_job(&job_input("Here", job_type)).unwrap();
+        assert!(h.runner.owns_job(job_id));
+    }
+    assert!(!h.runner.owns_job(9_999), "a job that is gone");
+    assert_eq!(h.llm.request_count(), 0);
+}
+
+#[tokio::test]
+async fn a_run_announces_queued_running_and_how_it_ended() {
+    let h = harness(vec![], 0).await;
+    let mut events = h.core.events.subscribe();
+    let job_id = research_job(&h.db, "Events", &[("One", false)]);
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    wait_for_run(&h.db, run_id).await;
+
+    let mut statuses = Vec::new();
+    while let Some(ev) = events.try_recv() {
+        if let CoreEvent::JobProgress {
+            run_id: id, status, ..
+        } = ev.event
+        {
+            if id == run_id && statuses.last() != Some(&status) {
+                statuses.push(status);
+            }
+        }
+    }
+    assert_eq!(statuses, vec!["queued", "running", "succeeded"]);
+    assert!(h.runner.list_active().is_empty());
+}
+
+#[tokio::test]
+async fn cancelling_a_run_marks_it_and_its_step_cancelled() {
+    let h = harness(vec![], 500).await;
+    let job_id = research_job(&h.db, "Slow", &[("One", false)]);
+
+    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(h.runner.list_active()[0].status, "running");
+    assert!(h.runner.cancel_run(run_id));
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "cancelled");
+    assert_eq!(run.steps[0].status, "cancelled");
+    assert!(!h.runner.cancel_run(run_id), "it is no longer active");
+}
+
+#[tokio::test]
+async fn one_at_a_time_never_overlaps_and_a_manual_run_jumps_a_scheduled_one() {
+    let h = harness(vec![], 80).await;
+    h.runner.set_serialize_all(true);
+    let first = research_job(&h.db, "First", &[("One", false)]);
+    let scheduled_job = research_job(&h.db, "Scheduled", &[("Two", false)]);
+    let manual = research_job(&h.db, "Manual", &[("Three", false)]);
+
+    let r1 = h.runner.run_now(first, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let r2 = h.runner.run_now(scheduled_job, "scheduled").unwrap();
+    let r3 = h.runner.run_now(manual, "manual").unwrap();
+    let queued: Vec<(i64, String, String)> = h
+        .runner
+        .list_active()
+        .into_iter()
+        .map(|r| (r.run_id, r.status, r.trigger))
+        .collect();
+    assert_eq!(
+        queued,
+        vec![
+            (r1, "running".to_string(), "manual".to_string()),
+            (r2, "queued".to_string(), "scheduled".to_string()),
+            (r3, "queued".to_string(), "manual".to_string()),
+        ]
+    );
+
+    let (run2, run3) = tokio::join!(wait_for_run(&h.db, r2), wait_for_run(&h.db, r3));
+    wait_for_run(&h.db, r1).await;
+
+    assert_eq!(h.llm.max_concurrent.load(Ordering::SeqCst), 1);
+    assert!(
+        run3.started_at.unwrap() <= run2.started_at.unwrap(),
+        "the run started by hand goes ahead of the scheduled one"
+    );
+}
+
+#[tokio::test]
+async fn two_runs_of_one_job_wait_for_each_other_but_other_jobs_do_not() {
+    let h = harness(vec![], 80).await;
+    let job = research_job(&h.db, "Same", &[("One", false)]);
+    let other = research_job(&h.db, "Other", &[("Two", false)]);
+
+    let a = h.runner.run_now(job, "manual").unwrap();
+    let b = h.runner.run_now(job, "manual").unwrap();
+    let c = h.runner.run_now(other, "manual").unwrap();
+    let (ra, rb, _) = tokio::join!(
+        wait_for_run(&h.db, a),
+        wait_for_run(&h.db, b),
+        wait_for_run(&h.db, c)
+    );
+
+    assert!(rb.started_at.unwrap() >= ra.finished_at.unwrap());
+    assert_eq!(h.llm.max_concurrent.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn the_scheduler_runs_due_jobs_it_owns_and_leaves_the_rest_for_the_window() {
+    let h = harness(vec![], 0).await;
+    let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
+    let interval = research_job(&h.db, "Interval", &[("One", false)]);
+    h.db.update_job(
+        interval,
+        &scheduled(
+            job_input("Interval", "research"),
+            "interval",
+            Some(r#"{"minutes":30}"#),
+            1_000,
+        ),
+    )
+    .unwrap();
+    let hourly = research_job(&h.db, "Hourly", &[("Two", false)]);
+    h.db.update_job(
+        hourly,
+        &scheduled(job_input("Hourly", "research"), "hourly", None, 1_000),
+    )
+    .unwrap();
+    let window_owned =
+        h.db.create_job(&scheduled(
+            job_input("Audit", "audit"),
+            "interval",
+            Some(r#"{"minutes":30}"#),
+            1_000,
+        ))
         .unwrap();
-    let j2 = db
-        .create_job(&make_job_input("Due 2", "research", Some(1000)))
-        .unwrap();
-    // Interactive-only job (guided_planning) must be skipped by the unattended scheduler.
-    let j_interactive = db
-        .create_job(&make_job_input(
-            "Interactive Plan",
-            "guided_planning",
-            Some(1000),
+    let not_due = research_job(&h.db, "Later", &[("Three", false)]);
+    h.db.update_job(
+        not_due,
+        &scheduled(
+            job_input("Later", "research"),
+            "hourly",
+            None,
+            9_000_000_000_000,
+        ),
+    )
+    .unwrap();
+
+    let now = 1_800_000_000_000;
+    assert_eq!(scheduler.tick_at(now), 2);
+
+    for job_id in [interval, hourly] {
+        let runs = h.db.list_job_runs(job_id).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].trigger, "scheduled");
+        assert_eq!(wait_for_run(&h.db, runs[0].id).await.status, "succeeded");
+    }
+    let next_interval = h.db.get_job(interval).unwrap().next_due_at.unwrap();
+    assert!(next_interval > now && next_interval <= now + 30 * 60_000);
+    assert_eq!(
+        h.db.get_job(hourly).unwrap().next_due_at,
+        Some((now / 3_600_000 + 1) * 3_600_000),
+        "an hourly job stays scheduled"
+    );
+    // The window's scheduler owns this one: untouched, and not run.
+    assert_eq!(h.db.get_job(window_owned).unwrap().next_due_at, Some(1_000));
+    assert!(h.db.list_job_runs(window_owned).unwrap().is_empty());
+    assert!(h.db.list_job_runs(not_due).unwrap().is_empty());
+
+    assert_eq!(scheduler.tick_at(now + 1), 0, "nothing is due twice");
+}
+
+#[tokio::test]
+async fn lean_mode_pauses_every_type_but_research() {
+    let h = harness(vec![], 0).await;
+    let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
+    put_section_value(&h.db, SettingsSection::Ui, &json!({ "leanMode": true })).unwrap();
+    let research = research_job(&h.db, "Research", &[("One", false)]);
+    h.db.update_job(
+        research,
+        &scheduled(job_input("Research", "research"), "hourly", None, 1_000),
+    )
+    .unwrap();
+    let news =
+        h.db.create_job(&scheduled(
+            job_input("News", "news_digest"),
+            "hourly",
+            None,
+            1_000,
         ))
         .unwrap();
 
-    let scheduler = Arc::new(JobScheduler::new(core.clone(), runner.clone()));
-    let enqueued = scheduler.tick_at(2000);
-    assert_eq!(enqueued, 2);
+    assert_eq!(scheduler.tick_at(1_800_000_000_000), 1);
 
-    // Wait for both runs to finish.
-    let r1 = db.list_job_runs(j1).unwrap()[0].id;
-    let r2 = db.list_job_runs(j2).unwrap()[0].id;
-    assert_eq!(wait_for_run_done(&db, r1).await, "succeeded");
-    assert_eq!(wait_for_run_done(&db, r2).await, "succeeded");
-    assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
-    assert!(db.list_job_runs(j_interactive).unwrap().is_empty());
+    assert_eq!(h.db.list_job_runs(research).unwrap().len(), 1);
+    assert!(h.db.list_job_runs(news).unwrap().is_empty());
+    assert!(
+        h.db.get_job(news).unwrap().next_due_at.unwrap() > 1_000,
+        "a skipped run still moves the job's due time on"
+    );
+    assert_eq!(
+        h.runner.run_now(news, "manual").unwrap_err(),
+        "Lean mode pauses this job type."
+    );
+    let run_id = h.db.list_job_runs(research).unwrap()[0].id;
+    wait_for_run(&h.db, run_id).await;
+}
 
-    // Next due time was stepped forward past 2000.
-    let updated_j1 = db.get_job(j1).unwrap();
-    assert!(updated_j1.next_due_at.unwrap() > 2000);
+#[tokio::test]
+async fn with_the_home_tab_off_only_a_cards_own_job_is_skipped() {
+    let h = harness(vec![], 0).await;
+    let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
+    put_section_value(&h.db, SettingsSection::Ui, &json!({ "homeTab": false })).unwrap();
+    let news_job = |name: &str| {
+        h.db.create_job(&scheduled(
+            job_input(name, "news_digest"),
+            "hourly",
+            None,
+            1_000,
+        ))
+        .unwrap()
+    };
+    let card_made = news_job("Made by a card");
+    let card_given = news_job("Given to a card");
+    let pinned = news_job("Pinned");
+    let no_card = news_job("No card");
+    h.db.create_home_card("c1", "news", Some(card_made), "normal", "{}")
+        .unwrap();
+    h.db.create_home_card(
+        "c2",
+        "news",
+        Some(card_given),
+        "normal",
+        r#"{"existingJob":true}"#,
+    )
+    .unwrap();
+    h.db.create_home_card("c3", "pinned_job", Some(pinned), "normal", "{}")
+        .unwrap();
+
+    assert_eq!(scheduler.tick_at(1_800_000_000_000), 3);
+
+    assert!(h.db.list_job_runs(card_made).unwrap().is_empty());
+    for job_id in [card_given, pinned, no_card] {
+        let runs = h.db.list_job_runs(job_id).unwrap();
+        assert_eq!(runs.len(), 1);
+        wait_for_run(&h.db, runs[0].id).await;
+    }
+    // Run now still runs a paused card's job.
+    let run_id = h.runner.run_now(card_made, "manual").unwrap();
+    wait_for_run(&h.db, run_id).await;
 }

@@ -1,7 +1,10 @@
-//! `github_requests` unattended pipeline: loads tracked GitHub issue/PR requests
-//! from SQLite (`db::github_requests`), inspects configured repos via GitHub
-//! MCP / workspace code tools, triages actionable items, and writes a structured
-//! triage report artefact.
+//! `github_requests`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/github-requests/` (#1541): the desktop window
+//! runs this job type. This module never talks to GitHub: it does not poll
+//! issues, parse `/haruspex` commands, claim a request, investigate, open a
+//! worktree, push or open a pull request. It only asks the model to triage
+//! the request rows the desktop pipeline already stored, and does nothing
+//! when there are none.
 
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
 use crate::jobs::pipelines::PipelineContext;
@@ -27,22 +30,39 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
 
     let mut tracked_lines = Vec::new();
     let mut items = Vec::new();
-    if let Ok(rows) = ctx.core.db.github_requests_open(ctx.job.id) {
-        for r in rows.iter().take(50) {
-            tracked_lines.push(format!(
-                "- {}#{} [{}] /{} — {} ({})",
-                r.repo, r.issue_number, r.state, r.verb, r.notes, r.comment_url
-            ));
-            items.push(JobOutputItem {
-                title: format!("{}#{} [{}] /{}", r.repo, r.issue_number, r.state, r.verb),
-                url: Some(r.comment_url.clone()),
-                summary: r
-                    .pr_url
-                    .clone()
-                    .or_else(|| r.reason.clone())
-                    .unwrap_or_else(|| r.state.clone()),
-            });
-        }
+    for r in ctx
+        .core
+        .db
+        .github_requests_open(ctx.job.id)?
+        .iter()
+        .take(50)
+    {
+        tracked_lines.push(format!(
+            "- {}#{} [{}] /{} — {} ({})",
+            r.repo, r.issue_number, r.state, r.verb, r.notes, r.comment_url
+        ));
+        items.push(JobOutputItem {
+            title: format!("{}#{} [{}] /{}", r.repo, r.issue_number, r.state, r.verb),
+            url: Some(r.comment_url.clone()),
+            summary: r
+                .pr_url
+                .clone()
+                .or_else(|| r.reason.clone())
+                .unwrap_or_else(|| r.state.clone()),
+        });
+    }
+    // With nothing stored there is nothing real to triage, and a model asked
+    // anyway would make requests up.
+    if tracked_lines.is_empty() {
+        let summary = "No open GitHub requests.".to_string();
+        return Ok(JobRunOutput {
+            kind: "github_requests".into(),
+            title: ctx.job.name.clone(),
+            summary: summary.clone(),
+            markdown: summary,
+            items: Vec::new(),
+            notebook_id: None,
+        });
     }
 
     let target_repos = if !repos.is_empty() {
@@ -57,25 +77,13 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         "Triage GitHub issues, pull requests, and tracked requests for '{}' ({target_repos}).\n",
         ctx.job.name
     );
-    if !tracked_lines.is_empty() {
-        prompt.push_str("\nTracked SQLite GitHub requests:\n");
-        prompt.push_str(&tracked_lines.join("\n"));
-        prompt.push('\n');
-    } else {
-        prompt.push_str("\nNo pending rows in local github_requests table yet; inspect repository state and any connected GitHub MCP tools to identify open items.\n");
-    }
-    prompt.push_str("\nInspect relevant code files if a workspace is attached, classify each item (urgent / needs-review / actionable-fix / blocked), and output a prioritized markdown triage report.");
+    prompt.push_str("\nTracked GitHub requests:\n");
+    prompt.push_str(&tracked_lines.join("\n"));
+    prompt.push_str("\n\nInspect relevant code files if a workspace is attached, classify each item (urgent / needs-review / actionable-fix / blocked), and output a prioritized markdown triage report. Report only on the requests listed above.");
 
-    ctx.emit_progress("Analyzing GitHub issues and PRs");
-    let system = "You are Haruspex running an unattended GitHub Requests triage & resolution job. Use available GitHub MCP tools and read-only codebase tools (`code_grep`, `code_glob`, `fs_read_text`, `search_code`) to ground every recommendation in real issues and code.";
+    ctx.emit_progress("Triaging tracked GitHub requests");
+    let system = "You are Haruspex triaging the GitHub requests listed in the message. Use the read-only codebase tools (`code_grep`, `code_glob`, `fs_read_text`, `search_code`) to ground every recommendation in real code. Never invent an issue or pull request.";
     let answer = ctx.run_turn("github", system, prompt, 10).await?;
-
-    // Write triage report artefact if a workspace is configured.
-    if let Some(wd) = &ctx.workdir {
-        if let Ok(dest) = crate::tools::native::fs::resolve_path("GITHUB_TRIAGE.md", Some(wd)) {
-            let _ = std::fs::write(&dest, &answer);
-        }
-    }
 
     let summary = answer
         .lines()

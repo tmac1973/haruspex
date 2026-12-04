@@ -1,8 +1,11 @@
-//! `asset_generation` multi-stage pipeline:
-//! 1. Derive structured JSON asset manifest (anchor + per-asset prompts)
-//! 2. Invoke native headless `generate_image` tool for the anchor & every entry
-//!    (runs directly over HTTP in tray/headless mode without requiring a WebView)
-//! 3. Persist real `assets_manifest.json` + generated image artefacts in workspace
+//! `asset_generation`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/asset-generation/` (#1541): the desktop window
+//! runs this job type. It has no style-anchor image, review or hand-off:
+//! 1. One model turn derives a JSON list of assets (name and prompt).
+//! 2. `generate_image` runs for each entry.
+//! 3. `assets_manifest.json` records what was asked for and what came back.
+//!
+//! A run that generated no image fails.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,6 +68,9 @@ fn sanitize_stem(name: &str) -> String {
 }
 
 pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
+    let Some(workdir) = ctx.workdir.clone() else {
+        return Err("Asset generation needs a working folder to save the images in.".into());
+    };
     let cfg = ctx.type_config();
     let brief = cfg
         .get("brief")
@@ -99,12 +105,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         entries = parse_entries_from_text(&spec_reply);
     }
     if entries.is_empty() {
-        entries.push(AssetEntry {
-            name: "anchor".into(),
-            prompt: brief.clone(),
-            width: Some(1024),
-            height: Some(1024),
-        });
+        return Err("The model returned no asset list to generate from.".into());
     }
 
     let tool_ctx = ctx.tool_exec_ctx("generate");
@@ -113,9 +114,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     let mut generated_ok = 0usize;
 
     for (idx, entry) in entries.iter().take(12).enumerate() {
-        if ctx.cancel.is_cancelled() {
-            return Err("Asset generation cancelled".into());
-        }
+        ctx.check_cancelled()?;
         ctx.emit_progress(format!(
             "Asset generation: rendering '{}' ({}/{})",
             entry.name,
@@ -138,42 +137,63 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             .tools
             .execute("generate_image", gen_args, &tool_ctx)
             .await;
-        if !out.is_error {
+        // An asset counts once its file is in the folder, not when the tool
+        // says it went well.
+        let on_disk = crate::tools::native::fs::resolve_path(&rel_path, Some(&workdir))
+            .is_ok_and(|p| p.is_file());
+        let detail = match (out.is_error, on_disk) {
+            (true, _) => out.content,
+            (false, true) => format!("Generated `{rel_path}`"),
+            (false, false) => format!("The image was made but not saved to `{rel_path}`."),
+        };
+        let ok = !out.is_error && on_disk;
+        if ok {
             generated_ok += 1;
         }
         results_json.push(json!({
             "name": entry.name,
             "path": rel_path,
             "prompt": entry.prompt,
-            "ok": !out.is_error,
-            "detail": out.content,
+            "ok": ok,
+            "detail": detail,
         }));
         items.push(JobOutputItem {
             title: entry.name.clone(),
             url: None,
-            summary: if out.is_error {
-                format!("Failed: {}", out.content)
+            summary: if ok {
+                detail
             } else {
-                format!("Generated `{rel_path}`")
+                format!("Failed: {detail}")
             },
         });
     }
 
-    if let Some(wd) = &ctx.workdir {
-        if let Ok(base) = crate::tools::native::fs::resolve_path(output_dir, Some(wd)) {
-            let _ = std::fs::create_dir_all(&base);
-            let manifest = json!({
-                "job": ctx.job.name,
-                "brief": brief,
-                "generated": generated_ok,
-                "total": results_json.len(),
-                "assets": results_json,
-            });
-            let _ = std::fs::write(
+    let base = crate::tools::native::fs::resolve_path(output_dir, Some(&workdir))?;
+    let manifest = json!({
+        "job": ctx.job.name,
+        "brief": brief,
+        "generated": generated_ok,
+        "total": results_json.len(),
+        "assets": results_json,
+    });
+    std::fs::create_dir_all(&base)
+        .and_then(|()| {
+            std::fs::write(
                 base.join("assets_manifest.json"),
                 serde_json::to_string_pretty(&manifest).unwrap_or_default(),
-            );
-        }
+            )
+        })
+        .map_err(|e| format!("assets_manifest.json was not saved: {e}"))?;
+
+    if generated_ok == 0 {
+        let why = results_json
+            .first()
+            .and_then(|r| r["detail"].as_str())
+            .unwrap_or("no image backend answered");
+        return Err(format!(
+            "No image was generated (0 of {}): {why}",
+            results_json.len()
+        ));
     }
 
     let mut md = format!(

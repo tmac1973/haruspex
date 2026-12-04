@@ -1,9 +1,12 @@
-//! `guided_planning` multi-stage pipeline:
-//! 1. Interactive requirements interview via `InteractionDelegate::ask_user`
-//!    (supporting multi-round Q&A + persisted `planning_state` resume)
-//! 2. Dependency-ordered plan drafting (`overview.md` + `phase-XX.md` artefacts)
-//! 3. Tier-aware verification gate (`MAX_VERIFY_ROUNDS = 2` on `medium`, `5` on `small-lean`)
-//! 4. Real markdown plan files written to `<workdir>/<plan_dir>/`
+//! `guided_planning`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/guided-planning/` (#1541): the desktop window
+//! runs this job type. The interview here is three fixed questions, not the
+//! model's own, and there is no checkpoint, resume or hand-off to coding:
+//! 1. Up to three questions through `InteractionDelegate::ask_user`.
+//! 2. One turn drafts a phased plan.
+//! 3. A check turn must answer exactly `VERIFIED`, within 2 rounds (5 on a
+//!    lean model), or the run fails.
+//! 4. `overview.md` and a file per phase are written to `<workdir>/<plan_dir>/`.
 
 use crate::inference::ModelCapabilityTier;
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
@@ -18,6 +21,15 @@ pub fn max_verify_rounds_for_tier(tier: ModelCapabilityTier) -> u32 {
         ModelCapabilityTier::Medium => MAX_VERIFY_ROUNDS_MEDIUM,
         ModelCapabilityTier::SmallLean => MAX_VERIFY_ROUNDS_LEAN,
     }
+}
+
+/// Whether a check turn's reply is the word `VERIFIED` and nothing else. A
+/// corrected plan that only mentions the word is not a pass.
+fn is_verified_reply(reply: &str) -> bool {
+    reply
+        .trim()
+        .trim_matches(|c: char| c == '`' || c == '*' || c == '.')
+        .eq_ignore_ascii_case("VERIFIED")
 }
 
 fn split_phases(plan_md: &str) -> Vec<(String, String)> {
@@ -119,7 +131,9 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
 
     // Stage 2: Tier-aware verification gate.
     let max_rounds = max_verify_rounds_for_tier(ctx.descriptor.capability_tier);
+    let mut verified = false;
     for round in 1..=max_rounds {
+        ctx.check_cancelled()?;
         ctx.emit_progress(format!(
             "Guided planning: verification round {round}/{max_rounds}"
         ));
@@ -133,10 +147,16 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
                 4,
             )
             .await?;
-        if check.trim().eq_ignore_ascii_case("VERIFIED") || check.contains("VERIFIED") {
+        if is_verified_reply(&check) {
+            verified = true;
             break;
         }
         plan = check;
+    }
+    if !verified {
+        return Err(format!(
+            "The plan was not verified after {max_rounds} check(s)."
+        ));
     }
 
     // Stage 3: Write real plan artefacts to `<workdir>/<plan_dir>/`.
@@ -206,6 +226,16 @@ mod tests {
             max_verify_rounds_for_tier(ModelCapabilityTier::SmallLean),
             5
         );
+    }
+
+    #[test]
+    fn only_the_bare_word_verifies_a_plan() {
+        assert!(is_verified_reply("VERIFIED"));
+        assert!(is_verified_reply("  `verified`.\n"));
+        assert!(!is_verified_reply(
+            "# Plan\nNot yet VERIFIED: phase 2 lacks tests."
+        ));
+        assert!(!is_verified_reply("UNVERIFIED"));
     }
 
     #[test]

@@ -1,9 +1,16 @@
-//! All 13 job pipelines ported to `haruspex-core` (8 unattended + 5 heavy multi-stage).
+//! Job pipelines that run in `haruspex-core`, with no WebView.
+//!
+//! Only the types in [`RUST_OWNED_JOB_TYPES`] run here in the app: their Rust
+//! pipeline does what the TypeScript one did. Every other type runs in the
+//! desktop window's TypeScript runner (`src/lib/agent/jobs/`). The modules in
+//! [`UNPORTED_JOB_TYPES`] are ports in progress (#1541): they are reachable
+//! only from tests that opt in with `JobRunner::set_allow_unported`.
 
 pub mod asset_generation;
 pub mod audit;
 pub mod autonomous_coding;
 pub mod camera_digest;
+pub mod card_result;
 pub mod email_digest;
 pub mod email_research;
 pub mod github_requests;
@@ -15,26 +22,33 @@ pub mod notebook_refresh;
 pub mod research;
 pub mod video_sequence;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::AgentTurnConfig;
+use crate::agent::{AgentTurnConfig, AgentTurnResult};
 use crate::core::HaruspexCore;
-use crate::db::JobWithSteps;
+use crate::db::{JobWithSteps, StepStats};
 use crate::events::CoreEvent;
 use crate::inference::BackendDescriptor;
 use crate::jobs::output::JobRunOutput;
-use crate::tools::{InteractionDelegate, ToolModeProfile};
+use crate::settings::{get_section_value, SettingsSection};
+use crate::time_util::now_ms;
+use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolModeProfile};
 
-/// All 13 job types executed by the Rust job runner.
-pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
-    "research",
-    "email_digest",
+/// The job types the Rust runner owns. `src/lib/agent/jobs/rustBridge.ts`
+/// holds the same list, and `scripts/check-constants.mjs` fails when the two
+/// differ. Add a type here only when its pipeline matches the TypeScript one.
+pub const RUST_OWNED_JOB_TYPES: &[&str] = &["research", "email_digest", "news_digest"];
+
+/// Types with a Rust pipeline in this tree that is not at parity (#1541).
+/// The desktop window's TypeScript runner runs them.
+pub const UNPORTED_JOB_TYPES: &[&str] = &[
     "email_research",
-    "news_digest",
     "camera_digest",
     "github_requests",
     "notebook_refresh",
@@ -46,14 +60,125 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "video_sequence",
 ];
 
-/// Interactive-only job types that open with a Q&A interview and must not fire unattended on a schedule.
-pub fn supports_unattended_schedule(job_type: &str) -> bool {
-    is_rust_owned_job_type(job_type) && job_type != "guided_planning"
-}
-
 pub fn is_rust_owned_job_type(job_type: &str) -> bool {
     RUST_OWNED_JOB_TYPES.contains(&job_type)
 }
+
+/// The step rows a run of `job` starts with, in order. `Err` when the job
+/// can't run as it stands.
+pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
+    match job.job_type.as_str() {
+        "research" => {
+            if job.steps.is_empty() {
+                return Err("This job has no steps.".into());
+            }
+            Ok(job.steps.iter().map(|s| s.prompt.clone()).collect())
+        }
+        "email_digest" | "news_digest" => Ok(vec!["Fetch".into(), "Pick".into()]),
+        "audit" => Ok(audit::plan_step_prompts(job)),
+        _ if job.steps.is_empty() => Ok(vec![format!("Run {} job", job.job_type)]),
+        _ => Ok(job.steps.iter().map(|s| s.prompt.clone()).collect()),
+    }
+}
+
+/// What a pipeline hands back to the runner when it ends without an error.
+#[derive(Debug, Default)]
+pub struct PipelineOutcome {
+    /// The JSON stored as the run's result; `None` for a type that stores none.
+    pub result: Option<Value>,
+    /// Step 0's output, for a pipeline that did not mark its own steps.
+    pub fallback_step_output: Option<String>,
+}
+
+impl PipelineOutcome {
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    pub fn with_result(result: Value) -> Self {
+        Self {
+            result: Some(result),
+            fallback_step_output: None,
+        }
+    }
+}
+
+impl From<JobRunOutput> for PipelineOutcome {
+    fn from(output: JobRunOutput) -> Self {
+        let step_output = if output.markdown.trim().is_empty() {
+            output.summary.clone()
+        } else {
+            output.markdown.clone()
+        };
+        Self {
+            result: serde_json::to_value(&output).ok(),
+            fallback_step_output: Some(step_output),
+        }
+    }
+}
+
+/// Which tools a job turn is offered.
+pub enum TurnTools<'a> {
+    /// Everything the Job profile offers.
+    Profile,
+    /// Only these, of what the Job profile offers.
+    Only(&'a [&'a str]),
+    /// None.
+    None,
+}
+
+/// Tool rounds a job turn takes when its pipeline names no limit.
+pub const DEFAULT_TURN_ITERATIONS: u32 = 10;
+
+/// One model turn of a job run. See [`PipelineContext::run`].
+pub struct TurnSpec<'a> {
+    pub step_tag: &'a str,
+    pub system_prompt: String,
+    pub user_prompt: String,
+    pub max_iterations: u32,
+    pub tools: TurnTools<'a>,
+    /// Schemas offered on top of `tools` that no registry tool backs.
+    pub extra_tools: Vec<ToolDefinition>,
+    pub force_final_tool: Option<String>,
+    /// `Some(false)` turns reasoning off whatever the job says. `None` takes
+    /// the job's choice, and Settings → Inference when the job inherits.
+    pub thinking: Option<bool>,
+}
+
+impl<'a> TurnSpec<'a> {
+    pub fn new(
+        step_tag: &'a str,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+    ) -> Self {
+        Self {
+            step_tag,
+            system_prompt: system_prompt.into(),
+            user_prompt: user_prompt.into(),
+            max_iterations: DEFAULT_TURN_ITERATIONS,
+            tools: TurnTools::Profile,
+            extra_tools: Vec::new(),
+            force_final_tool: None,
+            thinking: None,
+        }
+    }
+}
+
+/// The spec of a turn whose reply is read as data: no tools, one call, no reasoning.
+pub fn toolless_spec<'a>(
+    step_tag: &'a str,
+    system_prompt: impl Into<String>,
+    user_prompt: impl Into<String>,
+) -> TurnSpec<'a> {
+    let mut spec = TurnSpec::new(step_tag, system_prompt, user_prompt);
+    spec.max_iterations = 1;
+    spec.tools = TurnTools::None;
+    spec.thinking = Some(false);
+    spec
+}
+
+/// The error a pipeline returns when its run was cancelled.
+pub const CANCELLED: &str = "Cancelled";
 
 /// Execution context passed to every Rust job pipeline.
 pub struct PipelineContext {
@@ -65,9 +190,37 @@ pub struct PipelineContext {
     pub interaction: Arc<dyn InteractionDelegate>,
     pub write_guard: Arc<crate::code::CodeWriteGuard>,
     pub cancel: CancellationToken,
+    /// The step in flight, for the runner to close when the pipeline fails.
+    live_step: AtomicI64,
+    /// Whether the pipeline marked any step itself.
+    steps_marked: AtomicBool,
 }
 
 impl PipelineContext {
+    pub fn new(
+        core: Arc<HaruspexCore>,
+        job: JobWithSteps,
+        run_id: i64,
+        descriptor: BackendDescriptor,
+        interaction: Arc<dyn InteractionDelegate>,
+        write_guard: Arc<crate::code::CodeWriteGuard>,
+        cancel: CancellationToken,
+    ) -> Self {
+        let workdir = (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir));
+        Self {
+            core,
+            job,
+            run_id,
+            descriptor,
+            workdir,
+            interaction,
+            write_guard,
+            cancel,
+            live_step: AtomicI64::new(0),
+            steps_marked: AtomicBool::new(false),
+        }
+    }
+
     pub fn type_config(&self) -> Value {
         self.job
             .type_config
@@ -85,15 +238,73 @@ impl PipelineContext {
         });
     }
 
-    /// Execute an ephemeral agent turn scoped to this job run using `self.interaction`
-    /// (`HeadlessInteractionDelegate`), `self.descriptor`, and `self.cancel`.
-    pub async fn run_turn(
+    /// `Err` once the run was cancelled, for a pipeline to return between stages.
+    pub fn check_cancelled(&self) -> Result<(), String> {
+        if self.cancel.is_cancelled() {
+            Err(CANCELLED.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The step the pipeline last started.
+    pub fn live_step(&self) -> i64 {
+        self.live_step.load(Ordering::SeqCst)
+    }
+
+    /// Whether the pipeline marked its own steps. When it did not, the runner
+    /// closes step 0 for it.
+    pub fn steps_marked(&self) -> bool {
+        self.steps_marked.load(Ordering::SeqCst)
+    }
+
+    /// Mark step `ordering` running, with the prompt it runs.
+    pub fn start_step(&self, ordering: i64, prompt_rendered: &str) {
+        self.live_step.store(ordering, Ordering::SeqCst);
+        self.steps_marked.store(true, Ordering::SeqCst);
+        if let Err(e) =
+            self.core
+                .db
+                .mark_run_step_started(self.run_id, ordering, now_ms(), prompt_rendered)
+        {
+            log::warn!(
+                "jobs: run {} step {ordering} start not saved: {e}",
+                self.run_id
+            );
+        }
+    }
+
+    /// Mark step `ordering` succeeded, with its output and what it spent.
+    pub fn finish_step(&self, ordering: i64, output: &str, stats: Option<&StepStats>) {
+        self.close_step(ordering, "succeeded", Some(output), None, stats);
+    }
+
+    /// Close step `ordering` in `status`: `succeeded`, `failed` or `cancelled`.
+    pub fn close_step(
         &self,
-        step_tag: &str,
-        system_prompt: impl Into<String>,
-        user_prompt: impl Into<String>,
-        max_iterations: u32,
-    ) -> Result<String, String> {
+        ordering: i64,
+        status: &str,
+        output: Option<&str>,
+        error: Option<&str>,
+        stats: Option<&StepStats>,
+    ) {
+        if let Err(e) = self.core.db.mark_run_step_finished(
+            self.run_id,
+            ordering,
+            status,
+            output,
+            error,
+            now_ms(),
+            stats,
+        ) {
+            log::warn!(
+                "jobs: run {} step {ordering} end not saved: {e}",
+                self.run_id
+            );
+        }
+    }
+
+    fn turn_config(&self, step_tag: &str) -> AgentTurnConfig {
         let mut cfg = AgentTurnConfig::new(
             format!("job-{}-run-{}", self.job.id, self.run_id),
             format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
@@ -101,23 +312,77 @@ impl PipelineContext {
         );
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
-        cfg.max_iterations = max_iterations;
+        let inference = get_section_value(&self.core.db, SettingsSection::Inference)
+            .ok()
+            .flatten();
+        let policy = reasoning_policy(self.job.model_advanced.as_deref(), inference.as_ref());
+        if let Some(on) = policy.thinking {
+            cfg.thinking_enabled = on;
+        }
+        if let Some(effort) = policy.effort {
+            cfg.reasoning_effort = effort;
+        }
+        cfg
+    }
+
+    fn offered(&self, allow: Option<&[&str]>) -> Vec<ToolDefinition> {
+        let policy = crate::tools::ToolPolicy {
+            tier: self.descriptor.capability_tier,
+            profile: ToolModeProfile::Job,
+            allowlist: allow.map(|names| names.iter().map(|s| (*s).to_string()).collect()),
+            loaded_families: HashSet::new(),
+            external_available: self.core.external_delegate().is_some(),
+        };
+        self.core.tools.offered_definitions(&policy)
+    }
+
+    /// Run one model turn of this job run: on the job's model, in its working
+    /// folder, with its reasoning choice and this run's delegate and cancel token.
+    pub async fn run(&self, spec: TurnSpec<'_>) -> Result<AgentTurnResult, String> {
+        let mut cfg = self.turn_config(spec.step_tag);
+        cfg.max_iterations = spec.max_iterations;
+        cfg.force_final_tool = spec.force_final_tool;
+        if spec.thinking == Some(false) {
+            cfg.thinking_enabled = false;
+        }
+        let base = match spec.tools {
+            TurnTools::Profile if spec.extra_tools.is_empty() => None,
+            TurnTools::Profile => Some(self.offered(None)),
+            TurnTools::Only(names) => Some(self.offered(Some(names))),
+            TurnTools::None => Some(Vec::new()),
+        };
+        cfg.override_tools = base.map(|mut defs| {
+            defs.extend(spec.extra_tools);
+            defs
+        });
 
         self.core
             .run_ephemeral(
                 cfg,
-                system_prompt,
-                user_prompt,
+                spec.system_prompt,
+                spec.user_prompt,
                 self.interaction.clone(),
                 None,
                 self.cancel.clone(),
             )
             .await
-            .map(|r| r.final_answer)
             .map_err(|e| e.to_string())
     }
 
-    /// Execute an ephemeral agent turn scoped to a specific allowlist of tool names.
+    /// A turn with everything the Job profile offers; its final answer.
+    pub async fn run_turn(
+        &self,
+        step_tag: &str,
+        system_prompt: impl Into<String>,
+        user_prompt: impl Into<String>,
+        max_iterations: u32,
+    ) -> Result<String, String> {
+        let mut spec = TurnSpec::new(step_tag, system_prompt, user_prompt);
+        spec.max_iterations = max_iterations;
+        self.run(spec).await.map(|r| r.final_answer)
+    }
+
+    /// A turn offered only `tool_names`; its final answer.
     pub async fn run_turn_with_tools(
         &self,
         step_tag: &str,
@@ -126,138 +391,28 @@ impl PipelineContext {
         max_iterations: u32,
         tool_names: &[&str],
     ) -> Result<String, String> {
-        let mut cfg = AgentTurnConfig::new(
-            format!("job-{}-run-{}", self.job.id, self.run_id),
-            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
-            self.descriptor.clone(),
-        );
-        cfg.profile = ToolModeProfile::Job;
-        cfg.workdir = self.workdir.clone();
-        cfg.max_iterations = max_iterations;
-        let allow: std::collections::HashSet<String> =
-            tool_names.iter().map(|s| (*s).to_string()).collect();
-        let policy = crate::tools::ToolPolicy {
-            tier: self.descriptor.capability_tier,
-            profile: ToolModeProfile::Job,
-            allowlist: Some(allow),
-            loaded_families: std::collections::HashSet::new(),
-            external_available: false,
-        };
-        cfg.override_tools = Some(self.core.tools.offered_definitions(&policy));
-
-        self.core
-            .run_ephemeral(
-                cfg,
-                system_prompt,
-                user_prompt,
-                self.interaction.clone(),
-                None,
-                self.cancel.clone(),
-            )
-            .await
-            .map(|r| r.final_answer)
-            .map_err(|e| e.to_string())
+        let mut spec = TurnSpec::new(step_tag, system_prompt, user_prompt);
+        spec.max_iterations = max_iterations;
+        spec.tools = TurnTools::Only(tool_names);
+        self.run(spec).await.map(|r| r.final_answer)
     }
 
-    /// Execute a single tool-less turn (used by JSON pickers like `email_digest` and `news_digest`).
+    /// One model call with no tools and reasoning off; its final answer.
     pub async fn run_toolless_turn(
         &self,
         step_tag: &str,
         system_prompt: impl Into<String>,
         user_prompt: impl Into<String>,
     ) -> Result<String, String> {
-        let mut cfg = AgentTurnConfig::new(
-            format!("job-{}-run-{}", self.job.id, self.run_id),
-            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
-            self.descriptor.clone(),
-        );
-        cfg.profile = ToolModeProfile::Job;
-        cfg.workdir = self.workdir.clone();
-        cfg.max_iterations = 1;
-        cfg.thinking_enabled = false;
-        cfg.override_tools = Some(Vec::new());
-
-        self.core
-            .run_ephemeral(
-                cfg,
-                system_prompt,
-                user_prompt,
-                self.interaction.clone(),
-                None,
-                self.cancel.clone(),
-            )
+        self.run(toolless_spec(step_tag, system_prompt, user_prompt))
             .await
             .map(|r| r.final_answer)
-            .map_err(|e| e.to_string())
     }
 
-    /// Execute an ephemeral agent turn returning the full [`crate::agent::AgentTurnResult`]
-    /// (including `iterations`, `usage`, and `messages`) with optional tool allowlist,
-    /// extra tool schemas, and `force_final_tool`.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn run_turn_detailed(
-        &self,
-        step_tag: &str,
-        system_prompt: impl Into<String>,
-        user_prompt: impl Into<String>,
-        max_iterations: u32,
-        tool_names: Option<&[&str]>,
-        extra_tools: Vec<crate::tools::ToolDefinition>,
-        force_final_tool: Option<String>,
-    ) -> Result<crate::agent::AgentTurnResult, String> {
-        let mut cfg = AgentTurnConfig::new(
-            format!("job-{}-run-{}", self.job.id, self.run_id),
-            format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
-            self.descriptor.clone(),
-        );
-        cfg.profile = ToolModeProfile::Job;
-        cfg.workdir = self.workdir.clone();
-        cfg.max_iterations = max_iterations;
-        cfg.force_final_tool = force_final_tool;
-        if let Some(names) = tool_names {
-            let allow: std::collections::HashSet<String> =
-                names.iter().map(|s| (*s).to_string()).collect();
-            let policy = crate::tools::ToolPolicy {
-                tier: self.descriptor.capability_tier,
-                profile: ToolModeProfile::Job,
-                allowlist: Some(allow),
-                loaded_families: std::collections::HashSet::new(),
-                external_available: self.core.external_delegate().is_some(),
-            };
-            let mut defs = self.core.tools.offered_definitions(&policy);
-            defs.extend(extra_tools);
-            cfg.override_tools = Some(defs);
-        } else if !extra_tools.is_empty() {
-            let policy = crate::tools::ToolPolicy {
-                tier: self.descriptor.capability_tier,
-                profile: ToolModeProfile::Job,
-                allowlist: None,
-                loaded_families: std::collections::HashSet::new(),
-                external_available: self.core.external_delegate().is_some(),
-            };
-            let mut defs = self.core.tools.offered_definitions(&policy);
-            defs.extend(extra_tools);
-            cfg.override_tools = Some(defs);
-        }
-
-        self.core
-            .run_ephemeral(
-                cfg,
-                system_prompt,
-                user_prompt,
-                self.interaction.clone(),
-                self.core.external_delegate(),
-                self.cancel.clone(),
-            )
-            .await
-            .map_err(|e| e.to_string())
-    }
-
-    /// Build a [`crate::tools::ToolExecContext`] scoped to this pipeline run so
-    /// pipelines can invoke native tools (e.g. `generate_image`, `generate_video`,
-    /// `run_python`, `fs_write_text`) directly and headlessly.
-    pub fn tool_exec_ctx(&self, step_tag: &str) -> crate::tools::ToolExecContext {
-        crate::tools::ToolExecContext {
+    /// A [`ToolExecContext`] for this run, for a pipeline that calls a tool
+    /// itself rather than through a model turn.
+    pub fn tool_exec_ctx(&self, step_tag: &str) -> ToolExecContext {
+        ToolExecContext {
             session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
             profile: ToolModeProfile::Job,
@@ -274,11 +429,52 @@ impl PipelineContext {
     }
 }
 
-/// Convert an [`crate::agent::AgentTurnResult`] + elapsed ms into persisted [`crate::db::StepStats`].
-pub fn step_stats_from_turn(
-    res: &crate::agent::AgentTurnResult,
-    total_ms: i64,
-) -> crate::db::StepStats {
+/// A job's reasoning choice for its turns.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReasoningPolicy {
+    /// `None` leaves the turn's default.
+    pub thinking: Option<bool>,
+    pub effort: Option<String>,
+}
+
+/// Resolve a job's `model_advanced` JSON against Settings → Inference: the
+/// job's own choice where it made one, the global setting where it inherits.
+/// Mirrors `jobTurnPolicy` and `runEnvironment` in `runner.svelte.ts`.
+pub fn reasoning_policy(
+    model_advanced: Option<&str>,
+    inference: Option<&Value>,
+) -> ReasoningPolicy {
+    let advanced: Value = model_advanced
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let reasoning = advanced.get("reasoning");
+    // An older row stores the mode alone, as a string.
+    let mode = reasoning
+        .and_then(|r| r.as_str().or_else(|| r.get("mode").and_then(Value::as_str)))
+        .unwrap_or("inherit");
+    let job_effort = reasoning
+        .and_then(|r| r.get("effort"))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let setting = |key: &str| inference.and_then(|v| v.get(key));
+    ReasoningPolicy {
+        thinking: match mode {
+            "on" => Some(true),
+            "off" => Some(false),
+            _ => setting("thinkingEnabled").and_then(Value::as_bool),
+        },
+        effort: job_effort
+            .or_else(|| {
+                setting("reasoningEffort")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .map(String::from),
+    }
+}
+
+/// What one turn spent, as a step's stored stats.
+pub fn step_stats_from_turn(res: &AgentTurnResult, total_ms: i64) -> StepStats {
     let prompt = res
         .last_usage
         .as_ref()
@@ -289,7 +485,7 @@ pub fn step_stats_from_turn(
         .as_ref()
         .map(|u| u.completion_tokens as i64)
         .unwrap_or(0);
-    crate::db::StepStats {
+    StepStats {
         tokens_prompt: prompt,
         tokens_completion: completion,
         tokens_reasoning: 0,
@@ -304,8 +500,26 @@ pub fn step_stats_from_turn(
     }
 }
 
-/// Strip `<think>...</think>` blocks that reasoning models may emit in content.
-fn strip_think_blocks(raw: &str) -> String {
+/// `a` and `b` together: two turns of one step.
+pub fn add_step_stats(a: &StepStats, b: &StepStats) -> StepStats {
+    StepStats {
+        tokens_prompt: a.tokens_prompt + b.tokens_prompt,
+        tokens_completion: a.tokens_completion + b.tokens_completion,
+        tokens_reasoning: a.tokens_reasoning + b.tokens_reasoning,
+        tokens_reasoning_exact: a.tokens_reasoning_exact && b.tokens_reasoning_exact,
+        peak_prompt_tokens: a.peak_prompt_tokens.max(b.peak_prompt_tokens),
+        model_calls: a.model_calls + b.model_calls,
+        reasoning_ms: a.reasoning_ms + b.reasoning_ms,
+        total_ms: a.total_ms + b.total_ms,
+        turn_stats: None,
+        trim_events: a.trim_events + b.trim_events,
+        pressure_max: a.pressure_max.clone().or_else(|| b.pressure_max.clone()),
+    }
+}
+
+/// `raw` without the `<think>...</think>` blocks a reasoning model may put in
+/// its content.
+pub(crate) fn strip_think_blocks(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(start) = rest.find("<think>") {
@@ -321,45 +535,75 @@ fn strip_think_blocks(raw: &str) -> String {
     out
 }
 
-/// Extract a JSON object `{"items":[...]}` from a model reply (stripping thinking blocks,
-/// markdown code fences, and surrounding prose).
-pub(crate) fn extract_picked_items(raw: &str) -> Vec<Value> {
-    let cleaned = strip_think_blocks(raw);
-    let trimmed = cleaned.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-        if let Some(arr) = v.get("items").and_then(|a| a.as_array()) {
-            return arr.clone();
-        }
-    }
-    for (idx, ch) in trimmed.char_indices() {
-        if ch != '{' {
-            continue;
-        }
-        let mut de = serde_json::Deserializer::from_str(&trimmed[idx..]).into_iter::<Value>();
-        if let Some(Ok(v)) = de.next() {
-            if let Some(arr) = v.get("items").and_then(|a| a.as_array()) {
-                return arr.clone();
-            }
-        }
-    }
-    Vec::new()
-}
-
-pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
+/// Run `ctx.job`'s pipeline. The runner calls this only for a type it owns,
+/// or in a test, one it was told to allow.
+pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     match ctx.job.job_type.as_str() {
         "research" => research::run(ctx).await,
         "email_digest" => email_digest::run(ctx).await,
-        "email_research" => email_research::run(ctx).await,
         "news_digest" => news_digest::run(ctx).await,
-        "camera_digest" => camera_digest::run(ctx).await,
-        "github_requests" => github_requests::run(ctx).await,
-        "notebook_refresh" => notebook_refresh::run(ctx).await,
-        "audit" => audit::run(ctx).await,
-        "autonomous_coding" => autonomous_coding::run(ctx).await,
-        "guided_planning" => guided_planning::run(ctx).await,
-        "asset_generation" => asset_generation::run(ctx).await,
-        "model_generation" => model_generation::run(ctx).await,
-        "video_sequence" => video_sequence::run(ctx).await,
+        "email_research" => email_research::run(ctx).await.map(Into::into),
+        "camera_digest" => camera_digest::run(ctx).await.map(Into::into),
+        "github_requests" => github_requests::run(ctx).await.map(Into::into),
+        "notebook_refresh" => notebook_refresh::run(ctx).await.map(Into::into),
+        "audit" => audit::run(ctx).await.map(Into::into),
+        "autonomous_coding" => autonomous_coding::run(ctx).await.map(Into::into),
+        "guided_planning" => guided_planning::run(ctx).await.map(Into::into),
+        "asset_generation" => asset_generation::run(ctx).await.map(Into::into),
+        "model_generation" => model_generation::run(ctx).await.map(Into::into),
+        "video_sequence" => video_sequence::run(ctx).await.map(Into::into),
         other => Err(format!("Unsupported Rust job pipeline: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn owned_and_unported_types_do_not_overlap() {
+        for t in RUST_OWNED_JOB_TYPES {
+            assert!(!UNPORTED_JOB_TYPES.contains(t), "{t} is in both lists");
+        }
+    }
+
+    #[test]
+    fn a_job_that_inherits_takes_the_inference_settings() {
+        let settings = json!({ "thinkingEnabled": false, "reasoningEffort": "low" });
+        assert_eq!(
+            reasoning_policy(None, Some(&settings)),
+            ReasoningPolicy {
+                thinking: Some(false),
+                effort: Some("low".into())
+            }
+        );
+    }
+
+    #[test]
+    fn a_jobs_own_reasoning_choice_outranks_the_settings() {
+        let settings = json!({ "thinkingEnabled": false, "reasoningEffort": "low" });
+        let advanced = json!({ "reasoning": { "mode": "on", "effort": "high" } }).to_string();
+        assert_eq!(
+            reasoning_policy(Some(&advanced), Some(&settings)),
+            ReasoningPolicy {
+                thinking: Some(true),
+                effort: Some("high".into())
+            }
+        );
+        // The older shape: the mode alone, as a string.
+        assert_eq!(
+            reasoning_policy(Some(r#"{"reasoning":"off"}"#), None).thinking,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn with_nothing_stored_the_turn_keeps_its_defaults() {
+        assert_eq!(reasoning_policy(None, None), ReasoningPolicy::default());
+        assert_eq!(
+            reasoning_policy(Some("not json"), None),
+            ReasoningPolicy::default()
+        );
     }
 }

@@ -34,6 +34,12 @@ pub trait WebResearchService: Send + Sync {
         -> Result<Vec<WebSearchHit>, String>;
 
     async fn fetch_url(&self, url: &str) -> Result<WebFetchedPage, String>;
+
+    /// The text of a document the app itself reads (a news feed), fetched
+    /// through Settings → Network → Network Proxy rather than the search proxy.
+    async fn fetch_document(&self, _url: &str) -> Result<String, String> {
+        Err("Web fetch is not configured in this runtime".into())
+    }
 }
 
 /// Default no-op implementation used in offline unit tests.

@@ -1,40 +1,81 @@
-//! `camera_digest` unattended pipeline: queries real SQLite `camera_events`,
-//! groups and filters by lookback window and camera, and summarizes actual
-//! recorded motion/alert events without fabricating activity.
+//! `camera_digest`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/camera-digest/` (#1541): the desktop window
+//! runs this job type. Against the TypeScript pipeline it lacks the job's
+//! period and focus, flagged and dismissed entries, the `camera_log` and
+//! `camera_snapshot` tools, the stored `{ summary, highlights }` result the
+//! Home card reads, and the email of the result.
+//!
+//! It keeps the two privacy rules: it reads only cameras set to Allow, and
+//! only for the local model. (The TypeScript pipeline also lets a server
+//! listed in Settings → Cameras see them; this one refuses every server.)
+//! Then one tool-less turn summarises the last 24 hours of their log.
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use crate::db::CameraEventFilter;
+use crate::inference::BackendKind;
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
 use crate::jobs::pipelines::PipelineContext;
+use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 
-pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
-    ctx.emit_progress("Reading recorded camera events from SQLite");
-    let cfg = ctx.type_config();
-    let window_hours = cfg
-        .get("windowHours")
-        .or_else(|| cfg.get("window_hours"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(24)
-        .clamp(1, 720);
-    let camera_id = cfg
-        .get("cameraId")
-        .or_else(|| cfg.get("camera_id"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+/// Entries read from each camera's log, newest first.
+const PER_CAMERA: u32 = 200;
+const WINDOW_HOURS: i64 = 24;
 
+/// The ids of the cameras the job may read: the ones it chose, or all of
+/// them when it chose none, that are set to Allow in Settings → Cameras.
+fn allowed_camera_ids(cameras: &Value, chosen: &[String]) -> Vec<String> {
+    cameras
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|c| c.get("permission").and_then(Value::as_str) == Some("allow"))
+                .filter_map(|c| c.get("id").and_then(Value::as_str))
+                .filter(|id| chosen.is_empty() || chosen.iter().any(|c| c == id))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
+    if ctx.descriptor.kind != BackendKind::Local {
+        return Err("Camera logs are only shown to the local model.".into());
+    }
+    ctx.emit_progress("Reading the camera log");
+    let cfg = ctx.type_config();
+    let chosen: Vec<String> = cfg
+        .get("cameras")
+        .and_then(Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(|id| id.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let settings =
+        get_section_value(&ctx.core.db, SettingsSection::Cameras)?.unwrap_or(Value::Null);
+    let camera_ids = allowed_camera_ids(settings.get("cameras").unwrap_or(&Value::Null), &chosen);
+    if camera_ids.is_empty() {
+        return Err("No camera to read: set one to Allow in Settings → Cameras.".into());
+    }
+
+    let window_hours = WINDOW_HOURS;
     let now = now_ms();
-    let since = now - (window_hours as i64) * 3_600_000;
-    let filter = CameraEventFilter {
-        camera_id: camera_id.clone(),
-        since: Some(since),
-        until: Some(now),
-        limit: 200,
-    };
-    let events = ctx.core.db.list_camera_events(&filter)?;
+    let since = now - window_hours * 3_600_000;
+    let mut events = Vec::new();
+    for camera_id in &camera_ids {
+        events.extend(ctx.core.db.list_camera_events(&CameraEventFilter {
+            camera_id: Some(camera_id.clone()),
+            since: Some(since),
+            until: Some(now),
+            limit: PER_CAMERA,
+        })?);
+    }
+    events.sort_by_key(|e| std::cmp::Reverse((e.started_at, e.id)));
 
     if events.is_empty() {
         let msg = format!("No camera events recorded in the last {window_hours} hours.");

@@ -1,7 +1,11 @@
-//! `video_sequence` multi-stage pipeline:
-//! 1. Plan structured JSON shot storyboard (`shots: [{ id, prompt, duration_secs, narration }]`)
-//! 2. Render each shot clip natively via headless `generate_video` (and optional `generate_speech`)
-//! 3. Write real `storyboard.json` + `concat.txt` assembly list and concatenate via `ffmpeg` when available
+//! `video_sequence`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/video-sequence/` (#1541): the desktop window
+//! runs this job type. `generate_video` needs a desktop window today, and
+//! the clips are joined with whatever `ffmpeg` is on PATH, not the bundled one.
+//! 1. One model turn plans a JSON storyboard of shots.
+//! 2. `generate_video` (and `generate_speech` for narration) runs per shot.
+//! 3. `storyboard.json` is written and the clips are joined into
+//!    `sequence.mp4`. A run that produced no video fails.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -76,14 +80,9 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         )
         .await?;
 
-    let mut shots = parse_shots(&cfg, &storyboard_reply);
+    let shots = parse_shots(&cfg, &storyboard_reply);
     if shots.is_empty() {
-        shots.push(ShotSpec {
-            id: "shot_01".into(),
-            prompt: concept.clone(),
-            duration_secs: Some(5),
-            narration: None,
-        });
+        return Err("The model returned no storyboard to render.".into());
     }
 
     let tool_ctx = ctx.tool_exec_ctx("render_shots");
@@ -92,9 +91,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     let mut items = Vec::new();
 
     for (idx, shot) in shots.iter().take(12).enumerate() {
-        if ctx.cancel.is_cancelled() {
-            return Err("Video sequence cancelled".into());
-        }
+        ctx.check_cancelled()?;
         let sid = if shot.id.trim().is_empty() {
             format!("shot_{:02}", idx + 1)
         } else {
@@ -218,6 +215,21 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
                 }
             }
         }
+    }
+
+    // The sequence is the job's product: a run with none fails, whatever
+    // the storyboard says.
+    if assembled_video.is_none() {
+        let why = shot_results
+            .iter()
+            .find(|s| s["ok"] == false)
+            .and_then(|s| s["detail"].as_str())
+            .unwrap_or("the clips could not be joined, or the job has no working folder");
+        return Err(format!(
+            "No video was produced ({} of {} clip(s) rendered): {why}",
+            rendered_clip_paths.len(),
+            shot_results.len()
+        ));
     }
 
     let mut md = format!(

@@ -81,6 +81,9 @@ pub struct HaruspexCore {
     pub keep_awake: Arc<dyn KeepAwakeGuard>,
     pub python: Arc<dyn PythonSandboxRunner>,
     pub email: Arc<dyn EmailService>,
+    /// The host's web search and fetch, for a pipeline that reads the web
+    /// itself (a news feed) rather than through a model's tool call.
+    pub web_research: Arc<dyn WebResearchService>,
     pub calibrations: TokenCalibrationMap,
     desktop_external: Arc<RwLock<Option<Arc<dyn ExternalToolDelegate>>>>,
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
@@ -107,7 +110,7 @@ impl HaruspexCore {
         let tools = Arc::new(cfg.tools.unwrap_or_else(|| {
             default_tool_registry_full(
                 python.clone(),
-                web_research,
+                web_research.clone(),
                 email.clone(),
                 python_data_dir.clone(),
                 cfg.secrets.clone(),
@@ -127,6 +130,7 @@ impl HaruspexCore {
             keep_awake: cfg.keep_awake,
             python,
             email,
+            web_research,
             calibrations: TokenCalibrationMap::new(),
             desktop_external: Arc::new(RwLock::new(None)),
             desktop_interaction: Arc::new(RwLock::new(None)),

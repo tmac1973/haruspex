@@ -1,11 +1,11 @@
-//! Structured job run output persistence (result JSON + optional notebook output).
+//! The result shape of the unported pipelines (#1541): a summary, a markdown
+//! report and a list of items. The pipelines the runner owns store what their
+//! TypeScript counterparts store instead (a digest's `{ "items": [...] }`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::db::Database;
-
-/// Structured item entry serialized into [`JobRunOutput::items`].
+/// One entry of [`JobRunOutput::items`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobOutputItem {
@@ -21,7 +21,7 @@ impl JobOutputItem {
     }
 }
 
-/// Canonical JSON payload stored in `job_runs.result_json`.
+/// What an unported pipeline returns; the runner stores it as the run's result.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobRunOutput {
@@ -33,12 +33,4 @@ pub struct JobRunOutput {
     pub items: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notebook_id: Option<String>,
-}
-
-impl JobRunOutput {
-    pub fn persist(&self, db: &Database, run_id: i64) -> Result<(), String> {
-        let json = serde_json::to_string(self)
-            .map_err(|e| format!("Failed to serialize job run output: {e}"))?;
-        db.set_run_result(run_id, &json)
-    }
 }

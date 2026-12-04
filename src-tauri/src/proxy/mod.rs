@@ -487,6 +487,28 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
             text: page.text,
         })
     }
+
+    async fn fetch_document(&self, url: &str) -> Result<String, String> {
+        // The network proxy, as the window's `proxy_fetch` callers pass it
+        // for a feed: never the search proxy.
+        let proxy_cfg = haruspex_core::settings::get_section_value(
+            &self.db,
+            haruspex_core::settings::SettingsSection::Integrations,
+        )
+        .ok()
+        .flatten()
+        .and_then(|v| v.get("proxy").cloned())
+        .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
+
+        let page = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            proxy_fetch(state, url.to_string(), Some("job-feed".into()), proxy_cfg).await?
+        } else {
+            fetch_and_extract(url, proxy_cfg.as_ref()).await?
+        };
+        Ok(page.text)
+    }
 }
 
 #[cfg(test)]

@@ -1,7 +1,13 @@
-//! `audit` multi-stage pipeline: N independent read-only sample passes
-//! (`submit_findings` + persisted `StepStats { model_calls, tokens_* }`),
-//! cross-sample clustering/dedup, source-level verification (`submit_verdict`),
-//! and `AUDIT.md` artefact generation.
+//! `audit`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/audit/` (#1541): the desktop window runs this
+//! job type. Against the TypeScript pipeline it lacks the job's own audit
+//! prompt and custom instructions, the 200-round sample budget, similarity
+//! clustering, a verdict per cluster, the report format, and the stored
+//! findings that Save to notebook reads.
+//!
+//! What it does: N read-only sample turns that end in `submit_findings`,
+//! exact-match clustering, one turn that must `submit_verdict` on the lot,
+//! and a markdown report, written to `output_file` when the job names one.
 
 use std::collections::BTreeMap;
 
@@ -9,10 +15,36 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::agent::AgentTurnResult;
+use crate::db::JobWithSteps;
 use crate::jobs::output::{JobOutputItem, JobRunOutput};
-use crate::jobs::pipelines::{step_stats_from_turn, PipelineContext};
+use crate::jobs::pipelines::{step_stats_from_turn, PipelineContext, TurnSpec, TurnTools};
 use crate::time_util::now_ms;
 use crate::tools::ToolDefinition;
+
+const DEFAULT_SAMPLES: u64 = 3;
+const MAX_SAMPLES: u64 = 20;
+
+fn sample_count(cfg: &Value) -> usize {
+    cfg.get("num_runs")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_SAMPLES)
+        .clamp(1, MAX_SAMPLES) as usize
+}
+
+/// An audit run's step rows: one per sample, then the synthesis.
+pub fn plan_step_prompts(job: &JobWithSteps) -> Vec<String> {
+    let cfg: Value = job
+        .type_config
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null);
+    let samples = sample_count(&cfg);
+    let mut prompts: Vec<String> = (1..=samples)
+        .map(|i| format!("Audit sample {i}/{samples}"))
+        .collect();
+    prompts.push("Cluster, verify, and write the report".into());
+    prompts
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct AuditFinding {
@@ -127,26 +159,21 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         .or_else(|| cfg.get("notebookId"))
         .and_then(|v| v.as_str())
         .map(String::from);
-    let focus = cfg
-        .get("focus")
-        .or_else(|| cfg.get("prompt"))
-        .or_else(|| cfg.get("instructions"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("Audit the codebase for bugs, security issues, and duplicated or dead logic.");
-    let num_runs = cfg
-        .get("num_runs")
-        .or_else(|| cfg.get("numRuns"))
-        .or_else(|| cfg.get("samples"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(3)
-        .clamp(1, 20) as usize;
+    // The audit's prompt is the job's first step, as the editor stores it.
+    let focus = ctx
+        .job
+        .steps
+        .first()
+        .map(|s| s.prompt.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or("This audit has no prompt.")?;
+    let num_runs = sample_count(&cfg);
+    // No file unless the job names one.
     let output_file = cfg
         .get("output_file")
-        .or_else(|| cfg.get("outputFile"))
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("AUDIT.md");
+        .filter(|s| !s.is_empty());
 
     let repo_display = ctx
         .workdir
@@ -165,9 +192,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
 
     let mut raw_findings: Vec<(usize, AuditFinding)> = Vec::new();
     for sample_idx in 0..num_runs {
-        if ctx.cancel.is_cancelled() {
-            return Err("Audit cancelled".into());
-        }
+        ctx.check_cancelled()?;
         let ordering = sample_idx as i64;
         let step_start = now_ms();
         let prompt = format!(
@@ -178,22 +203,14 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             repo_display
         );
         ctx.emit_progress(format!("Audit sample {}/{}", sample_idx + 1, num_runs));
-        let _ = ctx
-            .core
-            .db
-            .mark_run_step_started(ctx.run_id, ordering, step_start, &prompt);
+        ctx.start_step(ordering, &prompt);
 
-        let res = ctx
-            .run_turn_detailed(
-                &format!("sample-{}", sample_idx + 1),
-                sample_system,
-                prompt,
-                10,
-                Some(&read_tools),
-                vec![submit_findings_tool()],
-                Some("submit_findings".into()),
-            )
-            .await?;
+        let tag = format!("sample-{}", sample_idx + 1);
+        let mut spec = TurnSpec::new(&tag, sample_system, prompt);
+        spec.tools = TurnTools::Only(&read_tools);
+        spec.extra_tools = vec![submit_findings_tool()];
+        spec.force_final_tool = Some("submit_findings".into());
+        let res = ctx.run(spec).await?;
 
         let sample_findings =
             parse_findings(extract_tool_args(&res, "submit_findings"), "findings");
@@ -205,15 +222,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             res.final_answer
         );
         let stats = step_stats_from_turn(&res, now_ms() - step_start);
-        let _ = ctx.core.db.mark_run_step_finished(
-            ctx.run_id,
-            ordering,
-            "succeeded",
-            Some(&step_out),
-            None,
-            now_ms(),
-            Some(&stats),
-        );
+        ctx.finish_step(ordering, &step_out, Some(&stats));
         for f in sample_findings {
             raw_findings.push((sample_idx + 1, f));
         }
@@ -223,31 +232,13 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     let final_ordering = num_runs as i64;
     let verify_start = now_ms();
     ctx.emit_progress("Clustering and verifying audit findings");
-    let _ = ctx.core.db.mark_run_step_started(
-        ctx.run_id,
-        final_ordering,
-        verify_start,
-        "Cluster, verify, and write AUDIT.md",
-    );
+    ctx.start_step(final_ordering, "Cluster, verify, and write the report");
 
     let clustered = cluster_findings(raw_findings);
+    // No candidates means no verify turn, and a step with no model calls
+    // stores no stats rather than zeros.
     let (verified_findings, verify_stats) = if clustered.is_empty() {
-        (
-            Vec::new(),
-            crate::db::StepStats {
-                tokens_prompt: 0,
-                tokens_completion: 0,
-                tokens_reasoning: 0,
-                tokens_reasoning_exact: false,
-                peak_prompt_tokens: 0,
-                model_calls: 0,
-                reasoning_ms: 0,
-                total_ms: (now_ms() - verify_start).max(0),
-                turn_stats: None,
-                trim_events: 0,
-                pressure_max: None,
-            },
-        )
+        (Vec::new(), None)
     } else {
         let candidate_json = serde_json::to_string_pretty(
             &clustered
@@ -267,25 +258,23 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         )
         .unwrap_or_else(|_| "[]".into());
         let verify_system = "You are Haruspex verifying clustered audit candidates against the actual codebase. Confirm each candidate against the real files using fs_read_text/code_grep, drop false positives, and call `submit_verdict` with only confirmed findings.";
-        let verify_res = ctx
-            .run_turn_detailed(
-                "verify",
-                verify_system,
-                format!("Verify these {num_runs}-sample candidate findings in `{repo_display}`:\n\n{candidate_json}"),
-                10,
-                Some(&read_tools),
-                vec![submit_verdict_tool()],
-                Some("submit_verdict".into()),
-            )
-            .await?;
-        let mut verified =
-            parse_findings(extract_tool_args(&verify_res, "submit_verdict"), "verified");
-        if verified.is_empty() && !clustered.is_empty() {
-            // If the mock/model replied in prose instead of calling submit_verdict, retain clustered items.
-            verified = clustered.into_iter().map(|(f, _)| f).collect();
-        }
+        let mut spec = TurnSpec::new(
+            "verify",
+            verify_system,
+            format!("Verify these {num_runs}-sample candidate findings in `{repo_display}`:\n\n{candidate_json}"),
+        );
+        spec.tools = TurnTools::Only(&read_tools);
+        spec.extra_tools = vec![submit_verdict_tool()];
+        spec.force_final_tool = Some("submit_verdict".into());
+        let verify_res = ctx.run(spec).await?;
+        // Candidates nobody checked are not verified findings: with no
+        // verdict the run fails, rather than report them as confirmed.
+        let verdict = extract_tool_args(&verify_res, "submit_verdict")
+            .filter(|args| args.get("verified").is_some_and(Value::is_array))
+            .ok_or("The verification turn submitted no verdict.")?;
+        let verified = parse_findings(Some(verdict), "verified");
         let st = step_stats_from_turn(&verify_res, now_ms() - verify_start);
-        (verified, st)
+        (verified, Some(st))
     };
 
     let mut md = format!(
@@ -318,25 +307,22 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
         }
     }
 
-    // Write real AUDIT.md artefact inside workspace when a workdir is configured.
-    if let Some(wd) = &ctx.workdir {
-        if let Ok(dest) = crate::tools::native::fs::resolve_path(output_file, Some(wd)) {
+    // The report goes to the job's file when it names one. A failed write is
+    // noted in the step, not fatal: the report is the step's output too.
+    let mut step_output = md.clone();
+    if let (Some(file), Some(wd)) = (output_file, &ctx.workdir) {
+        let written = crate::tools::native::fs::resolve_path(file, Some(wd)).and_then(|dest| {
             if let Some(parent) = dest.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
-            let _ = std::fs::write(&dest, &md);
-        }
+            std::fs::write(&dest, &md).map_err(|e| e.to_string())
+        });
+        step_output.push_str(&match written {
+            Ok(()) => format!("\n\n_Report written to {file}._"),
+            Err(e) => format!("\n\n_Could not write {file}: {e}_"),
+        });
     }
-
-    let _ = ctx.core.db.mark_run_step_finished(
-        ctx.run_id,
-        final_ordering,
-        "succeeded",
-        Some(&md),
-        None,
-        now_ms(),
-        Some(&verify_stats),
-    );
+    ctx.finish_step(final_ordering, &step_output, verify_stats.as_ref());
 
     Ok(JobRunOutput {
         kind: "audit".into(),

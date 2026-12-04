@@ -1,9 +1,21 @@
-//! `email_research` unattended pipeline: backs Home's Email requests card.
+//! `email_research`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/email-research/` (#1541): the desktop window
+//! runs this job type, and this module must not run for real until it has
+//! the TypeScript pipeline's safeguards. It is missing:
+//! - the check that a candidate is not one of the job's own replies, without
+//!   which a reply that lands back in the Inbox can be answered again;
+//! - the daily limit on answered requests;
+//! - the floor at the job's creation time, so older mail is never answered;
+//! - the wait for a Sent copy and its expiry, the "claimed elsewhere"
+//!   outcome of the move, and the resume of a run cut off mid-claim, mid-
+//!   research or mid-send;
+//! - the thread's earlier requests in the prompt, the failure note, the send
+//!   retries, the pruning of old rows, and the one-job-per-account check.
 //!
-//! Scans the configured account's Inbox for self-sent messages containing the
-//! trigger phrase (e.g. `QUERYTIME`), verifies each candidate has a matching
-//! copy in Sent, claims it by recording in `email_requests` and moving it out
-//! of Inbox, runs a web-research turn, and replies in-thread via SMTP.
+//! What it does: scans the account's Inbox for self-sent messages with the
+//! trigger phrase, checks each has a copy in Sent, records it in
+//! `email_requests`, moves it out of the Inbox, runs a web-research turn and
+//! replies in the thread.
 
 use serde_json::{json, Value};
 

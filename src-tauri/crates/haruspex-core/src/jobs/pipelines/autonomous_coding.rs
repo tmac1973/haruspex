@@ -1,9 +1,15 @@
-//! `autonomous_coding` multi-stage pipeline:
-//! - Refuses missing/empty working directory (never falls back to `.`)
-//! - Serializes concurrent writes via the shared `JobRunner.write_guard`
-//! - Loads `AGENTS.md` and discovers `plan/phase-*.md` files when `phases` is omitted
-//! - Executes phase-by-phase with coding tools + per-phase verification gate + retry
-//! - Persists `CODING_PROGRESS.md` artefact inside the workspace
+//! `autonomous_coding`, a port in progress. NOT at parity with
+//! `src/lib/agent/jobs/types/autonomous-coding/` (#1541): the desktop window
+//! runs this job type. It has no preflight, TODO list, commit per phase,
+//! confined mode or report, and its model has no tool to run a command.
+//! - Refuses a missing or empty working folder.
+//! - Holds the runner's folder lock, so two job runs never write one repo.
+//!   A Code session has its own lock: the two do not exclude each other.
+//! - Reads `AGENTS.md`, and `plan/phase-*.md` when the job names no phases.
+//! - Runs each phase, then the job's check command (`verifyCommand`), which
+//!   runs in a plain shell with no sandbox. A phase whose check still fails
+//!   after one fix turn fails the run.
+//! - Writes `CODING_PROGRESS.md` in the working folder.
 
 use std::path::Path;
 
@@ -34,6 +40,34 @@ fn discover_plan_phases(repo_dir: &Path, plan_dir: &str) -> Vec<(String, String)
             Some((name, content))
         })
         .collect()
+}
+
+/// Characters of a failed check's output passed on to the fix turn and the error.
+const VERIFY_OUTPUT_CHARS: usize = 4000;
+
+/// Run the job's check command in `dir`. `Ok(Err(output))` when it ran and
+/// failed; the outer `Err` when it could not be started at all.
+async fn run_verify_command(cmd: &str, dir: &Path) -> Result<Result<(), String>, String> {
+    let (shell, flag) = if cfg!(windows) {
+        ("cmd", "/C")
+    } else {
+        ("sh", "-c")
+    };
+    let out = tokio::process::Command::new(shell)
+        .args([flag, cmd])
+        .current_dir(dir)
+        .output()
+        .await
+        .map_err(|e| format!("The verification command `{cmd}` could not be run: {e}"))?;
+    if out.status.success() {
+        return Ok(Ok(()));
+    }
+    let output = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(Err(output.chars().take(VERIFY_OUTPUT_CHARS).collect()))
 }
 
 pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
@@ -121,9 +155,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
     let mut items = Vec::new();
 
     for (idx, (label, phase_prompt)) in phases.iter().enumerate() {
-        if ctx.cancel.is_cancelled() {
-            return Err("Autonomous coding cancelled".into());
-        }
+        ctx.check_cancelled()?;
         ctx.emit_progress(format!(
             "Autonomous coding {label} ({}/{})",
             idx + 1,
@@ -139,47 +171,35 @@ pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
             )
             .await?;
 
-        // Real verification gate if `verifyCommand` is configured.
+        // The job's own check command, when it has one. A phase passes only
+        // when the command does: after a failure the model gets one turn to
+        // fix it, and the command runs again.
         let mut gate_note = String::new();
         if let Some(cmd) = &verify_cmd {
             ctx.emit_progress(format!("Running verification gate for {label}: {cmd}"));
-            let check = tokio::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
-                .args(if cfg!(windows) {
-                    ["/C", cmd.as_str()]
-                } else {
-                    ["-c", cmd.as_str()]
-                })
-                .current_dir(&repo_dir)
-                .output()
-                .await;
-            match check {
-                Ok(out) if out.status.success() => {
-                    gate_note = format!("\n\n**Verification gate (`{cmd}`):** PASSED");
+            if let Err(failure) = run_verify_command(cmd, &repo_dir).await? {
+                ctx.emit_progress(format!("Verification failed for {label}; attempting fix"));
+                let fix = ctx
+                    .run_turn_with_tools(
+                        &format!("phase-{}-fix", idx + 1),
+                        system.clone(),
+                        format!(
+                            "Verification command `{cmd}` failed after {label}. Diagnose and fix the failure:\n\n{failure}"
+                        ),
+                        10,
+                        &code_tools,
+                    )
+                    .await?;
+                ctx.check_cancelled()?;
+                if let Err(still) = run_verify_command(cmd, &repo_dir).await? {
+                    return Err(format!(
+                        "`{cmd}` still fails after {label} and one fix attempt:\n{still}"
+                    ));
                 }
-                Ok(out) => {
-                    let stderr = String::from_utf8_lossy(&out.stderr);
-                    let stdout = String::from_utf8_lossy(&out.stdout);
-                    let failure = format!("{stdout}\n{stderr}");
-                    ctx.emit_progress(format!("Verification failed for {label}; attempting fix"));
-                    let fix = ctx
-                        .run_turn_with_tools(
-                            &format!("phase-{}-fix", idx + 1),
-                            system.clone(),
-                            format!(
-                                "Verification command `{cmd}` failed after {label}. Diagnose and fix the failure:\n\n{}",
-                                failure.chars().take(4000).collect::<String>()
-                            ),
-                            10,
-                            &code_tools,
-                        )
-                        .await?;
-                    gate_note = format!(
-                        "\n\n**Verification gate (`{cmd}`):** Retried after failure.\n\n{fix}"
-                    );
-                }
-                Err(e) => {
-                    gate_note = format!("\n\n**Verification gate error:** {e}");
-                }
+                gate_note =
+                    format!("\n\n**Verification gate (`{cmd}`):** PASSED after one fix.\n\n{fix}");
+            } else {
+                gate_note = format!("\n\n**Verification gate (`{cmd}`):** PASSED");
             }
         }
 

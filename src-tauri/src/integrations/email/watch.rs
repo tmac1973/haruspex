@@ -310,21 +310,20 @@ impl EmailWatch {
         self.emit(app);
     }
 
-    /// Tell the frontend a request candidate arrived, unless replaced, and
-    /// directly trigger `haruspex_core::jobs::JobRunner` so tray mode (with
-    /// the WebView destroyed) still answers requests on arrival.
+    /// A request candidate arrived, unless the watcher was replaced. A job the
+    /// Rust runner owns starts here, so it runs with no window open; any
+    /// other is the window's to start, on `email://watch-hit`
+    /// (`watch.svelte.ts`). Research by email is the window's today (#1541).
     fn hit(&self, app: &tauri::AppHandle, job_id: i64, generation: u64) {
         use tauri::{Emitter, Manager};
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
             return;
         }
         if let Some(runner) = app.try_state::<std::sync::Arc<haruspex_core::jobs::JobRunner>>() {
-            match runner.run_now(job_id, "watch") {
-                Ok(run_id) => {
-                    log::info!("email_watch: triggered job {job_id} (run {run_id}) directly in haruspex-core");
-                }
-                Err(e) => {
-                    log::warn!("email_watch: failed to trigger job {job_id}: {e}");
+            if runner.owns_job(job_id) {
+                match runner.run_now(job_id, "email") {
+                    Ok(run_id) => log::info!("email_watch: started job {job_id} (run {run_id})"),
+                    Err(e) => log::warn!("email_watch: job {job_id} did not start: {e}"),
                 }
             }
         }
