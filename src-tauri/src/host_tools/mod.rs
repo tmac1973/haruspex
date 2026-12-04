@@ -3,6 +3,7 @@
 //! interactive shell, background commands/tasks, 3D/assets & sub-agent delegation)
 //! directly to `haruspex-core` without requiring a Desktop WebView.
 
+pub mod command_host;
 pub mod dav_camera;
 pub mod schemas;
 pub mod shell_interactive;

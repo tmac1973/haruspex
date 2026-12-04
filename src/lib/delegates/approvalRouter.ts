@@ -26,6 +26,7 @@ import {
 import { askScreenCapture } from '#lib/stores/screenCaptureApproval.svelte.ts';
 import { askSkillApproval } from '#lib/stores/skillApproval.svelte.ts';
 import type { MemoryCategory } from '#lib/agent/tools/memory.ts';
+import type { RiskMatch } from '#lib/shell/riskyCommands.ts';
 
 type ApprovalReply = 'approved' | { denied: { reason: string } };
 
@@ -152,8 +153,25 @@ export async function routeCoreApproval(payload: Record<string, unknown>): Promi
 	}
 	const command = str(payload, 'detail') || str(payload, 'title', 'Run command');
 	const requester = str(payload, 'title', 'Agent');
-	const choice = await askCommandApproval({ command, reasons: [], requester, sessionId });
+	const choice = await askCommandApproval({
+		command,
+		reasons: commandReasons(payload),
+		requester,
+		sessionId
+	});
 	return choice === 'deny' ? { denied: { reason: 'User denied' } } : 'approved';
+}
+
+/** Why core is asking about a command (`payload.reasons`), as the approval dialog lists them. */
+export function commandReasons(request: Record<string, unknown>): RiskMatch[] {
+	const reasons = record(request.payload).reasons;
+	if (!Array.isArray(reasons)) return [];
+	return reasons
+		.filter((r): r is string => typeof r === 'string' && r.length > 0)
+		.map((description) => ({
+			label: description.includes("Haruspex's") ? 'outside the project' : 'risky command',
+			description
+		}));
 }
 
 export async function routeCoreCheckpoint(

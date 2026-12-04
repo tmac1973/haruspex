@@ -1,5 +1,6 @@
 //! Built-in native Rust tool adapters registered in [`crate::tools::ToolRegistry`].
 
+pub mod boundary;
 pub mod code_search;
 pub mod docs;
 pub mod email;

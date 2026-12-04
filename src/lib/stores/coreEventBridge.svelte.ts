@@ -3,6 +3,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SequencedEvent } from '#lib/ipc/gen/SequencedEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { commandReasons } from '#lib/delegates/approvalRouter.ts';
 import { askCommandApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -66,7 +67,7 @@ async function handleBrowserApproval(
 	const title = typeof payload.title === 'string' && payload.title ? payload.title : null;
 	const choice = await askCommandApproval({
 		command: detail ?? title ?? 'Run command',
-		reasons: [],
+		reasons: commandReasons(payload),
 		requester: title ?? 'Agent',
 		sessionId
 	});

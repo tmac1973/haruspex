@@ -110,6 +110,38 @@ pub trait ShellPtyExecutor: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// How one `run_command` ended.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandOutcome {
+    pub stdout: String,
+    pub stderr: String,
+    /// `None` when a signal ended the process.
+    pub exit_code: Option<i32>,
+    /// The timeout or a cancel ended it.
+    pub killed: bool,
+    pub duration_ms: u32,
+    /// The kernel ended it for going over its memory limit.
+    pub out_of_memory: bool,
+}
+
+/// What `run_command` needs from the computer it runs on, outside a terminal.
+#[async_trait]
+pub trait CommandHost: Send + Sync {
+    /// The app's own folders and local services, which a project's commands
+    /// leave alone (see `tools::native::boundary`).
+    fn protected_targets(&self) -> crate::tools::native::boundary::ProtectedTargets;
+
+    /// Run `command` in a fresh shell in `cwd` until it ends, `timeout_secs`
+    /// pass, or `cancel` fires. Every process it started stops with it.
+    async fn run(
+        &self,
+        command: &str,
+        cwd: &std::path::Path,
+        timeout_secs: u64,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String>;
+}
+
 /// Host-supplied bridge exposing Rust-owned host tools (PDFium/DOCX/XLSX,
 /// CalDAV/CardDAV, camera, video/whisper/voices, interactive shell/background
 /// commands/tasks, 3D/delegate) headlessly to `haruspex-core` without coupling
@@ -163,6 +195,7 @@ pub struct ToolRegistry {
     external_schemas: BTreeMap<String, (ToolDefinition, ToolMeta)>,
     mcp: std::sync::RwLock<Option<Arc<dyn McpToolBridge>>>,
     shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
+    command_host: std::sync::RwLock<Option<Arc<dyn CommandHost>>>,
     host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
 }
 
@@ -195,6 +228,16 @@ impl ToolRegistry {
 
     pub fn shell_pty_executor(&self) -> Option<Arc<dyn ShellPtyExecutor>> {
         self.shell_pty.read().ok().and_then(|g| g.clone())
+    }
+
+    pub fn set_command_host(&self, host: Arc<dyn CommandHost>) {
+        if let Ok(mut guard) = self.command_host.write() {
+            *guard = Some(host);
+        }
+    }
+
+    pub fn command_host(&self) -> Option<Arc<dyn CommandHost>> {
+        self.command_host.read().ok().and_then(|g| g.clone())
     }
 
     fn mcp_bridge(&self) -> Option<Arc<dyn McpToolBridge>> {
@@ -400,6 +443,7 @@ impl ToolRegistry {
                 args,
                 ctx,
                 self.shell_pty_executor(),
+                self.command_host(),
             )
             .await
         } else if let Some(tool) = self.native.get(name) {
