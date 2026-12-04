@@ -112,3 +112,25 @@ describe('CoreChatDriver', () => {
 		driver.stop();
 	});
 });
+
+describe('applyCoreToolStep', () => {
+	it("labels a step core gave only its name with the window's label for the tool", async () => {
+		const { applyCoreToolStep } = await import('#lib/stores/chat/coreDriver.ts');
+		const { registerTool, unregisterTool } = await import('#lib/agent/tools/registry.ts');
+		const name = 'mcp__srv1__browser_take_screenshot';
+		registerTool({
+			schema: { type: 'function', function: { name, description: '', parameters: {} } },
+			execute: async () => ({ result: '' }),
+			displayLabel: () => 'Take a screenshot · Playwright',
+			category: 'mcp'
+		});
+		try {
+			const bare = { stepId: 'a', toolName: name, status: 'running', label: name, detail: null };
+			expect(applyCoreToolStep([], bare)[0].query).toBe('Take a screenshot · Playwright');
+			const labelled = { ...bare, toolName: 'web_search', label: 'cats' };
+			expect(applyCoreToolStep([], labelled)[0].query).toBe('cats');
+		} finally {
+			unregisterTool(name);
+		}
+	});
+});

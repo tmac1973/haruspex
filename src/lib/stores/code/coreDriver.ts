@@ -37,6 +37,7 @@ import {
 	turnResultFromOutcome,
 	type CoreTurnEnding
 } from '#lib/stores/code/coreOutcome.ts';
+import { roundPlacer } from '#lib/stores/code/coreRounds.ts';
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
@@ -287,6 +288,7 @@ export async function runLiveCoreCodeTurn(
 		host.checkpointGate.prompt(event, signal)
 	);
 	const steps = stepSync(host, hooks, tracking);
+	const rounds = roundPlacer(host);
 	let turnId: string | null = null;
 	let streamed = '';
 	const usage = usageReporter(hooks, descriptor.contextSize);
@@ -307,10 +309,10 @@ export async function runLiveCoreCodeTurn(
 			cancelTurn: () => rpc.code_cancel_turn({ sessionId: host.id }),
 			onDelta: (full) => {
 				streamed = full;
-				host.live.streamingContent = full;
 			},
+			onRound: rounds.onRound,
 			onToolStep: (step) => {
-				host.searchSteps = applyCoreToolStep(host.searchSteps, step);
+				host.searchSteps = rounds.place(applyCoreToolStep(host.searchSteps, step), step);
 				if (step.status !== 'running') steps.stepEnded(step);
 			},
 			onUsage: usage
