@@ -103,6 +103,12 @@ pub trait PythonSandboxRunner: Send + Sync {
     ) -> Result<String, String> {
         Err("This Python runtime cannot install packages.".into())
     }
+
+    /// Sessions are gone (`session_ids`; none when the host is only tidying
+    /// up): drop their scratch files, and let the sandbox give
+    /// back what it holds on any folder outside `in_use` (the working
+    /// folders sessions still name).
+    async fn forget_sessions(&self, _session_ids: &[String], _in_use: Vec<PathBuf>) {}
 }
 
 /// Pluggable OS-level command sandbox wrapper injected by the host (`src-tauri`'s
@@ -115,6 +121,12 @@ pub trait PythonCommandWrapper: Send + Sync {
         scratch: &Path,
         isolate_network: bool,
     ) -> Result<Command, String>;
+
+    /// Give back what the sandbox holds on folders no session uses: on
+    /// Windows, the AppContainer grants made on each working folder and on
+    /// `python`'s environment and interpreter. `in_use` lists the folders to
+    /// keep. Blocking; nothing to do where a sandbox leaves no trace.
+    fn release_folders(&self, _in_use: &[PathBuf], _python: &Path) {}
 }
 
 /// Configuration for [`UvPythonSandboxRunner`].
@@ -762,6 +774,28 @@ impl PythonSandboxRunner for UvPythonSandboxRunner {
         Ok(())
     }
 
+    async fn forget_sessions(&self, session_ids: &[String], mut in_use: Vec<PathBuf>) {
+        for id in session_ids {
+            let scratch = self.session_dir(id);
+            if let Err(e) = tokio::fs::remove_dir_all(&scratch).await {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    log::warn!("[python] couldn't remove a session's scratch folder: {e}");
+                }
+            }
+        }
+        let Some(wrapper) = self.cfg.command_wrapper.clone() else {
+            return;
+        };
+        // Sessions of other kinds (jobs) run in their scratch folders, which
+        // stay while their files do.
+        if let Ok(entries) = std::fs::read_dir(&self.cfg.scratch_root) {
+            in_use.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        }
+        let python = Self::venv_python_path(&self.cfg.venv_dir);
+        let _ =
+            tokio::task::spawn_blocking(move || wrapper.release_folders(&in_use, &python)).await;
+    }
+
     async fn install_packages(
         &self,
         packages: &[String],
@@ -1230,6 +1264,58 @@ impl NativeTool for InstallPackageTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Records what it's asked to give back.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<(Vec<PathBuf>, PathBuf)>>);
+
+    impl PythonCommandWrapper for Recorder {
+        fn wrap_command(
+            &self,
+            cmd: Command,
+            _cwd: &Path,
+            _scratch: &Path,
+            _isolate_network: bool,
+        ) -> Result<Command, String> {
+            Ok(cmd)
+        }
+
+        fn release_folders(&self, in_use: &[PathBuf], python: &Path) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((in_use.to_vec(), python.to_path_buf()));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_deleted_session_takes_its_scratch_folder_and_its_hold_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let recorder = Arc::new(Recorder::default());
+        let mut cfg = PythonSandboxConfig::in_dir(dir.path());
+        cfg.command_wrapper = Some(recorder.clone());
+        let runner = UvPythonSandboxRunner::new(cfg.clone());
+        let gone = cfg.scratch_root.join("chat-1");
+        let job = cfg.scratch_root.join("job-7-run-1");
+        std::fs::create_dir_all(&gone).unwrap();
+        std::fs::create_dir_all(&job).unwrap();
+        let project = dir.path().join("project");
+
+        runner
+            .forget_sessions(&["chat-1".to_string()], vec![project.clone()])
+            .await;
+
+        assert!(!gone.exists());
+        let calls = recorder.0.lock().unwrap();
+        let (in_use, python) = &calls[0];
+        // The project a session still names, and the scratch folders left.
+        assert!(
+            in_use.contains(&project) && in_use.contains(&job),
+            "{in_use:?}"
+        );
+        assert!(!in_use.contains(&gone));
+        assert!(python.starts_with(&cfg.venv_dir));
+    }
 
     #[test]
     fn packages_install_as_wheels_for_the_environments_own_interpreter() {

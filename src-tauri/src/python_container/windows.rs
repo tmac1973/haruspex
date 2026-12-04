@@ -1,16 +1,17 @@
 //! The Windows calls behind [`super`]: the container's profile, the folders
 //! granted to it, and starting Python in it.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, WAIT_FAILED};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW, SetNamedSecurityInfoW,
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT,
-    TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    ConvertSidToStringSidW, ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW,
+    SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS,
+    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -21,6 +22,9 @@ use windows_sys::Win32::Security::{
     OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
+use windows_sys::Win32::Storage::FileSystem::{
+    GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
+};
 use windows_sys::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
@@ -29,6 +33,11 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
+use windows_sys::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    RRF_RT_REG_SZ,
+};
+use windows_sys::Win32::System::SystemServices::FILE_PERSISTENT_ACLS;
 use windows_sys::Win32::System::Threading::{
     CreateProcessW, GetExitCodeProcess, InitializeProcThreadAttributeList, ResumeThread,
     UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
@@ -45,6 +54,12 @@ const MODIFY: u32 = 0x0013_01bf;
 const READ_EXECUTE: u32 = 0x0012_00a9;
 /// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
 const PROFILE_EXISTS: i32 = 0x8007_00b7_u32 as i32;
+/// `GetDriveTypeW`'s answer for a network drive.
+const DRIVE_REMOTE: u32 = 4;
+/// An ACE's flag for an entry it inherited rather than holds itself.
+const INHERITED_ACE: u8 = 0x10;
+/// Where Windows lists the AppContainer profiles a user has, one key per SID.
+const MAPPINGS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings";
 /// The capabilities for [`Net::All`]: `internetClient` and
 /// `privateNetworkClientServer`.
 const ALL_NETWORK: [&str; 2] = ["S-1-15-3-1", "S-1-15-3-3"];
@@ -77,16 +92,26 @@ impl Drop for Sid {
     }
 }
 
-/// The SID of `name`'s container, making its profile the first time.
-fn container_sid(name: &str) -> Result<Sid, String> {
-    let wname = wide(name);
+/// The SID of `folder`'s container, making its profile the first time. The
+/// profile's display name is the folder, which Windows keeps (it drops the
+/// description), so [`release_folders`] can find it to take the grant off.
+fn container_sid(folder: &Path) -> Result<Sid, String> {
+    let name = container_name(folder);
+    let wname = wide(&name);
+    let plain = super::plain_path(folder);
+    let folder_text = plain.to_string_lossy();
+    let display = wide(if folder_text.len() < 256 {
+        folder_text.as_ref()
+    } else {
+        "Haruspex Python"
+    });
     let mut sid: PSID = null_mut();
     // SAFETY: the strings are NUL-terminated; `sid` is ours to receive.
     let made = unsafe {
         CreateAppContainerProfile(
             wname.as_ptr(),
-            wname.as_ptr(),
-            wname.as_ptr(),
+            display.as_ptr(),
+            display.as_ptr(),
             null(),
             0,
             &mut sid,
@@ -256,25 +281,316 @@ fn set_access(path: &Path, sid: &Sid, access: u32, grant: bool) -> Result<(), St
     Ok(())
 }
 
-/// Take a working folder's container off it, and delete the container:
-/// for a session that's gone. A later run in the folder grants it again.
-pub fn forget_folder(folder: &Path) -> Result<(), String> {
-    let name = container_name(folder);
-    let wname = wide(&name);
-    let mut sid: PSID = null_mut();
-    // SAFETY: as in `container_sid`.
-    if unsafe { DeriveAppContainerSidFromAppContainerName(wname.as_ptr(), &mut sid) } != 0 {
+/// Take every entry for `sids` off `path` and what inherited it, in one
+/// pass over the tree.
+fn revoke(path: &Path, sids: &[Sid]) -> Result<(), String> {
+    if sids.is_empty() {
         return Ok(());
     }
-    let sid = Sid {
-        ptr: sid,
-        local: false,
+    let wpath = wide(path);
+    let dacl = dacl_of(&wpath)?;
+    let entries: Vec<EXPLICIT_ACCESS_W> = sids
+        .iter()
+        .map(|sid| EXPLICIT_ACCESS_W {
+            grfAccessPermissions: 0,
+            grfAccessMode: REVOKE_ACCESS,
+            grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+            Trustee: TRUSTEE_W {
+                pMultipleTrustee: null_mut(),
+                MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                TrusteeForm: TRUSTEE_IS_SID,
+                TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+                ptstrName: sid.ptr.cast(),
+            },
+        })
+        .collect();
+    let mut new_acl: *mut ACL = null_mut();
+    // SAFETY: `entries` are valid; `dacl.acl` is the file's own.
+    let status = unsafe {
+        SetEntriesInAclW(
+            entries.len() as u32,
+            entries.as_ptr(),
+            dacl.acl,
+            &mut new_acl,
+        )
     };
-    if folder.exists() {
-        set_access(folder, &sid, MODIFY, false)?;
+    if status != 0 {
+        return Err(format!(
+            "couldn't change the permissions of {}: {}",
+            path.display(),
+            std::io::Error::from_raw_os_error(status as i32)
+        ));
     }
-    // SAFETY: NUL-terminated name.
-    unsafe { DeleteAppContainerProfile(wname.as_ptr()) };
+    // SAFETY: as in `set_access`.
+    let status = unsafe {
+        SetNamedSecurityInfoW(
+            wpath.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            new_acl,
+            null(),
+        )
+    };
+    // SAFETY: allocated by SetEntriesInAclW.
+    unsafe { LocalFree(new_acl.cast()) };
+    if status != 0 {
+        return Err(format!(
+            "couldn't change the permissions of {}: {}",
+            path.display(),
+            std::io::Error::from_raw_os_error(status as i32)
+        ));
+    }
+    Ok(())
+}
+
+fn sid_string(sid: PSID) -> Option<String> {
+    let mut text: windows_sys::core::PWSTR = null_mut();
+    // SAFETY: `sid` is a valid SID; `text` is ours, freed below.
+    if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
+        return None;
+    }
+    // SAFETY: a NUL-terminated string Windows allocated.
+    let out = unsafe {
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+    };
+    // SAFETY: allocated by ConvertSidToStringSidW.
+    unsafe { LocalFree(text.cast()) };
+    Some(out)
+}
+
+/// The SIDs that `dacl`'s own allow entries (not inherited ones) name.
+fn explicit_allow_sids(dacl: &Dacl) -> Vec<String> {
+    if dacl.acl.is_null() {
+        return Vec::new();
+    }
+    let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: as in `already_granted`.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl.acl,
+            (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return Vec::new();
+    }
+    (0..info.AceCount)
+        .filter_map(|i| {
+            let mut ace: *mut std::ffi::c_void = null_mut();
+            // SAFETY: `i` is below the ACL's count; only allow ACEs are read
+            // further.
+            unsafe {
+                if GetAce(dacl.acl, i, &mut ace) == 0 {
+                    return None;
+                }
+                let header = &*(ace as *const ACE_HEADER);
+                if header.AceType != 0 || header.AceFlags & INHERITED_ACE != 0 {
+                    return None;
+                }
+                let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
+                sid_string((&allowed.SidStart as *const u32).cast_mut().cast())
+            }
+        })
+        .collect()
+}
+
+/// An AppContainer profile of this user's: its SID, its name, and its
+/// display name (for ours, the working folder).
+struct Profile {
+    sid: String,
+    name: String,
+    display: Option<String>,
+}
+
+fn profiles() -> Vec<Profile> {
+    let mut key: HKEY = null_mut();
+    // SAFETY: NUL-terminated path; `key` is ours, closed below.
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            wide(MAPPINGS).as_ptr(),
+            0,
+            KEY_READ,
+            &mut key,
+        )
+    } != 0
+    {
+        return Vec::new();
+    }
+    let value = |sub: &[u16], name: &str| -> Option<String> {
+        let mut buf = [0u16; 2048];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        // SAFETY: `sub` and the name are NUL-terminated; `buf` is `size` bytes.
+        let status = unsafe {
+            RegGetValueW(
+                key,
+                sub.as_ptr(),
+                wide(name).as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        (status == 0).then(|| {
+            let len = (size as usize / 2).saturating_sub(1);
+            String::from_utf16_lossy(&buf[..len])
+        })
+    };
+    let mut out = Vec::new();
+    for index in 0.. {
+        let mut sub = [0u16; 256];
+        let mut len = sub.len() as u32;
+        // SAFETY: `sub` holds `len` characters; the rest is unused.
+        let status = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                sub.as_mut_ptr(),
+                &mut len,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if status != 0 {
+            break;
+        }
+        let sub = &sub[..=len as usize];
+        if let Some(name) = value(sub, "Moniker") {
+            out.push(Profile {
+                sid: String::from_utf16_lossy(&sub[..len as usize]),
+                name,
+                display: value(sub, "DisplayName"),
+            });
+        }
+    }
+    // SAFETY: opened above.
+    unsafe { RegCloseKey(key) };
+    out
+}
+
+/// Give back what Haruspex's containers hold on folders no session uses:
+/// delete every container whose working folder isn't in `in_use`, taking its
+/// grant off that folder, and take entries for containers that no longer
+/// exist off `shared` (the environment and interpreter every container
+/// reads). A later run in a folder grants it again; a container's SID comes
+/// from its name, so it is the same one.
+pub fn release_folders(in_use: &[PathBuf], shared: &[PathBuf]) {
+    // A folder as stored and as resolved (`sandboxed_python` names the
+    // container from the resolved one; a junction resolves elsewhere).
+    let keep: HashSet<String> = in_use
+        .iter()
+        .flat_map(|f| [Some(f.clone()), std::fs::canonicalize(f).ok()])
+        .flatten()
+        .map(|f| container_name(&f).to_lowercase())
+        .collect();
+    for profile in profiles() {
+        let name = profile.name.to_lowercase();
+        if !name.starts_with("haruspex.python.") || keep.contains(&name) {
+            continue;
+        }
+        if let (Some(folder), Ok(sid)) = (
+            profile.display.as_deref().map(Path::new),
+            string_sid(&profile.sid),
+        ) {
+            if folder.is_absolute() && folder.exists() {
+                if let Err(e) = revoke(folder, &[sid]) {
+                    log::warn!("[python] couldn't take a sandbox grant off a folder: {e}");
+                }
+            }
+        }
+        // SAFETY: NUL-terminated name.
+        unsafe { DeleteAppContainerProfile(wide(&profile.name).as_ptr()) };
+    }
+    let live: HashSet<String> = profiles()
+        .into_iter()
+        .map(|p| p.sid.to_uppercase())
+        .collect();
+    for folder in shared {
+        let Ok(dacl) = dacl_of(&wide(folder)) else {
+            continue;
+        };
+        // An AppContainer's SID (S-1-15-2-…) with no profile behind it.
+        let stale: Vec<Sid> = explicit_allow_sids(&dacl)
+            .into_iter()
+            .filter(|s| s.starts_with("S-1-15-2-") && !live.contains(&s.to_uppercase()))
+            .filter_map(|s| string_sid(&s).ok())
+            .collect();
+        drop(dacl);
+        if let Err(e) = revoke(folder, &stale) {
+            log::warn!("[python] couldn't tidy the sandbox's Python folders: {e}");
+        }
+    }
+}
+
+/// The SID of `folder`'s container, as Windows lists it, while it exists.
+#[cfg(test)]
+pub fn container_sid_of(folder: &Path) -> Option<String> {
+    let name = container_name(folder).to_lowercase();
+    profiles()
+        .into_iter()
+        .find(|p| p.name.to_lowercase() == name)
+        .map(|p| p.sid)
+}
+
+/// Whether `sid` holds its own entry on `on`.
+#[cfg(test)]
+pub fn holds_grant(sid: &str, on: &Path) -> bool {
+    dacl_of(&wide(on))
+        .map(|d| {
+            explicit_allow_sids(&d)
+                .iter()
+                .any(|s| s.eq_ignore_ascii_case(sid))
+        })
+        .unwrap_or(false)
+}
+
+/// Refuse a working folder the sandbox can't keep Python to: on a network
+/// drive, which an AppContainer can't open, or on a drive that holds no
+/// permissions (FAT32, exFAT), where a grant can't be made.
+pub fn check_folder(folder: &Path) -> Result<(), String> {
+    let wfolder = wide(folder);
+    let shown = super::plain_path(folder);
+    let mut root = [0u16; 1024];
+    // SAFETY: NUL-terminated input; `root` is the size given.
+    if unsafe { GetVolumePathNameW(wfolder.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        // Unknown: the grant reports what's wrong.
+        return Ok(());
+    }
+    // SAFETY: `root` is NUL-terminated by the call above.
+    if unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_REMOTE {
+        return Err(format!(
+            "{} is on a network drive, and sandboxed Python can't work there. Use a folder on this computer.",
+            shown.display()
+        ));
+    }
+    let mut flags = 0u32;
+    // SAFETY: as above; only the flags are asked for.
+    let read = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    };
+    if read != 0 && flags & FILE_PERSISTENT_ACLS == 0 {
+        return Err(format!(
+            "{} is on a drive without file permissions (FAT32 or exFAT), so sandboxed Python can't be kept to it. Use a folder on an NTFS drive.",
+            shown.display()
+        ));
+    }
     Ok(())
 }
 
@@ -465,7 +781,7 @@ fn run(launch: &Launch, sid: &Sid) -> Result<u32, String> {
 pub fn helper_main(args: Vec<OsString>) -> ! {
     use std::io::Write;
     let outcome = Launch::from_args(args).and_then(|launch| {
-        let sid = container_sid(&container_name(&launch.cwd))?;
+        let sid = container_sid(&launch.cwd)?;
         for folder in &launch.writable {
             set_access(folder, &sid, MODIFY, true)?;
         }

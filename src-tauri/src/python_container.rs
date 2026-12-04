@@ -21,12 +21,25 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// One container per working folder: two sessions on a project share it,
-/// and a session on another project can't read this one.
+/// and a session on another project can't read this one. A folder names the
+/// same container however it's written: in any case, with a trailing
+/// separator, or as the `\\?\` path `canonicalize` gives on Windows.
 pub fn container_name(folder: &Path) -> String {
     use sha2::{Digest, Sha256};
-    let key = folder.to_string_lossy().to_lowercase();
+    let plain = plain_path(folder);
+    let text = plain.to_string_lossy().to_lowercase();
+    let key = text.trim_end_matches(['\\', '/']);
     let digest = Sha256::digest(key.as_bytes());
     format!("Haruspex.Python.{}", &crate::hash_util::hex(&digest)[..16])
+}
+
+/// `folder` as a person writes it: without the `\\?\` (or `\\?\UNC\`)
+/// prefix `canonicalize` adds on Windows.
+pub fn plain_path(folder: &Path) -> PathBuf {
+    match folder.to_string_lossy().strip_prefix(r"\\?\UNC\") {
+        Some(share) => PathBuf::from(format!(r"\\{share}")),
+        None => crate::file_util::strip_verbatim(folder),
+    }
 }
 
 /// What a container may reach on the network.
@@ -163,7 +176,9 @@ pub fn interpreter_folders(program: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub use windows::{forget_folder, helper_main};
+pub use windows::{check_folder, helper_main, release_folders};
+#[cfg(all(windows, test))]
+pub use windows::{container_sid_of, holds_grant};
 
 #[cfg(windows)]
 mod windows;
@@ -177,8 +192,26 @@ mod tests {
         let a = container_name(Path::new(r"C:\Users\Tim\Projects\Game"));
         let b = container_name(Path::new(r"c:\users\tim\projects\game"));
         assert_eq!(a, b);
+        assert_eq!(
+            a,
+            container_name(Path::new(r"\\?\C:\Users\Tim\Projects\Game"))
+        );
+        assert_eq!(a, container_name(Path::new(r"C:\Users\Tim\Projects\Game\")));
         assert!(a.starts_with("Haruspex.Python.") && a.len() <= 64, "{a}");
         assert_ne!(a, container_name(Path::new(r"C:\Users\Tim\Projects\Other")));
+    }
+
+    #[test]
+    fn a_resolved_path_reads_as_written() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\nas\share\proj")),
+            PathBuf::from(r"\\nas\share\proj")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\V:\proj")),
+            PathBuf::from(r"V:\proj")
+        );
+        assert_eq!(plain_path(Path::new(r"C:\proj")), PathBuf::from(r"C:\proj"));
     }
 
     #[test]

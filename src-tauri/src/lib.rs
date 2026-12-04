@@ -340,6 +340,14 @@ pub fn run() {
             app.manage(chat_service);
             app.manage(shell_service);
             app.manage(code_service);
+            // Grants left on folders whose sessions went while the app was
+            // closed, or before it removed them (python_container.rs).
+            {
+                let core = core_facade.clone();
+                tauri::async_runtime::spawn(
+                    async move { core.forget_python_sessions(Vec::new()).await },
+                );
+            }
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);

@@ -150,6 +150,17 @@ impl HaruspexCore {
             .await
     }
 
+    /// After chats or Code sessions are deleted (`session_ids`), or at
+    /// start-up (none): drop their Python scratch files, and give back the
+    /// sandbox's hold on working folders no session names any more.
+    pub async fn forget_python_sessions(&self, session_ids: Vec<String>) {
+        let db = self.db.clone();
+        let in_use = tokio::task::spawn_blocking(move || python_folders_in_use(&db))
+            .await
+            .unwrap_or_default();
+        self.python.forget_sessions(&session_ids, in_use).await;
+    }
+
     pub fn set_external_delegate(&self, delegate: Option<Arc<dyn ExternalToolDelegate>>) {
         if let Ok(mut guard) = self.desktop_external.write() {
             *guard = delegate;
@@ -253,4 +264,25 @@ impl HaruspexCore {
         )
         .await
     }
+}
+
+/// The working folders that chats and Code sessions still name, which keep
+/// their Python sandbox grants. A WSL session's root is a Linux path that
+/// Windows Python never runs in.
+fn python_folders_in_use(db: &crate::db::Database) -> Vec<std::path::PathBuf> {
+    let code = db
+        .list_code_sessions()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.wsl_distro.is_none())
+        .map(|s| s.root);
+    let chats = db
+        .list_conversations()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| c.working_dir);
+    code.chain(chats)
+        .filter(|p| !p.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .collect()
 }

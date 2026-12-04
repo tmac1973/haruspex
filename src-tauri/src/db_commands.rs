@@ -137,23 +137,42 @@ pub async fn conversation_adopt_working_dir(
 #[tauri::command]
 pub async fn db_delete_conversation(
     state: tauri::State<'_, Database>,
+    core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
     id: String,
 ) -> Result<(), String> {
     // Its background tasks go with it.
     tasks.remove_owner(&format!("chat:{id}"));
     let db = state.inner().clone();
-    on_pool(db, move |db| db.delete_conversation(&id)).await
+    let key = id.clone();
+    on_pool(db, move |db| db.delete_conversation(&id)).await?;
+    forget_python_sessions(&core, vec![key]);
+    Ok(())
+}
+
+/// Its Python scratch files, and the sandbox's hold on a working folder no
+/// session names any more, go with a deleted session (python_container.rs).
+fn forget_python_sessions(core: &std::sync::Arc<haruspex_core::HaruspexCore>, ids: Vec<String>) {
+    let core = core.clone();
+    tauri::async_runtime::spawn(async move { core.forget_python_sessions(ids).await });
 }
 
 #[tauri::command]
 pub async fn db_clear_all_conversations(
     state: tauri::State<'_, Database>,
+    core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
 ) -> Result<(), String> {
     tasks.remove_owners_with_prefix("chat:");
     let db = state.inner().clone();
-    on_pool(db, move |db| db.clear_all_conversations()).await
+    let ids = on_pool(db.clone(), |db| db.list_conversations())
+        .await?
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    on_pool(db, move |db| db.clear_all_conversations()).await?;
+    forget_python_sessions(&core, ids);
+    Ok(())
 }
 
 #[tauri::command]
@@ -573,40 +592,16 @@ pub async fn code_session_update_meta(
 #[tauri::command]
 pub async fn code_session_delete(
     state: tauri::State<'_, Database>,
+    core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
     id: String,
 ) -> Result<(), String> {
     // Its background tasks go with it.
     tasks.remove_owner(&format!("code:{id}"));
+    let key = id.clone();
     let db = state.inner().clone();
-    #[cfg(windows)]
-    let root = {
-        let id = id.clone();
-        on_pool(db.clone(), move |db| db.load_code_session(&id))
-            .await
-            .ok()
-            .filter(|row| row.wsl_distro.is_none())
-            .map(|row| row.root)
-    };
-    on_pool(db.clone(), move |db| db.delete_code_session(&id)).await?;
-    // Its folder's Python container, when no other session works there
-    // (python_container.rs); a later run there grants it again.
-    #[cfg(windows)]
-    if let Some(root) = root {
-        let others = on_pool(db, move |db| db.list_code_sessions())
-            .await
-            .unwrap_or_default();
-        if !others.iter().any(|s| s.root.eq_ignore_ascii_case(&root)) {
-            let folder = std::path::PathBuf::from(root);
-            if let Err(e) =
-                tokio::task::spawn_blocking(move || crate::python_container::forget_folder(&folder))
-                    .await
-                    .unwrap_or_else(|e| Err(e.to_string()))
-            {
-                log::warn!("[python] couldn't remove a folder's sandbox grant: {e}");
-            }
-        }
-    }
+    on_pool(db, move |db| db.delete_code_session(&id)).await?;
+    forget_python_sessions(&core, vec![key]);
     Ok(())
 }
 

@@ -64,10 +64,20 @@ Granting a 50,000-file tree this way took 4 s; `icacls /T` took 23 s.
 Since a grant persists, that cost is paid on a folder's first Python run,
 not every run. The interpreter has to be the resolved one: `uv` reaches
 `cpython-3.12-…` through a junction, and a grant on the junction doesn't
-reach the real folder (Python then fails at start-up). When a Code session is deleted
-in the app and no other session works in its folder, the grant comes off and
-the container is deleted (`DeleteAppContainerProfile`). A session deleted
-from Remote control, and a chat's working folder, keep theirs for now.
+reach the real folder (Python then fails at start-up).
+
+**Grants come off when no session uses the folder.** Each profile's
+description is its working folder. When a chat or Code session is deleted,
+from the window or Remote control, and at every start-up, core
+(`forget_python_sessions`) lists the folders that chats and Code sessions
+still name, plus the scratch folders left, and `release_folders` deletes every
+`Haruspex.Python.*` profile outside that list, taking its grant off its
+folder. Entries on the shared venv and interpreter whose AppContainer SID
+has no profile any more come off too, in one pass per folder. A deleted
+session's scratch folder goes with it, on every system. A dev build and an
+installed app on one machine share profiles, so each removes the other's;
+the next run grants the folder again, with the same SID, since a container's
+SID comes from its name.
 
 The app's own folders need no hiding: they're never granted. A working
 folder inside one is refused, as on Linux.
@@ -117,11 +127,14 @@ needs an administrator. That's a difference from Linux and macOS that the
 
 ## What it doesn't cover
 
-- Folders Windows can't put permissions on: FAT32 and exFAT drives, and some
-  network shares. The grant fails there, and the run is refused with a
-  message rather than run unconfined. Not measured yet.
+- Folders on a network drive (an AppContainer can't open them) or on a drive
+  that holds no permissions (FAT32, exFAT). `check_folder` refuses the run
+  with a message before the helper starts, rather than running unconfined.
 - `run_command` (`CommandSandbox::NoNetwork`) still refuses to run on
-  Windows. The helper could serve it later with the same container.
+  Windows. The helper doesn't fit it as it is: `NoNetwork` promises only no
+  network, but an AppContainer also shuts out the user's files, so `cargo`
+  and `npm` would lose their toolchains (`~\.cargo`, `~\.rustup`,
+  `AppData`) unless those were granted too.
 - Files Python creates are owned by the user and carry the container's
   entry by inheritance; removing the grant clears it from those too.
 
@@ -133,5 +146,6 @@ tests mirroring the Linux and macOS ones (what Python reaches on disk and on
 the network, that the venv can't be changed, that a timeout kills its
 children). They need a desktop, which neither `remote-test.sh windows
 unit` (it runs over SSH) nor a GitHub Windows runner has, so they are
-opt-in (`HARUSPEX_WINDOWS_SANDBOX_TESTS=1`) and run on wintest through a
-suite the desktop agent starts.
+opt-in (`HARUSPEX_WINDOWS_SANDBOX_TESTS=1`). Run them on wintest with
+`scripts/ci-runner/remote-test.sh windows sandbox`, which starts them in the
+desktop session.
