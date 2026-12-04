@@ -22,6 +22,7 @@ pub mod host_util;
 pub mod http_api;
 pub mod inference;
 pub mod inference_queue;
+pub mod job_worktree;
 pub mod jobs;
 pub mod keep_awake;
 pub mod memory_pipeline;

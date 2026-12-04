@@ -17,9 +17,9 @@ use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
 use haruspex_core::db::{GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
+use haruspex_core::job_worktree::{JobWorktree, JobWorktreeHost, JobWorktreePush};
 use haruspex_core::jobs::pipelines::github_requests::prompt::INVESTIGATE_TOOLS;
 use haruspex_core::jobs::pipelines::github_requests::trigger::{claim_marker, post_marker};
-use haruspex_core::jobs::worktree::{JobWorktree, JobWorktreeHost, JobWorktreePush};
 use haruspex_core::settings::{put_section_value, section_for_app_key};
 use haruspex_core::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
 use haruspex_core::tools::ToolDefinition;

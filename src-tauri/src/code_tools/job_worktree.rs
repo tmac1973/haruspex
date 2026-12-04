@@ -672,7 +672,7 @@ pub async fn job_worktree_remove(path: String, wsl_distro: Option<String>) -> Re
 pub struct AppJobWorktreeHost;
 
 #[async_trait::async_trait]
-impl haruspex_core::jobs::worktree::JobWorktreeHost for AppJobWorktreeHost {
+impl haruspex_core::job_worktree::JobWorktreeHost for AppJobWorktreeHost {
     async fn find_checkout(&self, repo: &str, roots: &[String]) -> Option<String> {
         let (repo, roots) = (repo.to_string(), roots.to_vec());
         tokio::task::spawn_blocking(move || super::checkout::code_checkout_find(repo, roots))
@@ -685,9 +685,9 @@ impl haruspex_core::jobs::worktree::JobWorktreeHost for AppJobWorktreeHost {
         &self,
         checkout: &str,
         key: &str,
-    ) -> Result<haruspex_core::jobs::worktree::JobWorktree, String> {
+    ) -> Result<haruspex_core::job_worktree::JobWorktree, String> {
         let wt = create_in(&Place::new(None), checkout, key).await?;
-        Ok(haruspex_core::jobs::worktree::JobWorktree {
+        Ok(haruspex_core::job_worktree::JobWorktree {
             path: wt.path,
             default_branch: wt.default_branch,
             remote_haruspex_branches: wt.remote_haruspex_branches,
@@ -707,10 +707,10 @@ impl haruspex_core::jobs::worktree::JobWorktreeHost for AppJobWorktreeHost {
         issue: i64,
         base_ref: &str,
         repo: &str,
-    ) -> Result<haruspex_core::jobs::worktree::JobWorktreePush, String> {
+    ) -> Result<haruspex_core::job_worktree::JobWorktreePush, String> {
         let issue = u64::try_from(issue).map_err(|_| format!("{issue} is not an issue number"))?;
         let pushed = push_in(&Place::new(None), path, branch, issue, base_ref, repo).await?;
-        Ok(haruspex_core::jobs::worktree::JobWorktreePush {
+        Ok(haruspex_core::job_worktree::JobWorktreePush {
             commit_subjects: pushed.commit_subjects,
         })
     }

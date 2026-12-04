@@ -33,8 +33,8 @@ use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
 
 use crate::db::{Database, GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
+use crate::job_worktree::{job_worktree_key, JobWorktreeHost};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome, TurnSpec, TurnTools};
-use crate::jobs::worktree::{job_worktree_key, JobWorktreeHost};
 use crate::time_util::now_ms;
 
 use config::{parse_config, GitHubRequestsConfig};
