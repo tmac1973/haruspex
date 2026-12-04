@@ -23,95 +23,106 @@ fn normalize_lexical(path: &Path) -> PathBuf {
     out
 }
 
-/// Resolve a path cleanly even when the final component(s) do not yet exist:
-/// canonicalize the nearest existing ancestor so symlinks anywhere in the
-/// prefix (e.g. `ws/link/new.txt` where `link -> ~/.ssh`) are followed before
-/// checking workspace containment.
+/// Resolve `path` to where the operating system would put it, even when its
+/// last components do not exist yet.
+///
+/// The nearest ancestor that exists is canonicalized, so a link anywhere in
+/// the prefix (`ws/link/new.txt`, `link -> ~/.ssh`) is followed before the
+/// caller checks containment. "Exists" is asked without following links: a
+/// link whose target is missing still exists as a link, and a write through it
+/// would create that target wherever it points, so such a path is refused.
 fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return Ok(canon);
     }
+    let cannot_resolve = || format!("Error: cannot resolve path '{}'", path.display());
     let normalized = normalize_lexical(path);
     let mut existing = normalized.as_path();
     let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            return Err(format!("Error: cannot resolve path '{}'", path.display()));
-        };
-        tail.push(name.to_os_string());
-        let Some(parent) = existing.parent() else {
-            return Err(format!("Error: cannot resolve path '{}'", path.display()));
-        };
-        existing = parent;
+    while existing.symlink_metadata().is_err() {
+        tail.push(
+            existing
+                .file_name()
+                .ok_or_else(cannot_resolve)?
+                .to_os_string(),
+        );
+        existing = existing.parent().ok_or_else(cannot_resolve)?;
     }
-    let mut resolved = std::fs::canonicalize(existing)
-        .map_err(|e| format!("Error canonicalizing '{}': {e}", existing.display()))?;
+    let mut resolved = std::fs::canonicalize(existing).map_err(|_| {
+        format!(
+            "Error: '{}' is a link to something that does not exist",
+            existing.display()
+        )
+    })?;
     for seg in tail.into_iter().rev() {
         resolved.push(seg);
     }
     Ok(resolved)
 }
 
-/// Validate a remote-supplied `workdir` or `repo_root` so HTTP callers cannot
-/// point workspace tools at filesystem roots (`/`, `C:\`) or sensitive host dirs.
-pub fn validate_remote_workdir(raw: &str) -> Result<PathBuf, String> {
+/// System directories no remote client works in.
+#[cfg(unix)]
+const SYSTEM_DIRS: &[&str] = &[
+    "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/run", "/bin", "/sbin", "/lib", "/lib64",
+    "/usr", "/var",
+];
+
+/// Folders under the home directory that hold credentials.
+const CREDENTIAL_DIRS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".config/gcloud",
+];
+
+/// Check a working directory a Remote control client asked for, and return it
+/// canonicalized. A workspace bounds what the file tools reach, so it has to
+/// be a project folder: not a filesystem root or a top-level folder, not a
+/// system or credential directory, not the home directory or anything above
+/// it, and not the app's own data (`data_dir`) or a folder holding it.
+pub fn validate_remote_workdir(raw: &str, data_dir: &Path) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("Error: working directory must not be empty".into());
     }
-    let candidate = PathBuf::from(trimmed);
-    let canon = std::fs::canonicalize(&candidate)
-        .map_err(|e| format!("Error: working directory '{}' is invalid: {e}", trimmed))?;
+    let refuse = |why: &str| {
+        Err(format!(
+            "Error: '{trimmed}' cannot be a remote working directory: {why}"
+        ))
+    };
+    let canon = std::fs::canonicalize(trimmed)
+        .map_err(|e| format!("Error: working directory '{trimmed}' is invalid: {e}"))?;
     if !canon.is_dir() {
-        return Err(format!(
-            "Error: working directory '{}' is not a directory",
-            trimmed
-        ));
+        return refuse("it is not a directory");
     }
-    // Reject filesystem roots (`/`, `C:\`).
-    if canon.parent().is_none() {
-        return Err("Error: filesystem root cannot be used as a remote working directory".into());
+    // `/`, `C:\`, and one level down: `/home`, `/tmp`, `C:\Users`.
+    if canon.parent().and_then(Path::parent).is_none() {
+        return refuse("pick a project folder, not a top-level one");
     }
     #[cfg(unix)]
-    {
-        for blocked in [
-            "/etc", "/proc", "/sys", "/dev", "/boot", "/root", "/sbin", "/usr", "/var",
-        ] {
-            let bp = Path::new(blocked);
-            if canon == bp || canon.starts_with(bp) {
-                return Err(format!(
-                    "Error: system directory '{}' cannot be used as a remote working directory",
-                    trimmed
-                ));
-            }
-        }
+    if SYSTEM_DIRS.iter().any(|dir| canon.starts_with(dir)) {
+        return refuse("it is a system directory");
     }
     if let Some(home) = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
     {
-        let canon_home = std::fs::canonicalize(&home).unwrap_or(home);
-        if canon == canon_home {
-            return Err(
-                "Error: user home root cannot be used directly as a remote working directory; pick a project subfolder".into(),
-            );
+        let home = std::fs::canonicalize(&home).unwrap_or(home);
+        if home.starts_with(&canon) {
+            return refuse("it is the home directory or holds it; pick a project folder");
         }
-        for secret_dir in [
-            ".ssh",
-            ".gnupg",
-            ".aws",
-            ".kube",
-            ".docker",
-            ".config/gcloud",
-        ] {
-            let sp = canon_home.join(secret_dir);
-            if canon == sp || canon.starts_with(&sp) {
-                return Err(format!(
-                    "Error: sensitive directory '{}' cannot be used as a working directory",
-                    secret_dir
-                ));
-            }
+        if CREDENTIAL_DIRS
+            .iter()
+            .any(|dir| canon.starts_with(home.join(dir)))
+        {
+            return refuse("it holds credentials");
         }
+    }
+    let data_dir = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    if canon.starts_with(&data_dir) || data_dir.starts_with(&canon) {
+        return refuse("it holds Haruspex's own data");
     }
     Ok(canon)
 }
@@ -494,9 +505,59 @@ mod tests {
                 "writing through symlink to outside dir must be rejected"
             );
             assert!(!outside.join("pwned.txt").exists());
+
+            // A link to a file that does not exist yet: the write would create it.
+            let dangling = dir.join("dangling-link");
+            std::os::unix::fs::symlink(outside.join("created.txt"), &dangling).unwrap();
+            for path in ["dangling-link", "dangling-link/child.txt"] {
+                let out = FsWriteTextTool
+                    .execute(json!({ "path": path, "content": "nope" }), &ctx)
+                    .await;
+                assert!(out.is_error, "{path}: {}", out.content);
+            }
+            assert!(!outside.join("created.txt").exists());
             let _ = std::fs::remove_dir_all(&outside);
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_working_directory_has_to_be_a_project_folder() {
+        let data = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let refused = |path: &Path| {
+            validate_remote_workdir(&path.to_string_lossy(), data.path()).unwrap_err()
+        };
+
+        assert!(validate_remote_workdir(&project.path().to_string_lossy(), data.path()).is_ok());
+        for top_level in ["/", "/tmp", "/home", "/opt"] {
+            if Path::new(top_level).is_dir() {
+                assert!(
+                    refused(Path::new(top_level)).contains("top-level"),
+                    "{top_level}"
+                );
+            }
+        }
+        assert!(refused(Path::new("/usr/bin")).contains("system directory"));
+        // The app's own data, a folder inside it, and a folder holding it.
+        assert!(refused(data.path()).contains("own data"));
+        let inside = data.path().join("python");
+        std::fs::create_dir(&inside).unwrap();
+        assert!(refused(&inside).contains("own data"));
+        let holder = tempfile::tempdir().unwrap();
+        let nested_data = holder.path().join("app-data");
+        std::fs::create_dir(&nested_data).unwrap();
+        assert!(
+            validate_remote_workdir(&holder.path().to_string_lossy(), &nested_data)
+                .unwrap_err()
+                .contains("own data")
+        );
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            if home.is_dir() && home.parent().and_then(Path::parent).is_some() {
+                assert!(refused(&home).contains("home directory"));
+            }
+        }
     }
 }

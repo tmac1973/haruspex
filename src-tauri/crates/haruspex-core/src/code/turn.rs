@@ -162,14 +162,21 @@ impl CodeTurnService {
 
         let descriptor = self.resolve_descriptor();
         let repo_path = PathBuf::from(&req.repo_root);
-        let agents_md = load_agents_md(&repo_path);
+        // The repository's own instructions reach the turn only once the user
+        // has said yes to them.
+        let agents_md =
+            crate::tools::native::skills::trusted_project_root(Some(&self.core.db), &repo_path)
+                .and_then(|_| load_agents_md(&repo_path));
         let mut system_prompt = build_code_system_prompt(&CodePromptContext {
             tier: descriptor.capability_tier,
             repo_root: req.repo_root.clone(),
             agents_md,
         });
-        let skills_entries =
-            crate::tools::native::skills::list_skill_catalog(&self.core.data_dir, Some(&repo_path));
+        let skills_entries = crate::tools::native::skills::list_skill_catalog(
+            &self.core.data_dir,
+            Some(&repo_path),
+            Some(&self.core.db),
+        );
         if let Some(skills_sec) =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
         {

@@ -54,6 +54,24 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
             true,
         ),
         entry(
+            "fs_download_url",
+            "Download a file from a URL into the working directory. 50 MB limit. Executable formats are blocked.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "The HTTP(S) URL to download." },
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path (inside the working directory) where the downloaded file should be written. Include the file extension — it determines whether the download is allowed (e.g. images/hero.png is fine, installer.exe is blocked)."
+                    }
+                },
+                "required": ["url", "path"]
+            }),
+            "files",
+            true,
+            false,
+        ),
+        entry(
             "fs_read_docx",
             "Read a Microsoft Word (.docx) document as text.",
             json!({

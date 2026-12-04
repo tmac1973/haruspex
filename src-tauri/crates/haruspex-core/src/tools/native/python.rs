@@ -133,10 +133,15 @@ impl std::fmt::Debug for PythonSandboxConfig {
 }
 
 impl PythonSandboxConfig {
-    pub fn for_data_dir(data_dir: &Path) -> Self {
+    /// A runner that keeps its environment and its scratch files in `root`.
+    ///
+    /// Sandboxed Python reads and writes this folder, so it must hold nothing
+    /// else: a host that hides its own data from the sandbox cannot hide a
+    /// folder the sandbox works in.
+    pub fn in_dir(root: &Path) -> Self {
         Self {
-            venv_dir: data_dir.join("python-sandbox"),
-            scratch_root: data_dir.join("python-scratch"),
+            venv_dir: root.join("python-sandbox"),
+            scratch_root: root.join("python-scratch"),
             uv_path: None,
             install_core_packages: true,
             timeout_secs: DEFAULT_PYTHON_TIMEOUT_SECS,

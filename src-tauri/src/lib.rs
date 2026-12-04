@@ -224,13 +224,39 @@ pub fn run() {
             let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
                 std::sync::Arc::new(PowerInhibitor::new()),
             ));
+            // Sandboxed Python works in the cache folder, apart from the app's
+            // data, so the sandbox can hide the data from it.
+            let python_root = app
+                .path()
+                .app_cache_dir()
+                .map_err(|e| format!("Failed to resolve app cache dir: {e}"))?
+                .join("python");
+            for stale in ["python-sandbox", "python-scratch"] {
+                // Where 0.3.0's first builds kept them: inside the data folder.
+                let old = data_dir.join(stale);
+                if old.exists() {
+                    tauri::async_runtime::spawn_blocking(move || {
+                        if let Err(e) = std::fs::remove_dir_all(&old) {
+                            log::warn!("[python] could not remove {}: {e}", old.display());
+                        }
+                    });
+                }
+            }
             let mut python_cfg =
-                haruspex_core::tools::native::python::PythonSandboxConfig::for_data_dir(&data_dir);
+                haruspex_core::tools::native::python::PythonSandboxConfig::in_dir(&python_root);
             python_cfg.uv_path = runtimes::uv_path()
                 .ok()
                 .or_else(haruspex_core::tools::native::python::discover_uv_binary);
+            let own_dirs: Vec<std::path::PathBuf> = [
+                Some(data_dir.clone()),
+                app.path().app_config_dir().ok(),
+                app.path().app_log_dir().ok(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             python_cfg.command_wrapper = Some(std::sync::Arc::new(
-                command_sandbox::OsPythonCommandWrapper,
+                command_sandbox::OsPythonCommandWrapper::new(own_dirs),
             ));
             let core_python: std::sync::Arc<
                 dyn haruspex_core::tools::native::python::PythonSandboxRunner,

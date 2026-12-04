@@ -276,6 +276,28 @@ impl ToolRegistry {
         }
     }
 
+    /// The names of every registered tool in one of `families`.
+    pub fn names_in_families(&self, families: &[&str]) -> HashSet<String> {
+        let in_families = |meta: &ToolMeta| families.contains(&meta.family.as_str());
+        let mut names: HashSet<String> = self
+            .native
+            .values()
+            .map(|tool| tool.meta())
+            .chain(self.external_schemas.values().map(|(_, meta)| meta.clone()))
+            .filter(|meta| in_families(meta))
+            .map(|meta| meta.name)
+            .collect();
+        if let Some(host) = self.host_bridge() {
+            names.extend(
+                host.definitions()
+                    .into_iter()
+                    .filter(|(_, meta)| in_families(meta))
+                    .map(|(_, meta)| meta.name),
+            );
+        }
+        names
+    }
+
     /// Return the schemas offered directly to the model for `policy`.
     /// Deferred tools on `SmallLean` (whose family isn't yet loaded) are omitted
     /// from the direct tool list and reachable via `load_tools` / `use_tool`.

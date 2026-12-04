@@ -810,3 +810,59 @@ async fn record_only_tools_never_reach_the_registry() {
     assert!(recorded.contains("Submitted."), "got: {recorded}");
     assert!(!recorded.contains("NOTES RAN"));
 }
+
+#[tokio::test]
+async fn a_tool_switched_off_in_settings_is_not_offered_and_does_not_run() {
+    use haruspex_core::settings::{put_section_value, section_for_app_key};
+
+    let (base_url, recorded) = spawn_mock_llm(move |idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "run_snake", json!({}))]),
+        ),
+        _ => (StatusCode::OK, sse_text(&["Done."])),
+    })
+    .await;
+    let mut registry = ToolRegistry::new();
+    registry.register_native(Arc::new(StubTool {
+        name: "run_snake",
+        family: "python",
+        deferred: false,
+        skill: None,
+        parallel_safe: false,
+        output: "PYTHON RAN".into(),
+    }));
+    let (_dir, core) = make_core(Some(registry));
+    put_section_value(
+        &core.db,
+        section_for_app_key("sandboxEnabled"),
+        &json!({ "sandboxEnabled": false }),
+    )
+    .unwrap();
+
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "off",
+                "off-turn",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("go")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    let offered = serde_json::to_string(&recorded.lock().unwrap()[0]["tools"]).unwrap();
+    assert!(!offered.contains("run_snake"), "offered: {offered}");
+    let results: String = res
+        .messages
+        .iter()
+        .filter(|m| m.role == "tool")
+        .map(|m| m.text())
+        .collect();
+    assert!(results.contains("not permitted"), "got: {results}");
+    assert!(!results.contains("PYTHON RAN"));
+}

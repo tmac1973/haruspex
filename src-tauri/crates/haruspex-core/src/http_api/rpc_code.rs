@@ -104,7 +104,10 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            let safe_root = match crate::tools::native::fs::validate_remote_workdir(&a.root) {
+            let safe_root = match crate::tools::native::fs::validate_remote_workdir(
+                &a.root,
+                &state.core.data_dir,
+            ) {
                 Ok(p) => p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(
@@ -143,7 +146,10 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            let safe_root = match crate::tools::native::fs::validate_remote_workdir(&a.root) {
+            let safe_root = match crate::tools::native::fs::validate_remote_workdir(
+                &a.root,
+                &state.core.data_dir,
+            ) {
                 Ok(p) => p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(
@@ -199,7 +205,10 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match crate::tools::native::fs::validate_remote_workdir(&req.repo_root) {
+            match crate::tools::native::fs::validate_remote_workdir(
+                &req.repo_root,
+                &state.core.data_dir,
+            ) {
                 Ok(p) => req.repo_root = p.to_string_lossy().into_owned(),
                 Err(msg) => {
                     return Some(

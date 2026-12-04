@@ -94,9 +94,9 @@ impl HaruspexCore {
             .unwrap_or(&cfg.models_dir)
             .to_path_buf();
         let python: Arc<dyn PythonSandboxRunner> = cfg.python.unwrap_or_else(|| {
-            Arc::new(UvPythonSandboxRunner::new(
-                PythonSandboxConfig::for_data_dir(&python_data_dir),
-            ))
+            Arc::new(UvPythonSandboxRunner::new(PythonSandboxConfig::in_dir(
+                &python_data_dir,
+            )))
         });
         let web_research: Arc<dyn WebResearchService> = cfg
             .web_research
@@ -187,7 +187,17 @@ impl HaruspexCore {
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
         let runtime = self.agent_runtime();
+        let config = self.without_switched_off_tools(config);
         run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
+    }
+
+    /// `config`, denied every tool the user has switched off in Settings.
+    fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
+        let off = crate::tools::settings_gates::families_switched_off(&self.db);
+        config
+            .denied_tools
+            .extend(self.tools.names_in_families(&off));
+        config
     }
 
     /// Run an ephemeral single-turn evaluation with an explicit per-turn `InteractionDelegate`.
@@ -202,6 +212,7 @@ impl HaruspexCore {
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
         let runtime = self.agent_runtime();
+        let config = self.without_switched_off_tools(config);
         run_ephemeral_turn(
             config,
             system_prompt,

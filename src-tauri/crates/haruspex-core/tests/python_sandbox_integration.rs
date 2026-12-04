@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 #[tokio::test]
 async fn runs_python_captures_files_redacts_secrets_blocks_network_and_enforces_timeout() {
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = PythonSandboxConfig::for_data_dir(dir.path());
+    let mut cfg = PythonSandboxConfig::in_dir(dir.path());
     cfg.install_core_packages = false;
     let runner = Arc::new(UvPythonSandboxRunner::new(cfg));
     let redactor = SecretRedactor::new();

@@ -1,7 +1,4 @@
-//! Additional native filesystem tools (`fs_delete`, `fs_move`, `fs_download_url`, `fs_read_image`).
-
-use std::net::ToSocketAddrs;
-use std::time::Duration;
+//! Additional native filesystem tools (`fs_delete`, `fs_move`, `fs_read_image`).
 
 use async_trait::async_trait;
 use base64::Engine;
@@ -9,10 +6,8 @@ use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::native::fs::resolve_path;
-use crate::tools::native::python_proxy::{is_ip_allowed, PythonNetMode};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
-const MAX_DOWNLOAD_BYTES: usize = 50 * 1024 * 1024;
 const MAX_IMAGE_READ_BYTES: usize = 16 * 1024 * 1024;
 
 pub struct FsDeleteTool;
@@ -165,102 +160,6 @@ impl NativeTool for FsMoveTool {
         match std::fs::rename(&from, &to) {
             Ok(()) => ToolOutput::ok(format!("Moved {} -> {}", from.display(), to.display())),
             Err(e) => ToolOutput::err(format!("Error moving file: {e}")),
-        }
-    }
-}
-
-pub struct FsDownloadUrlTool;
-
-#[async_trait]
-impl NativeTool for FsDownloadUrlTool {
-    fn definition(&self) -> ToolDefinition {
-        ToolDefinition::function(
-            "fs_download_url",
-            "Download a public HTTP/HTTPS URL directly into a file inside the active workspace.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "url": { "type": "string", "description": "Public HTTP/HTTPS URL" },
-                    "path": { "type": "string", "description": "Destination file path inside workspace" }
-                },
-                "required": ["url", "path"]
-            }),
-        )
-    }
-
-    fn meta(&self) -> ToolMeta {
-        ToolMeta {
-            name: "fs_download_url".into(),
-            family: "files".into(),
-            deferred_on_lean: true,
-            covering_skill: None,
-            parallel_safe: false,
-        }
-    }
-
-    async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        let Some(url_str) = args.get("url").and_then(|v| v.as_str()) else {
-            return ToolOutput::err("Error: missing required argument 'url'");
-        };
-        let Some(dest_raw) = args.get("path").and_then(|v| v.as_str()) else {
-            return ToolOutput::err("Error: missing required argument 'path'");
-        };
-        let dest = match resolve_path(dest_raw, ctx.workdir.as_deref()) {
-            Ok(p) => p,
-            Err(e) => return ToolOutput::err(e),
-        };
-        let parsed = match url::Url::parse(url_str) {
-            Ok(u) if matches!(u.scheme(), "http" | "https") => u,
-            _ => return ToolOutput::err("Error: url must be a valid http:// or https:// URL"),
-        };
-        let Some(host) = parsed.host_str() else {
-            return ToolOutput::err("Error: URL is missing host");
-        };
-        let port = parsed.port_or_known_default().unwrap_or(443);
-        let addrs: Vec<_> = match (host, port).to_socket_addrs() {
-            Ok(iter) => iter.collect(),
-            Err(e) => return ToolOutput::err(format!("Error resolving '{host}': {e}")),
-        };
-        if addrs.is_empty()
-            || addrs
-                .iter()
-                .any(|sa| !is_ip_allowed(sa.ip(), PythonNetMode::Internet))
-        {
-            return ToolOutput::err(format!(
-                "Error: refusing to download from private/loopback host '{host}'"
-            ));
-        }
-
-        let client = match reqwest::Client::builder()
-            .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => return ToolOutput::err(format!("Error building HTTP client: {e}")),
-        };
-        let resp = match client.get(parsed).send().await {
-            Ok(r) => r,
-            Err(e) => return ToolOutput::err(format!("Error downloading URL: {e}")),
-        };
-        if !resp.status().is_success() {
-            return ToolOutput::err(format!("Error: HTTP {}", resp.status().as_u16()));
-        }
-        let bytes = match resp.bytes().await {
-            Ok(b) if b.len() <= MAX_DOWNLOAD_BYTES => b,
-            Ok(_) => return ToolOutput::err("Error: downloaded file exceeds 50 MB limit"),
-            Err(e) => return ToolOutput::err(format!("Error reading response body: {e}")),
-        };
-        if let Some(parent) = dest.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(&dest, &bytes) {
-            Ok(()) => ToolOutput::ok(format!(
-                "Downloaded {} bytes to {}",
-                bytes.len(),
-                dest.display()
-            )),
-            Err(e) => ToolOutput::err(format!("Error writing '{}': {e}", dest.display())),
         }
     }
 }

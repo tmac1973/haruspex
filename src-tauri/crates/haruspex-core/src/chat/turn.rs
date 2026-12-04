@@ -293,6 +293,7 @@ impl ChatTurnService {
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             &self.core.data_dir,
             workdir_path.as_deref(),
+            Some(&self.core.db),
         );
         let skills_section =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries);

@@ -194,13 +194,23 @@ enum Hide {
 /// it; `/tmp`'s socket folders are hidden one by one instead.
 #[cfg(all(target_os = "linux", test))]
 fn hides(uid: u32, home: Option<&Path>, cwd: &Path) -> Vec<Hide> {
-    hides_keeping(uid, home, &[cwd])
+    hides_keeping(uid, home, &[cwd], &[])
 }
 
 /// What to hide for a command while preserving every path in `keep_paths`
 /// (e.g. both `cwd` and Python's `scratch` dir when either lives under `/tmp`).
+/// `also_hide` adds folders to the fixed list: the running app's own, which
+/// are not at the released app's paths in a dev or test build.
+///
+/// A folder that holds a kept path is not hidden, so a caller that must hide
+/// one checks its kept paths first (see [`sandboxed_python`]).
 #[cfg(target_os = "linux")]
-fn hides_keeping(uid: u32, home: Option<&Path>, keep_paths: &[&Path]) -> Vec<Hide> {
+fn hides_keeping(
+    uid: u32,
+    home: Option<&Path>,
+    keep_paths: &[&Path],
+    also_hide: &[PathBuf],
+) -> Vec<Hide> {
     use std::os::unix::fs::MetadataExt;
     let mut out = Vec::new();
     let mut add = |path: PathBuf| {
@@ -241,6 +251,9 @@ fn hides_keeping(uid: u32, home: Option<&Path>, keep_paths: &[&Path]) -> Vec<Hid
             add(home.join(file));
         }
     }
+    for dir in also_hide {
+        add(dir.clone());
+    }
     out
 }
 
@@ -258,15 +271,15 @@ struct Prepared {
 
 #[cfg(target_os = "linux")]
 fn prepare(home: Option<&Path>, cwd: &Path) -> Prepared {
-    prepare_keeping(home, &[cwd])
+    prepare_keeping(home, &[cwd], &[])
 }
 
 #[cfg(target_os = "linux")]
-fn prepare_keeping(home: Option<&Path>, keep_paths: &[&Path]) -> Prepared {
+fn prepare_keeping(home: Option<&Path>, keep_paths: &[&Path], also_hide: &[PathBuf]) -> Prepared {
     use std::os::unix::ffi::OsStrExt;
     // SAFETY: getuid and getgid can't fail.
     let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
-    let hides = hides_keeping(uid, home, keep_paths)
+    let hides = hides_keeping(uid, home, keep_paths, also_hide)
         .into_iter()
         .filter_map(|h| {
             let (path, dir) = match h {
@@ -555,23 +568,38 @@ fn macos_profile() -> String {
     )
 }
 
-/// Wrap a prepared `uv` Python command in the OS sandbox while preserving
-/// Python's explicitly cleared/constructed environment (and hiding the REAL
-/// user `$HOME`'s credential dirs/files even when Python sets `HOME=scratch`).
+/// Wrap a prepared `uv` Python command in the OS sandbox, keeping the
+/// environment the caller built for it. The credential folders of the real
+/// `$HOME` are hidden even though Python is given its scratch folder as
+/// `HOME`, and so is every folder in `hidden`: the running app's own.
+///
+/// Refuses a working folder inside a hidden one, since the sandbox cannot
+/// hide a folder it works in.
 pub fn sandboxed_python(
     cmd: tokio::process::Command,
-    cwd: &std::path::Path,
-    scratch: &std::path::Path,
+    cwd: &Path,
+    scratch: &Path,
     isolate_network: bool,
+    hidden: &[PathBuf],
 ) -> Result<tokio::process::Command, String> {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let cwd = canonical(cwd);
+    let scratch = canonical(scratch);
+    let hidden: Vec<PathBuf> = hidden.iter().map(|p| canonical(p)).collect();
+    for kept in [&cwd, &scratch] {
+        if let Some(dir) = hidden.iter().find(|dir| kept.starts_with(dir)) {
+            return Err(format!(
+                "Python can't run in {}: it is inside {}, which the sandbox keeps Python out of",
+                kept.display(),
+                dir.display()
+            ));
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
         let real_home = std::env::var_os("HOME").map(PathBuf::from);
-        let canon_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        let canon_scratch =
-            std::fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
-        let prepared = prepare_keeping(real_home.as_deref(), &[&canon_cwd, &canon_scratch]);
+        let prepared = prepare_keeping(real_home.as_deref(), &[&cwd, &scratch], &hidden);
         let mut out = cmd;
         // SAFETY: `enter_with_net` and `become_init` only invoke async-signal-safe syscalls.
         unsafe {
@@ -594,10 +622,9 @@ pub fn sandboxed_python(
             .collect();
         let real_home = std::env::var_os("HOME")
             .map(PathBuf::from)
-            .and_then(|p| std::fs::canonicalize(&p).ok().or(Some(p)))
+            .map(|p| canonical(&p))
             .unwrap_or_else(|| PathBuf::from("/var/empty"));
-        let canon_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-        let profile = if isolate_network {
+        let mut profile = if isolate_network {
             macos_profile()
         } else {
             // Keep credential/mach/appleevent denials while allowing host network (`all`).
@@ -605,10 +632,18 @@ pub fn sandboxed_python(
         };
         let mut out = tokio::process::Command::new("/usr/bin/sandbox-exec");
         out.arg("-D")
-            .arg(format!("CWD={}", canon_cwd.display()))
+            .arg(format!("CWD={}", cwd.display()))
             .arg("-D")
-            .arg(format!("HOME={}", real_home.display()))
-            .arg("-p")
+            .arg(format!("HOME={}", real_home.display()));
+        // Each hidden folder comes in as a parameter, so no path is quoted
+        // into the profile.
+        for (index, dir) in hidden.iter().enumerate() {
+            out.arg("-D").arg(format!("HIDE{index}={}", dir.display()));
+            profile.push_str(&format!(
+                "(deny file-read* file-write* (subpath (param \"HIDE{index}\")))\n"
+            ));
+        }
+        out.arg("-p")
             .arg(profile)
             .arg(program)
             .args(args)
@@ -618,14 +653,23 @@ pub fn sandboxed_python(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (cwd, scratch, isolate_network);
+        let _ = (scratch, isolate_network);
         Ok(cmd)
     }
 }
 
-/// Adapter connecting `src-tauri::command_sandbox` to `haruspex-core`'s
-/// [`haruspex_core::tools::native::python::PythonCommandWrapper`] trait.
-pub struct OsPythonCommandWrapper;
+/// Connects this module to `haruspex-core`'s
+/// [`haruspex_core::tools::native::python::PythonCommandWrapper`].
+pub struct OsPythonCommandWrapper {
+    /// The running app's own folders, which sandboxed Python must not read.
+    hidden: Vec<PathBuf>,
+}
+
+impl OsPythonCommandWrapper {
+    pub fn new(hidden: Vec<PathBuf>) -> Self {
+        Self { hidden }
+    }
+}
 
 impl haruspex_core::tools::native::python::PythonCommandWrapper for OsPythonCommandWrapper {
     fn wrap_command(
@@ -635,7 +679,7 @@ impl haruspex_core::tools::native::python::PythonCommandWrapper for OsPythonComm
         scratch: &std::path::Path,
         isolate_network: bool,
     ) -> Result<tokio::process::Command, String> {
-        sandboxed_python(cmd, cwd, scratch, isolate_network)
+        sandboxed_python(cmd, cwd, scratch, isolate_network, &self.hidden)
     }
 }
 
@@ -1207,22 +1251,30 @@ mod tests {
                 UvPythonSandboxRunner,
             };
             let dir = temp_dir("sbx_py");
-            let mut cfg = PythonSandboxConfig::for_data_dir(&dir);
+            // Stands in for the app's data folder, in a build whose folder is
+            // not at the released app's path.
+            let app_data = temp_dir("sbx_py_app_data");
+            std::fs::write(app_data.join("haruspex.db"), b"chats").unwrap();
+            let mut cfg = PythonSandboxConfig::in_dir(&dir);
             cfg.install_core_packages = false;
-            cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper));
+            cfg.command_wrapper = Some(std::sync::Arc::new(OsPythonCommandWrapper::new(vec![
+                app_data.to_path_buf(),
+            ])));
             let runner = UvPythonSandboxRunner::new(cfg);
             let redactor = SecretRedactor::new();
 
             // 1. In `internet` mode, the kernel netns has only `lo` (no raw host network),
             //    HTTP_PROXY points to our UDS bridge, and ~/.ssh is empty/hidden.
             let real_home = std::env::var("HOME").unwrap_or_default();
+            let app_data_path = app_data.to_string_lossy().into_owned();
             let code = format!(
                 "import os\n\
                  with open('/proc/net/dev') as f:\n\
                  \x20   print('NETDEV:', [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l])\n\
                  print('HAS_PROXY:', bool(os.environ.get('HTTP_PROXY')))\n\
                  ssh_dir = os.path.join({real_home:?}, '.ssh')\n\
-                 print('SSH_ENTRIES:', len(os.listdir(ssh_dir)) if os.path.isdir(ssh_dir) else 0)\n"
+                 print('SSH_ENTRIES:', len(os.listdir(ssh_dir)) if os.path.isdir(ssh_dir) else 0)\n\
+                 print('APP_DATA_ENTRIES:', len(os.listdir({app_data_path:?})))\n"
             );
             let res = runner
                 .run(
@@ -1255,6 +1307,34 @@ mod tests {
                 "expected real ~/.ssh hidden behind empty tmpfs, got: {}",
                 res.stdout
             );
+            assert!(
+                res.stdout.contains("APP_DATA_ENTRIES: 0"),
+                "expected the app's data folder hidden, got: {}",
+                res.stdout
+            );
+
+            // 2. A working folder inside the app's data would stop it being
+            //    hidden, so the run is refused.
+            let inside = app_data.join("project");
+            std::fs::create_dir(&inside).unwrap();
+            let refused = runner
+                .run(
+                    PythonExecutionRequest {
+                        session_id: "os-sbx-2".into(),
+                        code: "print('ran')".into(),
+                        workdir: Some(inside.to_string_lossy().into_owned()),
+                        timeout_secs: Some(15),
+                        allow_network: false,
+                        net_mode: None,
+                    },
+                    &redactor,
+                    haruspex_core::tools::CancellationToken::new(),
+                )
+                .await;
+            match refused {
+                Err(e) => assert!(e.contains("keeps Python out of"), "{e}"),
+                Ok(res) => panic!("ran inside the app's data: {}", res.stdout),
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

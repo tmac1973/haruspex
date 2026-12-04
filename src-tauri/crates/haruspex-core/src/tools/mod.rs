@@ -3,6 +3,7 @@
 pub mod delegates;
 pub mod native;
 pub mod registry;
+pub mod settings_gates;
 
 pub use delegates::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, ExternalToolDelegate,

@@ -373,6 +373,9 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
 
+    /// How the fake program reacts to something typed at it.
+    type Reaction = Box<dyn Fn(&FakeTerminal) + Send + Sync>;
+
     /// A terminal whose state the test sets, and which records what is typed.
     #[derive(Default)]
     struct FakeTerminal {
@@ -380,7 +383,7 @@ mod tests {
         completed: Mutex<u64>,
         written: Mutex<Vec<Vec<u8>>>,
         /// Applied to the state on each write, to play the program's reaction.
-        on_write: Mutex<Option<Box<dyn Fn(&FakeTerminal) + Send + Sync>>>,
+        on_write: Mutex<Option<Reaction>>,
     }
 
     impl FakeTerminal {

@@ -165,6 +165,7 @@ impl ShellTurnService {
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             &self.core.data_dir,
             cwd_path.as_deref(),
+            Some(&self.core.db),
         );
         if let Some(skills_sec) =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries)

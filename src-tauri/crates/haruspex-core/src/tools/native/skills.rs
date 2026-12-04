@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::db::Database;
+use crate::settings::{get_section_value, section_for_app_key};
 use crate::tools::delegates::{ReviewEditorRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
@@ -80,17 +82,121 @@ fn scan_skills_dir(root: &Path, project: bool, out: &mut Vec<SkillCatalogEntry>)
     }
 }
 
-/// Discover available skills from the user data directory (`<data_dir>/skills`)
-/// and optional workspace (`<workdir>/.haruspex/skills`, `<workdir>/.agents/skills`).
-pub fn list_skill_catalog(data_dir: &Path, workdir: Option<&Path>) -> Vec<SkillCatalogEntry> {
+/// The user's choices in Settings → Skills (`SkillsConfig` in
+/// `src/lib/stores/settings/types.ts`).
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SkillsConfig {
+    /// More folders to read skills from.
+    extra_dirs: Vec<String>,
+    /// Skills switched off, by name.
+    disabled: Vec<String>,
+    /// The user's answer for each repository whose own instructions could
+    /// reach a turn, keyed by its root.
+    trusted_repos: std::collections::HashMap<String, RepoTrust>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct RepoTrust {
+    trusted: bool,
+}
+
+impl SkillsConfig {
+    fn load(db: Option<&Database>) -> Self {
+        db.and_then(|db| {
+            get_section_value(db, section_for_app_key("skills"))
+                .ok()
+                .flatten()
+        })
+        .and_then(|section| section.get("skills").cloned())
+        .and_then(|skills| serde_json::from_value(skills).ok())
+        .unwrap_or_default()
+    }
+}
+
+/// The project `workdir` is in: the nearest folder, itself included, with a
+/// `.git` entry, else `workdir`.
+fn project_root(workdir: &Path) -> &Path {
+    workdir
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(workdir)
+}
+
+/// The root of `workdir`'s project, when the user has said yes to its
+/// instructions. A cloned repository's `AGENTS.md` and skills are a
+/// stranger's text: until the user answers, and after a "no", no turn reads
+/// them.
+pub fn trusted_project_root(db: Option<&Database>, workdir: &Path) -> Option<PathBuf> {
+    let root = project_root(workdir);
+    SkillsConfig::load(db)
+        .trusted_repos
+        .get(root.to_string_lossy().as_ref())
+        .is_some_and(|answer| answer.trusted)
+        .then(|| root.to_path_buf())
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+}
+
+/// `~` and `~/…` against `home`.
+fn expand_home(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            home.join(rest.trim_start_matches(['/', '\\']))
+        }
+        _ => PathBuf::from(path),
+    }
+}
+
+/// The skills a turn working in `workdir` may use, by name.
+///
+/// Where two folders hold a skill of the same name, the first of these wins:
+/// a trusted project's (`.agents/skills`, `.claude/skills`), the user's
+/// (`<data_dir>/skills`, which the shipped skills are copied into), the
+/// shared `~/.agents/skills`, then Settings → Skills' extra folders. A skill
+/// switched off there is left out.
+pub fn list_skill_catalog(
+    data_dir: &Path,
+    workdir: Option<&Path>,
+    db: Option<&Database>,
+) -> Vec<SkillCatalogEntry> {
+    list_skill_catalog_for(data_dir, workdir, db, home_dir().as_deref())
+}
+
+/// [`list_skill_catalog`] for a user whose home folder is `home`.
+fn list_skill_catalog_for(
+    data_dir: &Path,
+    workdir: Option<&Path>,
+    db: Option<&Database>,
+    home: Option<&Path>,
+) -> Vec<SkillCatalogEntry> {
+    let config = SkillsConfig::load(db);
     let mut entries = Vec::new();
-    if let Some(wd) = workdir {
-        scan_skills_dir(&wd.join(".haruspex").join("skills"), true, &mut entries);
-        scan_skills_dir(&wd.join(".agents").join("skills"), true, &mut entries);
+    if let Some(root) = workdir.and_then(|wd| trusted_project_root(db, wd)) {
+        scan_skills_dir(&root.join(".agents").join("skills"), true, &mut entries);
+        scan_skills_dir(&root.join(".claude").join("skills"), true, &mut entries);
     }
     scan_skills_dir(&data_dir.join("skills"), false, &mut entries);
+    if let Some(home) = home {
+        scan_skills_dir(&home.join(".agents").join("skills"), false, &mut entries);
+    }
+    for dir in config
+        .extra_dirs
+        .iter()
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+    {
+        scan_skills_dir(&expand_home(dir, home), false, &mut entries);
+    }
+    // Stable, so of two skills with one name the higher-precedence one stays.
     entries.sort_by(|a, b| a.name.cmp(&b.name));
-    entries.dedup_by(|a, b| a.name == b.name);
+    entries.dedup_by(|later, kept| later.name == kept.name);
+    entries.retain(|entry| !config.disabled.contains(&entry.name));
     entries
 }
 
@@ -109,14 +215,12 @@ pub fn render_skills_prompt_section(entries: &[SkillCatalogEntry]) -> Option<Str
     Some(lines.join("\n"))
 }
 
-fn find_skill_dir(data_dir: &Path, workdir: Option<&Path>, name: &str) -> Option<PathBuf> {
+fn find_skill_dir(data_dir: &Path, ctx: &ToolExecContext, name: &str) -> Option<PathBuf> {
     let valid = validate_skill_name(name).ok()?;
-    for entry in list_skill_catalog(data_dir, workdir) {
-        if entry.name == valid {
-            return Some(entry.dir);
-        }
-    }
-    None
+    list_skill_catalog(data_dir, ctx.workdir.as_deref(), ctx.db.as_deref())
+        .into_iter()
+        .find(|entry| entry.name == valid)
+        .map(|entry| entry.dir)
 }
 
 pub struct LoadSkillTool {
@@ -159,7 +263,7 @@ impl NativeTool for LoadSkillTool {
         let Some(name) = args.get("name").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'name'");
         };
-        let Some(dir) = find_skill_dir(&self.data_dir, ctx.workdir.as_deref(), name) else {
+        let Some(dir) = find_skill_dir(&self.data_dir, ctx, name) else {
             return ToolOutput::err(format!("Error: skill '{name}' not found"));
         };
         match std::fs::read_to_string(dir.join("SKILL.md")) {
@@ -213,7 +317,7 @@ impl NativeTool for ReadSkillFileTool {
         let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
             return ToolOutput::err("Error: missing required argument 'path'");
         };
-        let Some(dir) = find_skill_dir(&self.data_dir, ctx.workdir.as_deref(), skill) else {
+        let Some(dir) = find_skill_dir(&self.data_dir, ctx, skill) else {
             return ToolOutput::err(format!("Error: skill '{skill}' not found"));
         };
         let resolved = match crate::tools::native::fs::resolve_path(rel, Some(&dir)) {
@@ -509,5 +613,125 @@ impl NativeTool for WriteAgentsMdTool {
             Ok(()) => ToolOutput::ok(format!("Wrote {}", target.display())),
             Err(e) => ToolOutput::err(format!("Error writing AGENTS.md: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::put_section_value;
+
+    fn write_skill(root: &Path, name: &str, description: &str) {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {description}\n---\n\nSteps.\n"),
+        )
+        .unwrap();
+    }
+
+    fn save_skills_config(db: &Database, config: Value) {
+        put_section_value(
+            db,
+            section_for_app_key("skills"),
+            &json!({ "skills": config }),
+        )
+        .unwrap();
+    }
+
+    /// A data folder with one user skill, a repository with a project skill of
+    /// its own and one that shadows the user's, and an empty database.
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf, Database) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        write_skill(&data.join("skills"), "weather", "the user's");
+        write_skill(
+            &repo.join(".agents").join("skills"),
+            "weather",
+            "the repo's",
+        );
+        write_skill(&repo.join(".claude").join("skills"), "deploy", "the repo's");
+        let db = Database::open(&tmp.path().join("skills.db")).unwrap();
+        (tmp, data, repo, db)
+    }
+
+    fn names(entries: &[SkillCatalogEntry]) -> Vec<(&str, &str)> {
+        entries
+            .iter()
+            .map(|e| (e.name.as_str(), e.description.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_repository_nobody_has_trusted_adds_no_skills() {
+        let (_tmp, data, repo, db) = fixture();
+        let listed = list_skill_catalog_for(&data, Some(&repo), Some(&db), None);
+        assert_eq!(names(&listed), [("weather", "the user's")]);
+        assert_eq!(trusted_project_root(Some(&db), &repo), None);
+
+        // A "no" is the same as never having been asked.
+        save_skills_config(
+            &db,
+            json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": false } } }),
+        );
+        assert_eq!(
+            list_skill_catalog_for(&data, Some(&repo), Some(&db), None).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_trusted_repository_adds_its_skills_and_shadows_the_users() {
+        let (_tmp, data, repo, db) = fixture();
+        save_skills_config(
+            &db,
+            json!({ "trustedRepos": { repo.to_string_lossy(): { "trusted": true } } }),
+        );
+        // From a folder inside the repository, too.
+        let inside = repo.join("src");
+        std::fs::create_dir(&inside).unwrap();
+        let listed = list_skill_catalog_for(&data, Some(&inside), Some(&db), None);
+        assert_eq!(
+            names(&listed),
+            [("deploy", "the repo's"), ("weather", "the repo's")]
+        );
+        assert_eq!(trusted_project_root(Some(&db), &inside), Some(repo));
+    }
+
+    #[test]
+    fn extra_folders_are_read_and_switched_off_skills_left_out() {
+        let (tmp, data, _repo, db) = fixture();
+        let extra = tmp.path().join("more");
+        write_skill(&extra, "weather", "the extra folder's");
+        write_skill(&extra, "invoice", "the extra folder's");
+        write_skill(&extra, "noisy", "the extra folder's");
+        // A home folder with the shared skills folder, named with `~` below.
+        let home = tmp.path().join("home");
+        write_skill(
+            &home.join(".agents").join("skills"),
+            "invoice",
+            "the shared folder's",
+        );
+        write_skill(&home.join("mine"), "tidy", "under the home folder");
+        save_skills_config(
+            &db,
+            json!({
+                "extraDirs": [extra.to_string_lossy(), "~/mine"],
+                "disabled": ["noisy"]
+            }),
+        );
+        let listed = list_skill_catalog_for(&data, None, Some(&db), Some(&home));
+        // The user's own folder wins over the shared one, and that over an extra one.
+        assert_eq!(
+            names(&listed),
+            [
+                ("invoice", "the shared folder's"),
+                ("tidy", "under the home folder"),
+                ("weather", "the user's")
+            ]
+        );
     }
 }

@@ -159,6 +159,41 @@ impl HostToolBridge for TauriHostToolBridge {
                 })
             }
 
+            "fs_download_url" => {
+                let wd = match Self::require_workdir(ctx) {
+                    Ok(w) => w,
+                    Err(e) => return Some(ToolOutput::err(e)),
+                };
+                let (Some(url), Some(path)) = (
+                    args.get("url").and_then(Value::as_str),
+                    args.get("path").and_then(Value::as_str),
+                ) else {
+                    return Some(ToolOutput::err(
+                        "Error: fs_download_url requires 'url' and 'path'",
+                    ));
+                };
+                // A bare host is taken as https, as a browser's address bar does.
+                let url = if url.contains("://") {
+                    url.to_string()
+                } else {
+                    format!("https://{url}")
+                };
+                // Never overwrites: the model picks another path for a name that is taken.
+                Some(
+                    match crate::fs_tools::download::fs_download_url(
+                        wd,
+                        url,
+                        path.to_string(),
+                        Some(false),
+                    )
+                    .await
+                    {
+                        Ok(message) => ToolOutput::ok(message),
+                        Err(e) => ToolOutput::err(e),
+                    },
+                )
+            }
+
             // --- Video tools ---
             "video_probe" => {
                 let wd = match Self::require_workdir(ctx) {

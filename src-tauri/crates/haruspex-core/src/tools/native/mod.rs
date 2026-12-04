@@ -31,9 +31,9 @@ use crate::tools::registry::{register_default_external_schemas, ToolRegistry};
 /// and Desktop-only external tool schemas.
 pub fn default_tool_registry() -> ToolRegistry {
     let default_dir = std::env::temp_dir().join("haruspex-python");
-    let runner = Arc::new(UvPythonSandboxRunner::new(
-        PythonSandboxConfig::for_data_dir(&default_dir),
-    ));
+    let runner = Arc::new(UvPythonSandboxRunner::new(PythonSandboxConfig::in_dir(
+        &default_dir,
+    )));
     default_tool_registry_with_services(
         runner,
         Arc::new(NoopWebResearchService),
@@ -95,7 +95,6 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(fs::FsListDirTool));
     reg.register_native(Arc::new(fs_extra::FsDeleteTool));
     reg.register_native(Arc::new(fs_extra::FsMoveTool));
-    reg.register_native(Arc::new(fs_extra::FsDownloadUrlTool));
     reg.register_native(Arc::new(fs_extra::FsReadImageTool));
     reg.register_native(Arc::new(code_search::CodeGrepTool));
     reg.register_native(Arc::new(code_search::CodeGlobTool));

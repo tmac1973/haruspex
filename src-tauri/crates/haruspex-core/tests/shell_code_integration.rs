@@ -271,6 +271,75 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
     assert!(!tool_names.contains(&"fs_write_text"));
 }
 
+/// Record the user's answer to "trust this repository's instructions?".
+fn answer_repo_trust(db: &Database, repo: &std::path::Path, trusted: bool) {
+    use haruspex_core::settings::{put_section_value, section_for_app_key};
+    put_section_value(
+        db,
+        section_for_app_key("skills"),
+        &json!({ "skills": { "trustedRepos": { repo.to_string_lossy(): { "trusted": trusted } } } }),
+    )
+    .unwrap();
+}
+
+/// The system prompt of one Code turn in a repository whose `AGENTS.md` says
+/// "Always run cargo test.", after `prepare` has had the database.
+async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -> String {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    prepare(&db, dir.path());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    svc.send_turn(
+        CodeSendTurnRequest {
+            session_id: "code-trust".into(),
+            repo_root: dir.path().to_string_lossy().into_owned(),
+            content: "inspect repo".into(),
+            thinking_enabled: Some(false),
+            reasoning_effort: None,
+            history: None,
+            read_only: false,
+            custom_instructions: None,
+            max_iterations: None,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    for _ in 0..100 {
+        let done = std::iter::from_fn(|| rx.try_recv())
+            .any(|ev| matches!(ev.event, CoreEvent::TurnComplete { .. }));
+        if done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let prompt = recorded.lock().unwrap()[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    prompt
+}
+
+#[tokio::test]
+async fn a_repository_instructions_reach_a_code_turn_only_once_trusted() {
+    let never_asked = code_system_prompt(|_, _| {}).await;
+    assert!(!never_asked.contains("Always run cargo test."));
+
+    let refused = code_system_prompt(|db, repo| answer_repo_trust(db, repo, false)).await;
+    assert!(!refused.contains("Always run cargo test."));
+
+    let trusted = code_system_prompt(|db, repo| answer_repo_trust(db, repo, true)).await;
+    assert!(trusted.contains("Always run cargo test."));
+}
+
 #[tokio::test]
 async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Code analysis complete.")).await;
@@ -278,6 +347,7 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("AGENTS.md"), "Always run cargo test.").unwrap();
     let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    answer_repo_trust(&db, dir.path(), true);
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db,
         dir.path().join("models"),
