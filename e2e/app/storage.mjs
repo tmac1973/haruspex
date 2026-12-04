@@ -22,33 +22,35 @@ export async function replaceSavedItems(items) {
 		await invoke('webview_store_set', { key, value });
 	}
 	await invoke('settings_reset_defaults');
-	if (typeof items['haruspex-settings'] === 'string') {
-		try {
-			const parsed = JSON.parse(items['haruspex-settings']);
-			if (parsed && typeof parsed === 'object') {
-				const inference = {};
-				const ui = {};
-				for (const [k, v] of Object.entries(parsed)) {
-					if (k === 'inferenceBackend' || k === 'deferTools' || k === 'contextSize') {
-						inference[k] = v;
-					} else {
-						ui[k] = v;
-					}
-				}
-				if (Object.keys(inference).length > 0) {
-					await invoke('settings_update_section', { section: 'inference', payload: inference });
-				}
-				if (Object.keys(ui).length > 0) {
-					await invoke('settings_update_section', { section: 'ui', payload: ui });
-				}
-			}
-		} catch {
-			// Ignore malformed test fixture JSON
-		}
-	}
 	localStorage.clear();
 	for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
 	location.replace('/');
+}
+
+async function syncSeededSettingsToSqlite(rawSettings) {
+	if (typeof rawSettings !== 'string') return;
+	const { invoke } = window.__TAURI_INTERNALS__;
+	try {
+		const parsed = JSON.parse(rawSettings);
+		if (!parsed || typeof parsed !== 'object') return;
+		const inference = {};
+		const ui = {};
+		for (const [k, v] of Object.entries(parsed)) {
+			if (k === 'inferenceBackend' || k === 'deferTools' || k === 'contextSize') {
+				inference[k] = v;
+			} else {
+				ui[k] = v;
+			}
+		}
+		if (Object.keys(inference).length > 0) {
+			await invoke('settings_update_section', { section: 'inference', payload: inference });
+		}
+		if (Object.keys(ui).length > 0) {
+			await invoke('settings_update_section', { section: 'ui', payload: ui });
+		}
+	} catch {
+		// Ignore malformed fixture JSON
+	}
 }
 
 /**
@@ -85,7 +87,10 @@ export async function seedSavedItems(browser, items, { attempts = 5 } = {}) {
 			},
 			{ timeout: 30_000, timeoutMsg: 'the app did not come back after seeding' }
 		);
-		if (Object.entries(items).every(([k, v]) => loaded[k] === v)) return;
+		if (Object.entries(items).every(([k, v]) => loaded[k] === v)) {
+			await browser.execute(syncSeededSettingsToSqlite, items['haruspex-settings']);
+			return;
+		}
 		if (attempt === attempts) {
 			throw new Error(`the app kept loading other settings than the seeded ones`);
 		}

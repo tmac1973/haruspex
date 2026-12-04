@@ -52,12 +52,12 @@ In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** la
 
 ## Remote shell access
 
-In Settings → Remote control, **Allow remote shell access** is off by default. When turned on, trusted Owner browsers can open and use the **Shell** tab remotely (live PTY + Shell assistant). When turned off, the server rejects all remote shell RPCs (`403`) and stops streaming terminal output over SSE.
+In Settings → Remote control, **Allow remote shell access** is off by default. Turn it on to let Owner browsers use the **Shell** tab remotely; when off, the server rejects remote shell RPCs (`403`) and suppresses terminal output on SSE.
 
 ## What it doesn't do yet
 
-- Native OS file and folder pickers (such as choosing a new Code session folder, changing a Chat working directory, or importing/exporting files via system dialogs) still require the desktop app.
-- A turn you start from the page can't hand a command to this computer's Shell tab (`open_in_shell`, for sudo and the like): the agent says what to run, for when you're back. A turn started here that is waiting on one shows as waiting, and the page can let it carry on without it.
+- Native OS file/folder pickers (new Code folder, Chat working dir, import/export dialogs) still require the desktop app.
+- Remote turns can't hand a command to this computer's Shell tab (`open_in_shell`); the agent tells you what to run instead.
 
 ## Security notes
 
