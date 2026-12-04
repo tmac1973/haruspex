@@ -1333,6 +1333,75 @@ pub async fn get_server_status(state: tauri::State<'_, LlamaServer>) -> Result<S
     Ok(state.get_status().await)
 }
 
+/// Start the configured local `llama-server` directly from Rust without needing
+/// the WebView (used for headless / tray-minimized startup so background jobs
+/// and remote Owner/Guest turns work immediately).
+pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db::Database) {
+    use tauri::Manager;
+    let inf = haruspex_core::settings::get_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Inference,
+    )
+    .ok()
+    .flatten();
+    let mode = inf
+        .as_ref()
+        .and_then(|v| v.get("inferenceBackend"))
+        .and_then(|b| b.get("mode"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("local");
+    if mode != "local" {
+        return;
+    }
+    let Some(server) = app.try_state::<LlamaServer>() else {
+        return;
+    };
+    if !matches!(server.get_status().await, ServerStatus::Stopped) {
+        return;
+    }
+    let Some(models_mgr) = app.try_state::<crate::models::ModelManager>() else {
+        return;
+    };
+    let active_file = inf
+        .as_ref()
+        .and_then(|v| v.get("activeLocalModelFilename"))
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let model_path = active_file
+        .map(|f| models_mgr.models_dir().join(f))
+        .filter(|p| p.is_file());
+    let Some(model_path) = model_path else {
+        return;
+    };
+    let ctx_size = inf
+        .as_ref()
+        .and_then(|v| v.get("contextSize"))
+        .and_then(|n| n.as_u64())
+        .map(|n| n as u32)
+        .unwrap_or(16384);
+    info!(
+        "Headless startup: auto-starting local llama-server with {}",
+        model_path.display()
+    );
+    if let Err(e) = start_server(
+        app.clone(),
+        server,
+        model_path.to_string_lossy().into_owned(),
+        ctx_size,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    {
+        warn!("Headless llama-server auto-start failed: {e}");
+    }
+}
+
 #[tauri::command]
 pub async fn get_server_logs(state: tauri::State<'_, LlamaServer>) -> Result<Vec<String>, ()> {
     Ok(state.get_logs().await)

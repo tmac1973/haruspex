@@ -7,19 +7,28 @@ use haruspex_core::http_api::ShellPtyBridge;
 use haruspex_core::tools::{CancellationToken, ShellPtyExecutor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use super::context::read_recent_history;
 use super::{catalog, kind, platform, SessionId, ShellContextResponse, ShellManager};
 use crate::sync_util::LockExt;
 
 pub struct TauriShellPtyBridge {
-    app: AppHandle,
+    shell: ShellManager,
+    app: Option<AppHandle>,
 }
 
 impl TauriShellPtyBridge {
-    pub fn new(app: AppHandle) -> Self {
-        Self { app }
+    pub fn new(shell: ShellManager, app: AppHandle) -> Self {
+        Self {
+            shell,
+            app: Some(app),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn headless(shell: ShellManager) -> Self {
+        Self { shell, app: None }
     }
 }
 
@@ -99,14 +108,18 @@ fn default_limit() -> usize {
 
 impl ShellPtyBridge for TauriShellPtyBridge {
     fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String> {
-        let state = self.app.state::<ShellManager>();
+        let state = &self.shell;
         let val = match cmd {
             "shell_platform_supported" => json!(platform::platform_supported()),
             "shell_list_shells" => json!(catalog::enumerate_shells()),
             "shell_spawn" => {
+                let app = self
+                    .app
+                    .clone()
+                    .ok_or_else(|| "PTY spawn requires Tauri AppHandle".to_string())?;
                 let a: SpawnArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 let res = state.spawn_session(
-                    self.app.clone(),
+                    app,
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -117,10 +130,14 @@ impl ShellPtyBridge for TauriShellPtyBridge {
                 json!(res)
             }
             "shell_restart" => {
+                let app = self
+                    .app
+                    .clone()
+                    .ok_or_else(|| "PTY restart requires Tauri AppHandle".to_string())?;
                 let a: RestartArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 state.sessions.lock_or_recover().remove(&a.session_id);
                 let res = state.spawn_session(
-                    self.app.clone(),
+                    app,
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -137,10 +154,12 @@ impl ShellPtyBridge for TauriShellPtyBridge {
             }
             "shell_mark_ready" => {
                 let a: SessionIdArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                state.with_session(a.session_id, |s| {
-                    s.mark_ready(&self.app, a.session_id);
-                    Ok(())
-                })?;
+                if let Some(app) = &self.app {
+                    state.with_session(a.session_id, |s| {
+                        s.mark_ready(app, a.session_id);
+                        Ok(())
+                    })?;
+                }
                 Value::Null
             }
             "shell_resize" => {
@@ -248,7 +267,7 @@ impl ShellPtyExecutor for TauriShellPtyBridge {
         cancel: CancellationToken,
     ) -> Result<String, String> {
         let (prev_completed, prev_markers, prev_output, is_fish) = {
-            let state = self.app.state::<ShellManager>();
+            let state = &self.shell;
             state.with_session(pty_session_id, |s| {
                 if let Some(inflight) = s.pending_command_line() {
                     return Err(format!(
@@ -276,14 +295,13 @@ impl ShellPtyExecutor for TauriShellPtyBridge {
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => {
-                    let state = self.app.state::<ShellManager>();
-                    let _ = state.with_session(pty_session_id, |s| s.write(b"\x03"));
+                    let _ = self.shell.with_session(pty_session_id, |s| s.write(b"\x03"));
                     return Err("Command cancelled".into());
                 }
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {}
             }
 
-            let state = self.app.state::<ShellManager>();
+            let state = &self.shell;
             let poll = state.with_session(pty_session_id, |s| {
                 let completed = s.completed_command_total();
                 let markers = s.marker_total();

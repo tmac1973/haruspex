@@ -178,7 +178,10 @@ pub async fn apply_with_extra_host(
             .clone(),
     )
     .with_shell_pty(Arc::new(
-        crate::shell::remote_bridge::TauriShellPtyBridge::new(app.clone()),
+        crate::shell::remote_bridge::TauriShellPtyBridge::new(
+            app.state::<crate::shell::ShellManager>().inner().clone(),
+            app.clone(),
+        ),
     ))
     .with_media(Arc::new(super::AppCoreMedia(app.clone())))
     .with_secure_cookies(true);

@@ -251,7 +251,10 @@ pub fn run() {
                     keep_awake: core_keep_awake,
                     python: Some(core_python),
                     web_research: Some(std::sync::Arc::new(
-                        proxy::ProxyWebResearchService::new(app.handle().clone()),
+                        proxy::ProxyWebResearchService::new(
+                            database.clone(),
+                            app.handle().clone(),
+                        ),
                     )),
                     email: Some(std::sync::Arc::new(
                         integrations::email::commands::ImapEmailService,
@@ -397,7 +400,10 @@ pub fn run() {
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_shell_pty_executor(std::sync::Arc::new(
-                    shell::remote_bridge::TauriShellPtyBridge::new(app.handle().clone()),
+                    shell::remote_bridge::TauriShellPtyBridge::new(
+                        app.state::<ShellManager>().inner().clone(),
+                        app.handle().clone(),
+                    ),
                 ));
             {
                 let core_arc = app
@@ -480,6 +486,15 @@ pub fn run() {
                             }
                         }
                         Err(e) => log::warn!("audio cache dir unavailable: {}", e),
+                    }
+                });
+                let srv_app = app.handle().clone();
+                let srv_db = app.state::<Database>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    // Only auto-start from Rust if no main window is visible
+                    // (headless / start-minimized-to-tray boot).
+                    if srv_app.get_webview_window("main").is_none() {
+                        server::auto_start_local_server_if_configured(srv_app, srv_db).await;
                     }
                 });
             }

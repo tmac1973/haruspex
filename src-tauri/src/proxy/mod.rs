@@ -363,15 +363,22 @@ pub async fn proxy_fetch(
     Ok(content)
 }
 
-/// Desktop implementation of `haruspex_core::tools::native::web::WebResearchService`
+/// Implementation of `haruspex_core::tools::native::web::WebResearchService`
 /// backed by `proxy`'s existing search engines, page extractor, and caches.
+/// Holds `db` directly so headless callers work without `AppHandle`.
 pub struct ProxyWebResearchService {
-    app: tauri::AppHandle,
+    db: crate::db::Database,
+    app: Option<tauri::AppHandle>,
 }
 
 impl ProxyWebResearchService {
-    pub fn new(app: tauri::AppHandle) -> Self {
-        Self { app }
+    pub fn new(db: crate::db::Database, app: tauri::AppHandle) -> Self {
+        Self { db, app: Some(app) }
+    }
+
+    #[allow(dead_code)]
+    pub fn headless(db: crate::db::Database) -> Self {
+        Self { db, app: None }
     }
 }
 
@@ -382,15 +389,8 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         query: &str,
         recency: Option<&str>,
     ) -> Result<Vec<haruspex_core::tools::native::web::WebSearchHit>, String> {
-        use tauri::Manager;
-        let state = self.app.state::<ProxyState>();
-        let stats = self.app.state::<SearchStats>();
-        let sink = self.app.state::<StatSinkHandle>();
-        let session = self.app.state::<browser::search::BrowserSessionHandle>();
-        let db = self.app.state::<crate::db::Database>();
-
         let integrations = haruspex_core::settings::get_section_value(
-            &db,
+            &self.db,
             haruspex_core::settings::SettingsSection::Integrations,
         )
         .ok()
@@ -422,22 +422,34 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
             .and_then(|v| v.get("searchProxy").or_else(|| v.get("proxy")))
             .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
 
-        let results = proxy_search(
-            self.app.clone(),
-            state,
-            stats,
-            sink,
-            session,
-            query.to_string(),
-            provider,
-            None,
-            instance_url,
-            recency.map(|s| s.to_string()).or(default_recency),
-            Some(false),
-            proxy_cfg,
-            browser_path,
-        )
-        .await?;
+        let results = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            let stats = app.state::<SearchStats>();
+            let sink = app.state::<StatSinkHandle>();
+            let session = app.state::<browser::search::BrowserSessionHandle>();
+            proxy_search(
+                app.clone(),
+                state,
+                stats,
+                sink,
+                session,
+                query.to_string(),
+                provider,
+                None,
+                instance_url,
+                recency.map(|s| s.to_string()).or(default_recency),
+                Some(false),
+                proxy_cfg,
+                browser_path,
+            )
+            .await?
+        } else {
+            let eff_recency = recency.or(default_recency.as_deref());
+            search_duckduckgo(query, eff_recency.unwrap_or("any"), proxy_cfg.as_ref())
+                .await
+                .map_err(|e| e.message)?
+        };
 
         Ok(results
             .into_iter()
@@ -453,11 +465,8 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         &self,
         url: &str,
     ) -> Result<haruspex_core::tools::native::web::WebFetchedPage, String> {
-        use tauri::Manager;
-        let state = self.app.state::<ProxyState>();
-        let db = self.app.state::<crate::db::Database>();
         let proxy_cfg = haruspex_core::settings::get_section_value(
-            &db,
+            &self.db,
             haruspex_core::settings::SettingsSection::Integrations,
         )
         .ok()
@@ -465,7 +474,13 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         .and_then(|v| v.get("searchProxy").or_else(|| v.get("proxy")).cloned())
         .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
 
-        let page = proxy_fetch(state, url.to_string(), Some("fetch_url".into()), proxy_cfg).await?;
+        let page = if let Some(app) = &self.app {
+            use tauri::Manager;
+            let state = app.state::<ProxyState>();
+            proxy_fetch(state, url.to_string(), Some("fetch_url".into()), proxy_cfg).await?
+        } else {
+            fetch_and_extract(url, proxy_cfg.as_ref()).await?
+        };
         Ok(haruspex_core::tools::native::web::WebFetchedPage {
             url: url.to_string(),
             title: None,
