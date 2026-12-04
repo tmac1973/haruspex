@@ -99,8 +99,11 @@ export class ChatRun {
 	}
 
 	/** Pause for a user checkpoint decision on this conversation's active turn. */
-	awaitCheckpoint(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision> {
-		return this.checkpointGate.prompt(event, signal);
+	awaitCheckpoint(
+		event: CheckpointEvent,
+		...signals: (AbortSignal | undefined)[]
+	): Promise<CheckpointDecision> {
+		return this.checkpointGate.prompt(event, ...signals);
 	}
 
 	/** Resolve the active checkpoint with the user's decision. */

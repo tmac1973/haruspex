@@ -8,58 +8,6 @@ use serde_json::{json, Value};
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
-fn normalize_lexical(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for comp in path.components() {
-        match comp {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// Resolve `path` to where the operating system would put it, even when its
-/// last components do not exist yet.
-///
-/// The nearest ancestor that exists is canonicalized, so a link anywhere in
-/// the prefix (`ws/link/new.txt`, `link -> ~/.ssh`) is followed before the
-/// caller checks containment. "Exists" is asked without following links: a
-/// link whose target is missing still exists as a link, and a write through it
-/// would create that target wherever it points, so such a path is refused.
-fn resolve_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
-    if let Ok(canon) = std::fs::canonicalize(path) {
-        return Ok(canon);
-    }
-    let cannot_resolve = || format!("Error: cannot resolve path '{}'", path.display());
-    let normalized = normalize_lexical(path);
-    let mut existing = normalized.as_path();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    while existing.symlink_metadata().is_err() {
-        tail.push(
-            existing
-                .file_name()
-                .ok_or_else(cannot_resolve)?
-                .to_os_string(),
-        );
-        existing = existing.parent().ok_or_else(cannot_resolve)?;
-    }
-    let mut resolved = std::fs::canonicalize(existing).map_err(|_| {
-        format!(
-            "Error: '{}' is a link to something that does not exist",
-            existing.display()
-        )
-    })?;
-    for seg in tail.into_iter().rev() {
-        resolved.push(seg);
-    }
-    Ok(resolved)
-}
-
 /// System directories no remote client works in.
 #[cfg(unix)]
 const SYSTEM_DIRS: &[&str] = &[
@@ -142,21 +90,13 @@ pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf,
     if canon_base.parent().is_none() {
         return Err("Error: filesystem root cannot be used as a workspace root".into());
     }
-    let candidate = PathBuf::from(raw);
-    let joined = if candidate.is_absolute() {
-        candidate
-    } else {
-        canon_base.join(candidate)
-    };
-    let resolved = resolve_with_existing_ancestor(&joined)?;
-    if !resolved.starts_with(&canon_base) {
-        return Err(format!(
-            "Error: path '{}' escapes the workspace root '{}'",
-            raw,
-            canon_base.display()
-        ));
-    }
-    Ok(resolved)
+    crate::path_util::resolve_within(&canon_base, raw).map_err(|e| {
+        if e == crate::path_util::ESCAPES_WORKDIR {
+            format!("Error: {e}: '{raw}' is outside '{}'", canon_base.display())
+        } else {
+            format!("Error: {e}")
+        }
+    })
 }
 
 pub struct FsReadTextTool;

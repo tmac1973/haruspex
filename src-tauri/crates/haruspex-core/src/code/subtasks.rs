@@ -49,7 +49,7 @@ impl SubtaskManager {
         let mut cfg = AgentTurnConfig::new(subtask_id.clone(), subtask_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
         cfg.workdir = workdir;
-        cfg.max_iterations = 8;
+        cfg.max_iterations = Some(8);
 
         let res = core
             .run_ephemeral(

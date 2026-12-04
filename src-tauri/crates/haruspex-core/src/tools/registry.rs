@@ -589,11 +589,14 @@ impl ToolRegistry {
 pub const MCP_TOOL_PREFIX: &str = "mcp__";
 
 /// Which tool families a profile may use at all. Guests get the read-only
-/// research families; Chat and Job turns never get the terminal.
+/// research families; Chat and Job turns never get the terminal. A job's model
+/// makes no pictures, songs or speech (the window offers it none, and the
+/// `speech` guide page says so); a pipeline that draws calls the tool itself.
 fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
     match profile {
         ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
-        ToolModeProfile::Chat | ToolModeProfile::Job => family != "shell",
+        ToolModeProfile::Chat => family != "shell",
+        ToolModeProfile::Job => !matches!(family, "shell" | "media"),
         ToolModeProfile::Code | ToolModeProfile::Shell => true,
     }
 }
@@ -797,5 +800,27 @@ mod tests {
         assert_eq!(offered(false), (1, false));
         // A window: one schema for speech still, and the window's pictures.
         assert_eq!(offered(true), (1, true));
+    }
+
+    #[test]
+    fn a_jobs_model_is_offered_no_media_tools_and_may_not_call_them() {
+        let mut registry = ToolRegistry::new();
+        crate::tools::native::media_gen::register_media_tools(&mut registry, std::env::temp_dir());
+        registry.set_host_bridge(Arc::new(SpeechHost));
+        let policy = |profile| ToolPolicy {
+            profile,
+            external_available: true,
+            ..ToolPolicy::default()
+        };
+        let speech = |profile| {
+            registry
+                .offered_definitions(&policy(profile))
+                .iter()
+                .any(|def| def.function.name == "generate_speech")
+        };
+        assert!(!speech(ToolModeProfile::Job));
+        assert!(speech(ToolModeProfile::Chat));
+        assert!(!registry.is_callable_in_profile("generate_speech", ToolModeProfile::Job));
+        assert!(registry.is_callable_in_profile("generate_speech", ToolModeProfile::Code));
     }
 }

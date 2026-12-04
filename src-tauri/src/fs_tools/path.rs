@@ -6,6 +6,7 @@
 
 use super::fuzzy::{apply_edit, EditResult};
 use crate::wsl_path as wsl;
+use haruspex_core::path_util::{resolve_with_existing_ancestor, resolve_within};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -97,20 +98,11 @@ pub struct DirListing {
     pub truncated: bool,
 }
 
-/// Resolve a relative path within a working directory, ensuring the result
-/// does not escape the working directory via `..`, absolute paths, or
-/// symlinks.
-///
-/// The relative path may refer to a file (or nested directories) that do not
-/// yet exist (for write operations). In that case, the deepest existing
-/// ancestor must canonicalize to a location inside the working dir, and the
-/// non-existent tail is appended lexically after rejecting any traversal
-/// components.
-///
-/// Returns an error if:
-///   - `workdir` itself cannot be canonicalized
-///   - The resolved path escapes the working directory
-///   - The path is otherwise malformed
+/// Resolve a path a tool was given within a working directory, which it may
+/// not leave by `..`, an absolute path or a link. The path may name something
+/// that doesn't exist yet, for a write. The rule is core's
+/// (`haruspex_core::path_util::resolve_within`); here it also reaches the
+/// model's scratch folder and a WSL session's share.
 pub fn resolve_in_workdir(workdir: &Path, rel_path: &str) -> Result<PathBuf, String> {
     // The model's scratch folder, the one place outside the working directory
     // a tool may reach (see `scratch.rs`). Ahead of the WSL branch: it is a
@@ -123,57 +115,7 @@ pub fn resolve_in_workdir(workdir: &Path, rel_path: &str) -> Result<PathBuf, Str
     if let Some((distro, root)) = wsl::parse_wsl_unc(&workdir.to_string_lossy()) {
         return wsl::resolve_in_share(&distro, &root, rel_path);
     }
-    if rel_path.is_empty() || rel_path == "." {
-        return workdir
-            .canonicalize()
-            .map_err(|e| format!("Failed to canonicalize working directory: {}", e));
-    }
-
-    // Reject `..` traversal lexically, before any canonicalization, splitting on
-    // BOTH separators. Path::components() can't be trusted to surface `..` on
-    // Windows: canonicalize() yields a verbatim \\?\ path, and a forward-slash
-    // tail joined onto it doesn't normalize the way it does on Unix, so a `..`
-    // can hide inside what Rust treats as a single component (e.g. the
-    // workdir-internal "nope/../inside.txt" slipped past the component check).
-    // A raw-string scan is platform-independent and strictly safer.
-    if rel_path.split(['/', '\\']).any(|seg| seg == "..") {
-        return Err("path escapes working directory".to_string());
-    }
-
-    let workdir_canonical = workdir
-        .canonicalize()
-        .map_err(|e| format!("Failed to canonicalize working directory: {}", e))?;
-
-    // Treat the relative path as relative to the working dir even if it
-    // starts with "/" — we reject absolute paths that would escape.
-    let rel = Path::new(rel_path);
-    if rel.is_absolute() {
-        // Allow absolute paths only if they already point inside the workdir.
-        let canonical = rel.canonicalize().or_else(|_| resolve_nonexistent(rel))?;
-        if !canonical.starts_with(&workdir_canonical) {
-            return Err("path escapes working directory".to_string());
-        }
-        return Ok(canonical);
-    }
-
-    let candidate = workdir_canonical.join(rel);
-    let canonical = if candidate.exists() {
-        candidate
-            .canonicalize()
-            .map_err(|e| format!("Failed to canonicalize path: {}", e))?
-    } else {
-        // For write operations: canonicalize the deepest existing ancestor,
-        // then append the not-yet-existing tail. This prevents symlink
-        // escape via a non-existent target while still allowing writes
-        // into directories that will be created by the write itself.
-        resolve_nonexistent(&candidate)?
-    };
-
-    if !canonical.starts_with(&workdir_canonical) {
-        return Err("path escapes working directory".to_string());
-    }
-
-    Ok(canonical)
+    resolve_within(workdir, rel_path)
 }
 
 /// `rel_path` resolved, when it is an absolute path inside the scratch
@@ -185,10 +127,7 @@ fn resolve_in_scratch(rel_path: &str) -> Option<PathBuf> {
         return None;
     }
     super::scratch::root()?;
-    let canonical = path
-        .canonicalize()
-        .or_else(|_| resolve_nonexistent(path))
-        .ok()?;
+    let canonical = resolve_with_existing_ancestor(path).ok()?;
     super::scratch::contains(&canonical).then_some(canonical)
 }
 
@@ -197,42 +136,6 @@ fn resolve_in_scratch(rel_path: &str) -> Option<PathBuf> {
 /// `std::fs::canonicalize` returns there. Anything else, and every path
 /// off Windows, is unchanged.
 pub use crate::file_util::strip_verbatim;
-
-/// Resolve a path whose trailing components may not exist yet.
-///
-/// Walks up the ancestor chain to the deepest ancestor that exists on disk,
-/// canonicalizes that (preserving the symlink-escape check — a symlinked
-/// ancestor pointing outside the workdir resolves outside and fails the
-/// caller's `starts_with` containment check), then appends the remaining
-/// non-existent tail lexically. The tail must consist solely of normal
-/// components: a `..` or `.` appended lexically would never be seen by
-/// `canonicalize`, so traversal there is rejected outright.
-fn resolve_nonexistent(candidate: &Path) -> Result<PathBuf, String> {
-    use std::path::Component;
-
-    // `ancestors()` yields the candidate itself first — skip it, we already
-    // know it doesn't exist.
-    let existing = candidate
-        .ancestors()
-        .skip(1)
-        .find(|a| !a.as_os_str().is_empty() && a.exists())
-        .ok_or_else(|| "path has no existing ancestor directory".to_string())?;
-
-    let tail = candidate
-        .strip_prefix(existing)
-        .map_err(|_| "failed to derive non-existent path tail".to_string())?;
-    for component in tail.components() {
-        match component {
-            Component::Normal(_) => {}
-            _ => return Err("path escapes working directory".to_string()),
-        }
-    }
-
-    let existing_canonical = existing
-        .canonicalize()
-        .map_err(|e| format!("Failed to canonicalize parent directory: {}", e))?;
-    Ok(existing_canonical.join(tail))
-}
 
 /// Convert a workdir string passed across the IPC boundary into a
 /// `PathBuf`, validating that it actually points at a directory.

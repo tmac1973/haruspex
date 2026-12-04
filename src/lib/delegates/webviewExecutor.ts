@@ -137,7 +137,7 @@ async function answerInteraction(req: InteractionRequest, signal: AbortSignal): 
 		return { answer: coreAnswerText(answer) };
 	}
 	if (req.kind === 'request_approval') return routeCoreApproval(req.payload, signal);
-	if (req.kind === 'request_checkpoint') return routeCoreCheckpoint(req.payload);
+	if (req.kind === 'request_checkpoint') return routeCoreCheckpoint(req.payload, signal);
 	if (req.kind === 'resolve_file_conflict') return routeCoreFileConflict(req.payload, signal);
 	if (req.kind === 'open_review_editor') return routeCoreReviewEditor(req.payload, signal);
 	throw new Error(`Unsupported interaction kind '${req.kind}'`);

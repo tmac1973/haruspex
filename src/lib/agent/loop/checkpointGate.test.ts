@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { CheckpointEvent } from '#lib/agent/loop.ts';
-import { CheckpointGate } from './checkpointGate';
+import {
+	CheckpointGate,
+	promptSessionCheckpoint,
+	registerSessionCheckpointHandler
+} from './checkpointGate';
 
 const STEP_EVENT: CheckpointEvent = {
 	kind: 'step_limit',
@@ -70,5 +74,33 @@ describe('CheckpointGate', () => {
 		const pending = gate.prompt(STEP_EVENT);
 		gate.cancel();
 		await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+	});
+
+	it('comes down when either of its signals aborts', async () => {
+		const seen: (CheckpointEvent | null)[] = [];
+		const gate = new CheckpointGate((e) => seen.push(e));
+		const turn = new AbortController();
+		const withdrawn = new AbortController();
+		const pending = gate.prompt(STEP_EVENT, turn.signal, withdrawn.signal);
+		withdrawn.abort();
+		await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+		expect(seen).toEqual([STEP_EVENT, null]);
+	});
+});
+
+describe('promptSessionCheckpoint', () => {
+	it("takes the session's prompt down when core withdraws it", async () => {
+		const seen: (CheckpointEvent | null)[] = [];
+		const gate = new CheckpointGate((e) => seen.push(e));
+		const turn = new AbortController();
+		const unregister = registerSessionCheckpointHandler('s1', (event, withdrawn) =>
+			gate.prompt(event, turn.signal, withdrawn)
+		);
+		const withdrawn = new AbortController();
+		const pending = promptSessionCheckpoint('s1', STEP_EVENT, withdrawn.signal);
+		withdrawn.abort();
+		await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+		expect(seen).toEqual([STEP_EVENT, null]);
+		unregister();
 	});
 });

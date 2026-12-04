@@ -68,7 +68,7 @@ pub async fn extract_and_store_memories(
     );
     // Extraction runs with thinking disabled to stay fast and cheap.
     cfg.thinking_enabled = false;
-    cfg.max_iterations = 1;
+    cfg.max_iterations = Some(1);
     cfg.max_response_tokens = 1024;
     cfg.override_tools = Some(Vec::new());
 

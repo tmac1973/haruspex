@@ -69,8 +69,9 @@ export async function executeCoreChatTurn(
 	const ctxSize = descriptor.contextSize;
 	const workdir = getWorkingDirFor(conversation.id) ?? null;
 	const images = lastUserImages(conversation);
-	const unregisterCheckpoint = registerSessionCheckpointHandler(conversation.id, (event) =>
-		run.awaitCheckpoint(event, signal)
+	const unregisterCheckpoint = registerSessionCheckpointHandler(
+		conversation.id,
+		(event, withdrawn) => run.awaitCheckpoint(event, signal, withdrawn)
 	);
 	const hosted = hostChatTurn(conversation, workdir, descriptor.vision, exhaustive, images);
 	let reply: string;

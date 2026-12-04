@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::context_budget::{fit_messages_to_budget, RecallArchive, TokenCalibrationMap};
 use crate::agent::heuristics::is_code_context;
+use crate::agent::response_room::ResponseRoom;
 use crate::agent::token_estimate::estimate_messages_tokens;
 use crate::agent::types::{
     AgentTurnConfig, ChatMessage, ModelResponse, WireToolCall, WireToolCallFunction,
@@ -55,20 +56,13 @@ fn build_request_body(
     config: &AgentTurnConfig,
     messages: &[ChatMessage],
     opts: &ModelCallOptions<'_>,
+    max_tokens: u32,
 ) -> Value {
     let coding = is_code_context(messages);
-    let sampling = match &config.sampling {
+    let mut sampling = match &config.sampling {
         // Nothing is sent, so what the server is set up with stands.
         SamplingSource::Server => SamplingParams::default(),
-        SamplingSource::Custom(params) => {
-            let mut params = params.clone();
-            // OpenRouter's upstream providers may refuse these two.
-            if config.descriptor.kind == BackendKind::Openrouter {
-                params.top_k = None;
-                params.min_p = None;
-            }
-            params
-        }
+        SamplingSource::Custom(params) => params.clone(),
         SamplingSource::Profile => resolve_sampling_params(
             &config.descriptor,
             SamplingOptions {
@@ -78,12 +72,19 @@ fn build_request_body(
         ),
     };
 
+    // OpenRouter speaks OpenAI's parameters; its upstream providers may refuse
+    // llama.cpp's top_k and min_p, whichever source chose them.
+    if config.descriptor.kind == BackendKind::Openrouter {
+        sampling.top_k = None;
+        sampling.min_p = None;
+    }
+
     let mut body = Map::new();
     body.insert("model".into(), json!(config.descriptor.model_id));
     body.insert("messages".into(), json!(messages));
     body.insert("stream".into(), json!(true));
     body.insert("stream_options".into(), json!({ "include_usage": true }));
-    body.insert("max_tokens".into(), json!(opts.max_tokens));
+    body.insert("max_tokens".into(), json!(max_tokens));
     // An absent value is left out, never sent as null: the server's own
     // default then applies.
     if let Some(temperature) = sampling.temperature {
@@ -294,8 +295,10 @@ pub async fn call_model_with_overflow_retry(
         }
     };
 
+    let ceiling = opts.max_tokens as usize;
     for attempt in 0..2 {
-        let budget = ctx_size.saturating_sub(opts.max_tokens as usize);
+        let reserve = config.response_room.reserve(ctx_size, ceiling);
+        let budget = ctx_size.saturating_sub(reserve);
         if budget > 0 {
             let cal = deps.calibrations.get(cal_key);
             let report =
@@ -314,6 +317,8 @@ pub async fn call_model_with_overflow_retry(
         }
 
         let raw_est = estimate_messages_tokens(messages, opts.tools);
+        let prompt = (raw_est as f64 * deps.calibrations.get(cal_key).max(1.0)).ceil() as usize;
+        let max_tokens = ResponseRoom::limit(ctx_size, prompt, ceiling, reserve) as u32;
         let url = format!(
             "{}/v1/chat/completions",
             config.descriptor.base_url.trim_end_matches('/')
@@ -321,7 +326,7 @@ pub async fn call_model_with_overflow_retry(
         let req = ChatRequest {
             url,
             headers: build_headers(config),
-            body: build_request_body(config, messages, opts),
+            body: build_request_body(config, messages, opts, max_tokens),
             model: Some(config.descriptor.model_id.clone()),
             tls_mode: None,
             max_retries: Some(2),
@@ -372,6 +377,7 @@ pub async fn call_model_with_overflow_retry(
         match stream_res {
             Ok(()) => {
                 let response = assembler.finish();
+                config.response_room.finished(&response.finish_reason);
                 if let Some(u) = &response.usage {
                     deps.calibrations
                         .record(raw_est, u.prompt_tokens as usize, cal_key);
@@ -389,7 +395,7 @@ pub async fn call_model_with_overflow_retry(
                 let limit = limit_tokens.map(|n| n as usize).unwrap_or(ctx_size);
                 deps.calibrations
                     .record(raw_est, actual.max(limit), cal_key);
-                let tighter = limit.saturating_sub(opts.max_tokens as usize).max(512);
+                let tighter = limit.saturating_sub(reserve).max(512);
                 let _ = fit_messages_to_budget(
                     messages,
                     tighter,
@@ -412,4 +418,66 @@ pub async fn call_model_with_overflow_retry(
     Err(InferenceError::InvalidResponse {
         message: "Exhausted context-overflow retry".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inference::{BackendDescriptor, ModelCapabilityTier, SamplingFamily};
+
+    fn config(kind: BackendKind, sampling: SamplingSource) -> AgentTurnConfig {
+        let mut cfg = AgentTurnConfig::new(
+            "s",
+            "t",
+            BackendDescriptor {
+                kind,
+                capability_tier: ModelCapabilityTier::Medium,
+                base_url: "http://127.0.0.1:1".into(),
+                api_key: None,
+                api_key_error: None,
+                model_id: "m".into(),
+                calibration_key: None,
+                context_size: 8192,
+                vision: false,
+                qwen_tuning: false,
+                sampling_family: Some(SamplingFamily::Qwen35),
+                discovered_sampling: None,
+                reasoning_mode: ReasoningMode::None,
+                reasoning_supported: false,
+                reasoning_effort: None,
+                allow_parallel: true,
+                parallel_slots: None,
+                lane_model: None,
+            },
+        );
+        cfg.sampling = sampling;
+        cfg
+    }
+
+    fn body(cfg: &AgentTurnConfig) -> Value {
+        let opts = ModelCallOptions {
+            tools: None,
+            tool_choice: None,
+            max_tokens: 64,
+            emit_deltas: false,
+            provisional: false,
+        };
+        build_request_body(cfg, &[ChatMessage::user("hi")], &opts, 64)
+    }
+
+    #[test]
+    fn openrouter_is_sent_no_top_k_or_min_p_from_any_source() {
+        let custom = SamplingParams {
+            top_k: Some(40),
+            min_p: Some(0.05),
+            ..SamplingParams::default()
+        };
+        for sampling in [SamplingSource::Profile, SamplingSource::Custom(custom)] {
+            let sent = body(&config(BackendKind::Openrouter, sampling.clone()));
+            assert!(sent.get("top_k").is_none(), "{sent}");
+            assert!(sent.get("min_p").is_none(), "{sent}");
+            let local = body(&config(BackendKind::Remote, sampling));
+            assert!(local.get("top_k").is_some(), "{local}");
+        }
+    }
 }

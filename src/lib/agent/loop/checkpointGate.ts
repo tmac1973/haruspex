@@ -20,12 +20,17 @@ export class CheckpointGate {
 	constructor(private readonly onChange: (event: CheckpointEvent | null) => void) {}
 
 	/**
-	 * Pause for a user decision on `event`. Rejects with `AbortError` if
-	 * `signal` is already aborted or aborts while waiting. Cancels any
+	 * Pause for a user decision on `event`. Rejects with `AbortError` if any
+	 * of `signals` is already aborted or aborts while waiting: the turn's own
+	 * (the user stopped it), or core's (it withdrew the prompt). Cancels any
 	 * previously pending prompt so no orphaned promise leaks.
 	 */
-	prompt(event: CheckpointEvent, signal?: AbortSignal): Promise<CheckpointDecision> {
-		if (signal?.aborted) {
+	prompt(
+		event: CheckpointEvent,
+		...signals: (AbortSignal | undefined)[]
+	): Promise<CheckpointDecision> {
+		const live = signals.filter((s): s is AbortSignal => s !== undefined);
+		if (live.some((s) => s.aborted)) {
 			return Promise.reject(new DOMException('Aborted', 'AbortError'));
 		}
 		if (this.pending) this.cancel();
@@ -35,11 +40,9 @@ export class CheckpointGate {
 				this.clear();
 				reject(new DOMException('Aborted', 'AbortError'));
 			};
-			if (signal) {
-				signal.addEventListener('abort', onAbort, { once: true });
-			}
+			for (const s of live) s.addEventListener('abort', onAbort, { once: true });
 			const cleanup = () => {
-				if (signal) signal.removeEventListener('abort', onAbort);
+				for (const s of live) s.removeEventListener('abort', onAbort);
 			};
 			this.pending = { resolve, reject, cleanup };
 		});
@@ -71,7 +74,11 @@ export class CheckpointGate {
 	}
 }
 
-type SessionCheckpointHandler = (event: CheckpointEvent) => Promise<CheckpointDecision>;
+/** `withdrawn` aborts when core stops waiting for the answer. */
+type SessionCheckpointHandler = (
+	event: CheckpointEvent,
+	withdrawn?: AbortSignal
+) => Promise<CheckpointDecision>;
 const sessionCheckpointHandlers = new Map<string, SessionCheckpointHandler>();
 
 /** Register an active turn's checkpoint handler so core `request_checkpoint`
@@ -88,12 +95,16 @@ export function registerSessionCheckpointHandler(
 	};
 }
 
-/** Prompt the active session's registered checkpoint handler, or wrap up if none. */
+/**
+ * Prompt the active session's registered checkpoint handler, or wrap up if
+ * none. The prompt comes down when `withdrawn` aborts.
+ */
 export async function promptSessionCheckpoint(
 	sessionId: string,
-	event: CheckpointEvent
+	event: CheckpointEvent,
+	withdrawn?: AbortSignal
 ): Promise<CheckpointDecision> {
 	const handler = sessionCheckpointHandlers.get(sessionId);
 	if (!handler) return { action: 'wrap_up' };
-	return handler(event);
+	return handler(event, withdrawn);
 }

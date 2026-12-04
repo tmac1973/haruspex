@@ -230,7 +230,8 @@ pub struct AgentTurnConfig {
     /// The turn only reads: see `ToolExecContext::read_only`.
     pub read_only: bool,
     pub workdir: Option<PathBuf>,
-    pub max_iterations: u32,
+    /// Model calls the turn may make before it asks to go on; `None` is no limit.
+    pub max_iterations: Option<u32>,
     pub max_response_tokens: u32,
     pub expects_file_output: bool,
     pub force_final_tool: Option<String>,
@@ -259,6 +260,8 @@ pub struct AgentTurnConfig {
     pub mcp_allowlist: Option<std::collections::HashSet<String>>,
     /// Steering queue for mid-turn user injections.
     pub steering: SteeringQueue,
+    /// Whether the turn's last call ran out of room, for the next one's fit.
+    pub response_room: crate::agent::response_room::ResponseRoom,
     /// Where the loop records each message it appends, as appended, for a
     /// caller that keeps the thread itself (see `agent::transcript`).
     pub transcript: Option<crate::agent::transcript::TurnTranscript>,
@@ -327,7 +330,7 @@ impl AgentTurnConfig {
             deep_research: false,
             read_only: false,
             workdir: None,
-            max_iterations: 16,
+            max_iterations: Some(16),
             max_response_tokens: 8192,
             expects_file_output: false,
             force_final_tool: None,
@@ -341,6 +344,7 @@ impl AgentTurnConfig {
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
             steering: SteeringQueue::new(),
+            response_room: Default::default(),
             transcript: None,
             write_guard: None,
             job_scope: None,

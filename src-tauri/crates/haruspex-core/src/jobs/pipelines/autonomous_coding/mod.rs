@@ -379,7 +379,7 @@ impl Run<'_> {
         let seq = self.turn_seq.fetch_add(1, Ordering::SeqCst);
         let mut cfg = self.ctx.turn_config(&format!("{}-{seq}", turn.kind));
         cfg.profile = ToolModeProfile::Code;
-        cfg.max_iterations = turn.max_iterations;
+        cfg.max_iterations = Some(turn.max_iterations);
         cfg.force_final_tool = turn.force.map(String::from);
         cfg.expects_file_output = turn.expects_file_output;
         let names = if self.confined {
