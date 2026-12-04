@@ -569,7 +569,10 @@ impl Shared {
             interaction,
             self.write_guard.clone(),
             cancel.clone(),
-        );
+        )
+        .with_runner(JobRunner {
+            shared: self.clone(),
+        });
         match dispatch_pipeline(&ctx).await {
             Ok(outcome) => {
                 if let Some(result) = &outcome.result {

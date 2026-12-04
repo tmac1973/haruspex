@@ -485,6 +485,130 @@ impl GitHub {
     }
 }
 
+/// A pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRef {
+    pub number: i64,
+    pub url: String,
+}
+
+/// Where a pull request stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullState {
+    Open,
+    Closed,
+    Merged,
+}
+
+/// A pull request's number from its URL.
+fn pull_number_of(url: &str) -> Option<i64> {
+    let rest = url.split_once("/pull/")?.1;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let after = rest[digits.len()..].chars().next();
+    if digits.is_empty() || after.is_some_and(|c| !matches!(c, '/' | '?' | '#')) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+impl GitHub {
+    /// Open a draft pull request from `head` (a branch in `repo`) into
+    /// `base`. When one for that branch is already open, that one.
+    pub async fn open_draft_pr(
+        &self,
+        repo: &str,
+        head: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<PullRef, String> {
+        let (owner, name) = split(repo);
+        let reply = self
+            .call(
+                "create_pull_request",
+                json!({
+                    "owner": owner,
+                    "repo": name,
+                    "title": title,
+                    "body": body,
+                    "head": head,
+                    "base": base,
+                    "draft": true,
+                    "maintainer_can_modify": false,
+                }),
+            )
+            .await;
+        let reply = match reply {
+            Ok(r) => r,
+            Err(e) if e.to_lowercase().contains("already exists") => {
+                return self.find_pr_for_branch(repo, head).await?.ok_or(e);
+            }
+            Err(e) => return Err(e),
+        };
+        let url = reply.get("url").and_then(Value::as_str).unwrap_or_default();
+        match pull_number_of(url) {
+            Some(number) => Ok(PullRef {
+                number,
+                url: url.into(),
+            }),
+            // A server whose reply is shaped differently still opened it.
+            None => self.find_pr_for_branch(repo, head).await?.ok_or_else(|| {
+                "GitHub opened the pull request but did not say where it is.".into()
+            }),
+        }
+    }
+
+    /// The open pull request whose head is `branch` in `repo`.
+    pub async fn find_pr_for_branch(
+        &self,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Option<PullRef>, String> {
+        let (owner, name) = split(repo);
+        let pulls = self
+            .call(
+                "list_pull_requests",
+                json!({
+                    "owner": owner,
+                    "repo": name,
+                    "head": format!("{owner}:{branch}"),
+                    "state": "open",
+                    "perPage": 10,
+                }),
+            )
+            .await?;
+        Ok(pulls.as_array().and_then(|list| {
+            list.iter().find_map(|p| {
+                Some(PullRef {
+                    number: p.get("number")?.as_i64()?,
+                    url: p
+                        .get("html_url")?
+                        .as_str()
+                        .filter(|u| !u.is_empty())?
+                        .into(),
+                })
+            })
+        }))
+    }
+
+    pub async fn pull_request_state(&self, repo: &str, number: i64) -> Result<PullState, String> {
+        let (owner, name) = split(repo);
+        let pr = self
+            .call(
+                "pull_request_read",
+                json!({ "method": "get", "owner": owner, "repo": name, "pullNumber": number }),
+            )
+            .await?;
+        Ok(if pr.get("merged").and_then(Value::as_bool) == Some(true) {
+            PullState::Merged
+        } else if pr.get("state").and_then(Value::as_str) == Some("closed") {
+            PullState::Closed
+        } else {
+            PullState::Open
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +655,16 @@ mod tests {
         assert!(
             b.starts_with("<!-- haruspex -->\n<!-- haruspex post:n1 -->\n**Haruspex**\n\nFindings")
         );
+    }
+
+    #[test]
+    fn a_pull_number_comes_from_its_url() {
+        assert_eq!(pull_number_of("https://github.com/o/r/pull/12"), Some(12));
+        assert_eq!(
+            pull_number_of("https://github.com/o/r/pull/12/files"),
+            Some(12)
+        );
+        assert_eq!(pull_number_of("https://github.com/o/r/pull/12x"), None);
+        assert_eq!(pull_number_of("https://github.com/o/r/issues/12"), None);
     }
 }

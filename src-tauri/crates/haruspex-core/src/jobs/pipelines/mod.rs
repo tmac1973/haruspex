@@ -213,6 +213,8 @@ pub struct PipelineContext {
     steps_marked: AtomicBool,
     /// What the step in flight had done when the pipeline failed.
     failure_output: std::sync::Mutex<Option<String>>,
+    /// The runner this run is on, for a pipeline that starts a chained run.
+    runner: Option<crate::jobs::JobRunner>,
 }
 
 impl PipelineContext {
@@ -238,7 +240,27 @@ impl PipelineContext {
             live_step: AtomicI64::new(0),
             steps_marked: AtomicBool::new(false),
             failure_output: std::sync::Mutex::new(None),
+            runner: None,
         }
+    }
+
+    /// The runner this run is on, so the pipeline can start a chained run.
+    pub fn with_runner(mut self, runner: crate::jobs::JobRunner) -> Self {
+        self.runner = Some(runner);
+        self
+    }
+
+    /// Start a run of job `job_id`, chained from this one. Its id.
+    pub fn start_chained_run(&self, job_id: i64) -> Result<i64, String> {
+        self.runner
+            .as_ref()
+            .ok_or("this run can't start another")?
+            .run_now(job_id, "chained")
+    }
+
+    /// Stop run `run_id`. Whether it was running here.
+    pub fn cancel_run(&self, run_id: i64) -> bool {
+        self.runner.as_ref().is_some_and(|r| r.cancel_run(run_id))
     }
 
     /// Keep what the step in flight had done, for the runner to store on it

@@ -1,9 +1,8 @@
 //! GitHub requests: act on `/haruspex investigate` and `/haruspex fix`
 //! comments the token owner leaves on issues in the listed repos. A port of
-//! `src/lib/agent/jobs/types/github-requests/` (#1541), not yet at parity:
-//! the desktop window runs this type until `fix` is here too. Everything
-//! but `fix` is: a fix trigger is recorded as `fix_unsupported`, and a row
-//! the window left in a fix stage is left alone.
+//! `src/lib/agent/jobs/types/github-requests/` (#1541). The desktop window
+//! still runs this type: a fix chains an `autonomous_coding` job, which the
+//! window runs too, so the two switch over together.
 //!
 //! Two steps.
 //! - Check (no model): pick up what an earlier run left open, then read each
@@ -11,8 +10,10 @@
 //!   trigger with [`triage::decide`]. Each trigger gets a row, ignored ones
 //!   included, so none is looked at twice.
 //! - Work: one request at a time. Claim it with a marked "picked up" comment
-//!   (when two computers run the job, the older claim wins), investigate it
-//!   in a fresh worktree with read-only tools, and post the findings.
+//!   (when two computers run the job, the older claim wins), then
+//!   investigate it in a fresh worktree with read-only tools and post the
+//!   findings, or fix it ([`fix`]): a confined coding job, checks with the
+//!   network off, a guarded push and a draft pull request.
 //!
 //! Every state change is written to `github_requests` before the action it
 //! guards, and every post carries a nonce stored first, so a run cut off
@@ -21,7 +22,9 @@
 //! GitHub is the catalog's GitHub MCP server, called with no model
 //! ([`github`]); the worktrees are the host's git ([`JobWorktreeHost`]).
 
+pub mod checks;
 pub mod config;
+mod fix;
 pub mod github;
 pub mod prompt;
 pub mod triage;
@@ -33,7 +36,7 @@ use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
 
 use crate::db::{Database, GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
-use crate::job_worktree::{job_worktree_key, JobWorktreeHost};
+use crate::job_worktree::{job_worktree_key, JobWorktree, JobWorktreeHost};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome, TurnSpec, TurnTools};
 use crate::time_util::now_ms;
 
@@ -52,8 +55,6 @@ pub const MAX_ATTEMPTS: i64 = 2;
 pub const POLL_OVERLAP_MS: i64 = 10 * 60 * 1000;
 /// The longest error text a "Couldn't finish" comment quotes.
 const FAILURE_CHARS: usize = 200;
-/// The states of a fix after its claim, which this port doesn't run yet.
-const FIX_STATES: &[&str] = &["planning_fix", "fixing", "verifying", "pushing"];
 
 pub fn plan_step_prompts() -> Vec<String> {
     vec!["Check".into(), "Work".into()]
@@ -138,6 +139,8 @@ struct Run<'a> {
     items: Vec<Value>,
     check_log: Vec<String>,
     work_log: Vec<String>,
+    /// Whether this machine's network sandbox works, once asked; fix needs it.
+    sandbox: Option<bool>,
 }
 
 /// An error from a step: the run's cancellation, which stops the run, or
@@ -241,7 +244,7 @@ impl Run<'_> {
     async fn make_worktree(
         &mut self,
         row: &GitHubRequestRow,
-    ) -> Result<Option<GitHubRequestRow>, String> {
+    ) -> Result<Option<(GitHubRequestRow, JobWorktree)>, String> {
         let row = self.drop_worktree(row).await?;
         let made = match (&self.worktrees, self.config.checkout_for(&row.repo)) {
             (None, _) => Err("this computer can't make worktrees".to_string()),
@@ -262,16 +265,17 @@ impl Run<'_> {
         };
         match made {
             Ok(wt) => {
-                if let Some(warning) = wt.warning {
+                if let Some(warning) = &wt.warning {
                     self.work_log.push(format!("- {}: {warning}", label(&row)));
                 }
-                Ok(Some(self.patch(
+                let row = self.patch(
                     &row,
                     GitHubRequestPatch {
-                        worktree: Some(wt.path),
+                        worktree: Some(wt.path.clone()),
                         ..Default::default()
                     },
-                )?))
+                )?;
+                Ok(Some((row, wt)))
             }
             Err(e) => {
                 self.post_failure(&row, &format!("couldn't make a worktree: {e}"))
@@ -286,7 +290,8 @@ impl Run<'_> {
 
     /// Rows an earlier run left open, counted as a try each. Returns those to
     /// work again; ones out of tries fail, with a note on the issue when it
-    /// was the work that kept failing.
+    /// was the work that kept failing. A fix whose coding run is still going
+    /// is left alone and costs no try. A failed fix keeps its worktree.
     async fn resume(&mut self) -> Result<Vec<GitHubRequestRow>, String> {
         let mut again = Vec::new();
         for row in self.db().github_requests_open(self.job_id())? {
@@ -295,9 +300,15 @@ impl Run<'_> {
                 again.push(row);
                 continue;
             }
-            // The fix stages are the next part of the port.
-            if FIX_STATES.contains(&row.state.as_str()) {
-                continue;
+            if row.state == "fixing" {
+                match self.settle_fixing(&row).await? {
+                    fix::Settled::Wait | fix::Settled::Done => continue,
+                    fix::Settled::Verify(row) => {
+                        again.push(*row);
+                        continue;
+                    }
+                    fix::Settled::Restart => {}
+                }
             }
             let Some(reason) = state_reason(&row.state) else {
                 continue;
@@ -333,7 +344,7 @@ impl Run<'_> {
     }
 
     /// Record one comment's trigger, if it has a new one. Its row when it was queued.
-    fn sort_comment(
+    async fn sort_comment(
         &mut self,
         repo: &str,
         issue: &ChangedIssue,
@@ -353,6 +364,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let listed: Vec<String> = self.config.listed().into_iter().map(|r| r.repo).collect();
+        let fix_available = trigger.verb == "fix" && self.fix_available().await;
         let decision = decide(&TriageInput {
             author: &c.author,
             created_at: c.created_at,
@@ -364,8 +376,7 @@ impl Run<'_> {
             listed_repos: &listed,
             is_pull_request: issue.is_pull_request,
             verb: &trigger.verb,
-            // The fix stages are the next part of the port.
-            fix_available: false,
+            fix_available,
             issue_busy: self
                 .db()
                 .github_requests_active_for_issue(job_id, repo, issue.number)?,
@@ -422,7 +433,7 @@ impl Run<'_> {
             self.ctx.check_cancelled()?;
             let thread = self.gh.issue_thread(repo, issue.number).await?;
             for c in &thread.comments {
-                if let Some(row) = self.sort_comment(repo, &issue, c, now)? {
+                if let Some(row) = self.sort_comment(repo, &issue, c, now).await? {
                     queued.push(row);
                 }
             }
@@ -460,8 +471,8 @@ impl Run<'_> {
 
     // ── Work ────────────────────────────────────────────────────────────
 
-    /// Claim a queued or claiming row. The row in `investigating` when this
-    /// computer has it; `None` when it stopped: claimed elsewhere, or waiting
+    /// Claim a queued or claiming row. The row in `investigating` (or
+    /// `planning_fix`) when this computer has it; `None` when it stopped: claimed elsewhere, or waiting
     /// for the next Check.
     async fn claim(&mut self, row: GitHubRequestRow) -> Result<Option<GitHubRequestRow>, String> {
         let mut row = self.set_state(
@@ -587,7 +598,7 @@ impl Run<'_> {
         &mut self,
         row: GitHubRequestRow,
     ) -> Result<Option<GitHubRequestRow>, String> {
-        let Some(row) = self.make_worktree(&row).await? else {
+        let Some((row, _)) = self.make_worktree(&row).await? else {
             return Ok(None);
         };
         let outcome = self.investigate_in(&row).await;
@@ -643,15 +654,19 @@ impl Run<'_> {
         Ok(findings)
     }
 
-    fn footer(&self) -> String {
-        format!(
-            "\n\n---\n<sub>Investigated by {} on `{}`, reading the code only.</sub>",
-            self.ctx.descriptor.model_id, self.host
-        )
+    fn footer(&self, fix: bool) -> String {
+        let (model, host) = (&self.ctx.descriptor.model_id, &self.host);
+        let how = if fix {
+            format!("Fixed by {model} on `{host}`, with the network off.")
+        } else {
+            format!("Investigated by {model} on `{host}`, reading the code only.")
+        };
+        format!("\n\n---\n<sub>{how}</sub>")
     }
 
-    /// Post a posting row's findings, once.
+    /// Post a posting row's findings, or a fix's pull request link, once.
     async fn post(&mut self, row: GitHubRequestRow) -> Result<(), String> {
+        let fix = row.pr_url.is_some();
         let mut url = None;
         let row = match row.post_nonce.clone() {
             // A resumed row: its post may have landed before the run was cut off.
@@ -677,7 +692,7 @@ impl Run<'_> {
                 let body = format!(
                     "{}{}",
                     row.result_text.as_deref().unwrap_or(""),
-                    self.footer()
+                    self.footer(fix)
                 );
                 let n = row.post_nonce.clone().unwrap_or_default();
                 match self
@@ -704,20 +719,30 @@ impl Run<'_> {
                 }
             }
         };
-        let row = self.set_state(
+        let mut row = self.set_state(
             &row,
-            "posted",
+            if fix { "pr_opened" } else { "posted" },
             GitHubRequestPatch {
                 result_comment_url: Some(url.clone()),
                 reason: Some(String::new()),
                 ..Default::default()
             },
         )?;
+        let item_url = if fix {
+            row = self.drop_worktree(&row).await?;
+            row.pr_url.clone().unwrap_or_default()
+        } else {
+            url
+        };
         self.counts.posted += 1;
         self.items
-            .push(json!({ "id": row.id.to_string(), "title": label(&row), "url": url }));
-        self.work_log
-            .push(format!("- {}: posted the findings.", label(&row)));
+            .push(json!({ "id": row.id.to_string(), "title": label(&row), "url": item_url }));
+        let done = if fix {
+            format!("posted {item_url}")
+        } else {
+            "posted the findings".into()
+        };
+        self.work_log.push(format!("- {}: {done}.", label(&row)));
         Ok(())
     }
 
@@ -741,6 +766,9 @@ impl Run<'_> {
         }
         if let Some(r) = next.take_if(|r| r.state == "investigating") {
             next = self.investigate(r).await?;
+        }
+        if let Some(r) = next {
+            next = self.run_fix_stages(r).await?;
         }
         if let Some(r) = next.take_if(|r| r.state == "posting") {
             self.post(r).await?;
@@ -808,6 +836,7 @@ async fn prepare(ctx: &PipelineContext) -> Result<Run<'_>, String> {
         items: Vec::new(),
         check_log: Vec::new(),
         work_log: Vec::new(),
+        sandbox: None,
     })
 }
 
@@ -835,6 +864,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
             return Err(e);
         }
     }
+    run.sweep_kept_worktrees().await;
     run.prune().await;
     let work_log = run.work_log.join("\n");
     ctx.finish_step(
