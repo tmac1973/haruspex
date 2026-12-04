@@ -50,7 +50,7 @@ The URL looks like `http://host:port`. Add `user:pass@` if the proxy needs a log
 
 **Proxy Bypass List** holds addresses reached directly: one per line, as a hostname, IP or CIDR subnet. A hostname also matches its subdomains. `localhost` is always bypassed.
 
-Each MCP server can also choose its own proxy use (Use the app setting, Always, Never) on its card in Settings → MCP servers. See the `mcp-servers` page.
+Each MCP server can choose its own proxy use on its card in Settings → MCP servers; see the `mcp-servers` page.
 
 ## Control what Python code can reach
 
@@ -62,7 +62,7 @@ Settings → Chat → Python Sandbox → **Network access** decides what the mod
 
 Sandbox traffic uses the Network Proxy.
 
-On Linux the code reads and writes the chat's working directory and nothing else of yours: the home folder, other disks and network shares are hidden. The sandbox can't start in a plain Docker or Podman container, or where user namespaces are blocked; distrobox and toolbox work. macOS hides only key and password folders; Windows hides none.
+On Linux and Windows the code reads and writes the chat's working directory and nothing else of yours. On Windows, **Everything** reaches this computer only by web requests. The Linux sandbox can't start in a plain Docker or Podman container, or where user namespaces are blocked; distrobox and toolbox work. macOS hides only key and password folders.
 
 ## Where API keys are kept
 

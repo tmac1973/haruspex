@@ -3,8 +3,9 @@
 
 fn main() {
     // Started by the app itself to run one sandboxed command: nothing else
-    // may start first (a new user namespace needs a single thread).
-    #[cfg(target_os = "linux")]
+    // may start first (a new user namespace needs a single thread; on
+    // Windows it starts Python in its AppContainer).
+    #[cfg(any(target_os = "linux", windows))]
     if std::env::args_os().nth(1).as_deref()
         == Some(std::ffi::OsStr::new(app_lib::COMMAND_SANDBOX_FLAG))
     {
