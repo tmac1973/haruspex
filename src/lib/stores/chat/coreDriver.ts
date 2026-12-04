@@ -413,6 +413,12 @@ export async function runLiveCoreChatTurn(args: {
 	/** What this window decides for the turn (`#lib/delegates/hostedTools.ts`). */
 	desktop?: DesktopTurnOptions | null;
 	signal: AbortSignal;
+	/**
+	 * The model call in flight, as a stream shows it: empty when a new one
+	 * starts. A call that led to tools is the window's working, not its
+	 * answer, so Chat shows each one only while it streams, as its own loop
+	 * did; the answer is the last.
+	 */
 	onDelta: (text: string) => void;
 	onUsage?: (usage: CoreUsageUpdate) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
@@ -439,7 +445,8 @@ export async function runLiveCoreChatTurn(args: {
 			return ack.turnId;
 		},
 		cancelTurn: () => rpc.chat_cancel_turn({ conversationId: args.conversationId }),
-		onDelta: args.onDelta,
+		onDelta: () => {},
+		onRound: (round) => args.onDelta(round.display),
 		onUsage: args.onUsage,
 		onToolStep: args.onToolStep,
 		onContextNotice: args.onContextNotice

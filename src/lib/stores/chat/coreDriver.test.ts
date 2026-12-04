@@ -20,7 +20,7 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 	}
 }));
 
-import { CoreChatDriver } from '#lib/stores/chat/coreDriver.ts';
+import { CoreChatDriver, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 
 describe('CoreChatDriver', () => {
@@ -132,5 +132,47 @@ describe('applyCoreToolStep', () => {
 		} finally {
 			unregisterTool(name);
 		}
+	});
+});
+
+describe('runLiveCoreChatTurn', () => {
+	it('shows only the model call in flight, its reasoning in think tags', async () => {
+		mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c9', turnId: 't9' });
+		mocks.db_get_conversation.mockResolvedValue({
+			id: 'c9',
+			messages: [{ role: 'assistant', content: 'Answer.' }]
+		});
+		const shown: string[] = [];
+		const turn = runLiveCoreChatTurn({
+			conversationId: 'c9',
+			content: 'q',
+			workdir: null,
+			thinkingEnabled: true,
+			reasoningEffort: null,
+			customInstructions: null,
+			signal: new AbortController().signal,
+			onDelta: (text) => shown.push(text),
+			onContextNotice: () => {}
+		});
+		await vi.waitFor(() => expect(mocks.chat_send_turn).toHaveBeenCalled());
+		await Promise.resolve();
+		const ids = { session_id: 'c9', turn_id: 't9' };
+		const emit = (event: Record<string, unknown>) =>
+			__emitCoreEventForTest({ ...ids, ...event } as never);
+		emit({ type: 'toolRoundStart', round: 1 });
+		emit({ type: 'reasoningDelta', delta: 'plan one' });
+		emit({ type: 'tokenDelta', delta: 'Searching.', provisional: false });
+		emit({ type: 'toolRoundStart', round: 2 });
+		emit({ type: 'reasoningDelta', delta: 'plan two' });
+		const second = shown.at(-1) ?? '';
+		emit({ type: 'tokenDelta', delta: 'Answer.', provisional: false });
+		emit({ type: 'turnComplete', stop_reason: null });
+
+		expect(await turn).toBe('Answer.');
+		expect(shown).toContain('');
+		expect(second).toContain('<think>');
+		expect(second).toContain('plan two');
+		expect(second).not.toContain('plan one');
+		expect(shown.at(-1)).not.toContain('Searching.');
 	});
 });
