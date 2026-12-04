@@ -17,6 +17,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { coreRunState } from '#lib/agent/jobs/coreSync.ts';
 import { isSettledStatus, jobRunnerFor, RUNS_IN_APP_ONLY } from '#lib/agent/jobs/rustBridge.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getJobs } from '#lib/stores/jobs.svelte.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact, LintIssue } from '#lib/agent/tools/index.ts';
@@ -1460,4 +1461,34 @@ export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress
 	void refreshCoreRun(ev.run_id, ev.detail ?? null).catch((e: unknown) =>
 		console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
 	);
+	if (ev.status === 'succeeded') {
+		void saveCoreRunResults(ev.job_id, ev.run_id).catch((e: unknown) =>
+			console.warn(`Run ${ev.run_id}'s results were not saved to a notebook:`, errMessage(e))
+		);
+	}
+}
+
+/** The core runs whose results this window has saved to a notebook, or is saving. */
+const coreResultsSaved = new SvelteSet<number>();
+
+/**
+ * A core run's results in a notebook, when its job asks for that: what
+ * `saveResultsToNotebook` does for a run of this window. Notebooks are the
+ * desktop window's, so a browser saves nothing, and neither does a run that
+ * ends while the window is closed.
+ */
+async function saveCoreRunResults(jobId: number, runId: number): Promise<void> {
+	if (!isTauriRuntime() || coreResultsSaved.has(runId)) return;
+	coreResultsSaved.add(runId);
+	const job = await getJob(jobId);
+	if (!job || !getJobType(job.job_type)?.notebookCards) return;
+	const stored = await getJobRun(runId);
+	if (stored?.status !== 'succeeded' || !stored.result_json) return;
+	let result: unknown;
+	try {
+		result = JSON.parse(stored.result_json);
+	} catch {
+		return;
+	}
+	await saveResultsToNotebook(job, runId, { status: 'succeeded', result });
 }

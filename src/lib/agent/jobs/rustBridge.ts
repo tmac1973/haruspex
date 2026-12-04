@@ -17,7 +17,8 @@ export const RUST_OWNED_JOB_TYPES: ReadonlySet<string> = new Set([
 	'research',
 	'email_digest',
 	'news_digest',
-	'email_research'
+	'email_research',
+	'audit'
 ]);
 
 export function isRustOwnedJobType(jobType: string): boolean {

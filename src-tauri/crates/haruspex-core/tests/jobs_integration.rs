@@ -482,7 +482,7 @@ async fn the_scheduler_runs_due_jobs_it_owns_and_leaves_the_rest_for_the_window(
     .unwrap();
     let window_owned =
         h.db.create_job(&scheduled(
-            job_input("Audit", "audit"),
+            job_input("Storyboard", "video_sequence"),
             "interval",
             Some(r#"{"minutes":30}"#),
             1_000,

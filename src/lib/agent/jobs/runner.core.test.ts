@@ -38,11 +38,16 @@ const core = vi.hoisted(() => ({
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: core }));
 const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
+const notebook = vi.hoisted(() => ({ saveRunResults: vi.fn() }));
+vi.mock('#lib/agent/jobs/notebookOutput.ts', async (orig) => ({
+	...(await orig<object>()),
+	saveRunResults: notebook.saveRunResults
+}));
 
 useRunnerFixtures();
 
 const RESEARCH = 1;
-const AUDIT = 2;
+const PLANNING = 2;
 
 /** A stored run of the research job, as the core writes it. */
 function storedRun(
@@ -100,11 +105,11 @@ beforeEach(() => {
 	mocks.getJob.mockImplementation(async (id: number) =>
 		id === RESEARCH
 			? makeJob({ id, name: 'Morning research' })
-			: makeJob({ id, name: 'Repo audit', job_type: 'audit', working_dir: '/tmp/repo' })
+			: makeJob({ id, name: 'Plan it', job_type: 'guided_planning', working_dir: '/tmp/repo' })
 	);
 	mocks.getJobs.mockReturnValue([
 		{ id: RESEARCH, name: 'Morning research', job_type: 'research' },
-		{ id: AUDIT, name: 'Repo audit', job_type: 'audit' }
+		{ id: PLANNING, name: 'Plan it', job_type: 'guided_planning' }
 	]);
 	mocks.runEphemeralTurn.mockImplementation(() => new Promise(() => {}));
 });
@@ -255,22 +260,75 @@ describe('jobs runner — a type haruspex-core owns', () => {
 	});
 });
 
+describe('jobs runner — a core run that saves its results to a notebook', () => {
+	const RESULT = { numRuns: 1, findings: [] };
+
+	/** An audit that keeps a notebook, and its finished run in the core. */
+	function auditWithNotebook(typeConfig: object) {
+		notebook.saveRunResults.mockReset().mockResolvedValue(null);
+		mocks.getJob.mockImplementation(async (id: number) =>
+			makeJob({
+				id,
+				name: 'Repo audit',
+				job_type: 'audit',
+				type_config: JSON.stringify(typeConfig)
+			})
+		);
+		mocks.getJobRun.mockResolvedValue({
+			...storedRun(500, 'succeeded', [['succeeded', 'Report']]),
+			result_json: JSON.stringify(RESULT)
+		});
+	}
+
+	it('saves once when the run succeeds, however often the core says so', async () => {
+		auditWithNotebook({ notebook_output: 'new' });
+		const r = await freshRunner();
+
+		r.applyCoreJobProgress(progress(500, 'running'));
+		await tick();
+		expect(notebook.saveRunResults).not.toHaveBeenCalled();
+		r.applyCoreJobProgress(progress(500, 'succeeded'));
+		r.applyCoreJobProgress(progress(500, 'succeeded'));
+		await tick();
+
+		expect(notebook.saveRunResults).toHaveBeenCalledTimes(1);
+		expect(notebook.saveRunResults.mock.calls[0][0]).toMatchObject({ runId: 500, result: RESULT });
+	});
+
+	it('saves nothing for a job that does not ask, a failed run, or a browser', async () => {
+		auditWithNotebook({});
+		const r = await freshRunner();
+		r.applyCoreJobProgress(progress(500, 'succeeded'));
+		await tick();
+
+		auditWithNotebook({ notebook_output: 'new' });
+		r.applyCoreJobProgress(progress(501, 'failed'));
+		await tick();
+
+		runtime.desktop = false;
+		r.applyCoreJobProgress(progress(502, 'succeeded'));
+		await tick();
+
+		expect(notebook.saveRunResults).not.toHaveBeenCalled();
+	});
+});
+
 describe('jobs runner — a type the window runs, beside the core', () => {
 	it('runs in this window, with no call to the core', async () => {
 		const r = await freshRunner();
-		expect(await r.enqueue(AUDIT, 'manual')).toBe(100);
+		expect(await r.enqueue(PLANNING, 'manual')).toBe(100);
 
 		expect(core.jobs_run_now).not.toHaveBeenCalled();
 		expect(mocks.createJobRun).toHaveBeenCalled();
-		expect(r.getActiveRunForJob(AUDIT)?.id).toBe(100);
+		expect(r.getActiveRunForJob(PLANNING)?.id).toBe(100);
 	});
 
 	it("is not touched by the core's list of runs", async () => {
 		mocks.getJob.mockImplementation(async (id: number) =>
-			makeJob({ id, name: `audit ${id}`, job_type: 'audit', working_dir: '/tmp/repo' })
+			makeJob({ id, name: `plan ${id}`, job_type: 'guided_planning', working_dir: '/tmp/repo' })
 		);
 		const r = await freshRunner();
-		await r.enqueue(AUDIT, 'manual');
+		await r.enqueue(PLANNING, 'manual');
 		// The same folder: this one waits in the window's own queue.
 		await r.enqueue(3, 'manual');
 		expect(r.getQueueDepth()).toBe(1);
@@ -279,13 +337,13 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 		await tick();
 		r.syncCoreActiveRuns([active(701, 'queued')]);
 
-		expect(r.getActiveRunForJob(AUDIT)?.id).toBe(100);
+		expect(r.getActiveRunForJob(PLANNING)?.id).toBe(100);
 		expect(r.getPendingQueue().map((q) => q.runId)).toEqual([101, 701]);
 	});
 
 	it('is cancelled here, not in the core', async () => {
 		const r = await freshRunner();
-		await r.enqueue(AUDIT, 'manual');
+		await r.enqueue(PLANNING, 'manual');
 		r.cancel(100);
 		await tick();
 		expect(core.jobs_cancel_run).not.toHaveBeenCalled();
@@ -295,12 +353,12 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 		runtime.desktop = false;
 		const r = await freshRunner();
 
-		expect(await r.enqueue(AUDIT, 'manual')).toBeNull();
+		expect(await r.enqueue(PLANNING, 'manual')).toBeNull();
 		expect(toasts.showToast).toHaveBeenCalledWith(
 			'This job type runs in the Haruspex app, not in a browser.',
 			{ kind: 'error' }
 		);
-		expect(await r.enqueue(AUDIT, 'scheduled')).toBeNull();
+		expect(await r.enqueue(PLANNING, 'scheduled')).toBeNull();
 		expect(toasts.showToast).toHaveBeenCalledTimes(1);
 		expect(mocks.createJobRun).not.toHaveBeenCalled();
 

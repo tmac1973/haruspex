@@ -29,10 +29,10 @@ describe('where a job runs', () => {
 	});
 
 	it('is the desktop window for every other type, and nowhere from a browser', () => {
-		expect(jobRunnerFor('audit')).toBe('window');
-		expect(shouldUseRustJobRunner('audit')).toBe(false);
+		expect(jobRunnerFor('video_sequence')).toBe('window');
+		expect(shouldUseRustJobRunner('video_sequence')).toBe(false);
 		runtime.desktop = false;
-		expect(jobRunnerFor('audit')).toBe('none');
+		expect(jobRunnerFor('video_sequence')).toBe('none');
 	});
 
 	it('is the window for every type while the core is switched off', () => {

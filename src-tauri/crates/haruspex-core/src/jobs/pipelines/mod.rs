@@ -43,8 +43,13 @@ use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolMod
 /// The job types the Rust runner owns. `src/lib/agent/jobs/rustBridge.ts`
 /// holds the same list, and `scripts/check-constants.mjs` fails when the two
 /// differ. Add a type here only when its pipeline matches the TypeScript one.
-pub const RUST_OWNED_JOB_TYPES: &[&str] =
-    &["research", "email_digest", "news_digest", "email_research"];
+pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
+    "research",
+    "email_digest",
+    "news_digest",
+    "email_research",
+    "audit",
+];
 
 /// Types with a Rust pipeline in this tree that is not at parity (#1541).
 /// The desktop window's TypeScript runner runs them.
@@ -52,7 +57,6 @@ pub const UNPORTED_JOB_TYPES: &[&str] = &[
     "camera_digest",
     "github_requests",
     "notebook_refresh",
-    "audit",
     "autonomous_coding",
     "guided_planning",
     "asset_generation",
@@ -144,6 +148,8 @@ pub struct TurnSpec<'a> {
     /// `Some(false)` turns reasoning off whatever the job says. `None` takes
     /// the job's choice, and Settings → Inference when the job inherits.
     pub thinking: Option<bool>,
+    /// The turn runs as Deep research: its tools get the deeper limits.
+    pub deep_research: bool,
 }
 
 impl<'a> TurnSpec<'a> {
@@ -161,6 +167,7 @@ impl<'a> TurnSpec<'a> {
             extra_tools: Vec::new(),
             force_final_tool: None,
             thinking: None,
+            deep_research: false,
         }
     }
 }
@@ -365,6 +372,7 @@ impl PipelineContext {
         let mut cfg = self.turn_config(spec.step_tag);
         cfg.max_iterations = spec.max_iterations;
         cfg.force_final_tool = spec.force_final_tool;
+        cfg.deep_research = spec.deep_research;
         if spec.thinking == Some(false) {
             cfg.thinking_enabled = false;
         }
@@ -630,7 +638,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "camera_digest" => camera_digest::run(ctx).await.map(Into::into),
         "github_requests" => github_requests::run(ctx).await.map(Into::into),
         "notebook_refresh" => notebook_refresh::run(ctx).await.map(Into::into),
-        "audit" => audit::run(ctx).await.map(Into::into),
+        "audit" => audit::run(ctx).await,
         "autonomous_coding" => autonomous_coding::run(ctx).await.map(Into::into),
         "guided_planning" => guided_planning::run(ctx).await.map(Into::into),
         "asset_generation" => asset_generation::run(ctx).await.map(Into::into),
