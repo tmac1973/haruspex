@@ -1117,6 +1117,7 @@ mod tests {
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,
             pty_session: None,
+            deep_research: false,
             workdir: None,
             interaction: Arc::new(HeadlessInteractionDelegate),
             external: None,

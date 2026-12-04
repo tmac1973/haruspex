@@ -225,6 +225,8 @@ pub struct AgentTurnConfig {
     pub profile: ToolModeProfile,
     /// The Shell tab terminal this turn drives, when it drives one.
     pub pty_session: Option<u32>,
+    /// The turn is deep research: a search asks for more results.
+    pub deep_research: bool,
     pub workdir: Option<PathBuf>,
     pub max_iterations: u32,
     pub max_response_tokens: u32,
@@ -315,6 +317,7 @@ impl AgentTurnConfig {
             descriptor,
             profile: ToolModeProfile::Chat,
             pty_session: None,
+            deep_research: false,
             workdir: None,
             max_iterations: 16,
             max_response_tokens: 8192,

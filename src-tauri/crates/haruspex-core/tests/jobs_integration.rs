@@ -77,7 +77,12 @@ struct OneFeedWeb;
 
 #[async_trait]
 impl WebResearchService for OneFeedWeb {
-    async fn search(&self, _q: &str, _r: Option<&str>) -> Result<Vec<WebSearchHit>, String> {
+    async fn search(
+        &self,
+        _q: &str,
+        _r: Option<&str>,
+        _deep: bool,
+    ) -> Result<Vec<WebSearchHit>, String> {
         Err("not used".into())
     }
     async fn fetch_url(&self, _url: &str) -> Result<WebFetchedPage, String> {

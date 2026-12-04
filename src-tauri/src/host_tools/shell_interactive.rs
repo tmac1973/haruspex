@@ -423,6 +423,7 @@ mod tests {
             turn_id: "t".into(),
             profile: ToolModeProfile::Shell,
             pty_session,
+            deep_research: false,
             workdir: None,
             db: None,
             bus: EventBus::default(),

@@ -422,6 +422,7 @@ impl ChatTurnService {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
         cfg.mcp_allowlist = host.mcp_tools;
+        cfg.deep_research = deep_research;
         if deep_research {
             // Every source goes through `research_url`, which reads the page
             // with a focus; `fetch_url` would put whole pages in the context.
