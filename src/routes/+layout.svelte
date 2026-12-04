@@ -120,7 +120,7 @@
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
 	import { syncGitHubRequestsWatch } from '#lib/agent/jobs/types/github-requests/watch.svelte.ts';
 	import { getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
-	import { CoreJobsHomeDriver } from '#lib/stores/jobs/coreDriver.ts';
+	import { CoreJobRunsDriver } from '#lib/stores/jobs/coreDriver.ts';
 	import { applyCoreJobProgress, syncCoreActiveRuns } from '#lib/agent/jobs/runner.svelte.ts';
 	import { loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 	import { watchCameraWatchers } from '#lib/stores/cameraActivity.svelte.ts';
@@ -299,23 +299,17 @@
 			void startCoreEventBridge();
 		}
 		if (isCoreCutoverActive()) {
-			const driver = new CoreJobsHomeDriver({
-				onActiveRuns: (activeRuns) => syncCoreActiveRuns(activeRuns),
-				onJobProgress: (ev) => {
-					applyCoreJobProgress(ev);
-					if (
-						ev.status === 'succeeded' ||
-						ev.status === 'completed' ||
-						ev.status === 'failed' ||
-						ev.status === 'cancelled'
-					) {
-						void loadHomeCards();
-						void loadJobs();
-					}
+			// The job runs haruspex-core owns, shown beside this window's own.
+			const driver = new CoreJobRunsDriver({
+				onActiveRuns: syncCoreActiveRuns,
+				onJobProgress: applyCoreJobProgress,
+				// A finished run changes a Home card's result and a job's due time.
+				onRunSettled: () => {
+					void loadHomeCards();
+					void loadJobs();
 				}
 			});
 			driver.start();
-			void driver.refreshActiveRuns().catch(() => {});
 			return () => driver.stop();
 		}
 	});

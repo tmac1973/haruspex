@@ -18,7 +18,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { jobRunnerFor } from '#lib/agent/jobs/rustBridge.ts';
 import { getJob, isJobsLoaded, loadJobs, type JobSummary } from '#lib/stores/jobs.svelte.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import { openEmailRequests } from '#lib/stores/emailRequests.ts';
@@ -174,7 +174,10 @@ export function startEmailWatch(): void {
 	started = true;
 	if (!isJobsLoaded()) void loadJobs();
 	void listen<EmailWatchHit>('email://watch-hit', (e) => {
-		if (isCoreCutoverActive()) return;
+		// Only the runner that runs the job starts it: when haruspex-core owns
+		// Research by email it starts the run itself (`watch.rs`), and a
+		// browser runs no job of this type at all.
+		if (jobRunnerFor('email_research') !== 'window') return;
 		void onEmailWatchHit(e.payload.jobId).catch((err: unknown) =>
 			logDebug('jobs', 'Email watch error', { error: errMessage(err) })
 		);

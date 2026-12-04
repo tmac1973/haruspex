@@ -11,15 +11,12 @@
  * registered pipeline (./types). Nothing here branches on job_type.
  */
 
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
+import { SvelteSet } from 'svelte/reactivity';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import {
-	buildCoreRunState,
-	fetchCoreRunWithSteps,
-	mergeDbRunIntoState
-} from '#lib/agent/jobs/coreSync.ts';
+import { coreRunState } from '#lib/agent/jobs/coreSync.ts';
+import { isSettledStatus, jobRunnerFor, RUNS_IN_APP_ONLY } from '#lib/agent/jobs/rustBridge.ts';
 import { getJobs } from '#lib/stores/jobs.svelte.ts';
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
 import type { Artifact, LintIssue } from '#lib/agent/tools/index.ts';
@@ -57,6 +54,8 @@ import { pausedByLean } from '#lib/agent/jobs/types/lean.ts';
 import { markStepDone, markStepsStopped, newRunningStep } from '#lib/agent/steps.ts';
 import {
 	createJobRun,
+	getJobRun,
+	loadRunsForJob,
 	markRunFinished,
 	setRunResult,
 	setRunEnvironment,
@@ -598,6 +597,17 @@ let runs = $state<RunState[]>([]);
 /** The run the Jobs tab's run view follows. See `getCurrentRun`. */
 let focusedId = $state<number | null>(null);
 let pending = $state<QueuedRun[]>([]);
+/**
+ * Runs `haruspex-core` has queued (see rustBridge.ts). They wait in its
+ * queue, not this one, and are shown beside `pending`.
+ */
+let corePending = $state<PendingQueueEntry[]>([]);
+/**
+ * The runs in `runs` that `haruspex-core` owns. Their state is read back
+ * from the database, they are cancelled over RPC, and the core holds the
+ * machine awake for them.
+ */
+const coreRuns = new SvelteSet<number>();
 // Bookkeeping the UI never renders, so plain Maps, not SvelteMaps.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity
 const aborts = new Map<number, AbortController>();
@@ -629,7 +639,7 @@ $effect.root(() => {
 		const holds = (type: JobType) =>
 			mode === 'all' || (mode === 'except-home' && !getJobType(type)?.background);
 		setKeepAwake(
-			runs.some((r) => r.status === 'running' && holds(r.jobType)) ||
+			runs.some((r) => r.status === 'running' && !coreRuns.has(r.id) && holds(r.jobType)) ||
 				pending.some((q) => holds(q.job.job_type))
 		);
 	});
@@ -685,17 +695,21 @@ export function focusRun(runId: number): void {
 	if (liveRun(runId)) focusedId = runId;
 }
 
+/** The runs waiting to start, in this window's queue and in `haruspex-core`'s. */
 export function getPendingQueue(): PendingQueueEntry[] {
-	return pending.map((q) => ({
-		runId: q.runId,
-		jobId: q.job.id,
-		jobName: q.job.name,
-		trigger: q.trigger
-	}));
+	return [
+		...pending.map((q) => ({
+			runId: q.runId,
+			jobId: q.job.id,
+			jobName: q.job.name,
+			trigger: q.trigger
+		})),
+		...corePending
+	];
 }
 
 export function getQueueDepth(): number {
-	return pending.length;
+	return pending.length + corePending.length;
 }
 
 /**
@@ -705,6 +719,7 @@ export function getQueueDepth(): number {
  * the run ahead of it finished.
  */
 export function removeQueuedRun(runId: number): boolean {
+	if (dropCorePending((q) => q.runId === runId) > 0) return true;
 	const before = pending.length;
 	pending = pending.filter((q) => q.runId !== runId);
 	return pending.length < before;
@@ -714,7 +729,25 @@ export function removeQueuedRun(runId: number): boolean {
 export function removeQueuedRunsForJob(jobId: number): number {
 	const before = pending.length;
 	pending = pending.filter((q) => q.job.id !== jobId);
-	return before - pending.length;
+	return before - pending.length + dropCorePending((q) => q.jobId === jobId);
+}
+
+/**
+ * Take the matching runs out of `haruspex-core`'s queue: cancelled there, so
+ * they never start, and off the list here at once. How many went.
+ */
+function dropCorePending(match: (q: PendingQueueEntry) => boolean): number {
+	const gone = corePending.filter(match);
+	if (gone.length === 0) return 0;
+	corePending = corePending.filter((q) => !match(q));
+	for (const q of gone) cancelInCore(q.runId);
+	return gone.length;
+}
+
+function cancelInCore(runId: number): void {
+	void rpc
+		.jobs_cancel_run({ runId })
+		.catch((e: unknown) => console.warn(`Run ${runId} was not cancelled:`, errMessage(e)));
 }
 
 /** Whether `runId` is in progress. Its row must not be deleted. */
@@ -726,7 +759,10 @@ export function isRunRunning(runId: number): boolean {
 export function clearCurrentRun(): void {
 	const shown = getCurrentRun();
 	if (shown?.status === 'running') return;
-	if (shown && !admitted.has(shown.id)) runs = runs.filter((r) => r.id !== shown.id);
+	if (shown && !admitted.has(shown.id)) {
+		runs = runs.filter((r) => r.id !== shown.id);
+		coreRuns.delete(shown.id);
+	}
 	focusedId = getActiveRuns().find((r) => r.id !== shown?.id)?.id ?? null;
 }
 
@@ -758,35 +794,14 @@ export async function enqueue(
 	jobId: number,
 	trigger: RunTrigger = 'manual'
 ): Promise<number | null> {
-	if (isCoreCutoverActive()) {
-		try {
-			const runId = await rpc.jobs_run_now({ jobId, trigger });
-			const summary = getJobs().find((j) => j.id === jobId);
-			const state = buildCoreRunState(
-				{
-					jobId,
-					runId,
-					jobType: summary?.job_type ?? 'research',
-					status: 'running',
-					startedAt: Date.now(),
-					detail: 'Starting…'
-				},
-				summary?.name ?? `Job #${jobId}`,
-				liveRun(runId)
-			);
-			runs = [...runs.filter((r) => r.id !== runId), state];
-			focusedId = runId;
-			return runId;
-		} catch (e) {
-			logDebug('jobs', 'core jobs_run_now failed', { jobId, trigger, error: String(e) });
-			return null;
-		}
-	}
 	const job = await getJob(jobId);
 	if (!job) {
 		logDebug('jobs', 'enqueue failed: job not found', { jobId, trigger });
 		return null;
 	}
+	const where = jobRunnerFor(job.job_type);
+	if (where === 'core') return enqueueInCore(job, trigger);
+	if (where === 'none') return refuseInBrowser(jobId, trigger);
 	const def = getJobType(job.job_type);
 	if (!def) {
 		logDebug('jobs', 'enqueue failed: job type not registered', { jobId, type: job.job_type });
@@ -852,6 +867,50 @@ export async function enqueue(
 	}
 
 	startRun(queued);
+	return runId;
+}
+
+/**
+ * A browser has no runner for a type the desktop window runs. Say so where
+ * the user asked; a trigger nobody watches just doesn't start the job.
+ */
+async function refuseInBrowser(jobId: number, trigger: RunTrigger): Promise<null> {
+	logDebug('jobs', 'enqueue failed: this type runs in the app only', { jobId, trigger });
+	if (trigger === 'manual') {
+		const { showToast } = await import('#lib/stores/toasts.svelte.ts');
+		showToast(RUNS_IN_APP_ONLY, { kind: 'error' });
+	}
+	return null;
+}
+
+/**
+ * Start a run of a job `haruspex-core` owns. The core checks, queues and runs
+ * it; this window only shows it. Null when the core refused (lean mode pauses
+ * the type, the job has no steps), as `enqueue` returns for its own refusals.
+ */
+async function enqueueInCore(job: JobWithSteps, trigger: RunTrigger): Promise<number | null> {
+	let runId: number;
+	try {
+		runId = await rpc.jobs_run_now({ jobId: job.id, trigger });
+	} catch (e) {
+		logDebug('jobs', 'enqueue failed: the core refused the run', {
+			jobId: job.id,
+			trigger,
+			error: errMessage(e)
+		});
+		return null;
+	}
+	coreRuns.add(runId);
+	// Where it stands, from the core itself rather than a guess: its place in
+	// the queue, or the run if it is already going. A run started by hand is
+	// shown even when it was over before this window looked.
+	void rpc
+		.jobs_list_active()
+		.then(syncCoreActiveRuns)
+		.catch((e: unknown) => console.warn('The running jobs could not be listed:', errMessage(e)));
+	void refreshCoreRun(runId, null, trigger === 'manual').catch((e: unknown) =>
+		console.warn(`Run ${runId} could not be shown:`, errMessage(e))
+	);
 	return runId;
 }
 
@@ -1280,85 +1339,125 @@ async function reflectOnRun(
 }
 
 export function cancel(runId: number): void {
-	if (isCoreCutoverActive()) {
-		void rpc.jobs_cancel_run({ runId }).catch(() => {});
+	if (coreRuns.has(runId)) {
+		cancelInCore(runId);
 		return;
 	}
 	if (!isRunRunning(runId)) return;
 	aborts.get(runId)?.abort();
 }
 
-/** Sync live Rust-core active/queued job runs into the Jobs & Home UI stores. */
-export function syncCoreActiveRuns(activeRuns: ActiveJobRun[]): void {
-	const jobList = getJobs();
-	const queued: QueuedRun[] = [];
-	const runningIds: number[] = [];
+// ── Runs `haruspex-core` owns ───────────────────────────────────────────
+//
+// The core runs them and writes their steps to the database; this window
+// shows them beside its own. `CoreJobRunsDriver` (stores/jobs/coreDriver.ts)
+// feeds the two functions below from the core's events.
 
-	for (const a of activeRuns) {
-		const meta = jobList.find((j) => j.id === a.jobId);
-		if (a.status === 'queued') {
-			queued.push({
-				runId: a.runId,
-				trigger: 'manual',
-				job: {
-					id: a.jobId,
-					name: meta?.name ?? `Job #${a.jobId}`,
-					job_type: (a.jobType as JobType) || 'research',
-					working_dir: '',
-					steps: []
-				} as unknown as JobWithSteps
-			});
-			continue;
-		}
-		runningIds.push(a.runId);
-		const next = buildCoreRunState(a, meta?.name ?? '', liveRun(a.runId));
-		if (liveRun(a.runId)) {
-			runs = runs.map((r) => (r.id === a.runId ? next : r));
-		} else {
-			runs = [...runs, next];
-		}
-		if (focusedId === null) focusedId = a.runId;
-	}
-	pending = queued;
-	// Drop non-focused finished runs that are no longer active.
-	runs = runs.filter((r) => runningIds.includes(r.id) || r.id === focusedId || !isActive(r));
-}
+/** Per core run, the number of its latest database read still in flight. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const coreReads = new Map<number, number>();
 
-function upsertRun(next: RunState): void {
-	runs = liveRun(next.id) ? runs.map((r) => (r.id === next.id ? next : r)) : [...runs, next];
-	if (focusedId === null) focusedId = next.id;
-}
-
-const TERMINAL_JOB_STATUSES = ['succeeded', 'completed', 'failed', 'cancelled'];
-
-/** Apply a single `CoreEvent::JobProgress` event to live Jobs UI state. */
-export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress' }>): void {
-	const meta = getJobs().find((j) => j.id === ev.job_id);
-	const name = meta?.name ?? '';
-	const jobType = meta?.job_type ?? 'research';
-	const existing = liveRun(ev.run_id);
-
-	if (TERMINAL_JOB_STATUSES.includes(ev.status)) {
-		void fetchCoreRunWithSteps(ev.run_id).then((dbRun) => {
-			if (!dbRun) return;
-			upsertRun(mergeDbRunIntoState(dbRun, name, jobType, liveRun(ev.run_id)));
-		});
+/** Hold `next` in `runs`, as `startRun` holds a run of this window's. */
+function holdCoreRun(next: RunState): void {
+	if (liveRun(next.id)) {
+		runs = runs.map((r) => (r.id === next.id ? next : r));
 		return;
 	}
-	if (ev.status === 'queued') return;
+	// The run view moves to a new run unless it is showing one still going.
+	const shown = getCurrentRun();
+	if (shown && isActive(shown)) {
+		runs = [...runs, next];
+	} else {
+		runs = [...runs.filter((r) => r.id !== shown?.id || admitted.has(r.id)), next];
+		focusedId = next.id;
+	}
+}
 
-	upsertRun(
-		buildCoreRunState(
-			{
-				jobId: ev.job_id,
-				runId: ev.run_id,
-				jobType,
-				status: ev.status,
-				startedAt: existing?.startedAt ?? Date.now(),
-				detail: ev.detail ?? null
-			},
-			name,
-			existing
-		)
+/**
+ * Read a core run back from the database and show it. `live` is the progress
+ * line of the event that prompted the read. A run that has ended stays only
+ * while the run view shows it; its result is in the run history. One that
+ * ended before this window ever showed it is left there too, unless
+ * `showIfOver` asks for it.
+ */
+async function refreshCoreRun(
+	runId: number,
+	live: string | null = null,
+	showIfOver = false
+): Promise<void> {
+	// Two events close together start two reads; only the later one may land.
+	const seq = (coreReads.get(runId) ?? 0) + 1;
+	coreReads.set(runId, seq);
+	const stored = await getJobRun(runId);
+	if (coreReads.get(runId) !== seq) return;
+	coreReads.delete(runId);
+	if (!stored) {
+		// Deleted under us: nothing left to show.
+		forgetCoreRun(runId);
+		return;
+	}
+	if (stored.status === 'queued') return;
+	const settled = isSettledStatus(stored.status);
+	if (settled && !liveRun(runId) && !showIfOver) {
+		coreRuns.delete(runId);
+		return;
+	}
+	corePending = corePending.filter((q) => q.runId !== runId);
+	holdCoreRun(coreRunState(stored, coreJob(stored.job_id), stepStatsFromWire, live));
+	if (settled && focusedId !== runId) forgetCoreRun(runId);
+}
+
+/** A job's name and type, for a core run's state, from the loaded job list. */
+function coreJob(jobId: number): { name: string; jobType: JobType } {
+	const job = getJobs().find((j) => j.id === jobId);
+	// `coreRunState` names a job it has no name for by its id.
+	return { name: job?.name ?? '', jobType: job?.job_type ?? 'research' };
+}
+
+/** Stop holding a core run: it is gone, or over and not the one in view. */
+function forgetCoreRun(runId: number): void {
+	runs = runs.filter((r) => r.id !== runId);
+	coreRuns.delete(runId);
+}
+
+/**
+ * The core's queued and running runs, as it lists them: on start, after a
+ * run is queued or ends, and after a gap in its events. Runs of this
+ * window's own runner are left alone.
+ */
+export function syncCoreActiveRuns(active: ActiveJobRun[]): void {
+	const jobs = getJobs();
+	const listed = active.map((a) => a.runId);
+	for (const runId of listed) coreRuns.add(runId);
+	corePending = active
+		// A list read before the run started may arrive after its first event.
+		.filter((a) => a.status === 'queued' && !liveRun(a.runId))
+		.map((a) => ({
+			runId: a.runId,
+			jobId: a.jobId,
+			jobName: jobs.find((j) => j.id === a.jobId)?.name ?? `Job #${a.jobId}`,
+			trigger: a.trigger as RunTrigger
+		}));
+	// A running run this window isn't showing yet, and a run it shows as
+	// going that the core no longer lists (its last event was missed).
+	const stale = runs.filter((r) => coreRuns.has(r.id) && isActive(r) && !listed.includes(r.id));
+	const unseen = active.filter((a) => a.status === 'running' && !liveRun(a.runId));
+	for (const runId of [...stale.map((r) => r.id), ...unseen.map((a) => a.runId)]) {
+		void refreshCoreRun(runId).catch((e: unknown) =>
+			console.warn(`Run ${runId} could not be shown:`, errMessage(e))
+		);
+	}
+}
+
+/** One `jobProgress` event from the core. */
+export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress' }>): void {
+	coreRuns.add(ev.run_id);
+	// The job's run history gains a row when a run is queued, and that row
+	// changes when the run ends.
+	if (ev.status === 'queued' || isSettledStatus(ev.status)) void loadRunsForJob(ev.job_id);
+	// A queued run shows in the queue, from the core's own list.
+	if (ev.status === 'queued') return;
+	void refreshCoreRun(ev.run_id, ev.detail ?? null).catch((e: unknown) =>
+		console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
 	);
 }

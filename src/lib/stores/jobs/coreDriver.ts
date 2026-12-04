@@ -1,52 +1,50 @@
 /**
- * `haruspex-core` Jobs & Home dashboard driver.
- *
- * Delegates all 13 job types to `rpc.jobs_*`, fetches consolidated Home
- * snapshots via `rpc.home_snapshot()`, and reacts to `CoreEvent::JobProgress`
- * and `ResyncRequired` events from `coreEventBridge`.
+ * Follows the job runs `haruspex-core` owns (see `rustBridge.ts`), for the
+ * Jobs and Home UI: each `jobProgress` event as it arrives, and the core's
+ * own list of queued and running runs whenever that list changes: on start,
+ * when a run is queued or ends, and after a gap in the events.
  */
 
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
-import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isSettledStatus } from '#lib/agent/jobs/rustBridge.ts';
 import {
 	registerCoreEventListener,
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
-export interface CoreJobsHomeCallbacks {
-	onSnapshot?: (snapshot: HomeDashboardSnapshot) => void;
-	onActiveRuns?: (runs: ActiveJobRun[]) => void;
-	onJobProgress?: (event: Extract<CoreEvent, { type: 'jobProgress' }>) => void;
+export type JobProgressEvent = Extract<CoreEvent, { type: 'jobProgress' }>;
+
+export interface CoreJobRunsCallbacks {
+	/** The core's queued and running runs, whenever the list changed. */
+	onActiveRuns: (runs: ActiveJobRun[]) => void;
+	/** One progress event, as it arrives. */
+	onJobProgress: (event: JobProgressEvent) => void;
+	/** A run ended: succeeded, failed or cancelled. */
+	onRunSettled?: (event: JobProgressEvent) => void;
 }
 
-export class CoreJobsHomeDriver {
+export class CoreJobRunsDriver {
 	private unsubEvents: (() => void) | null = null;
 	private unsubResync: (() => void) | null = null;
 
-	constructor(private callbacks: CoreJobsHomeCallbacks) {}
+	constructor(private callbacks: CoreJobRunsCallbacks) {}
 
+	/** Start following, and read the list as it is now. */
 	start(): void {
 		if (this.unsubEvents) return;
 		this.unsubEvents = registerCoreEventListener((event) => {
-			if (event.type === 'jobProgress') {
-				this.callbacks.onJobProgress?.(event);
-				void this.refreshActiveRuns().catch(() => {});
-				if (
-					event.status === 'completed' ||
-					event.status === 'failed' ||
-					event.status === 'cancelled'
-				) {
-					void this.refreshHome().catch(() => {});
-				}
-			} else if (event.type === 'turnComplete') {
-				void this.refreshHome().catch(() => {});
-			}
+			if (event.type !== 'jobProgress') return;
+			this.callbacks.onJobProgress(event);
+			const settled = isSettledStatus(event.status);
+			if (settled) this.callbacks.onRunSettled?.(event);
+			// A step's progress line changes nothing in the list.
+			if (settled || event.status === 'queued') this.refresh();
 		});
-		this.unsubResync = registerResyncListener(() => {
-			void this.refreshAll().catch(() => {});
-		});
+		this.unsubResync = registerResyncListener(() => this.refresh());
+		this.refresh();
 	}
 
 	stop(): void {
@@ -56,31 +54,10 @@ export class CoreJobsHomeDriver {
 		this.unsubResync = null;
 	}
 
-	async runJobNow(jobId: number): Promise<number> {
-		const runId = await rpc.jobs_run_now({ jobId });
-		await this.refreshActiveRuns();
-		return runId;
-	}
-
-	async cancelRun(runId: number): Promise<boolean> {
-		const ok = await rpc.jobs_cancel_run({ runId });
-		await this.refreshActiveRuns();
-		return ok;
-	}
-
-	async refreshActiveRuns(): Promise<ActiveJobRun[]> {
-		const runs = await rpc.jobs_list_active();
-		this.callbacks.onActiveRuns?.(runs);
-		return runs;
-	}
-
-	async refreshHome(): Promise<HomeDashboardSnapshot> {
-		const snap = await rpc.home_snapshot();
-		this.callbacks.onSnapshot?.(snap);
-		return snap;
-	}
-
-	async refreshAll(): Promise<void> {
-		await Promise.all([this.refreshActiveRuns(), this.refreshHome()]);
+	private refresh(): void {
+		void rpc
+			.jobs_list_active()
+			.then((runs) => this.callbacks.onActiveRuns(runs))
+			.catch((e: unknown) => console.warn('The running jobs could not be listed:', errMessage(e)));
 	}
 }

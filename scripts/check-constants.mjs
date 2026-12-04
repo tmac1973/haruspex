@@ -8,7 +8,14 @@
  * (Rust). This script parses both and fails on any mismatch, so a port
  * change that touches only one side breaks CI instead of a user.
  *
- * Also covered: which settings section each setting is saved in. The page
+ * Also covered: the sd-server pin, in `scripts/fetch-sdcpp.sh` and in
+ * `docs/image-generation.md`.
+ *
+ * And the job types haruspex-core runs: `RUST_OWNED_JOB_TYPES` is written
+ * once in Rust and once in TypeScript, and the two lists must name the same
+ * types.
+ *
+ * And which settings section each setting is saved in. The page
  * splits a settings change into sections with `KEY_TO_SECTION`
  * (`src/lib/stores/settings/sqliteSync.ts`), and Rust finds a setting with
  * `section_for_app_key` (`haruspex-core/src/settings/sections.rs`). A key
@@ -35,6 +42,17 @@ function extract(source, regex, label, file) {
 	}
 	return m[1];
 }
+
+/** The quoted names in a list literal's body, sorted, as one comparable string. */
+function quotedList(body) {
+	return [...body.matchAll(/['"]([a-z_]+)['"]/g)]
+		.map((m) => m[1])
+		.sort()
+		.join(', ');
+}
+
+const jobTypesTs = 'src/lib/agent/jobs/rustBridge.ts';
+const jobTypesRs = 'src-tauri/crates/haruspex-core/src/jobs/pipelines/mod.rs';
 
 const sdcpp = readFileSync(join(root, 'scripts/fetch-sdcpp.sh'), 'utf8');
 const sdcppDoc = readFileSync(join(root, 'docs/image-generation.md'), 'utf8');
@@ -66,12 +84,41 @@ const pairs = [
 		tsFile: 'scripts/fetch-sdcpp.sh',
 		rsFile: 'docs/image-generation.md',
 		ts: extract(sdcpp, /SDCPP_VERSION="([^"]+)"/, 'SDCPP_VERSION', 'fetch-sdcpp.sh'),
-		rs: extract(sdcppDoc, /\| Pinned version \| `([^`]+)` \|/, 'the pinned version row', 'image-generation.md')
+		rs: extract(
+			sdcppDoc,
+			/\| Pinned version \| `([^`]+)` \|/,
+			'the pinned version row',
+			'image-generation.md'
+		)
 	},
 	{
 		name: 'loopback host',
 		ts: extract(ts, /LOOPBACK = '([^']+)'/, 'LOOPBACK', 'ports.ts'),
 		rs: extract(rs, /const LOOPBACK: &str = "([^"]+)";/, 'LOOPBACK', 'sidecar_util.rs')
+	},
+	{
+		// The job types haruspex-core runs. The window's runner skips them and
+		// the core's refuses the rest, so a type in one list only would run
+		// twice or not at all.
+		name: 'Rust-owned job types',
+		tsFile: jobTypesTs,
+		rsFile: jobTypesRs,
+		ts: quotedList(
+			extract(
+				readFileSync(join(root, jobTypesTs), 'utf8'),
+				/RUST_OWNED_JOB_TYPES[^=]*= new Set\(\[([^\]]*)\]\)/,
+				'RUST_OWNED_JOB_TYPES',
+				jobTypesTs
+			)
+		),
+		rs: quotedList(
+			extract(
+				readFileSync(join(root, jobTypesRs), 'utf8'),
+				/pub const RUST_OWNED_JOB_TYPES: &\[&str\] = &\[([^\]]*)\];/,
+				'RUST_OWNED_JOB_TYPES',
+				jobTypesRs
+			)
+		)
 	}
 ];
 
