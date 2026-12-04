@@ -75,14 +75,25 @@ fn async_stream(
     db: Option<std::sync::Arc<crate::db::Database>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     futures_util::stream::unfold(
-        (rx, role, emit_initial_resync, initial_seq, db),
-        |(mut rx, role, emit_resync, seq, db)| async move {
+        (
+            rx,
+            role,
+            emit_initial_resync,
+            !emit_initial_resync,
+            initial_seq,
+            db,
+        ),
+        |(mut rx, role, emit_resync, emit_ready, seq, db)| async move {
             if emit_resync {
                 let ev = Event::default()
                     .event("resync")
                     .id(seq.to_string())
                     .data(format!(r#"{{"lastSeq":{seq}}}"#));
-                return Some((Ok(ev), (rx, role, false, seq, db)));
+                return Some((Ok(ev), (rx, role, false, false, seq, db)));
+            }
+            if emit_ready {
+                let ev = Event::default().event("ready").data(r#"{"type":"ready"}"#);
+                return Some((Ok(ev), (rx, role, false, false, seq, db)));
             }
             loop {
                 let next = rx.recv().await?;
@@ -106,7 +117,7 @@ fn async_stream(
                     .event(ev_name)
                     .id(next.seq.to_string())
                     .data(data);
-                return Some((Ok(ev), (rx, role, false, next.seq, db)));
+                return Some((Ok(ev), (rx, role, false, false, next.seq, db)));
             }
         },
     )

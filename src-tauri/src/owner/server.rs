@@ -302,6 +302,11 @@ pub async fn start(
                 .route("/api/v1/health", get(health))
                 .route("/api/v1/pair", post(pair))
                 .route("/api/v1/logout", post(logout))
+                .route("/api/v1/op", post(op))
+                .route("/api/v1/images", post(images))
+                .route("/api/v1/image/{hash}", get(image))
+                .route("/api/v1/upload", post(upload))
+                .route("/api/v1/audio/{hash}", get(audio))
                 .with_state(state);
             return haruspex_core::http_api::build_router(core_state)
                 .merge(legacy_meta)
