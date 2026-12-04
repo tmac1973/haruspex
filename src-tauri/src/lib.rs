@@ -537,6 +537,11 @@ pub fn run() {
                 // Guest chat, if Settings has it on: started here, so it is
                 // up whether or not a window ever opens.
                 tauri::async_runtime::spawn(remote::start_from_settings(app.handle().clone()));
+                // And Remote control, for the same reason: a start into the
+                // tray is when another device is most likely to be the way in.
+                tauri::async_runtime::spawn(net_commands::owner_api_start_from_settings(
+                    app.handle().clone(),
+                ));
                 // With a window, the page starts the model server. A start
                 // into the tray has no page, so it is started from here.
                 if starts_windowless {
