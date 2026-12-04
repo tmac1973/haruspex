@@ -5,6 +5,7 @@ import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { routeCoreApproval, routeCoreCheckpoint } from '#lib/delegates/approvalRouter.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export type CoreEventListener = (event: CoreEvent, seq: number) => void;
@@ -42,18 +43,11 @@ async function handleBrowserAskUser(
 	promptId: string,
 	payload: Record<string, unknown>
 ): Promise<void> {
-	const question = typeof payload.question === 'string' ? payload.question : '';
-	const options = Array.isArray(payload.options)
-		? payload.options.filter((v): v is string => typeof v === 'string')
-		: [];
-	const answer = await askUserQuestion({
-		question,
-		options: options.map((label) => ({ label }))
-	});
+	const answer = await askUserQuestion(coreQuestionRequest(payload));
 	await rpc.core_interaction_reply({
 		requestId: promptId,
 		ok: true,
-		payload: { answer: answer ?? '' }
+		payload: { answer: coreAnswerText(answer) }
 	});
 }
 

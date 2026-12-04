@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 	reply: vi.fn(),
 	interactionReply: vi.fn(),
 	approval: vi.fn(),
+	askUserQuestion: vi.fn(),
 	executeTool: vi.fn()
 }));
 
@@ -35,7 +36,9 @@ vi.mock('#lib/delegates/approvalRouter.ts', () => ({
 }));
 vi.mock('#lib/stores/chat/coreDriver.ts', () => ({ recordExternalStepArtifacts: vi.fn() }));
 vi.mock('#lib/stores/session.svelte.ts', () => ({ getWorkingDirFor: () => '/chat-folder' }));
-vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({ askUserQuestion: vi.fn() }));
+vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
+	askUserQuestion: mocks.askUserQuestion
+}));
 
 import { beginHostedTurn } from './hostedTools.ts';
 import { disposeWebviewExecutor, initWebviewExecutor } from './webviewExecutor.ts';
@@ -199,6 +202,26 @@ describe('a prompt core asks this window to show', () => {
 			requestId: 'p1',
 			ok: true,
 			payload: 'approved'
+		});
+	});
+
+	it('shows a question with its options, and sends back the answer as text', async () => {
+		mocks.askUserQuestion.mockResolvedValueOnce({ kind: 'freeText', text: 'Drop phase 02' });
+		const question = {
+			requestId: 'q1',
+			kind: 'ask_user',
+			payload: { session_id: 's', question: 'Approve?', options: ['Approve'], multi_select: false }
+		};
+		mocks.handlers.get(ASK)?.({ payload: question });
+		await vi.waitFor(() => expect(mocks.interactionReply).toHaveBeenCalled());
+		expect(mocks.askUserQuestion.mock.calls[0][0]).toEqual({
+			question: 'Approve?',
+			options: [{ label: 'Approve' }]
+		});
+		expect(mocks.interactionReply).toHaveBeenCalledWith({
+			requestId: 'q1',
+			ok: true,
+			payload: { answer: 'Drop phase 02' }
 		});
 	});
 

@@ -20,6 +20,7 @@ import {
 import { hostedTurnContext, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
+import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -132,15 +133,8 @@ async function handleExternalTool(req: ExternalToolRequest): Promise<void> {
 /** Ask the user what core asked, and return what to send back. */
 async function answerInteraction(req: InteractionRequest, signal: AbortSignal): Promise<unknown> {
 	if (req.kind === 'ask_user') {
-		const question = typeof req.payload.question === 'string' ? req.payload.question : '';
-		const options = Array.isArray(req.payload.options)
-			? req.payload.options.filter((v): v is string => typeof v === 'string')
-			: [];
-		const answer = await askUserQuestion(
-			{ question, options: options.map((label) => ({ label })) },
-			signal
-		);
-		return { answer: answer ?? '' };
+		const answer = await askUserQuestion(coreQuestionRequest(req.payload), signal);
+		return { answer: coreAnswerText(answer) };
 	}
 	if (req.kind === 'request_approval') return routeCoreApproval(req.payload, signal);
 	if (req.kind === 'request_checkpoint') return routeCoreCheckpoint(req.payload);

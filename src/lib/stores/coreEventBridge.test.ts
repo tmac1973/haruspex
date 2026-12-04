@@ -57,10 +57,15 @@ describe('coreEventBridge browser prompt handlers', () => {
 			1
 		);
 		await vi.waitFor(() => expect(mocks.core_interaction_reply).toHaveBeenCalledTimes(1));
+		expect(mocks.askUserQuestion).toHaveBeenCalledWith({
+			question: 'Proceed?',
+			options: [{ label: 'Yes' }, { label: 'No' }]
+		});
+		// Core reads the answer as one string: the option, as it offered it.
 		expect(mocks.core_interaction_reply).toHaveBeenCalledWith({
 			requestId: 'p1',
 			ok: true,
-			payload: { answer: { kind: 'selected', labels: ['Yes'] } }
+			payload: { answer: 'Yes' }
 		});
 		expect(seen).toHaveLength(1);
 		unsub();
