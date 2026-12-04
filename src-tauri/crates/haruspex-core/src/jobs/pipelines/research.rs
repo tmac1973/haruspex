@@ -53,6 +53,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         } else {
             DEFAULT_TURN_ITERATIONS
         };
+        spec.deep_research = step.deep_research;
         // An error leaves the step open; the runner closes it as failed or
         // cancelled.
         let turn = ctx.run(spec).await?;
