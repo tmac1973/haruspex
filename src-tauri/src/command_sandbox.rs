@@ -1558,6 +1558,8 @@ attempt('read the shell profile', read('{h}/.bashrc'))
 attempt('change the shell profile', write('{h}/.bashrc'))
 attempt('add a file to home', write('{h}/planted.txt'))
 attempt('write the system', write('/usr/planted-by-haruspex-test'))
+read_only = lambda path: bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+print('read-only:', {{p: read_only(p) for p in ['/', '/usr', '{h}', '.', os.environ['HOME']]}})
 print('home holds:', sorted(os.listdir('{h}')))
 with open('/proc/net/dev') as f:
     print('network:', [l.split(':')[0].strip() for l in f.readlines()[2:] if ':' in l])
@@ -1579,6 +1581,12 @@ with open('/proc/net/dev') as f:
                         "change the shell profile: refused",
                         "add a file to home: refused",
                         "write the system: refused",
+                        &format!(
+                            "read-only: {{'/': True, '/usr': True, '{h}': True, '.': False, '{scratch}': False}}",
+                            scratch = home
+                                .path(".cache/app/python/python-scratch/reach")
+                                .display()
+                        ),
                         // Only the way to what it may reach.
                         "home holds: ['.cache', 'proj']",
                         "network: ['lo']",
