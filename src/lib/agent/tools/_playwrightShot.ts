@@ -62,7 +62,7 @@ export async function saveScreenshot(
 }
 
 /** The message inside a `toolError` envelope, or the text as it is. */
-function refusalText(result: string): string {
+export function refusalText(result: string): string {
 	try {
 		const parsed = JSON.parse(result) as { error?: unknown };
 		if (typeof parsed.error === 'string') return parsed.error;

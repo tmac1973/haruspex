@@ -159,8 +159,10 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
             }
             _ => Writes::Nothing,
         },
-        // A named Playwright screenshot is saved into the folder.
+        // A named Playwright screenshot, or another file a Playwright tool
+        // saves by name, is saved into the folder.
         _ => crate::tools::mcp::screenshot_target(name, args)
+            .or_else(|| crate::tools::mcp::saved::saved_file_target(name, args))
             .map_or(Writes::Nothing, |file| Writes::Files(vec![file])),
     }
 }

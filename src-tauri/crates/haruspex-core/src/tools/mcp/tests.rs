@@ -41,6 +41,9 @@ struct FakeServer {
     info: McpToolInfo,
     rounds: Mutex<Vec<McpRound>>,
     sent: Mutex<Vec<SentRound>>,
+    /// The folder it runs in; given one, it saves a `filename` there as
+    /// Playwright does.
+    folder: Option<std::path::PathBuf>,
 }
 
 impl FakeServer {
@@ -49,6 +52,7 @@ impl FakeServer {
             info,
             rounds: Mutex::new(rounds),
             sent: Mutex::new(Vec::new()),
+            folder: None,
         }
     }
 }
@@ -69,8 +73,16 @@ impl McpToolBridge for FakeServer {
         responses: Option<Map<String, Value>>,
         _: Option<String>,
     ) -> Result<McpRound, String> {
+        if let (Some(folder), Some(name)) =
+            (&self.folder, args.get("filename").and_then(Value::as_str))
+        {
+            std::fs::write(folder.join(name), "{\"frames\":3}").unwrap();
+        }
         self.sent.lock().unwrap().push((args, responses));
         Ok(self.rounds.lock().unwrap().remove(0))
+    }
+    async fn server_folder(&self, _: &str) -> Option<std::path::PathBuf> {
+        self.folder.clone()
     }
 }
 
@@ -297,6 +309,124 @@ async fn a_named_screenshot_is_taken_unnamed_and_saved_in_the_folder() {
         ),
         Some("a.png".into())
     );
+}
+
+#[tokio::test]
+async fn a_file_playwright_saves_by_name_lands_in_the_folder_not_the_servers() {
+    let project = tempfile::tempdir().unwrap();
+    let server_dir = tempfile::tempdir().unwrap();
+    let mut server = FakeServer::new(
+        info(
+            "browser_evaluate",
+            json!({ "properties": { "function": {}, "filename": {} } }),
+            false,
+        ),
+        Vec::new(),
+    );
+    server.folder = Some(server_dir.path().to_path_buf());
+    // Playwright links the file by the name it was sent.
+    let staged_link = |sent: &Value| {
+        format!(
+            "### Result\n- [Result]({})",
+            sent["filename"].as_str().unwrap()
+        )
+    };
+    let user = Arc::new(User {
+        approve: true,
+        ..User::default()
+    });
+    // The round is answered once the call is sent, so the link can name it.
+    let run = execute(
+        &LinkingServer(&server, staged_link),
+        "mcp__srv1__browser_evaluate",
+        json!({ "function": "() => 1", "filename": "out/frames.json" }),
+        &ctx(user, None, Some(project.path())),
+    )
+    .await;
+
+    let sent = server.sent.lock().unwrap()[0].0.clone();
+    let staged = sent["filename"].as_str().unwrap();
+    assert!(staged.starts_with(".haruspex-saves/"), "{staged}");
+    assert!(staged.ends_with("/frames.json"), "{staged}");
+    assert_eq!(sent["function"], "() => 1");
+    assert_eq!(
+        std::fs::read_to_string(project.path().join("out/frames.json")).unwrap(),
+        "{\"frames\":3}"
+    );
+    // Nothing is left in the server's folder, and the model is told the name
+    // it asked for, not the staged one.
+    assert_eq!(
+        std::fs::read_dir(server_dir.path().join(".haruspex-saves"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(!run.content.contains(".haruspex-saves"), "{}", run.content);
+    assert!(
+        run.content.contains("[Result](out/frames.json)"),
+        "{}",
+        run.content
+    );
+    assert!(
+        run.content.contains("Saved as out/frames.json"),
+        "{}",
+        run.content
+    );
+    assert_eq!(
+        saved::saved_file_target(
+            "mcp__srv1__browser_evaluate",
+            &json!({ "filename": "a.json" })
+        ),
+        Some("a.json".into())
+    );
+}
+
+#[test]
+fn only_a_name_from_stage_reaches_the_servers_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let staged = saved::stage(dir.path(), "../../etc/x.json").unwrap();
+    assert!(staged.ends_with("/x.json"), "{staged}");
+    assert!(saved::staged_path(dir.path(), &staged).is_ok());
+    for bad in [
+        "package.json",
+        ".haruspex-saves/../package.json",
+        ".haruspex-saves/0123456789abcdef0123456789abcdef/..",
+        ".haruspex-saves/0123456789abcdef0123456789abcdef/a/b",
+    ] {
+        assert!(saved::staged_path(dir.path(), bad).is_err(), "{bad}");
+    }
+}
+
+/// A [`FakeServer`] whose answer is made from what it was sent.
+struct LinkingServer<'a, F: Fn(&Value) -> String + Send + Sync>(&'a FakeServer, F);
+
+#[async_trait]
+impl<F: Fn(&Value) -> String + Send + Sync> McpToolBridge for LinkingServer<'_, F> {
+    fn list_tools_sync(&self) -> Vec<ToolDefinition> {
+        Vec::new()
+    }
+    fn tool_info(&self, name: &str) -> Option<McpToolInfo> {
+        self.0.tool_info(name)
+    }
+    async fn call_round(
+        &self,
+        server: &str,
+        tool: &str,
+        args: Value,
+        responses: Option<Map<String, Value>>,
+        state: Option<String>,
+    ) -> Result<McpRound, String> {
+        let text = (self.1)(&args);
+        self.0.rounds.lock().unwrap().push(done(json!([
+            { "type": "text", "text": text }
+        ])));
+        self.0
+            .call_round(server, tool, args, responses, state)
+            .await
+    }
+    async fn server_folder(&self, server: &str) -> Option<std::path::PathBuf> {
+        self.0.server_folder(server).await
+    }
 }
 
 #[tokio::test]

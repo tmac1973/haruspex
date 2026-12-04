@@ -94,6 +94,11 @@ pub trait McpToolBridge: Send + Sync {
         input_responses: Option<Map<String, Value>>,
         request_state: Option<String>,
     ) -> Result<McpRound, String>;
+    /// The folder a local server runs in, where it saves a file given a
+    /// relative name. `None` for a remote server.
+    async fn server_folder(&self, _server_id: &str) -> Option<std::path::PathBuf> {
+        None
+    }
 }
 
 /// A tool's description as the model is offered it: the server's name on
@@ -202,6 +207,43 @@ pub fn screenshot_target(prefixed_name: &str, args: &Value) -> Option<String> {
     (tool == SCREENSHOT_TOOL && !filename.is_empty()).then(|| filename.to_string())
 }
 
+/// The call to send for a Playwright tool that saves a file by name, with
+/// the name pointed into the server's own folder (`saved.rs`), and the save
+/// to finish afterwards. `None` when the call saves nothing, or the server has
+/// no folder here.
+async fn stage_save(
+    bridge: &dyn McpToolBridge,
+    info: &McpToolInfo,
+    args: &Value,
+) -> Option<(Value, saved::Staged)> {
+    let filename = saved::saved_file_name(info, args)?;
+    let folder = bridge.server_folder(&info.server_id).await?;
+    let staged = saved::stage(&folder, &filename).ok()?;
+    let mut sent = args.clone();
+    sent.as_object_mut()?
+        .insert("filename".into(), Value::String(staged.clone()));
+    Some((
+        sent,
+        saved::Staged {
+            folder,
+            staged,
+            filename,
+        },
+    ))
+}
+
+/// Move a staged save to the name the model asked for in the turn's
+/// folder; the line to add to the result.
+fn finish_save(save: &saved::Staged, ctx: &ToolExecContext) -> String {
+    let filename = &save.filename;
+    let bytes = saved::staged_path(&save.folder, &save.staged)
+        .and_then(|p| std::fs::read(p).map_err(|_| "the server saved no file.".to_string()));
+    match bytes {
+        Ok(bytes) => save_into_workdir(filename, &bytes, ctx),
+        Err(why) => format!("Not saved as {filename}: {why}"),
+    }
+}
+
 /// An `image` block's picture as a data URL, or `None` for anything else.
 fn image_data_url(block: &Value) -> Option<String> {
     if block.get("type")?.as_str()? != "image" {
@@ -278,17 +320,23 @@ fn save_screenshot(filename: &str, content: &Value, ctx: &ToolExecContext) -> St
     }) else {
         return not_saved("the result had no picture.");
     };
+    match base64::engine::general_purpose::STANDARD.decode(data) {
+        Ok(bytes) => save_into_workdir(filename, &bytes, ctx),
+        Err(_) => not_saved("the picture could not be read."),
+    }
+}
+
+/// Write `bytes` at `filename` in the turn's folder; the line to add to the
+/// result.
+fn save_into_workdir(filename: &str, bytes: &[u8], ctx: &ToolExecContext) -> String {
+    let not_saved = |why: &str| format!("Not saved as {filename}: {why}");
     if ctx.read_only {
         return not_saved("this session is read-only.");
     }
     let Some(workdir) = ctx.workdir.as_deref() else {
         return not_saved("this conversation has no working folder.");
     };
-    let bytes = match base64::engine::general_purpose::STANDARD.decode(data) {
-        Ok(b) => b,
-        Err(_) => return not_saved("the picture could not be read."),
-    };
-    match write_into(workdir, filename, &bytes) {
+    match write_into(workdir, filename, bytes) {
         Ok(()) => format!("Saved as {filename} in the working folder."),
         Err(e) => not_saved(&e),
     }
@@ -421,9 +469,11 @@ pub async fn execute(
         return ToolOutput::err(format!("Error: {why}"));
     }
     let shot = screenshot_name(&info, &args);
-    let sent = shot
-        .as_ref()
-        .map_or_else(|| args.clone(), |(a, _)| a.clone());
+    let save = stage_save(bridge, &info, &args).await;
+    let sent = match (&shot, &save) {
+        (Some((a, _)), _) | (None, Some((a, _))) => a.clone(),
+        (None, None) => args.clone(),
+    };
     let mut responses = None;
     let mut state = None;
     for _ in 0..MAX_INPUT_ROUNDS {
@@ -448,6 +498,13 @@ pub async fn execute(
                     out.content
                         .push_str(&format!("\n{}", save_screenshot(filename, &content, ctx)));
                 }
+                if let Some((_, save)) = &save {
+                    out.content = saved::relink(&out.content, &save.staged, &save.filename);
+                    if !is_error {
+                        out.content
+                            .push_str(&format!("\n{}", finish_save(save, ctx)));
+                    }
+                }
                 return out;
             }
             Ok(McpRound::InputRequired {
@@ -468,6 +525,8 @@ pub async fn execute(
         info.tool_name
     ))
 }
+
+pub mod saved;
 
 #[cfg(test)]
 mod tests;
