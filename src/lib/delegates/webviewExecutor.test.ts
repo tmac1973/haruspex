@@ -224,7 +224,9 @@ describe('a prompt core asks this window to show', () => {
 	});
 
 	it('tells core when the prompt cannot be shown', async () => {
-		mocks.handlers.get(ASK)?.({ payload: { requestId: 'p2', kind: 'no_such_prompt', payload: {} } });
+		mocks.handlers.get(ASK)?.({
+			payload: { requestId: 'p2', kind: 'no_such_prompt', payload: {} }
+		});
 		await vi.waitFor(() => expect(mocks.interactionReply).toHaveBeenCalled());
 		expect(mocks.interactionReply.mock.calls[0][0]).toMatchObject({
 			requestId: 'p2',

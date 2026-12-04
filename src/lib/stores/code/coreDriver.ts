@@ -49,7 +49,17 @@ import { errMessage } from '#lib/utils/error.ts';
 /**
  * Whether core can run this session's turns. A WSL session cannot: core's
  * file tools and commands work on this computer's own paths, and the
- * session's folder is a path inside the distro.
+ * session's folder is a path inside the distro. What core lacks:
+ *
+ * - The turn does not know the distro: `CodeSendTurnRequest` has no field
+ *   for it, and neither has `ToolExecContext`.
+ * - `CommandHost::run(command, cwd, timeout, cancel)` picks no shell, so a
+ *   command runs in this computer's own. It has to run in the distro, as the
+ *   window's tools do through `code_tools::wsl::wsl_exec`.
+ * - The file tools open `working_dir` with `std::fs`, which cannot open a
+ *   path inside a distro. Each one that reads, writes, lists or searches,
+ *   the project boundary check, and the checkpoints rewind saves all need
+ *   the place-aware calls the window's tools use (`code_tools::wsl`).
  */
 export function coreRunsCodeSession(host: Pick<CodeSessionHost, 'wslDistro'>): boolean {
 	return !host.wslDistro;
