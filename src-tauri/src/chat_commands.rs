@@ -85,10 +85,13 @@ pub fn core_interaction_reply(
     Ok(delegate.resolve(&request_id, ok, payload, error))
 }
 
-/// Re-attach the Desktop WebView's external-tool and interaction delegates to
-/// `HaruspexCore` (called on `main` window recreation after closing to tray,
-/// and whenever `initWebviewExecutor()` mounts).
-pub fn reattach_webview_delegates<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+/// Give `HaruspexCore` the main window's tool and prompt delegates.
+///
+/// The window's destruction takes them away (see `lib.rs`), and its page
+/// gives them back with [`core_attach_webview`] once it is listening for
+/// requests: attaching any earlier would send a request to a page that is
+/// still loading.
+fn attach_webview_delegates<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     use tauri::Manager;
     let Some(core) = app.try_state::<Arc<haruspex_core::HaruspexCore>>() else {
         return;
@@ -104,9 +107,13 @@ pub fn reattach_webview_delegates<R: tauri::Runtime>(app: &tauri::AppHandle<R>) 
     }
 }
 
+/// Called by a page once it listens for delegate requests. Only the main
+/// window's page answers them, so only it attaches.
 #[tauri::command]
-pub fn core_attach_webview(app: tauri::AppHandle) {
-    reattach_webview_delegates(&app);
+pub fn core_attach_webview(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        attach_webview_delegates(&app);
+    }
 }
 
 #[tauri::command]

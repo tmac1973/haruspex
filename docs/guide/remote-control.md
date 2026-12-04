@@ -52,12 +52,14 @@ In lean mode (see `lean-mode`) the page shows Chat only, with a **Lean mode** la
 
 ## Remote shell access
 
-In Settings → Remote control, **Allow remote shell access** is off by default. Turn it on to let Owner browsers use the **Shell** tab remotely; when off, the server rejects remote shell RPCs (`403`) and suppresses terminal output on SSE.
+In Settings → Remote control, **Allow remote shell access** is off by default. Turn it on to use the **Shell** tab from a browser, and for remote Code sessions to run commands.
 
-## What it doesn't do yet
+## What it doesn't do
 
-- Native OS file/folder pickers (new Code folder, Chat working dir, import/export dialogs) still require the desktop app.
-- Remote turns can't hand a command to this computer's Shell tab (`open_in_shell`); the agent tells you what to run instead.
+- Change who connects or what this computer runs: Remote control, API keys, accounts, MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
+- Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
+- Open file or folder pickers.
+- Hand a command to this computer's Shell tab; the agent tells you what to run.
 
 ## Security notes
 

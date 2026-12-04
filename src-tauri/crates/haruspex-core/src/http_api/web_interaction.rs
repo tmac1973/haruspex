@@ -60,7 +60,7 @@ impl WebInteractionDelegate {
         let Some((real_session_id, _)) = guard.get(prompt_id) else {
             return Ok(false);
         };
-        if !role.can_drive_conversation(real_session_id) {
+        if !role.can_answer_prompt(real_session_id) {
             return Err(axum::http::StatusCode::FORBIDDEN);
         }
         if let Some((real_sid, tx)) = guard.remove(prompt_id) {

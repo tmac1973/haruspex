@@ -196,10 +196,12 @@ pub async fn start(
             ) -> haruspex_core::http_api::OwnerScopes {
                 let read = client.scopes.contains(&super::clients::Scope::Read);
                 let drive = client.scopes.contains(&super::clients::Scope::Drive);
+                let approve = client.scopes.contains(&super::clients::Scope::Approve);
                 let settings = client.scopes.contains(&super::clients::Scope::Settings);
                 haruspex_core::http_api::OwnerScopes {
-                    read: read || drive || settings,
+                    read: read || drive || approve || settings,
                     drive,
+                    approve,
                     settings,
                 }
             }
@@ -225,9 +227,12 @@ pub async fn start(
                         return None;
                     }
                     Some(haruspex_core::http_api::Role::owner_with_scopes(
+                        // Everything a device can do, bar changing settings
+                        // unless Settings → Remote control allows that too.
                         haruspex_core::http_api::OwnerScopes {
                             read: true,
                             drive: true,
+                            approve: true,
                             settings: access.trusted_settings,
                         },
                     ))

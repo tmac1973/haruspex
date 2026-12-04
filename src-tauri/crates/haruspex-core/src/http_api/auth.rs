@@ -45,6 +45,9 @@ pub struct PeerIp(pub IpAddr);
 pub struct OwnerScopes {
     pub read: bool,
     pub drive: bool,
+    /// Answer "Run this command?" and the agent's questions.
+    #[serde(default)]
+    pub approve: bool,
     pub settings: bool,
 }
 
@@ -52,16 +55,19 @@ impl OwnerScopes {
     pub const ALL: Self = Self {
         read: true,
         drive: true,
+        approve: true,
         settings: true,
     };
     pub const READ_ONLY: Self = Self {
         read: true,
         drive: false,
+        approve: false,
         settings: false,
     };
     pub const READ_DRIVE: Self = Self {
         read: true,
         drive: true,
+        approve: false,
         settings: false,
     };
 }
@@ -131,6 +137,17 @@ impl Role {
 
     pub fn can_drive(&self) -> bool {
         matches!(self, Role::Owner { scopes } if scopes.drive)
+    }
+
+    /// Whether this client may answer a prompt raised by `session_id`: an
+    /// owner's device with Approve, or the guest whose conversation it is.
+    pub fn can_answer_prompt(&self, session_id: &str) -> bool {
+        match self {
+            Role::Owner { scopes } => scopes.approve,
+            Role::Guest {
+                conversation_id, ..
+            } => conversation_id == session_id,
+        }
     }
 
     pub fn can_write_settings(&self) -> bool {

@@ -143,7 +143,6 @@ pub fn started_hidden(args: impl IntoIterator<Item = String>) -> bool {
 /// the app's window configuration so it syncs fresh from `HaruspexCore`.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
     if let Some(w) = app.get_webview_window("main") {
-        crate::chat_commands::reattach_webview_delegates(app);
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -169,7 +168,6 @@ pub fn show_main<R: Runtime>(app: &AppHandle<R>) {
         });
     match built {
         Ok(w) => {
-            crate::chat_commands::reattach_webview_delegates(app);
             let _ = w.show();
             let _ = w.set_focus();
         }
@@ -238,7 +236,8 @@ fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
 /// At startup: the icon when the tray is on, and the window unless a login
 /// start can stay in the tray. A login start with the tray off shows the
 /// window, since nothing else would let the user find it.
-pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
+/// Returns whether the app starts in the tray with no window.
+pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) -> bool {
     let bg = app.state::<Background>();
     let mut tray = bg.tray_enabled();
     if tray {
@@ -247,7 +246,8 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
             tray = false;
         }
     }
-    if hidden && tray {
+    let windowless = hidden && tray;
+    if windowless {
         // Destroy the initial hidden WebView so login-to-tray starts with zero
         // renderer processes while HaruspexCore keeps running in Rust.
         if let Some(w) = app.get_webview_window("main") {
@@ -266,6 +266,7 @@ pub fn on_startup<R: Runtime>(app: &AppHandle<R>, hidden: bool) {
             }
         }
     }
+    windowless
 }
 
 /// Whether the OS starts Haruspex at login.

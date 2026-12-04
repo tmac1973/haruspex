@@ -206,7 +206,8 @@ pub fn run() {
             // The main window starts hidden (tauri.conf.json); this shows it,
             // unless a login start can stay in the tray. See background.
             app.manage(background::Background::from_db(database.clone()));
-            background::on_startup(app.handle(), background::started_hidden(std::env::args()));
+            let starts_windowless =
+                background::on_startup(app.handle(), background::started_hidden(std::env::args()));
             // Legacy webview key store (non-settings UI keys only; settings live
             // in SQLite `app_settings`).
             app.manage(std::sync::Arc::new(webview_store::WebviewStore::new(
@@ -522,13 +523,13 @@ pub fn run() {
                 });
                 let srv_app = app.handle().clone();
                 let srv_db = app.state::<Database>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    // Only auto-start from Rust if no main window is visible
-                    // (headless / start-minimized-to-tray boot).
-                    if srv_app.get_webview_window("main").is_none() {
+                // With a window, the page starts the model server. A start
+                // into the tray has no page, so it is started from here.
+                if starts_windowless {
+                    tauri::async_runtime::spawn(async move {
                         server::auto_start_local_server_if_configured(srv_app, srv_db).await;
-                    }
-                });
+                    });
+                }
             }
 
             Ok(())

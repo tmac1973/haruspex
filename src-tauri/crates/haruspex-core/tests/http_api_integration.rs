@@ -178,7 +178,7 @@ async fn spawn_api_node(
 #[tokio::test]
 async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
     let llm_url = spawn_mock_llm().await;
-    let (_dir, api_url, core, _auth) = spawn_api_node(&llm_url).await;
+    let (_dir, api_url, core, auth) = spawn_api_node(&llm_url).await;
     let client = reqwest::Client::new();
 
     // 1. Unauthenticated -> 401.
@@ -265,6 +265,33 @@ async fn owner_and_guest_auth_isolation_web_prompts_and_peer_turn() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let pid = prompt_id.expect("expected PromptRequest event");
+
+    // An owner's device that may drive sessions but not approve cannot answer
+    // for the user, and the prompt stays open for someone who can.
+    struct DriveOnly;
+    impl haruspex_core::http_api::TokenValidator for DriveOnly {
+        fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
+            (candidate == "drive-only-tok").then(|| {
+                haruspex_core::http_api::Role::owner_with_scopes(
+                    haruspex_core::http_api::OwnerScopes::READ_DRIVE,
+                )
+            })
+        }
+    }
+    auth.set_token_validator(Some(Arc::new(DriveOnly)));
+    let unapproved = client
+        .post(format!("{api_url}/api/v1/prompts/reply"))
+        .bearer_auth("drive-only-tok")
+        .json(&json!({
+            "promptId": pid,
+            "sessionId": "guest-conv",
+            "payload": { "answer": "red" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unapproved.status(), StatusCode::FORBIDDEN);
+
     let reply_resp = client
         .post(format!("{api_url}/api/v1/prompts/reply"))
         .bearer_auth("guest-tok-456")
