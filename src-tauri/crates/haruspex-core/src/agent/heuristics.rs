@@ -57,7 +57,8 @@ pub fn is_code_context(messages: &[ChatMessage]) -> bool {
                 }
             }
         }
-        if msg.role == "user" {
+        // A message of tool pictures belongs to the round, not to the user.
+        if msg.role == "user" && !crate::agent::tool_images::is_tool_images_message(msg) {
             return false;
         }
     }

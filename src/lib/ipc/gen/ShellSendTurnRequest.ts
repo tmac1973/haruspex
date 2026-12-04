@@ -2,4 +2,8 @@
 import type { ShellTerminalState } from "./ShellTerminalState";
 import type { TurnHistoryMessage } from "./TurnHistoryMessage";
 
-export type ShellSendTurnRequest = { sessionId: string, content: string, cwd: string, osName: string, shellKind: string, fullAccess: boolean, terminalState?: ShellTerminalState | null, history?: Array<TurnHistoryMessage> | null, };
+export type ShellSendTurnRequest = { sessionId: string, content: string, cwd: string, osName: string, shellKind: string, fullAccess: boolean, terminalState?: ShellTerminalState | null, history?: Array<TurnHistoryMessage> | null, 
+/**
+ * Pictures attached to `content`, as data URLs.
+ */
+images?: Array<string> | null, };

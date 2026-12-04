@@ -49,31 +49,98 @@ pub struct AgentRuntime<'a> {
     pub db: Option<Arc<Database>>,
 }
 
+/// The tools the turn's external delegate hosts for it, less any the turn
+/// may not use.
+fn hosted_tools(
+    config: &AgentTurnConfig,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
+) -> Vec<ToolDefinition> {
+    external
+        .map(|ext| ext.hosted_definitions())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| config.is_tool_permitted(&d.function.name))
+        .collect()
+}
+
+/// An external delegate with nothing hosted: what a turn held to an allowlist
+/// (a guest's) gets. Its tools are the registry's own, so a name on its list
+/// must never reach a tool the Desktop window hosts under that name.
+struct WithoutHostedTools(Arc<dyn ExternalToolDelegate>);
+
+#[async_trait::async_trait]
+impl ExternalToolDelegate for WithoutHostedTools {
+    fn supports(&self, tool_name: &str) -> bool {
+        !self.0.hosts(tool_name) && self.0.supports(tool_name)
+    }
+
+    async fn execute(
+        &self,
+        session_id: &str,
+        tool_name: &str,
+        args: serde_json::Value,
+        cancel: CancellationToken,
+    ) -> Result<crate::tools::ToolOutput, String> {
+        self.0.execute(session_id, tool_name, args, cancel).await
+    }
+}
+
+/// The delegate a turn's tools see: `external`, without its hosted tools when
+/// the turn is held to an allowlist.
+fn turn_external(
+    config: &AgentTurnConfig,
+    external: Option<Arc<dyn ExternalToolDelegate>>,
+) -> Option<Arc<dyn ExternalToolDelegate>> {
+    let external = external?;
+    if config.tool_allowlist.is_none() {
+        return Some(external);
+    }
+    Some(Arc::new(WithoutHostedTools(external)))
+}
+
+/// `defs` with the turn's hosted tools: each replaces a tool of the same name,
+/// since that call runs in the WebView and its schema is the one to show.
+fn with_hosted_tools(
+    mut defs: Vec<ToolDefinition>,
+    hosted: Vec<ToolDefinition>,
+) -> Vec<ToolDefinition> {
+    if hosted.is_empty() {
+        return defs;
+    }
+    let names: HashSet<&str> = hosted.iter().map(|d| d.function.name.as_str()).collect();
+    defs.retain(|d| !names.contains(d.function.name.as_str()));
+    defs.extend(hosted);
+    defs
+}
+
 fn build_offered_tools(
     config: &AgentTurnConfig,
     registry: &ToolRegistry,
     loaded_families: &HashSet<String>,
-    external_available: bool,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
 ) -> Vec<ToolDefinition> {
+    let hosted = hosted_tools(config, external);
     if let Some(explicit) = &config.override_tools {
-        return explicit
+        let explicit = explicit
             .iter()
             .filter(|d| config.is_tool_permitted(&d.function.name))
             .cloned()
             .collect();
+        return with_hosted_tools(explicit, hosted);
     }
     let policy = ToolPolicy {
         tier: config.descriptor.capability_tier,
         profile: config.profile,
         allowlist: config.tool_allowlist.clone(),
         loaded_families: loaded_families.clone(),
-        external_available: external_available && config.tool_allowlist.is_none(),
+        external_available: external.is_some() && config.tool_allowlist.is_none(),
     };
-    let mut defs: Vec<ToolDefinition> = registry
+    let defs: Vec<ToolDefinition> = registry
         .offered_definitions(&policy)
         .into_iter()
         .filter(|d| config.is_tool_permitted(&d.function.name))
         .collect();
+    let mut defs = with_hosted_tools(defs, hosted);
     if config.tool_allowlist.is_none()
         && config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
         && !registry.deferred_families().is_empty()
@@ -100,6 +167,7 @@ pub async fn run_agent_loop(
     external: Option<Arc<dyn ExternalToolDelegate>>,
     cancel: CancellationToken,
 ) -> Result<AgentTurnResult, InferenceError> {
+    let external = turn_external(&config, external);
     let user_prompt = messages
         .iter()
         .rev()
@@ -171,7 +239,7 @@ pub async fn run_agent_loop(
             &config,
             runtime.registry,
             &loaded_families,
-            external.is_some(),
+            external.as_ref(),
         );
         let opts = ModelCallOptions {
             tools: if offered_tools.is_empty() {
@@ -394,7 +462,7 @@ pub async fn run_agent_loop(
                 &config,
                 runtime.registry,
                 &loaded_families,
-                external.is_some(),
+                external.as_ref(),
             );
             if let Ok(Some((call, _wire))) = request_forced_final_tool(
                 &config,

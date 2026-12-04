@@ -67,6 +67,7 @@ import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
 import type { SettingsUpdateSectionArgs } from '#lib/ipc/gen/SettingsUpdateSectionArgs.ts';
 import type { ShellSendTurnArgs } from '#lib/ipc/gen/ShellSendTurnArgs.ts';
 import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
+import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
@@ -260,7 +261,7 @@ export const rpc = {
 	shell_send_turn(args: ShellSendTurnArgs): Promise<ShellTurnAck> {
 		return callRpc<ShellTurnAck>(IPC.shell_send_turn, { ...args });
 	},
-	shell_steer_turn(args: CodeSteerTurnArgs): Promise<boolean> {
+	shell_steer_turn(args: ShellSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
 	},
 } as const;

@@ -521,11 +521,11 @@
     },
     {
       "name": "shell_steer_turn",
-      "args": "CodeSteerTurnArgs",
+      "args": "ShellSteerTurnArgs",
       "channel": null,
       "ret": "boolean",
       "imports": [
-        "CodeSteerTurnArgs"
+        "ShellSteerTurnArgs"
       ]
     },
     {

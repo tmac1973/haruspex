@@ -1,7 +1,12 @@
 //! Headless `HostToolBridge` implementation exposing Rust-owned `src-tauri`
-//! tools (PDFium/DOCX/XLSX, CalDAV/CardDAV, camera, video/whisper/voices,
-//! interactive shell, background commands/tasks, 3D/assets & sub-agent delegation)
-//! directly to `haruspex-core` without requiring a Desktop WebView.
+//! tools (PDFium/DOCX/XLSX readers, CalDAV/CardDAV, cameras, video probing and
+//! project edits, the interactive shell, background commands/tasks and
+//! sub-agent delegation) directly to `haruspex-core`, with no Desktop WebView.
+//!
+//! A tool belongs here only when Rust does all of what its schema says. One
+//! that needs the WebView (a 3D render, a PTZ sweep, a compose window) is
+//! hosted by the WebView instead and declared per turn: see
+//! `src/lib/delegates/hostedTools.ts`.
 
 pub mod dav_camera;
 pub mod schemas;
@@ -51,12 +56,8 @@ impl TauriHostToolBridge {
             .ok_or_else(|| "Error: this tool requires an active workspace directory".into())
     }
 
-    async fn run_delegate(
-        &self,
-        args: Value,
-        ctx: &ToolExecContext,
-        system_prompt: &str,
-    ) -> ToolOutput {
+    async fn run_delegate(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        const SYSTEM_PROMPT: &str = "You are a focused Haruspex sub-agent. Complete the delegated subtask thoroughly using available tools and return a concise, verified report.";
         let Some(task) = args
             .get("task")
             .and_then(Value::as_str)
@@ -81,15 +82,18 @@ impl TauriHostToolBridge {
             .unwrap_or(8);
         // Prevent unbounded recursion.
         cfg.denied_tools.insert("delegate".into());
-        cfg.denied_tools.insert("delegate_3d".into());
 
+        // No `ctx.external` for the sub-agent: that delegate is bound to the
+        // turn that called us, and the tools it hosts ask the user things or
+        // open windows, which a subtask never does. `None` leaves it the
+        // WebView any unbound turn gets.
         match core
             .run_ephemeral(
                 cfg,
-                system_prompt.to_string(),
+                SYSTEM_PROMPT.to_string(),
                 task.to_string(),
                 Arc::new(HeadlessInteractionDelegate),
-                ctx.external.clone(),
+                None,
                 ctx.cancel.clone(),
             )
             .await
@@ -113,7 +117,7 @@ impl HostToolBridge for TauriHostToolBridge {
 
         match name {
             // --- Document readers ---
-            "fs_read_pdf" | "fs_read_pdf_pages" => {
+            "fs_read_pdf" => {
                 let wd = match Self::require_workdir(ctx) {
                     Ok(w) => w,
                     Err(e) => return Some(ToolOutput::err(e)),
@@ -121,10 +125,12 @@ impl HostToolBridge for TauriHostToolBridge {
                 let Some(path) = args.get("path").and_then(Value::as_str).map(String::from) else {
                     return Some(ToolOutput::err("Error: missing required argument 'path'"));
                 };
-                Some(match crate::fs_tools::pdf_read::fs_read_pdf(wd, path).await {
-                    Ok(text) => ToolOutput::ok(text),
-                    Err(e) => ToolOutput::err(e),
-                })
+                Some(
+                    match crate::fs_tools::pdf_read::fs_read_pdf(wd, path).await {
+                        Ok(text) => ToolOutput::ok(text),
+                        Err(e) => ToolOutput::err(e),
+                    },
+                )
             }
             "fs_read_docx" => {
                 let wd = match Self::require_workdir(ctx) {
@@ -148,10 +154,12 @@ impl HostToolBridge for TauriHostToolBridge {
                     return Some(ToolOutput::err("Error: missing required argument 'path'"));
                 };
                 let sheet = args.get("sheet").and_then(Value::as_str).map(String::from);
-                Some(match crate::fs_tools::xlsx::fs_read_xlsx(wd, path, sheet).await {
-                    Ok(csv) => ToolOutput::ok(csv),
-                    Err(e) => ToolOutput::err(e),
-                })
+                Some(
+                    match crate::fs_tools::xlsx::fs_read_xlsx(wd, path, sheet).await {
+                        Ok(csv) => ToolOutput::ok(csv),
+                        Err(e) => ToolOutput::err(e),
+                    },
+                )
             }
 
             // --- Video tools ---
@@ -206,7 +214,10 @@ impl HostToolBridge for TauriHostToolBridge {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let project = args.get("project").and_then(Value::as_str).map(String::from);
+                let project = args
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .map(String::from);
                 Some(
                     match crate::video::commands::video_project_summary(wd, episode, project).await
                     {
@@ -255,13 +266,15 @@ impl HostToolBridge for TauriHostToolBridge {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let project = args.get("project").and_then(Value::as_str).map(String::from);
-                let op: crate::video::project::ProjectOp = match serde_json::from_value(
-                    args.get("op").cloned().unwrap_or(Value::Null),
-                ) {
-                    Ok(v) => v,
-                    Err(e) => return Some(ToolOutput::err(format!("Invalid edit op: {e}"))),
-                };
+                let project = args
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .map(String::from);
+                let op: crate::video::project::ProjectOp =
+                    match serde_json::from_value(args.get("op").cloned().unwrap_or(Value::Null)) {
+                        Ok(v) => v,
+                        Err(e) => return Some(ToolOutput::err(format!("Invalid edit op: {e}"))),
+                    };
                 let settings = crate::video::project::VideoSettings::default();
                 Some(
                     match crate::video::commands::video_project_op(
@@ -275,45 +288,6 @@ impl HostToolBridge for TauriHostToolBridge {
                         Err(e) => ToolOutput::err(e),
                     },
                 )
-            }
-            "video_render"
-            | "video_normalize"
-            | "video_captions"
-            | "video_chapters"
-            | "video_frames"
-            | "video_scenes"
-            | "video_silences"
-            | "video_speech_edits"
-            | "video_still"
-            | "video_thumbnail"
-            | "video_transcribe"
-            | "transcribe_audio"
-            | "voice_from_clip"
-            | "camera_listen" => {
-                // Delegate to Desktop WebView tool executor if attached (which manages
-                // whisper lease / progress bars / full options), or report clear status.
-                if let Some(ext) = &ctx.external {
-                    let mut forwarded = args;
-                    if let (Some(dir), Some(map)) = (&ctx.workdir, forwarded.as_object_mut()) {
-                        map.insert(
-                            "__haruspex_workdir".into(),
-                            Value::String(dir.to_string_lossy().into_owned()),
-                        );
-                    }
-                    Some(
-                        match ext
-                            .execute(&ctx.session_id, name, forwarded, ctx.cancel.clone())
-                            .await
-                        {
-                            Ok(out) => out,
-                            Err(e) => ToolOutput::err(format!("Error running {name}: {e}")),
-                        },
-                    )
-                } else {
-                    Some(ToolOutput::err(format!(
-                        "Tool '{name}' requires active media/whisper runtime or Desktop session."
-                    )))
-                }
             }
 
             // --- Interactive Shell PTY ---
@@ -413,55 +387,13 @@ impl HostToolBridge for TauriHostToolBridge {
                     return Some(ToolOutput::err("Error: missing required argument 'id'"));
                 };
                 let ok = self.tasks.cancel(id);
-                Some(ToolOutput::ok(json!({ "id": id, "cancelled": ok }).to_string()))
+                Some(ToolOutput::ok(
+                    json!({ "id": id, "cancelled": ok }).to_string(),
+                ))
             }
 
-            // --- Sub-agent delegation & 3D / Assets ---
-            "delegate" => Some(
-                self.run_delegate(
-                    args,
-                    ctx,
-                    "You are a focused Haruspex sub-agent. Complete the delegated subtask thoroughly using available tools and return a concise, verified report.",
-                )
-                .await,
-            ),
-            "delegate_3d" => Some(
-                self.run_delegate(
-                    args,
-                    ctx,
-                    "You are a Haruspex 3D modeling sub-agent. Build and verify the requested 3D asset script/spec and summarize the resulting files.",
-                )
-                .await,
-            ),
-            "check_3d" => {
-                if let Some(ext) = &ctx.external {
-                    Some(
-                        match ext
-                            .execute(&ctx.session_id, "render_3d_preview", args, ctx.cancel.clone())
-                            .await
-                        {
-                            Ok(out) => out,
-                            Err(e) => ToolOutput::err(format!("Error rendering 3D check: {e}")),
-                        },
-                    )
-                } else {
-                    Some(ToolOutput::err(
-                        "Error: check_3d requires a Desktop WebView renderer for 3D preview.",
-                    ))
-                }
-            }
-            "draw_texture" => {
-                let Some(core) = self.core.upgrade() else {
-                    return Some(ToolOutput::err("Error: core runtime unavailable"));
-                };
-                Some(core.tools.execute("run_python", args, ctx).await)
-            }
-            "make_asset" => {
-                let Some(core) = self.core.upgrade() else {
-                    return Some(ToolOutput::err("Error: core runtime unavailable"));
-                };
-                Some(core.tools.execute("generate_image", args, ctx).await)
-            }
+            // --- Sub-agent delegation ---
+            "delegate" => Some(self.run_delegate(args, ctx).await),
             _ => None,
         }
     }

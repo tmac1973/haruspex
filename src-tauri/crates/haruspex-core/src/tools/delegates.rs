@@ -1,6 +1,7 @@
 //! Pluggable delegates for host-provided capabilities:
-//! - [`ExternalToolDelegate`]: WebView-hosted tools (`run_python`, `reset_python`,
-//!   `build_pptx`, `build_docx`, `build_odt`, `render_3d_preview`).
+//! - [`ExternalToolDelegate`]: tools that run in the Desktop WebView (the office
+//!   document builders, and whatever a Desktop turn declares through
+//!   [`ExternalToolDelegate::hosted_definitions`]).
 //! - [`InteractionDelegate`]: per-turn interactive prompts, approvals, previews,
 //!   review editors, file-conflict resolution, and job proposals.
 //! - [`ScreenCaptureService`]: OS/window-dependent screen capture injected by
@@ -11,9 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-/// Desktop-WebView-only tools hosted outside Rust (JS office/slide/spreadsheet
-/// builders and Three.js 3D preview). Media generation and `haruspex_feedback`
-/// are native in `haruspex-core` and work both headlessly and via Desktop delegation.
+/// The office document builders: JavaScript that runs in the Desktop WebView.
+/// Any turn may use them while a WebView is attached, so their schemas are
+/// registered in Rust (`register_default_external_schemas`). `build_*` are
+/// retired names the WebView still routes to them.
+///
+/// Every other WebView tool is declared per turn by the Desktop driver that
+/// starts the turn ([`ExternalToolDelegate::hosted_definitions`]): its schema,
+/// and whether the turn is offered it, come from the WebView's own registry.
 pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "fs_write_document",
     "fs_write_spreadsheet",
@@ -21,7 +27,6 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "build_pptx",
     "build_docx",
     "build_odt",
-    "render_3d_preview",
 ];
 
 /// Media generation & saving tools that run natively in `haruspex-core` when
@@ -44,9 +49,16 @@ pub struct ToolOutput {
     pub content: String,
     #[serde(default)]
     pub is_error: bool,
-    /// Optional image data URLs or cache URLs surfaced by the tool (e.g. screenshots, hero images).
+    /// Image data URLs or cache URLs shown to the user on the tool's step
+    /// (plots, generated pictures, a thumbnail). The model does not see these.
     #[serde(default)]
     pub images: Vec<String>,
+    /// Pictures the tool hands the model to look at (a camera frame, a
+    /// rendered page, a terminal capture). A vision model gets them as one
+    /// `user` message after the round's tool results; see
+    /// `agent::tool_images`.
+    #[serde(default)]
+    pub model_images: Vec<ModelImage>,
     /// Optional hero/fetched image URLs from web reads, eligible for markdown rendering without `image_search`.
     #[serde(default)]
     pub fetched_image_urls: Vec<String>,
@@ -55,12 +67,22 @@ pub struct ToolOutput {
     pub is_blocked_web_read: bool,
 }
 
+/// One picture a tool hands the model, with the name it is listed under.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelImage {
+    /// What the picture is: a file path, a camera's name, "terminal".
+    pub label: String,
+    pub data_url: String,
+}
+
 impl ToolOutput {
     pub fn ok(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
             is_error: false,
             images: Vec::new(),
+            model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
         }
@@ -71,17 +93,52 @@ impl ToolOutput {
             content: message.into(),
             is_error: true,
             images: Vec::new(),
+            model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
         }
     }
+
+    /// A result whose picture both the user (on the step) and the model see:
+    /// what a tool that looks at something returns.
+    pub fn with_picture(
+        content: impl Into<String>,
+        label: impl Into<String>,
+        data_url: impl Into<String>,
+    ) -> Self {
+        let data_url = data_url.into();
+        Self {
+            images: vec![data_url.clone()],
+            model_images: vec![ModelImage {
+                label: label.into(),
+                data_url,
+            }],
+            ..Self::ok(content)
+        }
+    }
 }
 
-/// Pluggable delegate for WebView-hosted tools (`run_python`, `build_pptx`, etc.).
+/// Pluggable delegate for tools that run outside Rust, in the Desktop WebView.
 #[async_trait]
 pub trait ExternalToolDelegate: Send + Sync {
     /// Returns true if this delegate handles `tool_name`.
     fn supports(&self, tool_name: &str) -> bool;
+
+    /// The tools this delegate hosts for the one turn it is bound to, beyond
+    /// the registry's own. They are offered to the model as given and run
+    /// through [`ExternalToolDelegate::execute`]. Empty for a delegate that is
+    /// not bound to a turn, so a remote or unattended turn is offered none.
+    fn hosted_definitions(&self) -> Vec<crate::tools::ToolDefinition> {
+        Vec::new()
+    }
+
+    /// Whether `tool_name` is one of [`ExternalToolDelegate::hosted_definitions`].
+    /// A hosted tool runs here even when the registry has one of that name.
+    fn hosts(&self, tool_name: &str) -> bool {
+        self.hosted_definitions()
+            .iter()
+            .any(|d| d.function.name == tool_name)
+    }
 
     /// Execute `tool_name` with JSON `args` for `session_id`.
     async fn execute(

@@ -17,12 +17,13 @@ pub mod recovery;
 pub mod skill_gate;
 pub mod stuckness;
 pub mod token_estimate;
+pub mod tool_images;
 pub mod types;
 
 pub use context_budget::{RecallArchive, TokenCalibrationMap};
 pub use ephemeral::run_ephemeral_turn;
 pub use loop_driver::{run_agent_loop, AgentRuntime};
 pub use types::{
-    AgentTurnConfig, AgentTurnResult, ChatMessage, ImageUrlPart, MessageContent,
+    AgentTurnConfig, AgentTurnResult, ChatMessage, HostTurnOptions, ImageUrlPart, MessageContent,
     MessageContentPart, ModelResponse, SteeringQueue, WireToolCall, WireToolCallFunction,
 };

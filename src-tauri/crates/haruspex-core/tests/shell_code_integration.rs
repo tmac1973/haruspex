@@ -229,6 +229,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
                 ..Default::default()
             }),
             history: None,
+            images: None,
         },
         Some(Arc::new(ApprovalMockDelegate {
             approve: true,
@@ -294,6 +295,7 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
             content: "inspect repo".into(),
             thinking_enabled: Some(false),
             reasoning_effort: None,
+            images: None,
             history: None,
             read_only: false,
             custom_instructions: None,
@@ -375,14 +377,19 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 content: "Second question".into(),
                 thinking_enabled: Some(false),
                 reasoning_effort: None,
+                images: None,
                 history: Some(vec![
                     haruspex_core::code::turn::TurnHistoryMessage {
                         role: "user".into(),
                         content: "PRIOR_CODE_TURN".into(),
+                        tool_calls: None,
+                        tool_call_id: None,
                     },
                     haruspex_core::code::turn::TurnHistoryMessage {
                         role: "assistant".into(),
                         content: "PRIOR_CODE_REPLY".into(),
+                        tool_calls: None,
+                        tool_call_id: None,
                     },
                 ]),
                 read_only: true,
@@ -424,7 +431,10 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                 history: Some(vec![haruspex_core::code::turn::TurnHistoryMessage {
                     role: "user".into(),
                     content: "PRIOR_SHELL_TURN".into(),
+                    tool_calls: None,
+                    tool_call_id: None,
                 }]),
+                images: None,
             },
             None,
         )

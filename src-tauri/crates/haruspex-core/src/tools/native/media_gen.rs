@@ -485,27 +485,13 @@ impl NativeTool for MediaGenTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        if let Some(ext) = ctx.external.as_ref() {
-            if ext.supports(self.name) {
-                let mut forwarded = args;
-                if let Some(wd) = ctx.workdir.as_ref() {
-                    if let Some(obj) = forwarded.as_object_mut() {
-                        obj.insert(
-                            "__haruspexWorkdir".into(),
-                            json!(wd.to_string_lossy().into_owned()),
-                        );
-                    }
-                }
-                return match ext
-                    .execute(&ctx.session_id, self.name, forwarded, ctx.cancel.clone())
+        match ctx.external.as_ref().filter(|ext| ext.supports(self.name)) {
+            Some(ext) => {
+                crate::tools::registry::forward_to_external(ext.as_ref(), self.name, args, ctx)
                     .await
-                {
-                    Ok(out) => out,
-                    Err(e) => ToolOutput::err(format!("Tool '{}' failed: {e}", self.name)),
-                };
             }
+            None => self.execute_headless(args, ctx).await,
         }
-        self.execute_headless(args, ctx).await
     }
 }
 

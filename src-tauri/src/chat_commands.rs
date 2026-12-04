@@ -9,15 +9,22 @@ use haruspex_core::chat::{
     CoreEphemeralTurnResponse,
 };
 
-use crate::webview_delegates::{WebViewExternalToolDelegate, WebViewInteractionDelegate};
+use haruspex_core::tools::ModelImage;
+
+use crate::webview_delegates::{
+    DesktopTurnOptions, ExternalToolReply, WebViewExternalToolDelegate, WebViewInteractionDelegate,
+};
 
 #[tauri::command]
 pub async fn chat_send_turn(
+    window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<ChatTurnService>>,
     external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     req: ChatSendTurnRequest,
+    desktop: Option<DesktopTurnOptions>,
 ) -> Result<ChatTurnAck, String> {
-    service.send_turn(req, None, Some(external.inner().clone()))
+    let (external, host) = DesktopTurnOptions::for_turn(desktop, external.inner(), &window);
+    service.send_turn_as_host(req, None, external, host)
 }
 
 #[tauri::command]
@@ -25,8 +32,9 @@ pub fn chat_steer_turn(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     conversation_id: String,
     message: String,
+    images: Option<Vec<String>>,
 ) -> Result<bool, String> {
-    Ok(service.steer_turn(&conversation_id, message))
+    Ok(service.steer_turn_with_images(&conversation_id, message, &images.unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -55,12 +63,14 @@ pub async fn core_ephemeral_turn(
 
 #[tauri::command]
 pub async fn notebook_chat_send(
+    window: tauri::WebviewWindow,
     service: tauri::State<'_, Arc<ChatTurnService>>,
     external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     notebook_id: String,
     content: String,
 ) -> Result<ChatTurnAck, String> {
-    service.send_notebook_turn(&notebook_id, content, None, Some(external.inner().clone()))
+    let (external, _) = DesktopTurnOptions::for_turn(None, external.inner(), &window);
+    service.send_notebook_turn(&notebook_id, content, None, external)
 }
 
 #[tauri::command]
@@ -70,8 +80,17 @@ pub fn core_external_tool_reply(
     ok: bool,
     content: String,
     images: Option<Vec<String>>,
+    model_images: Option<Vec<ModelImage>>,
 ) -> Result<bool, String> {
-    Ok(delegate.resolve(&request_id, ok, content, images.unwrap_or_default()))
+    Ok(delegate.resolve(
+        &request_id,
+        ExternalToolReply {
+            ok,
+            content,
+            images: images.unwrap_or_default(),
+            model_images: model_images.unwrap_or_default(),
+        },
+    ))
 }
 
 #[tauri::command]
@@ -85,28 +104,18 @@ pub fn core_interaction_reply(
     Ok(delegate.resolve(&request_id, ok, payload, error))
 }
 
-/// Re-attach the Desktop WebView's external-tool and interaction delegates to
-/// `HaruspexCore` (called on `main` window recreation after closing to tray,
-/// and whenever `initWebviewExecutor()` mounts).
-pub fn reattach_webview_delegates<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
-    let Some(core) = app.try_state::<Arc<haruspex_core::HaruspexCore>>() else {
-        return;
-    };
-    if let Some(ext) = app.try_state::<Arc<crate::webview_delegates::WebViewExternalToolDelegate>>()
-    {
-        core.set_external_delegate(Some(ext.inner().clone()));
-    }
-    if let Some(inter) =
-        app.try_state::<Arc<crate::webview_delegates::WebViewInteractionDelegate>>()
-    {
-        core.set_desktop_interaction_delegate(Some(inter.inner().clone()));
-    }
-}
-
+/// A window is listening for tool and interaction requests
+/// (`initWebviewExecutor`): attach the WebView delegates to `HaruspexCore`.
+/// Only a listening window calls this, at launch and again when the main
+/// window is opened from the tray, which detached them when it closed.
 #[tauri::command]
-pub fn core_attach_webview(app: tauri::AppHandle) {
-    reattach_webview_delegates(&app);
+pub fn core_attach_webview(
+    core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
+    external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
+    interaction: tauri::State<'_, Arc<WebViewInteractionDelegate>>,
+) {
+    core.set_external_delegate(Some(external.inner().clone()));
+    core.set_desktop_interaction_delegate(Some(interaction.inner().clone()));
 }
 
 #[tauri::command]

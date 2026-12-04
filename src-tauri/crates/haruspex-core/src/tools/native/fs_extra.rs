@@ -319,16 +319,14 @@ impl NativeTool for FsReadImageTool {
         };
         let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
         let data_url = format!("data:{mime};base64,{b64}");
-        ToolOutput {
-            content: format!(
+        ToolOutput::with_picture(
+            format!(
                 "Loaded image {} ({} bytes, {mime})",
                 path.display(),
                 bytes.len()
             ),
-            is_error: false,
-            images: vec![data_url],
-            fetched_image_urls: Vec::new(),
-            is_blocked_web_read: false,
-        }
+            raw,
+            data_url,
+        )
     }
 }

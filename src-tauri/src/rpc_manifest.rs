@@ -505,6 +505,10 @@ pub struct JobsCancelRunArgs {
 #[serde(rename_all = "camelCase")]
 pub struct ChatSendTurnArgs {
     pub req: ChatSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -520,6 +524,10 @@ pub struct CoreEphemeralTurnArgs {
 pub struct ChatSteerTurnArgs {
     pub conversation_id: String,
     pub message: String,
+    /// Pictures attached to the message, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -547,6 +555,10 @@ pub struct CoreExternalToolReplyArgs {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub images: Option<Vec<String>>,
+    /// Pictures for the model to look at, each `{ label, dataUrl }`.
+    #[serde(default)]
+    #[ts(optional = nullable, type = "Array<{ label: string; dataUrl: string }>")]
+    pub model_images: Option<Vec<Value>>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -567,6 +579,10 @@ pub struct CoreInteractionReplyArgs {
 #[serde(rename_all = "camelCase")]
 pub struct ShellSendTurnArgs {
     pub req: ShellSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
@@ -581,12 +597,29 @@ pub struct ShellSessionIdArgs {
 #[serde(rename_all = "camelCase")]
 pub struct CodeSendTurnArgs {
     pub req: CodeSendTurnRequest,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
 }
 
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeSteerTurnArgs {
+    pub session_id: String,
+    pub message: String,
+    /// Pictures attached to the message, as data URLs.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub images: Option<Vec<String>>,
+}
+
+/// Arguments for `shell_steer_turn`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ShellSteerTurnArgs {
     pub session_id: String,
     pub message: String,
 }
@@ -673,7 +706,7 @@ typed_commands! {
     core_reset_python(CoreResetPythonArgs) -> ();
     home_snapshot() -> HomeDashboardSnapshot;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
-    shell_steer_turn(CodeSteerTurnArgs) -> bool;
+    shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;
     code_send_turn(CodeSendTurnArgs) -> CodeTurnAck;
     code_steer_turn(CodeSteerTurnArgs) -> bool;
