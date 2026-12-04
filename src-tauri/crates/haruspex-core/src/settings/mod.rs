@@ -165,6 +165,12 @@ pub fn put_section_value_remote(
         .and_then(|v| v.as_object().cloned())
         .unwrap_or_default();
     let saved_bindings = saved_key_bindings(db).map_err(RemoteSettingsError::Internal)?;
+    let desktop_only = |key: &str| {
+        RemoteSettingsError::Forbidden(format!(
+            "Setting '{key}' can only be changed on the desktop host"
+        ))
+    };
+    let mut unsaved_desktop_only: Vec<&str> = Vec::new();
 
     for (k, raw_v) in inc_obj {
         let mut v = raw_v.clone();
@@ -182,10 +188,9 @@ pub fn put_section_value_remote(
             // is left unsaved and the rest of the write goes ahead. A saved
             // one the client changed refuses the write.
             if merged.contains_key(k) {
-                return Err(RemoteSettingsError::Forbidden(format!(
-                    "Setting '{k}' can only be changed on the desktop host"
-                )));
+                return Err(desktop_only(k));
             }
+            unsaved_desktop_only.push(k.as_str());
             continue;
         }
         if let Some(refusal) = remote_policy::refused_change(merged.get(k), &v, k) {
@@ -202,6 +207,13 @@ pub fn put_section_value_remote(
             )));
         }
         merged.insert(k.clone(), v);
+    }
+    // A write of nothing but such keys is no whole section: it is an attempt
+    // to set them, and is told so.
+    if let Some(key) = unsaved_desktop_only.first() {
+        if unsaved_desktop_only.len() == inc_obj.len() {
+            return Err(desktop_only(key));
+        }
     }
 
     put_section_value(db, section, &Value::Object(merged)).map_err(RemoteSettingsError::Internal)
@@ -370,6 +382,14 @@ mod tests {
             get_section_value(&db, SettingsSection::Integrations).unwrap(),
             Some(json!({ "searchProvider": "brave" }))
         );
+
+        // Sent on its own, such a key is an attempt to set it, and is refused.
+        let message = forbidden(put_section_value_remote(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "browserPath": "/bin/sh" }),
+        ));
+        assert!(message.contains("'browserPath'"), "{message}");
     }
 
     #[test]
