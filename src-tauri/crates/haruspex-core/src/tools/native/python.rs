@@ -290,14 +290,20 @@ impl UvPythonSandboxRunner {
                 }
                 // Fallback to system python3 / python (for CI/test environments where bundled uv is a stub).
                 for candidate in ["python3", "python"] {
-                    let ok = Command::new(candidate)
-                        .arg("--version")
+                    // The interpreter itself, as it names itself: `python3` on
+                    // PATH may be a script that runs it (a pyenv or asdf
+                    // shim), whose target is in a folder the sandbox hides.
+                    let out = Command::new(candidate)
+                        .args(["-c", "import sys; print(sys.executable)"])
                         .output()
-                        .await
-                        .map(|o| o.status.success())
-                        .unwrap_or(false);
-                    if ok {
-                        return Ok(PathBuf::from(candidate));
+                        .await;
+                    if let Some(out) = out.ok().filter(|o| o.status.success()) {
+                        let real = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        return Ok(if Path::new(&real).is_absolute() {
+                            PathBuf::from(real)
+                        } else {
+                            PathBuf::from(candidate)
+                        });
                     }
                 }
                 Err("Python runtime unavailable (bundled uv and system python3 not found)".into())

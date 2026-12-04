@@ -1074,20 +1074,46 @@ fn only_loopback(net_dev: &str) -> bool {
 /// The sentence for a sandbox that couldn't start.
 #[cfg(unix)]
 fn blocked_reason(error: &str) -> String {
-    let namespaces = error.contains("make its namespaces") || error.contains("map its");
+    let apparmor =
+        std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+            .is_ok_and(|v| v.trim() == "1");
+    // Podman marks its containers with the first, Docker with the second.
+    let container = ["/run/.containerenv", "/.dockerenv"]
+        .iter()
+        .any(|marker| Path::new(marker).exists());
+    blocked_reason_on(error, apparmor, container)
+}
+
+/// [`blocked_reason`] for a system where AppArmor restricts user namespaces
+/// (`apparmor`), and Haruspex runs in a container (`container`).
+///
+/// A container blocks the sandbox one of two ways: its seccomp profile
+/// refuses the namespaces (Docker's default), or it hides parts of `/proc`,
+/// so the kernel won't mount a new one (Podman's and Docker's default). A
+/// privileged container allows both, and distrobox and toolbox make theirs
+/// privileged.
+#[cfg(unix)]
+fn blocked_reason_on(error: &str, apparmor: bool, container: bool) -> String {
+    const IN_CONTAINER: &str = "This system blocks the network sandbox: Haruspex is running in a container. Run it outside the container, or in distrobox or toolbox.";
     let denied = error.contains("Operation not permitted") || error.contains("Permission denied");
-    if namespaces && denied {
-        let apparmor =
-            std::fs::read_to_string("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
-                .is_ok_and(|v| v.trim() == "1");
-        return if apparmor {
-            "This system blocks the network sandbox: AppArmor restricts unprivileged user namespaces.".to_string()
-        } else {
-            "This system blocks the network sandbox: it doesn't allow unprivileged user namespaces."
-                .to_string()
-        };
+    if !denied {
+        return error.to_string();
     }
-    error.to_string()
+    if error.contains("mount its /proc") {
+        return IN_CONTAINER.to_string();
+    }
+    if !(error.contains("make its namespaces") || error.contains("map its")) {
+        return error.to_string();
+    }
+    if apparmor {
+        "This system blocks the network sandbox: AppArmor restricts unprivileged user namespaces."
+            .to_string()
+    } else if container {
+        IN_CONTAINER.to_string()
+    } else {
+        "This system blocks the network sandbox: it doesn't allow unprivileged user namespaces."
+            .to_string()
+    }
 }
 
 #[cfg(unix)]
@@ -1219,6 +1245,31 @@ mod tests {
         .await
         .unwrap_err();
         assert!(err.contains("WSL"), "{err}");
+    }
+
+    #[test]
+    fn a_blocked_sandbox_says_why_and_what_to_do() {
+        let proc =
+            "Network sandbox: couldn't mount its /proc: Operation not permitted (os error 1)";
+        let ns =
+            "Network sandbox: couldn't make its namespaces: Operation not permitted (os error 1)";
+        let in_container = blocked_reason_on(proc, false, true);
+        assert!(
+            in_container.contains("running in a container"),
+            "{in_container}"
+        );
+        assert!(
+            in_container.contains("distrobox or toolbox"),
+            "{in_container}"
+        );
+        // A hidden /proc means a container even where no marker says so.
+        assert_eq!(blocked_reason_on(proc, false, false), in_container);
+        assert!(blocked_reason_on(ns, true, true).contains("AppArmor"));
+        assert_eq!(blocked_reason_on(ns, false, true), in_container);
+        assert!(blocked_reason_on(ns, false, false).contains("doesn't allow unprivileged"));
+        // Anything else is passed on as it is.
+        let other = "Network sandbox: couldn't bring up loopback: Invalid argument (os error 22)";
+        assert_eq!(blocked_reason_on(other, false, true), other);
     }
 
     #[test]
