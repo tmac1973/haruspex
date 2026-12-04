@@ -19,29 +19,21 @@ describe('a missing Python runtime', () => {
 	});
 });
 
-describe('probePythonRuntime', () => {
-	const answer = (status: number, type = 'text/javascript') =>
-		vi.fn(async () => new Response(null, { status, headers: { 'content-type': type } }));
-
-	it('takes the tools away before any call when the runtime file is missing', async () => {
+describe('noteRunError', () => {
+	it("marks Python missing only for core's cannot-run errors", async () => {
 		vi.resetModules();
-		const { probePythonRuntime, pythonRuntimeMissing } =
-			await import('#lib/sandbox/availability.ts');
-		const fetchFn = answer(404);
-		await probePythonRuntime(fetchFn as never, 'tauri://localhost');
-		expect(fetchFn).toHaveBeenCalledWith('tauri://localhost/pyodide/pyodide.asm.mjs', {
-			method: 'HEAD'
-		});
+		const { noteRunError, pythonRuntimeMissing } = await import('#lib/sandbox/availability.ts');
+		// Code that failed says nothing about whether Python can run.
+		noteRunError('Traceback (most recent call last):\nZeroDivisionError: division by zero');
+		expect(pythonRuntimeMissing()).toBe(false);
+		noteRunError("Python's sandbox can't start on this computer. unshare: Operation not permitted");
 		expect(pythonRuntimeMissing()).toBe(true);
 	});
 
-	it("counts the SPA's index.html as missing, and keeps the tools when the file is there", async () => {
-		const { runtimeFileMissing } = await import('#lib/sandbox/availability.ts');
-		expect(await runtimeFileMissing(answer(200, 'text/html') as never, 'x/')).toBe(true);
-		expect(await runtimeFileMissing(answer(200) as never, 'x/')).toBe(false);
-		const offline = vi.fn(async () => {
-			throw new Error('offline');
-		});
-		expect(await runtimeFileMissing(offline as never, 'x/')).toBe(false);
+	it('knows the error a computer with no Python runtime gives', async () => {
+		vi.resetModules();
+		const { noteRunError, pythonRuntimeMissing } = await import('#lib/sandbox/availability.ts');
+		noteRunError('Python runtime unavailable (bundled uv and system python3 not found)');
+		expect(pythonRuntimeMissing()).toBe(true);
 	});
 });

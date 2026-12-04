@@ -4,7 +4,6 @@
 	import { agentPowershell } from '#lib/code/powershell.ts';
 	import { loadScratchRoot } from '#lib/agent/scratch.ts';
 	import { refreshVideoBinaries, syncMediaShims } from '#lib/video/binaries.ts';
-	import { probePythonRuntime } from '#lib/sandbox/availability.ts';
 	import { initTasks } from '#lib/tasks/store.svelte.ts';
 	import { startTaskRunner } from '#lib/tasks/followers.ts';
 	import { seedAllUpscalers } from '#lib/upscale/seed.ts';
@@ -232,8 +231,6 @@
 			void syncMediaShims();
 		}
 	});
-	// Likewise whether the Python runtime is here decides run_python.
-	onMount(() => void probePythonRuntime());
 	// Memory does nothing until it knows the embedding model is on disk.
 	onMount(() => void initMemory());
 	// Background tasks report progress and their end as events; every window

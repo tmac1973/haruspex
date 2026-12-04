@@ -5,6 +5,7 @@
 
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { Artifact, InstallPhase, ToolResult } from '#lib/sandbox/protocol.ts';
+import { noteRunError } from '#lib/sandbox/availability.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 export interface RunOptions {
@@ -55,6 +56,7 @@ export async function runPython(
 		const notes =
 			res.createdFiles.length > 0 ? [`Created files: ${res.createdFiles.join(', ')}`] : [];
 		const errText = res.stderr.trim() || `Python exited with code ${res.exitCode}`;
+		if (!res.ok) noteRunError(errText);
 		return {
 			stdout: res.stdout,
 			stderr: res.stderr,
@@ -66,7 +68,9 @@ export async function runPython(
 			duration_ms: Date.now() - started
 		};
 	} catch (e) {
-		return makeErrorResult(errMessage(e), started);
+		const message = errMessage(e);
+		noteRunError(message);
+		return makeErrorResult(message, started);
 	}
 }
 
