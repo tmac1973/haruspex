@@ -503,6 +503,11 @@ impl ToolRegistry {
             host_out
         } else if let Some(ext) = ctx.external.as_ref().filter(|ext| ext.supports(name)) {
             forward_to_external(ext.as_ref(), name, args, ctx).await
+        } else if self.external_schemas.contains_key(name) {
+            // Registered, and hosted by the Desktop window, which is not there.
+            ToolOutput::err(format!(
+                "Error: '{name}' runs in the Haruspex window, which is not open."
+            ))
         } else {
             ToolOutput::err(format!("Error: Unknown tool '{name}'"))
         };

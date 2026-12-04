@@ -1,8 +1,9 @@
-//! The switches in Settings that turn a group of tools off.
+//! The settings that turn tools off: a switch for a whole family, or a
+//! backend that is not set up.
 //!
-//! A tool the user has switched off is neither offered nor run: the turn
-//! gets its names in `AgentTurnConfig::denied_tools`, which the loop applies
-//! to the offer and again to each call.
+//! Such a tool is neither offered nor run: the turn gets its name in
+//! `AgentTurnConfig::switched_off_tools`, which the loop applies to the
+//! registry's offer and again to each call.
 
 use serde_json::Value;
 
@@ -46,6 +47,35 @@ fn setting(db: &Database, key: &str) -> Option<Value> {
         .ok()
         .flatten()
         .and_then(|section| section.get(key).cloned())
+}
+
+/// The enabled entries of a list of models or servers.
+fn enabled_entries(db: &Database, key: &str) -> usize {
+    setting(db, key)
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| entry.get("enabled").and_then(Value::as_bool) != Some(false))
+        .count()
+}
+
+/// The generation tools whose backend is not set up in Settings: pictures
+/// need an image model, songs a music server, video a video model. The same
+/// rules as `imageGeneration`, `musicGeneration` and `videoGeneration` in
+/// `src/lib/agent/tools/registry/schema.ts`.
+pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
+    let mut off = Vec::new();
+    if enabled_entries(db, "imageModels") == 0 {
+        off.extend(["generate_image", "edit_image", "upscale_image"]);
+    }
+    let music = setting(db, "musicBackendKind");
+    if music.as_ref().and_then(Value::as_str).unwrap_or("none") == "none" {
+        off.extend(["generate_music", "edit_music"]);
+    }
+    if enabled_entries(db, "videoModels") == 0 {
+        off.extend(["generate_video", "upscale_video"]);
+    }
+    off
 }
 
 /// The tool families switched off in Settings right now.
@@ -98,6 +128,40 @@ mod tests {
         // Python and notebooks are on until switched off; the rest are off
         // until switched on, and there is no camera.
         assert_eq!(off, ["camera", "screen", "video"]);
+    }
+
+    #[test]
+    fn a_generation_tool_needs_its_backend() {
+        let (_dir, db) = db();
+        // Nothing is set up on a new install.
+        assert_eq!(
+            tools_without_a_backend(&db),
+            [
+                "generate_image",
+                "edit_image",
+                "upscale_image",
+                "generate_music",
+                "edit_music",
+                "generate_video",
+                "upscale_video"
+            ]
+        );
+        save(
+            &db,
+            "imageModels",
+            json!([{ "name": "Ming", "enabled": true }]),
+        );
+        save(&db, "musicBackendKind", json!("llama-toolchest"));
+        // A model that is listed and switched off is no backend.
+        save(
+            &db,
+            "videoModels",
+            json!([{ "name": "wan", "enabled": false }]),
+        );
+        assert_eq!(
+            tools_without_a_backend(&db),
+            ["generate_video", "upscale_video"]
+        );
     }
 
     #[test]

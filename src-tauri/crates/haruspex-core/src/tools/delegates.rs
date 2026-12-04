@@ -29,8 +29,9 @@ pub const EXTERNAL_TOOL_NAMES: &[&str] = &[
     "build_odt",
 ];
 
-/// Media generation & saving tools that run natively in `haruspex-core` when
-/// headless and delegate to the Desktop WebView when attached.
+/// The media tools the Desktop WebView answers: the eight that generate, which
+/// run nowhere else, and `save_generated`, which core runs itself when no
+/// window is attached.
 pub const MEDIA_GEN_TOOL_NAMES: &[&str] = &[
     "generate_image",
     "edit_image",

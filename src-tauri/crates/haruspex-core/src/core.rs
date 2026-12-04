@@ -113,7 +113,6 @@ impl HaruspexCore {
                 web_research.clone(),
                 email.clone(),
                 python_data_dir.clone(),
-                cfg.secrets.clone(),
             )
         }));
         Self {
@@ -198,8 +197,16 @@ impl HaruspexCore {
     /// `config`, told which of the registry's tools the user has switched
     /// off in Settings.
     fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
-        let off = crate::tools::settings_gates::families_switched_off(&self.db);
-        config.switched_off_tools = self.tools.names_in_families(&off);
+        use crate::tools::settings_gates::{families_switched_off, tools_without_a_backend};
+        let mut off = self
+            .tools
+            .names_in_families(&families_switched_off(&self.db));
+        off.extend(
+            tools_without_a_backend(&self.db)
+                .into_iter()
+                .map(String::from),
+        );
+        config.switched_off_tools = off;
         config
     }
 

@@ -19,7 +19,6 @@ pub mod web;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::secrets::{MemorySecretStore, SecretStore};
 use crate::tools::native::email::{EmailService, NoopEmailService};
 use crate::tools::native::python::{
     PythonSandboxConfig, PythonSandboxRunner, UvPythonSandboxRunner,
@@ -62,18 +61,16 @@ pub fn default_tool_registry_with_services(
         web_research,
         email,
         std::env::temp_dir().join("haruspex-data"),
-        Arc::new(MemorySecretStore::default()),
     )
 }
 
-/// Build a [`ToolRegistry`] with all core services plus `data_dir` and `secrets`
-/// for headless media generation and `haruspex_feedback`.
+/// Build a [`ToolRegistry`] with all core services, and `data_dir` for the
+/// tools that keep files there (`haruspex_feedback`, skills, `save_generated`).
 pub fn default_tool_registry_full(
     python: Arc<dyn PythonSandboxRunner>,
     web_research: Arc<dyn WebResearchService>,
     email: Arc<dyn EmailService>,
     data_dir: PathBuf,
-    secrets: Arc<dyn SecretStore>,
 ) -> ToolRegistry {
     let mut reg = ToolRegistry::new();
     reg.register_native(Arc::new(docs::HaruspexDocsTool));
@@ -120,9 +117,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(notebooks::NotebookMoveCardTool));
     reg.register_native(Arc::new(notebooks::NotebookTableRowsTool));
     reg.register_native(Arc::new(notebooks::NotebookTableColumnsTool));
-    for tool in media_gen::build_media_gen_tools(data_dir, secrets) {
-        reg.register_native(tool);
-    }
+    media_gen::register_media_tools(&mut reg, data_dir);
     register_default_external_schemas(&mut reg);
     reg
 }
