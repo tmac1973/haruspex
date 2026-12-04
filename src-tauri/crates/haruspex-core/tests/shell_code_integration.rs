@@ -24,8 +24,8 @@ use haruspex_core::inference::{
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTerminalState, ShellTurnService};
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
-    FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,
-    ReviewEditorRequest, ReviewEditorResponse, ToolOutput, UserQuestionRequest,
+    FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
+    ToolOutput, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -147,9 +147,6 @@ impl InteractionDelegate for ApprovalMockDelegate {
             })
         }
     }
-    async fn show_preview(&self, _: PreviewRequest) -> Result<(), String> {
-        Ok(())
-    }
     async fn open_review_editor(
         &self,
         req: ReviewEditorRequest,
@@ -166,13 +163,6 @@ impl InteractionDelegate for ApprovalMockDelegate {
         _: CancellationToken,
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::Overwrite)
-    }
-    async fn propose_job(
-        &self,
-        _: JobProposalRequest,
-        _: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(true)
     }
 }
 

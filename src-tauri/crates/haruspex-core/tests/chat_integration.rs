@@ -24,8 +24,8 @@ use haruspex_core::inference::{
 use haruspex_core::memory_pipeline::extract_and_store_memories;
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
-    FileConflictRequest, InteractionDelegate, JobProposalRequest, PreviewRequest,
-    ReviewEditorRequest, ReviewEditorResponse, ToolOutput, UserQuestionRequest,
+    FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
+    ToolOutput, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -138,9 +138,7 @@ impl ExternalToolDelegate for TestExternalDelegate {
     }
 }
 
-struct TestInteractionDelegate {
-    previews: Arc<Mutex<Vec<String>>>,
-}
+struct TestInteractionDelegate {}
 
 #[async_trait]
 impl InteractionDelegate for TestInteractionDelegate {
@@ -158,10 +156,6 @@ impl InteractionDelegate for TestInteractionDelegate {
     ) -> Result<ApprovalDecision, String> {
         Ok(ApprovalDecision::Approved)
     }
-    async fn show_preview(&self, req: PreviewRequest) -> Result<(), String> {
-        self.previews.lock().unwrap().push(req.title);
-        Ok(())
-    }
     async fn open_review_editor(
         &self,
         req: ReviewEditorRequest,
@@ -178,13 +172,6 @@ impl InteractionDelegate for TestInteractionDelegate {
         _cancel: CancellationToken,
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::Overwrite)
-    }
-    async fn propose_job(
-        &self,
-        _req: JobProposalRequest,
-        _cancel: CancellationToken,
-    ) -> Result<bool, String> {
-        Ok(true)
     }
 }
 
@@ -220,11 +207,8 @@ async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
         db.clone(),
         dir.path().join("models"),
     )));
-    let previews = Arc::new(Mutex::new(Vec::new()));
     core.set_external_delegate(Some(Arc::new(TestExternalDelegate)));
-    core.set_desktop_interaction_delegate(Some(Arc::new(TestInteractionDelegate {
-        previews: previews.clone(),
-    })));
+    core.set_desktop_interaction_delegate(Some(Arc::new(TestInteractionDelegate {})));
 
     let svc = ChatTurnService::new(core.clone());
     svc.set_test_descriptor(Some(mock_descriptor(base_url)));
