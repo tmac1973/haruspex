@@ -61,6 +61,8 @@ const NOSYMFOLLOW: libc::c_ulong = 0x100;
 /// One line of `/proc/self/mountinfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mount {
+    /// The number the kernel knows it by.
+    pub id: u64,
     pub point: PathBuf,
     /// The flags a remount has to pass again (`nosuid`, `nodev`, `noexec`,
     /// `nosymfollow`): a user namespace may not clear them.
@@ -100,7 +102,8 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
         .filter_map(|line| {
             let (before, after) = line.split_once(" - ")?;
             let mut fields = before.split(' ');
-            let point = unescape(fields.nth(4)?);
+            let id = fields.next()?.parse().ok()?;
+            let point = unescape(fields.nth(3)?);
             let options = fields.next()?;
             let mut flags = 0;
             let mut read_only = false;
@@ -115,6 +118,7 @@ pub fn parse_mountinfo(text: &str) -> Vec<Mount> {
                 }
             }
             Some(Mount {
+                id,
                 point,
                 flags,
                 read_only,
@@ -130,6 +134,38 @@ pub enum Kind {
     Dir,
     /// A file, a socket, or anything else that isn't a folder.
     Other,
+}
+
+/// What is at a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub kind: Kind,
+    /// The mount the path leads into, where the kernel tells.
+    pub mount: Option<u64>,
+}
+
+/// Look at `path` without asking a network share's server: the kernel
+/// answers from what it has cached, so a share whose server is gone does not
+/// hold the app up here. `None` when nothing is there, or it can't be seen.
+pub fn look(path: &Path) -> Option<Seen> {
+    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statx` writes into the buffer it is given, and only on success.
+    let seen = unsafe {
+        let mut buffer: libc::statx = std::mem::zeroed();
+        let done = libc::statx(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            libc::AT_STATX_DONT_SYNC | libc::AT_NO_AUTOMOUNT,
+            libc::STATX_TYPE | libc::STATX_MNT_ID,
+            &mut buffer,
+        );
+        (done == 0).then_some(buffer)?
+    };
+    let is_dir = u32::from(seen.stx_mode) & libc::S_IFMT == libc::S_IFDIR;
+    Some(Seen {
+        kind: if is_dir { Kind::Dir } else { Kind::Other },
+        mount: (seen.stx_mask & libc::STATX_MNT_ID != 0).then_some(seen.stx_mnt_id),
+    })
 }
 
 /// What the command is to reach.
@@ -220,9 +256,10 @@ fn folders_to_make(path: &Path, covers: &[(PathBuf, bool)], itself: bool) -> Vec
 
 /// Decide the view: what to cover, what to put back, what to make read-only.
 ///
-/// `mounts` is the mount table before anything changes, and `kind` says what
-/// a path is on disk (`None` when it isn't there).
-pub fn layout(reach: &Reach, mounts: &[Mount], kind: &dyn Fn(&Path) -> Option<Kind>) -> Layout {
+/// `mounts` is the mount table before anything changes, and `look` says what
+/// is at a path (`None` when nothing is).
+pub fn layout(reach: &Reach, mounts: &[Mount], look: &dyn Fn(&Path) -> Option<Seen>) -> Layout {
+    let kind = |path: &Path| look(path).map(|seen| seen.kind);
     // What to put back. A folder inside another one that is put back needs
     // nothing of its own, unless it is to be writable inside a read-only one.
     let mut wanted: Vec<(PathBuf, bool)> = reach
@@ -323,11 +360,26 @@ pub fn layout(reach: &Reach, mounts: &[Mount], kind: &dyn Fn(&Path) -> Option<Ki
         .filter(|path| !inner_covers.iter().any(|cover| inside(path, cover)))
         .collect();
 
+    // The mount a path is on: the one the kernel names, else the one whose
+    // mount point is nearest above it.
     let mount_of = |path: &Path| {
-        mounts
-            .iter()
-            .filter(|m| inside(path, &m.point))
-            .max_by_key(|m| m.point.as_os_str().len())
+        look(path)
+            .and_then(|seen| seen.mount)
+            .and_then(|id| mounts.iter().find(|m| m.id == id))
+            .or_else(|| {
+                mounts
+                    .iter()
+                    .filter(|m| inside(path, &m.point))
+                    .max_by_key(|m| m.point.as_os_str().len())
+            })
+    };
+    // Whether a mount's own path still leads into it. One with another
+    // mounted over it, or over a folder above it, can't be reached to change,
+    // and needs no change.
+    let on_top = |m: &Mount| {
+        look(&m.point)
+            .and_then(|seen| seen.mount)
+            .is_none_or(|id| id == m.id)
     };
     let exposes: Vec<Expose> = wanted
         .iter()
@@ -364,6 +416,7 @@ pub fn layout(reach: &Reach, mounts: &[Mount], kind: &dyn Fn(&Path) -> Option<Ki
         .iter()
         .filter(|m| !m.read_only)
         .filter(|m| !inside(&m.point, Path::new("/proc")))
+        .filter(|m| on_top(m))
         .filter(|m| !exposed_writable(&m.point))
         // Under a cover, only what was put back is there to remount.
         .filter(|m| !covered(&m.point) || exposed(&m.point))
@@ -461,17 +514,12 @@ fn c_paths(paths: &[PathBuf]) -> Result<Vec<CString>, String> {
 pub fn plan(reach: &Reach) -> Result<Confinement, String> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| format!("couldn't read the mount table: {e}"))?;
-    let on_disk = |path: &Path| {
-        std::fs::metadata(path)
-            .ok()
-            .map(|m| if m.is_dir() { Kind::Dir } else { Kind::Other })
-    };
     for path in reach.writable.iter().chain(&reach.readable) {
-        if on_disk(path) != Some(Kind::Dir) {
+        if look(path).map(|seen| seen.kind) != Some(Kind::Dir) {
             return Err(format!("{} is not a folder", path.display()));
         }
     }
-    let layout = layout(reach, &parse_mountinfo(&mountinfo), &on_disk);
+    let layout = layout(reach, &parse_mountinfo(&mountinfo), &look);
     if layout.exposes.len() > MAX_EXPOSES {
         return Err("too many folders to put back".to_string());
     }
@@ -598,6 +646,8 @@ unsafe fn blank(path: &CStr) -> Result<(), Failure> {
 /// The caller is single-threaded and owns its mount namespace.
 pub unsafe fn apply(c: &Confinement) -> Result<(), Failure> {
     let none = std::ptr::null();
+    // Ends the child even where the app itself ignores the signal.
+    libc::signal(libc::SIGALRM, libc::SIG_DFL);
     libc::alarm(BUILD_SECONDS);
 
     // Hold each folder to put back before anything covers it. Opened here,
@@ -713,13 +763,16 @@ mod tests {
         list.iter().map(PathBuf::from).collect()
     }
 
-    /// Every folder named is there; nothing else is.
-    fn dirs(list: &'static [&'static str]) -> impl Fn(&Path) -> Option<Kind> {
-        move |path| {
-            list.iter()
-                .any(|d| Path::new(d) == path)
-                .then_some(Kind::Dir)
+    fn dir() -> Seen {
+        Seen {
+            kind: Kind::Dir,
+            mount: None,
         }
+    }
+
+    /// Every folder named is there; nothing else is.
+    fn dirs(list: &'static [&'static str]) -> impl Fn(&Path) -> Option<Seen> {
+        move |path| list.iter().any(|d| Path::new(d) == path).then(dir)
     }
 
     const DISK: &[&str] = &[
@@ -763,6 +816,7 @@ mod tests {
         let mounts = parse_mountinfo(TABLE);
         assert_eq!(mounts.len(), 13);
         let share = &mounts[9];
+        assert_eq!(share.id, 31);
         assert_eq!(share.point, Path::new("/net share"));
         assert_eq!(share.flags, libc::MS_NOSUID | libc::MS_NOEXEC);
         assert_eq!(share.fstype, "nfs4");
@@ -841,6 +895,57 @@ mod tests {
     }
 
     #[test]
+    fn a_mount_that_another_hides_is_left_alone() {
+        // /var/cache lies under a later mount on /var, so its path leads into
+        // that one. Asking to change "the mount at /var/cache" would fail.
+        let table = format!("{TABLE}40 22 0:50 / /var rw,relatime shared:20 - ext4 /dev/sdb1 rw\n");
+        let on_disk = |path: &Path| {
+            let mount = match path.to_str().unwrap() {
+                "/var" | "/var/cache" => Some(40),
+                "/boot" => Some(30),
+                _ => None,
+            };
+            Some(Seen {
+                kind: Kind::Dir,
+                mount,
+            })
+        };
+        let mut reach = reach();
+        reach.home = None;
+        reach.writable = paths(&["/work"]);
+        reach.readable.clear();
+        let plan = layout(&reach, &parse_mountinfo(&table), &on_disk);
+        let read_only: Vec<&str> = plan
+            .read_only
+            .iter()
+            .map(|(p, _)| p.to_str().unwrap())
+            .collect();
+        assert!(read_only.contains(&"/var"));
+        assert!(read_only.contains(&"/boot"));
+        assert!(!read_only.contains(&"/var/cache"));
+    }
+
+    #[test]
+    fn what_is_at_a_path_is_read_from_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file"), b"").unwrap();
+        assert_eq!(look(dir.path()).map(|seen| seen.kind), Some(Kind::Dir));
+        assert_eq!(
+            look(&dir.path().join("file")).map(|seen| seen.kind),
+            Some(Kind::Other)
+        );
+        assert_eq!(look(&dir.path().join("nothing")), None);
+        // The root is a mount, and the kernel says which.
+        let table = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+        let root = look(Path::new("/")).unwrap();
+        if let Some(id) = root.mount {
+            assert!(parse_mountinfo(&table)
+                .iter()
+                .any(|m| m.id == id && m.point == Path::new("/")));
+        }
+    }
+
+    #[test]
     fn a_working_folder_that_is_the_home_folder_keeps_it_but_not_its_credentials() {
         let mut reach = reach();
         reach.writable = paths(&["/home/me"]);
@@ -873,8 +978,11 @@ mod tests {
         reach.readable.clear();
         reach.private_files = paths(&["/home/me/.netrc"]);
         let on_disk = |path: &Path| match path.to_str().unwrap() {
-            "/home/me/.netrc" => Some(Kind::Other),
-            other => DISK.contains(&other).then_some(Kind::Dir),
+            "/home/me/.netrc" => Some(Seen {
+                kind: Kind::Other,
+                mount: None,
+            }),
+            other => DISK.contains(&other).then(dir),
         };
         let plan = layout(&reach, &parse_mountinfo(TABLE), &on_disk);
         assert!(plan.covers.iter().any(|(p, _)| p == Path::new("/home")));
