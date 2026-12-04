@@ -349,7 +349,11 @@ impl RunningTurn {
         let mut last_activity = Instant::now() - ACTIVITY_INTERVAL;
         let ended = loop {
             tokio::select! {
-                ended = &mut outcome => break ended,
+                // Events first: core publishes a turn's last events before it
+                // reports the outcome, and a turn that ends quickly has both
+                // waiting. Taking the outcome first would drop what the guest
+                // was about to be shown.
+                biased;
                 event = events.recv(), if events_open => {
                     let Some(event) = event else {
                         // The bus is gone. The turn's end still arrives above.
@@ -399,6 +403,7 @@ impl RunningTurn {
                         _ => {}
                     }
                 }
+                ended = &mut outcome => break ended,
             }
         };
         self.live.lock_or_recover().remove(&self.turn_id);
