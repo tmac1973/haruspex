@@ -5,7 +5,7 @@ description: Choose a web search provider (Auto, Brave, SearXNG, browser), deep 
 
 # Search and network
 
-The assistant searches the web to answer questions about current things. This page covers the search engine, proxies, what the Python sandbox may reach, and where API keys are kept.
+The assistant searches the web to answer questions about current things.
 
 ## Choose a search provider
 
@@ -19,9 +19,9 @@ Pick one in Settings → Search → **Search provider**:
 | SearXNG | Instance URL | Unlimited, if you host it yourself. |
 | Browser-assisted | Chrome or Chromium | Drives a hidden browser, so it can reach engines that block simple requests (it adds Startpage). |
 
-Free public engines are unreliable: they rate-limit and change their pages. If searches keep failing, use a Brave key or SearXNG. The log viewer's **Stats** tab shows how each engine is doing: totals for this session and all time, and a **By day** table, so an engine that broke today stands out.
+Free public engines rate-limit and change their pages. If searches keep failing, use a Brave key or SearXNG. The log viewer's **Stats** tab shows how each engine is doing: totals for this session and all time, and a **By day** table, so an engine that broke today stands out.
 
-**Brave Search:** paste the key into **Brave API Key**. It is saved when you leave the field. **Remove key** deletes it.
+**Brave Search:** paste the key into **Brave API Key**; it is saved when you leave the field. **Remove key** deletes it.
 
 **Browser-assisted:** any Chromium-based browser works (Chrome, Chromium, Brave, Edge). Haruspex finds it for you; if it doesn't, set **Browser path**. Searches take about twice as long and the browser uses about 1.2 GB of RAM. It starts when you search and quits when idle. It uses the Web Search Proxy. If no browser works, or that proxy needs a password, searches fall back to the normal rotation and say so.
 
@@ -62,7 +62,7 @@ Settings → Chat → Python Sandbox → **Network access** decides what the mod
 
 Sandbox traffic uses the Network Proxy.
 
-On Linux the code reads and writes the chat's working directory and nothing else of yours: the home folder, other disks and network shares are hidden. macOS hides only key and password folders; Windows hides none.
+On Linux the code reads and writes the chat's working directory and nothing else of yours: the home folder, other disks and network shares are hidden. The sandbox can't start in a plain Docker or Podman container, or where user namespaces are blocked; distrobox and toolbox work. macOS hides only key and password folders; Windows hides none.
 
 ## Where API keys are kept
 
