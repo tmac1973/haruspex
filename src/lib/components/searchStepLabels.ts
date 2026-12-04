@@ -3,6 +3,7 @@
 // testable and so adding a tool is a one-line map entry, not a switch arm.
 
 import { AGENT_CHECK_STEP } from '#lib/agent/steps.ts';
+import { parseMcpToolName } from '#lib/agent/tools/_mcpNames.ts';
 
 /** Tools whose query is shown quoted (`<prefix>: "<query>"`). */
 const QUOTED_LABEL_PREFIX: Record<string, string> = {
@@ -43,6 +44,10 @@ const STEP_LABEL_PREFIX: Record<string, string> = {
 /** Human-readable label for a running/done tool step. */
 export function stepLabel(toolName: string, query: string): string {
 	if (toolName === AGENT_CHECK_STEP) return query;
+	// An MCP tool's label names the tool and its server; its registered name
+	// carries the server's id, which means nothing to a reader.
+	const mcp = parseMcpToolName(toolName);
+	if (mcp) return query && query !== toolName ? query : mcp.toolName;
 	const quoted = QUOTED_LABEL_PREFIX[toolName];
 	if (quoted) return `${quoted}: "${query}"`;
 	const prefix = STEP_LABEL_PREFIX[toolName];

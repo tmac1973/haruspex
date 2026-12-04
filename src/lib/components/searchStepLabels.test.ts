@@ -8,6 +8,15 @@ describe('stepLabel', () => {
 		expect(stepLabel('image_search', 'cats')).toBe('Searching images: "cats"');
 	});
 
+	it("shows an MCP tool by its label, never its server's id", () => {
+		const name = 'mcp__1753ca52__browser_take_screenshot';
+		expect(stepLabel(name, 'Take a screenshot · Playwright')).toBe(
+			'Take a screenshot · Playwright'
+		);
+		expect(stepLabel(name, name)).toBe('browser_take_screenshot');
+		expect(stepLabel(name, '')).toBe('browser_take_screenshot');
+	});
+
 	it('uses the per-tool prefix for the rest', () => {
 		expect(stepLabel('fetch_url', 'https://x')).toBe('Reading: https://x');
 		expect(stepLabel('fs_write_document', 'r.pdf')).toBe('Writing document: r.pdf');

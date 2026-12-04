@@ -11,8 +11,9 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
 import type { SearchStep } from '#lib/agent/loop.ts';
-import { appendStreamDelta, createThinkStreamState } from '#lib/agent/thinkStream.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import { getTool } from '#lib/agent/tools/registry/store.ts';
+import { CoreTurnStream, type CoreRoundText } from '#lib/stores/chat/coreStream.ts';
 import {
 	registerCoreEventListener,
 	registerResyncListener
@@ -238,6 +239,17 @@ function mimeFromDataUrl(dataUrl: string): string {
 	return match?.[1] ?? 'image/png';
 }
 
+/**
+ * What a step says it does. Core labels the tools it knows from their
+ * arguments and gives any other its bare name; for those (an MCP server's
+ * tools, the ones this window hosts) the window's own label is better: an
+ * MCP tool's names its server.
+ */
+function coreStepLabel(step: CoreToolStepUpdate): string {
+	if (step.label && step.label !== step.toolName) return step.label;
+	return getTool(step.toolName)?.displayLabel({}) ?? step.toolName;
+}
+
 export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate): SearchStep[] {
 	const idx = steps.findIndex((x) => x.id === step.stepId);
 	const isRunning = step.status === 'running';
@@ -256,7 +268,7 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 	const next: SearchStep = {
 		id: step.stepId,
 		toolName: step.toolName,
-		query: step.label ?? step.toolName,
+		query: coreStepLabel(step),
 		status: isRunning ? 'running' : 'done',
 		...(isRunning || !step.detail ? {} : { result: step.detail }),
 		...(artifacts ? { artifacts } : {})
@@ -276,6 +288,12 @@ export interface AwaitCoreTurnOptions {
 	startTurn: () => Promise<string>;
 	cancelTurn: () => Promise<boolean>;
 	onDelta: (fullText: string) => void;
+	/**
+	 * The model call in flight, apart from the calls before it: each new tool
+	 * round starts it again. For a view that places a round's text with the
+	 * steps it led to, where `onDelta` runs every round together.
+	 */
+	onRound?: (round: CoreRoundText) => void;
 	onReasoningDelta?: (delta: string) => void;
 	onUsage?: (usage: CoreUsageUpdate) => void;
 	onStep?: (label: string | null) => void;
@@ -294,37 +312,32 @@ function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): 
 	};
 }
 
-interface TurnStreamAccum {
-	fullText: string;
-	streamedDisplay: string;
-	thinkState: ReturnType<typeof createThinkStreamState>;
+/** The streamed text of an event, kept in `acc`. False for any other event. */
+function applyTextEvent(
+	event: CoreEvent,
+	opts: AwaitCoreTurnOptions,
+	acc: CoreTurnStream
+): boolean {
+	if (event.type === 'tokenDelta') acc.text(event.delta);
+	else if (event.type === 'reasoningDelta') {
+		opts.onReasoningDelta?.(event.delta);
+		acc.reasoning(event.delta);
+	} else if (event.type === 'toolRoundStart') {
+		acc.newRound();
+		opts.onRound?.(acc.round);
+		return true;
+	} else return false;
+	opts.onDelta(acc.display);
+	opts.onRound?.(acc.round);
+	return true;
 }
 
 function applyStreamEvent(
 	event: CoreEvent,
 	opts: AwaitCoreTurnOptions,
-	acc: TurnStreamAccum
+	acc: CoreTurnStream
 ): 'done' | string | null {
-	if (event.type === 'tokenDelta') {
-		acc.fullText += event.delta;
-		acc.streamedDisplay = appendStreamDelta(
-			acc.streamedDisplay,
-			{ content: event.delta },
-			acc.thinkState
-		);
-		opts.onDelta(acc.streamedDisplay);
-		return null;
-	}
-	if (event.type === 'reasoningDelta') {
-		opts.onReasoningDelta?.(event.delta);
-		acc.streamedDisplay = appendStreamDelta(
-			acc.streamedDisplay,
-			{ reasoning: event.delta },
-			acc.thinkState
-		);
-		opts.onDelta(acc.streamedDisplay);
-		return null;
-	}
+	if (applyTextEvent(event, opts, acc)) return null;
 	if (event.type === 'usageUpdate') {
 		opts.onUsage?.({
 			promptTokens: event.prompt_tokens,
@@ -352,11 +365,7 @@ function applyStreamEvent(
  * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
  */
 export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
-	const acc: TurnStreamAccum = {
-		fullText: '',
-		streamedDisplay: '',
-		thinkState: createThinkStreamState()
-	};
+	const acc = new CoreTurnStream();
 	const onAbort = () => {
 		void opts.cancelTurn().catch(() => {});
 	};

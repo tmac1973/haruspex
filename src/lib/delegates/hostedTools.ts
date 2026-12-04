@@ -89,16 +89,25 @@ export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
  * What this window decides for a turn with these options, from the one tool
  * list the registry's filters give it: the hosted tools it is offered, and
  * the MCP tools it may use (Settings → MCP servers: the servers on for this
- * tab or session, and each server's tools that are switched on). Core runs
- * MCP tools itself, and without the second list would offer every tool of
- * every connected server.
+ * tab or session, and each server's tools that are switched on). Without the
+ * second list core would offer every tool of every connected server.
+ *
+ * The MCP tools are hosted too. Here they ask as the user set them to (a
+ * tool the server marks read-only, one the user chose Always allow for,
+ * Playwright opening a local page), name the server, save a named
+ * screenshot, and put a server's own questions to the user
+ * (`agent/tools/mcp.ts`). Core's own MCP bridge, for a turn no window
+ * started, asks about every call.
  */
 export function desktopTurnOptions(turn: TurnToolsInput): DesktopTurnOptions {
 	const offered = getToolSchemas(turnSchemaOpts(turn));
 	const names = offered.map((schema) => schema.function.name);
+	const isMcp = (name: string) => parseMcpToolName(name) !== null;
 	return {
-		hostedTools: offered.filter((schema) => WEBVIEW_HOSTED_TOOLS.has(schema.function.name)),
-		mcpTools: names.filter((name) => parseMcpToolName(name) !== null),
+		hostedTools: offered.filter(
+			(schema) => WEBVIEW_HOSTED_TOOLS.has(schema.function.name) || isMcp(schema.function.name)
+		),
+		mcpTools: names.filter(isMcp),
 		backend: (turn.backend as DesktopTurnOptions['backend']) ?? null
 	};
 }
