@@ -14,6 +14,7 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
+import type { ChecklistEntry } from '#lib/ipc/gen/ChecklistEntry.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { coreRunState } from '#lib/agent/jobs/coreSync.ts';
 import { isSettledStatus, jobRunnerFor, RUNS_IN_APP_ONLY } from '#lib/agent/jobs/rustBridge.ts';
@@ -1376,7 +1377,7 @@ function holdCoreRun(next: RunState): void {
 
 /**
  * Read a core run back from the database and show it. `live` is the progress
- * line of the event that prompted the read. A run that has ended stays only
+ * line of the event that prompted the read, and `checklist` its checklist. A run that has ended stays only
  * while the run view shows it; its result is in the run history. One that
  * ended before this window ever showed it is left there too, unless
  * `showIfOver` asks for it.
@@ -1384,7 +1385,8 @@ function holdCoreRun(next: RunState): void {
 async function refreshCoreRun(
 	runId: number,
 	live: string | null = null,
-	showIfOver = false
+	showIfOver = false,
+	checklist: readonly ChecklistEntry[] | null = null
 ): Promise<void> {
 	// Two events close together start two reads; only the later one may land.
 	const seq = (coreReads.get(runId) ?? 0) + 1;
@@ -1404,7 +1406,7 @@ async function refreshCoreRun(
 		return;
 	}
 	corePending = corePending.filter((q) => q.runId !== runId);
-	holdCoreRun(coreRunState(stored, coreJob(stored.job_id), stepStatsFromWire, live));
+	holdCoreRun(coreRunState(stored, coreJob(stored.job_id), stepStatsFromWire, live, checklist));
 	if (settled && focusedId !== runId) forgetCoreRun(runId);
 }
 
@@ -1458,8 +1460,8 @@ export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress
 	if (ev.status === 'queued' || isSettledStatus(ev.status)) void loadRunsForJob(ev.job_id);
 	// A queued run shows in the queue, from the core's own list.
 	if (ev.status === 'queued') return;
-	void refreshCoreRun(ev.run_id, ev.detail ?? null).catch((e: unknown) =>
-		console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
+	void refreshCoreRun(ev.run_id, ev.detail ?? null, false, ev.checklist ?? null).catch(
+		(e: unknown) => console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
 	);
 	if (ev.status === 'succeeded') {
 		void saveCoreRunResults(ev.job_id, ev.run_id).catch((e: unknown) =>

@@ -47,6 +47,31 @@ const readStats: StatsReader = (stats) =>
 	stats ? ({ calls: stats.model_calls, promptTokens: stats.tokens_prompt } as never) : null;
 
 describe('coreRunState', () => {
+	it("shows the coding loop's live checklist on the running step only", () => {
+		const checklist = [
+			{ label: '01. Parser', status: 'done' },
+			{ label: '02. Printer', status: 'running', detail: 'attempt 2/3' },
+			{ label: '03. Odd', status: 'something new' }
+		];
+		const state = coreRunState(
+			run({
+				steps: [step(0, { status: 'succeeded' }), step(1, { status: 'running' }), step(2)]
+			}),
+			{ name: 'Build', jobType: 'autonomous_coding' },
+			readStats,
+			'Iteration 4 — 02. Printer',
+			checklist
+		);
+		expect(state.steps[0].checklist).toBeNull();
+		expect(state.steps[2].checklist).toBeNull();
+		expect(state.steps[1].checklist).toEqual([
+			{ label: '01. Parser', status: 'done' },
+			{ label: '02. Printer', status: 'running', detail: 'attempt 2/3' },
+			{ label: '03. Odd', status: 'todo' }
+		]);
+		expect(state.steps[1].streaming).toBe('Iteration 4 — 02. Printer');
+	});
+
 	it('shows a running run on its running step, with the progress line', () => {
 		const state = coreRunState(
 			run({

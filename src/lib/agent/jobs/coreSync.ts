@@ -4,12 +4,14 @@
  * stored run read back, plus the line of progress the last event carried.
  */
 import type { JobRunStep, JobRunWithSteps, StepStats } from '#lib/stores/jobRuns.svelte.ts';
+import type { ChecklistEntry } from '#lib/ipc/gen/ChecklistEntry.ts';
 import type { JobType } from '#lib/stores/jobs.svelte.ts';
 // Types only: the runner imports this module, not the other way round.
 import type {
 	RunState,
 	RunStatus,
 	RunStepState,
+	StepChecklistEntry,
 	StepStatus,
 	StepThinkingStats
 } from '#lib/agent/jobs/runner.svelte.ts';
@@ -36,11 +38,23 @@ function stepStatus(status: string): StepStatus {
 	return 'pending';
 }
 
+const CHECKLIST_STATUSES: ReadonlySet<string> = new Set(['todo', 'running', 'done', 'blocked']);
+
+/** A checklist from the core, as a step shows it; an entry it can't place shows as to do. */
+function checklistOf(entries: readonly ChecklistEntry[]): StepChecklistEntry[] {
+	return entries.map((e) => ({
+		label: e.label,
+		status: CHECKLIST_STATUSES.has(e.status) ? (e.status as StepChecklistEntry['status']) : 'todo',
+		...(e.detail ? { detail: e.detail } : {})
+	}));
+}
+
 function stepState(
 	step: JobRunStep,
 	index: number,
 	readStats: StatsReader,
-	live: string | null
+	live: string | null,
+	checklist: readonly ChecklistEntry[] | null
 ): RunStepState {
 	const status = stepStatus(step.status);
 	return {
@@ -49,7 +63,8 @@ function stepState(
 		promptRendered: step.prompt_rendered || step.prompt_authored,
 		deepResearch: false,
 		description: null,
-		checklist: null,
+		// Like the progress line, only the running step's: it isn't stored.
+		checklist: status === 'running' && checklist ? checklistOf(checklist) : null,
 		status,
 		// The core streams no text; a running step shows its progress line.
 		streaming: status === 'running' ? (live ?? '') : '',
@@ -75,15 +90,17 @@ function currentStepIndex(steps: RunStepState[]): number {
 
 /**
  * The run view's state for a stored run. `live` is the progress line of the
- * event that prompted the read, shown on the running step.
+ * event that prompted the read, and `checklist` its live checklist (the
+ * coding loop's items), both shown on the running step.
  */
 export function coreRunState(
 	run: JobRunWithSteps,
 	job: { name: string; jobType: JobType },
 	readStats: StatsReader,
-	live: string | null = null
+	live: string | null = null,
+	checklist: readonly ChecklistEntry[] | null = null
 ): RunState {
-	const steps = run.steps.map((step, index) => stepState(step, index, readStats, live));
+	const steps = run.steps.map((step, index) => stepState(step, index, readStats, live, checklist));
 	return {
 		id: run.id,
 		jobId: run.job_id,

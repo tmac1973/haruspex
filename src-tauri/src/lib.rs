@@ -56,6 +56,7 @@ mod net_commands;
 mod net_util;
 mod notebook_files;
 mod notebook_links;
+mod notifier;
 mod orphans;
 mod owner;
 mod peers;
@@ -485,6 +486,9 @@ pub fn run() {
                 core_arc.set_job_worktree_host(std::sync::Arc::new(
                     code_tools::job_worktree::AppJobWorktreeHost,
                 ));
+                core_arc.set_notifier(std::sync::Arc::new(notifier::AppNotifier(
+                    app.handle().clone(),
+                )));
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::TauriCommandHost::new(
                         app.handle().clone(),

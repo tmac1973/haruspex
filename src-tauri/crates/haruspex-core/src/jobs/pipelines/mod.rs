@@ -37,6 +37,7 @@ use crate::events::CoreEvent;
 use crate::inference::{BackendDescriptor, SamplingParams, SamplingSource};
 use crate::jobs::output::JobRunOutput;
 use crate::settings::{get_section_value, SettingsSection};
+use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
 use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolModeProfile};
 
@@ -51,13 +52,13 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "audit",
     "notebook_refresh",
     "camera_digest",
+    "autonomous_coding",
+    "github_requests",
 ];
 
 /// Types with a Rust pipeline in this tree that is not at parity (#1541).
 /// The desktop window's TypeScript runner runs them.
 pub const UNPORTED_JOB_TYPES: &[&str] = &[
-    "github_requests",
-    "autonomous_coding",
     "guided_planning",
     "asset_generation",
     "model_generation",
@@ -215,6 +216,15 @@ pub struct PipelineContext {
     failure_output: std::sync::Mutex<Option<String>>,
     /// The runner this run is on, for a pipeline that starts a chained run.
     runner: Option<crate::jobs::JobRunner>,
+    /// The last progress line and checklist sent, so each event carries both.
+    live: std::sync::Mutex<LiveProgress>,
+}
+
+/// What the window shows on a running step.
+#[derive(Default)]
+struct LiveProgress {
+    detail: Option<String>,
+    checklist: Option<Vec<crate::events::ChecklistEntry>>,
 }
 
 impl PipelineContext {
@@ -241,6 +251,7 @@ impl PipelineContext {
             steps_marked: AtomicBool::new(false),
             failure_output: std::sync::Mutex::new(None),
             runner: None,
+            live: std::sync::Mutex::new(LiveProgress::default()),
         }
     }
 
@@ -287,12 +298,27 @@ impl PipelineContext {
             .unwrap_or(Value::Null)
     }
 
+    /// A line of progress for the running step.
     pub fn emit_progress(&self, detail: impl Into<String>) {
+        let mut live = self.live.lock_or_recover();
+        live.detail = Some(detail.into());
+        self.publish_live(&live);
+    }
+
+    /// The running step's live checklist, until the next step starts.
+    pub fn emit_checklist(&self, checklist: Vec<crate::events::ChecklistEntry>) {
+        let mut live = self.live.lock_or_recover();
+        live.checklist = Some(checklist);
+        self.publish_live(&live);
+    }
+
+    fn publish_live(&self, live: &LiveProgress) {
         self.core.events.publish(CoreEvent::JobProgress {
             job_id: self.job.id,
             run_id: self.run_id,
             status: "running".into(),
-            detail: Some(detail.into()),
+            detail: live.detail.clone(),
+            checklist: live.checklist.clone(),
         });
     }
 
@@ -318,6 +344,7 @@ impl PipelineContext {
 
     /// Mark step `ordering` running, with the prompt it runs.
     pub fn start_step(&self, ordering: i64, prompt_rendered: &str) {
+        self.live.lock_or_recover().checklist = None;
         self.live_step.store(ordering, Ordering::SeqCst);
         self.steps_marked.store(true, Ordering::SeqCst);
         if let Err(e) =

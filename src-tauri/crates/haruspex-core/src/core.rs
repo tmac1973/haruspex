@@ -89,6 +89,7 @@ pub struct HaruspexCore {
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
     code_write_host: Arc<RwLock<Arc<dyn crate::code_writes::CodeWriteHost>>>,
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
+    notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
 }
 
 impl HaruspexCore {
@@ -139,6 +140,7 @@ impl HaruspexCore {
                 crate::code_writes::LocalCodeWriteHost::default(),
             ))),
             job_worktrees: Arc::new(RwLock::new(None)),
+            notifier: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -193,6 +195,21 @@ impl HaruspexCore {
 
     pub fn job_worktree_host(&self) -> Option<Arc<dyn crate::job_worktree::JobWorktreeHost>> {
         self.job_worktrees.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's desktop notifications.
+    pub fn set_notifier(&self, notifier: Arc<dyn crate::notify::Notifier>) {
+        if let Ok(mut guard) = self.notifier.write() {
+            *guard = Some(notifier);
+        }
+    }
+
+    /// Show a desktop notification, when the host can.
+    pub fn notify(&self, title: &str, body: &str) {
+        let notifier = self.notifier.read().ok().and_then(|g| g.clone());
+        if let Some(n) = notifier {
+            n.notify(title, body);
+        }
     }
 
     pub fn external_delegate(&self) -> Option<Arc<dyn ExternalToolDelegate>> {
