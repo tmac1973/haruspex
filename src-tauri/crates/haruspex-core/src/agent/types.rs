@@ -265,6 +265,9 @@ pub struct AgentTurnConfig {
     /// What the registry's write tools and commands go through in a Code
     /// turn: the folder's lease and the files kept for Rewind.
     pub write_guard: Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>>,
+    /// A job turn that works in a project: its write root, its commands'
+    /// approval and sandbox (`tools::native::job_scope`).
+    pub job_scope: Option<std::sync::Arc<crate::tools::native::job_scope::JobTurnScope>>,
     /// Optional skill contents keyed by slug, inlined when `load_tools` loads a family.
     pub skill_docs: std::collections::HashMap<String, String>,
 }
@@ -340,6 +343,7 @@ impl AgentTurnConfig {
             steering: SteeringQueue::new(),
             transcript: None,
             write_guard: None,
+            job_scope: None,
             skill_docs: std::collections::HashMap::new(),
         }
     }

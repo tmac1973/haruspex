@@ -129,6 +129,22 @@ pub struct CommandOutcome {
     pub out_of_memory: bool,
 }
 
+/// How a command is confined (the host's `command_sandbox`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandSandbox {
+    /// No network but localhost, a scrubbed environment, no local sockets
+    /// or credential files.
+    NoNetwork,
+}
+
+/// Whether [`CommandSandbox::NoNetwork`] works on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxProbe {
+    pub available: bool,
+    /// Why not, in a sentence; `None` when it is available.
+    pub reason: Option<String>,
+}
+
 /// What `run_command` needs from the computer it runs on, outside a terminal.
 #[async_trait]
 pub trait CommandHost: Send + Sync {
@@ -145,6 +161,30 @@ pub trait CommandHost: Send + Sync {
         timeout_secs: u64,
         cancel: CancellationToken,
     ) -> Result<CommandOutcome, String>;
+
+    /// Whether this host can run a command in [`CommandSandbox::NoNetwork`].
+    async fn sandbox_probe(&self) -> SandboxProbe {
+        SandboxProbe {
+            available: false,
+            reason: Some("this host has no command sandbox".into()),
+        }
+    }
+
+    /// [`Self::run`], inside `sandbox` when one is given. A host with no
+    /// sandbox refuses such a command; it never runs it unconfined.
+    async fn run_sandboxed(
+        &self,
+        command: &str,
+        cwd: &std::path::Path,
+        timeout_secs: u64,
+        sandbox: Option<CommandSandbox>,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        match sandbox {
+            None => self.run(command, cwd, timeout_secs, cancel).await,
+            Some(_) => Err("this host has no command sandbox".into()),
+        }
+    }
 }
 
 /// Host-supplied bridge exposing Rust-owned host tools (PDFium/DOCX/XLSX,

@@ -9,7 +9,7 @@ use haruspex_core::db::Database;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::settings::{get_section_value, section_for_app_key};
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedPort, ProtectedTargets};
-use haruspex_core::tools::{CommandHost, CommandOutcome};
+use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
 use serde_json::Value;
 use tauri::AppHandle;
 
@@ -108,6 +108,29 @@ impl CommandHost for TauriCommandHost {
         timeout_secs: u64,
         cancel: CancellationToken,
     ) -> Result<CommandOutcome, String> {
+        self.run_sandboxed(command, cwd, timeout_secs, None, cancel)
+            .await
+    }
+
+    async fn sandbox_probe(&self) -> SandboxProbe {
+        let probe = crate::command_sandbox::command_sandbox_probe().await;
+        SandboxProbe {
+            available: probe.available,
+            reason: probe.reason,
+        }
+    }
+
+    async fn run_sandboxed(
+        &self,
+        command: &str,
+        cwd: &Path,
+        timeout_secs: u64,
+        sandbox: Option<CommandSandbox>,
+        cancel: CancellationToken,
+    ) -> Result<CommandOutcome, String> {
+        let sandbox = sandbox.map(|kind| match kind {
+            CommandSandbox::NoNetwork => crate::command_sandbox::CommandSandbox::NoNetwork,
+        });
         let command_id = uuid::Uuid::new_v4().to_string();
         let memory_limit = self
             .setting("commandMemoryLimitPercent")
@@ -121,7 +144,7 @@ impl CommandHost for TauriCommandHost {
             command_id.clone(),
             None,
             Some(memory_limit),
-            None,
+            sandbox,
         );
         tokio::pin!(capture);
         let result = tokio::select! {

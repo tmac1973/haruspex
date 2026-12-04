@@ -13,8 +13,8 @@ pub use delegates::{
     EXTERNAL_TOOL_NAMES, MEDIA_GEN_TOOL_NAMES,
 };
 pub use registry::{
-    register_default_external_schemas, CommandHost, CommandOutcome, HostToolBridge, McpToolBridge,
-    NativeTool, ShellPtyExecutor, ToolDefinition, ToolExecContext, ToolFunctionDef, ToolMeta,
-    ToolModeProfile, ToolPolicy, ToolRegistry,
+    register_default_external_schemas, CommandHost, CommandOutcome, CommandSandbox, HostToolBridge,
+    McpToolBridge, NativeTool, SandboxProbe, ShellPtyExecutor, ToolDefinition, ToolExecContext,
+    ToolFunctionDef, ToolMeta, ToolModeProfile, ToolPolicy, ToolRegistry,
 };
 pub use tokio_util::sync::CancellationToken;

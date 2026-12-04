@@ -220,9 +220,9 @@ pub fn is_risky_shell_command(cmd: &str) -> bool {
 const COMMAND_OUTPUT_MAX_BYTES: usize = 16_000;
 
 /// What a command is given when neither the call nor Settings says.
-const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
+pub(crate) const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 30;
 
-fn setting(ctx: &ToolExecContext, key: &str) -> Option<Value> {
+pub(crate) fn setting(ctx: &ToolExecContext, key: &str) -> Option<Value> {
     let db = ctx.db.as_ref()?;
     crate::settings::get_section_value(db, crate::settings::section_for_app_key(key))
         .ok()
@@ -308,7 +308,7 @@ async fn approve_command(
 
 /// A finished command as the model reads it: the exit code first, then the
 /// output, stderr labelled.
-fn format_outcome(
+pub(crate) fn format_outcome(
     outcome: &CommandOutcome,
     redactor: &crate::secrets::SecretRedactor,
 ) -> ToolOutput {
@@ -364,7 +364,10 @@ fn format_outcome(
 
 /// Run `command` with no host to run it: a plain shell, 60 seconds. For a
 /// build of the core with nothing attached, such as its own tests.
-async fn run_without_host(command: &str, ctx: &ToolExecContext) -> Result<CommandOutcome, String> {
+pub(crate) async fn run_without_host(
+    command: &str,
+    ctx: &ToolExecContext,
+) -> Result<CommandOutcome, String> {
     let started = std::time::Instant::now();
     let mut process = {
         #[cfg(windows)]

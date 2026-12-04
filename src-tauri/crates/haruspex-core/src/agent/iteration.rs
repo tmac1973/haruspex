@@ -99,6 +99,15 @@ async fn run_tool(
     args: Value,
 ) -> ToolOutput {
     use crate::code_writes::turn_writes::{writes_of, Writes};
+    // A job turn's own rules come first, whoever would run the tool.
+    if let Some(scope) = config.job_scope.as_ref() {
+        if let Some(out) = scope
+            .intercept(name, &args, exec_ctx, registry.command_host())
+            .await
+        {
+            return out;
+        }
+    }
     let hosted = exec_ctx
         .external
         .as_ref()

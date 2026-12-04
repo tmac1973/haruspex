@@ -8,6 +8,7 @@ pub mod feedback;
 pub mod fs;
 pub mod fs_extra;
 pub mod interaction;
+pub mod job_scope;
 pub mod media_gen;
 pub mod memory;
 pub mod notebooks;
