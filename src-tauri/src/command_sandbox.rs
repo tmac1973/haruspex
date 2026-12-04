@@ -591,6 +591,45 @@ fn macos_profile() -> String {
     )
 }
 
+/// The loopback rule of [`macos_profile`], which lets a command reach any
+/// service on this computer.
+#[cfg(target_os = "macos")]
+const MACOS_LOOPBACK: &str =
+    "(allow network* (local ip \"localhost:*\") (remote ip \"localhost:*\"))\n";
+
+/// macOS's profile for Python whose network is cut: it may listen on
+/// loopback, and connect only to the policy proxy (`proxy_port`), not to
+/// whatever else this computer serves there (a model server, a database).
+/// Linux gets the same from a network namespace of Python's own; here
+/// loopback is shared, so a server Python starts is out of its reach too.
+#[cfg(target_os = "macos")]
+fn python_macos_network(profile: String, proxy_port: Option<u16>) -> String {
+    // Bind and inbound only: an outbound connection to loopback has a
+    // loopback local end too, so `network*` on the local end lets it out.
+    let mut rules =
+        String::from("(allow network-bind network-inbound (local ip \"localhost:*\"))\n");
+    if let Some(port) = proxy_port {
+        rules.push_str(&format!(
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
+        ));
+    }
+    profile.replace(MACOS_LOOPBACK, &rules)
+}
+
+/// The loopback port of the policy proxy Python is pointed at
+/// (`HTTPS_PROXY`), when it has one.
+#[cfg(target_os = "macos")]
+fn proxy_port(env: &[(OsString, OsString)]) -> Option<u16> {
+    let value = env
+        .iter()
+        .find(|(k, _)| k == "HTTPS_PROXY")
+        .and_then(|(_, v)| v.to_str())?;
+    let url = url::Url::parse(value).ok()?;
+    matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+        .then(|| url.port())
+        .flatten()
+}
+
 /// Where the Python that `program` names lives: the folders it has to read
 /// (its environment, the interpreter's own install), and the links it is
 /// found through. `path` is the command's `PATH`, for a bare name.
@@ -813,7 +852,7 @@ pub fn sandboxed_python(
             .collect();
         let real_home = home.unwrap_or_else(|| PathBuf::from("/var/empty"));
         let mut profile = if isolate_network {
-            macos_profile()
+            python_macos_network(macos_profile(), proxy_port(&env))
         } else {
             // Keep credential/mach/appleevent denials while allowing host network (`all`).
             macos_profile().replace("(deny network*)\n", "")
@@ -1950,6 +1989,229 @@ except Exception as e:
                     .await
                     .unwrap();
                 assert_eq!(lines(&result), ["there: False"]);
+            }
+        }
+
+        /// `run_python` under `sandbox-exec`: what it reaches on disk and on
+        /// the network. macOS has no namespaces, so Python sees the disk as
+        /// the user does, less the credential folders and the app's own, and
+        /// its network is cut to the policy proxy.
+        #[cfg(target_os = "macos")]
+        mod python_macos {
+            use super::*;
+            use haruspex_core::secrets::SecretRedactor;
+            use haruspex_core::tools::native::python::{
+                PythonExecutionRequest, PythonExecutionResult, PythonSandboxConfig,
+                PythonSandboxRunner, UvPythonSandboxRunner,
+            };
+
+            /// A stand-in home folder, with a project, a key, the app's own
+            /// data and Python's folder in it. Removed when dropped.
+            struct Home {
+                dir: PathBuf,
+            }
+
+            impl Home {
+                fn new(name: &str) -> Self {
+                    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("target")
+                        .join(format!("sbx-py-{name}-{}", std::process::id()));
+                    let _ = std::fs::remove_dir_all(&dir);
+                    for folder in ["proj", ".ssh", "app-data", ".cache/app/python"] {
+                        std::fs::create_dir_all(dir.join(folder)).unwrap();
+                    }
+                    std::fs::write(dir.join(".ssh/id_ed25519"), "PRIVATE KEY\n").unwrap();
+                    std::fs::write(dir.join("app-data/haruspex.db"), "chats\n").unwrap();
+                    std::fs::write(dir.join("proj/data.csv"), "a,b\n1,2\n").unwrap();
+                    Home {
+                        dir: std::fs::canonicalize(&dir).unwrap(),
+                    }
+                }
+
+                fn path(&self, rel: &str) -> PathBuf {
+                    self.dir.join(rel)
+                }
+
+                fn runner(&self) -> UvPythonSandboxRunner {
+                    let mut cfg = PythonSandboxConfig::in_dir(&self.path(".cache/app/python"));
+                    cfg.install_core_packages = false;
+                    cfg.command_wrapper = Some(std::sync::Arc::new(
+                        OsPythonCommandWrapper::with_home(vec![self.path("app-data")], &self.dir),
+                    ));
+                    UvPythonSandboxRunner::new(cfg)
+                }
+            }
+
+            impl Drop for Home {
+                fn drop(&mut self) {
+                    let _ = std::fs::remove_dir_all(&self.dir);
+                }
+            }
+
+            /// Whether `uv` is here to make Python with; prints why not.
+            fn have_uv() -> bool {
+                let found = haruspex_core::tools::native::python::discover_uv_binary().is_some();
+                if !found {
+                    eprintln!("skipped: no uv on PATH or in ~/.local/bin");
+                }
+                found
+            }
+
+            async fn run_python(
+                runner: &UvPythonSandboxRunner,
+                workdir: &Path,
+                net_mode: &str,
+                code: &str,
+            ) -> PythonExecutionResult {
+                runner
+                    .run(
+                        PythonExecutionRequest {
+                            session_id: "mac".into(),
+                            code: code.into(),
+                            workdir: Some(workdir.to_string_lossy().into_owned()),
+                            timeout_secs: Some(60),
+                            allow_network: net_mode != "none",
+                            net_mode: Some(net_mode.into()),
+                        },
+                        &SecretRedactor::new(),
+                        haruspex_core::tools::CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap()
+            }
+
+            /// Prints `name: ok`, `name: not there` or `name: refused` for
+            /// one attempt at something.
+            const ATTEMPT: &str = "\
+import os, socket, urllib.request
+def attempt(name, act):
+    try:
+        act()
+        print(f'{name}: ok')
+    except FileNotFoundError:
+        print(f'{name}: not there')
+    except Exception:
+        print(f'{name}: refused')
+def read(path):
+    return lambda: open(path).read()
+def write(path):
+    return lambda: open(path, 'w').write('x')
+def connect(host, port):
+    return lambda: socket.create_connection((host, port), timeout=5).close()
+def fetch(url):
+    return lambda: urllib.request.urlopen(url, timeout=20).read(1)
+";
+
+            fn lines(result: &PythonExecutionResult) -> Vec<&str> {
+                result.stdout.lines().collect()
+            }
+
+            #[test]
+            fn pythons_profile_reaches_only_the_proxy_on_loopback() {
+                let env = [(
+                    OsString::from("HTTPS_PROXY"),
+                    OsString::from("http://haruspex:key@127.0.0.1:41234"),
+                )];
+                assert_eq!(proxy_port(&env), Some(41234));
+                let profile = python_macos_network(macos_profile(), proxy_port(&env));
+                assert!(
+                    !profile.contains("(remote ip \"localhost:*\")"),
+                    "{profile}"
+                );
+                assert!(profile.contains("(remote ip \"localhost:41234\")"));
+                let none = python_macos_network(macos_profile(), None);
+                assert!(!none.contains("remote ip \"localhost"), "{none}");
+            }
+
+            #[tokio::test]
+            async fn python_keeps_to_its_folders_and_out_of_credentials_and_the_apps_data() {
+                if !available().await || !have_uv() {
+                    return;
+                }
+                let home = Home::new("reach");
+                let h = home.dir.display();
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('read the project', read('data.csv'))
+attempt('write the project', write('out.txt'))
+attempt('write its scratch', write(os.path.join(os.environ['HOME'], 'note.txt')))
+attempt('read the key', read('{h}/.ssh/id_ed25519'))
+attempt('write the key folder', write('{h}/.ssh/planted'))
+attempt('read the app data', read('{h}/app-data/haruspex.db'))
+"
+                );
+                let result = run_python(&home.runner(), &home.path("proj"), "none", &code).await;
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "read the project: ok",
+                        "write the project: ok",
+                        "write its scratch: ok",
+                        "read the key: refused",
+                        "write the key folder: refused",
+                        "read the app data: refused",
+                    ]
+                );
+                assert!(!home.path(".ssh/planted").exists());
+            }
+
+            #[tokio::test]
+            async fn with_no_network_python_reaches_nothing() {
+                if !available().await || !have_uv() {
+                    return;
+                }
+                let home = Home::new("none");
+                let local = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = local.local_addr().unwrap().port();
+                let code = format!(
+                    "{ATTEMPT}\
+attempt('connect out', connect('1.1.1.1', 443))
+attempt('connect to this computer', connect('127.0.0.1', {port}))
+"
+                );
+                let result = run_python(&home.runner(), &home.path("proj"), "none", &code).await;
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    ["connect out: refused", "connect to this computer: refused"]
+                );
+            }
+
+            /// Internet only: the web through the policy proxy, and nothing
+            /// directly: not the internet, and not a service on this computer
+            /// (a model server, a database), which `internet` and `lan` both
+            /// keep Python away from.
+            #[tokio::test]
+            async fn with_internet_python_reaches_the_web_through_the_proxy_only() {
+                if !available().await || !have_uv() {
+                    return;
+                }
+                let home = Home::new("internet");
+                let local = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let port = local.local_addr().unwrap().port();
+                let code = format!(
+                    "{ATTEMPT}\
+print('proxy:', bool(os.environ.get('HTTPS_PROXY')))
+attempt('fetch a web page', fetch('https://example.com/'))
+attempt('connect out directly', connect('1.1.1.1', 443))
+attempt('connect to this computer', connect('127.0.0.1', {port}))
+attempt('fetch from this computer', fetch('http://127.0.0.1:{port}/'))
+"
+                );
+                let result =
+                    run_python(&home.runner(), &home.path("proj"), "internet", &code).await;
+                assert!(result.ok, "stderr: {}", result.stderr);
+                assert_eq!(
+                    lines(&result),
+                    [
+                        "proxy: True",
+                        "fetch a web page: ok",
+                        "connect out directly: refused",
+                        "connect to this computer: refused",
+                        "fetch from this computer: refused",
+                    ]
+                );
             }
         }
     }
