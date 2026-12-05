@@ -1197,12 +1197,16 @@ mod tests {
         seamless_tiling: false,
         loras: false,
         max_loras: 0,
+        edit: false,
+        max_edit_images: 0,
     };
     const OPAQUE: ImageCapabilities = ImageCapabilities {
         transparency: false,
         seamless_tiling: false,
         loras: false,
         max_loras: 0,
+        edit: false,
+        max_edit_images: 0,
     };
 
     struct Stage {
