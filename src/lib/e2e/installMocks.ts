@@ -77,8 +77,6 @@ const TABLE: Record<string, Handler> = {
 	}),
 	core_external_tool_reply: none,
 	core_interaction_reply: none,
-	power_inhibit_release: none,
-	power_inhibit_acquire: none,
 	shell_platform_supported: () => true,
 	// The startup remote model check: read the fake LLM's own model list, as
 	// the Rust probe's OpenAI-compatible path does.

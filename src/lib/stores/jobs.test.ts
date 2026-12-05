@@ -345,41 +345,6 @@ describe('jobs store CRUD', () => {
 		expect(ok).toBe(false);
 	});
 
-	it('listDueJobs forwards nowMs and returns the rows', async () => {
-		const rows = [summary(1, 'A')];
-		vi.mocked(invoke).mockResolvedValueOnce(rows);
-		const { listDueJobs } = await import('#lib/stores/jobs.svelte.ts');
-		const result = await listDueJobs(12345);
-		expect(invoke).toHaveBeenCalledWith('db_list_due_jobs', { nowMs: 12345 });
-		expect(result).toEqual(rows);
-	});
-
-	it('listDueJobs returns [] on failure', async () => {
-		vi.mocked(invoke).mockRejectedValueOnce(new Error('db down'));
-		const { listDueJobs } = await import('#lib/stores/jobs.svelte.ts');
-		expect(await listDueJobs(0)).toEqual([]);
-	});
-
-	it('setJobNextDueAt forwards jobId + nextDueAt', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const { setJobNextDueAt } = await import('#lib/stores/jobs.svelte.ts');
-		await setJobNextDueAt(7, 99999);
-		expect(invoke).toHaveBeenCalledWith('db_set_job_next_due_at', {
-			jobId: 7,
-			nextDueAt: 99999
-		});
-	});
-
-	it('setJobNextDueAt passes null through', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const { setJobNextDueAt } = await import('#lib/stores/jobs.svelte.ts');
-		await setJobNextDueAt(7, null);
-		expect(invoke).toHaveBeenCalledWith('db_set_job_next_due_at', {
-			jobId: 7,
-			nextDueAt: null
-		});
-	});
-
 	it('duplicateJob copies config, model and steps as a manual job', async () => {
 		const original: JobWithSteps = {
 			...baseInput,
