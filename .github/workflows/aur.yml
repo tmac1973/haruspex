@@ -5,6 +5,10 @@ name: AUR
 # doesn't trigger it, and neither does a media-* pre-release. The
 # workflow_dispatch input republishes a tag by hand, e.g. after a PKGBUILD fix.
 #
+# A release older than the newest published one (a fix from release/0.2.x
+# after 0.3.0 is out, say) is skipped, so the package never goes backwards.
+# The workflow_dispatch input skips that check: naming a tag is deliberate.
+#
 # Needs the AUR_SSH_KEY secret: the private half of the SSH key on the AUR
 # account that maintains haruspex-bin.
 
@@ -47,10 +51,33 @@ jobs:
       - name: Install tools
         if: steps.key.outputs.set == 'true'
         run: pacman -Syu --noconfirm --needed git openssh jq
+      - name: Check the release is the newest
+        id: newest
+        if: steps.key.outputs.set == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          newest=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$REPO/releases?per_page=100" \
+            | jq -r '.[] | select(.draft | not) | select(.prerelease | not)
+                | .tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' \
+            | sort -V | tail -n1)
+          if [ "$newest" != "$TAG" ]; then
+            echo "::notice::$TAG is older than $newest; not publishing to the AUR."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
-        if: steps.key.outputs.set == 'true'
+        if: steps.newest.outputs.publish == 'true'
       - name: Publish
-        if: steps.key.outputs.set == 'true'
+        if: steps.newest.outputs.publish == 'true'
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
           GH_TOKEN: ${{ github.token }}
