@@ -84,7 +84,14 @@ describe('sendNotebookChat', () => {
 		expect(chat.messages.map((x) => x.content)).toEqual(['Earlier', 'What is booked?', 'Done.']);
 		expect(chat.busy).toBe(false);
 		expect(m.turn.mock.calls[0][0].sessionId).toBe(`notebook-${id}`);
-		expect(m.send).toHaveBeenCalledWith({ notebookId: id, content: 'What is booked?' });
+		expect(m.send).toHaveBeenCalledWith(
+			expect.objectContaining({ notebookId: id, content: 'What is booked?', remote: null })
+		);
+		// The window hosts its own tools for the turn, as it does for Chat's.
+		const hosted = m.send.mock.calls[0][0].desktop.hostedTools.map(
+			(t: { function: { name: string } }) => t.function.name
+		);
+		expect(hosted).toContain('propose_job');
 		// Core keeps the conversation; the window saves nothing of a turn that ran.
 		expect(m.stored.get(`notebook-${id}`)).toHaveLength(1);
 		expect(m.changed).toHaveBeenCalledWith(id);

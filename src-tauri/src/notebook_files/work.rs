@@ -14,21 +14,11 @@ pub fn root(app: &AppHandle) -> Result<PathBuf, String> {
     blob_cache::cache_dir(app, "notebook_work", "notebook work")
 }
 
-/// A notebook id as `new_id` makes them: short, lowercase hex. The
-/// path-traversal guard: nothing else is ever joined to the root.
-pub fn is_valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-/// The scratch folder for `id`, made if it is not there yet.
-pub fn dir_for(root: &Path, id: &str) -> Result<PathBuf, String> {
-    if !is_valid_id(id) {
-        return Err(format!("{id} is not a notebook id."));
-    }
-    let dir = root.join(id);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
-    Ok(dir)
-}
+/// The id guard and the folder for one notebook live in core, which works
+/// out a notebook chat turn's folder itself.
+pub use haruspex_core::chat::notebook::{
+    is_valid_notebook_id as is_valid_id, notebook_work_dir as dir_for,
+};
 
 /// Remove the scratch folders of notebooks that no longer exist (purged,
 /// or never there), and anything else in the root. Run at startup, after

@@ -68,9 +68,12 @@ pub async fn notebook_chat_send(
     external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     notebook_id: String,
     content: String,
+    desktop: Option<DesktopTurnOptions>,
+    remote: Option<bool>,
 ) -> Result<ChatTurnAck, String> {
-    let (external, _) = DesktopTurnOptions::for_turn(None, external.inner(), &window);
-    service.send_notebook_turn(&notebook_id, content, None, external)
+    let (external, host) = DesktopTurnOptions::for_turn(desktop, external.inner(), &window);
+    let remote = remote.unwrap_or(false);
+    service.send_notebook_turn(&notebook_id, content, None, external, host, remote)
 }
 
 #[tauri::command]

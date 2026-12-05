@@ -520,6 +520,10 @@ pub fn run() {
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
+                match notebook_files::work::root(app.handle()) {
+                    Ok(root) => core_arc.set_notebook_work_root(root),
+                    Err(e) => log::warn!("notebook work folder unavailable: {}", e),
+                }
                 core_arc.tools.set_command_host(std::sync::Arc::new(
                     host_tools::command_host::TauriCommandHost::new(
                         app.handle().clone(),

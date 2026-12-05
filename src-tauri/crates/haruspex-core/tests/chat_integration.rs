@@ -503,3 +503,122 @@ async fn deep_research_reads_sources_with_research_url_and_is_told_to() {
         .unwrap()
         .contains("use research_url (not fetch_url)"));
 }
+
+/// Start a notebook chat turn and wait for it to end; return every request
+/// the model was sent.
+async fn notebook_turn(
+    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
+    ui: impl FnOnce(&str) -> Value,
+) -> (Vec<Value>, String, std::path::PathBuf, tempfile::TempDir) {
+    let (base_url, recorded) = spawn_mock_llm(script).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("notebook_chat.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let scratch = dir.path().join("notebook_work");
+    core.set_notebook_work_root(scratch.clone());
+    let nb = core.db.notebook_create("Speakers", &[]).unwrap();
+    let card = haruspex_core::db::NewCard {
+        kind: "text".into(),
+        title: "Shortlist".into(),
+        body: "JBL Flip 6 and the Soundcore Motion 300".into(),
+        meta: "{}".into(),
+        rows: None,
+    };
+    core.db
+        .notebook_card_add(&nb.id, None, &card, "{}")
+        .unwrap();
+    use haruspex_core::settings::{put_section_value, SettingsSection};
+    put_section_value(&core.db, SettingsSection::Ui, &ui(&nb.id)).unwrap();
+    put_section_value(
+        &core.db,
+        SettingsSection::Inference,
+        &json!({ "customSystemPrompt": "Answer in French." }),
+    )
+    .unwrap();
+
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    let ack = svc
+        .send_notebook_turn(
+            &nb.id,
+            "What's in here?".into(),
+            None,
+            None,
+            Default::default(),
+            false,
+        )
+        .unwrap();
+    for _ in 0..250 {
+        while let Some(ev) = rx.try_recv() {
+            if matches!(ev.event, CoreEvent::TurnComplete { ref session_id, .. } if *session_id == ack.conversation_id)
+            {
+                let sent = recorded.lock().unwrap().clone();
+                return (sent, nb.id, scratch, dir);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the notebook turn never completed");
+}
+
+fn system_text(request: &Value) -> String {
+    request["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_notebook_turn_knows_its_notebook_works_in_its_scratch_folder_and_keeps_to_its_limit() {
+    let ui = |_: &str| json!({ "notebooks": { "chatMaxIterations": 3, "chatMaxIterationsEnabled": true } });
+    let (sent, id, scratch, _dir) = notebook_turn(
+        |i, _| sse_tool(&format!("c{i}"), "notebook_list", json!({})),
+        ui,
+    )
+    .await;
+
+    let system = system_text(&sent[0]);
+    assert!(
+        system.contains(&format!("notebook \"Speakers\" (id {id})")),
+        "{system}"
+    );
+    assert!(
+        system.contains("JBL Flip 6"),
+        "the outline is in the prompt"
+    );
+    assert!(system.contains("this notebook's scratch folder"));
+    assert!(
+        system.contains("Answer in French."),
+        "Settings' own instructions stay"
+    );
+    assert!(scratch.join(&id).is_dir(), "the scratch folder was made");
+    // Settings → Notebooks → Max steps (3): three tool steps, then the call
+    // that wraps up with no tools.
+    assert_eq!(sent.len(), 4);
+    assert!(offered_tools(&sent[3]).is_empty());
+}
+
+#[tokio::test]
+async fn a_notebook_turn_works_in_the_folder_picked_for_it() {
+    let picked = tempfile::tempdir().unwrap();
+    let path = picked.path().to_string_lossy().to_string();
+    let shown = path.clone();
+    let ui = move |id: &str| json!({ "notebooks": { "folders": { id: path } } });
+    let (sent, id, scratch, _dir) = notebook_turn(|_, _| sse_text("Two speakers."), ui).await;
+
+    let system = system_text(&sent[0]);
+    assert!(
+        system.contains("one the user picked for this notebook's chat"),
+        "{system}"
+    );
+    assert!(!system.contains("scratch folder"));
+    assert!(system.contains(&shown), "the turn is told its folder");
+    assert!(
+        !scratch.join(&id).exists(),
+        "no scratch folder when one was picked"
+    );
+}

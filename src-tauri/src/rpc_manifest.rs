@@ -543,6 +543,15 @@ pub struct ChatConversationIdArgs {
 pub struct NotebookChatSendArgs {
     pub notebook_id: String,
     pub content: String,
+    /// What only a Desktop window sends with its turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub desktop: Option<crate::webview_delegates::DesktopTurnOptions>,
+    /// Sent for a paired client (Remote control): the turn always gets a
+    /// step limit, since nobody at this computer is watching it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub remote: Option<bool>,
 }
 
 #[derive(Serialize, ts_rs::TS)]

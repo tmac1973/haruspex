@@ -1,9 +1,11 @@
 /**
  * Each notebook's own agent chat (the Notebooks tab's side panel). Its
  * conversation is an ordinary row, `notebook-<id>`, kept out of Chat's list.
- * `haruspex-core` runs its turns (`notebook_chat_send`), with the notebook's
- * outline in the prompt and the notebook tools loaded, so a turn keeps going
- * while you look at another tab.
+ * `haruspex-core` runs its turns (`notebook_chat_send`): it tells each one
+ * which notebook it is in and what that holds, gives it the folder picked for
+ * the notebook's chat or its scratch folder (`chatFolder.ts`), and holds it to
+ * Settings → Notebooks → Max steps. The window hosts its own tools for the
+ * turn, as Chat does, and the turn keeps going while you look at another tab.
  */
 import { callRpc } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -15,6 +17,10 @@ import {
 	registerSessionCheckpointHandler
 } from '#lib/agent/loop/checkpointGate.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
+import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { chatWorkingDir } from '#lib/notebooks/chatFolder.ts';
 import { emitNotebookChanged } from '#lib/stores/notebooks.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -105,6 +111,32 @@ export async function loadNotebookChat(notebookId: string): Promise<void> {
 	}
 }
 
+/** Set up the tools this window hosts for a notebook chat turn. */
+async function hostNotebookTurn(
+	conversationId: string,
+	notebookId: string,
+	messages: ChatMessage[]
+): Promise<HostedTurn> {
+	if (!isTauriRuntime()) return { desktop: null, end: () => {} };
+	const workingDir = await chatWorkingDir(notebookId);
+	const vision = resolveBackendDescriptor().vision;
+	return startHostedTurn(
+		conversationId,
+		{ messages, workingDir, visionSupported: vision, interactive: true, conversationId },
+		{
+			workingDir,
+			conversationId,
+			visionSupported: vision,
+			deepResearch: false,
+			filesWrittenThisTurn: new Set(),
+			shellMode: false,
+			codeMode: false,
+			codeAutoApprove: false,
+			interactive: true
+		}
+	);
+}
+
 /** Send a message in a notebook's chat and run the turn. */
 export async function sendNotebookChat(
 	notebookId: string,
@@ -130,12 +162,20 @@ export async function sendNotebookChat(
 		: registerSessionCheckpointHandler(conversationId, (event, withdrawn) =>
 				gateFor(notebookId).prompt(event, abort.signal, withdrawn)
 			);
+	let hosted: HostedTurn | null = null;
 	try {
+		hosted = await hostNotebookTurn(conversationId, notebookId, s.messages);
+		const desktop = hosted.desktop;
 		const streamed = await awaitCoreTurn({
 			sessionId: `notebook-${notebookId}`,
 			signal: abort.signal,
 			startTurn: async () => {
-				const ack = await rpc.notebook_chat_send({ notebookId, content: text });
+				const ack = await rpc.notebook_chat_send({
+					notebookId,
+					content: text,
+					desktop,
+					remote: opts?.remote ?? null
+				});
 				return ack.turnId;
 			},
 			cancelTurn: () => rpc.chat_cancel_turn({ conversationId: `notebook-${notebookId}` }),
@@ -158,6 +198,7 @@ export async function sendNotebookChat(
 		}
 		s.error = aborted ? null : errMessage(e);
 	} finally {
+		hosted?.end();
 		unregisterCheckpoint();
 		gates.get(notebookId)?.cancel();
 		s.checkpoint = null;

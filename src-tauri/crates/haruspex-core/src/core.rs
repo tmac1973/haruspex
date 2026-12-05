@@ -95,6 +95,7 @@ pub struct HaruspexCore {
     job_sound: Arc<RwLock<Option<Arc<dyn crate::job_media::JobSoundHost>>>>,
     job_media: Arc<RwLock<Option<Arc<dyn crate::job_media::JobMediaHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
+    notebook_work_root: Arc<RwLock<Option<PathBuf>>>,
 }
 
 impl HaruspexCore {
@@ -151,6 +152,7 @@ impl HaruspexCore {
             job_sound: Arc::new(RwLock::new(None)),
             job_media: Arc::new(RwLock::new(None)),
             model_judges: Arc::new(RwLock::new(None)),
+            notebook_work_root: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -256,6 +258,19 @@ impl HaruspexCore {
     /// The host's music and speech; `None` in a core with no host for them.
     pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
         self.job_sound.read().ok().and_then(|g| g.clone())
+    }
+
+    /// Where each notebook's scratch folder lives (`<root>/<notebook id>`):
+    /// the folder a notebook's chat works in when the user picked none.
+    pub fn set_notebook_work_root(&self, root: PathBuf) {
+        if let Ok(mut guard) = self.notebook_work_root.write() {
+            *guard = Some(root);
+        }
+    }
+
+    /// The notebook scratch folders' root; `None` in a core with no host for them.
+    pub fn notebook_work_root(&self) -> Option<PathBuf> {
+        self.notebook_work_root.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's video and audio commands, for a job that cuts and renders.
