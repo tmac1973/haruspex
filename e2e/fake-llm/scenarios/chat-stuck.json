@@ -1,0 +1,27 @@
+[
+	{
+		"match": { "lastUser": "end of the tool-calling budget" },
+		"reply": { "content": "Here is what the searches found so far." }
+	},
+	{
+		"match": { "lastUser": "keep searching" },
+		"reply": {
+			"tool_calls": [{ "name": "web_search", "arguments": { "query": "bronze liver" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "." },
+		"reply": {
+			"tool_calls": [{ "name": "web_search", "arguments": { "query": "bronze liver" } }]
+		}
+	},
+	{
+		"search": [
+			{
+				"title": "Liver of Piacenza",
+				"url": "https://example.com/piacenza-liver",
+				"content": "The bronze liver of Piacenza."
+			}
+		]
+	}
+]

@@ -6,7 +6,8 @@ import {
 	byText,
 	textShown,
 	FAKE_LLM,
-	llmRequests
+	llmRequests,
+	role
 } from '../helpers.mjs';
 
 /** Chat turns run in haruspex-core, against the fake LLM. */
@@ -37,5 +38,19 @@ describe('chat in the real app', () => {
 		const tool = requests[1]?.messages.at(-1);
 		expect(tool?.role).toBe('tool');
 		expect(String(tool?.content)).toContain('example.com/piacenza-liver');
+	});
+
+	it('marks an answer core stopped early, with Continue', async () => {
+		// The model asks for the same search again and again.
+		await useScenario('chat-stuck');
+		await seed({ ...REMOTE, searchProvider: 'searxng', searxngUrl: FAKE_LLM });
+		await sendChat('keep searching for the bronze liver');
+
+		// Core pauses when it sees the repeats; wrapping up ends the turn with
+		// an answer, which says the turn was stopped.
+		await (await role('button', 'Wrap up now', 'exact', 30_000)).click();
+		await textShown('Here is what the searches found so far.', 30_000);
+		await textShown('Stopped early');
+		await role('button', 'Continue');
 	});
 });

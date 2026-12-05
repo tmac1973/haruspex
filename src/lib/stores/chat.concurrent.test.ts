@@ -284,6 +284,54 @@ describe('concurrent chat conversations', () => {
 		expect(chat.getRun(a).busy).toBe(false);
 	});
 
+	it('marks an answer core stopped at the turn limit, and holds notices until Continue', async () => {
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options: CoreChatTurnArgs) => {
+			const text = `answer in ${options.conversationId}`;
+			options.onDelta(text);
+			options.onComplete?.('max_iterations');
+			return text;
+		});
+		const chat = await setup();
+		await chat.initChatStore();
+
+		const a = chat.createConversation();
+		await chat.sendMessage('first');
+		const conv = () => chat.getConversations().find((c) => c.id === a)!;
+		expect(conv().messageStops[1]).toBe('max_iterations');
+
+		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
+		await new Promise((r) => setTimeout(r, 0));
+		await settle();
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
+
+		// Continue runs a turn of its own; the notice follows it.
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options: CoreChatTurnArgs) => {
+			options.onDelta('done');
+			options.onComplete?.(null);
+			return 'done';
+		});
+		await chat.continueTurn(a);
+		await new Promise((r) => setTimeout(r, 0));
+		await settle();
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(3);
+		expect(conv().messageStops[3]).toBeUndefined();
+		expect(conv().messages.map((m) => m.content)).toContain('Video render finished: /tmp/a.mp4.');
+	});
+
+	it('marks an answer core stopped early as such', async () => {
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options: CoreChatTurnArgs) => {
+			options.onDelta('partial');
+			options.onComplete?.('stuck: repeated web_search 3 times');
+			return 'partial';
+		});
+		const chat = await setup();
+		const a = chat.createConversation();
+		await chat.sendMessage('first');
+		expect(chat.getConversations().find((c) => c.id === a)!.messageStops[1]).toBe('forced_stop');
+	});
+
 	it('does not mark unread a conversation shown on the Remote control page', async () => {
 		const { finish } = await heldTurns();
 		const chat = await setup();
