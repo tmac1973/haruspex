@@ -7,13 +7,18 @@
 //! 3. `storyboard.json` is written and the clips are joined into
 //!    `sequence.mp4`. A run that produced no video fails.
 
+pub mod continue_clip;
 pub mod continue_prompt;
 pub mod estimate;
+pub mod generate;
+pub mod keyframes;
 pub mod parse;
 pub mod plan;
 pub mod progress;
 pub mod speaking;
 pub mod spec;
+pub mod speech;
+pub mod stage_error;
 #[cfg(test)]
 mod test_specs;
 pub mod validate;
