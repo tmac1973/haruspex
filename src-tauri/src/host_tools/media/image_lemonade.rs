@@ -10,11 +10,12 @@ use std::collections::HashSet;
 
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_images::{ImageCapabilities, SamplerSettings};
 use serde_json::{json, Value};
 
 use super::image::{
-    could_not_start, extras_block, seen_notes, start_for, stoppable, Entry, Env, Family, ImageArgs,
-    Made, Miss, MAX_EXTRAS_CHARS, NON_COMMERCIAL, SECTION,
+    could_not_start, extras_block, family_sampler, seen_notes, start_for, stoppable, Drawn, Entry,
+    Env, Family, ImageArgs, Made, Miss, Resolved, MAX_EXTRAS_CHARS, NON_COMMERCIAL, SECTION,
 };
 use super::music::{error_body, Server};
 use crate::comfy::{ComfyCall, ComfyError};
@@ -38,6 +39,10 @@ const GENERATE_TIMEOUT_MS: u64 = 900_000;
 const EMPTY_RESULT: &str = "generate_image returned no results";
 const EMPTY_RESULT_ATTEMPTS: u32 = 3;
 pub const EMPTY_RESULT_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Said of every tiling request: the seam pass's start image is too large to
+/// ride in the prompt, the only way to hand Lemonade one (`NO_TILING`).
+const NO_TILING: &str = "Lemonade cannot make tiling textures, so the edges may not wrap.";
 
 /// Said when Ming's transparent start came back opaque.
 const TRANSPARENCY_LOST: &str = "Lemonade returned it with a solid background although a transparent one was asked for, so the server may no longer read the settings Haruspex sends. The bundled engine and ComfyUI can make it transparent.";
@@ -145,6 +150,7 @@ pub fn read_server(health: &Value, system_info: &Value, models: &Value) -> Serve
 /// A failed call: a server that is gone is passed over, a request it refused
 /// is not, unless it could not start the model.
 fn miss_of(e: ComfyError, path: &str) -> Miss {
+    let kind = Miss::kind_of(&e);
     match e {
         ComfyError::Cancelled => Miss::stop("Cancelled."),
         ComfyError::Unreachable { message } => Miss::pass(message),
@@ -156,9 +162,10 @@ fn miss_of(e: ComfyError, path: &str) -> Miss {
             Miss {
                 pass_over: could_not_start(&message),
                 message,
+                kind,
             }
         }
-        other => Miss::stop(other.to_string()),
+        other => Miss::stop(other.to_string()).of_kind(kind),
     }
 }
 
@@ -192,16 +199,48 @@ async fn server_state(server: &Server, cancel: &CancellationToken) -> Result<Ser
     Ok(read_server(&health?, &system_info?, &models?))
 }
 
+/// What a Lemonade entry can do (`capabilities()`): both families draw
+/// transparent pictures, neither tiles here, and LoRAs are not offered.
+pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
+    ImageCapabilities {
+        transparency: matches!(entry.model.trim(), "ming" | "qwen21"),
+        seamless_tiling: false,
+        loras: false,
+        max_loras: 0,
+    }
+}
+
 /// The request for one picture (`buildGeneration`).
+#[cfg(test)]
 pub fn generation_body(
     model: &str,
     family: Family,
     prompt: &str,
     seed: u64,
+    size: (u32, u32),
+    clear_start: Option<&str>,
+) -> Result<Value, String> {
+    let sampler = family_sampler(family);
+    generation_body_with(model, prompt, "", &sampler, seed, size, clear_start)
+}
+
+/// [`generation_body`] with a job's negative prompt and sampler.
+pub fn generation_body_with(
+    model: &str,
+    prompt: &str,
+    negative_prompt: &str,
+    sampler: &SamplerSettings,
+    seed: u64,
     (width, height): (u32, u32),
     clear_start: Option<&str>,
 ) -> Result<Value, String> {
-    let block = extras_block(seed, (width, height), Some(family), clear_start);
+    let block = extras_block(
+        seed,
+        (width, height),
+        negative_prompt,
+        Some(sampler),
+        clear_start,
+    );
     if block.len() > MAX_EXTRAS_CHARS {
         return Err(format!(
             "This request is too large for Lemonade ({} characters of parameters; sd-server fails above about {MAX_EXTRAS_CHARS}).",
@@ -288,6 +327,7 @@ async fn refresh_options(
 }
 
 /// Draw on one entry's Lemonade server.
+#[cfg(test)]
 pub async fn draw_on(
     entry: &Entry,
     server: &Server,
@@ -296,6 +336,22 @@ pub async fn draw_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Made, Miss> {
+    draw_drawn(entry, server, args, seed, cancel, env)
+        .await
+        .map(|drawn| drawn.made)
+}
+
+/// [`draw_on`], with what it resolved (`generateWith`): the request's
+/// sampler or the family's, no LoRAs, `NO_TILING` for a seamless request,
+/// and `TRANSPARENCY_LOST` when Ming's clear start came back opaque.
+pub async fn draw_drawn(
+    entry: &Entry,
+    server: &Server,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Drawn, Miss> {
     // What a probe does in the window: a server that is not there, or that
     // has not got the model, is one to pass over.
     if server.base_url.is_empty() {
@@ -313,11 +369,25 @@ pub async fn draw_on(
         refresh_options(server, &model, &state, loaded, cancel, env).await?;
     }
 
-    // Both families draw transparent pictures.
-    let (prompt, canvas) = start_for(family, args, args.transparent).map_err(Miss::stop)?;
+    // Both families draw transparent pictures. A tiling texture is opaque by
+    // nature; asked for both, it would tile (`transparentStart`).
+    let transparent = args.transparent && !args.seamless;
+    let (prompt, canvas) = start_for(family, args, transparent).map_err(Miss::stop)?;
     let size = (args.width, args.height);
-    let body = generation_body(&model.name, family, &prompt, seed, size, canvas.as_deref())
-        .map_err(Miss::stop)?;
+    let sampler = args
+        .sampler
+        .clone()
+        .unwrap_or_else(|| family_sampler(family));
+    let body = generation_body_with(
+        &model.name,
+        &prompt,
+        &args.negative_prompt,
+        &sampler,
+        seed,
+        size,
+        canvas.as_deref(),
+    )
+    .map_err(Miss::stop)?;
 
     let mut attempt = 1;
     let answer = loop {
@@ -348,20 +418,28 @@ pub async fn draw_on(
     let lost = canvas.is_some()
         && haruspex_core::image_ops::ops::image_transparent_fraction(bytes.clone())
             .is_ok_and(|clear| clear <= 0.0);
-    let mut notes = seen_notes(&bytes, args.transparent && !lost);
+    let mut notes = seen_notes(&bytes, transparent && !lost);
     if lost {
         notes.push(TRANSPARENCY_LOST.to_string());
     }
     if family == Family::Qwen21 {
         notes.push(NON_COMMERCIAL.to_string());
     }
-    Ok(Made {
-        bytes,
-        seed,
-        model: model.id,
-        served_by: served_by(server),
-        notes,
-        cost_usd: None,
+    Ok(Drawn {
+        made: Made {
+            bytes,
+            seed,
+            model: model.id,
+            served_by: served_by(server),
+            notes,
+            cost_usd: None,
+        },
+        resolved: Resolved {
+            sampler,
+            loras: Vec::new(),
+            seam_failed: args.seamless.then(|| NO_TILING.to_string()),
+            transparency_failed: lost.then(|| TRANSPARENCY_LOST.to_string()),
+        },
     })
 }
 

@@ -6,6 +6,18 @@
 //! 3. `assets_manifest.json` records what was asked for and what came back.
 //!
 //! A run that generated no image fails.
+//!
+//! The modules below are the pure parts of the TypeScript job, ported one by
+//! one for the stages to build on.
+
+pub mod config;
+pub mod guards;
+pub mod native_edge;
+pub mod prompt_budget;
+pub mod prompts;
+pub mod request;
+pub mod sheets;
+pub mod spec;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

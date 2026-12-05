@@ -833,7 +833,7 @@ const ID_RULE: &str = "the id must start with a letter and use only lowercase le
                        digits and underscores (2-48 characters).";
 
 /// Absolute, drive-lettered, or climbing out of the working directory.
-fn escapes_workdir(p: &str) -> bool {
+pub fn escapes_workdir(p: &str) -> bool {
     let n = p.replace('\\', "/");
     let b = n.as_bytes();
     n.starts_with('/')

@@ -14,14 +14,15 @@
 use std::time::Duration;
 
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind};
 use serde_json::{json, Value};
 
 use super::comfy_graph::{
-    build_graph, custom_template, family_of, model_problem, needs_companions, read_history,
-    resolve_companions, select_template, template_problem, templates_for, ComfyLister, Draw,
-    OutputImage, Template,
+    build_graph_with, custom_template, family_of, model_problem, needs_companions, read_history,
+    resolve_companions, select_template, template_problem, templates_for, Choice, ComfyLister,
+    Draw, Family, OutputImage, Template,
 };
-use super::image::{seen_notes, Entry, Env, ImageArgs, Made, Miss, SECTION};
+use super::image::{seen_notes, Drawn, Entry, Env, ImageArgs, Made, Miss, Resolved, SECTION};
 use super::music::Server;
 use crate::comfy::{ComfyCall, ComfyError};
 
@@ -49,13 +50,14 @@ fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> Comfy
 /// A failed call as the window says it (`rejectionMessage`); a server that
 /// isn't there is passed over, anything else stops.
 fn miss_of(e: ComfyError, path: &str) -> Miss {
+    let kind = Miss::kind_of(&e);
     match e {
         ComfyError::Cancelled => Miss::stop("Cancelled."),
         ComfyError::Unreachable { message } => Miss::pass(message),
         ComfyError::Rejected { status, body } => {
             Miss::stop(super::comfy_graph::rejection_message(path, status, &body))
         }
-        other => Miss::stop(other.to_string()),
+        other => Miss::stop(other.to_string()).of_kind(kind),
     }
 }
 
@@ -74,7 +76,12 @@ impl ComfyLister for Lister<'_> {
 /// The workflows this entry draws with: the user's own when both its files
 /// are set, else the family's (`activeTemplates`).
 fn active_templates(entry: &Entry) -> Result<Vec<Template>, String> {
-    let family = family_of(entry.model.trim());
+    active_templates_in(entry, family_of(entry.model.trim()))
+}
+
+/// [`active_templates`] for a model of `family`, which a job may name in
+/// place of the entry's own.
+fn active_templates_in(entry: &Entry, family: Family) -> Result<Vec<Template>, String> {
     let (graph_path, map_path) = (entry.workflow_path.trim(), entry.field_map_path.trim());
     match (graph_path.is_empty(), map_path.is_empty()) {
         (true, true) => return Ok(templates_for(family)),
@@ -203,7 +210,8 @@ async fn run(
             return Err(Miss::stop(format!(
                 "The image backend did not finish within {}s.",
                 GENERATION_TIMEOUT.as_secs()
-            )));
+            ))
+            .of_kind(ImageErrorKind::Timeout));
         }
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -244,7 +252,30 @@ fn served_by(server: &Server) -> String {
     }
 }
 
+/// What `entry` can do, from its workflows (`capabilitiesOf`): LoRAs only
+/// where a workflow has slots for them. Editing and upscaling, which ask the
+/// server, are not here: a job does neither. Nothing, when its workflow
+/// can't be read.
+pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
+    let Ok(templates) = active_templates(entry) else {
+        return ImageCapabilities::default();
+    };
+    let slots = templates
+        .iter()
+        .map(Template::lora_slots)
+        .max()
+        .unwrap_or(0);
+    let slots = u32::try_from(slots).unwrap_or(u32::MAX);
+    ImageCapabilities {
+        transparency: templates.iter().any(Template::supports_transparent),
+        seamless_tiling: templates.iter().any(Template::supports_seamless),
+        loras: slots > 0,
+        max_loras: slots,
+    }
+}
+
 /// Draw on `entry`'s ComfyUI server with its model family's workflow.
+#[cfg(test)]
 pub async fn draw_on(
     entry: &Entry,
     server: &Server,
@@ -253,9 +284,30 @@ pub async fn draw_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Made, Miss> {
-    let templates = ready(entry, server).await?;
-    let model = entry.model.trim();
+    draw_drawn(entry, server, args, seed, cancel, env)
+        .await
+        .map(|drawn| drawn.made)
+}
+
+/// [`draw_on`], with what it resolved (`prepare`): the checkpoint the
+/// request names or the entry's, the request's sampler or the workflow's,
+/// and as many of its LoRAs as the workflow has slots for.
+pub async fn draw_drawn(
+    entry: &Entry,
+    server: &Server,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Drawn, Miss> {
+    ready(entry, server).await?;
+    let model = if args.checkpoint.trim().is_empty() {
+        entry.model.trim()
+    } else {
+        args.checkpoint.trim()
+    };
     let family = family_of(model);
+    let templates = active_templates_in(entry, family).map_err(Miss::pass)?;
 
     let mut notes = Vec::new();
     let can_be_transparent = templates.iter().any(Template::supports_transparent);
@@ -265,8 +317,15 @@ pub async fn draw_on(
             "This model cannot make transparent images, so the background is solid.".to_string(),
         );
     }
-    let template = select_template(&templates, transparent, false)
-        .ok_or_else(|| Miss::pass(format!("No workflow draws with this model — {SECTION}.")))?;
+    let template = select_template(&templates, transparent, args.seamless).ok_or_else(|| {
+        Miss::pass(format!("No workflow draws with this model — {SECTION}."))
+            .of_kind(ImageErrorKind::Unconfigured)
+    })?;
+    let sampler = args
+        .sampler
+        .clone()
+        .unwrap_or_else(|| template.default_sampler());
+    let loras = &args.loras[..args.loras.len().min(template.lora_slots())];
     let companions = if needs_companions(template) {
         Some(
             resolve_companions(&Lister(server), family, model)
@@ -280,18 +339,23 @@ pub async fn draw_on(
     let client_id = uuid::Uuid::new_v4().to_string();
     let draw = Draw {
         prompt: &args.prompt,
-        negative_prompt: "",
+        negative_prompt: &args.negative_prompt,
         seed,
         width: args.width,
         height: args.height,
         transparent,
     };
-    let graph = build_graph(
+    let choice = Choice {
+        sampler: Some(&sampler),
+        loras,
+    };
+    let graph = build_graph_with(
         template,
         &draw,
         model,
         companions.as_ref(),
         &format!("haruspex/{client_id}"),
+        choice,
     )
     .map_err(Miss::stop)?;
     // ComfyUI is asked half as often as a toolchest job: a picture there
@@ -310,13 +374,21 @@ pub async fn draw_on(
     if family.non_commercial() {
         notes.push(super::image::NON_COMMERCIAL.to_string());
     }
-    Ok(Made {
-        bytes,
-        seed,
-        model: model.to_string(),
-        served_by: served_by(server),
-        notes,
-        cost_usd: None,
+    Ok(Drawn {
+        made: Made {
+            bytes,
+            seed,
+            model: model.to_string(),
+            served_by: served_by(server),
+            notes,
+            cost_usd: None,
+        },
+        resolved: Resolved {
+            sampler,
+            loras: loras.to_vec(),
+            seam_failed: None,
+            transparency_failed: None,
+        },
     })
 }
 
@@ -627,6 +699,169 @@ mod tests {
             .unwrap_err();
         assert!(missing.pass_over, "{}", missing.message);
         assert!(seen.lock().unwrap().prompts.is_empty());
+    }
+
+    /// Draw `args` with an SD checkpoint, whose workflows have two LoRA slots;
+    /// the graph sent, and what was resolved.
+    async fn draw_sd(args: &ImageArgs) -> (Value, Drawn) {
+        let seen: Shared = Arc::new(Mutex::new(Seen::default()));
+        let base = server(seen.clone()).await;
+        let server = Server {
+            base_url: base,
+            api_key: String::new(),
+        };
+        let drawn = draw_drawn(
+            &entry("sd15.safetensors"),
+            &server,
+            args,
+            42,
+            &CancellationToken::new(),
+            &env(),
+        )
+        .await
+        .unwrap();
+        let graph = seen.lock().unwrap().prompts[0]["prompt"].clone();
+        (graph, drawn)
+    }
+
+    #[tokio::test]
+    async fn a_job_s_negative_prompt_sampler_and_loras_reach_the_graph() {
+        use haruspex_core::job_images::{LoraRef, SamplerSettings};
+        let lora = |name: &str| LoraRef {
+            name: name.into(),
+            strength: 0.5,
+        };
+        let sampler = SamplerSettings {
+            name: "dpmpp_2m".into(),
+            steps: 20,
+            cfg: 5.5,
+        };
+        let job = ImageArgs {
+            negative_prompt: "blurry, text".into(),
+            sampler: Some(sampler.clone()),
+            // One more than the workflow has slots for.
+            loras: vec![lora("a.safetensors"), lora("b.safetensors"), lora("c")],
+            ..args(false)
+        };
+        let (graph, drawn) = draw_sd(&job).await;
+        assert_eq!(graph["5"]["inputs"]["text"], "blurry, text");
+        assert_eq!(graph["7"]["inputs"]["sampler_name"], "dpmpp_2m");
+        assert_eq!(graph["7"]["inputs"]["steps"], 20);
+        assert_eq!(graph["7"]["inputs"]["cfg"], 5.5);
+        assert_eq!(graph["2"]["inputs"]["lora_name"], "a.safetensors");
+        assert_eq!(graph["3"]["inputs"]["lora_name"], "b.safetensors");
+        assert_eq!(graph["3"]["inputs"]["strength_clip"], 0.5);
+        assert_eq!(drawn.resolved.sampler, sampler);
+        assert_eq!(
+            drawn.resolved.loras,
+            [lora("a.safetensors"), lora("b.safetensors")]
+        );
+
+        // One LoRA: the second slot goes, and the chain ends at the first.
+        let one = ImageArgs {
+            loras: vec![lora("a.safetensors")],
+            ..args(false)
+        };
+        let (graph, drawn) = draw_sd(&one).await;
+        assert!(graph.get("3").is_none());
+        assert_eq!(graph["2"]["inputs"]["lora_name"], "a.safetensors");
+        assert!(!serde_json::to_string(&graph).unwrap().contains("[\"3\","));
+        // No sampler asked for: the workflow's own, as it ran.
+        assert_eq!(drawn.resolved.sampler.name, "euler_ancestral");
+        assert_eq!(drawn.resolved.sampler.steps, 28);
+    }
+
+    #[tokio::test]
+    async fn a_seamless_request_draws_with_the_seamless_workflow() {
+        let job = ImageArgs {
+            seamless: true,
+            ..args(false)
+        };
+        let (graph, drawn) = draw_sd(&job).await;
+        assert_eq!(graph["8"]["class_type"], "CircularVAEDecode");
+        assert_eq!(graph["11"]["class_type"], "SeamlessTile");
+        assert_eq!(drawn.resolved.seam_failed, None);
+        let (plain, _) = draw_sd(&args(false)).await;
+        assert_eq!(plain["8"]["class_type"], "VAEDecode");
+    }
+
+    #[tokio::test]
+    async fn the_generate_image_tool_sends_no_negative_prompt_and_no_loras() {
+        let (graph, drawn) = draw_sd(&args(false)).await;
+        // The workflow's own empty negative, untouched.
+        assert_eq!(graph["5"]["inputs"]["text"], "");
+        assert!(graph.get("2").is_none() && graph.get("3").is_none());
+        assert_eq!(graph["7"]["inputs"]["sampler_name"], "euler_ancestral");
+        assert!(drawn.resolved.loras.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_job_s_checkpoint_draws_in_place_of_the_entry_s() {
+        let seen: Shared = Arc::new(Mutex::new(Seen::default()));
+        let base = server(seen.clone()).await;
+        let server = Server {
+            base_url: base,
+            api_key: String::new(),
+        };
+        let job = ImageArgs {
+            checkpoint: "sd15.safetensors".into(),
+            ..args(false)
+        };
+        // The entry is Ming; the request names an SD checkpoint.
+        let drawn = draw_drawn(
+            &entry(MING),
+            &server,
+            &job,
+            1,
+            &CancellationToken::new(),
+            &env(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(drawn.made.model, "sd15.safetensors");
+        let graph = seen.lock().unwrap().prompts[0]["prompt"].clone();
+        assert_eq!(graph["1"]["inputs"]["ckpt_name"], "sd15.safetensors");
+    }
+
+    #[test]
+    fn capabilities_come_from_the_workflows() {
+        let sd = capabilities_of(&entry("sd15.safetensors"));
+        assert_eq!((sd.transparency, sd.seamless_tiling), (false, true));
+        assert_eq!((sd.loras, sd.max_loras), (true, 2));
+        // A half-set custom workflow can't be read: nothing.
+        let half = Entry {
+            workflow_path: "/tmp/wf.json".into(),
+            ..entry(MING)
+        };
+        assert_eq!(capabilities_of(&half), ImageCapabilities::default());
+    }
+
+    #[tokio::test]
+    async fn a_run_past_its_time_is_a_timeout_and_a_missing_server_unreachable() {
+        let miss = miss_of(
+            ComfyError::Timeout {
+                message: "slow".into(),
+            },
+            "/prompt",
+        );
+        assert_eq!(
+            (miss.kind, miss.pass_over),
+            (ImageErrorKind::Timeout, false)
+        );
+        let gone = miss_of(
+            ComfyError::Unreachable {
+                message: "refused".into(),
+            },
+            "/prompt",
+        );
+        assert_eq!(
+            (gone.kind, gone.pass_over),
+            (ImageErrorKind::Unreachable, true)
+        );
+        assert_eq!(
+            miss_of(ComfyError::Cancelled, "/prompt").kind,
+            ImageErrorKind::Cancelled
+        );
     }
 
     #[test]

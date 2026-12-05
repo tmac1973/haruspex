@@ -15,6 +15,10 @@
 //! listed there is not offered without a window, and a call to it says the
 //! window is needed. Editing and upscaling pictures, the other image
 //! backends and video are not here: see `docs/guide/tray.md`.
+//!
+//! The same image backends draw a job's pictures in the core
+//! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
+//! LoRAs and seamless textures.
 
 pub mod comfy_graph;
 pub mod image;
@@ -22,6 +26,7 @@ pub mod image_comfy;
 pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
+pub mod job_images;
 pub mod music;
 pub mod speech;
 

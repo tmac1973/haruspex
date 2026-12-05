@@ -11,9 +11,10 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, SamplerSettings};
 use serde_json::{json, Map, Value};
 
-use super::image::{seen_notes, Entry, Env, ImageArgs, Made, Miss, SECTION};
+use super::image::{seen_notes, Drawn, Entry, Env, ImageArgs, Made, Miss, Resolved, SECTION};
 
 /// The image backend this module speaks to.
 pub const OPENROUTER: &str = "openrouter";
@@ -25,6 +26,8 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a model list is kept before it is asked for again.
 const LIST_TTL: Duration = Duration::from_secs(60 * 60);
 const SEED_LIMIT: u64 = 1 << 31;
+/// Said of every tiling request (`NO_TILING`).
+const NO_TILING: &str = "OpenRouter cannot make tiling textures, so the edges may not wrap.";
 pub const TRANSPARENCY_LOST: &str =
     "OpenRouter returned it with a solid background although a transparent one was asked for.";
 
@@ -296,7 +299,7 @@ async fn json_of(
     let sent = async {
         let res = req.send().await.map_err(|e| {
             if e.is_timeout() {
-                Miss::pass("OpenRouter did not answer in time.")
+                Miss::pass("OpenRouter did not answer in time.").of_kind(ImageErrorKind::Timeout)
             } else {
                 Miss::pass(format!("Could not reach OpenRouter: {e}"))
             }
@@ -362,7 +365,23 @@ pub fn format_usd(n: f64) -> String {
     format!("${rounded:.*}", places.max(2))
 }
 
+/// What `entry`'s model can do, from the model list (`capabilitiesOf`):
+/// transparency when it lists a transparent background; never tiling or
+/// LoRAs. Nothing, when the list can't be had or no longer has the model.
+pub async fn capabilities_of(entry: &Entry, env: &Env) -> ImageCapabilities {
+    let id = entry.model.trim();
+    let models = image_models(env, &CancellationToken::new()).await;
+    let model = models.ok().and_then(|m| m.into_iter().find(|m| m.id == id));
+    ImageCapabilities {
+        transparency: model.is_some_and(|m| m.transparency()),
+        seamless_tiling: false,
+        loras: false,
+        max_loras: 0,
+    }
+}
+
 /// Draw on `entry`'s OpenRouter model.
+#[cfg(test)]
 pub async fn draw_on(
     entry: &Entry,
     args: &ImageArgs,
@@ -370,6 +389,22 @@ pub async fn draw_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Made, Miss> {
+    draw_drawn(entry, args, seed, cancel, env)
+        .await
+        .map(|drawn| drawn.made)
+}
+
+/// [`draw_on`], with what it resolved (`generateWith`): the providers' own
+/// sampler, which they don't say, no LoRAs, `NO_TILING` for a seamless
+/// request, and `TRANSPARENCY_LOST` when the alpha asked for didn't come.
+/// OpenRouter takes no negative prompt.
+pub async fn draw_drawn(
+    entry: &Entry,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Drawn, Miss> {
     let id = entry.model.trim();
     if id.is_empty() {
         return Err(Miss::pass(format!(
@@ -432,13 +467,26 @@ pub async fn draw_on(
     if lost {
         notes.push(TRANSPARENCY_LOST.to_string());
     }
-    Ok(Made {
-        bytes,
-        seed,
-        model: model.id,
-        served_by: "OpenRouter".to_string(),
-        notes,
-        cost_usd: cost_of(&payload),
+    Ok(Drawn {
+        made: Made {
+            bytes,
+            seed,
+            model: model.id,
+            served_by: "OpenRouter".to_string(),
+            notes,
+            cost_usd: cost_of(&payload),
+        },
+        resolved: Resolved {
+            // `PROVIDER_SAMPLER`: OpenRouter's providers don't say theirs.
+            sampler: SamplerSettings {
+                name: "provider".to_string(),
+                steps: 0,
+                cfg: 0.0,
+            },
+            loras: Vec::new(),
+            seam_failed: args.seamless.then(|| NO_TILING.to_string()),
+            transparency_failed: lost.then(|| TRANSPARENCY_LOST.to_string()),
+        },
     })
 }
 
