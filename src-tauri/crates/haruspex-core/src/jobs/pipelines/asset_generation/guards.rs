@@ -3,8 +3,9 @@
 //!
 //! Shared by the single-image loop and the sheet loop, so the two cannot
 //! disagree about what is worth a retry or what leaves the working folder.
-//! `keepBest` is not here: it writes a file, so it belongs with the stage
-//! that does the writing.
+//! Both write their files through [`write_in_workdir`].
+
+use std::path::Path;
 
 use crate::job_images::{ImageError, ImageErrorKind};
 
@@ -22,9 +23,61 @@ pub fn is_cancellation(e: &ImageError) -> bool {
     e.kind == ImageErrorKind::Cancelled
 }
 
+/// Write `bytes` to `rel` in `workdir`, making the folders it needs. Refuses
+/// a path that leaves the working folder.
+pub async fn write_in_workdir(workdir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    if escapes_workdir(rel) {
+        return Err(format!(
+            "The output path {rel} escapes the working directory."
+        ));
+    }
+    let path = workdir.join(rel);
+    let failed = |e: std::io::Error| format!("Could not write {rel}: {e}");
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent).await.map_err(failed)?;
+    }
+    tokio::fs::write(&path, bytes).await.map_err(failed)
+}
+
+/// Write an entry's best rejected attempt to its `out` path, so the code
+/// built on the set has a file to load. False when there was nothing to
+/// write or the write failed: the entry is then simply missing, as before.
+pub async fn keep_best(workdir: &Path, out: &str, bytes: Option<&[u8]>) -> bool {
+    let Some(bytes) = bytes else {
+        return false;
+    };
+    write_in_workdir(workdir, out, bytes).await.is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn keep_best_writes_the_bytes_it_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(keep_best(dir.path(), "out/a.png", Some(&[1, 2])).await);
+        assert_eq!(std::fs::read(dir.path().join("out/a.png")).unwrap(), [1, 2]);
+    }
+
+    #[tokio::test]
+    async fn keep_best_says_false_with_nothing_to_write_or_a_failed_write() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!keep_best(dir.path(), "out/a.png", None).await);
+        assert!(!dir.path().join("out").exists());
+        // A file where the folder should be: the write cannot happen.
+        std::fs::write(dir.path().join("out"), b"x").unwrap();
+        assert!(!keep_best(dir.path(), "out/a.png", Some(&[1])).await);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_written_outside_the_working_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = write_in_workdir(dir.path(), "../x.png", &[1])
+            .await
+            .unwrap_err();
+        assert!(e.contains("escapes"));
+    }
 
     #[test]
     fn only_unreachable_and_timeout_are_worth_a_retry() {

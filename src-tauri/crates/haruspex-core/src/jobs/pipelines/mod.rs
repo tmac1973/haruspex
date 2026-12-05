@@ -389,7 +389,9 @@ impl PipelineContext {
         }
     }
 
-    fn turn_config(&self, step_tag: &str) -> AgentTurnConfig {
+    /// The config every turn of this run starts from: the job's model,
+    /// working folder, reasoning, sampling and response cap.
+    pub(crate) fn turn_config(&self, step_tag: &str) -> AgentTurnConfig {
         let mut cfg = AgentTurnConfig::new(
             format!("job-{}-run-{}", self.job.id, self.run_id),
             format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),

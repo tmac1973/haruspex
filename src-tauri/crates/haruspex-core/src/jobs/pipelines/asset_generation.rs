@@ -10,14 +10,25 @@
 //! The modules below are the pure parts of the TypeScript job, ported one by
 //! one for the stages to build on.
 
+pub mod anchor;
+pub mod code_texture;
 pub mod config;
+pub mod deps;
+pub mod gate;
+pub mod generate;
+pub mod ground;
 pub mod guards;
 pub mod native_edge;
 pub mod prompt_budget;
 pub mod prompts;
+pub mod recipes;
 pub mod request;
+pub mod sheet_loop;
 pub mod sheets;
 pub mod spec;
+pub mod tools;
+pub mod transitions;
+pub mod types;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
