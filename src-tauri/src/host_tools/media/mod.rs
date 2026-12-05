@@ -1,4 +1,4 @@
-//! Making speech, music and pictures with no window open.
+//! Making speech, music, pictures and clips with no window open.
 //!
 //! The generation tools belong to the Desktop window, which holds the image
 //! and video backends, the progress cards and the dialogs. While a window is
@@ -8,17 +8,20 @@
 //!
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
-//! - `generate_image`, on a llama-toolchest server's image models or a
-//!   Lemonade server's.
+//! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
+//!   OpenRouter and ComfyUI;
+//! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Editing and upscaling pictures, the other image
-//! backends and video are not here: see `docs/guide/tray.md`.
+//! window is needed. Editing and upscaling pictures, and upscaling clips,
+//! are not here: see `docs/guide/tray.md`.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
-//! LoRAs and seamless textures.
+//! LoRAs and seamless textures. The video router makes a job's clips there
+//! too ([`job_video`]), with what a job adds: keeping a clip on the server
+//! and continuing it.
 
 pub mod comfy_graph;
 pub mod image;
@@ -27,8 +30,13 @@ pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
 pub mod job_images;
+pub mod job_video;
 pub mod music;
 pub mod speech;
+pub mod video;
+pub mod video_comfy;
+pub mod video_openrouter;
+pub mod video_toolchest;
 
 use std::path::PathBuf;
 
@@ -57,6 +65,9 @@ pub struct MediaSetup {
     /// The backends of the image models that are on in Settings → Image
     /// generation (`imageModels`).
     pub image_backends: Vec<String>,
+    /// The backends of the video models that are on in Settings → Video
+    /// generation (`videoModels`).
+    pub video_backends: Vec<String>,
 }
 
 impl MediaSetup {
@@ -69,6 +80,9 @@ impl MediaSetup {
         }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
             tools.push("generate_image");
+        }
+        if self.video_backends.iter().any(|b| video::runs_here(b)) {
+            tools.push("generate_video");
         }
         tools
     }
@@ -83,6 +97,7 @@ impl HeadlessMedia {
         MediaSetup {
             music_backend: text_setting(&self.db, "musicBackendKind"),
             image_backends: image::backends_on(&self.db),
+            video_backends: video::backends_on(&self.db),
         }
     }
 
@@ -118,6 +133,7 @@ impl HeadlessMedia {
             "generate_speech" => speech::run(self, args, ctx).await,
             "generate_music" => music::run(self, args, ctx).await,
             "generate_image" => image::run(self, args, ctx).await,
+            "generate_video" => video::run(self, args, ctx).await,
             _ => return None,
         })
     }
@@ -338,6 +354,24 @@ mod tests {
                 "{backend}"
             );
         }
+    }
+
+    #[test]
+    fn clips_are_made_here_only_on_a_server_rust_speaks_to() {
+        let with = |backends: &[&str]| MediaSetup {
+            video_backends: backends.iter().map(|b| b.to_string()).collect(),
+            ..MediaSetup::default()
+        };
+        assert_eq!(with(&[]).tools(), ["generate_speech"]);
+        assert_eq!(with(&["something-new"]).tools(), ["generate_speech"]);
+        assert_eq!(
+            with(&["openrouter"]).tools(),
+            ["generate_speech", "generate_video"]
+        );
+        assert_eq!(
+            with(&["comfyui", "llama-toolchest"]).tools(),
+            ["generate_speech", "generate_video"]
+        );
     }
 
     #[test]

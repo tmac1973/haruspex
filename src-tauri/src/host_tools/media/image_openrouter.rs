@@ -121,14 +121,14 @@ pub fn parse_models(payload: &Value) -> Vec<ImageModel> {
 }
 
 /// An aspect ratio such as `16:9` as a number.
-fn ratio_of(value: &str) -> Option<f64> {
+pub(super) fn ratio_of(value: &str) -> Option<f64> {
     let (w, h) = value.split_once(':')?;
     let (w, h): (f64, f64) = (w.trim().parse().ok()?, h.trim().parse().ok()?);
     (w > 0.0 && h > 0.0).then_some(w / h)
 }
 
 /// The listed ratio nearest `width` × `height` (`nearestAspectRatio`).
-fn nearest_aspect_ratio(values: &[String], width: u32, height: u32) -> Option<String> {
+pub(super) fn nearest_aspect_ratio(values: &[String], width: u32, height: u32) -> Option<String> {
     let want = (f64::from(width) / f64::from(height)).ln();
     let mut best: Option<(&String, f64)> = None;
     for v in values {
@@ -231,7 +231,7 @@ fn cost_of(payload: &Value) -> Option<f64> {
 }
 
 /// What OpenRouter said in a refusal's body, or its status.
-fn said(status: u16, body: &str) -> String {
+pub(super) fn said(status: u16, body: &str) -> String {
     serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| {
@@ -274,7 +274,7 @@ fn client(env: &Env, timeout: Duration) -> Result<reqwest::Client, Miss> {
 }
 
 /// The headers every call sends (`openRouterHeaders`), with the key when there is one.
-fn request(
+pub(super) fn request(
     client: &reqwest::Client,
     method: reqwest::Method,
     url: String,

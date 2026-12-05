@@ -39,20 +39,25 @@ async fn options_of(
     input: &str,
 ) -> Result<Vec<String>, String> {
     let info = lister.get(&format!("/object_info/{class}")).await?;
+    Ok(options_in(&info, class, input))
+}
+
+/// The option list of one loader input in an `/object_info/<class>` answer.
+pub(super) fn options_in(info: &Value, class: &str, input: &str) -> Vec<String> {
     let declared = &info[class]["input"]["required"][input];
     let names = if declared[0] == "COMBO" {
         &declared[1]["options"]
     } else {
         &declared[0]
     };
-    Ok(names
+    names
         .as_array()
         .map(|all| {
             all.iter()
                 .filter_map(|n| n.as_str().map(str::to_string))
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 // ---- Filename patterns ----------------------------------------------------------
@@ -72,7 +77,7 @@ enum Atom {
 ///
 /// The app crate has no regex engine, and these patterns use only `^`, `$`,
 /// `.*`, `[…]`, `\.` and `?`, so this reads exactly that much.
-fn matches(pattern: &str, name: &str) -> bool {
+pub(super) fn matches(pattern: &str, name: &str) -> bool {
     let p = pattern.as_bytes();
     let mut atoms = Vec::new();
     let mut i = 0;
@@ -257,7 +262,7 @@ const NOT_A_COMPANION: [&str; 2] = ["layer", "_pe_"];
 
 /// The first name matching the first pattern that matches anything
 /// (`pickCompanion`).
-fn pick_companion(names: &[String], wanted: &[&str]) -> Option<String> {
+pub(super) fn pick_companion(names: &[String], wanted: &[&str]) -> Option<String> {
     let candidates: Vec<&String> = names
         .iter()
         .filter(|n| {
@@ -1506,7 +1511,7 @@ pub struct OutputImage {
 const MAX_EXCEPTION_CHARS: usize = 300;
 
 /// The failing node's own error when the prompt failed (`throwIfFailed`).
-fn run_failure(run: &Value) -> Option<String> {
+pub(super) fn run_failure(run: &Value) -> Option<String> {
     if run["status"]["status_str"] != "error" {
         return None;
     }
