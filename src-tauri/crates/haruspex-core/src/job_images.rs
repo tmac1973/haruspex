@@ -179,4 +179,11 @@ pub trait JobImageHost: Send + Sync {
     async fn toolchest_family(&self) -> Option<String> {
         None
     }
+
+    /// Keep a drawn PNG in the image cache (`image_store_bytes`) so the user
+    /// can be shown it, and return its hash. `None` when the host has no
+    /// cache or could not keep it.
+    async fn store_image(&self, _png: &[u8], _width: u32, _height: u32) -> Option<String> {
+        None
+    }
 }

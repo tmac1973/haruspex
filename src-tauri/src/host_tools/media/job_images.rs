@@ -89,6 +89,37 @@ impl JobImageHost for AppJobImages {
             .await
             .map(String::from)
     }
+
+    /// In the image cache, as `image_store_bytes` keeps a generated picture.
+    async fn store_image(&self, png: &[u8], width: u32, height: u32) -> Option<String> {
+        let dir = crate::image_cache::cache_dir(&self.app)
+            .map_err(|e| log::warn!("job image: no image cache: {e}"))
+            .ok()?;
+        let (db, png) = (self.db.clone(), png.to_vec());
+        let stored = tokio::task::spawn_blocking(move || {
+            crate::image_cache::commands::store_generated(
+                &db,
+                &dir,
+                &png,
+                "image/png".into(),
+                width,
+                height,
+                None,
+            )
+        })
+        .await;
+        match stored {
+            Ok(Ok(hash)) => Some(hash),
+            Ok(Err(e)) => {
+                log::warn!("job image: could not keep the picture: {e}");
+                None
+            }
+            Err(e) => {
+                log::warn!("job image: could not keep the picture: {e}");
+                None
+            }
+        }
+    }
 }
 
 /// The shipped image catalogue as a job reads it. A model is matched by its

@@ -159,7 +159,7 @@ pub trait ExternalToolDelegate: Send + Sync {
 }
 
 /// Structured user question payload for `ask_user_question`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UserQuestionRequest {
     pub session_id: String,
     pub question: String,
@@ -167,6 +167,35 @@ pub struct UserQuestionRequest {
     pub options: Vec<String>,
     #[serde(default)]
     pub multi_select: bool,
+    /// What the window shows under an option's label, by label: a
+    /// description, and which one is the suggested choice. An option with no
+    /// entry here shows its label alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub option_details: Vec<QuestionOptionDetail>,
+    /// A picture the question is about, shown above it. Some questions
+    /// cannot be answered from words ("approve this style").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<QuestionImage>,
+}
+
+/// One option's description and mark (`UserQuestionOption`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOptionDetail {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
+}
+
+/// A picture in the image cache, by hash, with what the window needs to
+/// show it (`registerLocalImage`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionImage {
+    pub hash: String,
+    pub mime: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Structured approval request (e.g. shell command, email send, destructive action).
