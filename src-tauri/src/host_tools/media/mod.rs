@@ -16,8 +16,12 @@
 //! window is needed. Editing and upscaling pictures, the other image
 //! backends and video are not here: see `docs/guide/tray.md`.
 
+pub mod comfy_graph;
 pub mod image;
+pub mod image_comfy;
 pub mod image_lemonade;
+pub mod image_local;
+pub mod image_openrouter;
 pub mod music;
 pub mod speech;
 
@@ -320,19 +324,15 @@ mod tests {
             image_backends: backends.iter().map(|b| b.to_string()).collect(),
             ..MediaSetup::default()
         };
-        assert_eq!(
-            with(&["comfyui", "llama-toolchest"]).tools(),
-            ["generate_speech", "generate_image"]
-        );
-        // The window's own backends still need the window.
-        assert_eq!(
-            with(&["comfyui", "local", "openrouter"]).tools(),
-            ["generate_speech"]
-        );
-        assert_eq!(
-            with(&["lemonade"]).tools(),
-            ["generate_speech", "generate_image"]
-        );
+        assert_eq!(with(&[]).tools(), ["generate_speech"]);
+        assert_eq!(with(&["something-new"]).tools(), ["generate_speech"]);
+        for backend in ["comfyui", "lemonade", "local", "openrouter"] {
+            assert_eq!(
+                with(&[backend]).tools(),
+                ["generate_speech", "generate_image"],
+                "{backend}"
+            );
+        }
     }
 
     #[test]
