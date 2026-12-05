@@ -1,8 +1,8 @@
 //! `guided_planning`: an interview, a project overview, a phased plan and its
 //! review, ported from `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
 //!
-//! NOT at parity yet (#1541), so the desktop window still runs this job type.
-//! What is here matches the TypeScript stage for stage:
+//! The core runs this job type, with or without the window. It matches the
+//! TypeScript stage for stage:
 //! 1. Overview: the model interviews the user through `ask_user_question`, one
 //!    question a call, and writes `overview.md`. The runner checks the file is
 //!    on disk, has a verification command that names no file that is missing,
@@ -23,7 +23,8 @@
 //! writes their list ([`crate::jobs::specs`]); the hand-off then chains the
 //! asset run, the 3D run and the coding run, as the window does, starting
 //! what it can and falling through to the next when a run won't start. The
-//! "Edit here" answer is not offered, since only the window has the editor.
+//! "Edit here" answer is offered when the run's delegate has an editor (the
+//! desktop window), and opens the files there.
 //! `fs_read_pdf` and `recall_result` are not offered, since core has neither.
 
 pub mod checks;
@@ -51,7 +52,7 @@ use crate::jobs::pipelines::{
 };
 use crate::jobs::specs::assets as assets_spec;
 use crate::jobs::specs::models as models_spec;
-use crate::tools::UserQuestionRequest;
+use crate::tools::{QuestionOptionDetail, ReviewEditorRequest, UserQuestionRequest};
 
 use checks::{
     extract_decision_command, normalize_outline, phase_file_problem, render_outline,
@@ -82,6 +83,8 @@ const APPROVAL: i64 = 6;
 const HANDOFF: i64 = 7;
 
 const APPROVE: &str = "Approve";
+/// The checkpoint answer that opens the files in the window's editor.
+const EDIT_HERE: &str = "Edit here";
 const REREAD: &str = "I edited it myself — re-read";
 const RECHECK: &str = "I edited it myself — re-check";
 
@@ -197,6 +200,8 @@ enum Answer {
     Approve,
     /// They changed the files themselves; read them again and ask again.
     Reread,
+    /// Open the files under review in the editor, then ask again.
+    EditHere,
     /// What they want changed.
     Change(String),
 }
@@ -408,20 +413,22 @@ impl Planner<'_> {
         .await
     }
 
-    /// Ask the user to approve something or say what to change.
+    /// Ask the user to approve something or say what to change. `options`
+    /// are each a label and its description, the first the suggested one;
+    /// [`EDIT_HERE`] is left out when nobody has an editor to open.
     async fn checkpoint(
         &self,
         question: String,
         body: Option<String>,
-        options: &[&str],
+        options: &[(&str, &str)],
     ) -> Result<Answer, String> {
         self.ctx.check_cancelled()?;
-        // The request has no field for what is under review, so it rides in
-        // the question.
-        let question = match body.as_deref().map(str::trim) {
-            Some(body) if !body.is_empty() => format!("{question}\n\n{body}"),
-            _ => question,
-        };
+        let can_edit = self.ctx.interaction.can_edit_files();
+        let offered: Vec<(&str, &str)> = options
+            .iter()
+            .copied()
+            .filter(|(label, _)| *label != EDIT_HERE || can_edit)
+            .collect();
         let asked = self
             .ctx
             .interaction
@@ -429,8 +436,18 @@ impl Planner<'_> {
                 UserQuestionRequest {
                     session_id: format!("job-{}-run-{}", self.ctx.job.id, self.ctx.run_id),
                     question,
-                    options: options.iter().map(|o| o.to_string()).collect(),
+                    options: offered.iter().map(|(label, _)| label.to_string()).collect(),
                     multi_select: false,
+                    option_details: offered
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (label, description))| QuestionOptionDetail {
+                            label: label.to_string(),
+                            description: Some(description.to_string()),
+                            recommended: i == 0,
+                        })
+                        .collect(),
+                    body: body.map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
                     ..Default::default()
                 },
                 self.ctx.cancel.clone(),
@@ -449,9 +466,39 @@ impl Planner<'_> {
         })?;
         Ok(match answer.trim() {
             APPROVE => Answer::Approve,
+            EDIT_HERE if can_edit => Answer::EditHere,
             REREAD | RECHECK | "" => Answer::Reread,
             change => Answer::Change(change.to_string()),
         })
+    }
+
+    /// Open `files` (working-folder paths) in the window's editor and wait
+    /// until the user closes it (`editPlanFiles`).
+    async fn edit_files(&self, files: &[String], title: &str) -> Result<(), String> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let opened = self
+            .ctx
+            .interaction
+            .open_review_editor(
+                ReviewEditorRequest {
+                    session_id: format!("job-{}-run-{}", self.ctx.job.id, self.ctx.run_id),
+                    kind: "workdir_files".into(),
+                    payload: serde_json::json!({
+                        "workdir": self.workdir.to_string_lossy(),
+                        "files": files,
+                        "title": title,
+                    }),
+                },
+                self.ctx.cancel.clone(),
+            )
+            .await;
+        self.ctx.check_cancelled()?;
+        if let Err(e) = opened {
+            log::warn!("guided planning: the editor did not open: {e}");
+        }
+        Ok(())
     }
 
     /// Hold the model to a file it was told to write: while `check` reports a
@@ -609,11 +656,22 @@ impl Planner<'_> {
                          {next} — or type what you'd like changed and I'll revise it."
                     ),
                     self.read(path),
-                    &[APPROVE, REREAD],
+                    &[
+                        (APPROVE, "The overview looks good."),
+                        (EDIT_HERE, "Open the overview in the editor."),
+                        (
+                            REREAD,
+                            "I changed the file on disk; re-read it before asking again.",
+                        ),
+                    ],
                 )
                 .await?;
             match answer {
                 Answer::Approve => break,
+                Answer::EditHere => {
+                    self.edit_files(std::slice::from_ref(path), "Project overview")
+                        .await?
+                }
                 Answer::Reread => {}
                 Answer::Change(text) => {
                     self.turn(
@@ -741,12 +799,12 @@ impl Planner<'_> {
                         outline.len()
                     ),
                     Some(render_outline_for_review(&outline)),
-                    &[APPROVE],
+                    &[(APPROVE, "The phase breakdown looks good — write the files.")],
                 )
                 .await?;
             match answer {
                 Answer::Approve => break,
-                Answer::Reread => {}
+                Answer::Reread | Answer::EditHere => {}
                 Answer::Change(text) => {
                     outline = self
                         .obtain_outline(
@@ -983,12 +1041,26 @@ impl Planner<'_> {
                          approve — or type what you'd like changed.",
                         self.out_dir
                     ),
-                    Some(listing),
-                    &[APPROVE, RECHECK],
+                    (!files.is_empty()).then_some(listing),
+                    &[
+                        (APPROVE, "The plan looks good — finish."),
+                        (EDIT_HERE, "Open the phase files in the editor."),
+                        (
+                            RECHECK,
+                            "I changed files on disk; re-read them before asking again.",
+                        ),
+                    ],
                 )
                 .await?;
             match answer {
                 Answer::Approve => break,
+                Answer::EditHere => {
+                    let paths: Vec<String> = files
+                        .iter()
+                        .map(|name| format!("{}/{name}", self.out_dir.trim_end_matches('/')))
+                        .collect();
+                    self.edit_files(&paths, "Implementation plan").await?;
+                }
                 Answer::Reread => {}
                 Answer::Change(text) => {
                     self.turn(

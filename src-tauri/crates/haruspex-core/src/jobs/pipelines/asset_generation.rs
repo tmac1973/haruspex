@@ -1,6 +1,6 @@
 //! `asset_generation`: a set of images a project needs, made to match. Ports
-//! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`. Still a port in
-//! progress (#1541): the desktop window runs this job type.
+//! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`. The core runs
+//! this job type, with or without the window.
 //!
 //! Five stages, whose indices never move ([`stages::SPEC`] and on):
 //! 1. Spec: read the spec someone wrote, or derive one from the description

@@ -3,8 +3,7 @@
 //! the rounds a model is built in, the review, the clips, the report and the
 //! hand-off.
 //!
-//! The pipeline is a port in progress (#1541), so these runs opt in with
-//! `set_allow_unported`. The cases are those of the TypeScript runner in
+//! The cases are those of the TypeScript runner in
 //! `src/lib/agent/jobs/types/model-generation/pipeline.ts`.
 
 mod common;
@@ -184,7 +183,6 @@ impl JobImageHost for Cache {
 
 async fn harness(script: Vec<Reply>, judge: Option<Arc<Judge>>) -> (Harness, Arc<Check3d>) {
     let h = harness_with(script, Reply::Text("unexpected request".into()), 0, |_| {}).await;
-    h.runner.set_allow_unported(true);
     if let Some(judge) = judge {
         h.core.set_model_judges(Arc::new(Judges(judge)));
     }

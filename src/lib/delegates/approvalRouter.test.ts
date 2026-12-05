@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { commandReasons, routeCoreApproval } from '#lib/delegates/approvalRouter.ts';
+import {
+	commandReasons,
+	routeCoreApproval,
+	routeCoreReviewEditor
+} from '#lib/delegates/approvalRouter.ts';
+import { getPendingEdit } from '#lib/stores/fileEditor.svelte.ts';
 import { beginHostedTurn, type HostedTurnContext } from '#lib/delegates/hostedTools.ts';
 import {
 	codeApprovalKey,
@@ -115,5 +120,22 @@ describe('routeCoreApproval, for a command', () => {
 		expect(await answer(intoTheApp('s1'), 'allow_session')).toBe('approved');
 		// "For the session" did not stick for it.
 		expect(await answer(intoTheApp('s1'), 'deny')).toEqual({ denied: { reason: 'User denied' } });
+	});
+});
+
+describe('routeCoreReviewEditor, for files of the working folder', () => {
+	it('opens them in the editor and answers when the user closes it', async () => {
+		const asked = routeCoreReviewEditor({
+			session_id: 'job-1-run-2',
+			kind: 'workdir_files',
+			payload: { workdir: '/work', files: ['plan/overview.md', 7], title: 'Project overview' }
+		});
+		await Promise.resolve();
+		const open = getPendingEdit();
+		expect(open?.workdir).toBe('/work');
+		expect(open?.files).toEqual(['plan/overview.md']);
+		expect(open?.title).toBe('Project overview');
+		open?.finish({ saved: ['plan/overview.md'] });
+		expect(await asked).toEqual({ accepted: true, payload: { saved: ['plan/overview.md'] } });
 	});
 });

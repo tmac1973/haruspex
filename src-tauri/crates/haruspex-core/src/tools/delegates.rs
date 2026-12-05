@@ -313,6 +313,12 @@ pub trait InteractionDelegate: Send + Sync {
         Ok(CheckpointDecision::WrapUp)
     }
 
+    /// Whether [`Self::open_review_editor`] can open files of the working
+    /// folder in an editor (`kind: "workdir_files"`): the desktop window can.
+    fn can_edit_files(&self) -> bool {
+        false
+    }
+
     async fn open_review_editor(
         &self,
         req: ReviewEditorRequest,

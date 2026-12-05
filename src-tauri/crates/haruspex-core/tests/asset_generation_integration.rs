@@ -2,8 +2,7 @@
 //! a scripted image backend: the spec it reads or writes, the files it makes,
 //! the report, and the hand-off.
 //!
-//! The pipeline is a port in progress (#1541), so these runs opt in with
-//! `set_allow_unported`. The cases are those of the TypeScript runner in
+//! The cases are those of the TypeScript runner in
 //! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`.
 
 mod common;
@@ -126,7 +125,6 @@ impl JobImageHost for Images {
 
 async fn harness(script: Vec<Reply>, images: Option<Arc<Images>>) -> Harness {
     let h = harness_with(script, Reply::Text("unexpected request".into()), 0, |_| {}).await;
-    h.runner.set_allow_unported(true);
     if let Some(images) = images {
         h.core.set_job_images(images);
     }

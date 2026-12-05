@@ -2,8 +2,7 @@
 //! a scripted user: what it asks, what it writes, what it checks, and every
 //! way a run stops.
 //!
-//! The pipeline is a port in progress (#1541), so these runs opt in with
-//! `set_allow_unported`. The cases are those of the TypeScript runner in
+//! The cases are those of the TypeScript runner in
 //! `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
 
 mod common;
@@ -17,7 +16,8 @@ use tokio_util::sync::CancellationToken;
 
 use haruspex_core::db::JobRunWithSteps;
 use haruspex_core::tools::{
-    ApprovalDecision, ApprovalRequest, InteractionDelegate, UserQuestionRequest,
+    ApprovalDecision, ApprovalRequest, InteractionDelegate, ReviewEditorRequest,
+    ReviewEditorResponse, UserQuestionRequest,
 };
 
 use common::{harness_with, make_job, run_job, wait_for_run, Harness, Reply};
@@ -71,6 +71,15 @@ impl InteractionDelegate for User {
     ) -> Result<ApprovalDecision, String> {
         Ok(ApprovalDecision::Approved)
     }
+}
+
+/// What a question shows: the question and the text under it.
+fn shown(q: &UserQuestionRequest) -> String {
+    format!(
+        "{}\n\n{}",
+        q.question,
+        q.body.as_deref().unwrap_or_default()
+    )
 }
 
 fn text(s: &str) -> Reply {
@@ -138,7 +147,6 @@ fn script_through_planning() -> Vec<Reply> {
 
 async fn harness(script: Vec<Reply>, fallback: Reply) -> Harness {
     let h = harness_with(script, fallback, 0, |_| {}).await;
-    h.runner.set_allow_unported(true);
     h
 }
 
@@ -212,18 +220,14 @@ async fn an_attended_run_interviews_writes_reviews_and_asks_for_each_approval() 
     assert!(asked[1].question.starts_with(
         "I wrote the project overview to plan/app/overview.md. Review it, then approve to continue"
     ));
-    assert!(asked[1].question.contains("## Verification command"));
+    assert!(shown(&asked[1]).contains("## Verification command"));
     assert_eq!(asked[1].options, [APPROVE, "I edited it myself — re-read"]);
     assert!(asked[2]
         .question
         .starts_with("Here's the plan outline — 2 phase(s), in dependency order."));
-    assert!(asked[2]
-        .question
-        .contains("**Phase 01 — Core**\n\nThe engine."));
+    assert!(shown(&asked[2]).contains("**Phase 01 — Core**\n\nThe engine."));
     assert_eq!(asked[2].options, [APPROVE]);
-    assert!(asked[3]
-        .question
-        .contains("- `phase-01-core.md`\n- `phase-02-ui.md`"));
+    assert!(shown(&asked[3]).contains("- `phase-01-core.md`\n- `phase-02-ui.md`"));
     assert_eq!(asked[3].options, [APPROVE, "I edited it myself — re-check"]);
 
     // The outline turn submits; it cannot write.
@@ -359,11 +363,11 @@ async fn the_overview_is_revised_and_re_read_until_the_user_approves_it() {
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let asked = user.asked();
     assert_eq!(asked.len(), 3);
-    assert!(asked[0].question.contains("then approve to finish"));
-    assert!(asked[0].question.contains("cargo check"));
+    assert!(shown(&asked[0]).contains("then approve to finish"));
+    assert!(shown(&asked[0]).contains("cargo check"));
     // After the revision, and again after the re-read, the user sees the file as it is.
-    assert!(asked[1].question.contains("cargo test"));
-    assert!(asked[2].question.contains("cargo test"));
+    assert!(shown(&asked[1]).contains("cargo test"));
+    assert!(shown(&asked[2]).contains("cargo test"));
     let revise_at = request_asking(
         &h,
         "Please revise the overview. The user asked for: Use cargo test",
@@ -409,7 +413,7 @@ async fn a_verification_command_naming_a_missing_file_is_sent_back_before_approv
     // The user is shown the repaired overview, not the guess.
     let asked = user.asked();
     assert_eq!(asked.len(), 1);
-    assert!(asked[0].question.contains("compileall"));
+    assert!(shown(&asked[0]).contains("compileall"));
     assert_eq!(h.llm.request_count(), 4, "one repair, since it worked");
 }
 
@@ -477,13 +481,13 @@ async fn an_outline_that_builds_its_tests_last_is_sent_back_and_a_user_change_re
         .starts_with("You are revising the implementation-plan OUTLINE."));
     let asked = user.asked();
     // The user never sees the outline the runner sent back.
-    assert!(asked[1].question.contains("2 phase(s)"));
-    assert!(asked[1].question.contains("Core and its tests"));
-    assert!(!asked[1].question.contains("Pytest suite"));
+    assert!(shown(&asked[1]).contains("2 phase(s)"));
+    assert!(shown(&asked[1]).contains("Core and its tests"));
+    assert!(!shown(&asked[1]).contains("Pytest suite"));
     assert!(h
         .llm
         .was_asked("Please revise the outline. The user asked for: Drop the UI phase"));
-    assert!(asked[2].question.contains("1 phase(s)"));
+    assert!(shown(&asked[2]).contains("1 phase(s)"));
     assert_eq!(step_output(&run, 1), "Outline approved — 1 phase(s)");
     assert_eq!(
         step_output(&run, 3),
@@ -981,4 +985,86 @@ async fn a_chain_with_art_but_no_image_model_says_so() {
     let runs = h.db.list_job_runs(coding.id).unwrap();
     h.runner.cancel_run(runs[0].id);
     wait_for_run(&h.db, runs[0].id).await;
+}
+
+/// A user at the window, who has an editor: they open the overview in it,
+/// then approve.
+#[derive(Default)]
+struct Editor {
+    asked: Mutex<Vec<UserQuestionRequest>>,
+    opened: Mutex<Vec<ReviewEditorRequest>>,
+}
+
+#[async_trait]
+impl InteractionDelegate for Editor {
+    fn can_edit_files(&self) -> bool {
+        true
+    }
+
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        let first = self.asked.lock().unwrap().is_empty();
+        self.asked.lock().unwrap().push(req);
+        Ok(if first { "Edit here" } else { APPROVE }.into())
+    }
+
+    async fn request_approval(
+        &self,
+        _: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+
+    async fn open_review_editor(
+        &self,
+        req: ReviewEditorRequest,
+        _: CancellationToken,
+    ) -> Result<ReviewEditorResponse, String> {
+        self.opened.lock().unwrap().push(req);
+        Ok(ReviewEditorResponse {
+            accepted: true,
+            payload: json!({}),
+        })
+    }
+}
+
+#[tokio::test]
+async fn at_the_window_edit_here_opens_the_overview_in_the_editor_then_asks_again() {
+    let h = harness(overview_script("cargo check"), text("unexpected request")).await;
+    let user = Arc::new(Editor::default());
+    let ws = h.workspace("ws");
+    let config = json!({
+        "overview_only": true,
+        "plan_output_dir": OUT,
+        "web_research": false,
+    });
+    let job_id = make_job(&h.db, "guided_planning", Some(&ws), Some(config), &[]);
+    let run_id = h
+        .runner
+        .run_now_with_delegate(job_id, "manual", user.clone())
+        .unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let asked = user.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(
+        asked[0].options,
+        [APPROVE, "Edit here", "I edited it myself — re-read"]
+    );
+    assert_eq!(
+        asked[0].option_details[1].description.as_deref(),
+        Some("Open the overview in the editor.")
+    );
+    assert!(asked[0].option_details[0].recommended);
+    assert!(asked[0].body.as_deref().unwrap().contains("cargo check"));
+    let opened = user.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].kind, "workdir_files");
+    assert_eq!(opened[0].payload["files"], json!([OVERVIEW]));
+    assert_eq!(opened[0].payload["title"], "Project overview");
 }

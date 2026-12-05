@@ -463,6 +463,11 @@ impl WebViewInteractionDelegate {
 
 #[async_trait]
 impl InteractionDelegate for WebViewInteractionDelegate {
+    /// The window's file editor (`editWorkdirFiles`).
+    fn can_edit_files(&self) -> bool {
+        true
+    }
+
     async fn ask_user(
         &self,
         req: UserQuestionRequest,
