@@ -13,7 +13,8 @@ const TURNS = [
 		match: { lastUser: 'save' },
 		reply: { tool_calls: [{ name: 'fs_write_text', arguments: { path: 'a.txt' } }] }
 	},
-	{ match: { toolResult: 'wrote a\\.txt' }, reply: { content: 'Saved it.' } }
+	{ match: { toolResult: 'wrote a\\.txt' }, reply: { content: 'Saved it.' } },
+	{ search: [{ title: 'A page', url: 'https://example.com/a', content: 'About weather.' }] }
 ];
 
 const dir = mkdtempSync(join(tmpdir(), 'fake-llm-'));
@@ -118,6 +119,16 @@ describe('the server', () => {
 		const body = await (await ask([{ role: 'user', content: 'anything' }])).json();
 		expect(body.choices[0].message.content).toBe('Other.');
 		await fetch(`${base}/__scenario`, { method: 'POST', body: JSON.stringify({ name: 'test' }) });
+	});
+
+	it('answers a search as a SearXNG instance, with the scenario’s results', async () => {
+		const body = await (await fetch(`${base}/search?q=weather&format=json`)).json();
+		expect(body.results).toEqual([
+			{ title: 'A page', url: 'https://example.com/a', content: 'About weather.' }
+		]);
+		// The search list answers no chat request.
+		const miss = await (await ask([{ role: 'user', content: 'anything else' }])).json();
+		expect(miss.choices[0].message.content).toMatch(/no scenario matched/);
 	});
 
 	it('refuses a port that belongs to a Haruspex sidecar', () => {

@@ -12,6 +12,9 @@
  *
  * Control endpoints, for tests:
  *   POST /__scenario { name } — switch scenario (scenarios/<name>.json)
+ *   GET  /search              — a SearXNG instance's JSON answer: the results a
+ *                               scenario lists under `search`, so the app's own
+ *                               web_search runs without the internet
  *   GET  /__requests          — every chat request received, in order
  *   POST /__reset             — forget the requests
  *
@@ -54,13 +57,15 @@ function text(content) {
 /**
  * The turn that answers `messages`: the first whose `match` fits the last
  * message. `lastUser` tests a user message, `toolResult` a tool result; a turn
- * with neither matches anything.
+ * with neither matches anything. An entry with no `reply` (a `search` list)
+ * answers no chat request.
  */
 export function pickTurn(turns, messages) {
 	const last = messages[messages.length - 1] ?? { role: 'user', content: '' };
 	const body = text(last.content);
 	return (
-		turns.find(({ match = {} }) => {
+		turns.find(({ match = {}, reply }) => {
+			if (!reply) return false;
 			if (match.lastUser !== undefined) {
 				return last.role === 'user' && new RegExp(match.lastUser, 'i').test(body);
 			}
@@ -229,6 +234,9 @@ export function createFakeLlm(opts = {}) {
 				});
 			}
 			if (req.method === 'GET' && url.pathname === '/__requests') return send(res, 200, requests);
+			if (req.method === 'GET' && url.pathname === '/search') {
+				return send(res, 200, { results: turns.find((t) => t.search)?.search ?? [] });
+			}
 			if (req.method === 'POST' && url.pathname === '/__reset') {
 				requests.length = 0;
 				return send(res, 200, { ok: true });

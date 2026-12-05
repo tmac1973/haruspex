@@ -18,7 +18,6 @@ import {
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
 import { markUnreadUnlessOpen, type Conversation } from '#lib/stores/chat/state.svelte.ts';
-import { noteTurnFinished } from '#lib/agent/memory/scheduler.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
@@ -143,6 +142,4 @@ function commitReply(conversation: Conversation, reply: string, turnStats: TurnS
 	conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
 	conversation.searchSteps = [];
 	markUnreadUnlessOpen(conversation);
-	// Memory extraction waits for the conversation to settle.
-	noteTurnFinished(conversation.id);
 }

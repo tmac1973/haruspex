@@ -27,32 +27,42 @@ export async function replaceSavedItems(items) {
 	location.replace('/');
 }
 
+/**
+ * Runs in the app window: write the seeded settings into the sections Rust
+ * reads them from (as `stores/settings/sqliteSync.ts` sorts them), so a turn
+ * core runs sees them too. Only the keys the specs seed are sorted here.
+ */
 async function syncSeededSettingsToSqlite(rawSettings) {
 	if (typeof rawSettings !== 'string') return;
 	const { invoke } = window.__TAURI_INTERNALS__;
+	const INFERENCE = ['inferenceBackend', 'deferTools', 'contextSize'];
+	const MEDIA = ['imageModels', 'musicModels', 'videoModels'];
+	const INTEGRATIONS = [
+		'searchProvider',
+		'searxngUrl',
+		'searchRecency',
+		'integrations',
+		'memoryEnabled',
+		'sandboxEnabled'
+	];
+	const sectionOf = (k) => {
+		if (INFERENCE.includes(k)) return 'inference';
+		if (MEDIA.includes(k)) return 'media';
+		if (INTEGRATIONS.includes(k)) return 'integrations';
+		if (k.startsWith('code')) return 'code';
+		if (k.startsWith('shell')) return 'shell';
+		return 'ui';
+	};
 	try {
 		const parsed = JSON.parse(rawSettings);
 		if (!parsed || typeof parsed !== 'object') return;
-		const inference = {};
-		const media = {};
-		const ui = {};
+		const sections = {};
 		for (const [k, v] of Object.entries(parsed)) {
-			if (k === 'inferenceBackend' || k === 'deferTools' || k === 'contextSize') {
-				inference[k] = v;
-			} else if (k === 'imageModels' || k === 'musicModels' || k === 'videoModels') {
-				media[k] = v;
-			} else {
-				ui[k] = v;
-			}
+			const section = sectionOf(k);
+			sections[section] = { ...sections[section], [k]: v };
 		}
-		if (Object.keys(inference).length > 0) {
-			await invoke('settings_update_section', { section: 'inference', payload: inference });
-		}
-		if (Object.keys(media).length > 0) {
-			await invoke('settings_update_section', { section: 'media', payload: media });
-		}
-		if (Object.keys(ui).length > 0) {
-			await invoke('settings_update_section', { section: 'ui', payload: ui });
+		for (const [section, payload] of Object.entries(sections)) {
+			await invoke('settings_update_section', { section, payload });
 		}
 	} catch {
 		// Ignore malformed fixture JSON
