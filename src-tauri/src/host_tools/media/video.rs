@@ -828,56 +828,14 @@ fn keep_picture(
     env: &Env,
     owner: &Owner,
 ) -> Result<Kept, String> {
-    let lower = reference.to_lowercase();
-    if lower == "attached" || lower.starts_with("attached:") {
-        return Err(format!(
-            "{what}: an attached picture {NEEDS_WINDOW}. Name one by its haruspex-img:// URL or a file in the working folder."
-        ));
-    }
-    let (name, bytes, cached) = if let Some(hash) =
-        crate::image_cache::protocol::hash_from_url(reference)
-    {
-        let bytes = crate::image_cache::commands::read_cached(&env.db, &env.image_dir, &hash)
-            .map_err(|_| format!("{what} is no longer in the image cache."))?;
-        ("image.png".to_string(), bytes, Some(hash))
-    } else {
-        let scheme = reference.split_once(':').is_some_and(|(s, _)| {
-            s.len() > 1
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
-        });
-        if scheme {
-            return Err(format!(
-                "{what} must be \"attached\", a haruspex-img:// URL from this conversation, or a file in the working folder."
-            ));
-        }
-        let Some(workdir) = ctx.workdir.as_ref() else {
-            return Err(format!(
-                "{what} is a path, but there is no working folder. In Chat, the user picks one with the folder button."
-            ));
-        };
-        let ext = lower.rsplit('.').next().unwrap_or("");
-        if !["png", "jpg", "jpeg", "webp"].contains(&ext) || !lower.contains('.') {
-            return Err(format!("{what} must be a .png, .jpg or .webp file."));
-        }
-        let read = crate::fs_tools::path::resolve_in_workdir(workdir, reference)
-            .and_then(|file| std::fs::read(file).map_err(|e| e.to_string()))
-            .map_err(|e| format!("Could not read {reference}: {e}"))?;
-        let name = reference
-            .rsplit(['/', '\\'])
-            .next()
-            .filter(|n| !n.is_empty())
-            .unwrap_or("image.png")
-            .to_string();
-        (name, read, None)
-    };
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .ok();
-    let format = reader.as_ref().and_then(|r| r.format());
-    let Some((width, height)) = reader.and_then(|r| r.into_dimensions().ok()) else {
-        return Err(format!("{what} could not be read as a picture."));
-    };
+    let super::NamedPicture {
+        name,
+        bytes,
+        cached,
+        width,
+        height,
+        format,
+    } = super::read_picture(reference, what, ctx, &env.db, &env.image_dir)?;
     let hash = match cached {
         Some(hash) => hash,
         None => {

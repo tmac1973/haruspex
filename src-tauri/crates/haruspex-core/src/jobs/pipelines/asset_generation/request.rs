@@ -263,6 +263,8 @@ mod tests {
         seamless_tiling: true,
         loras: true,
         max_loras: 2,
+        edit: false,
+        max_edit_images: 0,
     };
 
     fn build(e: &AssetEntry, s: &AssetSpec, caps: &ImageCapabilities) -> BuiltRequest {

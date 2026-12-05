@@ -30,7 +30,16 @@ pub struct LoraRef {
     pub strength: f64,
 }
 
-/// One picture to draw (`ImageRequest`).
+/// A picture an edit starts from (`ImageInput`, as bytes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EditPicture {
+    /// The file name a form or a graph gives it (`keyframe.png`).
+    pub name: String,
+    /// PNG (or JPEG, WebP) bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// One picture to draw, or to make by editing others (`ImageRequest`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageRequest {
     pub prompt: String,
@@ -48,6 +57,10 @@ pub struct ImageRequest {
     pub sampler: Option<SamplerSettings>,
     /// An edge-wrapping result (terrain textures).
     pub seamless: bool,
+    /// Edit these pictures instead of drawing from nothing (`edit.images`);
+    /// empty for a drawing. Only a model whose capabilities say `edit` takes
+    /// one, and no more pictures than its `max_edit_images`.
+    pub edit: Vec<EditPicture>,
 }
 
 /// What the image model a transparent drawing goes to can do
@@ -60,6 +73,10 @@ pub struct ImageCapabilities {
     pub loras: bool,
     /// LoRA slots; 0 when `loras` is false.
     pub max_loras: u32,
+    /// A request's `edit` is honoured.
+    pub edit: bool,
+    /// Pictures one edit combines; 0 when `edit` is false.
+    pub max_edit_images: u32,
 }
 
 /// A drawn picture and what really ran (`ImageResult`, one image).
@@ -166,6 +183,12 @@ pub trait JobImageHost: Send + Sync {
         request: &ImageRequest,
         cancel: &CancellationToken,
     ) -> Result<ImageResult, ImageError>;
+
+    /// Whether some image model can edit a picture with a prompt
+    /// (`canEdit`): one known to, or one no probe has answered for yet.
+    async fn can_edit(&self) -> bool {
+        false
+    }
 
     /// The models Haruspex knows (`image_models`). Empty when the host has
     /// no catalogue, and nothing is then matched against it.

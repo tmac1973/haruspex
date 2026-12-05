@@ -9,23 +9,24 @@
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
-//!   OpenRouter and ComfyUI;
+//!   OpenRouter and ComfyUI, and `edit_image` on those that edit;
 //! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Editing and upscaling pictures, and upscaling clips,
-//! are not here: see `docs/guide/tray.md`.
+//! window is needed. Editing only part of a picture or growing it, and
+//! upscaling pictures and clips, are not here: see `docs/guide/tray.md`.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
-//! LoRAs and seamless textures. The video router makes a job's clips there
+//! LoRAs, seamless textures and edits of a picture. The video router makes a job's clips there
 //! too ([`job_video`]), with what a job adds: keeping a clip on the server
 //! and continuing it.
 
 pub mod comfy_graph;
 pub mod image;
 pub mod image_comfy;
+pub mod image_edit;
 pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
@@ -68,6 +69,9 @@ pub struct MediaSetup {
     /// The backends of the video models that are on in Settings → Video
     /// generation (`videoModels`).
     pub video_backends: Vec<String>,
+    /// The most pictures one edit combines on an image model that runs
+    /// here; 0 when none edits (`maxEditPictures`).
+    pub edit_pictures: u32,
 }
 
 impl MediaSetup {
@@ -80,6 +84,9 @@ impl MediaSetup {
         }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
             tools.push("generate_image");
+            if self.edit_pictures > 0 {
+                tools.push("edit_image");
+            }
         }
         if self.video_backends.iter().any(|b| video::runs_here(b)) {
             tools.push("generate_video");
@@ -98,6 +105,9 @@ impl HeadlessMedia {
             music_backend: text_setting(&self.db, "musicBackendKind"),
             image_backends: image::backends_on(&self.db),
             video_backends: video::backends_on(&self.db),
+            edit_pictures: image_edit::max_edit_pictures(&image::read_entries(
+                setting(&self.db, "imageModels").as_ref(),
+            )),
         }
     }
 
@@ -108,9 +118,17 @@ impl HeadlessMedia {
 
     /// Their schemas: the same ones the window answers to.
     pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
-        self.tools()
+        let setup = self.setup();
+        setup
+            .tools()
             .into_iter()
             .filter_map(generation_tool)
+            .map(|(mut definition, meta)| {
+                if meta.name == "edit_image" {
+                    fit_also(&mut definition.function.parameters, setup.edit_pictures);
+                }
+                (definition, meta)
+            })
             .collect()
     }
 
@@ -133,6 +151,7 @@ impl HeadlessMedia {
             "generate_speech" => speech::run(self, args, ctx).await,
             "generate_music" => music::run(self, args, ctx).await,
             "generate_image" => image::run(self, args, ctx).await,
+            "edit_image" => image_edit::run(self, args, ctx).await,
             "generate_video" => video::run(self, args, ctx).await,
             _ => return None,
         })
@@ -305,6 +324,116 @@ pub(crate) fn saved_line(target: &SaveTarget, written: Result<(), String>) -> St
 }
 
 /// `value` as trimmed text; empty for anything that is not a string.
+/// `edit_image`'s `also`, as many as the ablest model takes beside the
+/// picture (`liveSchema`): gone when that is one.
+fn fit_also(parameters: &mut Value, most: u32) {
+    let Some(properties) = parameters
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if most <= 1 {
+        properties.remove("also");
+    } else if let Some(also) = properties.get_mut("also") {
+        also["maxItems"] = Value::from(most - 1);
+        also["description"] = Value::from(format!(
+            "Up to {} more pictures to combine with it, named the same way.",
+            most - 1
+        ));
+    }
+}
+
+/// A picture a call names (`_imageSource.ts`'s `read`): a `haruspex-img:`
+/// URL from the image cache, or an image file in the working folder.
+/// "attached" pictures are the window's.
+pub(crate) struct NamedPicture {
+    /// Its file name, for a form or a graph.
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// Its image-cache hash, when it came from there.
+    pub cached: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    pub format: Option<::image::ImageFormat>,
+}
+
+/// What a call says when it names an attached picture with no window.
+pub(crate) const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
+
+/// The picture `reference` names, read and measured; or why it can't be.
+/// `what` names it in a sentence ("image", "also[0]").
+pub(crate) fn read_picture(
+    reference: &str,
+    what: &str,
+    ctx: &ToolExecContext,
+    db: &Database,
+    image_dir: &std::path::Path,
+) -> Result<NamedPicture, String> {
+    let reference = reference.trim();
+    if reference.is_empty() {
+        return Err(format!("{what} is empty."));
+    }
+    let lower = reference.to_lowercase();
+    if lower == "attached" || lower.starts_with("attached:") {
+        return Err(format!(
+            "{what}: an attached picture {NEEDS_WINDOW}. Name one by its haruspex-img:// URL or a file in the working folder."
+        ));
+    }
+    let (name, bytes, cached) = if let Some(hash) =
+        crate::image_cache::protocol::hash_from_url(reference)
+    {
+        let bytes = crate::image_cache::commands::read_cached(db, image_dir, &hash)
+            .map_err(|_| format!("{what} is no longer in the image cache."))?;
+        ("image.png".to_string(), bytes, Some(hash))
+    } else {
+        let scheme = reference.split_once(':').is_some_and(|(s, _)| {
+            s.len() > 1
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        });
+        if scheme {
+            return Err(format!(
+                "{what} must be \"attached\", a haruspex-img:// URL from this conversation, or a file in the working folder."
+            ));
+        }
+        let Some(workdir) = ctx.workdir.as_ref() else {
+            return Err(format!(
+                "{what} is a path, but there is no working folder. In Chat, the user picks one with the folder button."
+            ));
+        };
+        let ext = lower.rsplit('.').next().unwrap_or("");
+        if !["png", "jpg", "jpeg", "webp"].contains(&ext) || !lower.contains('.') {
+            return Err(format!("{what} must be a .png, .jpg or .webp file."));
+        }
+        let read = resolve_in_workdir(workdir, reference)
+            .and_then(|file| std::fs::read(file).map_err(|e| e.to_string()))
+            .map_err(|e| format!("Could not read {reference}: {e}"))?;
+        let name = reference
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|n| !n.is_empty())
+            .unwrap_or("image.png")
+            .to_string();
+        (name, read, None)
+    };
+    let reader = ::image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok();
+    let format = reader.as_ref().and_then(|r| r.format());
+    let Some((width, height)) = reader.and_then(|r| r.into_dimensions().ok()) else {
+        return Err(format!("{what} could not be read as a picture."));
+    };
+    Ok(NamedPicture {
+        name,
+        bytes,
+        cached,
+        width,
+        height,
+        format,
+    })
+}
+
 pub(crate) fn trimmed(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).map_or("", str::trim)
 }
@@ -354,6 +483,27 @@ mod tests {
                 "{backend}"
             );
         }
+    }
+
+    #[test]
+    fn pictures_are_changed_here_when_a_model_here_can_edit() {
+        let setup = |edit_pictures: u32| MediaSetup {
+            image_backends: vec!["comfyui".into()],
+            edit_pictures,
+            ..MediaSetup::default()
+        };
+        assert_eq!(setup(0).tools(), ["generate_speech", "generate_image"]);
+        assert_eq!(
+            setup(3).tools(),
+            ["generate_speech", "generate_image", "edit_image"]
+        );
+        let (definition, _) = generation_tool("edit_image").unwrap();
+        let mut three = definition.function.parameters.clone();
+        fit_also(&mut three, 3);
+        assert_eq!(three["properties"]["also"]["maxItems"], 2);
+        let mut one = definition.function.parameters;
+        fit_also(&mut one, 1);
+        assert!(one["properties"].get("also").is_none());
     }
 
     #[test]
