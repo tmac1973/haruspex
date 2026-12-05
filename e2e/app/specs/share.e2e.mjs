@@ -75,8 +75,13 @@ async function answer(settings = {}) {
 	await useScenario('chat-hello');
 	await seed({ ...REMOTE, integrations: ACCOUNTS, ...settings });
 	await spyIpc(STUBS);
+	// A chat of its own: the app keeps its data across a spec's tests, and an
+	// earlier test's answer would be found (and clicked) before this one lands.
+	await (await role('button', '+ New Chat')).click();
 	await sendChat('hello there');
 	await textShown('Hello from the fake model.', 30_000);
+	// The answer's actions show once the turn has ended.
+	await role('button', 'Email this answer', 'exact', 30_000);
 }
 
 const dialog = () => shown(() => $$('[role="dialog"]'));

@@ -5,6 +5,7 @@ import {
 	useScenario,
 	role,
 	shown,
+	inView,
 	textShown,
 	llmRequests
 } from '../helpers.mjs';
@@ -45,7 +46,7 @@ describe('notebooks and the model', () => {
 
 		await textShown('I added a table of two speakers to the notebook.', 30_000);
 		await role('button', 'Soundcore Motion 300');
-		await shown(() => $$('a*=example.com/b'));
+		await inView(() => $$('a*=example.com/b'));
 
 		// The turn had the notebook's tools, and was told which notebook it is in.
 		const [first] = await llmRequests();
@@ -76,7 +77,7 @@ describe('notebooks and the model', () => {
 
 		await notebookOpen('Speakers');
 		await role('button', 'Soundcore Motion 300');
-		await shown(() => $$('a*=example.com/b'));
+		await inView(() => $$('a*=example.com/b'));
 		await textShown('$79.99');
 	});
 });

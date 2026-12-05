@@ -127,6 +127,21 @@ export async function shown(find, timeout = 15_000) {
 	return found;
 }
 
+/**
+ * `shown`, for an element that may sit clipped in a box that scrolls (a wide
+ * table's last column): each one found is scrolled into view first. Fonts
+ * differ between machines, so a column that fits on one is clipped on another.
+ */
+export function inView(find, timeout = 15_000) {
+	return shown(async () => {
+		const found = await find();
+		for (const el of found) {
+			await browser.execute((e) => e.scrollIntoView({ block: 'nearest', inline: 'nearest' }), el);
+		}
+		return found;
+	}, timeout);
+}
+
 /** A displayed element with `role` and `name`. */
 export function role(role, name, match = 'exact', timeout = 15_000) {
 	return shown(() => byRole(role, name, match), timeout);
