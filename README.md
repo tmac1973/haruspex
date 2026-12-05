@@ -369,6 +369,17 @@ Releases are automated with [release-please](https://github.com/googleapis/relea
 
 To build locally: `make release-local`.
 
+### Releasing a fix for an older line
+
+`release/0.2.x` holds 0.2 as it stood before the 0.3 refactor. A fix for it goes in a pull request with that branch as its base; CI runs on those pull requests and on every merge to a `release/` branch, as it does for `main`. release-please only runs on `main`, so a release from the branch is done by hand:
+
+1. On the branch, bump the version in `package.json`, `package-lock.json` (both entries at the top), `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` and `.release-please-manifest.json`, and add a section to `CHANGELOG.md`. Merge that as `chore(release): 0.2.N`.
+2. Tag the merge commit and push the tag: `git tag v0.2.N <sha>` then `git push origin v0.2.N`.
+3. In Actions → Release → Run workflow, pick `release/0.2.x` under "Use workflow from" and give it the tag. That builds every platform from the branch's own workflow and attaches the installers to a new draft release.
+4. Fill in the draft's notes from the changelog, and clear **Set as latest release** before you publish. The website's download button follows "latest", so a 0.2 release left marked as latest would send 0.3 users back.
+
+The AUR job skips a release older than the newest published one, and the website's guide is built from the highest version tag, so neither moves backwards.
+
 ## Credits
 
 The Haruspex application icon comes from a photograph of the **Piacenza Bronze Liver** by **Lokilech**, from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Piacenza_Bronzeleber.jpg), used under the [Creative Commons Attribution-ShareAlike 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/) licence. See [`NOTICE.md`](./NOTICE.md) for details.
