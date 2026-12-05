@@ -146,6 +146,15 @@ impl RunIo {
             .map_err(|e| format!("fs_list_dir: {e}"))
     }
 
+    /// Whether ffmpeg, ffprobe and melt were all found
+    /// (`video_binaries_status`, as `videoAvailable` reads it).
+    pub async fn video_tools_found(&self) -> Result<bool, String> {
+        let out = self.command("video_binaries_status", json!({})).await?;
+        Ok(["ffmpeg", "ffprobe", "melt"]
+            .iter()
+            .all(|t| out.get(*t).is_some_and(|v| !v.is_null())))
+    }
+
     /// The clips in the episode folder (`video_probe_folder`).
     pub async fn probe_folder(&self) -> Result<Vec<ProbedClip>, String> {
         let out = self.command("video_probe_folder", self.folder()).await?;

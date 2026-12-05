@@ -1,11 +1,23 @@
-//! `video_sequence`, a port in progress. NOT at parity with
-//! `src/lib/agent/jobs/types/video-sequence/` (#1541): the desktop window
-//! runs this job type. `generate_video` needs a desktop window today, and
-//! the clips are joined with whatever `ffmpeg` is on PATH, not the bundled one.
-//! 1. One model turn plans a JSON storyboard of shots.
-//! 2. `generate_video` (and `generate_speech` for narration) runs per shot.
-//! 3. `storyboard.json` is written and the clips are joined into
-//!    `sequence.mp4`. A run that produced no video fails.
+//! `video_sequence`: from a brief to one rendered video. Ports
+//! `src/lib/agent/jobs/types/video-sequence/pipeline.ts`
+//! (`runVideoSequencePipeline`); the stages are the modules below.
+//!
+//! Ten stages, whose indices never move ([`stages`]): Interview, Spec,
+//! Speech, Keyframes, Generate, Check, Sound, Assemble, Render, Report.
+//!
+//! 1. Preflight: a working folder, Settings → Video editing's tools on and
+//!    found, a video model, and the episode folder (made when missing).
+//! 2. Interview: in an Attended run with no spec yet, one turn asks what
+//!    the brief leaves open, one question at a time.
+//! 3. Spec: read `<episode>/sequence.json`, or write it through the forced
+//!    `submit_sequence_spec` tool, retried with the problems quoted. An
+//!    Attended run stops to show it: approve, change it in words, edit the
+//!    file by hand, or stop.
+//! 4. The stages that make the video, each in its own module.
+//!
+//! An Attended run is one a person started by hand with Attended set; a
+//! scheduled or chained run asks nobody. The run stores no result, as in
+//! the window: the video, the project and the report are the files.
 
 pub mod assemble;
 pub mod check;
@@ -43,273 +55,730 @@ mod test_specs;
 pub mod tools;
 pub mod validate;
 
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
-use crate::jobs::output::{JobOutputItem, JobRunOutput};
-use crate::jobs::pipelines::PipelineContext;
+use async_trait::async_trait;
+use serde_json::Value;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct ShotSpec {
-    #[serde(default)]
-    id: String,
-    prompt: String,
-    #[serde(default)]
-    duration_secs: Option<u32>,
-    #[serde(default)]
-    narration: Option<String>,
+use crate::agent::AgentTurnResult;
+use crate::jobs::chain_coding::run_trigger;
+use crate::jobs::pipelines::{PipelineContext, PipelineOutcome, TurnSpec, TurnTools};
+use crate::settings::{get_section_value, section_for_app_key};
+use crate::tools::ReviewEditorRequest;
+
+use assemble::ExistingClip;
+use check_stage::check_stage;
+use config::{parse_config, SequenceRunMode, VideoSequenceConfig};
+use context::{build_spec_context, SpecContext};
+use finish_stages::{finish_stages, video_prefs, FinishRun};
+use generate_stage::{generate_stage, GenerateStageRun, RunModels, SpecWriter};
+use io::RunIo;
+use keyframes_stage::{keyframes_stage, KeyframesStageRun};
+use parse::parse_sequence_spec;
+use plan::plan_clips;
+use prompts::{
+    interview_prompt, revise_user_message, spec_prompt, spec_retry_prompt, spec_summary,
+};
+use spec::{SequenceSpec, SPEC_FILE};
+use speech_stage::{speech_stage, SpeechRun};
+use stage_ask::{Question, QuestionOption, RunAsk, StageAsk, UserAnswer};
+use stage_error::StageError;
+use stages::{INTERVIEW, SPEC};
+use step_marks::StepMarks;
+use tools::{submit_sequence_spec_tool, submitted, SUBMIT_SEQUENCE_SPEC_TOOL};
+use validate::{validate_sequence_spec, Validated};
+
+/// One try and two retries with the problems quoted, then the stage fails.
+pub const MAX_DERIVE_ATTEMPTS: usize = 3;
+
+/// How many changes the checkpoint takes before it stops offering more.
+const MAX_REVISIONS: usize = 5;
+
+const ASK: &str = "ask_user_question";
+
+pub const NO_WORKDIR: &str = "No working folder: the job needs the folder the video goes in.";
+pub const VIDEO_TOOLS_OFF: &str =
+    "The video tools are off: turn them on in Settings → Video editing.";
+pub const NO_VIDEO: &str = "No video generation is set up: Settings → Video generation.";
+pub const NO_HOSTS: &str =
+    "The video sequence job needs the Haruspex app: this core has no video or media host.";
+pub const NOBODY_TO_ASK: &str = "This run is Attended, and nobody can answer it. \
+                                 Start it from the Haruspex window, or set it to Unattended.";
+const NOT_SUBMITTED: &str = "No spec was submitted — call the tool.";
+
+/// A spec the run can use, with what the checks changed (`Checked`).
+#[derive(Clone, Debug, PartialEq)]
+struct Checked {
+    validated: Validated,
+    summary: String,
 }
 
-fn parse_shots(cfg: &Value, text: &str) -> Vec<ShotSpec> {
-    if let Some(arr) = cfg.get("shots") {
-        if let Ok(list) = serde_json::from_value::<Vec<ShotSpec>>(arr.clone()) {
-            if !list.is_empty() {
-                return list;
-            }
-        }
+/// The problems a spec's JSON has, or the checked spec (`check`).
+fn check(json: Option<&Value>, sc: &SpecContext, keyframes: bool) -> Result<Checked, Vec<String>> {
+    let Some(json) = json else {
+        return Err(vec![NOT_SUBMITTED.into()]);
+    };
+    let parsed = parse_sequence_spec(json);
+    let Some(spec) = parsed.spec else {
+        return Err(parsed.problems);
+    };
+    let validated = validate_sequence_spec(&spec, &sc.validate);
+    let problems: Vec<String> = parsed
+        .problems
+        .into_iter()
+        .chain(validated.errors.iter().cloned())
+        .collect();
+    if !problems.is_empty() {
+        return Err(problems);
     }
-    let trimmed = text.trim();
-    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
-        if let Some(arr) = v.get("shots").or(Some(&v)) {
-            if let Ok(list) = serde_json::from_value::<Vec<ShotSpec>>(arr.clone()) {
-                return list;
-            }
-        }
-    }
-    if let (Some(start), Some(end)) = (trimmed.find('['), trimmed.rfind(']')) {
-        if end > start {
-            if let Ok(list) = serde_json::from_str::<Vec<ShotSpec>>(&trimmed[start..=end]) {
-                return list;
-            }
-        }
-    }
-    Vec::new()
+    let speaking = sc.speaking.as_ref().map(|s| speaking::Speaking {
+        limits: s.caps.limits.clone(),
+        speech: None,
+    });
+    let plan = plan_clips(
+        &validated.spec,
+        &sc.video.caps,
+        keyframes,
+        speaking.as_ref(),
+    );
+    let estimate = estimate::estimate_run(&plan, None, Some(&validated.spec.sound));
+    let summary = spec_summary(&validated.spec, &plan, &estimate, &validated.notes);
+    Ok(Checked { validated, summary })
 }
 
-pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
-    let cfg = ctx.type_config();
-    let concept = cfg
-        .get("concept")
-        .or_else(|| cfg.get("prompt"))
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .or_else(|| ctx.job.description.clone())
-        .unwrap_or_else(|| ctx.job.name.clone());
-    let output_dir = cfg
-        .get("outputDir")
-        .or_else(|| cfg.get("output_dir"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("video_sequence");
+/// Whether a generated section can open on a keyframe in this run
+/// (`usesKeyframes`).
+fn uses_keyframes(sc: &SpecContext) -> bool {
+    sc.validate.keyframes && sc.validate.capabilities.iter().any(|c| c == "start_image")
+}
 
-    let system = "You are Haruspex running a Video Sequence pipeline. Output a JSON array of timed shots `[{\"id\": \"shot_01\", \"prompt\": \"...\", \"duration_secs\": 5, \"narration\": \"...\"}]` with consistent lighting, camera, and transition continuity.";
+/// The spec file as the window writes it: two-space JSON and a newline.
+fn spec_text(spec: &SequenceSpec) -> String {
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(spec).unwrap_or_default()
+    )
+}
 
-    ctx.emit_progress("Video sequence: planning shot storyboard");
-    let storyboard_reply = ctx
-        .run_toolless_turn(
-            "storyboard",
-            system,
-            format!(
-                "Break this video concept into 1-4 consecutive shots as a JSON array: {concept}"
-            ),
-        )
-        .await?;
+/// A setting by its app key, as the window's `getSettings()` reads it.
+fn setting(ctx: &PipelineContext, key: &str) -> Option<Value> {
+    get_section_value(&ctx.core.db, section_for_app_key(key))
+        .ok()
+        .flatten()
+        .and_then(|section| section.get(key).cloned())
+}
 
-    let shots = parse_shots(&cfg, &storyboard_reply);
-    if shots.is_empty() {
-        return Err("The model returned no storyboard to render.".into());
-    }
+/// Whether a person started this run by hand with Attended set: a
+/// scheduled or chained run has nobody to ask, whatever the config says.
+fn is_attended(trigger: &str, mode: SequenceRunMode) -> bool {
+    trigger == "manual" && mode == SequenceRunMode::Attended
+}
 
-    let tool_ctx = ctx.tool_exec_ctx("render_shots");
-    let mut shot_results = Vec::new();
-    let mut rendered_clip_paths = Vec::new();
-    let mut items = Vec::new();
+/// The run's model turns and questions, over its context.
+struct Run<'a> {
+    ctx: &'a PipelineContext,
+    asks: RunAsk<'a>,
+    io: RunIo,
+}
 
-    for (idx, shot) in shots.iter().take(12).enumerate() {
-        ctx.check_cancelled()?;
-        let sid = if shot.id.trim().is_empty() {
-            format!("shot_{:02}", idx + 1)
+impl Run<'_> {
+    /// What a run needs before it starts, or why it can't (`preflight`).
+    /// The note for the first step when the episode folder had to be made.
+    async fn preflight(&self, cfg: &VideoSequenceConfig) -> Result<String, StageError> {
+        let enabled = setting(self.ctx, "videoEditingEnabled").and_then(|v| v.as_bool());
+        let found = self
+            .io
+            .video_tools_found()
+            .await
+            .map_err(|e| self.io.failed(e))?;
+        if enabled != Some(true) || !found {
+            return Err(StageError::Failed(VIDEO_TOOLS_OFF.into()));
+        }
+        if self.io.video.models().is_empty() {
+            return Err(StageError::Failed(NO_VIDEO.into()));
+        }
+        // The job writes a new episode, so a missing folder is made, not refused.
+        let made = if cfg.episode_dir.is_empty() {
+            false
         } else {
-            shot.id.clone()
+            self.io
+                .ensure_episode()
+                .await
+                .map_err(|e| self.io.failed(e))?
         };
-        ctx.emit_progress(format!(
-            "Video sequence: rendering {sid} ({}/{})",
-            idx + 1,
-            shots.len()
-        ));
-        let rel_clip = format!("{output_dir}/{sid}.mp4");
-        let vid_out = ctx
-            .core
-            .tools
-            .execute(
-                "generate_video",
-                json!({
-                    "prompt": shot.prompt,
-                    "path": rel_clip,
-                    "duration": shot.duration_secs.unwrap_or(5),
-                }),
-                &tool_ctx,
-            )
-            .await;
-
-        if !vid_out.is_error {
-            rendered_clip_paths.push(rel_clip.clone());
-        }
-
-        let mut speech_detail: Option<String> = None;
-        if let Some(narr) = shot
-            .narration
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let rel_wav = format!("{output_dir}/{sid}_narration.wav");
-            let sp = ctx
-                .core
-                .tools
-                .execute(
-                    "generate_speech",
-                    json!({ "text": narr, "path": rel_wav }),
-                    &tool_ctx,
-                )
-                .await;
-            speech_detail = Some(sp.content);
-        }
-
-        shot_results.push(json!({
-            "id": sid,
-            "prompt": shot.prompt,
-            "path": rel_clip,
-            "ok": !vid_out.is_error,
-            "detail": vid_out.content,
-            "narration_result": speech_detail,
-        }));
-        items.push(JobOutputItem {
-            title: sid,
-            url: None,
-            summary: if vid_out.is_error {
-                format!("Clip failed: {}", vid_out.content)
-            } else {
-                format!("Rendered `{rel_clip}`")
-            },
-        });
+        Ok(if made {
+            format!("Made the episode folder {}. ", cfg.episode_dir)
+        } else {
+            String::new()
+        })
     }
 
-    // Write storyboard.json + concat list and attempt ffmpeg assembly when clips exist.
-    let mut assembled_video: Option<String> = None;
-    if let Some(wd) = &ctx.workdir {
-        if let Ok(base) = crate::tools::native::fs::resolve_path(output_dir, Some(wd)) {
-            let _ = std::fs::create_dir_all(&base);
-            let sb = json!({
-                "job": ctx.job.name,
-                "concept": concept,
-                "shots": shot_results,
-            });
-            let _ = std::fs::write(
-                base.join("storyboard.json"),
-                serde_json::to_string_pretty(&sb).unwrap_or_default(),
-            );
-            let existing_clips: Vec<_> = rendered_clip_paths
+    async fn turn(&self, spec: TurnSpec<'_>) -> Result<AgentTurnResult, StageError> {
+        self.ctx.run(spec).await.map_err(|e| {
+            if self.ctx.cancel.is_cancelled() {
+                StageError::Cancelled
+            } else {
+                StageError::Failed(e)
+            }
+        })
+    }
+
+    /// One interview turn; what was asked and answered, as text for the
+    /// spec turn (`interview`).
+    async fn interview(
+        &self,
+        cfg: &VideoSequenceConfig,
+        sc: &SpecContext,
+    ) -> Result<String, StageError> {
+        let mut turn = TurnSpec::new(
+            "sequence.interview",
+            interview_prompt(&cfg.brief, &sc.text),
+            "Ask what the brief leaves open, one question at a time.",
+        );
+        turn.max_iterations = 20;
+        turn.tools = TurnTools::Only(&[ASK]);
+        let res = self.turn(turn).await?;
+        let mut qa: Vec<String> = res
+            .tool_steps
+            .iter()
+            .filter(|step| step.tool_name == ASK)
+            .map(|step| {
+                let q = step
+                    .args
+                    .as_ref()
+                    .and_then(|a| a.get("question"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("(a question)");
+                format!("Q: {q}\nA: {}", step.result.as_deref().unwrap_or(""))
+            })
+            .collect();
+        let decided = res.final_answer.trim();
+        if !decided.is_empty() {
+            qa.push(decided.to_string());
+        }
+        Ok(qa.join("\n\n"))
+    }
+
+    /// One spec turn: the last submission's arguments, or `None` (`specTurn`).
+    async fn spec_turn(&self, system: String, user: String) -> Result<Option<Value>, StageError> {
+        let mut turn = TurnSpec::new("sequence.spec", system, user);
+        turn.max_iterations = 6;
+        turn.tools = TurnTools::Only(&[]);
+        turn.extra_tools = vec![submit_sequence_spec_tool()];
+        turn.force_final_tool = Some(SUBMIT_SEQUENCE_SPEC_TOOL.into());
+        let res = self.turn(turn).await?;
+        // The last call wins, as the window's capture keeps the last.
+        Ok(
+            crate::jobs::pipelines::asset_generation::deps::tool_call_args(
+                &res,
+                SUBMIT_SEQUENCE_SPEC_TOOL,
+            )
+            .pop(),
+        )
+    }
+
+    /// Write a spec from the brief, retrying with the problems quoted
+    /// (`derive`).
+    async fn derive(
+        &self,
+        cfg: &VideoSequenceConfig,
+        sc: &SpecContext,
+        keyframes: bool,
+        answers: &str,
+    ) -> Result<Checked, StageError> {
+        let system = spec_prompt(&cfg.brief, answers, &sc.text);
+        let mut problems: Vec<String> = Vec::new();
+        let mut previous: Option<Value> = None;
+        for attempt in 0..MAX_DERIVE_ATTEMPTS {
+            if self.ctx.cancel.is_cancelled() {
+                return Err(StageError::Cancelled);
+            }
+            let message = if attempt == 0 {
+                format!("Write the spec, then call {SUBMIT_SEQUENCE_SPEC_TOOL}.")
+            } else {
+                spec_retry_prompt(&problems, previous.as_ref())
+            };
+            let args = self.spec_turn(system.clone(), message).await?;
+            let json = args.as_ref().and_then(submitted);
+            match check(json.as_ref(), sc, keyframes) {
+                Ok(got) => return Ok(with_default_reanchor(got, args.as_ref(), cfg)),
+                Err(found) => problems = found,
+            }
+            if args.is_some() {
+                previous = args;
+            }
+        }
+        Err(StageError::Failed(format!(
+            "Could not write a usable spec after {MAX_DERIVE_ATTEMPTS} attempts:\n{}",
+            problems.join("\n")
+        )))
+    }
+
+    /// The spec changed as the user asked, or what went wrong (`revise`).
+    async fn revise(
+        &self,
+        sc: &SpecContext,
+        keyframes: bool,
+        checked: &Checked,
+        note: &str,
+    ) -> Result<Result<Checked, String>, StageError> {
+        let args = self
+            .spec_turn(
+                spec_prompt("", "", &sc.text),
+                revise_user_message(&checked.validated.spec, note),
+            )
+            .await?;
+        let json = args.as_ref().and_then(submitted);
+        Ok(check(json.as_ref(), sc, keyframes).map_err(|problems| {
+            problems
                 .iter()
-                .filter_map(|rel| crate::tools::native::fs::resolve_path(rel, Some(wd)).ok())
-                .filter(|p| p.is_file())
-                .collect();
-            if !existing_clips.is_empty() {
-                let concat_list = base.join("concat.txt");
-                let lines: Vec<String> = existing_clips
-                    .iter()
-                    .map(|p| format!("file '{}'", p.display()))
-                    .collect();
-                let _ = std::fs::write(&concat_list, lines.join("\n"));
-                let final_out = base.join("sequence.mp4");
-                if existing_clips.len() == 1 {
-                    if std::fs::copy(&existing_clips[0], &final_out).is_ok() {
-                        assembled_video = Some(format!("{output_dir}/sequence.mp4"));
+                .map(|p| format!("- {p}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }))
+    }
+
+    /// The Attended stop: the spec and its estimate, to approve, change,
+    /// edit by hand or stop (`checkpoint`). The spec to go on with.
+    async fn checkpoint(
+        &self,
+        spec_path: &str,
+        sc: &SpecContext,
+        keyframes: bool,
+        start: Checked,
+    ) -> Result<Checked, StageError> {
+        let mut checked = start;
+        let mut problem = String::new();
+        for round in 0.. {
+            let more = round < MAX_REVISIONS;
+            let mut options =
+                vec![QuestionOption::new("Approve", "Go on with this spec.").recommended()];
+            if more {
+                options.push(QuestionOption::new(
+                    "Change it",
+                    "Say what to change in the box below.",
+                ));
+            }
+            options.push(QuestionOption::new(
+                "Edit the file",
+                &format!("Open {spec_path} to change it by hand."),
+            ));
+            options.push(QuestionOption::new("Stop", "End the run."));
+            let question = if problem.is_empty() {
+                "Approve this spec?"
+            } else {
+                "That change did not work. Approve this spec?"
+            };
+            let body = if problem.is_empty() {
+                checked.summary.clone()
+            } else {
+                format!("{problem}\n\n{}", checked.summary)
+            };
+            let answer = self
+                .asks
+                .ask(Question {
+                    question: question.into(),
+                    body: Some(body),
+                    options,
+                    image: None,
+                })
+                .await?;
+            problem.clear();
+            let (choice, note) = match &answer {
+                UserAnswer::Selected { label, note } => {
+                    (label.as_str(), note.clone().unwrap_or_default())
+                }
+                UserAnswer::FreeText(text) => ("Change it", text.trim().to_string()),
+            };
+            match choice {
+                "Approve" => return Ok(checked),
+                "Edit the file" => {
+                    checked = self
+                        .edit_by_hand(spec_path, sc, keyframes, &checked)
+                        .await?;
+                }
+                "Change it" if more => {
+                    if note.is_empty() {
+                        problem = "Say what to change in the box under the options.".into();
+                    } else {
+                        match self.revise(sc, keyframes, &checked, &note).await? {
+                            Ok(revised) => checked = revised,
+                            Err(why) => problem = why,
+                        }
                     }
-                } else {
-                    ctx.emit_progress("Video sequence: assembling final sequence with ffmpeg");
-                    let ok = tokio::process::Command::new("ffmpeg")
-                        .args([
-                            "-y",
-                            "-f",
-                            "concat",
-                            "-safe",
-                            "0",
-                            "-i",
-                            &concat_list.to_string_lossy(),
-                            "-c",
-                            "copy",
-                            &final_out.to_string_lossy(),
-                        ])
-                        .output()
-                        .await
-                        .is_ok_and(|o| o.status.success() && final_out.is_file());
-                    if ok {
-                        assembled_video = Some(format!("{output_dir}/sequence.mp4"));
-                    }
+                }
+                _ => return Err(StageError::Cancelled),
+            }
+        }
+        unreachable!("the checkpoint loop only ends by returning")
+    }
+
+    /// Write the spec out, open it, and read it back once the user is done
+    /// (`editByHand`). The window's editor waits until it is closed; with
+    /// none, the user is asked to say when the file is saved.
+    async fn edit_by_hand(
+        &self,
+        spec_path: &str,
+        sc: &SpecContext,
+        keyframes: bool,
+        checked: &Checked,
+    ) -> Result<Checked, StageError> {
+        self.write_spec(&checked.validated.spec)
+            .await
+            .map_err(StageError::Failed)?;
+        loop {
+            if !self.open_editor(spec_path).await? {
+                let answer = self
+                    .asks
+                    .ask(Question {
+                        question: format!("Edit {spec_path}, save it, then say when you're done."),
+                        options: vec![
+                            QuestionOption::new("Done", "Read the file again.").recommended(),
+                            QuestionOption::new("Stop", "End the run."),
+                        ],
+                        ..Question::default()
+                    })
+                    .await?;
+                if answer.label() != Some("Done") {
+                    return Err(StageError::Cancelled);
+                }
+            }
+            let text = self.io.files.read_text(SPEC_FILE).await;
+            let json = text.as_deref().map(|t| {
+                serde_json::from_str::<Value>(t).unwrap_or_else(|_| Value::String(t.to_string()))
+            });
+            match check(json.as_ref(), sc, keyframes) {
+                Ok(got) => return Ok(got),
+                Err(problems) => {
+                    self.asks
+                        .ask(Question {
+                            question: format!("{spec_path} has problems. Fix them and save again."),
+                            body: Some(
+                                problems
+                                    .iter()
+                                    .map(|p| format!("- {p}"))
+                                    .collect::<Vec<_>>()
+                                    .join("\n"),
+                            ),
+                            options: vec![QuestionOption::new("OK", "Edit it again.")],
+                            ..Question::default()
+                        })
+                        .await?;
                 }
             }
         }
     }
 
-    // The sequence is the job's product: a run with none fails, whatever
-    // the storyboard says.
-    if assembled_video.is_none() {
-        let why = shot_results
-            .iter()
-            .find(|s| s["ok"] == false)
-            .and_then(|s| s["detail"].as_str())
-            .unwrap_or("the clips could not be joined, or the job has no working folder");
-        return Err(format!(
-            "No video was produced ({} of {} clip(s) rendered): {why}",
-            rendered_clip_paths.len(),
-            shot_results.len()
-        ));
+    /// Open the spec in the window's editor and wait until it is closed;
+    /// false when there is no editor to open it in.
+    async fn open_editor(&self, spec_path: &str) -> Result<bool, StageError> {
+        if !self.ctx.interaction.can_edit_files() {
+            return Ok(false);
+        }
+        let opened = self
+            .ctx
+            .interaction
+            .open_review_editor(
+                ReviewEditorRequest {
+                    session_id: format!("job-{}-run-{}", self.ctx.job.id, self.ctx.run_id),
+                    kind: "workdir_files".into(),
+                    payload: serde_json::json!({
+                        "workdir": self.io.working_dir,
+                        "files": [spec_path],
+                        "title": spec_path,
+                    }),
+                },
+                self.ctx.cancel.clone(),
+            )
+            .await;
+        if self.ctx.cancel.is_cancelled() {
+            return Err(StageError::Cancelled);
+        }
+        if let Err(e) = &opened {
+            log::warn!("video sequence: the editor did not open: {e}");
+        }
+        Ok(opened.is_ok())
     }
 
-    let mut md = format!(
-        "# Video Sequence: {}\n\n- **Shots planned:** {}\n- **Clips rendered:** {}\n",
-        ctx.job.name,
-        shot_results.len(),
-        rendered_clip_paths.len()
-    );
-    if let Some(vid) = &assembled_video {
-        md.push_str(&format!("- **Assembled video:** `{vid}`\n"));
-    }
-    md.push_str("\n## Shots\n\n");
-    for s in &shot_results {
-        md.push_str(&format!(
-            "- **{}** (`{}`): {} — {}\n",
-            s["id"].as_str().unwrap_or("shot"),
-            s["path"].as_str().unwrap_or(""),
-            if s["ok"].as_bool().unwrap_or(false) {
-                "OK"
-            } else {
-                "Error"
-            },
-            s["detail"].as_str().unwrap_or("")
-        ));
+    async fn write_spec(&self, spec: &SequenceSpec) -> Result<(), String> {
+        self.io.files.write_text(SPEC_FILE, &spec_text(spec)).await
     }
 
-    let summary = match &assembled_video {
-        Some(v) => format!(
-            "Video sequence assembled ({} shot(s)) -> `{v}`.",
-            rendered_clip_paths.len()
-        ),
-        None => format!(
-            "Video sequence finished ({}/{} clip(s) rendered).",
-            rendered_clip_paths.len(),
-            shot_results.len()
-        ),
+    /// The Interview stage: what the user decided, empty when nothing was
+    /// asked (`interviewStage`).
+    async fn interview_stage(
+        &self,
+        cfg: &VideoSequenceConfig,
+        sc: &SpecContext,
+        attended: bool,
+        existing: bool,
+        spec_path: &str,
+        made: &str,
+    ) -> Result<String, StageError> {
+        let marks: &dyn StepMarks = self.ctx;
+        marks.start(INTERVIEW);
+        marks.abort_if_cancelled()?;
+        if existing {
+            marks.succeed(
+                INTERVIEW,
+                &format!("{made}Skipped: {spec_path} is already written."),
+            );
+            return Ok(String::new());
+        }
+        if !attended {
+            marks.succeed(
+                INTERVIEW,
+                &format!(
+                    "{made}Skipped: the run is unattended, so the spec comes from the brief alone."
+                ),
+            );
+            return Ok(String::new());
+        }
+        let answers = self.interview(cfg, sc).await?;
+        let shown = if answers.is_empty() {
+            "Nothing was asked: the brief settles it."
+        } else {
+            &answers
+        };
+        marks.succeed(INTERVIEW, &format!("{made}{shown}"));
+        Ok(answers)
+    }
+
+    /// The Spec stage: read or write `sequence.json`, and stop to show it
+    /// when attended (`specStage`).
+    async fn spec_stage(
+        &self,
+        cfg: &VideoSequenceConfig,
+        sc: &SpecContext,
+        attended: bool,
+        existing: Option<&str>,
+        spec_path: &str,
+        answers: &str,
+    ) -> Result<Checked, StageError> {
+        let marks: &dyn StepMarks = self.ctx;
+        marks.start(SPEC);
+        marks.abort_if_cancelled()?;
+        let keyframes = uses_keyframes(sc);
+        let mut wrote = existing.is_none();
+        let mut checked = match existing {
+            Some(text) => {
+                let json = serde_json::from_str::<Value>(text)
+                    .unwrap_or_else(|_| Value::String(text.to_string()));
+                check(Some(&json), sc, keyframes).map_err(|problems| {
+                    StageError::Failed(format!(
+                        "The spec at {spec_path} has problems:\n{}",
+                        problems.join("\n")
+                    ))
+                })?
+            }
+            None => self.derive(cfg, sc, keyframes, answers).await?,
+        };
+        if attended {
+            let after = self
+                .checkpoint(spec_path, sc, keyframes, checked.clone())
+                .await?;
+            wrote |= after != checked;
+            checked = after;
+        }
+        if wrote {
+            self.write_spec(&checked.validated.spec)
+                .await
+                .map_err(StageError::Failed)?;
+        }
+        let verb = if wrote { "Wrote" } else { "Read" };
+        marks.succeed(SPEC, &format!("{verb} {spec_path}.\n\n{}", checked.summary));
+        Ok(checked)
+    }
+}
+
+/// A submission that left `reanchor_every` out gets the job's value, not
+/// the spec's default (`withDefaultReanchor`).
+fn with_default_reanchor(
+    mut c: Checked,
+    args: Option<&Value>,
+    cfg: &VideoSequenceConfig,
+) -> Checked {
+    let given = args
+        .and_then(Value::as_object)
+        .is_some_and(|o| o.contains_key("reanchor_every"));
+    if given || c.validated.spec.reanchor_every == 0 {
+        return c;
+    }
+    c.validated.spec.reanchor_every = cfg.reanchor_every;
+    c
+}
+
+/// Writes the spec back when a note changed a section's prompt.
+struct WriteSpec<'a>(&'a RunIo);
+
+#[async_trait]
+impl SpecWriter for WriteSpec<'_> {
+    async fn write_spec(&self, spec: &SequenceSpec) -> Result<(), String> {
+        self.0.files.write_text(SPEC_FILE, &spec_text(spec)).await
+    }
+}
+
+/// The run's hosts and files, or why it can't have them.
+fn run_io(ctx: &PipelineContext, cfg: &VideoSequenceConfig) -> Result<RunIo, StageError> {
+    let workdir = ctx
+        .workdir
+        .clone()
+        .filter(|w| !w.as_os_str().is_empty())
+        .ok_or_else(|| StageError::Failed(NO_WORKDIR.into()))?;
+    let (Some(video), Some(media)) = (ctx.core.job_video(), ctx.core.job_media()) else {
+        return Err(StageError::Failed(NO_HOSTS.into()));
     };
-
-    Ok(JobRunOutput {
-        kind: "video_sequence".into(),
-        title: ctx.job.name.clone(),
-        summary,
-        markdown: md,
-        items: items.iter().map(JobOutputItem::to_value).collect(),
-        notebook_id: None,
+    Ok(RunIo {
+        video,
+        images: ctx.core.job_images(),
+        sound: ctx.core.job_sound(),
+        media,
+        files: files::RunFiles::new(Some(&workdir), &cfg.episode_dir),
+        working_dir: workdir.to_string_lossy().into_owned(),
+        episode: cfg.episode_dir.clone(),
+        cancel: ctx.cancel.clone(),
     })
+}
+
+/// The job's run (`runVideoSequencePipeline`).
+pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
+    let raw = ctx.type_config();
+    let raw = if raw.is_null() {
+        None
+    } else {
+        Some(raw.to_string())
+    };
+    // `VideoModel` has no server name, so an old instance id stays as it is.
+    let cfg = parse_config(raw.as_deref(), &|_| None);
+    let spec_path = config::spec_path_for(&cfg.episode_dir);
+    let attended = is_attended(&run_trigger(ctx), cfg.run_mode);
+    let started_ms = crate::time_util::now_ms();
+    let io = run_io(ctx, &cfg).map_err(String::from)?;
+    if attended && !ctx.interaction.can_ask() {
+        return Err(NOBODY_TO_ASK.into());
+    }
+    let run = Run {
+        ctx,
+        asks: RunAsk::new(ctx),
+        io,
+    };
+    match run_stages(&run, &cfg, &spec_path, attended, started_ms).await {
+        Ok(()) => Ok(PipelineOutcome::none()),
+        Err(StageError::Cancelled) => {
+            // Stop at a question ends the run as a stopped one, as the
+            // window's abort does.
+            ctx.cancel.cancel();
+            Err(StageError::Cancelled.into())
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+async fn run_stages(
+    run: &Run<'_>,
+    cfg: &VideoSequenceConfig,
+    spec_path: &str,
+    attended: bool,
+    started_ms: i64,
+) -> Result<(), StageError> {
+    let ctx = run.ctx;
+    let marks: &dyn StepMarks = ctx;
+    let made_note = run.preflight(cfg).await?;
+    let preset = setting(ctx, "videoPreset")
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "1080p60".into());
+    let sc = build_spec_context(&run.io, cfg, &preset).await?;
+    let existing = run.io.files.read_text(SPEC_FILE).await;
+    let answers = run
+        .interview_stage(
+            cfg,
+            &sc,
+            attended,
+            existing.is_some(),
+            spec_path,
+            &made_note,
+        )
+        .await?;
+    let checked = run
+        .spec_stage(cfg, &sc, attended, existing.as_deref(), spec_path, &answers)
+        .await?;
+    let spec = checked.validated.spec;
+    let draws = uses_keyframes(&sc);
+
+    let plan = speech_stage(
+        marks,
+        &run.io,
+        &SpeechRun {
+            spec: &spec,
+            video: &sc.video,
+            draws,
+            speaking: sc.speaking.as_ref(),
+        },
+    )
+    .await?;
+    let stills = keyframes_stage(
+        marks,
+        &run.asks,
+        &run.io,
+        &KeyframesStageRun {
+            spec: spec.clone(),
+            plan: plan.clone(),
+            draws,
+            attended,
+        },
+    )
+    .await?;
+    let writer = WriteSpec(&run.io);
+    let models = RunModels {
+        video: sc.video.clone(),
+        speaking: sc.speaking.clone(),
+        automatic: sc.automatic,
+    };
+    let gen_run = GenerateStageRun {
+        spec,
+        plan,
+        keyframes: draws,
+        stills,
+        attended,
+        models,
+        write_spec: &writer,
+    };
+    let made = generate_stage(marks, &run.asks, &run.io, cfg, &gen_run).await?;
+    let check_run = GenerateStageRun {
+        spec: made.spec.clone(),
+        plan: made.plan.clone(),
+        ..gen_run
+    };
+    check_stage(marks, &run.asks, &run.io, cfg, &check_run).await?;
+    let existing: BTreeMap<String, ExistingClip> = sc
+        .clips
+        .iter()
+        .map(|c| {
+            (
+                c.path.clone(),
+                ExistingClip {
+                    secs: c.secs,
+                    width: c.width,
+                    height: c.height,
+                },
+            )
+        })
+        .collect();
+    let prefs = video_prefs(&ctx.core.db);
+    finish_stages(
+        marks,
+        &run.io,
+        cfg,
+        &FinishRun {
+            spec: &made.spec,
+            plan: &made.plan,
+            existing: &existing,
+            notes: &checked.validated.notes,
+            started_ms,
+            run_id: ctx.run_id,
+            prefs: &prefs,
+        },
+    )
+    .await?;
+    Ok(())
 }

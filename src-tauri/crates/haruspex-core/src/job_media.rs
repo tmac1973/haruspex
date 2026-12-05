@@ -116,6 +116,7 @@ pub trait JobSoundHost: Send + Sync {
 /// `invoke` names.
 pub const MEDIA_COMMANDS: &[&str] = &[
     "fs_list_dir",
+    "video_binaries_status",
     "video_probe_folder",
     "video_episode_ensure",
     "video_frames",
