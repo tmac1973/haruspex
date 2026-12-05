@@ -89,6 +89,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
         "asset_generation" => Ok(asset_generation::plan_step_prompts()),
         "model_generation" => Ok(model_generation::stages::plan_step_prompts()),
         "autonomous_coding" => Ok(autonomous_coding::plan_step_prompts()),
+        "video_sequence" => Ok(video_sequence::stages::plan_step_prompts()),
         _ if job.steps.is_empty() => Ok(vec![format!("Run {} job", job.job_type)]),
         _ => Ok(job.steps.iter().map(|s| s.prompt.clone()).collect()),
     }
@@ -747,7 +748,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "guided_planning" => guided_planning::run(ctx).await,
         "asset_generation" => asset_generation::run(ctx).await,
         "model_generation" => model_generation::run(ctx).await,
-        "video_sequence" => video_sequence::run(ctx).await.map(Into::into),
+        "video_sequence" => video_sequence::run(ctx).await,
         other => Err(format!("Unsupported Rust job pipeline: {other}")),
     }
 }

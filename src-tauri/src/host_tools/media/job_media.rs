@@ -228,6 +228,7 @@ enum Call {
         workdir: String,
         rel_path: String,
     },
+    Binaries(BinaryOverrides),
     ProbeFolder {
         folder: Folder,
         overrides: BinaryOverrides,
@@ -339,6 +340,13 @@ fn decode(name: &str, args: &Value) -> Result<Call, String> {
                 rel_path: a.rel_path,
             }
         }
+        "video_binaries_status" => {
+            #[derive(Deserialize)]
+            struct Tools {
+                overrides: BinaryOverrides,
+            }
+            Call::Binaries(arg::<Tools>(name, args)?.overrides)
+        }
         "video_probe_folder" => {
             let a: Probe = arg(name, args)?;
             Call::ProbeFolder {
@@ -372,6 +380,7 @@ impl AppJobMedia {
             Call::ListDir { workdir, rel_path } => {
                 answer(crate::fs_tools::path::fs_list_dir(workdir, rel_path).await?)
             }
+            Call::Binaries(overrides) => answer(video::video_binaries_status(overrides).await),
             Call::ProbeFolder { folder, overrides } => answer(
                 video::video_probe_folder(folder.working_dir, folder.episode, overrides).await?,
             ),
@@ -550,6 +559,7 @@ mod tests {
         };
         match name {
             "fs_list_dir" => json!({ "workdir": "/w", "relPath": "." }),
+            "video_binaries_status" => json!({}),
             "video_probe_folder" | "video_episode_ensure" => folder,
             "video_frames" => with(json!({ "request": {
                 "path": "ep1/clips/a.mp4", "times": [0.5, 1.5], "everySecs": null,
