@@ -6,8 +6,8 @@
  */
 import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
 import type { RecentRun } from '#lib/ipc/gen/RecentRun.ts';
-import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/pipeline.ts';
-import type { NewsItem } from '#lib/agent/jobs/types/news-digest/pipeline.ts';
+import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/result.ts';
+import type { NewsItem } from '#lib/agent/jobs/types/news-digest/result.ts';
 import { emailCardAccountsOf } from '#lib/home/emailCard.ts';
 import { authLine, reasonLabel, stateLabel } from '#lib/home/emailRequests.ts';
 import { listEmailRequests } from '#lib/stores/emailRequests.ts';

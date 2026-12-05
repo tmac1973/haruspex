@@ -1,7 +1,7 @@
 /**
  * The jobs tables, in memory, for the UI end-to-end tests: just enough of
- * `src-tauri/src/db/jobs.rs` and `runs.rs` for a job to be created, listed,
- * run and read back. One page load, one database.
+ * `src-tauri/src/db/jobs.rs` and `runs.rs` for a job to be created, listed
+ * and read back. Runs are `haruspex-core`'s, which the UI tests have none of. One page load, one database.
  */
 import type {
 	JobInput,
@@ -51,10 +51,6 @@ function runSummary(r: Run): JobRunSummary {
 	return rest;
 }
 
-function step(runId: number, ordering: number): JobRunStep | undefined {
-	return runs.get(runId)?.steps.find((s) => s.ordering === ordering);
-}
-
 export const JOBS_DB: Record<string, (a: Args) => unknown> = {
 	db_list_jobs: () => [...jobs.values()].map(summary),
 	db_get_job: (a) => jobs.get(a?.id as number) ?? null,
@@ -94,8 +90,6 @@ export const JOBS_DB: Record<string, (a: Args) => unknown> = {
 		}
 		return null;
 	},
-	db_list_due_jobs: () => [],
-	db_set_job_next_due_at: () => null,
 	db_job_set_archived: (a) => {
 		const j = jobs.get(a?.jobId as number);
 		if (j) j.archived_at = a?.archived ? Date.now() : null;
@@ -108,40 +102,6 @@ export const JOBS_DB: Record<string, (a: Args) => unknown> = {
 			.map(runSummary)
 			.reverse(),
 	db_get_job_run: (a) => runs.get(a?.runId as number) ?? null,
-	db_create_job_run: (a) => {
-		const id = nextId++;
-		const prompts = (a?.stepPrompts as string[]) ?? [];
-		runs.set(id, {
-			id,
-			job_id: a?.jobId as number,
-			status: 'queued',
-			trigger: a?.trigger as JobRunSummary['trigger'],
-			queued_at: Date.now(),
-			started_at: null,
-			finished_at: null,
-			error: null,
-			planning_state: null,
-			model_id: null,
-			model_thinking: null,
-			model_effort: null,
-			context_size: null,
-			result_json: null,
-			steps: prompts.map((prompt_authored, ordering) => ({
-				id: nextId++,
-				run_id: id,
-				ordering,
-				prompt_authored,
-				prompt_rendered: prompt_authored,
-				status: 'pending',
-				output: null,
-				started_at: null,
-				finished_at: null,
-				error: null,
-				stats: null
-			}))
-		});
-		return id;
-	},
 	db_delete_job_run: (a) => {
 		runs.delete(a?.runId as number);
 		return null;
@@ -150,40 +110,10 @@ export const JOBS_DB: Record<string, (a: Args) => unknown> = {
 		for (const r of runs.values()) if (r.job_id === a?.jobId) runs.delete(r.id);
 		return null;
 	},
-	db_mark_run_started: (a) => {
-		const r = runs.get(a?.runId as number);
-		if (r) Object.assign(r, { status: 'running', started_at: a?.startedAt });
-		return null;
-	},
-	db_set_run_environment: () => null,
 	db_mark_run_finished: (a) => {
 		const r = runs.get(a?.runId as number);
 		if (r)
 			Object.assign(r, { status: a?.status, finished_at: a?.finishedAt, error: a?.error ?? null });
-		return null;
-	},
-	db_mark_run_step_started: (a) => {
-		const s = step(a?.runId as number, a?.ordering as number);
-		if (s) {
-			Object.assign(s, {
-				status: 'running',
-				started_at: a?.startedAt,
-				prompt_rendered: a?.promptRendered
-			});
-		}
-		return null;
-	},
-	db_mark_run_step_finished: (a) => {
-		const s = step(a?.runId as number, a?.ordering as number);
-		if (s) {
-			Object.assign(s, {
-				status: a?.status,
-				output: a?.output ?? null,
-				error: a?.error ?? null,
-				finished_at: a?.finishedAt,
-				stats: a?.stats ?? null
-			});
-		}
 		return null;
 	}
 };

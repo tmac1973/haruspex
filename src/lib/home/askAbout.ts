@@ -3,8 +3,8 @@
  * quoted block of what the card knows about it, for the user to add a
  * question to and send. Nothing is sent for them.
  */
-import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/pipeline.ts';
-import type { NewsItem } from '#lib/agent/jobs/types/news-digest/pipeline.ts';
+import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/result.ts';
+import type { NewsItem } from '#lib/agent/jobs/types/news-digest/result.ts';
 import type { Meeting } from '#lib/home/meetings.ts';
 import type { GitHubItem } from '#lib/home/github.ts';
 import { newConversationWithDraft } from '#lib/stores/chat.svelte.ts';

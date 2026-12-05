@@ -6,11 +6,6 @@ import {
 	parseEmailDigestConfig,
 	type EmailDigestConfig
 } from '#lib/agent/jobs/types/email-digest/config.ts';
-import {
-	planEmailDigestSteps,
-	resultSchema,
-	runEmailDigestPipeline
-} from '#lib/agent/jobs/types/email-digest/pipeline.ts';
 
 function missing({ config }: JobValidateInput): string[] {
 	const c = config as unknown as EmailDigestConfig;
@@ -28,8 +23,7 @@ export const emailDigestJobType: JobTypeDefinition = {
 	badgeLabel: 'email',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
-	background: true,
-	resultSchema: resultSchema(DEFAULT_MAX),
+	resultSchema: { idField: 'id', fields: { why: 'string' }, max: DEFAULT_MAX },
 	Editor,
 	configDefaults: () => ({ ...emailDigestDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseEmailDigestConfig(typeConfig) }),
@@ -51,7 +45,5 @@ export const emailDigestJobType: JobTypeDefinition = {
 		return null;
 	},
 	missingRequired: missing,
-	persistSteps: () => [],
-	planSteps: planEmailDigestSteps,
-	runPipeline: runEmailDigestPipeline
+	persistSteps: () => []
 };

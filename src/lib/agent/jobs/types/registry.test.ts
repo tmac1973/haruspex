@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import type { JobWithSteps } from '#lib/stores/jobs.svelte.ts';
 import type { JobTypeDefinition } from './types';
 
 // The first import of the barrel transforms every job type's module graph.
@@ -26,8 +25,6 @@ function fakeDef(id: string, over: Partial<JobTypeDefinition> = {}): JobTypeDefi
 		configDefaults: () => ({}),
 		configFromJob: () => ({}),
 		configToJson: () => null,
-		planSteps: () => [],
-		runPipeline: async () => {},
 		...over
 	};
 }
@@ -93,53 +90,10 @@ describe('registration barrel', () => {
 		}
 	});
 
-	it('research: planSteps maps authored steps 1:1, pre-rendering only step 0', async () => {
-		const { getJobType } = await import('./index');
-		const job = {
-			steps: [
-				{ id: 1, ordering: 0, prompt: 'gather', deep_research: false },
-				{ id: 2, ordering: 1, prompt: 'summarize', deep_research: true }
-			]
-		} as JobWithSteps;
-		expect(getJobType('research')!.planSteps(job)).toEqual([
-			{ authored: 'gather', deepResearch: false, initialRendered: 'gather' },
-			{ authored: 'summarize', deepResearch: true, initialRendered: undefined }
-		]);
-	});
-
-	it('audit: planSteps expands to N samples plus a synthesis step, clamped to 20', async () => {
-		const { getJobType } = await import('./index');
-		const job = {
-			type_config: JSON.stringify({ num_runs: 3 }),
-			steps: [{ id: 1, ordering: 0, prompt: 'find dup', deep_research: false }]
-		} as JobWithSteps;
-		const planned = getJobType('audit')!.planSteps(job);
-		expect(planned).toHaveLength(4);
-		expect(planned.slice(0, 3).every((s) => s.authored === 'find dup')).toBe(true);
-
-		const clamped = getJobType('audit')!.planSteps({
-			...job,
-			type_config: JSON.stringify({ num_runs: 99 })
-		});
-		expect(clamped).toHaveLength(21);
-	});
-
-	it('guided planning: named stages with descriptions, no planned steps required', async () => {
+	it('guided planning: no planned steps required, web research stored only when off', async () => {
 		const { getJobType } = await import('./index');
 		const guided = getJobType('guided_planning')!;
 		expect(guided.hasPlannedSteps).toBe(false);
-		const stages = guided.planSteps({ steps: [] } as unknown as JobWithSteps);
-		expect(stages.map((s) => s.authored)).toEqual([
-			'Overview',
-			'Outline',
-			'Planning',
-			'Verification',
-			'Assets',
-			'3D models',
-			'Approval',
-			'Handoff'
-		]);
-		expect(stages.every((s) => (s.description ?? '').length > 0)).toBe(true);
 
 		// Web research defaults on and is stored only when switched off.
 		expect(guided.configFromJob(null).web_research).toBe(true);
@@ -149,20 +103,10 @@ describe('registration barrel', () => {
 		expect(JSON.parse(off!).web_research).toBe(false);
 	});
 
-	it('autonomous coding: platform-gated, staged, config round-trips', async () => {
+	it('autonomous coding: no planned steps, config round-trips', async () => {
 		const { getJobType } = await import('./index');
 		const coding = getJobType('autonomous_coding')!;
 		expect(coding.hasPlannedSteps).toBe(false);
-
-		const stages = coding.planSteps({ steps: [] } as unknown as JobWithSteps);
-		expect(stages.map((s) => s.authored)).toEqual([
-			'Preflight',
-			'Decompose',
-			'Coding loop',
-			'Finalize',
-			'Document'
-		]);
-		expect(stages.every((s) => (s.description ?? '').length > 0)).toBe(true);
 
 		// Editor state round-trip: sparse JSON in, concrete defaults out, and back.
 		expect(coding.configFromJob(JSON.stringify({ plan_dir: 'plan/x/', max_turns: 300 }))).toEqual({
@@ -234,24 +178,12 @@ describe('registration barrel', () => {
 		).toContain('Max model steps');
 	});
 
-	it('asset generation: gated on a backend, five stages from the start', async () => {
+	it('asset generation: manual only, config round-trips and validates', async () => {
 		const { getJobType } = await import('./index');
 		const assets = getJobType('asset_generation')!;
 		expect(assets.hasPlannedSteps).toBe(false);
 		// The anchor checkpoint would park a scheduled run on a modal.
 		expect(assets.supportsSchedule).toBe(false);
-
-		const stages = assets.planSteps({ steps: [] } as unknown as JobWithSteps);
-		expect(stages.map((s) => s.authored)).toEqual([
-			'Spec',
-			'Style anchor',
-			'Generate',
-			'Report',
-			'Handoff'
-		]);
-		// Five from the start, Handoff included. A later phase fills it in;
-		// adding a stage then would move every index after it.
-		expect(stages.every((s) => (s.description ?? '').length > 0)).toBe(true);
 
 		const defaults = assets.configDefaults();
 		// A stored job that never chose keeps the image model for textures; only a

@@ -1,7 +1,8 @@
-import { test, expect, useScenario, llmRequests } from './fixtures';
+import { test, expect } from './fixtures';
 
-test('a research job is created, run, and shows each step’s output', async ({ app }) => {
-	await useScenario('research-job');
+// Runs are haruspex-core's, which this suite has none of: a run of a job is
+// tested against the built app (e2e/app/specs/research.e2e.mjs).
+test('a research job is created and saved with its steps', async ({ app }) => {
 	await app
 		.getByRole('tab', { name: 'Jobs' })
 		.or(app.getByRole('button', { name: 'Jobs' }))
@@ -17,12 +18,13 @@ test('a research job is created, run, and shows each step’s output', async ({ 
 	await app.getByPlaceholder(/previous step’s output/).fill('Summarise it in one line.');
 	await app.getByRole('button', { name: 'Save' }).click();
 
-	await app.getByTitle(/^Run now/).click();
-	await expect(app.getByText('In short: sunny and mild.').first()).toBeVisible({ timeout: 15_000 });
-	await expect(app.getByText(/sunny, 21 °C/).first()).toBeVisible();
-
-	// The second step was given the first step's output.
-	const requests = await llmRequests();
-	const second = requests.find((r) => JSON.stringify(r.messages).includes('Summarise it'));
-	expect(JSON.stringify(second?.messages)).toContain('21 °C');
+	await expect(app.getByText(/2 steps/).first()).toBeVisible();
+	await expect(app.getByTitle(/^Run now/)).toBeEnabled();
+	const steps = await app.evaluate(
+		() => window.__e2e!.calls.findLast((c) => c.cmd === 'db_replace_job_steps')?.args?.steps
+	);
+	expect(steps).toEqual([
+		{ prompt: 'Find the weather in Lisbon.', deep_research: false },
+		{ prompt: 'Summarise it in one line.', deep_research: false }
+	]);
 });

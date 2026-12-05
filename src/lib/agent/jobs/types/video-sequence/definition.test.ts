@@ -31,8 +31,7 @@ vi.mock('#lib/video/binaries.ts', () => ({
 	videoOverrides: () => ({})
 }));
 
-import { SEQUENCE_STAGES, sequenceAvailable, videoSequenceJobType } from './definition';
-import { REPORT, SPEC } from './pipeline';
+import { sequenceAvailable, videoSequenceJobType } from './definition.ts';
 import { foxSpec } from '#lib/testing/sequenceSpecs.ts';
 
 beforeEach(() => {
@@ -48,12 +47,6 @@ describe('the Video sequence job type', () => {
 		env.tools = true;
 		env.backend = 'none';
 		expect(await sequenceAvailable()).toBe(false);
-	});
-
-	it('lists its stages where the pipeline numbers them', () => {
-		expect(SEQUENCE_STAGES[SPEC].title).toBe('Spec');
-		expect(SEQUENCE_STAGES[REPORT].title).toBe('Report');
-		expect(videoSequenceJobType.planSteps({} as never)).toHaveLength(10);
 	});
 
 	it('wants a brief, and takes a spec a chat wrote', () => {

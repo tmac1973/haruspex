@@ -1,8 +1,7 @@
 import { videoEntries } from '#lib/videogen/entries.ts';
-import type { JobTypeDefinition, PlannedStep } from '#lib/agent/jobs/types/types.ts';
+import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import { refreshVideoBinaries, videoToolsOn } from '#lib/video/binaries.ts';
 import { parseSequenceSpec } from '#lib/sequence/spec/parse.ts';
-import { runVideoSequencePipeline } from '#lib/agent/jobs/types/video-sequence/pipeline.ts';
 import {
 	configDefaults,
 	configProblem,
@@ -13,39 +12,6 @@ import {
 	type VideoSequenceConfig
 } from '#lib/agent/jobs/types/video-sequence/config.ts';
 import Editor from '#lib/agent/jobs/types/video-sequence/Editor.svelte';
-
-/**
- * Display stages, in step-index order: the pipeline's constants (INTERVIEW =
- * 0, …) must match. All ten from the start, so the phases that fill them in
- * never move an index.
- */
-export const SEQUENCE_STAGES: ReadonlyArray<{ title: string; description: string }> = [
-	{
-		title: 'Interview',
-		description: 'Asking, one question at a time, what the brief leaves open. Attended runs only.'
-	},
-	{
-		title: 'Spec',
-		description:
-			'Writing sequence.json from the brief: the sections, how they join, and the sound. Attended runs stop here to show it.'
-	},
-	{ title: 'Speech', description: 'Speaking the lines of speaking sections.' },
-	{ title: 'Keyframes', description: 'Making an opening still for each generated section.' },
-	{ title: 'Generate', description: 'Making the clips, each continuing from the one before.' },
-	{ title: 'Check', description: 'Looking at each seam with a vision model.' },
-	{ title: 'Sound', description: 'Making the music and the narration.' },
-	{ title: 'Assemble', description: 'Cutting everything into one Shotcut or Kdenlive project.' },
-	{ title: 'Render', description: 'Rendering the video.' },
-	{ title: 'Report', description: 'Writing REPORT-sequence.md: what was made and what was not.' }
-];
-
-function planSequenceSteps(): PlannedStep[] {
-	return SEQUENCE_STAGES.map((s) => ({
-		authored: s.title,
-		deepResearch: false,
-		description: s.description
-	}));
-}
 
 /** Whether a run can start: the video tools on and video generation set up. */
 export async function sequenceAvailable(): Promise<boolean> {
@@ -101,7 +67,5 @@ export const videoSequenceJobType: JobTypeDefinition = {
 		}
 	},
 	// Every clip is on disk as soon as it is made: running again carries on.
-	canResume: (run) => run.status === 'failed' || run.status === 'cancelled',
-	planSteps: planSequenceSteps,
-	runPipeline: runVideoSequencePipeline
+	canResume: (run) => run.status === 'failed' || run.status === 'cancelled'
 };

@@ -53,8 +53,6 @@
 	import { remoteToken } from '#lib/stores/remoteSecrets.ts';
 	import { ensureOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 	import { reclaimOwnWindowSlots } from '#lib/agent/inferenceQueue.svelte.ts';
-	import { recoverOrphanRuns } from '#lib/stores/jobRuns.svelte.ts';
-	import { startScheduler } from '#lib/agent/jobs/scheduler.svelte.ts';
 	import { startCardWatch } from '#lib/home/cardWatch.svelte.ts';
 	import { startPrNotifications } from '#lib/code/prNotify.ts';
 	import { startNotebookIndexer } from '#lib/notebooks/indexer.svelte.ts';
@@ -62,7 +60,6 @@
 	import RowMenuHost from '#lib/components/RowMenuHost.svelte';
 	import SelectionMenu from '#lib/components/notebooks/SelectionMenu.svelte';
 	import { startFetchedCards } from '#lib/home/fetchedCards.svelte.ts';
-	import { releaseStaleInhibit } from '#lib/agent/jobs/keepAwake.ts';
 	import {
 		enterRemoteMode,
 		initServerStore,
@@ -117,7 +114,6 @@
 		startEmailWatch,
 		syncEmailWatch
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
-	import { syncGitHubRequestsWatch } from '#lib/agent/jobs/types/github-requests/watch.svelte.ts';
 	import { getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
 	import { CoreJobRunsDriver } from '#lib/stores/jobs/coreDriver.ts';
 	import { applyCoreJobProgress, syncCoreActiveRuns } from '#lib/agent/jobs/runner.svelte.ts';
@@ -510,13 +506,6 @@
 		}
 	});
 
-	// GitHub requests: the main window polls each job's repos every few
-	// minutes, and keeps one timer per job as jobs are added or archived.
-	$effect(() => {
-		const jobs = getJobs();
-		if (!detached) syncGitHubRequestsWatch(jobs);
-	});
-
 	onMount(async () => {
 		applyTheme();
 		applyAccent();
@@ -527,7 +516,7 @@
 		// (a webview crash/reload doesn't fire the OS window-destroyed cleanup,
 		// so the Rust queue can hold a phantom "running" ticket). Runs for every
 		// window — including detached shells — before the bootstrap early-return.
-		const reclaimed = reclaimOwnWindowSlots();
+		void reclaimOwnWindowSlots();
 		if (detached) return;
 		void initServerStore();
 		void initChatStore();
@@ -556,23 +545,7 @@
 		if (inference.mode === 'remote' && inference.remoteBackendKind === 'openrouter') {
 			ensureOpenRouterCatalog();
 		}
-		// Sweep any job runs left at 'queued' / 'running' by a previous
-		// session (hard close, crash). Fire-and-forget — the JobsTab loads
-		// run history on demand and will pick up the recovered statuses.
-		// releaseStaleInhibit clears a sleep inhibit stranded by a previous
-		// renderer lifetime, for the same reason as reclaimOwnWindowSlots
-		// above — a webview reload would otherwise hold the machine awake
-		// until the app exits. The old window's queue tickets go too, or a due
-		// job queues behind a phantom one. All three settle before the scheduler starts:
-		// it fires a tick immediately, and a due job acquiring the inhibit
-		// mid-sweep would have that acquire undone by the late release, just
-		// as it would enqueue while the runner thinks the DB has a stale
-		// 'running' row.
-		void Promise.all([recoverOrphanRuns(), releaseStaleInhibit(), reclaimed]).then(() =>
-			startScheduler()
-		);
-		// Home cards' Notify on new items. Main window only, like the scheduler
-		// whose runs it watches.
+		// Home cards' Notify on new items. Main window only.
 		startCardWatch();
 		// A Code session's PR merged, failed a check, and so on (#1391). Main
 		// window only, so a detached Code window doesn't notify twice.
@@ -580,8 +553,8 @@
 		// Auto-fix opens a session that is open nowhere; other windows only
 		// hand events to their own sessions.
 		listenForPrPending({ opensClosed: true });
-		// Research by email on arrival: runs a job when its inbox watcher sees
-		// a request. Main window only, like the scheduler.
+		// Research by email on arrival: shows each inbox watcher's state. Main
+		// window only.
 		startEmailWatch();
 		// Home's meetings and weather cards, read on their interval.
 		startFetchedCards();

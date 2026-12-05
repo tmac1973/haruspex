@@ -57,6 +57,5 @@ export const HOME_DB: Record<string, (a: Args) => unknown> = {
 		cards = [...cards].sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id));
 		return null;
 	},
-	db_job_runs_list_recent: () => [],
-	db_job_runs_set_result: () => null
+	db_job_runs_list_recent: () => []
 };

@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import { parseModelSpec } from './parse';
-import { renderModelSpec } from './write';
 import { validateModelSpec } from './validate';
 import { DEFAULT_MODELS_SPEC_PATH, modelDir, modelFiles, REPORT_NAME } from './paths';
 import type { ModelEntry, ModelSpec } from './types';
@@ -124,14 +123,6 @@ describe('parse', () => {
 			})
 		);
 		expect(s.entries[0].clips.map((c) => c.airborne)).toEqual([true, undefined]);
-		const again = ok(renderModelSpec(s));
-		expect(again.entries[0].clips.map((c) => c.airborne)).toEqual([true, undefined]);
-	});
-
-	it('round-trips through render', () => {
-		const once = ok(renderModelSpec(spec()));
-		expect(once).toEqual(spec());
-		expect(renderModelSpec(ok(renderModelSpec(once)))).toBe(renderModelSpec(spec()));
 	});
 });
 

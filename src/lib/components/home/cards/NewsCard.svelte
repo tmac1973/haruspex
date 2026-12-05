@@ -4,7 +4,7 @@
 	 * and source come from the feed; only the summary under each is the model's.
 	 */
 	import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
-	import type { NewsItem } from '#lib/agent/jobs/types/news-digest/pipeline.ts';
+	import type { NewsItem } from '#lib/agent/jobs/types/news-digest/result.ts';
 	import { cardRunState } from '#lib/home/cardRun.ts';
 	import { CARD_JOB_WAIT_TIP } from '#lib/home/jobsCard.ts';
 	import { lastActive } from '#lib/code/sessionList.ts';

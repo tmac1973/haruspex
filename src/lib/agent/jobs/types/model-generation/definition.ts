@@ -1,6 +1,5 @@
-import type { JobTypeDefinition, PlannedStep } from '#lib/agent/jobs/types/types.ts';
+import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import type { ChainModel, ModelColumns } from '#lib/agent/jobs/chainModel.ts';
-import { runModelGenerationPipeline } from '#lib/agent/jobs/types/model-generation/pipeline.ts';
 import {
 	parseModelGenerationConfig,
 	DEFAULT_ROUNDS,
@@ -42,26 +41,6 @@ export interface ModelGenerationEditorState {
 	coding_run: Record<string, unknown> | null;
 	chain_base_name: string | null;
 	chain_coding_model: ModelColumns | null;
-}
-
-/**
- * Display stages, in step-index order: the pipeline's stage constants
- * (SPEC = 0, …) must match.
- */
-const MODEL_STAGES: ReadonlyArray<{ title: string; description: string }> = [
-	{ title: 'Spec', description: 'Read or write models.json' },
-	{ title: 'Create', description: 'Build every model' },
-	{ title: 'Animate', description: 'Animate the models with clips' },
-	{ title: 'Report', description: 'Write the report' },
-	{ title: 'Hand off', description: 'Start the coding run, when chained' }
-];
-
-function planModelSteps(): PlannedStep[] {
-	return MODEL_STAGES.map((stage) => ({
-		authored: stage.title,
-		deepResearch: false,
-		description: stage.description
-	}));
 }
 
 /** A stage's form as stored, or undefined for "same as this job". */
@@ -212,7 +191,5 @@ export const modelGenerationJobType: JobTypeDefinition = {
 				return 'errors' in parsed ? parsed.errors : validateModelSpec(parsed.spec);
 			}
 		}
-	},
-	planSteps: planModelSteps,
-	runPipeline: runModelGenerationPipeline
+	}
 };

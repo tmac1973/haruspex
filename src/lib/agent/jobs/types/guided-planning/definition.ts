@@ -1,6 +1,4 @@
-import type { JobTypeDefinition, PlannedStep } from '#lib/agent/jobs/types/types.ts';
-import type { JobWithSteps } from '#lib/stores/jobs.svelte.ts';
-import { runGuidedPlanningPipeline } from '#lib/agent/jobs/types/guided-planning/pipeline.ts';
+import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import {
 	type GuidedPlanningRunMode,
 	type GuidedPlanningVerification,
@@ -48,53 +46,6 @@ function stageModelJson(form: JobModelForm | null): ChainModel | undefined {
 }
 
 /**
- * Display stages a guided_planning run advances through, in step-index order.
- * The pipeline's stage index constants (OVERVIEW = 0, …) must match this
- * order; the descriptions give the run view context for each stage's tool
- * calls and thinking.
- */
-const GUIDED_STAGES: ReadonlyArray<{ title: string; description: string }> = [
-	{
-		title: 'Overview',
-		description:
-			'Interviewing you about the project, then writing overview.md. Answer “proceed” to any question to move on.'
-	},
-	{
-		title: 'Outline',
-		description:
-			'Interviewing you about the implementation, then proposing a dependency-ordered phase outline for you to approve.'
-	},
-	{
-		title: 'Planning',
-		description: 'Writing the phase files from the approved outline — one focused write per phase.'
-	},
-	{
-		title: 'Verification',
-		description:
-			'An independent reviewer is reading the plan to check dependency ordering, unresolved (“TBD”) decisions, embedded code and unreachable steps. Can be switched off in the job editor.'
-	},
-	{
-		title: 'Assets',
-		description:
-			'Writing an asset spec from the finished plan, so a chained asset run can generate the art before any code is written. Only runs when "Also generate assets" is on.'
-	},
-	{
-		title: '3D models',
-		description:
-			'List the 3D models the plan needs, in models.json. Only runs when "Also generate 3D models" is on.'
-	},
-	{
-		title: 'Approval',
-		description: 'Waiting for you to review the phase files and approve — or request changes.'
-	},
-	{
-		title: 'Handoff',
-		description:
-			'Starting an autonomous coding run on the finished plan, or recording why it did not — the run mode, or verification findings an unattended run could not survive.'
-	}
-];
-
-/**
  * The chained coding run's overrides, or undefined when nothing is pinned.
  *
  * Unset fields are omitted rather than stored as null: the coding job's own
@@ -107,19 +58,6 @@ function codingRunJson(s: GuidedPlanningEditorState): Record<string, unknown> | 
 	if (s.coding_max_turns > 0 && s.coding_max_turns !== DEFAULT_MAX_TURNS)
 		out.max_turns = s.coding_max_turns;
 	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function planGuidedSteps(job: JobWithSteps): PlannedStep[] {
-	// Overview only is the first stage alone. It is index 0 either way, so the
-	// pipeline's stage indices still line up.
-	const stages = parseGuidedPlanningConfig(job.type_config).overview_only
-		? GUIDED_STAGES.slice(0, 1)
-		: GUIDED_STAGES;
-	return stages.map((stage) => ({
-		authored: stage.title,
-		deepResearch: false,
-		description: stage.description
-	}));
 }
 
 export const guidedPlanningJobType: JobTypeDefinition = {
@@ -277,7 +215,5 @@ export const guidedPlanningJobType: JobTypeDefinition = {
 			...draft,
 			config: { ...draft.config, initial_description: brief }
 		})
-	},
-	planSteps: planGuidedSteps,
-	runPipeline: runGuidedPlanningPipeline
+	}
 };

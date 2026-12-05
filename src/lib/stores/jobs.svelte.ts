@@ -398,24 +398,6 @@ export async function duplicateJob(id: number): Promise<number | null> {
 	return (await replaceJobSteps(newId, steps)) ? newId : null;
 }
 
-export function listDueJobs(nowMs: number): Promise<JobSummary[]> {
-	return dbQuery<JobSummary[]>({
-		cmd: 'db_list_due_jobs',
-		args: { nowMs },
-		fallback: [],
-		onError: 'listDueJobs failed'
-	});
-}
-
-export async function setJobNextDueAt(jobId: number, nextDueAt: number | null): Promise<void> {
-	await dbMutate({
-		cmd: 'db_set_job_next_due_at',
-		args: { jobId, nextDueAt },
-		onError: 'setJobNextDueAt failed',
-		ctx: { jobId }
-	});
-}
-
 export function replaceJobSteps(jobId: number, steps: JobStepInput[]): Promise<boolean> {
 	return dbMutate({
 		cmd: 'db_replace_job_steps',
