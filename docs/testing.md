@@ -117,8 +117,7 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
   starts the stub llama-server.
 - **From a spec:** `useScenario(name)` and `llmRequests()` drive the fake
   LLM; `role(role, name)`, `shown(find)` and `textShown(text)` find what is
-  on screen (`inView(find)` scrolls one clipped in a scrolling box into
-  view first, since fonts differ on CI); `spyIpc(stubs)` logs the IPC calls the page makes from then on,
+  on screen; `spyIpc(stubs)` logs the IPC calls the page makes from then on,
   answering `stubs` itself (a print window, an email send), and
   `ipcCalls(cmd)` reads them back. The fake answers `GET /search` as a
   SearXNG instance with a scenario's `search` list, so `web_search` stays on

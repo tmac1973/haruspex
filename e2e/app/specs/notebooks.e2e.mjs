@@ -5,7 +5,6 @@ import {
 	useScenario,
 	role,
 	shown,
-	inView,
 	textShown,
 	llmRequests
 } from '../helpers.mjs';
@@ -31,6 +30,17 @@ async function notebookOpen(title) {
 	});
 }
 
+/**
+ * The open notebook links to `href`. Not "shown": a wide table's last column
+ * sits clipped past the card's edge with some fonts (CI's), so WebDriver
+ * can't call it displayed.
+ */
+async function hasLink(href) {
+	await browser.waitUntil(async () => (await $$(`.notebooks a[href="${href}"]`).length) > 0, {
+		timeoutMsg: `the notebook never linked to ${href}`
+	});
+}
+
 /** Notebook chat and saving a Chat table run their turns in haruspex-core. */
 describe('notebooks and the model', () => {
 	it("a notebook's chat adds a table through the notebook tools", async () => {
@@ -46,7 +56,7 @@ describe('notebooks and the model', () => {
 
 		await textShown('I added a table of two speakers to the notebook.', 30_000);
 		await role('button', 'Soundcore Motion 300');
-		await inView(() => $$('a*=example.com/b'));
+		await hasLink('https://example.com/b');
 
 		// The turn had the notebook's tools, and was told which notebook it is in.
 		const [first] = await llmRequests();
@@ -77,7 +87,7 @@ describe('notebooks and the model', () => {
 
 		await notebookOpen('Speakers');
 		await role('button', 'Soundcore Motion 300');
-		await inView(() => $$('a*=example.com/b'));
+		await hasLink('https://example.com/b');
 		await textShown('$79.99');
 	});
 });
