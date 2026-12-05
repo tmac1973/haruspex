@@ -5,6 +5,7 @@
  */
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
+import type { DbConversationSummary } from '#lib/stores/db.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { getActiveConversationId } from '#lib/stores/session.svelte.ts';
 import { loadConversationMessages } from '#lib/stores/chat/conversations.ts';
@@ -30,40 +31,52 @@ function isChatSessionId(id: string): boolean {
 	);
 }
 
+/**
+ * The sidebar list as `summaries` gives it.
+ *
+ * A conversation already in the list is updated in place and kept, never
+ * copied: a running turn holds that object and writes its steps and answer
+ * to it. A copy would leave the turn writing to an object nothing shows,
+ * and the chat would stop on screen mid-turn.
+ */
+export function mergeConversationSummaries(
+	existing: Conversation[],
+	summaries: Pick<DbConversationSummary, 'id' | 'title' | 'created_at' | 'updated_at' | 'unread'>[]
+): Conversation[] {
+	const existingById = new Map(existing.map((c) => [c.id, c]));
+	return summaries.map((s) => {
+		const prev = existingById.get(s.id);
+		if (prev) {
+			prev.title = s.title;
+			prev.updatedAt = s.updated_at;
+			prev.unread = s.unread;
+			return prev;
+		}
+		return {
+			id: s.id,
+			title: s.title,
+			messages: [],
+			createdAt: s.created_at,
+			updatedAt: s.updated_at,
+			contextUsage: null,
+			searchSteps: [],
+			messageSteps: {},
+			messageStats: {},
+			messageStops: {},
+			sourceUrls: [],
+			isRestoringSession: false,
+			sessionRestoreSkipped: false,
+			unread: s.unread
+		};
+	});
+}
+
 async function refreshConversationList(reloadId?: string): Promise<void> {
 	if (refreshing) return;
 	refreshing = true;
 	try {
 		const summaries = await rpc.db_list_conversations();
-		const existingById = new Map(getConversations().map((c) => [c.id, c]));
-		const merged: Conversation[] = summaries.map((s) => {
-			const prev = existingById.get(s.id);
-			if (prev) {
-				return {
-					...prev,
-					title: s.title,
-					updatedAt: s.updated_at,
-					unread: s.unread
-				};
-			}
-			return {
-				id: s.id,
-				title: s.title,
-				messages: [],
-				createdAt: s.created_at,
-				updatedAt: s.updated_at,
-				contextUsage: null,
-				searchSteps: [],
-				messageSteps: {},
-				messageStats: {},
-				messageStops: {},
-				sourceUrls: [],
-				isRestoringSession: false,
-				sessionRestoreSkipped: false,
-				unread: s.unread
-			};
-		});
-		setConversations(merged);
+		setConversations(mergeConversationSummaries(getConversations(), summaries));
 		const activeId = getActiveConversationId();
 		if (reloadId && activeId === reloadId && !runs.get(reloadId)?.generating) {
 			await loadConversationMessages(reloadId);
