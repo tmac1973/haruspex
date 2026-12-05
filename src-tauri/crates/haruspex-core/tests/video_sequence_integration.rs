@@ -1,9 +1,6 @@
 //! The video sequence job's run in the core (`pipeline.ts`), end to end
 //! against a scripted model and fake video and media hosts: the stages
 //! that make the video run over the hosts as the app gives them.
-//!
-//! The job is still the window's (`UNPORTED_JOB_TYPES`) until the switch,
-//! so each test opts in with `set_allow_unported`.
 
 mod common;
 
@@ -313,7 +310,6 @@ fn set(h: &Harness, key: &str, value: Value) {
 /// A harness with the video tools on and, unless `bare`, the hosts.
 async fn harness(script: Vec<Reply>, bare: bool) -> (Harness, Arc<Video>, Arc<Media>, PathBuf) {
     let h = harness_with(script, Reply::Text("unexpected request".into()), 0, |_| {}).await;
-    h.runner.set_allow_unported(true);
     set(&h, "videoEditingEnabled", json!(true));
     let ws = h.workspace("ws");
     let video = Arc::new(Video::default());
