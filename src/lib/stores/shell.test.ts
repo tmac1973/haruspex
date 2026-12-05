@@ -15,7 +15,12 @@ vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) => ({
 	awaitCoreTurn: coreTurn
 }));
 // What the window hosts for the turn, with the prompt it builds for those tools.
-const hosted = vi.hoisted(() => vi.fn(() => ({ desktop: null, end: () => {} })));
+const hosted = vi.hoisted(() =>
+	vi.fn<(turn: Record<string, unknown>) => { desktop: null; end: () => void }>(() => ({
+		desktop: null,
+		end: () => {}
+	}))
+);
 vi.mock('#lib/shell/hostedTurn.ts', () => ({ startShellHostedTurn: hosted }));
 
 // The builder echoes the mode and the repo's instructions so a test can see
