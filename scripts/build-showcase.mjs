@@ -31,7 +31,7 @@
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Marked } from 'marked';
-import { readPages } from './build-guide.mjs';
+import { readPages, versionParts } from './build-guide.mjs';
 
 /** The subjects, in the order the site lists them. The first is /showcase/. */
 export const ORDER = [
@@ -115,17 +115,23 @@ export function parseExamples(page) {
 /**
  * Links to a page from /showcase/ (`atRoot`) or from /showcase/<name>/.
  * @param {boolean} atRoot
+ * @param {number} depth folders between the site root and showcase/'s parent
+ * @param {string} first the subject at /showcase/
  */
-function linksFrom(atRoot) {
-	const up = atRoot ? '../' : '../../';
+function linksFrom(atRoot, depth, first) {
+	// `top` holds guide/ and showcase/; `up` is the site root.
+	const top = atRoot ? '../' : '../../';
+	const up = top + '../'.repeat(depth);
 	return {
 		up,
+		top,
+		first,
 		media: atRoot ? 'media/' : '../media/',
 		/** @param {string} name */
 		subject: (name) =>
-			name === ORDER[0] ? (atRoot ? './' : '../') : atRoot ? `${name}/` : `../${name}/`,
+			name === first ? (atRoot ? './' : '../') : atRoot ? `${name}/` : `../${name}/`,
 		/** @param {string} name */
-		guide: (name) => (name === 'getting-started' ? `${up}guide/` : `${up}guide/${name}/`)
+		guide: (name) => (name === 'getting-started' ? `${top}guide/` : `${top}guide/${name}/`)
 	};
 }
 
@@ -191,9 +197,11 @@ function checkedExamples(page, guide) {
  * @param {Page[]} ordered every subject, for the nav
  * @param {Example[]} examples
  * @param {ReturnType<typeof linksFrom>} links
+ * @param {import('./build-guide.mjs').Version} [version]
  */
-function renderSubject(page, ordered, examples, links) {
-	const { up } = links;
+function renderSubject(page, ordered, examples, links, version) {
+	const { up, top } = links;
+	const v = versionParts(version, up, 'showcase');
 	const cards = examples.map((e) => renderExample(e, links)).join('\n\t\t\t\t');
 	const toc = examples
 		.map((e) => `<li><a href="#${e.id}">${escape(e.title)}</a></li>`)
@@ -211,7 +219,7 @@ function renderSubject(page, ordered, examples, links) {
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>${escape(page.title)} · Things you can do with Haruspex</title>
-		<meta name="description" content="${escape(page.description)}" />
+		<meta name="description" content="${escape(page.description)}" />${v.head}
 		<link rel="icon" href="${up}icon.png" />
 		<link rel="stylesheet" href="${up}style.css" />
 	</head>
@@ -221,10 +229,10 @@ function renderSubject(page, ordered, examples, links) {
 				<img src="${up}icon.png" alt="" />
 				<a href="${up}">Haruspex</a>
 				<nav class="section-tabs" aria-label="Site sections">
-					<a class="on" aria-current="page" href="${links.subject(ORDER[0])}">Things you can do</a>
-					<a href="${up}guide/">User guide</a>
+					<a class="on" aria-current="page" href="${links.subject(links.first)}">Things you can do</a>
+					<a href="${top}guide/">User guide</a>
 				</nav>
-			</header>
+			</header>${v.line}
 			<h1>Things you can do</h1>
 			<p class="lede">Examples to try, with what to turn on first.</p>
 			<nav class="subjects" aria-label="Subjects">
@@ -240,7 +248,7 @@ function renderSubject(page, ordered, examples, links) {
 			</section>
 			<footer>
 				<a href="${up}">Home</a>
-				<a href="${up}guide/">User guide</a>
+				<a href="${top}guide/">User guide</a>
 				<a href="${up}privacy/">Privacy policy</a>
 				<a href="https://github.com/tmac1973/haruspex/tree/main/docs/showcase/${page.name}.md">Edit this page</a>
 			</footer>
@@ -255,22 +263,31 @@ function renderSubject(page, ordered, examples, links) {
  * an example is malformed or points at a guide page that doesn't exist.
  * @param {Page[]} pages the subjects
  * @param {Set<string>} guide the user guide's page names
+ * @param {import('./build-guide.mjs').SiteOptions & { released?: boolean }} [options]
+ * `released` renders the subjects of an older release, which this ORDER may
+ * not match: missing subjects are skipped and unlisted ones go last.
  * @returns {Map<string, string>}
  */
-export function renderShowcase(pages, guide) {
+export function renderShowcase(pages, guide, options = {}) {
+	const { depth = 0, version, released = false } = options;
 	const byName = new Map(pages.map((p) => [p.name, p]));
-	for (const p of pages) {
-		if (!ORDER.includes(p.name)) throw new Error(`${p.name}: not listed in ORDER`);
-	}
-	const ordered = ORDER.map((name) => {
+	const unlisted = pages
+		.filter((p) => !ORDER.includes(p.name))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	if (unlisted.length && !released) throw new Error(`${unlisted[0].name}: not listed in ORDER`);
+	const listed = ORDER.flatMap((name) => {
 		const p = byName.get(name);
-		if (!p) throw new Error(`no subject page "${name}"`);
-		return p;
+		if (p) return [p];
+		if (released) return [];
+		throw new Error(`no subject page "${name}"`);
 	});
+	const ordered = [...listed, ...unlisted];
+	const first = ordered[0]?.name;
 	/** @type {Map<string, string>} */
 	const out = new Map();
 	ordered.forEach((page, i) => {
-		const html = renderSubject(page, ordered, checkedExamples(page, guide), linksFrom(i === 0));
+		const links = linksFrom(i === 0, depth, first);
+		const html = renderSubject(page, ordered, checkedExamples(page, guide), links, version);
 		out.set(i === 0 ? 'index.html' : `${page.name}/index.html`, html);
 	});
 	return out;

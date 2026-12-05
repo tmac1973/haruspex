@@ -49,6 +49,26 @@ describe('the showcase on the website', () => {
 		);
 	});
 
+	it('renders the next release one folder down, linking its own guide', () => {
+		const files = renderShowcase(subjects(example('Draw', 'images')), guide, {
+			depth: 1,
+			version: { note: 'Unreleased.', link: 'Back', other: '' }
+		});
+		const page = files.get(`${ORDER[1]}/index.html`)!;
+		expect(page).toContain('<link rel="stylesheet" href="../../../style.css" />');
+		expect(page).toContain('<a href="../../guide/images/"><code>images</code></a>');
+		expect(page).toContain('<a href="../../../showcase/">Back</a>');
+	});
+
+	it('renders an older release whose subjects differ from ORDER', () => {
+		const [, second, ...rest] = subjects(example('Draw'));
+		const old = [second, ...rest, parsePage('gone', `---\ntitle: Gone\n---\n\n${example('Ask')}`)];
+		const files = renderShowcase(old, guide, { released: true });
+		expect(files.get('index.html')).toContain('<title>S1 &amp; co · Things');
+		expect(files.has('gone/index.html')).toBe(true);
+		expect(() => renderShowcase(old, guide)).toThrow('gone: not listed in ORDER');
+	});
+
 	it('fails on a link to a guide page that does not exist', () => {
 		expect(() => renderShowcase(subjects(example('Draw', 'nowhere')), guide)).toThrow(
 			'no guide page "nowhere"'

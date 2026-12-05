@@ -38,6 +38,25 @@ describe('the guide on the website', () => {
 		expect(b).toContain('<table>');
 	});
 
+	it('renders the next release one folder down, with a line linking back', () => {
+		const files = renderGuide(pages, {
+			depth: 1,
+			version: { note: 'Unreleased.', link: 'Back to 0.2.28', other: '', noindex: true }
+		});
+		const b = files.get('b/index.html')!;
+		expect(b).toContain('<link rel="stylesheet" href="../../../style.css" />');
+		expect(b).toContain('<a href="../../showcase/">Things you can do</a>');
+		expect(b).toContain('<meta name="robots" content="noindex" />');
+		expect(b).toContain(
+			'<p class="version-note">Unreleased. <a href="../../../guide/">Back to 0.2.28</a></p>'
+		);
+		const released = renderGuide(pages, {
+			version: { note: 'For 0.2.28.', link: 'Next release', other: 'next/' }
+		}).get('index.html')!;
+		expect(released).toContain('<a href="../next/guide/">Next release</a>');
+		expect(released).not.toContain('noindex');
+	});
+
 	it('fails on a link to a page that does not exist', () => {
 		const broken = parsePage('getting-started', '# S\n\nSee the `nowhere` page.\n');
 		expect(() => renderGuide([broken])).toThrow('no page "nowhere"');

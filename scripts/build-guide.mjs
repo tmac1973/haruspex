@@ -6,6 +6,9 @@
 // the only source, the same one the app compiles in.
 //
 // Usage: node scripts/build-guide.mjs [out dir, default site/guide]
+//
+// The website carries two copies, the released guide and the next one; see
+// scripts/build-site.mjs.
 
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,12 +46,38 @@ const escape = (s) =>
 	s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /**
+ * Which copy of the site a page belongs to, when the site carries more than
+ * one: a line naming it, with a link to the other copy.
+ * @typedef {{ note: string, link: string, other: string, noindex?: boolean }} Version
+ * `other` is the other copy's folder, from the site root: "next/" or "".
+ * @typedef {{ depth?: number, version?: Version }} SiteOptions
+ * `depth` is how many folders sit between the site root and the folder that
+ * holds guide/ and showcase/: 0 for /guide/, 1 for /next/guide/.
+ */
+
+/**
+ * The head tag and the line for a page in one copy of the site.
+ * @param {Version | undefined} version
+ * @param {string} siteUp the site root, from this page
+ * @param {'guide' | 'showcase'} part the section the page is in
+ */
+export function versionParts(version, siteUp, part) {
+	if (!version) return { head: '', line: '' };
+	return {
+		head: version.noindex ? '\n\t\t<meta name="robots" content="noindex" />' : '',
+		line: `\n\t\t\t<p class="version-note">${escape(version.note)} <a href="${siteUp}${version.other}${part}/">${escape(version.link)}</a></p>`
+	};
+}
+
+/**
  * Every page's HTML, keyed by its path under the output folder. Throws when a
  * page points at a page that doesn't exist.
  * @param {Page[]} pages
+ * @param {SiteOptions} [options]
  * @returns {Map<string, string>}
  */
-export function renderGuide(pages) {
+export function renderGuide(pages, options = {}) {
+	const { depth = 0, version } = options;
 	// The reading order getting-started lists them in, then any others.
 	const first = pages.find((p) => p.name === FIRST);
 	const listed = [...(first?.body ?? '').matchAll(/^- `([a-z0-9-]+)`/gm)].map((m) => m[1]);
@@ -78,7 +107,10 @@ export function renderGuide(pages) {
 		html = html.replace(/<li><code>([a-z0-9-]+)<\/code>/g, (whole, name) =>
 			names.has(name) ? `<li><a href="${href(name)}"><code>${name}</code></a>` : whole
 		);
-		const up = atRoot ? '../' : '../../';
+		// `top` holds guide/ and showcase/; `up` is the site root.
+		const top = atRoot ? '../' : '../../';
+		const up = top + '../'.repeat(depth);
+		const v = versionParts(version, up, 'guide');
 		const nav = ordered
 			.map((p) =>
 				p.name === page.name
@@ -92,7 +124,7 @@ export function renderGuide(pages) {
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<title>${escape(page.title)} · Haruspex guide</title>
-		<meta name="description" content="${escape(page.description)}" />
+		<meta name="description" content="${escape(page.description)}" />${v.head}
 		<link rel="icon" href="${up}icon.png" />
 		<link rel="stylesheet" href="${up}style.css" />
 	</head>
@@ -102,10 +134,10 @@ export function renderGuide(pages) {
 				<img src="${up}icon.png" alt="" />
 				<a href="${up}">Haruspex</a>
 				<nav class="section-tabs" aria-label="Site sections">
-					<a href="${up}showcase/">Things you can do</a>
+					<a href="${top}showcase/">Things you can do</a>
 					<a class="on" aria-current="page" href="${href(FIRST)}">User guide</a>
 				</nav>
-			</header>
+			</header>${v.line}
 			<nav class="guide-nav" aria-label="Guide pages">
 				${nav}
 			</nav>
