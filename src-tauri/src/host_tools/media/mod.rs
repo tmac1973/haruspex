@@ -9,17 +9,17 @@
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
-//!   OpenRouter and ComfyUI;
+//!   OpenRouter and ComfyUI, and `edit_image` on those that edit;
 //! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Editing and upscaling pictures, and upscaling clips,
-//! are not here: see `docs/guide/tray.md`.
+//! window is needed. Editing only part of a picture or growing it, and
+//! upscaling pictures and clips, are not here: see `docs/guide/tray.md`.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
-//! LoRAs and seamless textures. The video router makes a job's clips there
+//! LoRAs, seamless textures and edits of a picture. The video router makes a job's clips there
 //! too ([`job_video`]), with what a job adds: keeping a clip on the server
 //! and continuing it.
 
@@ -483,6 +483,27 @@ mod tests {
                 "{backend}"
             );
         }
+    }
+
+    #[test]
+    fn pictures_are_changed_here_when_a_model_here_can_edit() {
+        let setup = |edit_pictures: u32| MediaSetup {
+            image_backends: vec!["comfyui".into()],
+            edit_pictures,
+            ..MediaSetup::default()
+        };
+        assert_eq!(setup(0).tools(), ["generate_speech", "generate_image"]);
+        assert_eq!(
+            setup(3).tools(),
+            ["generate_speech", "generate_image", "edit_image"]
+        );
+        let (definition, _) = generation_tool("edit_image").unwrap();
+        let mut three = definition.function.parameters.clone();
+        fit_also(&mut three, 3);
+        assert_eq!(three["properties"]["also"]["maxItems"], 2);
+        let mut one = definition.function.parameters;
+        fit_also(&mut one, 1);
+        assert!(one["properties"].get("also").is_none());
     }
 
     #[test]

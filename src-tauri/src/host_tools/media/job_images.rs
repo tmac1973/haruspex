@@ -794,6 +794,61 @@ mod tests {
         );
     }
 
+    /// One edit on a real server, through the router as a job asks:
+    /// `HARUSPEX_EDIT_BACKEND` (`llama-toolchest`, `lemonade`, `comfyui`),
+    /// `HARUSPEX_EDIT_URL`, `HARUSPEX_EDIT_MODEL` (the instance, or the
+    /// catalogue id on Lemonade), `HARUSPEX_EDIT_PICTURE` (a file),
+    /// `HARUSPEX_EDIT_PROMPT` (a night scene when unset), and
+    /// `HARUSPEX_LIVE_OUT` to keep the result: `cargo test -- --ignored live_edit`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_edit() {
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        let mut live = entry(
+            "Live",
+            &var("HARUSPEX_EDIT_BACKEND"),
+            &var("HARUSPEX_EDIT_MODEL"),
+        );
+        live.url = var("HARUSPEX_EDIT_URL");
+        let picture = std::fs::read(var("HARUSPEX_EDIT_PICTURE")).unwrap();
+        let mut real = env("");
+        real.poll = Duration::from_secs(1);
+        let caps = capabilities_for(&live, &real).await;
+        eprintln!("{caps:?}");
+        let req = ImageRequest {
+            prompt: Some(var("HARUSPEX_EDIT_PROMPT"))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "the same scene at night, lit by a full moon".into()),
+            width: 1024,
+            height: 1024,
+            edit: vec![EditPicture {
+                name: "source.png".into(),
+                bytes: picture,
+            }],
+            ..ImageRequest::default()
+        };
+        let started = std::time::Instant::now();
+        let got = generate_on(&[live], &req, &CancellationToken::new(), &real)
+            .await
+            .unwrap();
+        eprintln!(
+            "{}x{} by {} on {} in {:?}",
+            got.width,
+            got.height,
+            got.model,
+            got.backend,
+            started.elapsed()
+        );
+        let out = var("HARUSPEX_LIVE_OUT");
+        if !out.is_empty() {
+            std::fs::create_dir_all(&out).unwrap();
+            let file =
+                std::path::Path::new(&out).join(format!("edit-{}-{}.png", got.backend, got.seed));
+            std::fs::write(&file, &got.bytes).unwrap();
+            eprintln!("kept {}", file.display());
+        }
+    }
+
     #[tokio::test]
     async fn failures_come_back_as_the_kinds_the_window_s_would() {
         let cancel = CancellationToken::new();
