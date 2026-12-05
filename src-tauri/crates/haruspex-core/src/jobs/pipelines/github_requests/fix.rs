@@ -58,6 +58,8 @@ pub fn fix_job_config() -> serde_json::Value {
         "confined": true,
         "web_research": false,
         "mute_preflight": true,
+        // A fix's pull request holds the fix, not a rewritten README.
+        "write_readme": false,
     })
 }
 
@@ -632,5 +634,6 @@ mod tests {
         assert_eq!(c["confined"], true);
         assert_eq!(c["create_branch"], false);
         assert_eq!(c["web_research"], false);
+        assert_eq!(c["write_readme"], false);
     }
 }

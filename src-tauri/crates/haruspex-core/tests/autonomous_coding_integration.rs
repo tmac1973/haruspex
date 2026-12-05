@@ -719,6 +719,24 @@ async fn a_run_goes_through_every_stage_and_commits_each() {
 }
 
 #[tokio::test]
+async fn a_run_told_to_leave_the_readme_writes_none() {
+    let r = run(Opts {
+        config: json!({ "write_readme": false }),
+        ..Opts::default()
+    })
+    .await;
+
+    assert_eq!(r.run.status, "succeeded", "{}", r.error());
+    assert_eq!(r.output(DOCUMENT), "README.md left as it was");
+    assert!(r.turns_of("document.readme").is_empty());
+    assert!(
+        !r.commits().iter().any(|c| c.contains("README")),
+        "{:?}",
+        r.commits()
+    );
+}
+
+#[tokio::test]
 async fn a_scheduled_run_is_refused_before_any_turn() {
     let r = run(Opts {
         trigger: "scheduled",

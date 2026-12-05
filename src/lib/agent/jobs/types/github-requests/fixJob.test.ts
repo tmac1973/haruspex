@@ -61,7 +61,8 @@ describe('the fix coding job', () => {
 			use_git: true,
 			confined: true,
 			web_research: false,
-			mute_preflight: true
+			mute_preflight: true,
+			write_readme: false
 		});
 	});
 

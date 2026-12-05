@@ -35,6 +35,9 @@ pub struct CodingConfig {
     pub max_turns: Option<u32>,
     /// A confined run: project tools only, every command sandboxed.
     pub confined: Option<bool>,
+    /// Write the project's README at the end. `None` is yes; a GitHub fix
+    /// turns it off, so its pull request holds only the fix.
+    pub write_readme: Option<bool>,
 }
 
 pub const DEFAULT_MAX_TURNS: u32 = 200;
@@ -91,6 +94,7 @@ pub fn parse_config(raw: &Value) -> CodingConfig {
                 (n.round() as i64).clamp(i64::from(MIN_MAX_TURNS), i64::from(MAX_MAX_TURNS)) as u32
             }),
         confined: flag("confined"),
+        write_readme: flag("write_readme"),
     }
 }
 

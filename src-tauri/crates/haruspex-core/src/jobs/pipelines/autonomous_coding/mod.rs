@@ -1285,6 +1285,10 @@ async fn run_stages(run: &Run<'_>, trigger: &str) -> Result<LoopSummary, String>
     // left. A failure here does not fail a run that has done its work.
     run.start(DOCUMENT, "Document");
     ctx.check_cancelled()?;
+    if cfg.write_readme == Some(false) {
+        run.finish(DOCUMENT, "README.md left as it was");
+        return Ok(sum);
+    }
     let readme_note = match write_readme(run, git).await {
         Ok(()) => "Wrote README.md".to_string(),
         Err(e) if ctx.cancel.is_cancelled() => return Err(e),
