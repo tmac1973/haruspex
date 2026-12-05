@@ -208,6 +208,163 @@ pub fn plan_revise(out_dir: &str, web_research: bool) -> String {
     prompt
 }
 
+/// Told to every planning turn when this run will generate art: where the
+/// files will be, so the plan loads them rather than drawing art in code.
+pub fn generated_art_note() -> String {
+    [
+        "ART IS GENERATED FOR THIS PLAN. Once the plan is finished, an asset run makes",
+        "the project's art as PNG files BEFORE any code is written:",
+        "- `assets/generated/sprite/<id>.png`: characters, enemies, items, effects",
+        "  (transparent background);",
+        "- `assets/generated/texture/<id>.png`: ground and walls (tiles seamlessly);",
+        "- `assets/generated/icon/<id>.png`: small UI symbols.",
+        "`<id>` is the content id the plan uses for that thing: lowercase letters,",
+        "digits and underscores. The code must load these files by these paths,",
+        "scaled to the tile size when loaded, and must not draw art in code, plan",
+        "placeholder art, or fall back silently when a file is missing. This is",
+        "decided: do NOT ask the user where the art comes from, or how its files are",
+        "named or laid out. DO settle the pixel size the art is drawn at (for",
+        "example 32 px) and state it in the overview.",
+    ]
+    .join("\n")
+}
+
+/// The asset stage's system prompt: list the images a finished plan needs.
+pub fn asset_spec(out_dir: &str, spec_path: &str) -> String {
+    use crate::jobs::specs::assets::{KIND_RULE, SUBMIT_PLAN_ASSET_SPEC_TOOL, TRANSITION_RULE};
+    let mut lines: Vec<String> = [
+        "You are listing the images a finished plan needs, so they can be generated",
+        "BEFORE any code is written.",
+        "",
+        "Process:",
+    ]
+    .iter()
+    .map(|l| l.to_string())
+    .collect();
+    lines.push(format!(
+        "1. Read EVERY file in `{out_dir}` (fs_list_dir, fs_read_text) — the overview"
+    ));
+    lines.extend(
+        [
+            "   and every phase file. Ground yourself in the working directory too, so you",
+            "   do not list art the project already has.",
+            "2. Decide ONE shared style for the whole set, and keep it SHORT — one line,",
+            "   at most about 25 words. It is prepended to the style anchor and appended to",
+            "   every asset prompt, and the image model reads only the first 77 tokens of",
+            "   anything it is given: a long style pushes the actual subject out of that",
+            "   window and the model renders the style with nothing in it. Describe the",
+            "   medium, the line weight and how saturated the colours are — never a",
+            "   colour scheme (it tints every asset), the subject, the camera angle or",
+            "   the lighting setup.",
+            "3. List every image the PLAN actually calls for, and nothing it does not.",
+            "   For each one:",
+            "   - `id`: the content id the plan already uses for this thing, copied",
+            "     EXACTLY. Lowercase letters, digits and underscores, starting with a",
+            "     letter. If the plan names it `iron_sword`, the id is `iron_sword` — not",
+            "     `ironSword`, not `iron-sword`, not `sword`. The code this plan produces",
+            "     will load the file by this name, so an id you improved is a file",
+            "     nothing opens. If the plan does not name an id for something it plainly",
+            "     needs, coin one in that form and use it consistently.",
+        ]
+        .iter()
+        .map(|l| l.to_string()),
+    );
+    lines.extend(KIND_RULE.iter().map(|l| l.to_string()));
+    lines.extend(TRANSITION_RULE.iter().map(|l| l.to_string()));
+    lines.extend(
+        [
+            "   - `prompt`: the SUBJECT only, with its own colours. The shared style is",
+            "     added automatically, so repeating it here dilutes both. For a texture,",
+            "     name the surface, not \"seamless\" or \"tiling\" — those draw a grid of tiles.",
+            "   - `sheet` (sprites and icons): a short group name. Entries with the same",
+            "     name are drawn together, up to nine at a time, at ONE scale and from ONE",
+            "     view — so group things that belong side by side: items with items,",
+            "     enemies with enemies. A coin beside a building comes out as a giant coin.",
+            "   Also give `targetSize`, the pixel size the plan draws its tiles and sprites",
+            "   at (e.g. 32), and `anchorSheet`, the one sheet that best shows the look of",
+            "   the whole set — a spread, not four of one thing.",
+            "4. If the plan needs no images at all, submit an empty entries list. That is",
+            "   a real answer — inventing decorative art nobody asked for costs GPU hours",
+            "   and puts files in the project that no code will ever reference.",
+            "",
+        ]
+        .iter()
+        .map(|l| l.to_string()),
+    );
+    lines.push(format!(
+        "Call `{SUBMIT_PLAN_ASSET_SPEC_TOOL}` exactly once, at the end. Do not write"
+    ));
+    lines.push(format!(
+        "any files yourself — the runner writes `{spec_path}` from what you submit."
+    ));
+    lines.join("\n")
+}
+
+/// Told to every planning turn when 3D models are built for the plan, as
+/// [`generated_art_note`] is for 2D art.
+pub fn models_note() -> String {
+    [
+        "3D MODELS ARE BUILT FOR THIS PLAN. Once the plan is finished, a 3D models run",
+        "builds each model the plan needs, and animates the ones that move, BEFORE any",
+        "code is written. Each is `assets/generated/model/<id>/<id>.glb`, with named",
+        "pivots and the clips the spec gives; code loads them, it does not build them.",
+        "`<id>` is the content id the plan uses for that thing: lowercase letters,",
+        "digits and underscores. Name each model's clips (Idle, Walk, Attack) where",
+        "the plan relies on them. This is decided: do NOT ask the user where the",
+        "models come from or how their files are named.",
+    ]
+    .join("\n")
+}
+
+/// The models stage's system prompt: list the 3D models a finished plan needs.
+pub fn plan_model_spec(out_dir: &str, spec_path: &str) -> String {
+    use crate::jobs::specs::models::{MAX_ENTRIES, RIG_PARTS_LINES, SUBMIT_PLAN_MODEL_SPEC_TOOL};
+    let mut lines: Vec<String> = vec![
+        "You are listing the 3D models a finished plan needs, so they can be built".into(),
+        "in code BEFORE any code for the game is written.".into(),
+        String::new(),
+        "Process:".into(),
+        format!("1. Read EVERY file in `{out_dir}` (fs_list_dir, fs_read_text) — the overview"),
+        "   and every phase file. Ground yourself in the working directory too, so you".into(),
+        "   do not list models the project already has.".into(),
+        "2. Decide one shared style line: polygon level, shading and palette feel,".into(),
+        "   e.g. \"low-poly, flat colours, chunky proportions\". No subject.".into(),
+        format!(
+            "3. List every 3D model the PLAN calls for, and nothing it does not, at most {MAX_ENTRIES}."
+        ),
+        "   For each one:".into(),
+        "   - id: the content id the plan already uses for this thing, copied".into(),
+        "     EXACTLY. Lowercase letters, digits and underscores, starting with a".into(),
+        "     letter. The code loads the file by this name, so an id you improved".into(),
+        "     is a file nothing opens.".into(),
+        "   - title: what it is, two or three words.".into(),
+        "   - description: its shape, main parts and colours, in one or two sentences.".into(),
+        "   - height_m: its overall height in metres, so the set shares one scale".into(),
+        "     (a door is about 2, a person 1.8, a crate 0.6).".into(),
+        "   - parts and clips only for a model that moves. parts are the pivot names".into(),
+    ];
+    lines.extend(RIG_PARTS_LINES.iter().map(|l| l.to_string()));
+    lines.extend(
+        [
+            "   - clips: name, seconds (0.2 to 10), loop, and action (what happens). Use",
+            "     the clip names the plan uses. Set airborne: true on a clip that leaves",
+            "     the floor on purpose, unless its name already says so (Fly, Hover, Jump, Run).",
+            "   - A static prop (crate, tree, rock) has no parts and no clips.",
+            "4. If the plan needs no 3D models, submit an empty entries list.",
+            "",
+        ]
+        .iter()
+        .map(|l| l.to_string()),
+    );
+    lines.push(format!(
+        "Call `{SUBMIT_PLAN_MODEL_SPEC_TOOL}` exactly once, at the end. Do not write"
+    ));
+    lines.push(format!(
+        "any files yourself — the runner writes `{spec_path}` from what you submit."
+    ));
+    lines.join("\n")
+}
+
 /// `submit_plan_outline`, as `src/lib/agent/tools/planning.ts` declares it.
 pub fn submit_plan_outline_tool() -> ToolDefinition {
     ToolDefinition::function(
