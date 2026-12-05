@@ -41,9 +41,10 @@ export interface Check3dHost {
 	write(path: string, bytes: Uint8Array): Promise<string | null>;
 	/**
 	 * Why the turn may not write this resolved path at all, or null. A refused
-	 * GLB is not written, and the call still reports on the model.
+	 * GLB is not written, and the call still reports on the model. Async for a
+	 * host that has to ask (the headless runner asks the app).
 	 */
-	writeLimit?(path: string): string | null;
+	writeLimit?(path: string): string | null | Promise<string | null>;
 	/** The folder paths resolve against; null leaves them as given. */
 	cwd: string | null;
 	/** The sandboxed frame build modules run in. */
@@ -247,7 +248,7 @@ async function writeGlb(
 ): Promise<{ line: string } | { error: string }> {
 	if (!target) return { line: `Checked ${path} (nothing written).` };
 	const resolved = resolveShellPath(target, host.cwd);
-	const limited = host.writeLimit?.(resolved);
+	const limited = await host.writeLimit?.(resolved);
 	if (limited) return { line: `Did not write ${target}: ${limited}` };
 	const refused = await host.write(resolved, bytes);
 	return refused ? { error: refused } : { line: `Wrote ${target}.` };

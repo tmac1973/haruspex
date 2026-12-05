@@ -11,6 +11,7 @@ use crate::proxy::ProxyConfig;
 use log::{info, warn};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long to wait for the browser to write its DevToolsActivePort file and
@@ -23,13 +24,42 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// process name is what keeps the user's own Chrome untouched.
 pub(crate) const PROFILE_PREFIX: &str = "haruspex-browser-";
 
+/// Makes two profiles started in the same nanosecond different.
+static PROFILE_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// The flags for a browser that draws WebGL (`check_3d`).
+///
+/// Headless Chromium has no GPU here (on Linux it reaches one only through a
+/// display, see `integrations::mcp::install`), and recent Chrome no longer
+/// falls back to SwiftShader for WebGL unless told to: WebGL is just missing.
+/// ANGLE on SwiftShader draws it on the CPU, which is slower than a GPU but
+/// works on every machine and needs no display. `check_3d` draws a few still sheets,
+/// not a running scene, so the CPU is fast enough.
+///
+/// A tab opened by CDP can count as hidden, and a hidden page's timers and
+/// animation frames are throttled; the three `disable-*background*` flags
+/// keep a render from stalling for that.
+pub(crate) const WEBGL_ARGS: &[&str] = &[
+    "--use-angle=swiftshader",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist",
+    "--enable-webgl",
+    "--window-size=1280,1024",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
+    // Everything it loads is on loopback; no system proxy has a say.
+    "--no-proxy-server",
+    "--mute-audio",
+];
+
 /// A running headless browser, owned by the caller. Dropping it kills the
 /// process and removes the profile.
-pub(super) struct BrowserProcess {
+pub(crate) struct BrowserProcess {
     child: Option<Child>,
     profile_dir: PathBuf,
     /// Debugging port the browser actually bound (never assumed).
-    pub(super) port: u16,
+    pub(crate) port: u16,
     /// Set once `close()` has run, so `Drop` does not repeat the work.
     closed: bool,
 }
@@ -119,21 +149,37 @@ fn chrome_bypass_list(entries: &[BypassEntry]) -> String {
 }
 
 impl BrowserProcess {
-    /// Launch `browser` headless and wait until its debugging port answers.
-    /// `extra_args` are [`proxy_args`].
+    /// Launch `browser` headless for search and wait until its debugging port
+    /// answers. `extra_args` are [`proxy_args`].
     pub(super) fn launch(browser: &DetectedBrowser, extra_args: &[String]) -> Result<Self, String> {
+        let mut args = vec![
+            "--disable-gpu".to_string(),
+            format!("--user-agent={}", user_agent_for(&browser.version)),
+        ];
+        args.extend_from_slice(extra_args);
+        Self::spawn(browser, &args)
+    }
+
+    /// Launch `browser` headless to draw WebGL ([`WEBGL_ARGS`]), and wait
+    /// until its debugging port answers.
+    pub(crate) fn launch_for_webgl(browser: &DetectedBrowser) -> Result<Self, String> {
+        let args: Vec<String> = WEBGL_ARGS.iter().map(|a| a.to_string()).collect();
+        Self::spawn(browser, &args)
+    }
+
+    fn spawn(browser: &DetectedBrowser, args: &[String]) -> Result<Self, String> {
         let profile_dir = std::env::temp_dir().join(format!(
             "{PROFILE_PREFIX}{}",
             std::process::id()
                 .wrapping_mul(2_654_435_761)
                 .wrapping_add(Instant::now().elapsed().subsec_nanos())
+                .wrapping_add(PROFILE_COUNTER.fetch_add(1, Ordering::Relaxed))
         ));
         std::fs::create_dir_all(&profile_dir)
             .map_err(|e| format!("could not create browser profile dir: {e}"))?;
 
         let child = Command::new(&browser.path)
             .arg("--headless=new")
-            .arg("--disable-gpu")
             // Never the user's profile: Chrome refuses to open one already in
             // use, and inheriting their cookies would leak session state to
             // every site we scrape.
@@ -145,12 +191,11 @@ impl BrowserProcess {
             // Chrome >=111 rejects the CDP WebSocket handshake with a 403
             // without this.
             .arg("--remote-allow-origins=*")
-            .arg(format!("--user-agent={}", user_agent_for(&browser.version)))
             .arg("--no-first-run")
             .arg("--no-default-browser-check")
             .arg("--disable-extensions")
             .arg("--disable-background-networking")
-            .args(extra_args)
+            .args(args)
             .arg("about:blank")
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -165,7 +210,7 @@ impl BrowserProcess {
         };
         process.port = process.wait_for_port()?;
         info!(
-            "browser search: launched {} on debug port {}",
+            "headless browser: launched {} on debug port {}",
             browser.path, process.port
         );
         Ok(process)
@@ -208,7 +253,7 @@ impl BrowserProcess {
     /// its own tree (zygotes, renderers, GPU process) the way a user quitting
     /// it would. `Drop` keeps the kill as a backstop for the case where the
     /// browser is already unreachable.
-    pub(super) async fn close(&mut self) {
+    pub(crate) async fn close(&mut self) {
         let closed = self.request_close().await;
         if let Err(e) = &closed {
             warn!("browser search: graceful close failed ({e}) — falling back to kill");

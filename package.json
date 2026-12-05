@@ -14,9 +14,11 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
-		"dev": "npm run build:three-kit && npm run build:licences && vite dev",
-		"build": "npm run build:three-kit && npm run build:licences && vite build",
+		"dev": "npm run build:three-kit && npm run build:check3d-runner && npm run build:licences && vite dev",
+		"build": "npm run build:three-kit && npm run build:check3d-runner && npm run build:licences && vite build",
 		"build:three-kit": "node scripts/build-three-kit.mjs",
+		"build:check3d-runner": "node scripts/build-check3d-runner.mjs",
+		"export:check3d-tool": "node scripts/export-check3d-tool.mjs",
 		"build:licences": "node scripts/build-licences.mjs",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync || echo ''",

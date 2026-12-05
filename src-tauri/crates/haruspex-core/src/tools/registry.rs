@@ -542,16 +542,22 @@ impl ToolRegistry {
     }
 }
 
+/// The family of a Code helper the host runs (`check_3d` with no window):
+/// Code turns and jobs get it, as the window offers its helpers only in Code.
+pub const CODE_HELPER_FAMILY: &str = "code_helper";
+
 /// Which tool families a profile may use at all. Guests get the read-only
 /// research families; Chat and Job turns never get the terminal. A job's model
 /// makes no pictures, songs or speech (the window offers it none, and the
 /// `speech` guide page says so); a pipeline that draws calls the tool itself.
+/// Code helpers are for Code turns and jobs.
 fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
     match profile {
         ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
-        ToolModeProfile::Chat => family != "shell",
+        ToolModeProfile::Chat => !matches!(family, "shell" | CODE_HELPER_FAMILY),
         ToolModeProfile::Job => !matches!(family, "shell" | "media"),
-        ToolModeProfile::Code | ToolModeProfile::Shell => true,
+        ToolModeProfile::Shell => family != CODE_HELPER_FAMILY,
+        ToolModeProfile::Code => true,
     }
 }
 
@@ -754,6 +760,24 @@ mod tests {
         assert_eq!(offered(false), (1, false));
         // A window: one schema for speech still, and the window's pictures.
         assert_eq!(offered(true), (1, true));
+    }
+
+    #[test]
+    fn a_code_helper_is_for_code_turns_and_jobs_only() {
+        use ToolModeProfile::*;
+        for (profile, allowed) in [
+            (Code, true),
+            (Job, true),
+            (Chat, false),
+            (Shell, false),
+            (Guest, false),
+        ] {
+            assert_eq!(
+                profile_allows_family(profile, CODE_HELPER_FAMILY),
+                allowed,
+                "{profile:?}"
+            );
+        }
     }
 
     #[test]

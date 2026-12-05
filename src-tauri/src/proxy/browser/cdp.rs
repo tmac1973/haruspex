@@ -1,5 +1,5 @@
 //! A minimal Chrome DevTools Protocol client — just enough to open a tab and
-//! read its settled DOM.
+//! read its settled DOM, or run a script in it and wait for its answer.
 //!
 //! No CDP crate: the whole surface is `Target.createTarget`,
 //! `Target.closeTarget`, `Page.enable` and `Runtime.evaluate` over one
@@ -23,7 +23,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// the caller can fall back from, not as a stuck search.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-pub(super) struct CdpConnection {
+pub(crate) struct CdpConnection {
     socket: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
@@ -36,7 +36,7 @@ impl CdpConnection {
     /// The `Origin` header is deliberately absent: Chrome rejects handshakes
     /// carrying one unless it was launched with `--remote-allow-origins`, and
     /// `tungstenite` does not add it for a plain URL request.
-    pub(super) async fn connect(ws_url: &str) -> Result<Self, String> {
+    pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
         let request = ws_url
             .into_client_request()
             .map_err(|e| format!("bad DevTools URL {ws_url}: {e}"))?;
@@ -52,7 +52,18 @@ impl CdpConnection {
     /// interleaves unsolicited events (`Page.*`, `Network.*`) with replies, and
     /// reading the next frame blindly would return an event as if it were the
     /// answer.
-    pub(super) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_within(method, params, REQUEST_TIMEOUT).await
+    }
+
+    /// [`Self::call`] with its own time limit, for a command that runs long
+    /// (a script that renders a model).
+    pub(crate) async fn call_within(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
         let payload = json!({ "id": id, "method": method, "params": params });
@@ -61,7 +72,7 @@ impl CdpConnection {
             .await
             .map_err(|e| format!("CDP send failed: {e}"))?;
 
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -124,6 +135,110 @@ pub(super) struct RenderOutcome {
     pub(super) ready: bool,
 }
 
+/// The browser's own DevTools WebSocket URL.
+pub(crate) async fn browser_socket_url(port: u16) -> Result<String, String> {
+    let version: Value = reqwest::get(format!("http://127.0.0.1:{port}/json/version"))
+        .await
+        .map_err(|e| format!("browser not answering: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("browser sent no version info: {e}"))?;
+    version
+        .get("webSocketDebuggerUrl")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "browser reported no debugger URL".to_string())
+}
+
+/// One open tab, to run scripts in.
+pub(crate) struct CdpTab {
+    browser: CdpConnection,
+    page: CdpConnection,
+    target_id: String,
+}
+
+impl CdpTab {
+    /// Open `url` in a fresh tab and attach to it.
+    pub(crate) async fn open(port: u16, url: &str, timeout: Duration) -> Result<Self, String> {
+        let mut browser = CdpConnection::connect(&browser_socket_url(port).await?).await?;
+        let target = browser
+            .call("Target.createTarget", json!({ "url": url }))
+            .await?;
+        let target_id = target
+            .get("targetId")
+            .and_then(Value::as_str)
+            .ok_or("browser opened no tab")?
+            .to_string();
+        let attached = async {
+            let ws_url = page_socket_url(port, &target_id, Instant::now() + timeout).await?;
+            CdpConnection::connect(&ws_url).await
+        }
+        .await;
+        match attached {
+            Ok(page) => Ok(Self {
+                browser,
+                page,
+                target_id,
+            }),
+            Err(e) => {
+                let _ = browser
+                    .call("Target.closeTarget", json!({ "targetId": target_id }))
+                    .await;
+                Err(e)
+            }
+        }
+    }
+
+    /// Evaluate `expression`, waiting for the promise it returns, and give
+    /// back its value as JSON. A script that throws is an `Err` with its
+    /// message.
+    pub(crate) async fn evaluate(
+        &mut self,
+        expression: &str,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let reply = self
+            .page
+            .call_within(
+                "Runtime.evaluate",
+                json!({
+                    "expression": expression,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                }),
+                timeout,
+            )
+            .await?;
+        evaluated_value(&reply)
+    }
+
+    /// Close the tab.
+    pub(crate) async fn close(mut self) {
+        let _ = self
+            .browser
+            .call("Target.closeTarget", json!({ "targetId": self.target_id }))
+            .await;
+    }
+}
+
+/// The value of a `Runtime.evaluate` reply, or the exception it threw.
+fn evaluated_value(reply: &Value) -> Result<Value, String> {
+    if let Some(details) = reply.get("exceptionDetails") {
+        let message = details
+            .get("exception")
+            .and_then(|e| e.get("description"))
+            .and_then(Value::as_str)
+            .or_else(|| details.get("text").and_then(Value::as_str))
+            .unwrap_or("the script threw");
+        return Err(message.to_string());
+    }
+    Ok(reply
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .cloned()
+        .unwrap_or(Value::Null))
+}
+
 /// Open `url` in a fresh tab, wait for `ready`, and return the DOM.
 ///
 /// The tab is always closed, including on error: tabs are ~100 MB each and a
@@ -134,18 +249,8 @@ pub(super) async fn render(
     ready: &(dyn Fn(&str) -> bool + Sync),
     timeout: Duration,
 ) -> Result<RenderOutcome, String> {
-    let version: Value = reqwest::get(format!("http://127.0.0.1:{port}/json/version"))
-        .await
-        .map_err(|e| format!("browser not answering: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("browser sent no version info: {e}"))?;
-    let browser_ws = version
-        .get("webSocketDebuggerUrl")
-        .and_then(Value::as_str)
-        .ok_or("browser reported no debugger URL")?;
-
-    let mut browser = CdpConnection::connect(browser_ws).await?;
+    let browser_ws = browser_socket_url(port).await?;
+    let mut browser = CdpConnection::connect(&browser_ws).await?;
     // Target.createTarget rather than the /json/new endpoint: that endpoint
     // requires a PUT as of Chrome 151 and answers 405 to anything else.
     let target = browser
@@ -299,6 +404,25 @@ mod tests {
         assert_eq!(pick("tab2").as_deref(), Some("ws://x/tab2"));
         // The extension target must never be selected, even by its own id.
         assert_eq!(pick("ext1"), None);
+    }
+
+    #[test]
+    fn an_evaluation_gives_its_value_or_the_exception() {
+        let ok = json!({ "result": { "type": "object", "value": { "text": "hi" } } });
+        assert_eq!(evaluated_value(&ok).unwrap(), json!({ "text": "hi" }));
+        let undefined = json!({ "result": { "type": "undefined" } });
+        assert_eq!(evaluated_value(&undefined).unwrap(), Value::Null);
+        let threw = json!({
+            "result": { "type": "object" },
+            "exceptionDetails": {
+                "text": "Uncaught",
+                "exception": { "description": "TypeError: x is not a function" }
+            }
+        });
+        assert_eq!(
+            evaluated_value(&threw).unwrap_err(),
+            "TypeError: x is not a function"
+        );
     }
 
     /// CDP interleaves events with replies; matching on id is what stops an

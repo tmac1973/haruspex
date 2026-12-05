@@ -8,6 +8,7 @@
 //! hosted by the WebView instead and declared per turn: see
 //! `src/lib/delegates/hostedTools.ts`.
 
+pub mod check3d;
 pub mod command_host;
 pub mod dav_camera;
 pub mod media;
@@ -38,6 +39,8 @@ pub struct TauriHostToolBridge {
     tasks: BackgroundTasks,
     /// The generation tools Rust runs when no window is there to.
     media: Option<media::HeadlessMedia>,
+    /// `check_3d` in a headless browser when no window is there to run it.
+    check3d: Option<check3d::HeadlessCheck3d>,
 }
 
 impl TauriHostToolBridge {
@@ -53,6 +56,7 @@ impl TauriHostToolBridge {
             code_bg,
             tasks,
             media: None,
+            check3d: None,
         }
     }
 
@@ -60,6 +64,22 @@ impl TauriHostToolBridge {
     pub fn with_media(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
         self.media = Some(media::HeadlessMedia::new(app, db));
         self
+    }
+
+    /// Also run `check_3d` when no window is open (see [`check3d`]).
+    pub fn with_check3d(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
+        self.check3d = Some(check3d::HeadlessCheck3d::new(app, db));
+        self
+    }
+
+    /// Look for a browser now, so the first turn doesn't wait for it.
+    pub fn warm_up(self: &Arc<Self>) {
+        let bridge = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            if let Some(check3d) = bridge.upgrade().as_ref().and_then(|b| b.check3d.as_ref()) {
+                let _ = check3d.browser();
+            }
+        });
     }
 
     fn require_workdir(ctx: &ToolExecContext) -> Result<String, String> {
@@ -125,6 +145,9 @@ impl HostToolBridge for TauriHostToolBridge {
         if let Some(media) = &self.media {
             tools.extend(media.definitions());
         }
+        if let Some(check3d) = &self.check3d {
+            tools.extend(check3d.definitions());
+        }
         tools
     }
 
@@ -137,6 +160,12 @@ impl HostToolBridge for TauriHostToolBridge {
         }
         if let Some(media) = &self.media {
             if let Some(out) = media.execute(name, &args, ctx).await {
+                return Some(out);
+            }
+        }
+
+        if let Some(check3d) = &self.check3d {
+            if let Some(out) = check3d.execute(name, &args, ctx).await {
                 return Some(out);
             }
         }

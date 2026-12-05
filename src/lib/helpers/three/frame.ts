@@ -1,8 +1,9 @@
 /**
  * The contract between a module run and the sandboxed frame it runs in. The
- * host supplies the frame: the app's is `runHiddenFrame`
- * (`#lib/sandbox/hiddenFrame.ts`), on the `haruspex-artifact:` scheme; a host
- * outside the app brings its own. Nothing here touches the DOM or Tauri.
+ * host supplies the frame: the window's is `runHiddenFrame`
+ * (`#lib/sandbox/hiddenFrame.ts`), on the `haruspex-artifact:` scheme; the
+ * headless runner's registers the page over loopback
+ * (`#lib/sandbox/check3dRunner.ts`); a host outside the app brings its own. Nothing here touches the DOM or Tauri.
  */
 
 /** What a run's message handler can do with its frame. */

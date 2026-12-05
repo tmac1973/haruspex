@@ -8,7 +8,7 @@
 //! that now require JS execution). This file holds the Tauri commands and
 //! orchestration only.
 
-mod browser;
+pub(crate) mod browser;
 mod bypass;
 mod child_env;
 mod config;
