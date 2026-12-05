@@ -92,6 +92,8 @@ pub struct HaruspexCore {
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
     job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
     job_video: Arc<RwLock<Option<Arc<dyn crate::job_video::JobVideoHost>>>>,
+    job_sound: Arc<RwLock<Option<Arc<dyn crate::job_media::JobSoundHost>>>>,
+    job_media: Arc<RwLock<Option<Arc<dyn crate::job_media::JobMediaHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
 }
 
@@ -146,6 +148,8 @@ impl HaruspexCore {
             notifier: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
             job_video: Arc::new(RwLock::new(None)),
+            job_sound: Arc::new(RwLock::new(None)),
+            job_media: Arc::new(RwLock::new(None)),
             model_judges: Arc::new(RwLock::new(None)),
         }
     }
@@ -240,6 +244,30 @@ impl HaruspexCore {
     /// The host's video models; `None` in a core with no host for them.
     pub fn job_video(&self) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
         self.job_video.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's music and speech, for a job with sound.
+    pub fn set_job_sound(&self, host: Arc<dyn crate::job_media::JobSoundHost>) {
+        if let Ok(mut guard) = self.job_sound.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's music and speech; `None` in a core with no host for them.
+    pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
+        self.job_sound.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's video and audio commands, for a job that cuts and renders.
+    pub fn set_job_media(&self, host: Arc<dyn crate::job_media::JobMediaHost>) {
+        if let Ok(mut guard) = self.job_media.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's video and audio commands; `None` in a core with no host.
+    pub fn job_media(&self) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
+        self.job_media.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's judge of 3D models, for the models job.

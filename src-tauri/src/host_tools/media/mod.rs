@@ -31,6 +31,7 @@ pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
 pub mod job_images;
+pub mod job_media;
 pub mod job_video;
 pub mod music;
 pub mod speech;
