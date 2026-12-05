@@ -413,6 +413,7 @@ async fn answer_requests(
                     question,
                     options: Vec::new(),
                     multi_select: false,
+                    ..Default::default()
                 },
                 ctx.cancel.clone(),
             )

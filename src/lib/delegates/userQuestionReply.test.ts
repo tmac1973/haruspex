@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { coreAnswerText, coreQuestionRequest } from './userQuestionReply.ts';
+import { imageSrc } from '#lib/images/url.ts';
 
 describe('coreQuestionRequest', () => {
 	it('shows the question with each option core offered', () => {
@@ -19,6 +20,36 @@ describe('coreQuestionRequest', () => {
 			question: 'Which?',
 			options: []
 		});
+	});
+
+	it("shows an option's description and the suggested one, matched by label", () => {
+		expect(
+			coreQuestionRequest({
+				question: 'Approve?',
+				options: ['Approve', 'Stop'],
+				option_details: [
+					{ label: 'Approve', description: 'Use this style.', recommended: true },
+					{ label: 'Gone', description: 'Not offered.' }
+				]
+			}).options
+		).toEqual([
+			{ label: 'Approve', description: 'Use this style.', recommended: true },
+			{ label: 'Stop' }
+		]);
+	});
+
+	it('shows the picture core kept in the image cache above the question', () => {
+		const hash = 'a'.repeat(64);
+		const req = coreQuestionRequest({
+			question: 'Approve?',
+			options: ['Approve'],
+			image: { hash, mime: 'image/png', width: 1024, height: 1024 }
+		});
+		expect(req.imageUrl).toBe(imageSrc(hash));
+		expect(req.imageUrl).toBeTruthy();
+		expect(coreQuestionRequest({ question: 'Approve?', image: { hash: 7 } }).imageUrl).toBe(
+			undefined
+		);
 	});
 
 	it('drops what is not a question or an option', () => {

@@ -9,7 +9,7 @@
 mod common;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use image::{ImageEncoder, Rgba, RgbaImage};
@@ -21,6 +21,10 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{
     CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
     ImageResult, JobImageHost,
+};
+use haruspex_core::tools::{
+    ApprovalDecision, ApprovalRequest, InteractionDelegate, QuestionImage, QuestionOptionDetail,
+    UserQuestionRequest,
 };
 
 use common::{harness_with, make_job, run_job, wait_for_run, Harness, Reply};
@@ -55,6 +59,8 @@ fn picture(n: usize, edge: u32) -> Vec<u8> {
 #[derive(Default)]
 struct Images {
     drawn: AtomicUsize,
+    /// Pictures kept for the user to see.
+    kept: AtomicUsize,
     refuse: Option<&'static str>,
 }
 
@@ -100,6 +106,11 @@ impl JobImageHost for Images {
             backend: "comfyui".into(),
             ..ImageResult::default()
         })
+    }
+
+    async fn store_image(&self, _png: &[u8], _width: u32, _height: u32) -> Option<String> {
+        let n = self.kept.fetch_add(1, Ordering::SeqCst);
+        Some(format!("kept-{n}"))
     }
 
     fn catalogue(&self) -> Vec<CatalogueModel> {
@@ -422,4 +433,89 @@ async fn a_run_with_no_image_backend_fails_before_it_starts() {
         Some("No image backend configured — Settings → Image generation.")
     );
     assert!(!ws.join(REPORT_PATH).exists());
+}
+
+/// A person at the window who approves whatever they are shown.
+#[derive(Default)]
+struct Approver {
+    asked: Mutex<Vec<UserQuestionRequest>>,
+}
+
+#[async_trait]
+impl InteractionDelegate for Approver {
+    async fn ask_user(
+        &self,
+        req: UserQuestionRequest,
+        _: CancellationToken,
+    ) -> Result<String, String> {
+        self.asked.lock().unwrap().push(req);
+        Ok("Approve".into())
+    }
+
+    async fn request_approval(
+        &self,
+        _: ApprovalRequest,
+        _: CancellationToken,
+    ) -> Result<ApprovalDecision, String> {
+        Ok(ApprovalDecision::Approved)
+    }
+}
+
+#[tokio::test]
+async fn an_attended_run_shows_the_anchor_in_the_question_that_approves_it() {
+    let images = Arc::new(Images::default());
+    let h = harness(vec![], Some(images.clone())).await;
+    let ws = h.workspace("ws");
+    std::fs::create_dir_all(ws.join("assets")).unwrap();
+    std::fs::write(ws.join(SPEC_PATH), spec_json()).unwrap();
+    let cfg = config(json!({ "run_mode": "attended", "anchor_attempts": 2 }));
+    let job_id = make_job(&h.db, "asset_generation", Some(&ws), Some(cfg), &[]);
+    let user = Arc::new(Approver::default());
+
+    let run_id = h
+        .runner
+        .run_now_with_delegate(job_id, "manual", user.clone())
+        .unwrap();
+    let run = wait_for_run(&h.db, run_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let asked = user.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    // The sheet the person approves is in the question, from the cache.
+    let anchor_edge = 256;
+    assert_eq!(
+        asked[0].image,
+        Some(QuestionImage {
+            hash: "kept-0".into(),
+            mime: "image/png".into(),
+            width: anchor_edge,
+            height: anchor_edge,
+        })
+    );
+    assert_eq!(asked[0].options, ["Approve", "Regenerate", "Stop"]);
+    assert_eq!(
+        asked[0].option_details,
+        [
+            QuestionOptionDetail {
+                label: "Approve".into(),
+                description: Some("Use this style.".into()),
+                recommended: true,
+            },
+            QuestionOptionDetail {
+                label: "Regenerate".into(),
+                description: Some("Try a different anchor.".into()),
+                recommended: false,
+            },
+            QuestionOptionDetail {
+                label: "Stop".into(),
+                description: Some("End the run so I can edit the spec first.".into()),
+                recommended: false,
+            },
+        ]
+    );
+    assert!(
+        step_output(&run, 1).ends_with("\nApproved."),
+        "{}",
+        step_output(&run, 1)
+    );
 }

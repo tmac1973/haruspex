@@ -15,14 +15,12 @@
 //! image.
 //!
 //! The person running the job is reached through [`AnchorUser`]:
-//! [`ContextAnchorUser`] in a run, a fake in tests. Two things the window
-//! does are not possible here yet, and the real one says so:
-//! - Core has no image cache, so it cannot give the sheet a URL to show.
-//!   [`AnchorUser::show_image`] returns `None` there, and the question and
-//!   the step go out without the picture, as the window's do when
-//!   registering the image fails.
-//! - A core question carries option labels only, so the options'
-//!   descriptions and the recommended mark do not reach the person.
+//! [`ContextAnchorUser`] in a run, a fake in tests. The sheet is kept in the
+//! host's image cache ([`JobImageHost::store_image`]) and goes IN the
+//! question, by hash, with the options' descriptions; the window registers
+//! it and shows it above the question. The step's text goes without it: the
+//! run's timeline drops a picture it cannot resolve, and the window
+//! registers only the question's.
 
 use std::path::Path;
 
@@ -38,7 +36,7 @@ use crate::job_images::{
     ImageCapabilities, ImageErrorKind, ImageRequest, ImageResult, JobImageHost,
 };
 use crate::jobs::pipelines::{PipelineContext, CANCELLED};
-use crate::tools::delegates::UserQuestionRequest;
+use crate::tools::delegates::{QuestionImage, QuestionOptionDetail, UserQuestionRequest};
 use crate::tools::native::fs::resolve_path;
 
 use super::gate::retry_seed;
@@ -272,9 +270,9 @@ pub struct AnchorOption {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorQuestion {
     pub question: String,
-    /// The sheet, when it could be given a URL. It goes IN the question: shown
+    /// The sheet, when the host could keep it. It goes IN the question: shown
     /// only in the run's timeline, the question's modal covered it.
-    pub image_url: Option<String>,
+    pub image: Option<QuestionImage>,
     pub options: Vec<AnchorOption>,
 }
 
@@ -285,8 +283,9 @@ pub trait AnchorUser: Send + Sync {
     /// running step's live text.
     fn present(&self, markdown: &str);
 
-    /// A URL markdown can show the PNG by, or `None` when it cannot be shown.
-    async fn show_image(&self, png: &[u8], width: u32, height: u32) -> Option<String>;
+    /// Keep the PNG where the person can be shown it, or `None` when it
+    /// cannot be.
+    async fn show_image(&self, png: &[u8], width: u32, height: u32) -> Option<QuestionImage>;
 
     /// Ask the question. `Some(label)` for the answer, `None` when the
     /// person dismissed it. `Err` when it could not be asked.
@@ -312,10 +311,20 @@ impl AnchorUser for ContextAnchorUser<'_> {
         self.ctx.emit_progress(markdown);
     }
 
-    /// Always `None`: the image cache (`image_store_bytes`) lives in the app,
-    /// and core has no way to put a picture in it yet.
-    async fn show_image(&self, _png: &[u8], _width: u32, _height: u32) -> Option<String> {
-        None
+    /// In the host's image cache, when it has one.
+    async fn show_image(&self, png: &[u8], width: u32, height: u32) -> Option<QuestionImage> {
+        let hash = self
+            .ctx
+            .core
+            .job_images()?
+            .store_image(png, width, height)
+            .await?;
+        Some(QuestionImage {
+            hash,
+            mime: "image/png".into(),
+            width,
+            height,
+        })
     }
 
     async fn ask(&self, q: &AnchorQuestion) -> Result<Option<String>, String> {
@@ -323,7 +332,6 @@ impl AnchorUser for ContextAnchorUser<'_> {
         if !self.ctx.interaction.can_ask() {
             return Err(NOBODY_TO_APPROVE.into());
         }
-        // The request has no field for an image or an option's description.
         let asked = self
             .ctx
             .interaction
@@ -333,6 +341,16 @@ impl AnchorUser for ContextAnchorUser<'_> {
                     question: q.question.clone(),
                     options: q.options.iter().map(|o| o.label.to_string()).collect(),
                     multi_select: false,
+                    option_details: q
+                        .options
+                        .iter()
+                        .map(|o| QuestionOptionDetail {
+                            label: o.label.to_string(),
+                            description: Some(o.description.to_string()),
+                            recommended: o.recommended,
+                        })
+                        .collect(),
+                    image: q.image.clone(),
                 },
                 self.ctx.cancel.clone(),
             )
@@ -569,7 +587,7 @@ pub async fn establish_anchor(
         // checkpoint, so it answers what is about to be made and what it
         // will look like.
         let r = &shot.result;
-        let url = deps.user.show_image(&r.bytes, r.width, r.height).await;
+        let image = deps.user.show_image(&r.bytes, r.width, r.height).await;
         // Named in the question when it applies. A human approving a sheet
         // they were not told is unusable is how this bug reached a hundred
         // assets.
@@ -594,12 +612,8 @@ pub async fn establish_anchor(
             ),
             None => String::new(),
         };
-        let shown = match &url {
-            Some(url) => format!("![Style anchor]({url})\n\n"),
-            None => String::new(),
-        };
         deps.user
-            .present(&format!("{shown}{}{on_sheet}{warning}", spec_summary(spec)));
+            .present(&format!("{}{on_sheet}{warning}", spec_summary(spec)));
         let last = attempts >= deps.anchor_attempts;
         let mut question = format!(
             "This is the style every asset will be generated in, and the list it will be \
@@ -635,7 +649,7 @@ pub async fn establish_anchor(
             .user
             .ask(&AnchorQuestion {
                 question,
-                image_url: url,
+                image,
                 options,
             })
             .await?;
@@ -1132,7 +1146,7 @@ mod tests {
     /// A person who gives scripted answers (`None` dismisses), then approves.
     #[derive(Default)]
     struct FakeUser {
-        url: Option<String>,
+        hash: Option<String>,
         answers: Mutex<VecDeque<Option<String>>>,
         shown: Mutex<Vec<String>>,
         asked: Mutex<Vec<AnchorQuestion>>,
@@ -1154,8 +1168,13 @@ mod tests {
             self.shown.lock_or_recover().push(markdown.to_string());
         }
 
-        async fn show_image(&self, _png: &[u8], _w: u32, _h: u32) -> Option<String> {
-            self.url.clone()
+        async fn show_image(&self, _png: &[u8], w: u32, h: u32) -> Option<QuestionImage> {
+            self.hash.clone().map(|hash| QuestionImage {
+                hash,
+                mime: "image/png".into(),
+                width: w,
+                height: h,
+            })
         }
 
         async fn ask(&self, q: &AnchorQuestion) -> Result<Option<String>, String> {
@@ -1317,7 +1336,7 @@ mod tests {
     #[tokio::test]
     async fn a_sheet_anchor_tells_the_person_approving_it_that_these_are_real_assets() {
         let user = FakeUser {
-            url: Some("haruspex-img://x".into()),
+            hash: Some("abc".into()),
             ..FakeUser::default()
         };
         let st = Stage::new(picture(SPREAD), user);
@@ -1325,16 +1344,17 @@ mod tests {
         let shown = st.user.shown.lock_or_recover().clone();
         assert_eq!(
             shown,
-            vec![
-                "![Style anchor](haruspex-img://x)\n\n4 asset(s) — 3 sprite, 1 texture: ghoul, \
+            vec!["4 asset(s) — 3 sprite, 1 texture: ghoul, \
                  sword, potion, grass\n\nThis sheet is real assets — ghoul — and they are cut \
                  from it if you approve."
-                    .to_string()
-            ]
+                .to_string()]
         );
         let asked = st.user.asked.lock_or_recover().clone();
         assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].image_url.as_deref(), Some("haruspex-img://x"));
+        assert_eq!(
+            asked[0].image.as_ref().map(|i| i.hash.as_str()),
+            Some("abc")
+        );
         assert_eq!(
             asked[0].question,
             "This is the style every asset will be generated in, and the list it will be \

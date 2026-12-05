@@ -69,6 +69,7 @@ impl NativeTool for AskUserQuestionTool {
             question,
             options,
             multi_select,
+            ..Default::default()
         };
         match ctx.interaction.ask_user(req, ctx.cancel.clone()).await {
             Ok(answer) => ToolOutput::ok(answer),

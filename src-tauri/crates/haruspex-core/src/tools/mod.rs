@@ -9,9 +9,10 @@ pub mod settings_gates;
 pub use delegates::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, ExternalToolDelegate,
     FileConflictDecision, FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate,
-    ModelImage, NoopScreenCaptureService, ReviewEditorRequest, ReviewEditorResponse,
-    ScreenCaptureResult, ScreenCaptureService, ToolOutput, UserQuestionRequest,
-    EXTERNAL_TOOL_NAMES, IMAGE_ATTACHED_NOTE, IMAGE_OMITTED_NOTE, MEDIA_GEN_TOOL_NAMES,
+    ModelImage, NoopScreenCaptureService, QuestionImage, QuestionOptionDetail, ReviewEditorRequest,
+    ReviewEditorResponse, ScreenCaptureResult, ScreenCaptureService, ToolOutput,
+    UserQuestionRequest, EXTERNAL_TOOL_NAMES, IMAGE_ATTACHED_NOTE, IMAGE_OMITTED_NOTE,
+    MEDIA_GEN_TOOL_NAMES,
 };
 pub use registry::{
     register_default_external_schemas, CommandHost, CommandOutcome, CommandSandbox, HostToolBridge,

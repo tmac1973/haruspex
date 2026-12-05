@@ -431,6 +431,7 @@ impl Planner<'_> {
                     question,
                     options: options.iter().map(|o| o.to_string()).collect(),
                     multi_select: false,
+                    ..Default::default()
                 },
                 self.ctx.cancel.clone(),
             )
