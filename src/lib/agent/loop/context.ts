@@ -241,11 +241,8 @@ export function appendMessage(ctx: LoopContext, message: ChatMessage): void {
 }
 
 /**
- * Per-turn output ceiling, resolved for EVERY caller of the agent loop —
- * chat, shell and jobs alike — because this is the one place all three pass
- * through. Resolving it in `runEphemeralTurn` instead would have covered
- * jobs only, leaving the chat tab (which calls `runAgentLoop` directly, and
- * can itself be a file-writing turn) pinned to the fallback constant.
+ * Per-turn output ceiling, resolved for every caller of the agent loop,
+ * because this is the one place they all pass through.
  *
  * An explicit per-call value always wins: shell code mode pins its own.
  */

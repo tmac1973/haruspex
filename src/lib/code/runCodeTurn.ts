@@ -3,11 +3,11 @@
  * waits for an inference slot, drives `runAgentLoop`, and works out what the
  * turn adds to the thread.
  *
- * Mirrors the Shell's Code-mode turn (`stores/shell.svelte.ts` +
- * `shell/runShellTurn.ts`) without importing either: commands run one-shot in
- * the project folder (`codeMode: true, shellMode: false`), the folder is both
- * the working directory and the write boundary, and the session id owns any
- * background processes the turn starts.
+ * Only a WSL session's turns run here (`coreRunsCodeSession`); every other
+ * session's run in `haruspex-core`. Commands run one-shot in the project
+ * folder (`codeMode: true, shellMode: false`), the folder is both the working
+ * directory and the write boundary, and the session id owns any background
+ * processes the turn starts.
  *
  * Never throws for a cancelled or failed turn. Either way the caller gets the
  * part of the turn that completed, so a stop can still be saved.
