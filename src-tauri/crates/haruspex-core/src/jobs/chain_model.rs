@@ -44,6 +44,20 @@ impl ModelColumns {
         input.model_advanced = self.advanced.clone();
     }
 
+    /// The columns as a chained job's config carries them
+    /// (`create_model`, `chain_coding_model`), with the columns' own names.
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "model_remote_base_url": self.base_url,
+            "model_remote_api_key": self.api_key,
+            "model_remote_api_key_id": self.api_key_id,
+            "model_remote_model_id": self.model_id,
+            "model_remote_context_size": self.context_size,
+            "model_remote_vision_supported": self.vision_supported,
+            "model_advanced": self.advanced,
+        })
+    }
+
     /// How a stage's model reads in a hand-off line.
     pub fn describe(&self) -> String {
         self.model_id

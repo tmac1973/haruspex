@@ -321,29 +321,6 @@ async fn a_run_nobody_can_answer_fails_before_it_asks_the_model_anything() {
 }
 
 #[tokio::test]
-async fn settings_this_runner_cannot_honour_fail_the_run_and_say_which() {
-    for (config, needle) in [
-        (
-            json!({ "run_mode": "unattended_chain", "generate_assets": true }),
-            "asset spec",
-        ),
-        (json!({ "generate_models": true }), "3D models"),
-    ] {
-        let h = harness(vec![], text("unexpected request")).await;
-        let user = User::answering(&[]);
-
-        let (run, _) = run_with(&h, config, &user).await;
-
-        assert_eq!(run.status, "failed");
-        let error = run.error.unwrap();
-        assert!(error.contains(needle), "{error}");
-        assert!(error.ends_with("Run the job from the Haruspex window."));
-        assert_eq!(h.llm.request_count(), 0);
-        assert!(user.asked().is_empty());
-    }
-}
-
-#[tokio::test]
 async fn a_model_that_never_writes_the_overview_fails_the_run_after_three_reminders() {
     let h = harness(vec![], text("I have written the overview.")).await;
     let user = User::answering(&[]);
@@ -800,4 +777,208 @@ async fn a_planning_skill_that_cannot_be_found_fails_the_run_before_any_turn() {
         "{error}"
     );
     assert_eq!(h.llm.request_count(), 0);
+}
+
+// ── The asset spec and the 3D model list ────────────────────────────────
+
+fn submit(tool: &'static str, args: Value) -> Reply {
+    Reply::ToolCall(tool, args.to_string())
+}
+
+fn with_an_image_model(h: &Harness) {
+    haruspex_core::settings::put_section_value(
+        &h.db,
+        haruspex_core::settings::section_for_app_key("imageModels"),
+        &json!({ "imageModels": [{ "id": "ming", "kind": "comfyui" }] }),
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn an_attended_run_lists_its_3d_models_and_makes_their_job_for_the_user() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    script.push(submit(
+        "submit_plan_model_spec",
+        json!({
+            "style": "low-poly, flat colours",
+            "entries": [
+                { "id": "crate", "title": "Wooden crate", "description": "A plank box.", "height_m": 0.6 },
+                { "id": "door", "title": "Door", "description": "An oak door.", "height_m": 2 }
+            ]
+        }),
+    ));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+
+    let (run, ws) = run_with(&h, json!({ "generate_models": true }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(
+        step_output(&run, 5).lines().next().unwrap(),
+        "Wrote plan/app/models.json — 2 model(s): crate, door."
+    );
+    let spec = std::fs::read_to_string(ws.join("plan/app/models.json")).unwrap();
+    assert!(
+        spec.contains("\"id\": \"crate\"") && spec.ends_with("}\n"),
+        "{spec}"
+    );
+    let overview = std::fs::read_to_string(ws.join(OVERVIEW)).unwrap();
+    assert!(overview.contains("## 3D models"));
+    assert!(overview.contains("| `crate` | 0.6 m | — |"), "{overview}");
+    assert!(overview.contains("| `door` | 2 m | — |"), "{overview}");
+
+    // Every planning turn knew the models were coming; the list turn is about nothing else.
+    assert!(h
+        .llm
+        .system_prompt(0)
+        .contains("3D MODELS ARE BUILT FOR THIS PLAN"));
+    let list = request_asking(&h, "list the 3D models it needs");
+    assert!(!h.llm.system_prompt(list).contains("3D MODELS ARE BUILT"));
+    let mut offered = h.llm.tool_names(list);
+    offered.sort();
+    assert!(offered.contains(&"submit_plan_model_spec".to_string()));
+    assert!(!offered
+        .iter()
+        .any(|t| t == "fs_write_text" || t == "ask_user_question"));
+
+    let handoff = step_output(&run, 7);
+    let made = h.db.list_jobs().unwrap();
+    let models = made
+        .iter()
+        .find(|j| j.job_type == "model_generation")
+        .expect("a 3D job");
+    assert_eq!(
+        handoff,
+        format!(
+            "Created 3D models job {} from plan/app/models.json; start it from the Jobs tab.",
+            models.id
+        )
+    );
+    let cfg: Value = serde_json::from_str(
+        h.db.get_job(models.id)
+            .unwrap()
+            .type_config
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cfg["run_mode"], "attended");
+    assert_eq!(cfg["spec_path"], "plan/app/models.json");
+    assert!(
+        h.db.list_job_runs(models.id).unwrap().is_empty(),
+        "made, not started"
+    );
+}
+
+#[tokio::test]
+async fn a_chain_with_art_writes_the_spec_and_starts_the_asset_run_first() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    script.push(submit(
+        "submit_plan_asset_spec",
+        json!({
+            "style": "flat pixel art, thick outlines",
+            "targetSize": 32,
+            "anchorSheet": "items",
+            "entries": [{ "id": "coin", "kind": "sprite", "prompt": "a gold coin", "sheet": "items" }]
+        }),
+    ));
+    let h = harness(script, text("unexpected request")).await;
+    with_an_image_model(&h);
+    let user = User::answering(&[]);
+    let config = json!({ "run_mode": "unattended_chain", "generate_assets": true });
+
+    let (run, ws) = run_with(&h, config, &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(
+        step_output(&run, 4).lines().next().unwrap(),
+        "Wrote plan/app/assets.json — 1 asset(s): coin."
+    );
+    assert!(ws.join("plan/app/assets.json").is_file());
+    let overview = std::fs::read_to_string(ws.join(OVERVIEW)).unwrap();
+    assert!(overview.contains("## Assets\n"), "{overview}");
+    assert!(overview.contains("| `coin` |"), "{overview}");
+    assert!(h
+        .llm
+        .system_prompt(0)
+        .contains("ART IS GENERATED FOR THIS PLAN"));
+
+    // The asset run goes first, and starts the coding run itself when it is
+    // done, on the coding stage's model and settings.
+    let jobs = h.db.list_jobs().unwrap();
+    let assets = jobs
+        .iter()
+        .find(|j| j.job_type == "asset_generation")
+        .expect("an asset job");
+    let cfg: Value = serde_json::from_str(
+        h.db.get_job(assets.id)
+            .unwrap()
+            .type_config
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(cfg["spec_path"], "plan/app/assets.json");
+    assert_eq!(cfg["run_mode"], "unattended");
+    assert_eq!(cfg["code_textures"], true);
+    assert_eq!(cfg["target_size"], 32);
+    assert_eq!(cfg["chain_base_name"], "guided_planning");
+    assert_eq!(cfg["coding_run"]["plan_dir"], OUT);
+    assert!(
+        cfg.get("chain_next_job_id").is_none(),
+        "no 3D run to start next"
+    );
+    let handoff = step_output(&run, 7);
+    assert_eq!(
+        handoff,
+        format!(
+            "Started asset job {} (run {}) on 1 asset(s) from plan/app/assets.json, on the \
+             Settings model. It starts the coding run, on the Settings model, when it finishes.",
+            assets.id,
+            h.db.list_job_runs(assets.id).unwrap()[0].id
+        )
+    );
+    assert!(
+        !jobs.iter().any(|j| j.job_type == "autonomous_coding"),
+        "the asset run makes it"
+    );
+    let runs = h.db.list_job_runs(assets.id).unwrap();
+    h.runner.cancel_run(runs[0].id);
+    wait_for_run(&h.db, runs[0].id).await;
+}
+
+#[tokio::test]
+async fn a_chain_with_art_but_no_image_model_says_so() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+    let config = json!({ "run_mode": "unattended_chain", "generate_assets": true });
+
+    let (run, _) = run_with(&h, config, &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(
+        step_output(&run, 4),
+        "Skipped — run mode is \"Unattended plan + code\", so nothing would run it"
+    );
+    assert!(!h.llm.system_prompt(0).contains("ART IS GENERATED"));
+    let handoff = step_output(&run, 7);
+    assert!(
+        handoff.contains(
+            " Assets were requested but no image backend is configured, so none were generated."
+        ),
+        "{handoff}"
+    );
+    let coding =
+        h.db.list_jobs()
+            .unwrap()
+            .into_iter()
+            .find(|j| j.job_type == "autonomous_coding")
+            .unwrap();
+    let runs = h.db.list_job_runs(coding.id).unwrap();
+    h.runner.cancel_run(runs[0].id);
+    wait_for_run(&h.db, runs[0].id).await;
 }
