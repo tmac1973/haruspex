@@ -90,6 +90,7 @@ pub struct HaruspexCore {
     code_write_host: Arc<RwLock<Arc<dyn crate::code_writes::CodeWriteHost>>>,
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
+    job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
 }
 
 impl HaruspexCore {
@@ -141,6 +142,7 @@ impl HaruspexCore {
             ))),
             job_worktrees: Arc::new(RwLock::new(None)),
             notifier: Arc::new(RwLock::new(None)),
+            job_images: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -210,6 +212,18 @@ impl HaruspexCore {
         if let Some(n) = notifier {
             n.notify(title, body);
         }
+    }
+
+    /// The host's image models, for a job that draws.
+    pub fn set_job_images(&self, host: Arc<dyn crate::job_images::JobImageHost>) {
+        if let Ok(mut guard) = self.job_images.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's image models; `None` in a core with no host for them.
+    pub fn job_images(&self) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
+        self.job_images.read().ok().and_then(|g| g.clone())
     }
 
     pub fn external_delegate(&self) -> Option<Arc<dyn ExternalToolDelegate>> {

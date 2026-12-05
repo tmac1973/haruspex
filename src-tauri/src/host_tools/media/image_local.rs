@@ -14,10 +14,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, SamplerSettings};
 use serde_json::{json, Value};
 
 use super::image::{
-    seen_notes, start_for, Entry, Env, Family, ImageArgs, Made, Miss, NON_COMMERCIAL,
+    family_sampler, seen_notes, start_for, Drawn, Entry, Env, Family, ImageArgs, Made, Miss,
+    Resolved, NON_COMMERCIAL,
 };
 use crate::image_engine::ImageEngineError;
 
@@ -30,6 +32,8 @@ const IMG2IMG: &str = "/sdapi/v1/img2img";
 const GENERATE_TIMEOUT_MS: u64 = 600_000;
 /// Ming makes alpha only from a clear canvas at this strength (`CLEAR_START_STRENGTH`).
 const CLEAR_START_STRENGTH: f64 = 0.9;
+/// How far the seam repaint departs from the rolled texture (`SEAM_REPAINT_STRENGTH`).
+const SEAM_REPAINT_STRENGTH: f64 = 0.75;
 const EMPTY_RESULT: &str = "generate_image returned no results";
 const EMPTY_RESULT_ATTEMPTS: u32 = 3;
 
@@ -79,38 +83,66 @@ fn family_of_id(id: &str) -> Option<Family> {
     }
 }
 
-/// Each family's sampler as measured (`FAMILY_SAMPLER`): name, steps, cfg.
-fn sampler_of(family: Family) -> (&'static str, u32, f64) {
-    match family {
-        Family::Ming => ("euler", 12, 1.0),
-        Family::Qwen21 => ("euler", 8, 1.0),
+/// What the engine can do with the model it would run (`declaredCapabilities`):
+/// both families draw transparent pictures and tile through the seam pass,
+/// and neither takes LoRAs here. A model it does not know gets what the
+/// pinned build declares (`capabilities.json`).
+pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
+    match family_of_id(entry.model.trim()) {
+        Some(_) => ImageCapabilities {
+            transparency: true,
+            seamless_tiling: true,
+            loras: false,
+            max_loras: 0,
+        },
+        None => ImageCapabilities {
+            transparency: false,
+            seamless_tiling: true,
+            loras: true,
+            max_loras: 4,
+        },
     }
 }
 
+/// What an img2img starts from.
+#[derive(Clone, Copy, Debug)]
+pub enum Start<'a> {
+    /// A clear canvas, for a transparent Ming picture.
+    Clear(&'a str),
+    /// The seam pass: the rolled texture and the mask over its seams.
+    Repaint { image: &'a str, mask: &'a str },
+}
+
 /// The route and A1111 body of one picture (`buildRequest`): txt2img, or
-/// img2img from `canvas` when there is one.
+/// img2img from `start` when there is one.
 pub fn request_body(
-    family: Family,
     prompt: &str,
+    negative_prompt: &str,
     seed: u64,
     (width, height): (u32, u32),
-    canvas: Option<&str>,
+    sampler: &SamplerSettings,
+    start: Option<Start>,
 ) -> (&'static str, Value) {
-    let (name, steps, cfg) = sampler_of(family);
     let mut body = json!({
         "prompt": prompt,
-        "negative_prompt": "",
+        "negative_prompt": negative_prompt,
         "seed": seed,
         "width": width,
         "height": height,
-        "steps": steps,
-        "cfg_scale": cfg,
-        "sampler_name": name,
+        "steps": sampler.steps,
+        "cfg_scale": sampler.cfg,
+        "sampler_name": sampler.name,
         "batch_size": 1,
         "n_iter": 1,
     });
-    match canvas {
-        Some(canvas) => {
+    match start {
+        Some(Start::Repaint { image, mask }) => {
+            body["init_images"] = json!([image]);
+            body["mask"] = json!(mask);
+            body["denoising_strength"] = json!(SEAM_REPAINT_STRENGTH);
+            (IMG2IMG, body)
+        }
+        Some(Start::Clear(canvas)) => {
             body["init_images"] = json!([canvas]);
             body["denoising_strength"] = json!(CLEAR_START_STRENGTH);
             (IMG2IMG, body)
@@ -137,24 +169,25 @@ fn images_from(reply: &Value) -> Vec<Vec<u8>> {
 /// A start failure in words (`engineSetupMessage`), or the engine's own.
 /// Every one passes the model over: another may draw.
 fn start_miss(e: ImageEngineError) -> Miss {
-    Miss::pass(match e {
-        ImageEngineError::NoModel => NOT_CONFIGURED.to_string(),
-        ImageEngineError::ModelMissing(detail) => format!(
+    let unconfigured = |message: String| Miss::pass(message).of_kind(ImageErrorKind::Unconfigured);
+    match e {
+        ImageEngineError::NoModel => unconfigured(NOT_CONFIGURED.to_string()),
+        ImageEngineError::ModelMissing(detail) => unconfigured(format!(
             "The image model is not on disk ({detail}) — download it again in Settings → Image generation."
-        ),
-        ImageEngineError::SidecarMissing(detail) => format!(
+        )),
+        ImageEngineError::SidecarMissing(detail) => unconfigured(format!(
             "The bundled image engine is missing ({detail}). Reinstall Haruspex, or in a \
              development checkout run ./scripts/fetch-sdcpp.sh."
-        ),
-        other => {
+        )),
+        other => Miss::pass({
             let detail = other.to_string();
             if detail.trim().is_empty() {
                 "The image engine did not start.".to_string()
             } else {
                 detail
             }
-        }
-    })
+        }),
+    }
 }
 
 /// A drawing that failed, with a full GPU said in words (`explained`).
@@ -168,6 +201,7 @@ fn draw_miss(path: &str, error: &str) -> Miss {
 }
 
 /// Draw on the bundled engine, started on `entry`'s model.
+#[cfg(test)]
 pub async fn draw_on(
     entry: &Entry,
     engine: &Arc<dyn LocalEngine>,
@@ -176,18 +210,150 @@ pub async fn draw_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Made, Miss> {
+    draw_drawn(entry, engine, args, seed, cancel, env)
+        .await
+        .map(|drawn| drawn.made)
+}
+
+/// [`draw_on`], with what it resolved (`generateWith`): the request's
+/// sampler or the family's, no LoRAs (this build takes none per request),
+/// and for a seamless request the seam pass, whose failure keeps the
+/// texture and says why.
+pub async fn draw_drawn(
+    entry: &Entry,
+    engine: &Arc<dyn LocalEngine>,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Drawn, Miss> {
     let id = entry.model.trim();
-    let family = family_of_id(id).ok_or_else(|| Miss::pass(NOT_CONFIGURED))?;
+    let family = family_of_id(id)
+        .ok_or_else(|| Miss::pass(NOT_CONFIGURED).of_kind(ImageErrorKind::Unconfigured))?;
     tokio::select! {
         _ = cancel.cancelled() => return Err(Miss::stop("Cancelled.")),
         started = engine.start(id) => started.map_err(start_miss)?,
     }
 
-    let (prompt, canvas) = start_for(family, args, args.transparent).map_err(Miss::stop)?;
+    let sampler = args
+        .sampler
+        .clone()
+        .unwrap_or_else(|| family_sampler(family));
+    // A tiling texture is opaque by nature; asked for both, it tiles
+    // (`transparentStart`).
+    let transparent = args.transparent && !args.seamless;
+    let (prompt, canvas) = start_for(family, args, transparent).map_err(Miss::stop)?;
     let size = (args.width, args.height);
-    let (path, body) = request_body(family, &prompt, seed, size, canvas.as_deref());
-    let body = body.to_string();
+    let (path, body) = request_body(
+        &prompt,
+        &args.negative_prompt,
+        seed,
+        size,
+        &sampler,
+        canvas.as_deref().map(Start::Clear),
+    );
+    let mut bytes = send(engine, path, body, cancel, env).await?;
 
+    let mut seam_failed = None;
+    if args.seamless {
+        let tiled = tile(
+            engine,
+            &bytes,
+            &prompt,
+            &args.negative_prompt,
+            seam_seed(seed),
+            size,
+            &sampler,
+            cancel,
+            env,
+        )
+        .await;
+        match tiled {
+            Ok(tile) => bytes = tile,
+            // Keep the texture the engine did draw: a visible seam beats none.
+            Err(miss) if miss.kind != ImageErrorKind::Cancelled => seam_failed = Some(miss.message),
+            Err(miss) => return Err(miss),
+        }
+    }
+
+    let mut notes = seen_notes(&bytes, transparent);
+    if family == Family::Qwen21 {
+        notes.push(NON_COMMERCIAL.to_string());
+    }
+    Ok(Drawn {
+        made: Made {
+            bytes,
+            seed,
+            model: id.to_string(),
+            // `imageServedBy`: the label, since the engine has no address.
+            served_by: "Bundled engine".to_string(),
+            notes,
+            cost_usd: None,
+        },
+        resolved: Resolved {
+            sampler,
+            loras: Vec::new(),
+            seam_failed,
+            transparency_failed: None,
+        },
+    })
+}
+
+/// The seam pass's seed: another one than the base's, since the same one
+/// redraws the same layout on the rolled texture (`seamSeed`).
+fn seam_seed(seed: u64) -> u64 {
+    seed.wrapping_add(1)
+}
+
+/// Make a texture tile (`tileTexture`): roll it by half so its seams cross
+/// in the middle, repaint a band over them with a masked img2img, and blend
+/// the repaint back through the mask.
+#[allow(clippy::too_many_arguments)]
+async fn tile(
+    engine: &Arc<dyn LocalEngine>,
+    base: &[u8],
+    prompt: &str,
+    negative_prompt: &str,
+    seed: u64,
+    size: (u32, u32),
+    sampler: &SamplerSettings,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Vec<u8>, Miss> {
+    use haruspex_core::image_ops::ops::{image_seam_finish, image_seam_inputs};
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let inputs = image_seam_inputs(base.to_vec()).map_err(Miss::stop)?;
+    let (image, mask) = (b64(&inputs.rolled), b64(&inputs.mask));
+    let repaint = Start::Repaint {
+        image: &image,
+        mask: &mask,
+    };
+    let (path, body) = request_body(prompt, negative_prompt, seed, size, sampler, Some(repaint));
+    let repainted = send(engine, path, body, cancel, env)
+        .await
+        .map_err(|miss| {
+            if miss
+                .message
+                .starts_with("The image engine returned no image")
+            {
+                Miss::stop("The image engine returned no image for the seam pass.")
+            } else {
+                miss
+            }
+        })?;
+    image_seam_finish(inputs.rolled, repainted).map_err(Miss::stop)
+}
+
+/// Send one request to the running engine and read its first picture.
+/// sd-server's spurious "no results" is sent again (`retryEmptyResult`).
+async fn send(
+    engine: &Arc<dyn LocalEngine>,
+    path: &'static str,
+    body: Value,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Vec<u8>, Miss> {
+    let body = body.to_string();
     let mut attempt = 1;
     let reply = loop {
         // The engine takes no cancel: a stop is honoured before and after.
@@ -219,24 +385,10 @@ pub async fn draw_on(
     }
     let reply: Value = serde_json::from_str(&reply)
         .map_err(|e| Miss::stop(format!("The image engine's answer could not be read: {e}")))?;
-    let bytes = images_from(&reply)
+    images_from(&reply)
         .into_iter()
         .next()
-        .ok_or_else(|| Miss::stop(format!("The image engine returned no image from {path}.")))?;
-
-    let mut notes = seen_notes(&bytes, args.transparent);
-    if family == Family::Qwen21 {
-        notes.push(NON_COMMERCIAL.to_string());
-    }
-    Ok(Made {
-        bytes,
-        seed,
-        model: id.to_string(),
-        // `imageServedBy`: the label, since the engine has no address.
-        served_by: "Bundled engine".to_string(),
-        notes,
-        cost_usd: None,
-    })
+        .ok_or_else(|| Miss::stop(format!("The image engine returned no image from {path}.")))
 }
 
 #[cfg(test)]
@@ -413,6 +565,107 @@ mod tests {
             (unknown.pass_over, unknown.message.as_str()),
             (true, NOT_CONFIGURED)
         );
+    }
+
+    async fn draw_job(fake: &Arc<Fake>, model: &str, args: &ImageArgs) -> Result<Drawn, Miss> {
+        let engine: Arc<dyn LocalEngine> = fake.clone();
+        let cancel = CancellationToken::new();
+        draw_drawn(&entry(model), &engine, args, 42, &cancel, &env()).await
+    }
+
+    #[tokio::test]
+    async fn a_job_s_negative_prompt_and_sampler_are_sent_and_the_tool_sends_none() {
+        let fake = Arc::new(Fake::default());
+        fake.replies
+            .lock()
+            .unwrap()
+            .extend([Ok(picture_reply()), Ok(picture_reply())]);
+        let job = ImageArgs {
+            negative_prompt: "blurry".into(),
+            sampler: Some(SamplerSettings {
+                name: "dpm++2m".into(),
+                steps: 30,
+                cfg: 4.5,
+            }),
+            ..args(false)
+        };
+        let drawn = draw_job(&fake, "ming", &job).await.unwrap();
+        let (_, body) = fake.bodies.lock().unwrap()[0].clone();
+        assert_eq!(body["negative_prompt"], "blurry");
+        assert_eq!(
+            (&body["sampler_name"], &body["steps"], &body["cfg_scale"]),
+            (&json!("dpm++2m"), &json!(30), &json!(4.5))
+        );
+        assert_eq!(drawn.resolved.sampler.steps, 30);
+        assert!(drawn.resolved.loras.is_empty());
+
+        // The tool: no negative, the family's sampler.
+        let drawn = draw_job(&fake, "ming", &args(false)).await.unwrap();
+        let (_, body) = fake.bodies.lock().unwrap()[1].clone();
+        assert_eq!(body["negative_prompt"], "");
+        assert_eq!(drawn.resolved.sampler, family_sampler(Family::Ming));
+    }
+
+    #[tokio::test]
+    async fn a_seamless_texture_gets_the_seam_pass() {
+        let fake = Arc::new(Fake::default());
+        fake.replies
+            .lock()
+            .unwrap()
+            .extend([Ok(picture_reply()), Ok(picture_reply())]);
+        // Transparent too: a tiling texture is opaque, so no clear start.
+        let job = ImageArgs {
+            seamless: true,
+            ..args(true)
+        };
+        let drawn = draw_job(&fake, "ming", &job).await.unwrap();
+        let bodies = fake.bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 2);
+        assert_eq!(bodies[0].0, TXT2IMG);
+        assert_eq!(bodies[0].1["prompt"], "a red fox");
+        let (path, seam) = &bodies[1];
+        assert_eq!(path, IMG2IMG);
+        assert_eq!(seam["denoising_strength"], 0.75);
+        assert_eq!(seam["seed"], 43);
+        assert!(seam["mask"].as_str().is_some_and(|m| !m.is_empty()));
+        assert_eq!(seam["init_images"].as_array().unwrap().len(), 1);
+        assert_eq!(drawn.resolved.seam_failed, None);
+        assert!(!drawn.made.bytes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_failed_seam_pass_keeps_the_texture_and_says_why() {
+        let fake = Arc::new(Fake::default());
+        fake.replies
+            .lock()
+            .unwrap()
+            .extend([Ok(picture_reply()), Ok(json!({ "images": [] }).to_string())]);
+        let job = ImageArgs {
+            seamless: true,
+            ..args(false)
+        };
+        let drawn = draw_job(&fake, "qwen21", &job).await.unwrap();
+        assert_eq!(drawn.made.bytes, png());
+        assert_eq!(
+            drawn.resolved.seam_failed.as_deref(),
+            Some("The image engine returned no image for the seam pass.")
+        );
+    }
+
+    #[test]
+    fn both_families_draw_transparent_and_tile_and_take_no_loras() {
+        let ming = capabilities_of(&entry("ming"));
+        assert_eq!(
+            ming,
+            ImageCapabilities {
+                transparency: true,
+                seamless_tiling: true,
+                loras: false,
+                max_loras: 0,
+            }
+        );
+        // Not a catalogue model: what the pinned build declares.
+        assert_eq!(capabilities_of(&entry("sdxl")).max_loras, 4);
     }
 
     #[tokio::test]

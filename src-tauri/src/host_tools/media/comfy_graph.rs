@@ -19,6 +19,7 @@
 
 use std::sync::OnceLock;
 
+use haruspex_core::job_images::{LoraRef, SamplerSettings};
 use serde_json::{json, Map, Value};
 
 // ---- What the server has ------------------------------------------------------
@@ -494,6 +495,26 @@ impl Template {
     }
     pub fn supports_transparent(&self) -> bool {
         self.transparent
+    }
+    pub fn supports_seamless(&self) -> bool {
+        self.seamless
+    }
+    /// What it samples with when a request names nothing (`defaultSampler`).
+    pub fn default_sampler(&self) -> SamplerSettings {
+        SamplerSettings {
+            name: self.default_sampler.name.to_string(),
+            steps: self.default_sampler.steps,
+            cfg: self.default_sampler.cfg,
+        }
+    }
+    /// How many LoRAs its map has slots for (`map.loras.nodes.length`).
+    pub fn lora_slots(&self) -> usize {
+        self.map
+            .get("loras")
+            .filter(|b| truthy(Some(b)))
+            .and_then(|b| b.get("nodes"))
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
     }
     /// The SaveImage node whose pictures are collected; empty when a custom
     /// map names none (`template_problem` says so).
@@ -1232,10 +1253,11 @@ fn relink(graph: &mut Value, from: &Value, to: &Value) {
     }
 }
 
-/// Remove every LoRA slot and splice the chain back to its source: a drawing
-/// here sends no LoRAs, and a loader left with an empty name is refused by
-/// the server (`applyLoraChain` with an empty list).
-fn drop_lora_chain(graph: &mut Value, binding: &Value) -> Result<(), String> {
+/// Fill the first LoRA slots with `wanted`, then remove the slots left over
+/// and splice the chain back to the last one used, or to its source when
+/// none is (`applyLoraChain`). A loader left with an empty name is refused
+/// by the server, so an unused one goes.
+fn apply_lora_chain(graph: &mut Value, binding: &Value, wanted: &[LoraRef]) -> Result<(), String> {
     let nodes = binding
         .get("nodes")
         .and_then(Value::as_array)
@@ -1254,14 +1276,27 @@ fn drop_lora_chain(graph: &mut Value, binding: &Value) -> Result<(), String> {
             "Workflow has no node \"{source_key}\" to feed the LoRA chain."
         ));
     }
-    let Some(old_tail) = nodes.last() else {
+    let used = wanted.len().min(nodes.len());
+    for (node, lora) in nodes.iter().zip(wanted) {
+        if let Some(inputs) = graph[js_str(Some(node)).as_str()]["inputs"].as_object_mut() {
+            inputs.insert("lora_name".to_string(), Value::from(lora.name.as_str()));
+            inputs.insert("strength_model".to_string(), num(lora.strength));
+            inputs.insert("strength_clip".to_string(), num(lora.strength));
+        }
+    }
+    let unused = &nodes[used..];
+    if unused.is_empty() {
         return Ok(());
-    };
-    if *old_tail != source {
-        relink(graph, old_tail, &source);
+    }
+    // Everything downstream took the chain's last node; now it takes the last
+    // one kept, or the source when the whole chain goes.
+    let old_tail = &nodes[nodes.len() - 1];
+    let new_tail = if used > 0 { &nodes[used - 1] } else { &source };
+    if old_tail != new_tail {
+        relink(graph, old_tail, new_tail);
     }
     if let Some(all) = graph.as_object_mut() {
-        for node in &nodes {
+        for node in unused {
             all.remove(&js_str(Some(node)));
         }
     }
@@ -1279,10 +1314,19 @@ pub struct Draw<'a> {
     pub transparent: bool,
 }
 
+/// What a job may choose beyond [`Draw`]: the sampler (`None` for the
+/// template's own) and the LoRAs, which fill the template's slots in order.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Choice<'a> {
+    pub sampler: Option<&'a SamplerSettings>,
+    pub loras: &'a [LoraRef],
+}
+
 /// The filled graph for one drawing (`prepare` + `applyFieldMap`): the prompt
 /// wrapped when the template makes alpha with words, the template's own
 /// sampler, no LoRAs, the companion files, and `prefix` as the output node's
 /// `filename_prefix`. The template's graph is not changed.
+#[cfg(test)]
 pub fn build_graph(
     template: &Template,
     draw: &Draw,
@@ -1290,13 +1334,28 @@ pub fn build_graph(
     companions: Option<&Companions>,
     prefix: &str,
 ) -> Result<Value, String> {
+    build_graph_with(template, draw, model, companions, prefix, Choice::default())
+}
+
+/// [`build_graph`] with a job's sampler and LoRAs.
+pub fn build_graph_with(
+    template: &Template,
+    draw: &Draw,
+    model: &str,
+    companions: Option<&Companions>,
+    prefix: &str,
+    choice: Choice,
+) -> Result<Value, String> {
     let map = &template.map;
     let mut out = template.graph.clone();
     let prompt = match template.wrap_prompt {
         Some(wrap) if draw.transparent && template.transparent => wrap(draw.prompt),
         _ => draw.prompt.to_string(),
     };
-    let sampler = template.default_sampler;
+    let sampler = choice
+        .sampler
+        .cloned()
+        .unwrap_or_else(|| template.default_sampler());
     let area = f64::from(draw.width) * f64::from(draw.height);
     let resolution = (js_round(area.sqrt() / 32.0) * 32.0).max(32.0);
     let companion = |pick: fn(&Companions) -> Option<&String>| {
@@ -1315,7 +1374,7 @@ pub fn build_graph(
         ("textEncoder", companion(|c| Some(&c.text_encoder))),
         ("vae", companion(|c| Some(&c.vae))),
         ("lora", companion(|c| c.lora.as_ref())),
-        ("samplerName", Some(Value::from(sampler.name))),
+        ("samplerName", Some(Value::from(sampler.name.as_str()))),
         ("samplerSteps", Some(Value::from(sampler.steps))),
         ("samplerCfg", Some(num(sampler.cfg))),
         ("resolution", Some(num(resolution))),
@@ -1329,7 +1388,7 @@ pub fn build_graph(
     }
 
     if let Some(loras) = map.get("loras").filter(|b| truthy(Some(b))) {
-        drop_lora_chain(&mut out, loras)?;
+        apply_lora_chain(&mut out, loras, choice.loras)?;
     }
     // A drawing has no pictures, so a map that wants some can't draw.
     if let Some(edit) = map.get("editImages").filter(|b| truthy(Some(b))) {

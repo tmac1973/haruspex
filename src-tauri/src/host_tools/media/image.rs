@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
+use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, LoraRef, SamplerSettings};
 use haruspex_core::tools::{ModelImage, ToolExecContext, ToolOutput};
 use serde_json::{json, Value};
 
@@ -49,7 +50,7 @@ const POLL: Duration = Duration::from_secs(1);
 /// Polls that may fail in a row before the job is given up on.
 const MAX_FAILED_POLLS: u32 = 20;
 
-const NOT_SET_UP: &str =
+pub(super) const NOT_SET_UP: &str =
     "Image generation is not set up. The user can add an image model in Settings → Image generation.";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 const BLANK_NOTE: &str = "It came out blank, one flat colour with nothing in it: the model failed even though the server said it was done. Try again with another seed, or another model.";
@@ -84,6 +85,8 @@ pub struct Entry {
     pub disabled: bool,
     /// Whether it makes transparent pictures, once a probe has said.
     pub transparency: Option<bool>,
+    /// All a probe said it can do (`caps`), once one has.
+    pub caps: Option<ImageCapabilities>,
     /// A ComfyUI entry's own workflow and its field map (`options`), when set.
     pub workflow_path: String,
     pub field_map_path: String,
@@ -122,8 +125,30 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
                 .get("caps")
                 .filter(|caps| caps.is_object())
                 .map(|caps| caps.get("transparency").and_then(Value::as_bool) == Some(true)),
+            caps: entry
+                .get("caps")
+                .filter(|caps| caps.is_object())
+                .map(caps_of),
         })
         .collect()
+}
+
+/// Saved capabilities (`ImageBackendCapabilities`), as far as a job reads them.
+fn caps_of(caps: &Value) -> ImageCapabilities {
+    let flag = |key: &str| caps.get(key).and_then(Value::as_bool) == Some(true);
+    let loras = flag("loras");
+    ImageCapabilities {
+        transparency: flag("transparency"),
+        seamless_tiling: flag("seamlessTiling"),
+        loras,
+        max_loras: if loras {
+            caps.get("maxLoras")
+                .and_then(Value::as_u64)
+                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+        } else {
+            0
+        },
+    }
 }
 
 /// The backends of the image models that are on.
@@ -136,7 +161,7 @@ pub fn backends_on(db: &Database) -> Vec<String> {
 }
 
 /// What a call asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImageArgs {
     pub prompt: String,
     pub width: u32,
@@ -146,6 +171,16 @@ pub struct ImageArgs {
     pub overwrite: bool,
     /// The image model the call named, if it named one.
     pub model: String,
+    /// What to keep out of the picture; empty for none. Only a job sends one.
+    pub negative_prompt: String,
+    /// The checkpoint to draw with, where the backend takes one (ComfyUI);
+    /// empty for the entry's own.
+    pub checkpoint: String,
+    /// The sampler to run; `None` for the model's own.
+    pub sampler: Option<SamplerSettings>,
+    pub loras: Vec<LoraRef>,
+    /// An edge-wrapping picture (terrain textures).
+    pub seamless: bool,
 }
 
 /// The size of a shape: square unless the call says wide or tall.
@@ -194,6 +229,11 @@ pub fn parse_args(args: &Value) -> Result<ImageArgs, String> {
         path: path.to_string(),
         overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
         model: trimmed(args.get("model")).to_string(),
+        negative_prompt: String::new(),
+        checkpoint: String::new(),
+        sampler: None,
+        loras: Vec::new(),
+        seamless: false,
     })
 }
 
@@ -203,20 +243,49 @@ pub struct Miss {
     /// The next model may be tried: this one is not set up, or not answering.
     pub pass_over: bool,
     pub message: String,
+    /// The kind the window's backend would throw (`ImageBackendErrorKind`).
+    pub kind: ImageErrorKind,
 }
 
 impl Miss {
+    /// One to pass over. The window's probe says these, and a failed probe
+    /// is `unreachable` there.
     pub(super) fn pass(message: impl Into<String>) -> Self {
         Self {
             pass_over: true,
             message: message.into(),
+            kind: ImageErrorKind::Unreachable,
         }
     }
 
+    /// One that stops the drawing: `rejected`, or `cancelled` for a stop.
     pub(super) fn stop(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let kind = if message == "Cancelled." {
+            ImageErrorKind::Cancelled
+        } else {
+            ImageErrorKind::Rejected
+        };
         Self {
             pass_over: false,
-            message: message.into(),
+            message,
+            kind,
+        }
+    }
+
+    /// The same miss, of another kind.
+    pub(super) fn of_kind(self, kind: ImageErrorKind) -> Self {
+        Self { kind, ..self }
+    }
+
+    /// A miss for a failed call, of the kind the call's error is.
+    pub(super) fn kind_of(e: &crate::comfy::ComfyError) -> ImageErrorKind {
+        use crate::comfy::ComfyError;
+        match e {
+            ComfyError::Unreachable { .. } => ImageErrorKind::Unreachable,
+            ComfyError::Timeout { .. } => ImageErrorKind::Timeout,
+            ComfyError::Cancelled => ImageErrorKind::Cancelled,
+            ComfyError::Rejected { .. } | ComfyError::Invalid { .. } => ImageErrorKind::Rejected,
         }
     }
 }
@@ -239,10 +308,12 @@ pub(super) fn could_not_start(message: &str) -> bool {
 fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
     use crate::comfy::ComfyError;
     let unreachable = matches!(e, ComfyError::Unreachable { .. });
+    let kind = Miss::kind_of(&e);
     let message = call_error(e, path).message();
     Miss {
         pass_over: unreachable || could_not_start(&message),
         message,
+        kind,
     }
 }
 
@@ -251,6 +322,28 @@ fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
 pub enum Family {
     Ming,
     Qwen21,
+}
+
+/// Each family's sampler as measured (`FAMILY_SAMPLER`).
+pub(super) fn family_sampler(family: Family) -> SamplerSettings {
+    let steps = match family {
+        Family::Ming => 12,
+        Family::Qwen21 => 8,
+    };
+    SamplerSettings {
+        name: "euler".to_string(),
+        steps,
+        cfg: 1.0,
+    }
+}
+
+/// A number as JavaScript writes it to JSON: whole numbers without `.0`.
+pub(super) fn js_number(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
+        format!("{}", x as i64)
+    } else {
+        format!("{x}")
+    }
 }
 
 fn family_of(recipe: &str) -> Option<Family> {
@@ -347,24 +440,28 @@ async fn ready_instance(server: &Server, chosen: &str) -> Result<Instance, Strin
     })
 }
 
-/// sd-server's own fields for a picture, as the JSON the window writes: the
-/// same fields in the same order. A known family gets the sampler it was
-/// measured with; with none the server keeps its own.
+/// sd-server's own fields for a picture, as the JSON the window writes
+/// (`buildImageBody`, `buildGeneration`): the same fields in the same order.
+/// A negative prompt is sent trimmed when there is one; with no sampler the
+/// server keeps its own.
 pub(super) fn extras_block(
     seed: u64,
     (width, height): (u32, u32),
-    family: Option<Family>,
+    negative_prompt: &str,
+    sampler: Option<&SamplerSettings>,
     clear_start: Option<&str>,
 ) -> String {
     let mut block = format!("{{\"seed\":{seed},\"width\":{width},\"height\":{height}");
-    let steps = match family {
-        Some(Family::Ming) => Some(12),
-        Some(Family::Qwen21) => Some(8),
-        None => None,
-    };
-    if let Some(steps) = steps {
+    let negative = negative_prompt.trim();
+    if !negative.is_empty() {
+        block.push_str(&format!(",\"negative_prompt\":{}", json!(negative)));
+    }
+    if let Some(s) = sampler {
         block.push_str(&format!(
-            ",\"sample_params\":{{\"sample_steps\":{steps},\"sample_method\":\"euler\",\"guidance\":{{\"txt_cfg\":1}}}}"
+            ",\"sample_params\":{{\"sample_steps\":{},\"sample_method\":{},\"guidance\":{{\"txt_cfg\":{}}}}}",
+            s.steps,
+            json!(s.name),
+            js_number(s.cfg)
         ));
     }
     if let Some(canvas) = clear_start {
@@ -378,14 +475,37 @@ pub(super) fn extras_block(
 
 /// The request for one picture: OpenAI's, with sd-server's own fields in a
 /// block at the front of the prompt, in the order the window writes them.
+#[cfg(test)]
 pub fn image_body(
     instance: &Instance,
     prompt: &str,
     seed: u64,
-    (width, height): (u32, u32),
+    size: (u32, u32),
     clear_start: Option<&str>,
 ) -> Result<Value, String> {
-    let block = extras_block(seed, (width, height), instance.family(), clear_start);
+    let sampler = instance.family().map(family_sampler);
+    image_body_with(
+        instance,
+        prompt,
+        seed,
+        size,
+        "",
+        sampler.as_ref(),
+        clear_start,
+    )
+}
+
+/// [`image_body`] with a job's negative prompt and the sampler it sends.
+pub fn image_body_with(
+    instance: &Instance,
+    prompt: &str,
+    seed: u64,
+    (width, height): (u32, u32),
+    negative_prompt: &str,
+    sampler: Option<&SamplerSettings>,
+    clear_start: Option<&str>,
+) -> Result<Value, String> {
+    let block = extras_block(seed, (width, height), negative_prompt, sampler, clear_start);
     if block.len() > MAX_EXTRAS_CHARS {
         return Err(format!(
             "This request is too large for sd-server ({} characters of parameters; it fails above about {MAX_EXTRAS_CHARS}).",
@@ -601,6 +721,7 @@ async fn draw(
             return Err(Miss {
                 pass_over: could_not_start(&message),
                 message,
+                kind: ImageErrorKind::Rejected,
             });
         }
         _ => {}
@@ -624,8 +745,30 @@ pub struct Made {
     pub cost_usd: Option<f64>,
 }
 
+/// What a backend resolved for a picture, beyond [`Made`]: what a job's
+/// anchor recipe records (`ImageResultMeta`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Resolved {
+    /// As the backend ran it, not as the request left it.
+    pub sampler: SamplerSettings,
+    /// The LoRAs it applied.
+    pub loras: Vec<LoraRef>,
+    /// Set when a seamless request came back without tiling, and why.
+    pub seam_failed: Option<String>,
+    /// Set when a transparent request came back with no alpha, where the
+    /// backend can tell why.
+    pub transparency_failed: Option<String>,
+}
+
+/// A picture and what the backend resolved for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drawn {
+    pub made: Made,
+    pub resolved: Resolved,
+}
+
 /// A seed for a picture, as the window draws one.
-fn random_seed() -> u64 {
+pub(super) fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
@@ -648,6 +791,9 @@ pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
 pub(super) const NON_COMMERCIAL: &str =
     "The model that drew it is licensed for non-commercial use only.";
 
+/// Said of every tiling request to toolchest (`NO_TILING`).
+const NO_TILING: &str = "llama-toolchest cannot make tiling textures, so the edges may not wrap.";
+
 /// Draw on one entry's server.
 async fn draw_on(
     entry: &Entry,
@@ -656,7 +802,7 @@ async fn draw_on(
     seed: u64,
     cancel: &CancellationToken,
     every: Duration,
-) -> Result<Made, Miss> {
+) -> Result<Drawn, Miss> {
     // What a probe does in the window: a server that is not there, or that
     // has not got the model, is one to pass over.
     let instance = ready_instance(server, &entry.model)
@@ -669,27 +815,72 @@ async fn draw_on(
             "This model cannot make transparent images, so the background is solid.".to_string(),
         );
     }
-    let (prompt, canvas) = transparent_start(&instance, args, transparent).map_err(Miss::stop)?;
+    // A tiling texture is opaque by nature; asked for both, it tiles
+    // (`transparentStart`).
+    let (prompt, canvas) =
+        transparent_start(&instance, args, transparent && !args.seamless).map_err(Miss::stop)?;
     let size = (args.width, args.height);
-    let body = image_body(&instance, &prompt, seed, size, canvas.as_deref()).map_err(Miss::stop)?;
+    // The request's sampler, else the family's; with neither, the instance's own.
+    let sent = args
+        .sampler
+        .clone()
+        .or_else(|| instance.family().map(family_sampler));
+    let body = image_body_with(
+        &instance,
+        &prompt,
+        seed,
+        size,
+        &args.negative_prompt,
+        sent.as_ref(),
+        canvas.as_deref(),
+    )
+    .map_err(Miss::stop)?;
     let bytes = draw(server, body, &instance, cancel, every).await?;
 
     notes.splice(0..0, seen_notes(&bytes, transparent));
     if instance.family() == Some(Family::Qwen21) {
         notes.push(NON_COMMERCIAL.to_string());
     }
-    Ok(Made {
-        bytes,
-        seed,
-        model: instance.id,
-        served_by: served_by(server),
-        notes,
-        cost_usd: None,
+    let resolved = Resolved {
+        sampler: sent.unwrap_or(SamplerSettings {
+            name: "instance default".to_string(),
+            steps: 0,
+            cfg: 0.0,
+        }),
+        loras: Vec::new(),
+        seam_failed: args.seamless.then(|| NO_TILING.to_string()),
+        transparency_failed: None,
+    };
+    Ok(Drawn {
+        made: Made {
+            bytes,
+            seed,
+            model: instance.id,
+            served_by: served_by(server),
+            notes,
+            cost_usd: None,
+        },
+        resolved,
     })
 }
 
+/// What a toolchest entry's instance can do (`capabilities()`): transparency
+/// when it says `alpha` or is of a family Haruspex knows; never tiling or
+/// LoRAs. Nothing, when the instance can't be found or isn't ready.
+pub(super) async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
+    let server = Server {
+        base_url: entry.url.clone(),
+        api_key: entry.api_key.clone(),
+    };
+    let instance = ready_instance(&server, &entry.model).await.ok();
+    ImageCapabilities {
+        transparency: instance.is_some_and(|i| i.can_be_transparent()),
+        ..ImageCapabilities::default()
+    }
+}
+
 /// Where an entry is, for an error: its host, or this computer.
-fn place_of(entry: &Entry) -> String {
+pub(super) fn place_of(entry: &Entry) -> String {
     if entry.url.is_empty() {
         "this computer".to_string()
     } else {
@@ -704,7 +895,7 @@ fn place_of(entry: &Entry) -> String {
 /// The entries to try for a drawing, in order: those known to do what it
 /// would like first, then the other known ones, then those no probe has
 /// answered for (`capableEntries`).
-fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
+pub(super) fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
     let wanted = |e: &&Entry| e.transparency.is_some_and(|can| can || !transparent);
     let known_not = |e: &&Entry| e.transparency.is_some_and(|can| !can && transparent);
     let unknown = |e: &&Entry| e.transparency.is_none();
@@ -766,37 +957,55 @@ async fn try_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Made, Miss> {
+    try_on_drawn(entry, models_on, args, seed, cancel, env)
+        .await
+        .map(|drawn| drawn.made)
+}
+
+/// [`try_on`], with what the backend resolved.
+pub(super) async fn try_on_drawn(
+    entry: &Entry,
+    models_on: usize,
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<Drawn, Miss> {
     let server = Server {
         base_url: entry.url.clone(),
         api_key: entry.api_key.clone(),
     };
-    let mut made = match entry.backend.as_str() {
+    let mut drawn = match entry.backend.as_str() {
         TOOLCHEST => draw_on(entry, &server, args, seed, cancel, env.poll).await?,
         super::image_lemonade::LEMONADE => {
-            super::image_lemonade::draw_on(entry, &server, args, seed, cancel, env).await?
+            super::image_lemonade::draw_drawn(entry, &server, args, seed, cancel, env).await?
         }
         super::image_local::LOCAL => match &env.local {
             Some(engine) => {
-                super::image_local::draw_on(entry, engine, args, seed, cancel, env).await?
+                super::image_local::draw_drawn(entry, engine, args, seed, cancel, env).await?
             }
-            None => return Err(Miss::pass("This computer has no bundled image engine.")),
+            None => {
+                return Err(Miss::pass("This computer has no bundled image engine.")
+                    .of_kind(ImageErrorKind::Unconfigured))
+            }
         },
         super::image_openrouter::OPENROUTER => {
-            super::image_openrouter::draw_on(entry, args, seed, cancel, env).await?
+            super::image_openrouter::draw_drawn(entry, args, seed, cancel, env).await?
         }
         super::image_comfy::COMFYUI => {
-            super::image_comfy::draw_on(entry, &server, args, seed, cancel, env).await?
+            super::image_comfy::draw_drawn(entry, &server, args, seed, cancel, env).await?
         }
         other => {
-            return Err(Miss::pass(format!(
-                "{NEEDS_WINDOW} (its backend is {other})."
-            )))
+            return Err(
+                Miss::pass(format!("{NEEDS_WINDOW} (its backend is {other}).",))
+                    .of_kind(ImageErrorKind::Unconfigured),
+            )
         }
     };
-    if models_on > 1 && entry.name != made.model {
-        made.notes.push(format!("Made with {}.", entry.name));
+    if models_on > 1 && entry.name != drawn.made.model {
+        drawn.made.notes.push(format!("Made with {}.", entry.name));
     }
-    Ok(made)
+    Ok(drawn)
 }
 
 /// Make the picture on the model the call named, or on the first that
@@ -842,6 +1051,33 @@ pub async fn route(
         .collect::<Vec<_>>()
         .join("; ");
     Err(format!("No image model answered: {each}."))
+}
+
+/// Every image model in Settings, each one that is on and runs here with
+/// its API key read.
+pub(super) async fn entries_with_keys(db: &Database) -> Vec<Entry> {
+    let mut all = read_entries(setting(db, "imageModels").as_ref());
+    for entry in all
+        .iter_mut()
+        .filter(|e| !e.disabled && runs_here(&e.backend))
+    {
+        entry.api_key = api_key(db, &entry.key_id).await.unwrap_or_default();
+    }
+    all
+}
+
+/// What a drawing in the app waits on: the real intervals, Settings →
+/// Network's proxy, and the app's bundled engine.
+pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
+    Env {
+        poll: POLL,
+        retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
+        proxy: setting(db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
+        local: Some(std::sync::Arc::new(super::image_local::AppEngine(
+            app.clone(),
+        ))),
+        openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
+    }
 }
 
 /// The answer for a finished picture (`imageAnswerText`, for a model that is
@@ -909,22 +1145,8 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         }
     };
 
-    let mut all = read_entries(setting(&media.db, "imageModels").as_ref());
-    for entry in all
-        .iter_mut()
-        .filter(|e| !e.disabled && runs_here(&e.backend))
-    {
-        entry.api_key = api_key(&media.db, &entry.key_id).await.unwrap_or_default();
-    }
-    let env = Env {
-        poll: POLL,
-        retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
-        proxy: setting(&media.db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
-        local: Some(std::sync::Arc::new(super::image_local::AppEngine(
-            media.app.clone(),
-        ))),
-        openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
-    };
+    let all = entries_with_keys(&media.db).await;
+    let env = app_env(&media.app, &media.db);
     let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not draw it: {e}")),
