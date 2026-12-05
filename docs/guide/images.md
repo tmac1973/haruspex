@@ -59,7 +59,7 @@ Settings → Image generation marks Qwen-Image as not for commercial use and ask
 
 Ask Chat to draw something. It takes 30 seconds to minutes, or ask for it in the background (see the `image-editing` page). It appears in the answer and is kept with the conversation; click it for full size, or hover for **Save as…**. Its result names the backend that drew it. Ask for another shape or a transparent background. With a working folder set, it can save it there, asking before it replaces a file.
 
-With the window closed, fewer models draw; see the `tray` page.
+With the window closed it draws, not in the background (see `tray`).
 
 ## Make art for a project
 

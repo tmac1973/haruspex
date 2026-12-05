@@ -6,13 +6,13 @@
 //! the picture is kept in the image cache. This module routes and speaks to
 //! llama-toolchest (`src/lib/image/toolchest/`: a job on the server's queue
 //! where its build has them, `/v1/images/jobs`, one blocking request where it
-//! has not); Lemonade, the bundled engine and OpenRouter have modules of
-//! their own.
+//! has not); Lemonade, the bundled engine, OpenRouter and ComfyUI have
+//! modules of their own.
 //!
 //! What differs, because nobody is there:
 //!
-//! - an image model on ComfyUI is passed over, since only the window speaks
-//!   to it yet;
+//! - nobody watches progress, so ComfyUI is polled rather than followed over
+//!   its WebSocket;
 //! - `background` is not honoured: the call waits for its picture;
 //! - the answer never says the picture is attached, since a tool here cannot
 //!   tell whether the model sees. A model that does is still handed it.
@@ -66,6 +66,7 @@ pub fn runs_here(backend: &str) -> bool {
         super::image_lemonade::LEMONADE,
         super::image_local::LOCAL,
         super::image_openrouter::OPENROUTER,
+        super::image_comfy::COMFYUI,
     ]
     .contains(&backend)
 }
@@ -83,6 +84,9 @@ pub struct Entry {
     pub disabled: bool,
     /// Whether it makes transparent pictures, once a probe has said.
     pub transparency: Option<bool>,
+    /// A ComfyUI entry's own workflow and its field map (`options`), when set.
+    pub workflow_path: String,
+    pub field_map_path: String,
 }
 
 /// By hand, so a `{:?}` in a log or an error never prints the API key.
@@ -112,6 +116,8 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
             api_key: String::new(),
             model: text(entry, "model"),
             disabled: entry.get("disabled").and_then(Value::as_bool) == Some(true),
+            workflow_path: text(entry.get("options").unwrap_or(&Value::Null), "workflowPath"),
+            field_map_path: text(entry.get("options").unwrap_or(&Value::Null), "fieldMapPath"),
             transparency: entry
                 .get("caps")
                 .filter(|caps| caps.is_object())
@@ -777,6 +783,9 @@ async fn try_on(
         },
         super::image_openrouter::OPENROUTER => {
             super::image_openrouter::draw_on(entry, args, seed, cancel, env).await?
+        }
+        super::image_comfy::COMFYUI => {
+            super::image_comfy::draw_on(entry, &server, args, seed, cancel, env).await?
         }
         other => {
             return Err(Miss::pass(format!(
@@ -1613,7 +1622,8 @@ mod tests {
         let down = dead().await;
         let comfy = Entry {
             name: "Chroma".into(),
-            backend: "comfyui".into(),
+            // A backend only the window speaks to.
+            backend: "forge".into(),
             url: "http://asmodean:8188".into(),
             ..Entry::default()
         };
@@ -1633,7 +1643,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(none.starts_with(
-            "No image model answered: Chroma (asmodean:8188): it needs the Haruspex window open on this computer (its backend is comfyui).; Down (127.0.0.1:"
+            "No image model answered: Chroma (asmodean:8188): it needs the Haruspex window open on this computer (its backend is forge).; Down (127.0.0.1:"
         ), "{none}");
         assert!(!none.contains(KEY));
 
@@ -1681,7 +1691,8 @@ mod tests {
         off.disabled = true;
         let comfy = Entry {
             name: "Chroma".into(),
-            backend: "comfyui".into(),
+            // A backend only the window speaks to.
+            backend: "forge".into(),
             ..Entry::default()
         };
         let entries = [
@@ -1707,7 +1718,7 @@ mod tests {
         assert!(unready.starts_with("Down isn't ready: "), "{unready}");
         assert_eq!(
             make(&entries, &named("Chroma")).await.unwrap_err(),
-            "Chroma isn't ready: it needs the Haruspex window open on this computer (its backend is comfyui)."
+            "Chroma isn't ready: it needs the Haruspex window open on this computer (its backend is forge)."
         );
     }
 
