@@ -598,7 +598,12 @@ mod tests {
                 in_frame: Some(1),
                 out_frame: Some(143),
                 crossfade_secs: Some(1.0),
-                fit: Some(Fit::Crop { x: 0.0, y: 0.1, w: 1.0, h: 0.8 }),
+                fit: Some(Fit::Crop {
+                    x: 0.0,
+                    y: 0.1,
+                    w: 1.0,
+                    h: 0.8,
+                }),
                 gain_ranges: Some(vec![core::RangeSpec {
                     from_secs: 0.0,
                     to_secs: 5.04,

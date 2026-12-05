@@ -9,9 +9,12 @@
 
 pub mod assemble;
 pub mod config;
+pub mod continue_clip;
 pub mod continue_prompt;
 pub mod estimate;
 pub mod files;
+pub mod generate;
+pub mod keyframes;
 pub mod parse;
 pub mod pick;
 pub mod plan;
@@ -21,6 +24,8 @@ pub mod report;
 pub mod sound;
 pub mod speaking;
 pub mod spec;
+pub mod speech;
+pub mod stage_error;
 pub mod stages;
 #[cfg(test)]
 mod test_specs;
