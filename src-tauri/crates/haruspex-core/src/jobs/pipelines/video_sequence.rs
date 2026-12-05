@@ -8,15 +8,20 @@
 //!    `sequence.mp4`. A run that produced no video fails.
 
 pub mod assemble;
+pub mod check;
+pub mod check_stage;
 pub mod config;
+pub mod context;
 pub mod continue_clip;
 pub mod continue_prompt;
 pub mod estimate;
 pub mod files;
 pub mod finish_stages;
 pub mod generate;
+pub mod generate_stage;
 pub mod io;
 pub mod keyframes;
+pub mod keyframes_stage;
 pub mod parse;
 pub mod pick;
 pub mod plan;
@@ -29,6 +34,7 @@ pub mod speaking;
 pub mod spec;
 pub mod speech;
 pub mod speech_stage;
+pub mod stage_ask;
 pub mod stage_error;
 pub mod stages;
 pub mod step_marks;

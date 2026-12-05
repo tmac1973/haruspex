@@ -64,6 +64,22 @@ pub struct DirEntry {
     pub is_dir: bool,
 }
 
+/// A numbered sheet of frames and pictures (`ContactSheet`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactSheet {
+    /// `data:image/jpeg;base64,…`
+    pub data_url: String,
+    pub tiles: Vec<SheetTile>,
+}
+
+/// One tile of a sheet: its number on it, and what it is when it is a
+/// picture rather than a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetTile {
+    pub n: u32,
+    pub label: Option<String>,
+}
+
 /// Which frame of a clip a still takes (`which` and `atSecs`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum StillAt {
@@ -192,13 +208,13 @@ impl RunIo {
     }
 
     /// A contact sheet of `clip` at `times`, after `images` (each a path in
-    /// the episode folder and its label) (`video_frames`): its PNG data URL.
+    /// the episode folder and its label) (`video_frames`).
     pub async fn frames(
         &self,
         clip: &str,
         times: &[f64],
         images: &[(String, String)],
-    ) -> Result<String, String> {
+    ) -> Result<ContactSheet, String> {
         let images: Vec<Value> = images
             .iter()
             .map(|(path, label)| json!({ "path": self.files.path(path), "label": label }))
@@ -213,10 +229,26 @@ impl RunIo {
                 self.with_folder(json!({ "request": request })),
             )
             .await?;
-        out.get("dataUrl")
+        let data_url = out
+            .get("dataUrl")
             .and_then(Value::as_str)
-            .map(str::to_string)
-            .ok_or_else(|| "video_frames gave no picture.".to_string())
+            .ok_or_else(|| "video_frames gave no picture.".to_string())?;
+        let tiles = out
+            .get("tiles")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|t| {
+                Some(SheetTile {
+                    n: u32::try_from(t.get("n")?.as_u64()?).ok()?,
+                    label: t.get("label").and_then(Value::as_str).map(str::to_string),
+                })
+            })
+            .collect();
+        Ok(ContactSheet {
+            data_url: data_url.to_string(),
+            tiles,
+        })
     }
 
     /// Write a cached clip or sound at `rel` in the episode folder
