@@ -1,4 +1,5 @@
-//! Driving a locally-installed Chromium-family browser for search.
+//! Driving a locally-installed Chromium-family browser: for search, and for
+//! `check_3d` when no window is open (`host_tools::check3d`).
 //!
 //! Exists because the plain-HTTP rotation keeps losing engines to JavaScript
 //! bot walls — Bing and Qwant in April 2026, Startpage and Mojeek by August —
@@ -10,12 +11,12 @@
 //! five DevTools methods needed to open a tab and read its settled DOM. No
 //! search knowledge lives here; `proxy::search` supplies the URLs and parsers.
 
-pub(super) mod cdp;
-pub(super) mod detect;
-pub(super) mod process;
+pub(crate) mod cdp;
+pub(crate) mod detect;
+pub(crate) mod process;
 pub(super) mod search;
 
-pub(super) use detect::{detect, DetectedBrowser};
+pub(crate) use detect::{detect, DetectedBrowser};
 
 #[cfg(test)]
 mod integration {

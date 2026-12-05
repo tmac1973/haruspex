@@ -153,6 +153,7 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
                 Writes::Files(paths)
             }
         }
+        "check_3d" => check_3d_writes(args).map_or(Writes::Nothing, |f| Writes::Files(vec![f])),
         "run_command" => match text("command") {
             Some(command) if !super::read_only_command::is_read_only_command(&command) => {
                 Writes::Command
@@ -165,6 +166,35 @@ pub fn writes_of(name: &str, args: &Value) -> Writes {
             .or_else(|| crate::tools::mcp::saved::saved_file_target(name, args))
             .map_or(Writes::Nothing, |file| Writes::Files(vec![file])),
     }
+}
+
+/// The GLB a `check_3d` call writes, if any: `out`, or a build module's own
+/// name with `.glb`. A `.glb` checked without `out`, and a module inspected
+/// with `glb: false`, write nothing (`check3dFile` in
+/// `src/lib/helpers/three/output.ts`).
+fn check_3d_writes(args: &Value) -> Option<String> {
+    if args.get("glb").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(out) = text("out").filter(|o| o.to_ascii_lowercase().ends_with(".glb")) {
+        return Some(out.to_string());
+    }
+    let path = text("path")?;
+    let lower = path.to_ascii_lowercase();
+    let stem_len = if lower.ends_with(".mjs") {
+        path.len() - 4
+    } else if lower.ends_with(".js") {
+        path.len() - 3
+    } else {
+        return None;
+    };
+    Some(format!("{}.glb", &path[..stem_len]))
 }
 
 #[derive(Default)]
@@ -325,6 +355,28 @@ mod tests {
                 turn_at: Some(0),
             },
         )
+    }
+
+    #[test]
+    fn check_3d_writes_its_glb() {
+        let files = |args: Value| writes_of("check_3d", &args);
+        assert_eq!(
+            files(json!({ "path": "models/box.js" })),
+            Writes::Files(vec!["models/box.glb".into()])
+        );
+        assert_eq!(
+            files(json!({ "path": "box.MJS", "out": "out/crate.glb" })),
+            Writes::Files(vec!["out/crate.glb".into()])
+        );
+        assert_eq!(
+            files(json!({ "path": "box.js", "glb": false })),
+            Writes::Nothing
+        );
+        assert_eq!(files(json!({ "path": "made.glb" })), Writes::Nothing);
+        assert_eq!(
+            files(json!({ "path": "made.glb", "out": "normal.glb" })),
+            Writes::Files(vec!["normal.glb".into()])
+        );
     }
 
     #[test]

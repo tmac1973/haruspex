@@ -477,8 +477,13 @@ pub fn run() {
                     .with_media(
                         app.handle().clone(),
                         app.state::<Database>().inner().clone(),
+                    )
+                    .with_check3d(
+                        app.handle().clone(),
+                        app.state::<Database>().inner().clone(),
                     ),
                 );
+                host_bridge.warm_up();
                 core_arc.tools.set_host_bridge(host_bridge);
                 core_arc.set_code_write_host(std::sync::Arc::new(
                     code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),

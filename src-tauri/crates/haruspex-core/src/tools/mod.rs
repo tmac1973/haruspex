@@ -17,6 +17,6 @@ pub use delegates::{
 pub use registry::{
     register_default_external_schemas, CommandHost, CommandOutcome, CommandSandbox, HostToolBridge,
     McpToolBridge, NativeTool, SandboxProbe, ShellPtyExecutor, ToolDefinition, ToolExecContext,
-    ToolFunctionDef, ToolMeta, ToolModeProfile, ToolPolicy, ToolRegistry,
+    ToolFunctionDef, ToolMeta, ToolModeProfile, ToolPolicy, ToolRegistry, CODE_HELPER_FAMILY,
 };
 pub use tokio_util::sync::CancellationToken;

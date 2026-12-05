@@ -38,9 +38,10 @@ With the AppImage, the entry starts the AppImage file you last opened Haruspex f
 
 - **GNOME on Linux** shows no tray icons unless you install the AppIndicator extension. KDE Plasma, Cinnamon, XFCE and most other desktops show them.
 - Some Linux trays open the menu on any click rather than showing the window. Use **Show Haruspex** from the menu.
-- Some tools need the window. With it closed, a job or a turn from another device has no document, spreadsheet or slide builder, and can't make video, or change or upscale a picture. A few tools are only for turns you start in the window itself: rendering and transcribing video, 3D checks, web previews, composing an email, and moving a camera. Files, web research, Python, notebooks, reading email and MCP servers work either way.
+- Some tools need the window. With it closed, a job or a turn from another device has no document, spreadsheet or slide builder, and can't make video, or change or upscale a picture. A few tools are only for turns you start in the window itself: rendering and transcribing video, web previews, composing an email, and moving a camera. Files, web research, Python, notebooks, reading email and MCP servers work either way.
 - Speech is still made with the window closed, and so is a song when Settings → Music generation uses a llama-toolchest server. A song from an ace-server, a song that borrows another's sound, and changes to a song need the window.
 - A picture is still drawn with the window closed, by any image model in Settings → Image generation. It can't be drawn in the background then: the turn waits for it.
+- `check_3d` still runs with the window closed, in a Chromium-family browser you have installed (Chrome, Chromium, Brave or Edge), while Settings → Code → Helpers → 3D is on. Without one it waits for the window.
 - With the window closed there is no progress card, nothing runs in the background, and a file that exists is replaced only when the model was told to overwrite it.
 - Running in the tray doesn't keep your computer awake. A job that is running holds off sleep until it finishes (Settings → General → Keep the computer awake picks which jobs do), but a scheduled job won't fire while the computer sleeps.
 - Both switches belong to this computer. Other computers you connect to keep their own.

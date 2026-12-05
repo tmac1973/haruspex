@@ -5,7 +5,7 @@ description: What check_3d does in detail — the build and animation modules it
 
 # The 3D helper
 
-The 3D helper gives the Code tab's agent `check_3d`. The agent writes code that builds a model; the helper runs, saves, measures and renders it. Turn it on in Settings → Code → Helpers → 3D. With a delegate model set there, it also gets `delegate_3d`: see the `3d-delegate` page. See the `helpers` page for all helpers, and `3d-models` for jobs.
+The 3D helper gives the Code tab's agent `check_3d`. The agent writes code that builds a model; the helper runs, saves, measures and renders it. Turn it on in Settings → Code → Helpers → 3D. With a delegate model set there, it also gets `delegate_3d`: see the `3d-delegate` page. See the `helpers` page for all helpers, and `3d-models` for jobs. With the window closed it runs in a Chromium-family browser you have installed (see `tray`).
 
 ## What the agent writes
 

@@ -1,0 +1,69 @@
+{
+	"name": "check_3d",
+	"description": "Build a 3D model from a Three.js module you write, inspect a native Three.js module directly without writing a .glb (glb: false), or check a .glb made another way (Blender). Returns size, parts and problems, and a render sheet (front, right, back, left, top, three-quarter, over a floor grid whose spacing is labelled). View names are where the camera stands as you face the model's front: \"right\" looks from +x and so shows the model's own left side.\nA module may either export `default function build(THREE, kit)` (no imports needed) or be a normal ES module using `import * as THREE from 'three'`, bundled three addons (RoundedBoxGeometry, ConvexGeometry, ParametricGeometry, BufferGeometryUtils), and relative project imports (`./...`). It returns an Object3D, `{ object, animations }`, or `{ scene, animations }` (or exports an Object3D directly); pass `export` for a named export other than `default` or `build`:\n```js\nexport default function build(THREE, kit) {\n  const asset = new THREE.Group();\n  const glass = new THREE.MeshStandardMaterial({ color: 0x4aa8e0, transparent: true, opacity: 0.5 });\n  const pts = [[0, 0], [0.12, 0.02], [0.15, 0.1], [0.05, 0.22], [0.04, 0.3]].map(([x, y]) => new THREE.Vector2(x, y));\n  const flask = new THREE.Mesh(new THREE.LatheGeometry(pts, 10), glass);\n  flask.name = 'Flask';\n  asset.add(flask);\n  return asset;\n}\n```\nFor a Three.js game where you do not want a .glb, pass `glb: false`: the live Three.js Object3D is inspected and rendered directly (no GLTFExporter, no glTF validation, no .glb written — supports ShaderMaterial, MeshToonMaterial, Points, Lines, InstancedMesh, etc.).\nAnimate with tracks on named nodes, e.g. new THREE.QuaternionKeyframeTrack('Shin_L.quaternion', [0, 0.5], [...]); every call checks each clip, and clip: \"Walk\" shows it moving. A walk or run plays in place: the body stays over the origin and planted feet move back (-z) at one steady speed. A loop ends on its first pose at the same speed; a one-shot starts and ends at rest. Names decide which clips loop (Idle, Walk, Run, Fly, Hover, Swim) and which may leave the floor (runs, jumps, flight); pass clips to say otherwise. Clips may live in their own module, passed as anim: its default export animate(THREE, object, kit) gets the built object and returns an array of AnimationClip. kit.texture('textures/bark.png') gives a Texture from a PNG next to the module; pass the path as a string literal. To change an existing clip, call check_3d with clip on it first, before editing, and after each change; look at poses this way, not with scripts of your own.\nName every mesh and material. Units are metres, y is up, the front faces +z.",
+	"parameters": {
+		"type": "object",
+		"properties": {
+			"path": {
+				"type": "string",
+				"description": "A .js/.mjs build module, or a .glb/.gltf file, relative to the session folder."
+			},
+			"anim": {
+				"type": "string",
+				"description": "An animation module (.js): its default export animate(THREE, object, kit) returns an array of AnimationClip for the object path builds. Only with a module path."
+			},
+			"out": {
+				"type": "string",
+				"description": "Where to write the GLB. A module defaults to its own name with .glb; a .glb needs out to be normalised."
+			},
+			"glb": {
+				"type": "boolean",
+				"description": "Export and write a .glb (default true for modules). Set false to inspect a native Three.js module directly without writing a .glb or running glTF validation."
+			},
+			"export": {
+				"type": "string",
+				"description": "Name of a function or Object3D exported by the module (when not using default or build). Only with a module path."
+			},
+			"height": {
+				"type": "number",
+				"description": "Scale the model uniformly to this many metres tall."
+			},
+			"ground": {
+				"type": "boolean",
+				"description": "Put the feet on y = 0, centred on x and z."
+			},
+			"max_triangles": {
+				"type": "number",
+				"description": "Warn when the model has more triangles than this."
+			},
+			"clip": {
+				"type": "string",
+				"description": "An animation clip's name: show that clip moving instead of the still sheet."
+			},
+			"view": {
+				"type": "string",
+				"description": "A part to see close up instead of the whole: a mesh or pivot name, or \"head\". The same six views, framed on it."
+			},
+			"clips": {
+				"type": "object",
+				"description": "Per clip, what it is when its name says otherwise: { \"Hover\": { \"loop\": true, \"airborne\": true } }. loop: it cycles, so it must end on its first pose. airborne: it leaves the floor on purpose. A flag you leave out goes by the name. The clip line says what you set.",
+				"additionalProperties": {
+					"type": "object",
+					"properties": {
+						"loop": {
+							"type": "boolean"
+						},
+						"airborne": {
+							"type": "boolean"
+						}
+					}
+				}
+			},
+			"spec_height": {
+				"type": "number",
+				"description": "The height the model should be, in metres: warns when it is off by over 10%."
+			}
+		},
+		"required": ["path"]
+	}
+}
