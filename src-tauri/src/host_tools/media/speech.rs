@@ -319,7 +319,7 @@ pub fn answer(args: &SpeechArgs, made: &Spoken, url: &str, saved: Option<&str>) 
 }
 
 /// The engine Settings → Audio → Speech engine picks.
-fn engine_of(db: &Database) -> Engine {
+pub(super) fn engine_of(db: &Database) -> Engine {
     if text_setting(db, "speechBackendKind") == "llama-server" {
         Engine::Server
     } else {
@@ -334,12 +334,32 @@ async fn speak(
     engine: Engine,
     ctx: &ToolExecContext,
 ) -> Result<Spoken, String> {
-    let app = &media.app;
-    let (conversation_id, code_session_id) = owner_of(ctx);
-    let title = Some(args.title.clone());
+    let overrides = super::super::dav_camera::video_binary_overrides(ctx);
+    speak_for(
+        &media.app,
+        &media.db,
+        args,
+        engine,
+        owner_of(ctx),
+        overrides,
+    )
+    .await
+}
+
+/// [`speak`] for a chat or Code session `owner`, or none (a job's line),
+/// stretching with the video tools `overrides` names.
+pub(super) async fn speak_for(
+    app: &tauri::AppHandle,
+    db: &Database,
+    args: &SpeechArgs,
+    engine: Engine,
+    (conversation_id, code_session_id): (Option<String>, Option<String>),
+    overrides: crate::video::binaries::BinaryOverrides,
+) -> Result<Spoken, String> {
+    let title = (!args.title.is_empty()).then(|| args.title.clone());
     if engine == Engine::Kokoro {
         let voice = args.voice.clone().unwrap_or_else(|| {
-            let saved = text_setting(&media.db, "ttsVoice");
+            let saved = text_setting(db, "ttsVoice");
             if saved.is_empty() {
                 DEFAULT_VOICE.to_string()
             } else {
@@ -366,15 +386,15 @@ async fn speak(
         });
     }
 
-    let model = text_setting(&media.db, "speechServerModelId");
+    let model = text_setting(db, "speechServerModelId");
     if model.is_empty() {
         return Err("No speech model is chosen — Settings → Audio → Speech engine.".into());
     }
-    let key = api_key(&media.db, &text_setting(&media.db, "speechServerApiKeyId")).await;
+    let key = api_key(db, &text_setting(db, "speechServerApiKeyId")).await;
     let made = crate::speech_server::speech_server_synthesize(
         app.clone(),
         app.state::<Database>(),
-        text_setting(&media.db, "speechServerBaseUrl"),
+        text_setting(db, "speechServerBaseUrl"),
         key,
         model,
         args.text.clone(),
@@ -402,7 +422,7 @@ async fn speak(
             title,
             conversation_id,
             code_session_id,
-            super::super::dav_camera::video_binary_overrides(ctx),
+            overrides,
         )
         .await?;
         spoken.hash = stretched.hash;

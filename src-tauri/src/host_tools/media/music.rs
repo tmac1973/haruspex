@@ -24,6 +24,7 @@ use super::{
 };
 use crate::comfy::{ComfyCall, ComfyError};
 use crate::db::Database;
+use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
 pub const TOOLCHEST: &str = "llama-toolchest";
@@ -41,7 +42,7 @@ const SHORT_BY_SECONDS: f64 = 2.0;
 /// How long one call to the server may take.
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// How often a job is asked how it is doing.
-const POLL: Duration = Duration::from_secs(1);
+pub(super) const POLL: Duration = Duration::from_secs(1);
 /// Polls that may fail in a row before the job is given up on.
 const MAX_FAILED_POLLS: u32 = 20;
 
@@ -428,6 +429,39 @@ pub(super) fn call_error(e: ComfyError, path: &str) -> CallError {
 
 /// The music instance Settings chose, checked against the server: its id.
 async fn ready_instance(server: &Server, chosen: &str) -> Result<String, String> {
+    ready_instance_tasks(server, chosen).await.map(|(id, _)| id)
+}
+
+/// The tasks ACE-Step takes, in this order (`MUSIC_TASKS`).
+const MUSIC_TASKS: [&str; 6] = [
+    "text2music",
+    "cover",
+    "repaint",
+    "lego",
+    "extract",
+    "complete",
+];
+
+/// The tasks a server listed, in our order; `text2music` alone when it
+/// listed none (`knownTasks`).
+fn known_tasks(listed: &[String]) -> Vec<String> {
+    let tasks: Vec<String> = MUSIC_TASKS
+        .iter()
+        .filter(|t| listed.iter().any(|l| l == *t))
+        .map(|t| t.to_string())
+        .collect();
+    if tasks.is_empty() {
+        vec!["text2music".to_string()]
+    } else {
+        tasks
+    }
+}
+
+/// [`ready_instance`], with the tasks the instance takes.
+pub(super) async fn ready_instance_tasks(
+    server: &Server,
+    chosen: &str,
+) -> Result<(String, Vec<String>), String> {
     if server.base_url.is_empty() {
         return Err(format!("No llama-toolchest server is set — {SECTION}."));
     }
@@ -448,21 +482,30 @@ async fn ready_instance(server: &Server, chosen: &str) -> Result<String, String>
         })
         .find(|m| m.get("id").and_then(Value::as_str) == Some(chosen))
         .map(|m| {
-            m.pointer("/meta/state")
+            let state = m
+                .pointer("/meta/state")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown")
-                .to_string()
+                .to_string();
+            let tasks: Vec<String> = m
+                .pointer("/meta/tasks")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|t| t.as_str().map(str::to_string))
+                .collect();
+            (state, known_tasks(&tasks))
         });
     match state {
         None => Err(format!(
             "{chosen} is not on {} any more — {SECTION}.",
             server.host()
         )),
-        Some(state) if ["failed", "error", "disabled"].contains(&state.as_str()) => Err(format!(
-            "{chosen} is {state} — check it in llama-toolchest."
-        )),
-        Some(_) => Ok(chosen.to_string()),
+        Some((state, _)) if ["failed", "error", "disabled"].contains(&state.as_str()) => Err(
+            format!("{chosen} is {state} — check it in llama-toolchest."),
+        ),
+        Some((_, tasks)) => Ok((chosen.to_string(), tasks)),
     }
 }
 
@@ -546,6 +589,117 @@ pub async fn make_song(
         _ if job.audio_url.is_none() => Err("llama-toolchest gave no audio.".into()),
         _ => Ok((job, model)),
     }
+}
+
+/// A job's song request (`buildJobBody` with `taskFields`): zero and empty
+/// values left out, so ACE picks its own. A repaint takes its length from
+/// the source song and the window, so none is sent.
+pub fn song_body(req: &SongRequest, model: &str) -> Value {
+    let mut body = Map::new();
+    body.insert("model".into(), json!(model));
+    body.insert("caption".into(), json!(req.caption.trim()));
+    body.insert("seed".into(), json!(req.seed));
+    body.insert("output_format".into(), json!(req.format));
+    body.insert("rewrite_caption".into(), json!(false));
+    match &req.repaint {
+        Some(repaint) => {
+            body.insert("task_type".into(), json!("repaint"));
+            body.insert("repainting_start".into(), json!(repaint.start));
+            body.insert("repainting_end".into(), json!(repaint.end));
+        }
+        None => {
+            body.insert("duration".into(), json!(req.duration_sec));
+        }
+    }
+    let lyrics = req
+        .lyrics
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .unwrap_or(INSTRUMENTAL);
+    body.insert("lyrics".into(), json!(lyrics));
+    Value::Object(body)
+}
+
+/// Make a job's song on `server` and keep it in the audio cache at
+/// `audio_dir`: a plain one, or a repaint of a cached song sent as the
+/// `audio` part. Its hash, and the length the server said.
+pub async fn make_job_song(
+    server: &Server,
+    chosen_model: &str,
+    req: &SongRequest,
+    (db, audio_dir): (&Database, &std::path::Path),
+    cancel: &CancellationToken,
+    every: Duration,
+) -> Result<(String, Option<f64>), String> {
+    let model = ready_instance(server, chosen_model).await?;
+    let body = song_body(req, &model);
+    let call_of = || server.request("POST", JOBS_ROUTE, Some(body.clone()));
+    let created = match &req.repaint {
+        Some(repaint) => {
+            let bytes =
+                crate::audio_cache::commands::read_bytes(db, audio_dir, &repaint.source_hash)
+                    .map_err(|_| "That song is no longer in the audio cache.".to_string())?;
+            let parts = vec![crate::comfy::FilePart {
+                field: "audio".into(),
+                filename: repaint.source_name.clone(),
+                bytes,
+            }];
+            let mut call = call_of();
+            let id = uuid::Uuid::new_v4().to_string();
+            call.id = Some(id.clone());
+            let send = crate::comfy::upload_json(
+                call,
+                crate::toolchest::TOOLCHEST,
+                parts,
+                crate::comfy::FormShape::RequestPart,
+            );
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    crate::comfy::comfy_cancel(id);
+                    return Err("Cancelled.".into());
+                }
+                sent = send => sent.map_err(|e| call_error(e, JOBS_ROUTE).message())?,
+            }
+        }
+        None => crate::toolchest::toolchest_json(call_of())
+            .await
+            .map_err(|e| call_error(e, JOBS_ROUTE).message())?,
+    };
+    let created = read_job(&created).ok_or_else(|| "llama-toolchest made no job.".to_string())?;
+    let job = follow_job(server, created, cancel, every).await?;
+    match job.status.as_str() {
+        "cancelled" => return Err("Cancelled.".into()),
+        "failed" => {
+            return Err(format!(
+                "llama-toolchest: {}",
+                job.error.as_deref().unwrap_or("the job failed")
+            ))
+        }
+        _ => {}
+    }
+    let file = job
+        .audio_url
+        .as_deref()
+        .ok_or_else(|| "llama-toolchest gave no audio.".to_string())?;
+    let mime = if req.format == "wav" {
+        "audio/wav"
+    } else {
+        "audio/mpeg"
+    };
+    let stored = crate::audio_cache::commands::store_url_in(
+        db,
+        audio_dir,
+        &format!("{}{file}", server.base_url.trim_end_matches('/')),
+        &server.api_key,
+        Some(mime),
+        Some(req.title.clone()),
+        None,
+        None,
+    )
+    .await?;
+    remove_job(server, &job.id);
+    Ok((stored.hash, job.duration))
 }
 
 /// "llama-toolchest at compute2:3000", or just the name when the host says it.
@@ -985,6 +1139,8 @@ mod tests {
         created: Arc<Mutex<Option<(StatusCode, Value)>>>,
         /// The `Authorization` header of each call.
         keys: Arc<Mutex<Vec<String>>>,
+        /// The instance's `meta.tasks`.
+        tasks: Arc<Mutex<Vec<String>>>,
     }
 
     fn note_key(fake: &Fake, headers: &HeaderMap) {
@@ -1004,16 +1160,21 @@ mod tests {
                 get(|State(fake): State<Fake>, headers: HeaderMap| async move {
                     note_key(&fake, &headers);
                     let state = fake.state.lock().unwrap().clone();
+                    let tasks = fake.tasks.lock().unwrap().clone();
                     Json(json!({ "data": [
                         { "id": "sd-xl", "owned_by": "llama-toolchest", "meta": { "kind": "image", "state": "running" } },
-                        { "id": "ace-step", "owned_by": "llama-toolchest", "meta": { "kind": "music", "state": state } }
+                        { "id": "ace-step", "owned_by": "llama-toolchest", "meta": { "kind": "music", "state": state, "tasks": tasks } }
                     ] }))
                 }),
             )
             .route(
                 "/v1/music/jobs",
-                post(|State(fake): State<Fake>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                post(|State(fake): State<Fake>, headers: HeaderMap, body: axum::body::Bytes| async move {
                     note_key(&fake, &headers);
+                    // JSON, or a form as the text it was sent as.
+                    let body = serde_json::from_slice(&body).unwrap_or_else(|_| {
+                        Value::String(String::from_utf8_lossy(&body).into_owned())
+                    });
                     fake.posted.lock().unwrap().push(body);
                     let answer = fake.created.lock().unwrap().clone();
                     let (status, body) = answer
@@ -1152,6 +1313,177 @@ mod tests {
             FAST,
         )
         .await
+    }
+
+    fn bed(repaint: Option<haruspex_core::job_media::Repaint>) -> SongRequest {
+        SongRequest {
+            title: "intro".into(),
+            caption: " warm strings ".into(),
+            lyrics: None,
+            duration_sec: 240.0,
+            seed: 7,
+            format: "mp3".into(),
+            repaint,
+        }
+    }
+
+    #[test]
+    fn a_job_song_is_an_instrumental_and_a_repaint_sends_its_window() {
+        assert_eq!(
+            song_body(&bed(None), "ace"),
+            json!({
+                "model": "ace", "caption": "warm strings", "seed": 7, "output_format": "mp3",
+                "rewrite_caption": false, "duration": 240.0, "lyrics": "[Instrumental]"
+            })
+        );
+        let (start, end, _) = haruspex_core::job_media::extend_fields(240.0, 240.0, false);
+        let longer = song_body(
+            &bed(Some(haruspex_core::job_media::Repaint {
+                source_hash: "h".into(),
+                source_name: "intro.mp3".into(),
+                start,
+                end,
+            })),
+            "ace",
+        );
+        assert_eq!(longer["task_type"], "repaint");
+        assert_eq!(
+            (
+                longer["repainting_start"].clone(),
+                longer["repainting_end"].clone()
+            ),
+            (json!(240.0), json!(480.0))
+        );
+        // A repaint takes its length from the source and the window.
+        assert!(longer.get("duration").is_none());
+        assert_eq!(
+            known_tasks(&["repaint".into(), "text2music".into(), "odd".into()]),
+            ["text2music", "repaint"]
+        );
+        assert_eq!(known_tasks(&[]), ["text2music"]);
+    }
+
+    #[tokio::test]
+    async fn a_job_song_is_kept_and_a_repaint_uploads_its_source() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        *fake.tasks.lock().unwrap() = vec!["text2music".into(), "repaint".into()];
+        let server = serve(fake.clone()).await;
+        let db = Database::open_in_memory();
+        let cache = crate::test_util::temp_dir("media_job_song_cache");
+        let cancel = CancellationToken::new();
+
+        let (_, tasks) = ready_instance_tasks(&server, "ace-step").await.unwrap();
+        assert_eq!(tasks, ["text2music", "repaint"]);
+        let (hash, said) = make_job_song(
+            &server,
+            "ace-step",
+            &bed(None),
+            (&db, &cache),
+            &cancel,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert_eq!(said, Some(30.0));
+        assert_eq!(
+            crate::audio_cache::commands::read_bytes(&db, &cache, &hash).unwrap(),
+            vec![7u8; 2048]
+        );
+        assert_eq!(fake.posted.lock().unwrap()[0]["duration"], 240.0);
+
+        *fake.asked.lock().unwrap() = 0;
+        let longer = bed(Some(haruspex_core::job_media::Repaint {
+            source_hash: hash.clone(),
+            source_name: "intro.mp3".into(),
+            start: 240.0,
+            end: 480.0,
+        }));
+        make_job_song(&server, "ace-step", &longer, (&db, &cache), &cancel, FAST)
+            .await
+            .unwrap();
+        let form = fake.posted.lock().unwrap()[1].as_str().unwrap().to_string();
+        assert!(
+            form.contains("name=\"audio\"; filename=\"intro.mp3\""),
+            "{form}"
+        );
+        assert!(form.contains("name=\"request\""));
+        assert!(form.contains("\"task_type\":\"repaint\""));
+
+        // A source no longer cached is said before anything is sent.
+        let gone = bed(Some(haruspex_core::job_media::Repaint {
+            source_hash: "0".repeat(64),
+            source_name: "x.mp3".into(),
+            start: 1.0,
+            end: 2.0,
+        }));
+        assert_eq!(
+            make_job_song(&server, "ace-step", &gone, (&db, &cache), &cancel, FAST)
+                .await
+                .unwrap_err(),
+            "That song is no longer in the audio cache."
+        );
+        assert_eq!(fake.posted.lock().unwrap().len(), 2);
+    }
+
+    /// A job's song on a real server, then lengthened with a repaint:
+    /// `HARUSPEX_MUSIC_TOOLCHEST=http://host:3000 cargo test -- --ignored
+    /// live_job_song_extend` (`HARUSPEX_MUSIC_TOOLCHEST_MODEL` names the
+    /// instance). `HARUSPEX_LIVE_OUT` keeps both songs.
+    #[tokio::test]
+    #[ignore]
+    async fn live_job_song_extend() {
+        let var = |k: &str, or: &str| std::env::var(k).unwrap_or_else(|_| or.to_string());
+        let server = Server {
+            base_url: var("HARUSPEX_MUSIC_TOOLCHEST", "http://asmodean:3000"),
+            api_key: var("HARUSPEX_MUSIC_TOOLCHEST_KEY", ""),
+        };
+        let model = var("HARUSPEX_MUSIC_TOOLCHEST_MODEL", "ace-xl");
+        let db = Database::open_in_memory();
+        let cache = crate::test_util::temp_dir("live_job_song");
+        let cancel = CancellationToken::new();
+        let (_, tasks) = ready_instance_tasks(&server, &model).await.unwrap();
+        eprintln!("tasks {tasks:?}");
+        let first = SongRequest {
+            duration_sec: 30.0,
+            ..bed(None)
+        };
+        let started = std::time::Instant::now();
+        let (hash, said) = make_job_song(&server, &model, &first, (&db, &cache), &cancel, POLL)
+            .await
+            .unwrap();
+        eprintln!("song {hash} said {said:?} in {:?}", started.elapsed());
+        let (start, end, duration) =
+            haruspex_core::job_media::extend_fields(said.unwrap_or(30.0), 20.0, false);
+        let longer = SongRequest {
+            duration_sec: duration,
+            repaint: Some(haruspex_core::job_media::Repaint {
+                source_hash: hash.clone(),
+                source_name: "intro.mp3".into(),
+                start,
+                end,
+            }),
+            ..first.clone()
+        };
+        let started = std::time::Instant::now();
+        let (extended, said) =
+            make_job_song(&server, &model, &longer, (&db, &cache), &cancel, POLL)
+                .await
+                .unwrap();
+        eprintln!(
+            "extended {extended} said {said:?} in {:?}",
+            started.elapsed()
+        );
+        let out = var("HARUSPEX_LIVE_OUT", "");
+        if !out.is_empty() {
+            std::fs::create_dir_all(&out).unwrap();
+            for (name, h) in [("song", &hash), ("extended", &extended)] {
+                let bytes = crate::audio_cache::commands::read_bytes(&db, &cache, h).unwrap();
+                let to = std::path::Path::new(&out).join(format!("{name}-{}.mp3", &h[..12]));
+                std::fs::write(&to, bytes).unwrap();
+                eprintln!("kept {}", to.display());
+            }
+        }
     }
 
     #[tokio::test]
