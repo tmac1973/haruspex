@@ -2,13 +2,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
 	chatCompletion: vi.fn(),
-	withInferenceSlot: vi.fn()
+	withInferenceSlot: vi.fn(),
+	coreTurn: vi.fn()
 }));
 
 vi.mock('#lib/api.ts', () => ({ chatCompletion: mocks.chatCompletion }));
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: mocks.withInferenceSlot
 }));
+// With no backend of its own, the session is titled by a core turn.
+vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: { core_ephemeral_turn: mocks.coreTurn } }));
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => ({ kind: 'local' })
 }));
@@ -32,6 +35,7 @@ import {
 
 beforeEach(() => {
 	mocks.chatCompletion.mockReset().mockResolvedValue({ content: 'Fix the build' });
+	mocks.coreTurn.mockReset().mockResolvedValue({ finalText: 'Fix the build' });
 	mocks.withInferenceSlot
 		.mockReset()
 		.mockImplementation((_o: unknown, fn: () => Promise<unknown>) => fn());
@@ -53,20 +57,24 @@ describe('nameSession', () => {
 		expect(req.messages.at(-1).content).toContain('the build fails on main');
 	});
 
-	it('uses Settings when the session has no backend of its own', async () => {
-		await nameSession('x', null);
-		expect(mocks.chatCompletion.mock.calls[0][0].backend).toBeUndefined();
+	it('asks core when the session has no backend of its own', async () => {
+		expect(await nameSession('the build fails on main', null)).toBe('Fix the build');
+		expect(mocks.chatCompletion).not.toHaveBeenCalled();
+		const { req } = mocks.coreTurn.mock.calls[0][0];
+		expect(req.userMessage).toContain('the build fails on main');
+		expect(req.maxTokens).toBeLessThanOrEqual(64);
+		expect(req.thinkingEnabled).toBe(false);
 	});
 
 	it('falls back to the message when the call fails', async () => {
-		mocks.chatCompletion.mockRejectedValueOnce(new Error('offline'));
+		mocks.coreTurn.mockRejectedValueOnce(new Error('offline'));
 		expect(await nameSession(`  fix   the\nbuild ${'x'.repeat(80)}`, null)).toBe(
 			titleFromMessage(`fix the build ${'x'.repeat(80)}`)
 		);
 	});
 
 	it('falls back to the message when the reply is empty', async () => {
-		mocks.chatCompletion.mockResolvedValueOnce({ content: '<think>hmm</think>  ' });
+		mocks.coreTurn.mockResolvedValueOnce({ finalText: '<think>hmm</think>  ' });
 		expect(await nameSession('add a readme', null)).toBe('add a readme');
 	});
 });

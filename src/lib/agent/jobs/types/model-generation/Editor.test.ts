@@ -4,7 +4,6 @@ import { fireEvent, render, screen } from '@testing-library/svelte';
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
-vi.mock('./pipeline', () => ({ runModelGenerationPipeline: vi.fn() }));
 
 import Editor from './Editor.svelte';
 import { emptyModelForm } from '../../jobModelForm';
