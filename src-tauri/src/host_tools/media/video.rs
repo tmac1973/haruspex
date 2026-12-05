@@ -45,7 +45,7 @@ use crate::video::binaries::BinaryOverrides;
 pub(super) const SECTION: &str = "Settings → Video generation";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 /// How often a job is asked how it is doing.
-const POLL: Duration = Duration::from_secs(1);
+pub(super) const POLL: Duration = Duration::from_secs(1);
 /// The most reference pictures one clip takes.
 const MAX_REFERENCES: usize = 3;
 /// The largest seed every engine takes.
