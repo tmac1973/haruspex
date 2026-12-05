@@ -1,14 +1,15 @@
 # The Windows and macOS builds: slow, so not on every pull request. They run
-# after every merge to main, on a manual dispatch (Actions → Platforms → Run
-# workflow), and on a pull request labelled `windows-ci` / `macos-ci`: adding
-# the label starts that job straight away, and every later push runs it again.
+# after every merge to main or a release/ branch, on a manual dispatch
+# (Actions → Platforms → Run workflow), and on a pull request labelled
+# `windows-ci` / `macos-ci`: adding the label starts that job straight away,
+# and every later push runs it again.
 #
 # Apart from ci.yml because a label must start them: a `labeled` run of ci.yml
 # would report its own skipped builds as passing, ahead of the real run.
 name: Platforms
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     paths:
       # The same list as ci.yml's: everything except prose.
       - '**'
@@ -42,13 +43,14 @@ jobs:
   # `windows-ci` label is added to a PR, on every later push to a PR that
   # carries it (Shell-tab, fs_tools, sidecar and other
   # platform-specific work), on a manual dispatch (Actions tab → Platforms → Run
-  # workflow), and after every merge to main, which catches anything nobody
-  # labelled.
+  # workflow), and after every merge to main or a release/ branch, which
+  # catches anything nobody labelled.
   windows:
     runs-on: windows-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) ||
       (github.event.action == 'labeled' && github.event.label.name == 'windows-ci') ||
       (github.event.action != 'labeled' &&
         contains(github.event.pull_request.labels.*.name, 'windows-ci'))
@@ -121,7 +123,8 @@ jobs:
     runs-on: macos-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' &&
+        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))) ||
       (github.event.action == 'labeled' && github.event.label.name == 'macos-ci') ||
       (github.event.action != 'labeled' &&
         contains(github.event.pull_request.labels.*.name, 'macos-ci'))
