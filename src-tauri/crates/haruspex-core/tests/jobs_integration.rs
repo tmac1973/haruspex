@@ -480,9 +480,10 @@ async fn the_scheduler_runs_due_jobs_it_owns_and_leaves_the_rest_for_the_window(
         &scheduled(job_input("Hourly", "research"), "hourly", None, 1_000),
     )
     .unwrap();
+    // Every real type runs in the core now; one it doesn't know is the window's.
     let window_owned =
         h.db.create_job(&scheduled(
-            job_input("Storyboard", "video_sequence"),
+            job_input("Window only", "window_only_test"),
             "interval",
             Some(r#"{"minutes":30}"#),
             1_000,

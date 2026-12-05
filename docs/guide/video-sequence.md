@@ -9,7 +9,7 @@ A Video sequence job turns a brief ("2 minutes: a fox walking in snow, then a fo
 
 ## Turn it on
 
-Open Settings → Video editing and turn on **Let the assistant edit videos**, and set up a video model in Settings → Video generation (see the `video-generation` page). For opening stills, set up an image backend in Settings → Image generation; for music, Settings → Music generation. Then Jobs → new job → **Video sequence**.
+Open Settings → Video editing and turn on **Let the assistant edit videos**, and set up a video model in Settings → Video generation (see the `video-generation` page). For opening stills, set up an image backend in Settings → Image generation; for music, a llama-toolchest server in Settings → Music generation. Then Jobs → new job → **Video sequence**.
 
 ## Write the job
 
@@ -43,7 +43,7 @@ A speaking section is a person in a portrait saying lines, such as a presenter b
 
 ## Stop and carry on
 
-Everything is saved as it is made. A run that failed or was stopped has **Resume** in its run view: it carries on from the next thing not made, and follows a clip the video server was still making when Haruspex closed. Changing a section's prompt in `sequence.json` remakes only that section. When the video server can't load its model because another holds the GPU, the run waits a minute and tries again, up to three times.
+Everything is saved as it is made. A run that failed or was stopped has **Resume** in its run view: it carries on from the next thing not made, and follows a clip the video server was still making when Haruspex closed. Changing a section's prompt in `sequence.json` remakes only that section. If another model holds the video server's GPU, the run waits a minute and tries again, up to three times.
 
 ## How long it takes
 

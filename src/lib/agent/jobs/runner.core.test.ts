@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { JobRunWithSteps } from '#lib/stores/jobRuns.svelte.ts';
+import type { JobType } from '#lib/stores/jobs.svelte.ts';
 
 const {
 	mocks,
@@ -48,6 +49,8 @@ useRunnerFixtures();
 
 const RESEARCH = 1;
 const PLANNING = 2;
+/** A type the core doesn't run: the tests register it as the window's. */
+const WINDOW_TYPE = 'window_only_test' as JobType;
 
 /** A stored run of the research job, as the core writes it. */
 function storedRun(
@@ -105,11 +108,11 @@ beforeEach(() => {
 	mocks.getJob.mockImplementation(async (id: number) =>
 		id === RESEARCH
 			? makeJob({ id, name: 'Morning research' })
-			: makeJob({ id, name: 'Plan it', job_type: 'video_sequence', working_dir: '/tmp/repo' })
+			: makeJob({ id, name: 'Plan it', job_type: WINDOW_TYPE, working_dir: '/tmp/repo' })
 	);
 	mocks.getJobs.mockReturnValue([
 		{ id: RESEARCH, name: 'Morning research', job_type: 'research' },
-		{ id: PLANNING, name: 'Plan it', job_type: 'video_sequence' }
+		{ id: PLANNING, name: 'Plan it', job_type: WINDOW_TYPE }
 	]);
 	mocks.runEphemeralTurn.mockImplementation(() => new Promise(() => {}));
 });
@@ -317,14 +320,20 @@ describe('jobs runner — a core run that saved its results to a notebook', () =
 });
 
 describe('jobs runner — a type the window runs, beside the core', () => {
-	/** The runner, with a sequence that can start and then just runs. */
+	/**
+	 * The runner, with a type only the window runs (every real type runs in
+	 * the core now) that can start and then just runs.
+	 */
 	async function windowRunner() {
 		const r = await freshRunner();
-		const { getJobType } = await import('#lib/agent/jobs/types/registry.ts');
-		const def = getJobType('video_sequence')!;
-		def.available = async () => true;
-		// The run itself is not under test: it holds its folder until stopped.
-		def.runPipeline = () => new Promise(() => {});
+		const { getJobType, registerJobType } = await import('#lib/agent/jobs/types/registry.ts');
+		registerJobType({
+			...getJobType('video_sequence')!,
+			id: WINDOW_TYPE,
+			available: async () => true,
+			// The run itself is not under test: it holds its folder until stopped.
+			runPipeline: () => new Promise(() => {})
+		});
 		return r;
 	}
 
@@ -339,7 +348,7 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 
 	it("is not touched by the core's list of runs", async () => {
 		mocks.getJob.mockImplementation(async (id: number) =>
-			makeJob({ id, name: `plan ${id}`, job_type: 'video_sequence', working_dir: '/tmp/repo' })
+			makeJob({ id, name: `plan ${id}`, job_type: WINDOW_TYPE, working_dir: '/tmp/repo' })
 		);
 		const r = await windowRunner();
 		await r.enqueue(PLANNING, 'manual');

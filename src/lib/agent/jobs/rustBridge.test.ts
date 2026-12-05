@@ -29,10 +29,11 @@ describe('where a job runs', () => {
 	});
 
 	it('is the desktop window for every other type, and nowhere from a browser', () => {
-		expect(jobRunnerFor('video_sequence')).toBe('window');
-		expect(shouldUseRustJobRunner('video_sequence')).toBe(false);
+		// Every real type runs in the core now; one it doesn't know stays here.
+		expect(jobRunnerFor('window_only_test')).toBe('window');
+		expect(shouldUseRustJobRunner('window_only_test')).toBe(false);
 		runtime.desktop = false;
-		expect(jobRunnerFor('video_sequence')).toBe('none');
+		expect(jobRunnerFor('window_only_test')).toBe('none');
 	});
 
 	it('is the window for every type while the core is switched off', () => {
@@ -43,13 +44,14 @@ describe('where a job runs', () => {
 
 	it('only names job types that exist, and that can run with nobody there', () => {
 		// Run by hand only: each can ask the user as it goes (the coding
-		// preflight, the planning interview, the anchor and model reviews), so
-		// none has a schedule.
+		// preflight, the planning interview, the anchor and model reviews, the
+		// sequence's spec and first clips), so none has a schedule.
 		const manualOnly = new Set([
 			'autonomous_coding',
 			'guided_planning',
 			'asset_generation',
-			'model_generation'
+			'model_generation',
+			'video_sequence'
 		]);
 		for (const type of RUST_OWNED_JOB_TYPES) {
 			const def = getJobType(type);
