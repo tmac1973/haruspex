@@ -54,7 +54,7 @@ Haruspex makes a fresh worktree of your checkout at the tip of the default branc
 ## Fix
 
 1. The model reads the code and writes a short plan, with the build and test commands it found in the repository.
-2. A coding job, **GitHub request: owner/name#N**, carries it out in a worktree on the branch `haruspex/issue-N`. It appears under the GitHub requests job in the Jobs tab. It can read and change files and run commands, all with no network: no web tools, and every command runs in a sandbox that can't reach the internet.
+2. A coding job, **GitHub request: owner/name#N**, carries it out in a worktree on the branch `haruspex/issue-N`. It appears under the GitHub requests job in the Jobs tab. It can read and change files and run commands, all with no network: no web tools, and every command runs in a sandbox that can't reach the internet. It changes only what the fix needs, and leaves the project's README alone.
 3. Haruspex runs the plan's build and tests itself, network off. Only when they pass does it push the branch.
 4. It opens a draft pull request that says `Fixes #N` and comments the link on the issue.
 
