@@ -135,6 +135,17 @@ export async function trustedProjectRoot(cwd: string | null): Promise<string | n
 }
 
 /**
+ * `shellProject` without the trust prompt: what the repo in `cwd` gives a
+ * Shell turn by the user's earlier answer alone.
+ */
+export async function knownShellProject(
+	cwd: string | null
+): Promise<{ root: string | null; agentsMd: AgentsMd | null }> {
+	const root = await knownTrustedRoot(cwd);
+	return { root, agentsMd: root ? await loadAgentsMd(root, cwd) : null };
+}
+
+/**
  * What a Shell turn in `cwd` takes from its repo: the trusted root (for
  * project skills, which only Code mode uses) and its `AGENTS.md`. Both empty
  * outside a trusted repo.

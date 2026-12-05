@@ -6,4 +6,15 @@ export type ShellSendTurnRequest = { sessionId: string, content: string, cwd: st
 /**
  * Pictures attached to `content`, as data URLs.
  */
-images?: Array<string> | null, };
+images?: Array<string> | null, 
+/**
+ * The sidebar's Think toggle. Absent: thinking is on.
+ */
+thinkingEnabled?: boolean | null, 
+/**
+ * The trusted repo's own instructions (its AGENTS.md files) as a prompt
+ * section, which the window reads and shows as the sidebar's badge. It
+ * asks the user to trust the repo first, so this is absent outside a
+ * trusted one.
+ */
+projectInstructions?: string | null, };

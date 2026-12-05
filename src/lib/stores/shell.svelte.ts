@@ -19,7 +19,7 @@
 import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { callRpc } from '#lib/ipc/transport.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
-import { setRepoTrusted, shellProject } from '#lib/skills/project.ts';
+import { knownShellProject, setRepoTrusted, shellProject } from '#lib/skills/project.ts';
 import { renderSlashMessage } from '#lib/skills/content.ts';
 import { knownTrustedRoot } from '#lib/slash/slash.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -34,7 +34,6 @@ import {
 	type ChatMessage
 } from '#lib/api.ts';
 import type { ShellContextResponse } from '#lib/ipc/gen/ShellContextResponse.ts';
-import type { InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
 import type {
 	AgentStopReason,
 	CheckpointDecision,
@@ -52,8 +51,13 @@ import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { remapIndexedRecords } from '#lib/agent/compaction.ts';
 import type { CodeCompaction } from '#lib/code/session.ts';
-import { compactionAfterTrim, shellModelThread } from '#lib/shell/compaction.ts';
-import type { MessageStats } from '#lib/stores/chat.svelte.ts';
+import {
+	SHELL_SUMMARY_PROMPT,
+	compactionAfterTrim,
+	shellModelThread
+} from '#lib/shell/compaction.ts';
+import { compactCodeThread, compactionDue } from '#lib/code/compaction.ts';
+import { computeMessageStats, type MessageStats } from '#lib/stores/chat.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
 	buildShellSystemPrompt,
@@ -66,8 +70,10 @@ import {
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
+import { agentStopReason, applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
+import type { ShellSendTurnRequest } from '#lib/ipc/gen/ShellSendTurnRequest.ts';
+import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
@@ -192,7 +198,6 @@ export class ShellSession {
 	messages = $state<ChatMessage[]>([]);
 	streamingContent = $state('');
 	isSubmitting = $state(false);
-	ticket = $state<InferenceTicket | null>(null);
 	sidebarOpen = $state(false);
 	lastError = $state<string | null>(null);
 	composerFocused = $state(false);
@@ -220,7 +225,10 @@ export class ShellSession {
 	contextNotice = $state<string | null>(null);
 	/** Active mid-turn step-limit or stuckness checkpoint awaiting user action. */
 	checkpoint = $state<CheckpointEvent | null>(null);
-	/** Checkpoint steering delivered during the active turn (shown live until commit). */
+	/**
+	 * What the user told the turn at a checkpoint, shown until the turn ends
+	 * and then kept in the thread before its answer.
+	 */
 	liveSteering = $state<SteeringMessage[]>([]);
 	private checkpointGate = new CheckpointGate((e) => {
 		this.checkpoint = e;
@@ -241,6 +249,8 @@ export class ShellSession {
 	agentsMd = $state<AgentsMd | null>(null);
 	/** The trusted repo the last turn took instructions from. */
 	projectRoot = $state<string | null>(null);
+	/** The repo's instructions as the turn being built sends them to core. */
+	private turnInstructions = '';
 	integrationMarkerCount = $state(0);
 	integrationCompletedCommands = $state(0);
 	/**
@@ -818,6 +828,7 @@ export class ShellSession {
 		const project = await shellProject(hostCwd(payload.currentCwd));
 		this.agentsMd = project.agentsMd;
 		this.projectRoot = project.root;
+		this.turnInstructions = agentsMdPromptSection(project.agentsMd).trim();
 		const skills = await prepareTurnSkills({
 			projectRoot: this.fullAccess ? project.root : null,
 			codeMode: this.fullAccess
@@ -842,20 +853,131 @@ export class ShellSession {
 		return mergeLeadingSystemMessages([systemPrompt, ...thread]);
 	}
 
+	/**
+	 * Summarise the thread's older turns before the turn, when it has grown to
+	 * where it is due (`compactionDue`). Core fits each prompt to the window by
+	 * dropping the oldest turns, the user's answers among them; the summary
+	 * keeps what they said. A failure is logged and the turn goes on.
+	 */
+	private async compactIfDue(
+		prompt: ChatMessage[],
+		contextSize: number,
+		calibrationKey: string | undefined,
+		signal: AbortSignal
+	): Promise<void> {
+		const last = this.lastUsage?.contextSize === contextSize ? this.lastUsage.promptTokens : 0;
+		if (!compactionDue(prompt, contextSize, last, calibrationKey)) return;
+		this.compacting = true;
+		try {
+			const next = await compactCodeThread({
+				messages: this.messages,
+				compaction: this.compaction,
+				backend: null,
+				contextSize,
+				signal,
+				prompt: SHELL_SUMMARY_PROMPT
+			});
+			if (next) {
+				this.compaction = next;
+				this.contextNotice = 'Earlier turns were summarised to make room.';
+			}
+		} catch (e) {
+			if (signal.aborted) throw e;
+			logDebug('shell', 'compaction failed', { error: errMessage(e) });
+		} finally {
+			this.compacting = false;
+		}
+	}
+
+	/**
+	 * After a turn saved the repo's AGENTS.md (`/init`). The badge shows what
+	 * the turn started with, which didn't have the file, so read it again.
+	 * Never the trust prompt: approving the file already trusted a repo nobody
+	 * had asked about, and an earlier "no" stands.
+	 */
+	private async showWrittenAgentsMd(): Promise<void> {
+		const live = await this.fetchLiveContext().catch(() => null);
+		const project = await knownShellProject(hostCwd(live?.currentCwd ?? null));
+		this.projectRoot = project.root;
+		this.agentsMd = project.agentsMd;
+	}
+
+	/** Watch `sessionId`'s checkpoints, keeping what the user told the turn at each. */
+	private watchCheckpoints(sessionId: string, signal: AbortSignal): () => void {
+		return registerSessionCheckpointHandler(sessionId, async (event, withdrawn) => {
+			const decision = await this.checkpointGate.prompt(event, signal, withdrawn);
+			// Core is sent the text alone (`approvalRouter.ts`).
+			const text = decision.action !== 'wrap_up' ? decision.steering?.text?.trim() : '';
+			if (text) this.liveSteering = [...this.liveSteering, { text }];
+			return decision;
+		});
+	}
+
+	/** What core is sent to run this turn. */
+	private turnRequest(
+		payload: ShellSubmission,
+		sessionId: string,
+		history: TurnHistoryMessage[]
+	): ShellSendTurnRequest {
+		const images = payload.images ?? [];
+		return {
+			sessionId,
+			content: payload.body,
+			cwd: payload.currentCwd ?? '',
+			osName:
+				payload.sessionContext.os ||
+				(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
+			shellKind: payload.sessionContext.shellName || 'bash',
+			fullAccess: this.fullAccess,
+			terminalState: {
+				cwd: payload.currentCwd ?? null,
+				lastCommand: payload.recentHistory.at(-1) ?? null,
+				lastExitCode: null,
+				recentOutput: payload.recentHistory.length ? payload.recentHistory.join('\n') : null,
+				foregroundProcess: payload.nestedSession?.command ?? null
+			},
+			history,
+			images: images.length > 0 ? images : null,
+			thinkingEnabled: this.thinkingEnabled,
+			projectInstructions: this.turnInstructions || null
+		};
+	}
+
+	/**
+	 * Keep the turn's answer: after what the user told it at a checkpoint, with
+	 * its steps, its speed and, when core stopped it, why.
+	 */
+	private commitAnswer(
+		answer: string,
+		steps: SearchStep[],
+		stats: MessageStats | null,
+		stop: AgentStopReason | null
+	): void {
+		const steers = this.liveSteering.map((m): ChatMessage => ({ role: 'user', content: m.text }));
+		this.messages = [...this.messages, ...steers];
+		const at = this.messages.length;
+		if (steps.length > 0) this.messageSteps = { ...this.messageSteps, [at]: steps };
+		if (stats) this.messageStats = { ...this.messageStats, [at]: stats };
+		if (stop) this.messageStops = { ...this.messageStops, [at]: stop };
+		this.messages = [...this.messages, { role: 'assistant', content: answer }];
+		this.searchSteps = [];
+		this.trimThreadIfNeeded();
+	}
+
 	/** Run the turn in `haruspex-core`, hosting the window's tools for it. */
 	private async runCoreTurn(
 		payload: ShellSubmission,
 		turnMessages: ChatMessage[],
 		signal: AbortSignal
 	): Promise<void> {
-		const contextSize = resolveBackendDescriptor().contextSize;
+		const descriptor = resolveBackendDescriptor();
+		const contextSize = descriptor.contextSize;
+		await this.compactIfDue(turnMessages, contextSize, descriptor.calibrationKey, signal);
 		const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
-		const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
-		const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
-		const images = payload.images ?? [];
-		const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event, withdrawn) =>
-			this.checkpointGate.prompt(event, signal, withdrawn)
-		);
+		// The summary and what follows it, less the message this turn sends.
+		const thread = $state.snapshot(this.messages) as ChatMessage[];
+		const history = toTurnHistory(shellModelThread(thread, this.compaction).slice(0, -1));
+		const unregisterCheckpoint = this.watchCheckpoints(sessionId, signal);
 		const hosted = startShellHostedTurn({
 			sessionId,
 			messages: turnMessages,
@@ -863,35 +985,18 @@ export class ShellSession {
 			cwd: payload.currentCwd ?? null,
 			ptyId: this.boundSessionId ?? null,
 			name: () => this.name,
-			images
+			images: payload.images ?? []
 		});
+		const startedAt = Date.now();
+		let completionTokens = 0;
+		let stop: AgentStopReason | null = null;
 		try {
 			const streamed = await awaitCoreTurn({
 				sessionId,
 				signal,
 				startTurn: async () => {
-					const ack = await rpc.shell_send_turn({
-						req: {
-							sessionId,
-							content: payload.body,
-							cwd: payload.currentCwd ?? '',
-							osName:
-								payload.sessionContext.os ||
-								(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
-							shellKind: payload.sessionContext.shellName || 'bash',
-							fullAccess: this.fullAccess,
-							terminalState: {
-								cwd: payload.currentCwd ?? null,
-								lastCommand: payload.recentHistory.at(-1) ?? null,
-								lastExitCode: null,
-								recentOutput,
-								foregroundProcess: payload.nestedSession?.command ?? null
-							},
-							history,
-							images: images.length > 0 ? images : null
-						},
-						desktop: hosted.desktop
-					});
+					const req = this.turnRequest(payload, sessionId, history);
+					const ack = await rpc.shell_send_turn({ req, desktop: hosted.desktop });
 					return ack.turnId;
 				},
 				cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
@@ -901,16 +1006,20 @@ export class ShellSession {
 				},
 				onUsage: (u) => {
 					this.lastUsage = { promptTokens: u.promptTokens, contextSize };
-				}
+					completionTokens = u.completionTokens;
+				},
+				onContextNotice: (detail) => (this.contextNotice = detail),
+				onComplete: (reason) => (stop = agentStopReason(reason))
 			});
+			const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
 			if (streamed) {
-				const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
-				if (doneSteps.length > 0) {
-					this.messageSteps = { ...this.messageSteps, [this.messages.length]: doneSteps };
-				}
-				this.messages = [...this.messages, { role: 'assistant', content: streamed }];
-				this.searchSteps = [];
-				this.trimThreadIfNeeded();
+				const elapsedMs = Date.now() - startedAt;
+				const stats = computeMessageStats({ durationMs: elapsedMs, completionTokens }, elapsedMs);
+				this.commitAnswer(streamed, doneSteps, stats, stop);
+			}
+			// The tool is named as a string: importing its module registers tools.
+			if (doneSteps.some((st) => st.toolName === 'write_agents_md')) {
+				await this.showWrittenAgentsMd();
 			}
 		} finally {
 			unregisterCheckpoint();
@@ -959,7 +1068,6 @@ export class ShellSession {
 			this.streamingContent = '';
 			this.searchSteps = [];
 			this.isSubmitting = false;
-			this.ticket = null;
 			this.abortController = null;
 			// A watched background command may have finished while this turn ran;
 			// deliver its notification now that we're idle (deferred so this turn

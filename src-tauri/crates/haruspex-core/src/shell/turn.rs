@@ -49,6 +49,17 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub images: Option<Vec<String>>,
+    /// The sidebar's Think toggle. Absent: thinking is on.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub thinking_enabled: Option<bool>,
+    /// The trusted repo's own instructions (its AGENTS.md files) as a prompt
+    /// section, which the window reads and shows as the sidebar's badge. It
+    /// asks the user to trust the repo first, so this is absent outside a
+    /// trusted one.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub project_instructions: Option<String>,
 }
 
 fn default_os() -> String {
@@ -195,6 +206,15 @@ impl ShellTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&skills_sec);
         }
+        if let Some(instructions) = req
+            .project_instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(instructions);
+        }
         system_prompt.push_str("\n\n");
         system_prompt.push_str(shell_syntax_hint(&req.shell_kind));
         if !req.full_access {
@@ -228,6 +248,7 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         // Settings → Shell → Max steps; none when it is off (the default).
         cfg.max_iterations = step_limit(&self.core.db, SHELL_STEP_LIMIT);
         // A Shell tab names its session after its terminal's id. A session that

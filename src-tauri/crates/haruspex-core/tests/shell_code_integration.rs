@@ -201,6 +201,10 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
             }),
             history: None,
             images: None,
+            thinking_enabled: Some(false),
+            project_instructions: Some(
+                "PROJECT INSTRUCTIONS:\nRun the tests with make check.".into(),
+            ),
         },
         Some(Arc::new(ApprovalMockDelegate {
             approve: true,
@@ -230,6 +234,8 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
     let sys = req0["messages"][0]["content"].as_str().unwrap();
     let usr = req0["messages"][1]["content"].as_str().unwrap();
     assert!(sys.contains("set VAR val"));
+    // The trusted repo's instructions the window sent reach the prompt.
+    assert!(sys.contains("Run the tests with make check."));
     assert!(usr.contains("[Terminal state]"));
     assert!(usr.contains("nested_session: ssh"));
     // Nested ssh must exclude fs_write_text from offered tools.
@@ -472,6 +478,8 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
                     tool_call_id: None,
                 }]),
                 images: None,
+                thinking_enabled: None,
+                project_instructions: None,
             },
             None,
         )

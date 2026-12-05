@@ -108,7 +108,6 @@
 		};
 	}
 	import type { ShellSession } from '#lib/stores/shell.svelte.ts';
-	import type { InferenceTicket } from '#lib/agent/inferenceQueue.svelte.ts';
 
 	const { session }: { session: ShellSession } = $props();
 
@@ -116,20 +115,8 @@
 	const messages = $derived(session.messages);
 	const streaming = $derived(session.streamingContent);
 	const submitting = $derived(session.isSubmitting);
-	const ticket = $derived(session.ticket);
 
 	/** Names an inference consumer for the queue hint. */
-	function consumerLabel(consumer: InferenceTicket['consumer']): string {
-		if (consumer === 'chat') return 'a chat turn';
-		if (consumer === 'shell') return 'another shell turn';
-		if (consumer === 'code') return 'a Code session';
-		if (consumer === 'memory') return 'a memory extraction pass';
-		if (consumer === 'subagent') return 'a research sub-agent';
-		if (consumer === 'camera') return 'a camera caption';
-		if (consumer.kind === 'job') return `job "${consumer.jobName}"`;
-		if (consumer.kind === 'home') return `Home's ${consumer.label}`;
-		return 'a remote guest';
-	}
 	const lastError = $derived(session.lastError);
 	const contextNotice = $derived(session.contextNotice);
 	const searchSteps = $derived(session.searchSteps);
@@ -539,13 +526,8 @@
 				<ChatMessage message={streamingMessage} isStreaming />
 			{:else if session.compacting}
 				<div class="queue-hint">Summarising earlier turns…</div>
-			{:else if submitting && !session.checkpoint && (!ticket || ticket.state === 'running')}
+			{:else if submitting && !session.checkpoint}
 				<ThinkingIndicator />
-			{/if}
-			{#if ticket && ticket.state === 'waiting'}
-				<div class="queue-hint">
-					Waiting behind {consumerLabel(ticket.consumer)}…
-				</div>
 			{/if}
 			{#if contextNotice}
 				<div class="context-notice">ⓘ {contextNotice}</div>
