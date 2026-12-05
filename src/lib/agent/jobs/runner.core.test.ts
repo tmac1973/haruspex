@@ -105,11 +105,11 @@ beforeEach(() => {
 	mocks.getJob.mockImplementation(async (id: number) =>
 		id === RESEARCH
 			? makeJob({ id, name: 'Morning research' })
-			: makeJob({ id, name: 'Plan it', job_type: 'guided_planning', working_dir: '/tmp/repo' })
+			: makeJob({ id, name: 'Plan it', job_type: 'video_sequence', working_dir: '/tmp/repo' })
 	);
 	mocks.getJobs.mockReturnValue([
 		{ id: RESEARCH, name: 'Morning research', job_type: 'research' },
-		{ id: PLANNING, name: 'Plan it', job_type: 'guided_planning' }
+		{ id: PLANNING, name: 'Plan it', job_type: 'video_sequence' }
 	]);
 	mocks.runEphemeralTurn.mockImplementation(() => new Promise(() => {}));
 });
@@ -317,8 +317,19 @@ describe('jobs runner — a core run that saved its results to a notebook', () =
 });
 
 describe('jobs runner — a type the window runs, beside the core', () => {
-	it('runs in this window, with no call to the core', async () => {
+	/** The runner, with a sequence that can start and then just runs. */
+	async function windowRunner() {
 		const r = await freshRunner();
+		const { getJobType } = await import('#lib/agent/jobs/types/registry.ts');
+		const def = getJobType('video_sequence')!;
+		def.available = async () => true;
+		// The run itself is not under test: it holds its folder until stopped.
+		def.runPipeline = () => new Promise(() => {});
+		return r;
+	}
+
+	it('runs in this window, with no call to the core', async () => {
+		const r = await windowRunner();
 		expect(await r.enqueue(PLANNING, 'manual')).toBe(100);
 
 		expect(core.jobs_run_now).not.toHaveBeenCalled();
@@ -328,9 +339,9 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 
 	it("is not touched by the core's list of runs", async () => {
 		mocks.getJob.mockImplementation(async (id: number) =>
-			makeJob({ id, name: `plan ${id}`, job_type: 'guided_planning', working_dir: '/tmp/repo' })
+			makeJob({ id, name: `plan ${id}`, job_type: 'video_sequence', working_dir: '/tmp/repo' })
 		);
-		const r = await freshRunner();
+		const r = await windowRunner();
 		await r.enqueue(PLANNING, 'manual');
 		// The same folder: this one waits in the window's own queue.
 		await r.enqueue(3, 'manual');
@@ -345,7 +356,7 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 	});
 
 	it('is cancelled here, not in the core', async () => {
-		const r = await freshRunner();
+		const r = await windowRunner();
 		await r.enqueue(PLANNING, 'manual');
 		r.cancel(100);
 		await tick();
@@ -354,7 +365,7 @@ describe('jobs runner — a type the window runs, beside the core', () => {
 
 	it('cannot start from a browser, and says so when asked by hand', async () => {
 		runtime.desktop = false;
-		const r = await freshRunner();
+		const r = await windowRunner();
 
 		expect(await r.enqueue(PLANNING, 'manual')).toBeNull();
 		expect(toasts.showToast).toHaveBeenCalledWith(

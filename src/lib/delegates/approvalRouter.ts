@@ -14,6 +14,7 @@ import {
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { askFileConflict } from '#lib/stores/fileConflict.svelte.ts';
+import { editWorkdirFiles } from '#lib/stores/fileEditor.svelte.ts';
 import {
 	askMcpApproval,
 	isAlwaysAllowed,
@@ -117,6 +118,18 @@ export async function routeCoreReviewEditor(
 	signal?: AbortSignal
 ): Promise<{ accepted: boolean; payload: Record<string, unknown> }> {
 	const inner = record(payload.payload);
+	// Files of a job's working folder, opened in the editor until the user
+	// closes it (guided planning's "Edit here").
+	if (str(payload, 'kind') === 'workdir_files') {
+		const files = Array.isArray(inner.files)
+			? inner.files.filter((f): f is string => typeof f === 'string')
+			: [];
+		const saved = await editWorkdirFiles(
+			{ workdir: str(inner, 'workdir'), files, title: str(inner, 'title', 'Files') },
+			signal
+		);
+		return { accepted: true, payload: { saved: saved.saved } };
+	}
 	let savedText = str(inner, 'text', str(payload, 'detail'));
 	const res = await askSkillApproval(
 		{

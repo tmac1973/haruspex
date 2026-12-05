@@ -56,16 +56,14 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "camera_digest",
     "autonomous_coding",
     "github_requests",
+    "guided_planning",
+    "asset_generation",
+    "model_generation",
 ];
 
 /// Types with a Rust pipeline in this tree that is not at parity (#1541).
 /// The desktop window's TypeScript runner runs them.
-pub const UNPORTED_JOB_TYPES: &[&str] = &[
-    "guided_planning",
-    "asset_generation",
-    "model_generation",
-    "video_sequence",
-];
+pub const UNPORTED_JOB_TYPES: &[&str] = &["video_sequence"];
 
 pub fn is_rust_owned_job_type(job_type: &str) -> bool {
     RUST_OWNED_JOB_TYPES.contains(&job_type)

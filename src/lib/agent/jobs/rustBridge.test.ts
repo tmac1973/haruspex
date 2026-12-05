@@ -42,9 +42,15 @@ describe('where a job runs', () => {
 	});
 
 	it('only names job types that exist, and that can run with nobody there', () => {
-		// Run by hand only: its preflight interviews the user, so it has no
-		// schedule and the core refuses a scheduled run of it.
-		const manualOnly = new Set(['autonomous_coding']);
+		// Run by hand only: each can ask the user as it goes (the coding
+		// preflight, the planning interview, the anchor and model reviews), so
+		// none has a schedule.
+		const manualOnly = new Set([
+			'autonomous_coding',
+			'guided_planning',
+			'asset_generation',
+			'model_generation'
+		]);
 		for (const type of RUST_OWNED_JOB_TYPES) {
 			const def = getJobType(type);
 			expect(def, type).toBeDefined();

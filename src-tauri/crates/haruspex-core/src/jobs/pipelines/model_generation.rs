@@ -1,8 +1,7 @@
 //! `model_generation`: the 3D models a project needs, built in code and
 //! judged in code. Ports `src/lib/agent/jobs/types/model-generation/`
 //! (`pipeline.ts`, with the stage turns of `create.ts`, `animate.ts` and
-//! `review.ts`). Still a port in progress (#1541): the desktop window runs
-//! this job type.
+//! `review.ts`). The core runs this job type, with or without the window.
 //!
 //! Five stages, whose indices never move ([`stages::SPEC`] and on):
 //! 1. Spec: read the spec someone wrote, or derive one from the description
