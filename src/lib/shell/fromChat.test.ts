@@ -5,7 +5,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({}, undefined)
 );
-vi.mock('#lib/shell/runShellTurn.ts', () => ({ runShellTurn: vi.fn() }));
 vi.mock('#lib/shell/systemPrompt.ts', () => ({
 	buildShellSystemPrompt: () => ({ role: 'system', content: 'sys' })
 }));

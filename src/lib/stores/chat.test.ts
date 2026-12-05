@@ -8,25 +8,10 @@ import { invokeRouter } from '#lib/testing/invoke.ts';
 // re-run the cached modules and take milliseconds.
 import '#lib/stores/chat.svelte.ts';
 
-vi.mock('#lib/agent/loop.ts', () => ({
-	runAgentLoop: vi.fn()
-}));
-
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
-	// The queue gate now talks to Rust; tests for it live in
-	// inferenceQueue.test.ts. Here we just want a pass-through so sendMessage
-	// runs its turn without the Tauri command round-trip.
-	withInferenceSlot: async <T>(
-		opts: { onAdmitted?: () => void },
-		fn: () => Promise<T>
-	): Promise<T> => {
-		opts.onAdmitted?.();
-		return fn();
-	},
-	// Imported by the (real) server store the chat store now reads its
-	// send gate from; never called in these tests.
-	getRunningCount: () => 0
-}));
+// The turn runs in haruspex-core; each test scripts what core does.
+vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) =>
+	(await import('#lib/testing/coreChat.ts')).mockCoreChatDriver(importOriginal)
+);
 
 /**
  * The chat store gates sends on the server store's status (default
@@ -170,11 +155,11 @@ describe('chat store', () => {
 	});
 
 	it('sendMessage creates conversation if none active', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			options.onStreamChunk({ delta: { content: 'Hi!' }, finish_reason: null });
-			options.onComplete();
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options) => {
+			options.onDelta('Hi!');
+			return 'Hi!';
 		});
 
 		const { sendMessage, getConversations, getActiveConversation } =
@@ -194,11 +179,11 @@ describe('chat store', () => {
 	});
 
 	it('sendMessage sets title from first user message', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			options.onStreamChunk({ delta: { content: 'response' }, finish_reason: null });
-			options.onComplete();
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options) => {
+			options.onDelta('response');
+			return 'response';
 		});
 
 		const { sendMessage, getActiveConversation } = await import('#lib/stores/chat.svelte.ts');
@@ -210,12 +195,12 @@ describe('chat store', () => {
 	});
 
 	it('sendMessage with a /name skill sends its instructions, titled by what was typed', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 		let sent = '';
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			sent = String(options.messages.findLast((m) => m.role === 'user')!.content);
-			options.onStreamChunk({ delta: { content: 'done' }, finish_reason: null });
-			options.onComplete();
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options) => {
+			sent = options.content;
+			options.onDelta('done');
+			return 'done';
 		});
 		const { sendMessage, getActiveConversation } = await import('#lib/stores/chat.svelte.ts');
 		const { typedText } = await import('#lib/skills/content.ts');
@@ -241,16 +226,16 @@ describe('chat store', () => {
 	});
 
 	it('addLocalNote answers without a model call, and the next message still titles the chat', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop).mockReset();
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockReset();
 		const { addLocalNote, getActiveConversation } = await import('#lib/stores/chat.svelte.ts');
 
 		addLocalNote('Skills you can run: …');
 		const conv = getActiveConversation()!;
 		expect(conv.messages).toEqual([{ role: 'assistant', content: 'Skills you can run: …' }]);
-		expect(runAgentLoop).not.toHaveBeenCalled();
+		expect(runLiveCoreChatTurn).not.toHaveBeenCalled();
 
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => options.onComplete());
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async () => 'ok');
 		const { sendMessage } = await import('#lib/stores/chat.svelte.ts');
 		await setServerReady();
 		await sendMessage('hello there');
@@ -259,8 +244,8 @@ describe('chat store', () => {
 
 	it('keeps a name the chat was given before its first message', async () => {
 		// The first message's auto-title used to replace it (#1271).
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => options.onComplete());
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async () => 'ok');
 		const { createConversation, renameConversation, sendMessage, getActiveConversation } =
 			await import('#lib/stores/chat.svelte.ts');
 		const id = createConversation();
@@ -271,13 +256,14 @@ describe('chat store', () => {
 	});
 
 	it('Retry: rewind to the question, then the turn runs again', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 		const answers = ['first answer', 'second answer'];
 		const seen: string[][] = [];
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			seen.push(options.messages.map((m) => `${m.role}:${String(m.content)}`));
-			options.onStreamChunk({ delta: { content: answers.shift()! }, finish_reason: null });
-			options.onComplete();
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options) => {
+			seen.push([`user:${options.content}`]);
+			const answer = answers.shift()!;
+			options.onDelta(answer);
+			return answer;
 		});
 		const { sendMessage, getActiveConversation, rewindConversation, retryLastTurn } =
 			await import('#lib/stores/chat.svelte.ts');
@@ -294,7 +280,7 @@ describe('chat store', () => {
 
 		// An answer is there, so Retry alone does nothing.
 		await retryLastTurn(conv.id);
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 
 		expect(await rewindConversation(conv.id, 1)).toBe(true);
 		expect(conv.messages.map((m) => m.content)).toEqual(['Hello']);
@@ -308,10 +294,10 @@ describe('chat store', () => {
 	});
 
 	it('Edit: rewind to the message, then the new text is sent in its place', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			options.onStreamChunk({ delta: { content: 'ok' }, finish_reason: null });
-			options.onComplete();
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(async (options) => {
+			options.onDelta('ok');
+			return 'ok';
 		});
 		const { sendMessage, getActiveConversation, rewindConversation } =
 			await import('#lib/stores/chat.svelte.ts');
@@ -326,15 +312,12 @@ describe('chat store', () => {
 	});
 
 	it('rewindConversation refuses a count past the end, and a chat whose turn runs', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 		let release: (() => void) | undefined;
-		vi.mocked(runAgentLoop).mockImplementation(
-			(options) =>
-				new Promise<void>((resolve) => {
-					release = () => {
-						options.onComplete();
-						resolve();
-					};
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(
+			() =>
+				new Promise<string>((resolve) => {
+					release = () => resolve('ok');
 				})
 		);
 		const { sendMessage, getActiveConversation, rewindConversation } =
@@ -372,36 +355,21 @@ describe('chat store', () => {
 	});
 
 	it('sendMessage tracks search steps from tool calls', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
 
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			options.onToolStart({
-				id: 'call_1',
-				name: 'web_search',
-				arguments: { query: 'test query' }
-			});
-			options.onToolEnd(
-				{ id: 'call_1', name: 'web_search', arguments: { query: 'test query' } },
-				JSON.stringify([{ title: 'Result', url: 'https://example.com', snippet: 'text' }])
-			);
-			options.onToolStart({
-				id: 'call_2',
-				name: 'fetch_url',
-				arguments: { url: 'https://example.com' }
-			});
-			options.onToolEnd(
-				{ id: 'call_2', name: 'fetch_url', arguments: { url: 'https://example.com' } },
-				'Page body text.'
-			);
-			// The model emits a real markdown-link citation — that's how the
-			// store learns the URL was actually cited and belongs in the chip
-			// row. A plain-text answer with no links yields an empty chip row.
-			options.onStreamChunk({
-				delta: { content: 'Answer [source](https://example.com) based on search' },
-				finish_reason: null
-			});
-			options.onComplete();
-		});
+		const { answers, step } = await import('#lib/testing/coreChat.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(
+			// The answer cites a link: that is how the store learns the URL was
+			// cited and belongs in the chip row.
+			answers('Answer [source](https://example.com) based on search', [
+				step(
+					'call_1',
+					'web_search',
+					JSON.stringify([{ title: 'Result', url: 'https://example.com', snippet: 'text' }])
+				),
+				step('call_2', 'fetch_url', 'Page body text.', 'https://example.com')
+			])
+		);
 
 		const { sendMessage, getSearchSteps, getSourceUrls, getActiveConversation } =
 			await import('#lib/stores/chat.svelte.ts');

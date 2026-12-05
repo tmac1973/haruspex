@@ -11,20 +11,10 @@ import '#lib/stores/chat.svelte.ts';
 // queue-and-auto-send-while-starting path, and the send gate for a
 // stopped/errored backend. Mock setup mirrors chat.test.ts.
 
-vi.mock('#lib/agent/loop.ts', () => ({
-	runAgentLoop: vi.fn()
-}));
-
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
-	withInferenceSlot: async <T>(
-		opts: { onAdmitted?: () => void },
-		fn: () => Promise<T>
-	): Promise<T> => {
-		opts.onAdmitted?.();
-		return fn();
-	},
-	getRunningCount: () => 0
-}));
+// The turn runs in haruspex-core; each test scripts what core does.
+vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) =>
+	(await import('#lib/testing/coreChat.ts')).mockCoreChatDriver(importOriginal)
+);
 
 vi.mock('#lib/api.ts', async (importOriginal) => {
 	// The pure helpers and error classes are the real ones; a copy here could
@@ -57,7 +47,7 @@ describe('chat store error recovery', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		// The vi.mock factory result is cached across resetModules, so the
-		// runAgentLoop spy keeps its call log between tests unless cleared.
+		// runLiveCoreChatTurn spy keeps its call log between tests unless cleared.
 		vi.clearAllMocks();
 	});
 
@@ -79,21 +69,19 @@ describe('chat store error recovery', () => {
 	}
 
 	async function mockAnswer(text: string) {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop).mockImplementation(async (options) => {
-			options.onStreamChunk({ delta: { content: text }, finish_reason: null });
-			options.onComplete();
-		});
-		return runAgentLoop;
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		const { answers } = await import('#lib/testing/coreChat.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(answers(text));
+		return runLiveCoreChatTurn;
 	}
 
 	it('retryLastTurn re-runs the failed turn without duplicating the user message', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop)
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn)
 			.mockRejectedValueOnce(new Error('boom'))
 			.mockImplementationOnce(async (options) => {
-				options.onStreamChunk({ delta: { content: 'Recovered!' }, finish_reason: null });
-				options.onComplete();
+				options.onDelta('Recovered!');
+				return 'Recovered!';
 			});
 
 		const chat = await importChat();
@@ -113,11 +101,11 @@ describe('chat store error recovery', () => {
 		const last = conv.messages[conv.messages.length - 1];
 		expect(last.role).toBe('assistant');
 		expect(last.content).toBe('Recovered!');
-		expect(runAgentLoop).toHaveBeenCalledTimes(2);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(2);
 	});
 
 	it('queues a send while the server is starting and dispatches exactly once on ready', async () => {
-		const runAgentLoop = await mockAnswer('Hi!');
+		const runLiveCoreChatTurn = await mockAnswer('Hi!');
 		const chat = await importChat();
 		const server = await serverState();
 		server.status = 'starting';
@@ -125,7 +113,7 @@ describe('chat store error recovery', () => {
 		const accepted = await chat.sendMessage('Hello');
 		expect(accepted).toBe(true);
 		expect(chat.getQueuedForStartup()).toBe(true);
-		expect(runAgentLoop).not.toHaveBeenCalled();
+		expect(runLiveCoreChatTurn).not.toHaveBeenCalled();
 		const conv = chat.getActiveConversation()!;
 		// The user message is already visible in history while queued.
 		expect(conv.messages).toHaveLength(1);
@@ -134,7 +122,7 @@ describe('chat store error recovery', () => {
 		server.status = 'ready';
 		await flushEffects();
 
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 		expect(chat.getQueuedForStartup()).toBe(false);
 		expect(conv.messages).toHaveLength(2);
 		expect(conv.messages[1].content).toBe('Hi!');
@@ -144,7 +132,7 @@ describe('chat store error recovery', () => {
 		await flushEffects();
 		server.status = 'ready';
 		await flushEffects();
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 	});
 
 	it('starting → error converts the queued send into the error banner with retry', async () => {
@@ -162,8 +150,8 @@ describe('chat store error recovery', () => {
 		expect(chat.getQueuedForStartup()).toBe(false);
 		expect(chat.getErrorMessage()).toBe('The model failed to start: model exploded');
 		expect(chat.getLastTurnFailed()).toBe(true);
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		expect(runAgentLoop).not.toHaveBeenCalled();
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		expect(runLiveCoreChatTurn).not.toHaveBeenCalled();
 		// The user message stays in history for Retry.
 		expect(chat.getActiveConversation()!.messages).toHaveLength(1);
 	});
@@ -186,8 +174,8 @@ describe('chat store error recovery', () => {
 		// The server coming ready later must NOT fire the cancelled send.
 		server.status = 'ready';
 		await flushEffects();
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		expect(runAgentLoop).not.toHaveBeenCalled();
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		expect(runLiveCoreChatTurn).not.toHaveBeenCalled();
 	});
 
 	it('rejects a send while the server is stopped, leaving the input unconsumed', async () => {
