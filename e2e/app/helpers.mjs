@@ -106,12 +106,15 @@ export function byRole(role, name, match = 'exact') {
 	return $$(`//*[${tag} and ${nameTest(name, match)}]`);
 }
 
-/** The first displayed element of `elements` (a `$$` result), waiting for one. */
-export async function shown(elements, timeout = 15_000) {
+/**
+ * The first displayed element `find` (a function returning a `$$` query)
+ * finds, waiting for one. A function, so each try queries the page again.
+ */
+export async function shown(find, timeout = 15_000) {
 	let found;
 	await browser.waitUntil(
 		async () => {
-			for (const el of await elements) {
+			for (const el of await find()) {
 				if (await el.isDisplayed()) {
 					found = el;
 					return true;
@@ -126,30 +129,40 @@ export async function shown(elements, timeout = 15_000) {
 
 /** A displayed element with `role` and `name`. */
 export function role(role, name, match = 'exact', timeout = 15_000) {
-	return shown(byRole(role, name, match), timeout);
+	return shown(() => byRole(role, name, match), timeout);
 }
 
 /**
  * From now on, keep a log of the IPC calls the page makes, and answer the
  * commands in `stubs` with their value instead of running them (a print
- * window, a send). The app's `invoke` reads `__TAURI_INTERNALS__.invoke` at
- * each call, so this sees every one. A reload drops it.
+ * window, a send). `__TAURI_INTERNALS__.invoke` can't be replaced, but each
+ * call goes out as a `fetch` to the IPC protocol (`ipc://localhost/<cmd>`,
+ * `http://ipc.localhost/<cmd>` on Windows), so that is where this listens. A
+ * reload drops it.
  */
 export async function spyIpc(stubs = {}) {
 	await browser.execute((stubs) => {
-		const internals = window.__TAURI_INTERNALS__;
-		internals.realInvoke ??= internals.invoke;
 		window.__ipcCalls = [];
-		internals.invoke = (cmd, args, options) => {
-			let copy = null;
+		window.__realFetch ??= window.fetch;
+		const realFetch = window.__realFetch;
+		window.fetch = (input, init) => {
+			const url = typeof input === 'string' ? input : (input?.url ?? '');
+			const hit = /^(?:ipc:\/\/localhost|https?:\/\/ipc\.localhost)\/([^?#]+)/.exec(url);
+			if (!hit) return realFetch(input, init);
+			const cmd = decodeURIComponent(hit[1]);
+			let args = null;
 			try {
-				copy = JSON.parse(JSON.stringify(args ?? null));
+				args = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
 			} catch {
-				// A Channel or a binary body: the command name is enough.
+				// A binary body: the command name is enough.
 			}
-			window.__ipcCalls.push({ cmd, args: copy });
-			if (Object.hasOwn(stubs, cmd)) return Promise.resolve(stubs[cmd]);
-			return internals.realInvoke(cmd, args, options);
+			window.__ipcCalls.push({ cmd, args });
+			if (!Object.hasOwn(stubs, cmd)) return realFetch(input, init);
+			return Promise.resolve(
+				new Response(JSON.stringify(stubs[cmd] ?? null), {
+					headers: { 'Tauri-Response': 'ok', 'Content-Type': 'application/json' }
+				})
+			);
 		};
 	}, stubs);
 }
@@ -173,7 +186,8 @@ export function byText(text) {
 export function textShown(text, timeout = 15_000) {
 	const t = xpathLiteral(text);
 	return shown(
-		$$(`//*[contains(normalize-space(.), ${t}) and not(*[contains(normalize-space(.), ${t})])]`),
+		() =>
+			$$(`//*[contains(normalize-space(.), ${t}) and not(*[contains(normalize-space(.), ${t})])]`),
 		timeout
 	);
 }

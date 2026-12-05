@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import type { ChatMessage } from '#lib/api.ts';
+import { buildWriteDiff } from '#lib/code/diff.ts';
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
@@ -168,6 +169,30 @@ describe('CodeTranscript tool cards', () => {
 		expect(diff.textContent).toContain('let x = 2;');
 		expect(diff.textContent).toContain('+1');
 		expect(screen.getByTestId('command-card').textContent).toContain('passed');
+	});
+
+	it('shows the diff a core edit carries, whose result names no line', () => {
+		const messages: ChatMessage[] = [
+			{ role: 'user', content: 'fix it' },
+			{ role: 'assistant', content: 'Fixed.' }
+		];
+		const messageSteps = {
+			1: [
+				{
+					id: 'e1',
+					toolName: 'fs_edit_text',
+					query: 'README.md',
+					status: 'done',
+					args: { path: 'README.md', old_str: '# Helo', new_str: '# Hello' },
+					result: 'Edited README.md',
+					fileDiff: buildWriteDiff('README.md', '# Helo\n', '# Hello\n')
+				}
+			]
+		};
+		render(CodeTranscript, { session: fakeSession({ messages, messageSteps }) });
+		const diff = screen.getByTestId('diff-card');
+		expect(diff.textContent).toContain('README.md');
+		expect(diff.textContent).toContain('# Hello');
 	});
 });
 
