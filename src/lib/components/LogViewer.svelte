@@ -71,6 +71,7 @@
 		failures: Record<FailureKey, number>;
 		total_latency_ms: number;
 		max_latency_ms: number;
+		total_failure_latency_ms: number;
 		last_success_at: number | null;
 		last_failure_at: number | null;
 		first_choice_attempts: number;
@@ -361,6 +362,7 @@
 			failures,
 			total_latency_ms: e.total_latency_ms,
 			max_latency_ms: e.max_latency_ms,
+			total_failure_latency_ms: e.total_failure_latency_ms,
 			last_success_at: e.last_success_at,
 			last_failure_at: e.last_failure_at,
 			first_choice_attempts: e.first_choice_attempts,
@@ -386,6 +388,7 @@
 			},
 			total_latency_ms: e.total_latency_ms,
 			max_latency_ms: e.max_latency_ms,
+			total_failure_latency_ms: e.total_failure_latency_ms,
 			last_success_at: e.last_success_at,
 			last_failure_at: e.last_failure_at,
 			first_choice_attempts: e.first_choice_attempts,
@@ -402,6 +405,12 @@
 	function meanMs(row: UnifiedRow): string {
 		if (row.successes <= 0) return '—';
 		return Math.round(row.total_latency_ms / row.successes).toString();
+	}
+
+	function meanFailMs(row: UnifiedRow): string {
+		const failures = row.attempts - row.successes;
+		if (failures <= 0 || row.total_failure_latency_ms <= 0) return '—';
+		return Math.round(row.total_failure_latency_ms / failures).toString();
 	}
 
 	function age(ts: number | null): string {
@@ -763,6 +772,11 @@
 											<th>OK%</th>
 											<th>Mean ms</th>
 											<th>Max ms</th>
+											<th
+												title="Mean time of a failed attempt. Failures before this column existed were not timed."
+											>
+												Fail ms
+											</th>
 											<th>Last OK</th>
 											<th>Last fail</th>
 										</tr>
@@ -776,6 +790,7 @@
 												<td>{pct(r.successes, r.attempts)}</td>
 												<td>{meanMs(r)}</td>
 												<td>{r.max_latency_ms || '—'}</td>
+												<td>{meanFailMs(r)}</td>
 												<td>{age(r.last_success_at)}</td>
 												<td>{age(r.last_failure_at)}</td>
 											</tr>

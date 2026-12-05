@@ -22,7 +22,7 @@ use crate::proxy::{ProxyConfig, ProxyState, SearchResult};
 use log::{info, warn};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 
 /// Ceiling on one page render. A proof-of-work interstitial clears in ~2s and
 /// an ordinary SERP well under one, so this is generous — it exists to bound a
@@ -106,23 +106,108 @@ pub(crate) const BROWSER_ENGINES: &[BrowserEngine] = &[
     },
 ];
 
+/// How many pages the browser renders at once.
+///
+/// One at a time made a batch of searches wait in line: three `web_search`
+/// calls sent together took three renders end to end, and the model's
+/// `research_url` calls in the same batch waited with them. Each tab is about
+/// 100 MB, so a few at once is the most worth spending next to a local model.
+const MAX_TABS: usize = 3;
+
+/// How long a page that has finished loading without results gets before it
+/// counts as empty. Covers results a script adds after the load event.
+const SETTLE_GRACE: Duration = Duration::from_secs(2);
+
+/// [`SETTLE_GRACE`] for a page that looks like a bot wall. Startpage's
+/// proof-of-work page clears in about 2 s and then loads the results, so a
+/// wall gets longer before it counts as one; a wall that never clears (Brave's
+/// captcha) now costs this rather than the whole [`RENDER_TIMEOUT`].
+const CHALLENGE_GRACE: Duration = Duration::from_secs(6);
+
+/// How long an engine that answered with an empty page goes to the back of
+/// the order. Its page cost a render for nothing, and the next search is
+/// likely to get the same page.
+const EMPTY_DEMOTION: Duration = Duration::from_secs(90);
+
+/// How long to give a page that has loaded without results, by what it shows.
+fn settle_grace(html: &str) -> Duration {
+    if looks_like_bot_challenge(html) {
+        CHALLENGE_GRACE
+    } else {
+        SETTLE_GRACE
+    }
+}
+
 /// A warm browser, or the absence of one.
 ///
-/// Shared across searches so a burst pays the launch cost once. The mutex is
-/// held across a render — searches through this mode are serialized, matching
-/// the local-inference lane's behaviour and keeping the memory ceiling to one
-/// browser.
-#[derive(Default)]
+/// Shared across searches so a burst pays the launch cost once. Up to
+/// [`MAX_TABS`] renders run in it at once; the mutex covers only choosing,
+/// launching and retiring the browser, never a render.
 pub(crate) struct BrowserSession {
-    inner: Mutex<Option<WarmBrowser>>,
+    slots: Mutex<Slots>,
+    tabs: Semaphore,
+}
+
+impl Default for BrowserSession {
+    fn default() -> Self {
+        Self {
+            slots: Mutex::new(Slots::default()),
+            tabs: Semaphore::new(MAX_TABS),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Slots {
+    /// The browser new renders go to.
+    current: Option<WarmBrowser>,
+    /// Browsers no new render goes to (idle too long, launched with another
+    /// proxy, or one that failed a render), each closed once the renders
+    /// still in it finish.
+    retired: Vec<WarmBrowser>,
+    next_id: u64,
 }
 
 struct WarmBrowser {
+    id: u64,
     process: BrowserProcess,
     last_used: Instant,
     /// The proxy flags it was launched with. A browser started before the
     /// proxy setting changed is restarted rather than reused.
     proxy_args: Vec<String>,
+    /// Renders running in it now.
+    in_flight: usize,
+}
+
+impl Slots {
+    /// Move `current` to `retired`.
+    fn retire_current(&mut self) {
+        if let Some(warm) = self.current.take() {
+            self.retired.push(warm);
+        }
+    }
+
+    /// Take out every retired browser no render is using, for closing.
+    fn take_closable(&mut self) -> Vec<WarmBrowser> {
+        let (idle, busy) = std::mem::take(&mut self.retired)
+            .into_iter()
+            .partition(|w| w.in_flight == 0);
+        self.retired = busy;
+        idle
+    }
+
+    fn find_mut(&mut self, id: u64) -> Option<&mut WarmBrowser> {
+        self.current
+            .iter_mut()
+            .chain(self.retired.iter_mut())
+            .find(|w| w.id == id)
+    }
+}
+
+async fn close_all(browsers: Vec<WarmBrowser>) {
+    for mut warm in browsers {
+        warm.process.close().await;
+    }
 }
 
 impl BrowserSession {
@@ -130,59 +215,91 @@ impl BrowserSession {
         Self::default()
     }
 
-    /// Render `url`, launching or reusing the browser as needed.
+    /// Render `url`, launching or reusing the browser as needed. Also gives
+    /// back how long the render took, not counting any wait for a free tab:
+    /// the stats time the engine, not the queue.
     async fn render(
         &self,
         browser: &DetectedBrowser,
         proxy_args: &[String],
         url: &str,
         ready: &(dyn Fn(&str) -> bool + Sync),
-    ) -> Result<cdp::RenderOutcome, String> {
-        let mut guard = self.inner.lock().await;
-
-        // Drop a browser that has been idle (see IDLE_SHUTDOWN), or one
-        // launched with another proxy: Chrome reads it only at startup.
-        if guard
-            .as_ref()
-            .is_some_and(|w| w.last_used.elapsed() > IDLE_SHUTDOWN || w.proxy_args != proxy_args)
-        {
-            info!("browser search: shutting down idle or reconfigured browser");
-            if let Some(mut warm) = guard.take() {
-                warm.process.close().await;
+    ) -> (Result<cdp::RenderOutcome, String>, Duration) {
+        let _tab = match self.tabs.acquire().await {
+            Ok(permit) => permit,
+            Err(_) => {
+                return (
+                    Err("browser search is shutting down".into()),
+                    Duration::ZERO,
+                )
             }
-        }
+        };
+        let started = Instant::now();
 
-        if guard.is_none() {
-            *guard = Some(WarmBrowser {
-                process: BrowserProcess::launch(browser, proxy_args)?,
-                last_used: Instant::now(),
-                proxy_args: proxy_args.to_vec(),
-            });
-        }
+        let (id, port, to_close) = {
+            let mut slots = self.slots.lock().await;
+            // Retire a browser that has been idle (see IDLE_SHUTDOWN), or one
+            // launched with another proxy: Chrome reads it only at startup.
+            if slots.current.as_ref().is_some_and(|w| {
+                w.proxy_args != proxy_args
+                    || (w.in_flight == 0 && w.last_used.elapsed() > IDLE_SHUTDOWN)
+            }) {
+                info!("browser search: retiring idle or reconfigured browser");
+                slots.retire_current();
+            }
+            if slots.current.is_none() {
+                let process = match BrowserProcess::launch(browser, proxy_args) {
+                    Ok(p) => p,
+                    Err(e) => return (Err(e), started.elapsed()),
+                };
+                slots.next_id += 1;
+                slots.current = Some(WarmBrowser {
+                    id: slots.next_id,
+                    process,
+                    last_used: Instant::now(),
+                    proxy_args: proxy_args.to_vec(),
+                    in_flight: 0,
+                });
+            }
+            let warm = slots.current.as_mut().expect("just populated");
+            warm.in_flight += 1;
+            (warm.id, warm.process.port, slots.take_closable())
+        };
+        close_all(to_close).await;
 
-        let warm = guard.as_mut().expect("just populated");
-        let port = warm.process.port;
-        let outcome = cdp::render(port, url, ready, RENDER_TIMEOUT).await;
-        match &outcome {
-            Ok(_) => warm.last_used = Instant::now(),
-            Err(e) => {
-                // A browser that failed a render is not trusted for the next
-                // one: it may have crashed, and a dead port produces the same
-                // error forever otherwise.
-                warn!("browser search: render failed ({e}) — dropping the browser");
-                if let Some(mut warm) = guard.take() {
-                    warm.process.close().await;
+        let outcome = cdp::render(port, url, ready, &settle_grace, RENDER_TIMEOUT).await;
+
+        let to_close = {
+            let mut slots = self.slots.lock().await;
+            if let Some(warm) = slots.find_mut(id) {
+                warm.in_flight = warm.in_flight.saturating_sub(1);
+                if outcome.is_ok() {
+                    warm.last_used = Instant::now();
                 }
             }
-        }
-        outcome
+            if let Err(e) = &outcome {
+                // A browser that failed a render is not trusted for the next
+                // one: it may have crashed, and a dead port produces the same
+                // error forever otherwise. Renders still in it finish first.
+                if slots.current.as_ref().is_some_and(|w| w.id == id) {
+                    warn!("browser search: render failed ({e}) — retiring the browser");
+                    slots.retire_current();
+                }
+            }
+            slots.take_closable()
+        };
+        close_all(to_close).await;
+        (outcome, started.elapsed())
     }
 
     /// Release the browser (app shutdown, or the user turning the mode off).
     pub(crate) async fn shutdown(&self) {
-        if let Some(mut warm) = self.inner.lock().await.take() {
-            warm.process.close().await;
-        }
+        let all = {
+            let mut slots = self.slots.lock().await;
+            slots.retire_current();
+            std::mem::take(&mut slots.retired)
+        };
+        close_all(all).await;
     }
 }
 
@@ -192,6 +309,20 @@ pub(crate) struct BrowserUnavailable {
     /// Where detection looked, when that was the problem — the difference
     /// between a complaint and a fixable one.
     pub(crate) searched: Vec<String>,
+}
+
+/// The engines to try, in order: the rotation from `offset`, with any that
+/// just answered with an empty page moved to the back. Moved, not dropped:
+/// when every other engine fails, an engine that came back empty for the last
+/// query may still answer this one.
+fn try_order(offset: usize, recently_empty: impl Fn(&str) -> bool) -> Vec<&'static BrowserEngine> {
+    let (fresh, empty): (Vec<_>, Vec<_>) = BROWSER_ENGINES
+        .iter()
+        .cycle()
+        .skip(offset)
+        .take(BROWSER_ENGINES.len())
+        .partition(|e| !recently_empty(e.stats_key));
+    fresh.into_iter().chain(empty).collect()
 }
 
 /// Search by rendering each engine in turn.
@@ -231,17 +362,13 @@ pub(crate) async fn search_via_browser(
     let mut engine_ran = false;
 
     // Start at the rotation cursor and wrap, exactly as `search_auto` does.
-    // Without this the leading engine answers every search, the other four are
+    // Without this the leading engine answers every search, the others are
     // never exercised, and their stats stay empty — which is how a hedge stops
     // working without anyone noticing.
-    let offset = state.browser_rotation_offset(BROWSER_ENGINES.len());
-    let rotated = BROWSER_ENGINES
-        .iter()
-        .cycle()
-        .skip(offset)
-        .take(BROWSER_ENGINES.len());
+    let offset = state.take_browser_rotation_offset(BROWSER_ENGINES.len());
+    let order = try_order(offset, |key| state.was_recently_empty(key, EMPTY_DEMOTION));
 
-    for engine in rotated {
+    for engine in order {
         if !state.is_engine_healthy(engine.stats_key, ENGINE_COOLDOWN) {
             continue;
         }
@@ -260,9 +387,8 @@ pub(crate) async fn search_via_browser(
         // a slow load.
         let ready = move |html: &str| parse(html).map(|r| !r.is_empty()).unwrap_or(false);
 
-        let started = Instant::now();
-        let outcome = session.render(&browser, &proxy_args, &url, &ready).await;
-        let elapsed = started.elapsed().as_millis() as u64;
+        let (outcome, took) = session.render(&browser, &proxy_args, &url, &ready).await;
+        let elapsed = took.as_millis() as u64;
 
         let result = match outcome {
             Ok(rendered) if rendered.ready => (engine.parse)(&rendered.html)
@@ -309,12 +435,12 @@ pub(crate) async fn search_via_browser(
                     engine.stats_key,
                     results.len()
                 );
-                // Advance so the NEXT search starts elsewhere; this is what
-                // makes it a rotation rather than a preference order.
-                state.advance_browser_rotation_cursor(BROWSER_ENGINES.len());
                 return Ok(Ok(results));
             }
-            Ok(_) => last_error = format!("{} returned no results", engine.stats_key),
+            Ok(_) => {
+                state.note_empty(engine.stats_key);
+                last_error = format!("{} returned no results", engine.stats_key);
+            }
             Err(e) => {
                 state.record_failure(engine.stats_key);
                 last_error = e.into();
@@ -322,9 +448,6 @@ pub(crate) async fn search_via_browser(
         }
     }
 
-    // Everything failed: still move on, so the next search does not open with
-    // the same engine that just failed.
-    state.advance_browser_rotation_cursor(BROWSER_ENGINES.len());
     Ok(Err(if last_error.is_empty() {
         "All browser search engines are cooling down.".to_string()
     } else {
@@ -411,9 +534,8 @@ mod tests {
         let len = BROWSER_ENGINES.len();
         let mut seen = std::collections::HashSet::new();
         for _ in 0..len {
-            let offset = state.browser_rotation_offset(len);
+            let offset = state.take_browser_rotation_offset(len);
             seen.insert(BROWSER_ENGINES[offset].stats_key);
-            state.advance_browser_rotation_cursor(len);
         }
         assert_eq!(
             seen.len(),
@@ -421,7 +543,42 @@ mod tests {
             "every engine should get a turn at the front; saw {seen:?}"
         );
         // A full lap returns to the start.
-        assert_eq!(state.browser_rotation_offset(len), 0);
+        assert_eq!(state.take_browser_rotation_offset(len), 0);
+    }
+
+    /// An engine that just came back empty goes last, and the rest keep
+    /// their rotation order.
+    #[test]
+    fn a_recently_empty_engine_goes_last_but_stays() {
+        let keys = |order: Vec<&'static BrowserEngine>| -> Vec<&str> {
+            order.iter().map(|e| e.stats_key).collect()
+        };
+        let plain = keys(try_order(1, |_| false));
+        assert_eq!(plain[0], BROWSER_ENGINES[1].stats_key);
+        assert_eq!(plain.len(), BROWSER_ENGINES.len());
+
+        let demoted = keys(try_order(1, |k| k == BROWSER_ENGINES[1].stats_key));
+        assert_eq!(demoted.len(), BROWSER_ENGINES.len());
+        assert_eq!(demoted.last(), Some(&BROWSER_ENGINES[1].stats_key));
+        let rest: Vec<&str> = plain
+            .iter()
+            .copied()
+            .filter(|k| *k != BROWSER_ENGINES[1].stats_key)
+            .collect();
+        assert_eq!(&demoted[..demoted.len() - 1], rest.as_slice());
+    }
+
+    /// A wall gets longer than an ordinary page before it counts as empty,
+    /// so a proof-of-work page has time to clear.
+    #[test]
+    fn a_wall_gets_longer_to_clear_than_an_empty_page() {
+        let wall = "<html><body>Verifying your request... Loading...<script src=\"/anubis/\"></script></body></html>";
+        assert_eq!(settle_grace(wall), CHALLENGE_GRACE);
+        assert_eq!(
+            settle_grace("<html><body>No results</body></html>"),
+            SETTLE_GRACE
+        );
+        assert!(CHALLENGE_GRACE < RENDER_TIMEOUT);
     }
 
     /// Looked up by key, not by index: the positional form silently started
@@ -452,6 +609,101 @@ mod tests {
 mod integration {
     use super::*;
 
+    struct NoSink;
+
+    impl StatSink for NoSink {
+        fn record_engine(&self, _: &str, _: &crate::proxy::stats::EngineStatDelta) {}
+        fn record_global(&self, _: &str) {}
+        fn lifetime_snapshot(&self) -> Result<crate::proxy::stats::LifetimeStatsSnapshot, String> {
+            Err("not used".into())
+        }
+        fn reset_lifetime(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    /// A page that loads and never shows results counts as empty after
+    /// the settle grace, not after the whole render timeout.
+    #[tokio::test]
+    #[ignore]
+    async fn a_loaded_page_without_results_gives_up_early() {
+        let browser = detect::detect(None).expect("a browser must be installed");
+        let session = BrowserSession::new();
+        let started = Instant::now();
+        let (outcome, _) = session
+            .render(
+                &browser,
+                &[],
+                "data:text/html,<html><body>No results</body></html>",
+                &|_: &str| false,
+            )
+            .await;
+        let took = started.elapsed();
+        session.shutdown().await;
+        let outcome = outcome.expect("render should succeed");
+        println!("gave up after {took:?}");
+        assert!(!outcome.ready);
+        assert!(
+            took < SETTLE_GRACE + Duration::from_secs(3),
+            "took {took:?}"
+        );
+    }
+
+    /// Three searches sent at once, as a model's batch sends them: they must
+    /// run side by side, each starting on its own engine, and an engine that
+    /// answers with nothing must cost seconds, not the render timeout.
+    ///
+    /// Ignored: needs a browser and the network. Run with
+    /// `cargo test --manifest-path src-tauri/Cargo.toml a_batch_of_searches -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn a_batch_of_searches_runs_side_by_side() {
+        let session = BrowserSession::new();
+        let state = ProxyState::new();
+        let stats = SearchStats::new();
+        let queries = [
+            "rust tokio semaphore example",
+            "vulkan llama.cpp performance",
+            "sveltekit static adapter fallback",
+        ];
+        let started = Instant::now();
+        let runs = queries.iter().map(|q| {
+            let (session, state, stats) = (&session, &state, &stats);
+            async move {
+                let t = Instant::now();
+                let out =
+                    search_via_browser(session, state, stats, &NoSink, q, "any", None, None).await;
+                let n = match &out {
+                    Ok(Ok(r)) => r.len(),
+                    _ => 0,
+                };
+                println!("{q}: {n} results in {:?}", t.elapsed());
+                out
+            }
+        });
+        let outs = futures_util::future::join_all(runs).await;
+        let total = started.elapsed();
+        println!("batch of {} took {total:?}", queries.len());
+        for e in stats.snapshot().engines {
+            println!(
+                "  {}: {} attempts, {} ok, {} ms ok, {} ms failed",
+                e.core.engine,
+                e.core.attempts,
+                e.core.successes,
+                e.core.total_latency_ms,
+                e.core.total_failure_latency_ms
+            );
+        }
+        session.shutdown().await;
+
+        assert!(
+            outs.iter().all(|o| matches!(o, Ok(Ok(r)) if !r.is_empty())),
+            "every search should find results"
+        );
+        // Serial renders of three searches took well over this before.
+        assert!(total < Duration::from_secs(20), "batch took {total:?}");
+    }
+
     /// The whole mode, end to end: detect a browser, render Startpage, parse
     /// real results. Startpage specifically, because it is the engine the
     /// plain rotation cannot reach — a pass here is the feature working, not
@@ -469,12 +721,12 @@ mod integration {
 
         let url = (engine.url)("rust async runtime", "any");
         let parse = engine.parse;
-        let outcome = session
+        let (outcome, _) = session
             .render(&browser, &[], &url, &move |html: &str| {
                 parse(html).map(|r| !r.is_empty()).unwrap_or(false)
             })
-            .await
-            .expect("render should succeed");
+            .await;
+        let outcome = outcome.expect("render should succeed");
 
         assert!(
             outcome.ready,

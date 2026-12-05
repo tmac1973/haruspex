@@ -639,6 +639,7 @@ impl Database {
                 fail_other INTEGER NOT NULL DEFAULT 0,
                 total_latency_ms INTEGER NOT NULL DEFAULT 0,
                 max_latency_ms INTEGER NOT NULL DEFAULT 0,
+                total_failure_latency_ms INTEGER NOT NULL DEFAULT 0,
                 last_success_at INTEGER,
                 last_failure_at INTEGER,
                 first_choice_attempts INTEGER NOT NULL DEFAULT 0,
@@ -1246,6 +1247,9 @@ impl Database {
             // column existed a decoy SERP was counted as a success, so no
             // historical row has one to report.
             "ALTER TABLE search_stats_engines ADD COLUMN fail_irrelevant INTEGER NOT NULL DEFAULT 0",
+            // Time spent on failed attempts. Backfills to 0: no failure was
+            // timed before it.
+            "ALTER TABLE search_stats_engines ADD COLUMN total_failure_latency_ms INTEGER NOT NULL DEFAULT 0",
             // Per-turn-kind token/time split within a step, as JSON. Nullable:
             // steps recorded before it read back as "not measured", which is
             // different from a step whose turns were all one kind.

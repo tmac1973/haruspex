@@ -236,6 +236,7 @@ fn stats_upsert_creates_row_then_accumulates() {
         &EngineStatDelta {
             attempt: true,
             failure_column: Some("fail_rate_limited"),
+            failure_latency_ms: 15_000,
             now_ms: now + 2000,
             first_choice: true,
             ..Default::default()
@@ -253,6 +254,8 @@ fn stats_upsert_creates_row_then_accumulates() {
     assert_eq!(e.fail_http, 0);
     assert_eq!(e.core.total_latency_ms, 750);
     assert_eq!(e.core.max_latency_ms, 500);
+    // A failure's time is kept apart, so the success mean stays a success mean.
+    assert_eq!(e.core.total_failure_latency_ms, 15_000);
     assert_eq!(e.core.last_success_at, Some(now + 1000));
     assert_eq!(e.core.last_failure_at, Some(now + 2000));
     assert_eq!(e.core.first_choice_attempts, 2);

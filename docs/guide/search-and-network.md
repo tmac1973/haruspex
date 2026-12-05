@@ -23,7 +23,7 @@ Free public engines rate-limit and change their pages. If searches keep failing,
 
 **Brave Search:** paste the key into **Brave API Key**; it is saved when you leave the field. **Remove key** deletes it.
 
-**Browser-assisted:** any Chromium-based browser works (Chrome, Chromium, Brave, Edge). Haruspex finds it for you; if it doesn't, set **Browser path**. Searches take about twice as long and the browser uses about 1.2 GB of RAM. It starts when you search and quits when idle. It uses the Web Search Proxy. If no browser works, or that proxy needs a password, searches fall back to the normal rotation and say so.
+**Browser-assisted:** any Chromium-based browser works (Chrome, Chromium, Brave, Edge). Haruspex finds it for you; if it doesn't, set **Browser path**. Searches are slower, but three run at once; the browser uses about 1.2 GB of RAM. It starts when you search and quits when idle. It uses the Web Search Proxy. If no browser works, or that proxy needs a password, searches fall back to the normal rotation and say so.
 
 **Result recency** limits results to the past day, week, month or year (default: Any time).
 

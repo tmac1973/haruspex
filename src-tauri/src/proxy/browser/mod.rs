@@ -48,6 +48,7 @@ mod integration {
             process.port,
             url,
             &|html: &str| html.contains("id=\"late\""),
+            &|_: &str| Duration::from_secs(15),
             Duration::from_secs(15),
         )
         .await
@@ -72,6 +73,7 @@ mod integration {
             process.port,
             "data:text/html,<html><body>ua</body></html>",
             &|html: &str| html.contains("ua"),
+            &|_: &str| Duration::from_secs(10),
             Duration::from_secs(10),
         )
         .await
