@@ -41,11 +41,14 @@ describe('WEBVIEW_HOSTED_TOOLS', () => {
 
 	it('leaves out the tools that need the TypeScript loop around them', () => {
 		expect(WEBVIEW_HOSTED_TOOLS.has('delegate_3d')).toBe(false);
-		expect(WEBVIEW_HOSTED_TOOLS.has('draw_texture')).toBe(false);
 		// The one hosted tool that calls the model does it through a helper that
 		// queues for a slot of its own; nothing here needs the turn's.
 		const callsModel = [...WEBVIEW_HOSTED_TOOLS].filter(toolUsesModel);
 		expect(callsModel).toEqual(['email_summarize_message']);
+	});
+
+	it('leaves a tool core runs with no window to core', () => {
+		expect(WEBVIEW_HOSTED_TOOLS.has('draw_texture')).toBe(false);
 	});
 });
 

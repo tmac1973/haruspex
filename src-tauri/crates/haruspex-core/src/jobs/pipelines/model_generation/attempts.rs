@@ -19,7 +19,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use crate::hash_util::sha256_bytes;
@@ -27,66 +26,7 @@ use crate::jobs::pipelines::CANCELLED;
 
 use super::io::{read_model_bytes, write_model_bytes, write_sheet_png};
 use super::spec::{slugify, with_slash, ModelEntry, ModelFiles};
-
-/// Which stage an attempt belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ModelStage {
-    Create,
-    Animate,
-}
-
-impl ModelStage {
-    /// The name the attempt folders and the judge use.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Create => "create",
-            Self::Animate => "animate",
-        }
-    }
-}
-
-/// Whether one model is done, decided in code (`ModelVerdict`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ModelVerdict {
-    pub done: bool,
-    /// What keeps it from done, one sentence each.
-    pub problems: Vec<String>,
-    /// What the check reported that does not block.
-    pub warnings: Vec<String>,
-    /// What `check_3d` would say for the same files.
-    pub text: String,
-    /// The still render sheet as a PNG data URL, or `None` when it could not
-    /// be drawn or nothing built.
-    pub sheet_png: Option<String>,
-    /// A motion sheet (PNG data URL) per spec clip the GLB has, by clip name,
-    /// in the order the judge gave them. Animate stage only.
-    pub clip_sheets: Vec<(String, String)>,
-    /// The GLB to write, or `None` when nothing passed the check.
-    pub glb: Option<Vec<u8>>,
-}
-
-/// Why a judge gave no verdict.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum JudgeError {
-    /// The run was cancelled.
-    Cancelled,
-    /// The check could not run; the message says why.
-    Failed(String),
-}
-
-/// What decides whether one model is done (`judgeModel`): build it as
-/// `check_3d` would, with the same loader and check, then hold it against
-/// its spec entry (height, named parts and, once animated, its clips). It
-/// writes nothing; [`Attempts`] writes what it returns.
-#[async_trait]
-pub trait ModelJudge: Send + Sync {
-    async fn judge(
-        &self,
-        entry: &ModelEntry,
-        files: &ModelFiles,
-        stage: ModelStage,
-    ) -> Result<ModelVerdict, JudgeError>;
-}
+pub use crate::model_judge::{JudgeError, ModelJudge, ModelStage, ModelVerdict};
 
 /// One judged attempt: its number and what kept it from done.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -331,6 +271,8 @@ pub fn problems_text(v: &ModelVerdict) -> String {
 pub(crate) mod fakes {
     use std::collections::VecDeque;
     use std::sync::Mutex;
+
+    use async_trait::async_trait;
 
     use super::*;
 

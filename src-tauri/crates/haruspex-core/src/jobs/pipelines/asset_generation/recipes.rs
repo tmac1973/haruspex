@@ -22,6 +22,7 @@ use crate::image_ops::ground::SpriteTone;
 use crate::image_ops::ops::{texture_transition_validate, texture_validate};
 use crate::image_ops::profile::AssetKind;
 use crate::image_ops::texture::transition::TransitionView;
+pub use crate::image_ops::texture::{seed_of, variant_paths};
 
 use super::deps::{AssetTurns, ForcedTurn, TurnError};
 use super::prompts::{edge_revision_prompt, recipe_prompt, RecipeTexture, TransitionLine};
@@ -330,20 +331,6 @@ pub async fn revise_recipe(
         .map(|(_, r)| r))
 }
 
-/// A 32-bit seed from text (FNV-1a over UTF-16 code units, as `seedOf`
-/// reads them), so the same name draws the same tiles.
-pub fn seed_of(text: &str) -> u32 {
-    let mut h: u32 = 0x811c_9dc5;
-    for ch in text.chars() {
-        // `charCodeAt(0)` of each code point: the high surrogate for one
-        // outside the Basic Multilingual Plane.
-        let mut buf = [0u16; 2];
-        h ^= ch.encode_utf16(&mut buf)[0] as u32;
-        h = h.wrapping_mul(0x0100_0193);
-    }
-    h
-}
-
 /// A texture's seed: the entry's pinned one (its low 32 bits), else one from
 /// its id, so a re-run draws the same tiles and two textures never share
 /// noise.
@@ -352,20 +339,6 @@ pub fn texture_seed(entry: &AssetEntry) -> u32 {
         Some(seed) => (seed & 0xffff_ffff) as u32,
         None => seed_of(&entry.id),
     }
-}
-
-/// Every tile file of a texture with `n` variants: `out` first, then
-/// `<stem>_k`.
-pub fn variant_paths(out: &str, n: u32) -> Vec<String> {
-    let slash = out.rfind('/');
-    let dot = out.rfind('.');
-    let (stem, ext) = match dot {
-        Some(d) if slash.is_none_or(|s| d > s) => (&out[..d], &out[d..]),
-        _ => (out, ""),
-    };
-    std::iter::once(out.to_string())
-        .chain((1..n).map(|k| format!("{stem}_{k}{ext}")))
-        .collect()
 }
 
 /// The spec after a run drew textures in code: each gets its tile list, and

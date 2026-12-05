@@ -426,8 +426,19 @@ fn with_notebook_save(
 /// The model a job's turns run on: the job's own when it names one, else
 /// Settings → Inference.
 fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDescriptor {
-    let own_model = job
-        .model_remote_base_url
+    resolve_columns_descriptor(&crate::jobs::chain_model::ModelColumns::of(job), core)
+}
+
+/// The model a set of model columns names: their server when they name one,
+/// else Settings → Inference. What they leave blank comes from Settings, as
+/// the window's runner (`jobBackend.ts`) resolves it. A job's own columns, or
+/// a stage's override (`TurnSpec::model`).
+pub(crate) fn resolve_columns_descriptor(
+    cols: &crate::jobs::chain_model::ModelColumns,
+    core: &HaruspexCore,
+) -> BackendDescriptor {
+    let own_model = cols
+        .base_url
         .as_deref()
         .map(str::trim)
         .filter(|url| !url.is_empty());
@@ -436,15 +447,13 @@ fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDes
     };
     let own = BackendOverride {
         base_url: base_url.to_string(),
-        api_key: job.model_remote_api_key.clone(),
-        api_key_id: job.model_remote_api_key_id.clone(),
-        model_id: job.model_remote_model_id.clone(),
-        context_size: job.model_remote_context_size.map(|n| n as u32),
-        vision_supported: job.model_remote_vision_supported,
+        api_key: cols.api_key.clone(),
+        api_key_id: cols.api_key_id.clone(),
+        model_id: cols.model_id.clone(),
+        context_size: cols.context_size.map(|n| n as u32),
+        vision_supported: cols.vision_supported,
         discovered: None,
     };
-    // What the job leaves blank comes from Settings, as the window's runner
-    // (`jobBackend.ts`) resolves it.
     crate::inference::resolve_override_from_db(&core.db, core.secrets.as_ref(), Some(&own))
 }
 

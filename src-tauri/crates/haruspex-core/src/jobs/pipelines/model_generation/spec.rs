@@ -11,6 +11,7 @@
 use serde_json::Value;
 
 pub use crate::jobs::pipelines::asset_generation::derive::{is_id, slugify, unique_id};
+pub use crate::model_judge::{ModelClip, ModelEntry, ModelFiles};
 
 /// Where the spec lives when the job names no path.
 pub const DEFAULT_MODELS_SPEC_PATH: &str = "assets/haruspex-models.json";
@@ -28,37 +29,6 @@ pub const MAX_ENTRIES: usize = 24;
 /// How long a clip may run, in seconds.
 pub const MIN_CLIP_SECONDS: f64 = 0.2;
 pub const MAX_CLIP_SECONDS: f64 = 10.0;
-
-/// One clip of a model.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelClip {
-    pub name: String,
-    pub seconds: f64,
-    /// Whether it cycles (`loop` in the file).
-    pub looping: bool,
-    /// Whether it may leave the floor. `None` goes by its name.
-    pub airborne: Option<bool>,
-    /// What happens in the clip, for the animation model.
-    pub action: String,
-}
-
-/// One model of the spec.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ModelEntry {
-    /// A slug, unique in the spec. The runner assigns it, never the model.
-    pub id: String,
-    pub title: String,
-    /// What it looks like, for the creation model.
-    pub description: String,
-    /// Overall height, so a set of models comes out at one scale.
-    pub height_m: f64,
-    /// Pivot names the animator relies on. Empty for a static prop.
-    pub parts: Vec<String>,
-    /// Empty when the entry has no animation stage.
-    pub clips: Vec<ModelClip>,
-    /// Where the entry's files go: `assets/generated/model/<id>/`.
-    pub dir: String,
-}
 
 /// The whole spec. Its version is always 1.
 #[derive(Clone, Debug, PartialEq)]
@@ -144,20 +114,6 @@ pub fn clip_flags(name: &str, looping: Option<bool>, airborne: Option<bool>) -> 
 /// Where an entry's files go, with the trailing slash.
 pub fn model_dir(id: &str) -> String {
     format!("assets/generated/model/{id}/")
-}
-
-/// Every file an entry owns, under its `dir`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelFiles {
-    /// The entry's folder, with the trailing slash.
-    pub dir: String,
-    /// The build module the creation stage writes.
-    pub build: String,
-    /// The animation module the animate stage writes.
-    pub anim: String,
-    pub glb: String,
-    /// The views the checker renders of the model.
-    pub sheet: String,
 }
 
 impl ModelFiles {

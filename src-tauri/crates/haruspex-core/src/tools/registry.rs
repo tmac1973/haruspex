@@ -352,6 +352,9 @@ impl ToolRegistry {
             return profile_allows_mcp(profile);
         }
         match self.meta_for(name) {
+            Some(meta) if meta.family == JOB_TOOL_FAMILY => {
+                matches!(profile, ToolModeProfile::Job | ToolModeProfile::Code)
+            }
             Some(meta) => profile_allows_family(profile, &meta.family),
             None => true,
         }
@@ -529,7 +532,18 @@ impl ToolRegistry {
                 return false;
             }
         }
+        // A job's own tool only ever comes in by name.
+        if meta.family == JOB_TOOL_FAMILY && policy.allowlist.is_none() {
+            return false;
+        }
         if !profile_allows_family(policy.profile, &meta.family) {
+            return false;
+        }
+        // A job gets a Code helper only by naming it.
+        if meta.family == CODE_HELPER_FAMILY
+            && policy.profile == ToolModeProfile::Job
+            && policy.allowlist.is_none()
+        {
             return false;
         }
         if policy.tier == ModelCapabilityTier::SmallLean
@@ -544,6 +558,9 @@ impl ToolRegistry {
 
 /// The family of a Code helper the host runs (`check_3d` with no window):
 /// Code turns and jobs get it, as the window offers its helpers only in Code.
+/// A Code turn gets it while Settings → Code → Helpers has it on
+/// (`settings_gates::code_helpers_switched_off`); a job when its tool list
+/// names it, whatever the switch says.
 pub const CODE_HELPER_FAMILY: &str = "code_helper";
 
 /// Which tool families a profile may use at all. Guests get the read-only
@@ -572,6 +589,11 @@ fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
 /// The argument a forwarded call carries its turn's working folder under. The
 /// WebView takes it back out before the tool sees its arguments.
 pub const FORWARDED_WORKDIR_ARG: &str = "__haruspex_workdir";
+
+/// The family of a tool a job type offers its own turns (`draw_texture`; the
+/// window's category `'job'`): offered only to a turn whose tool list names
+/// it, and run only in a job's turn (Job, or Code for a coding job).
+pub const JOB_TOOL_FAMILY: &str = "job";
 
 /// Run `name` in the Desktop WebView through `ext`, telling it the turn's
 /// working folder: a turn the WebView did not start (a remote one, a job)
@@ -760,6 +782,52 @@ mod tests {
         assert_eq!(offered(false), (1, false));
         // A window: one schema for speech still, and the window's pictures.
         assert_eq!(offered(true), (1, true));
+    }
+
+    /// A host that runs a Code helper, as the app runs `check_3d`.
+    struct HelperHost;
+
+    #[async_trait]
+    impl HostToolBridge for HelperHost {
+        fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+            vec![(
+                ToolDefinition::function("check_3d", "Check a model.", json!({})),
+                ToolMeta {
+                    name: "check_3d".into(),
+                    family: CODE_HELPER_FAMILY.into(),
+                    deferred_on_lean: false,
+                    covering_skill: None,
+                    parallel_safe: false,
+                },
+            )]
+        }
+
+        async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_job_is_offered_a_code_helper_only_when_its_list_names_it() {
+        let registry = ToolRegistry::new();
+        registry.set_host_bridge(Arc::new(HelperHost));
+        let offered = |profile, allowlist: Option<&[&str]>| {
+            let policy = ToolPolicy {
+                profile,
+                allowlist: allowlist.map(|a| a.iter().map(|s| s.to_string()).collect()),
+                ..ToolPolicy::default()
+            };
+            registry
+                .offered_definitions(&policy)
+                .iter()
+                .any(|def| def.function.name == "check_3d")
+        };
+        assert!(offered(ToolModeProfile::Job, Some(&["check_3d"])));
+        assert!(!offered(ToolModeProfile::Job, Some(&["fs_read_text"])));
+        assert!(!offered(ToolModeProfile::Job, None));
+        // A Code turn's switch is the settings gate's, not the registry's.
+        assert!(offered(ToolModeProfile::Code, None));
+        assert!(!offered(ToolModeProfile::Chat, None));
     }
 
     #[test]

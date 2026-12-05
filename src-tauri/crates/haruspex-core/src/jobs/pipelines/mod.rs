@@ -30,15 +30,17 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::agent::{AgentTurnConfig, AgentTurnResult};
+use crate::agent::{AgentTurnConfig, AgentTurnResult, EndTurnWhen};
 use crate::core::HaruspexCore;
 use crate::db::{JobWithSteps, StepStats};
 use crate::events::CoreEvent;
-use crate::inference::{BackendDescriptor, SamplingParams, SamplingSource};
+use crate::inference::{BackendDescriptor, ModelCapabilityTier, SamplingParams, SamplingSource};
+use crate::jobs::chain_model::ModelColumns;
 use crate::jobs::output::JobRunOutput;
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
+use crate::tools::native::job_scope::JobTurnScope;
 use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolModeProfile};
 
 /// The job types the Rust runner owns. `src/lib/agent/jobs/rustBridge.ts`
@@ -165,6 +167,18 @@ pub struct TurnSpec<'a> {
     /// The folder the turn works in, when not the job's own (a GitHub
     /// request's worktree).
     pub workdir: Option<PathBuf>,
+    /// The only folder (or file) the turn may write, relative to its working
+    /// folder: a write anywhere else is refused (`writeRoot` in the window's
+    /// job turns, `JobTurnScope::write_refusal`). The turn's commands then
+    /// run by a job's rules too, unattended (`JobTurnScope::run_command`).
+    pub write_root: Option<String>,
+    /// The model the turn runs on instead of the job's (a stage's own model,
+    /// `chain_model::stage_model`). Only the backend changes: the job's
+    /// reasoning and sampling choices still hold, as in the window's
+    /// `runJobTurn({ model })`.
+    pub model: Option<ModelColumns>,
+    /// Ends the turn after a tool batch when it says so (`endTurnWhen`).
+    pub end_turn_when: Option<EndTurnWhen>,
 }
 
 impl<'a> TurnSpec<'a> {
@@ -184,6 +198,9 @@ impl<'a> TurnSpec<'a> {
             thinking: None,
             deep_research: false,
             workdir: None,
+            write_root: None,
+            model: None,
+            end_turn_when: None,
         }
     }
 }
@@ -398,10 +415,17 @@ impl PipelineContext {
     /// The config every turn of this run starts from: the job's model,
     /// working folder, reasoning, sampling and response cap.
     pub(crate) fn turn_config(&self, step_tag: &str) -> AgentTurnConfig {
+        self.turn_config_on(step_tag, self.descriptor.clone())
+    }
+
+    /// [`Self::turn_config`] on `descriptor` instead of the job's model: the
+    /// response cap is that model's, the rest is the job's.
+    fn turn_config_on(&self, step_tag: &str, descriptor: BackendDescriptor) -> AgentTurnConfig {
+        let context_size = descriptor.context_size;
         let mut cfg = AgentTurnConfig::new(
             format!("job-{}-run-{}", self.job.id, self.run_id),
             format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
-            self.descriptor.clone(),
+            descriptor,
         );
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
@@ -416,14 +440,13 @@ impl PipelineContext {
             cfg.reasoning_effort = effort;
         }
         cfg.sampling = sampling_policy(self.job.model_advanced.as_deref());
-        cfg.max_response_tokens =
-            job_response_cap(inference.as_ref(), self.descriptor.context_size);
+        cfg.max_response_tokens = job_response_cap(inference.as_ref(), context_size);
         cfg
     }
 
-    fn offered(&self, allow: Option<&[&str]>) -> Vec<ToolDefinition> {
+    fn offered(&self, tier: ModelCapabilityTier, allow: Option<&[&str]>) -> Vec<ToolDefinition> {
         let policy = crate::tools::ToolPolicy {
-            tier: self.descriptor.capability_tier,
+            tier,
             profile: ToolModeProfile::Job,
             allowlist: allow.map(|names| names.iter().map(|s| (*s).to_string()).collect()),
             loaded_families: HashSet::new(),
@@ -432,23 +455,36 @@ impl PipelineContext {
         self.core.tools.offered_definitions(&policy)
     }
 
-    /// Run one model turn of this job run: on the job's model, in its working
-    /// folder, with its reasoning choice and this run's delegate and cancel token.
+    /// Run one model turn of this job run: on the job's model (or the
+    /// spec's), in its working folder, with its reasoning choice and this
+    /// run's delegate and cancel token.
     pub async fn run(&self, spec: TurnSpec<'_>) -> Result<AgentTurnResult, String> {
-        let mut cfg = self.turn_config(spec.step_tag);
+        let descriptor = match &spec.model {
+            Some(cols) => crate::jobs::runner::resolve_columns_descriptor(cols, &self.core),
+            None => self.descriptor.clone(),
+        };
+        let tier = descriptor.capability_tier;
+        let mut cfg = self.turn_config_on(spec.step_tag, descriptor);
         cfg.max_iterations = Some(spec.max_iterations);
         cfg.force_final_tool = spec.force_final_tool;
+        cfg.end_turn_when = spec.end_turn_when;
         cfg.deep_research = spec.deep_research;
         if let Some(dir) = spec.workdir {
             cfg.workdir = Some(dir);
+        }
+        if let Some(root) = spec.write_root.filter(|r| !r.trim().is_empty()) {
+            cfg.job_scope = Some(Arc::new(JobTurnScope {
+                write_root: Some(root),
+                ..JobTurnScope::default()
+            }));
         }
         if spec.thinking == Some(false) {
             cfg.thinking_enabled = false;
         }
         let base = match spec.tools {
             TurnTools::Profile if spec.extra_tools.is_empty() => None,
-            TurnTools::Profile => Some(self.offered(None)),
-            TurnTools::Only(names) => Some(self.offered(Some(names))),
+            TurnTools::Profile => Some(self.offered(tier, None)),
+            TurnTools::Only(names) => Some(self.offered(tier, Some(names))),
             TurnTools::None => Some(Vec::new()),
         };
         cfg.override_tools = base.map(|mut defs| {

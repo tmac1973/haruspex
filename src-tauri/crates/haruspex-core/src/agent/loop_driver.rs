@@ -221,6 +221,8 @@ pub async fn run_agent_loop(
     let mut final_answer = String::new();
     let mut stop_reason: Option<String> = None;
     let mut tool_steps = Vec::new();
+    // `end_turn_when` ended the turn: no forced final tool, no wrap-up.
+    let mut ended_by_caller = false;
 
     let exec_ctx = ToolExecContext {
         session_id: config.session_id.clone(),
@@ -350,6 +352,12 @@ pub async fn run_agent_loop(
 
                 if force_final_tool_already_called(&config, &messages) {
                     break;
+                }
+                if let Some(end) = &config.end_turn_when {
+                    if end.ends_after(&calls).await {
+                        ended_by_caller = true;
+                        break;
+                    }
                 }
 
                 if let Some(stuck) = stuckness.stuck_event().cloned() {
@@ -502,7 +510,9 @@ pub async fn run_agent_loop(
     }
 
     // If `force_final_tool` is configured and wasn't called yet, force it now (preserving `tools`).
-    if let Some(target_tool) = config.force_final_tool.as_deref() {
+    if ended_by_caller {
+        // The caller decided the turn is done; its words are in `messages`.
+    } else if let Some(target_tool) = config.force_final_tool.as_deref() {
         if !force_final_tool_already_called(&config, &messages) {
             let offered_tools = build_offered_tools(
                 &config,

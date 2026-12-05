@@ -12,9 +12,15 @@
 //! idle browser holds hundreds of MB.
 //!
 //! The tool is offered only when a browser is found. Without one, a call
-//! says the window or a browser is needed.
+//! says the window or a browser is needed. Settings → Code → Helpers → 3D
+//! is the core's to apply (`settings_gates::code_helpers_switched_off`): a
+//! Code turn gets the tool while it is on, a job whenever its list names it.
+//!
+//! The 3D models job's judge runs on the same page ([`judge`]), and keeps
+//! its browser for the run.
 
 mod chrome;
+pub(crate) mod judge;
 pub(crate) mod server;
 
 use std::path::PathBuf;
@@ -94,19 +100,7 @@ impl HelperAssets for AppAssets {
     }
 }
 
-/// `check_3d` for turns with no window.
-/// The 3D helper's id in Settings → Code → Helpers (`src/lib/helpers/three/helper.ts`).
-const HELPER_ID: &str = "3d";
-
-/// Whether Settings → Code → Helpers has the 3D helper on (`helperOn`): off
-/// unless the user switched it on, as the window offers it.
-fn helper_on(code_helpers: Option<&Value>) -> bool {
-    code_helpers
-        .and_then(|helpers| helpers.get(HELPER_ID))
-        .and_then(Value::as_bool)
-        == Some(true)
-}
-
+/// `check_3d` for turns with no window, and the models job's judge.
 pub struct HeadlessCheck3d {
     db: Database,
     assets: Arc<dyn HelperAssets>,
@@ -139,11 +133,10 @@ impl HeadlessCheck3d {
         browser
     }
 
-    /// The schema, while a browser is there to run it.
+    /// The schema, while a browser is there to run it. Which turns get it
+    /// is the core's to say (see the module's doc).
     pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
-        if !helper_on(crate::host_tools::media::setting(&self.db, "codeHelpers").as_ref())
-            || self.browser().is_none()
-        {
+        if self.browser().is_none() {
             return Vec::new();
         }
         vec![definition()]
@@ -246,8 +239,8 @@ fn cancelled() -> ToolOutput {
     ToolOutput::err("Error: check_3d was stopped.")
 }
 
-/// Open the page, wait for it to be ready and make the call.
-async fn drive(page: &mut dyn Page, url: &str, args: &Value, cwd: &str) -> Result<Value, String> {
+/// Open the page and wait for it to be ready.
+pub(crate) async fn open_ready(page: &mut dyn Page, url: &str) -> Result<(), String> {
     page.open(url).await?;
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
@@ -255,13 +248,18 @@ async fn drive(page: &mut dyn Page, url: &str, args: &Value, cwd: &str) -> Resul
             .evaluate("window.__hxCheck3dReady === true", Duration::from_secs(5))
             .await;
         if matches!(ready, Ok(Value::Bool(true))) {
-            break;
+            return Ok(());
         }
         if Instant::now() >= deadline {
             return Err("the 3D page did not start in the headless browser.".into());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Open the page, wait for it to be ready and make the call.
+async fn drive(page: &mut dyn Page, url: &str, args: &Value, cwd: &str) -> Result<Value, String> {
+    open_ready(page, url).await?;
     let opts = json!({ "cwd": cwd, "canSee": CAN_SEE });
     let expression = format!("window.__hxCheck3d({args}, {opts})");
     page.evaluate(&expression, CALL_TIMEOUT).await
@@ -589,13 +587,5 @@ mod tests {
                 .unwrap();
             std::fs::write(path, png).unwrap();
         }
-    }
-
-    #[test]
-    fn it_is_offered_only_while_settings_has_the_3d_helper_on() {
-        assert!(!helper_on(None));
-        assert!(!helper_on(Some(&serde_json::json!({}))));
-        assert!(!helper_on(Some(&serde_json::json!({ "3d": false }))));
-        assert!(helper_on(Some(&serde_json::json!({ "3d": true }))));
     }
 }

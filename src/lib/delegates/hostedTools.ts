@@ -36,9 +36,11 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  *   them. `core://external-tool-request` carries no call id, and the context
  *   a core Code turn registers (`stores/code/coreDriver.ts`) has no sub-agent
  *   callbacks. Hosting it takes both, plus the step the card is drawn on.
- * - `draw_texture` is a job's tool (category `'job'`), pinned in by the 3D
- *   models job's allowlist. No Chat or Code turn offers it on either path;
- *   the job's own pipeline has to.
+ *
+ * Nor is `draw_texture`, a job's tool (category `'job'`) pinned in by the 3D
+ * models job's allowlist: core has its own (`tools/native/draw_texture.rs`,
+ * family `job`), which needs no window, so a core job turn that names it runs
+ * that one whether a window is open or not.
  */
 export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
 	// Code helpers and handoffs: a render, a preview window, another tab.

@@ -4,6 +4,7 @@ pub mod boundary;
 pub mod camera;
 pub mod code_search;
 pub mod docs;
+pub mod draw_texture;
 pub mod email;
 pub mod feedback;
 pub mod fs;
@@ -94,6 +95,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(fs_extra::FsDeleteTool));
     reg.register_native(Arc::new(fs_extra::FsMoveTool));
     reg.register_native(Arc::new(fs_extra::FsReadImageTool));
+    reg.register_native(Arc::new(draw_texture::DrawTextureTool));
     reg.register_native(Arc::new(code_search::CodeGrepTool));
     reg.register_native(Arc::new(code_search::CodeGlobTool));
     reg.register_native(Arc::new(code_search::SearchCodeTool));

@@ -176,6 +176,10 @@ pub struct UserQuestionRequest {
     /// cannot be answered from words ("approve this style").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<QuestionImage>,
+    /// Longer markdown shown under the question (a model's open problems),
+    /// for what one short sentence cannot hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
 }
 
 /// One option's description and mark (`UserQuestionOption`).
