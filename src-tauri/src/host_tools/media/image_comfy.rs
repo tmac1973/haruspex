@@ -8,23 +8,30 @@
 //! `/view`. A stop takes the prompt off the queue, or interrupts it when it is
 //! ours that is running; it never touches another client's job.
 //!
+//! An edit (`args.edit`) runs the family's edit workflow the same way, once
+//! each picture is uploaded to the server's input folder
+//! (`POST /upload/image`) under a name of its own. Whether the server has the
+//! nodes that workflow needs is asked when an edit is made, so
+//! [`capabilities_of`] stays an answer from the workflows alone. Masked edits
+//! and inpaint stay in the window: the request has no mask.
+//!
 //! The window also follows progress over a WebSocket; nobody watches here,
 //! so this only polls.
 
 use std::time::Duration;
 
 use haruspex_core::inference::CancellationToken;
-use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind};
+use haruspex_core::job_images::{EditPicture, ImageCapabilities, ImageErrorKind};
 use serde_json::{json, Value};
 
 use super::comfy_graph::{
-    build_graph_with, custom_template, family_of, model_problem, needs_companions, read_history,
-    resolve_companions, select_template, template_problem, templates_for, Choice, ComfyLister,
-    Draw, Family, OutputImage, Template,
+    build_graph_with, custom_template, family_of, max_edit_images, model_problem, needs_companions,
+    read_history, resolve_companions, select_edit_template, select_template, server_edits,
+    template_problem, templates_for, Choice, ComfyLister, Draw, Family, OutputImage, Template,
 };
 use super::image::{seen_notes, Drawn, Entry, Env, ImageArgs, Made, Miss, Resolved, SECTION};
 use super::music::Server;
-use crate::comfy::{ComfyCall, ComfyError};
+use crate::comfy::{ComfyCall, ComfyError, FilePart, FormShape};
 
 /// The image backend this module speaks to.
 pub const COMFYUI: &str = "comfyui";
@@ -33,6 +40,15 @@ pub const COMFYUI: &str = "comfyui";
 const HTTP_TIMEOUT_MS: u64 = 120_000;
 /// How long a picture may take, queue included (`GENERATION_TIMEOUT_MS`).
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Where a picture for `LoadImage` goes (`uploadImage`).
+const UPLOAD_ROUTE: &str = "/upload/image";
+
+/// An edit asked of a model with no edit workflow (`templateFor`).
+const NO_EDIT_WORKFLOW: &str = "This model can't edit pictures here — choose Qwen-Image-2.1, FLUX.2 klein 4B or Qwen-Image-Edit-2511 in Settings → Image generation.";
+
+/// A picture the edit made has no alpha; said when one was asked for.
+const EDIT_IS_OPAQUE: &str = "An edit cannot make transparent images, so the background is solid.";
 
 /// One call to the server, with its key.
 pub(super) fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
@@ -242,6 +258,74 @@ async fn run(
     .await
 }
 
+/// Upload one of an edit's pictures into the server's input folder, under a
+/// name of its own so two edits at once can't swap pictures; what
+/// `LoadImage` takes (`uploadImage`). `overwrite`, so that name is kept.
+async fn upload(
+    server: &Server,
+    picture: &EditPicture,
+    cancel: &CancellationToken,
+) -> Result<String, Miss> {
+    let name = format!("haruspex-edit-{}.png", uuid::Uuid::new_v4());
+    let parts = vec![FilePart {
+        field: "image".to_string(),
+        filename: name,
+        bytes: picture.bytes.clone(),
+    }];
+    let mut c = call(
+        server,
+        "POST",
+        UPLOAD_ROUTE,
+        Some(json!({ "overwrite": "true" })),
+    );
+    let id = uuid::Uuid::new_v4().to_string();
+    c.id = Some(id.clone());
+    let answer = tokio::select! {
+        _ = cancel.cancelled() => {
+            crate::comfy::comfy_cancel(id);
+            return Err(Miss::stop("Cancelled."));
+        }
+        out = crate::comfy::upload_json(c, crate::comfy::COMFYUI, parts, FormShape::Fields) => {
+            out.map_err(|e| miss_of(e, UPLOAD_ROUTE))?
+        }
+    };
+    let text = |key: &str| answer.get(key).and_then(Value::as_str).unwrap_or("");
+    match (text("name"), text("subfolder")) {
+        ("", _) => Err(Miss::stop(
+            "The image backend did not say where it put the picture.",
+        )),
+        (name, "") => Ok(name.to_string()),
+        (name, sub) => Ok(format!("{sub}/{name}")),
+    }
+}
+
+/// The edit workflow for `pictures` pictures with `family`, or why this
+/// entry can't edit them. Each reason passes the model over, before anything
+/// is uploaded: no edit workflow (`templateFor`), more pictures than the
+/// family combines (`MAX_EDIT_IMAGES`), or a server without the nodes the
+/// workflow needs (`serverEdits`).
+async fn edit_template<'a>(
+    entry: &Entry,
+    server: &Server,
+    family: Family,
+    templates: &'a [Template],
+    pictures: usize,
+) -> Result<&'a Template, Miss> {
+    let unconfigured = |message: String| Miss::pass(message).of_kind(ImageErrorKind::Unconfigured);
+    let template = select_edit_template(templates)
+        .ok_or_else(|| unconfigured(NO_EDIT_WORKFLOW.to_string()))?;
+    if u32::try_from(pictures).map_or(true, |n| n > max_edit_images(family)) {
+        return Err(unconfigured(format!(
+            "{} can't combine {pictures} pictures in one edit.",
+            entry.name
+        )));
+    }
+    if !server_edits(&Lister(server), family).await {
+        return Err(unconfigured(format!("{} can't edit pictures.", entry.name)));
+    }
+    Ok(template)
+}
+
 /// "ComfyUI at asmodean:8188" (`imageServedBy`).
 fn served_by(server: &Server) -> String {
     let host = server.host();
@@ -253,13 +337,16 @@ fn served_by(server: &Server) -> String {
 }
 
 /// What `entry` can do, from its workflows (`capabilitiesOf`): LoRAs only
-/// where a workflow has slots for them. Editing and upscaling, which ask the
-/// server, are not here: a job does neither. Nothing, when its workflow
-/// can't be read.
+/// where a workflow has slots for them, and edits where the family has an
+/// edit workflow, of as many pictures as it combines. The window also asks
+/// the server whether it has the nodes an edit needs; here that is asked
+/// when an edit is made, which passes the model over when it can't. Upscaling
+/// is not here: a job does none. Nothing, when its workflow can't be read.
 pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
     let Ok(templates) = active_templates(entry) else {
         return ImageCapabilities::default();
     };
+    let edit = templates.iter().any(Template::supports_edit);
     let slots = templates
         .iter()
         .map(Template::lora_slots)
@@ -271,7 +358,12 @@ pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
         seamless_tiling: templates.iter().any(Template::supports_seamless),
         loras: slots > 0,
         max_loras: slots,
-        ..ImageCapabilities::default()
+        edit,
+        max_edit_images: if edit {
+            max_edit_images(family_of(entry.model.trim()))
+        } else {
+            0
+        },
     }
 }
 
@@ -292,7 +384,9 @@ pub async fn draw_on(
 
 /// [`draw_on`], with what it resolved (`prepare`): the checkpoint the
 /// request names or the entry's, the request's sampler or the workflow's,
-/// and as many of its LoRAs as the workflow has slots for.
+/// and as many of its LoRAs as the workflow has slots for. With pictures in
+/// `args.edit` it edits them with the family's edit workflow, which a
+/// drawing never gets; the result is sized from the first picture.
 pub async fn draw_drawn(
     entry: &Entry,
     server: &Server,
@@ -311,17 +405,29 @@ pub async fn draw_drawn(
     let templates = active_templates_in(entry, family).map_err(Miss::pass)?;
 
     let mut notes = Vec::new();
-    let can_be_transparent = templates.iter().any(Template::supports_transparent);
-    let transparent = args.transparent && can_be_transparent;
-    if args.transparent && !transparent {
-        notes.push(
-            "This model cannot make transparent images, so the background is solid.".to_string(),
-        );
-    }
-    let template = select_template(&templates, transparent, args.seamless).ok_or_else(|| {
-        Miss::pass(format!("No workflow draws with this model — {SECTION}."))
-            .of_kind(ImageErrorKind::Unconfigured)
-    })?;
+    let editing = !args.edit.is_empty();
+    let (template, transparent) = if editing {
+        if args.transparent {
+            notes.push(EDIT_IS_OPAQUE.to_string());
+        }
+        let template = edit_template(entry, server, family, &templates, args.edit.len()).await?;
+        (template, false)
+    } else {
+        let can_be_transparent = templates.iter().any(Template::supports_transparent);
+        let transparent = args.transparent && can_be_transparent;
+        if args.transparent && !transparent {
+            notes.push(
+                "This model cannot make transparent images, so the background is solid."
+                    .to_string(),
+            );
+        }
+        let template =
+            select_template(&templates, transparent, args.seamless).ok_or_else(|| {
+                Miss::pass(format!("No workflow draws with this model — {SECTION}."))
+                    .of_kind(ImageErrorKind::Unconfigured)
+            })?;
+        (template, transparent)
+    };
     let sampler = args
         .sampler
         .clone()
@@ -336,6 +442,10 @@ pub async fn draw_drawn(
     } else {
         None
     };
+    let mut pictures = Vec::with_capacity(args.edit.len());
+    for picture in &args.edit {
+        pictures.push(upload(server, picture, cancel).await?);
+    }
     // Unique per request, so two at once aren't confused in /history.
     let client_id = uuid::Uuid::new_v4().to_string();
     let draw = Draw {
@@ -345,6 +455,7 @@ pub async fn draw_drawn(
         width: args.width,
         height: args.height,
         transparent,
+        pictures: &pictures,
     };
     let choice = Choice {
         sampler: Some(&sampler),
@@ -396,6 +507,7 @@ pub async fn draw_drawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Bytes;
     use axum::extract::{Path, Query, State};
     use axum::routing::{get, post};
     use axum::{Json, Router};
@@ -412,24 +524,54 @@ mod tests {
         deleted: Vec<Value>,
         running: bool,
         fail: Option<Value>,
+        /// Each upload's multipart body, as text.
+        uploads: Vec<String>,
+        /// A ComfyUI from before the edit nodes: Qwen-Image-2.1's encoder
+        /// takes no pictures, and there is no `ReferenceLatent`.
+        old: bool,
     }
 
     type Shared = Arc<Mutex<Seen>>;
 
     /// A Ming-Image 0.2 model, with its encoder and VAE on the mock server.
     const MING: &str = "ming_image_0.2_design_int8_convrot.safetensors";
+    /// Qwen-Image-2.1 and FLUX.2 klein 4B, each with its files there too.
+    const QWEN21: &str = "qwen_image_2.1_int8_convrot.safetensors";
+    const KLEIN: &str = "flux-2-klein-4b-fp8.safetensors";
 
     fn png() -> Vec<u8> {
         haruspex_core::image_ops::ops::image_clear_canvas(8, 8).unwrap()
     }
 
-    fn object_info(node: &str) -> Value {
+    fn object_info(node: &str, old: bool) -> Value {
+        match (node, old) {
+            ("TextEncodeQwenImage21", true) => {
+                return json!({ node: { "input": { "required": { "clip": ["CLIP"] } } } })
+            }
+            ("TextEncodeQwenImage21", false) => {
+                return json!({ node: { "input": { "required": { "clip": ["CLIP"] },
+                    "optional": { "vae": ["VAE"], "images": ["AUTOGROW"] } } } })
+            }
+            ("ReferenceLatent", true) => return json!({}),
+            ("ReferenceLatent", false) => {
+                return json!({ node: { "input": { "required": { "conditioning": ["CONDITIONING"] } } } })
+            }
+            _ => {}
+        }
         // Each loader lists the files the tests' models need.
         let names: Vec<&str> = match node {
-            "UNETLoader" => vec![MING],
+            "UNETLoader" => vec![MING, QWEN21, KLEIN],
             "CheckpointLoaderSimple" => vec!["sd15.safetensors"],
-            "CLIPLoader" => vec!["ming_image_0.2_ling_mini_2.0_w4a8.safetensors"],
-            "VAELoader" => vec!["ming_image_vae_bf16.safetensors"],
+            "CLIPLoader" => vec![
+                "ming_image_0.2_ling_mini_2.0_w4a8.safetensors",
+                "qwen3vl_8b_int8_convrot.safetensors",
+                "qwen_3_4b.safetensors",
+            ],
+            "VAELoader" => vec![
+                "ming_image_vae_bf16.safetensors",
+                "qwen_image_2.1_vae_bf16.safetensors",
+                "flux2-vae.safetensors",
+            ],
             _ => vec![],
         };
         let input = match node {
@@ -450,7 +592,27 @@ mod tests {
             )
             .route(
                 "/object_info/{node}",
-                get(|Path(node): Path<String>| async move { Json(object_info(&node)) }),
+                get(
+                    |State(seen): State<Shared>, Path(node): Path<String>| async move {
+                        let old = seen.lock().unwrap().old;
+                        Json(object_info(&node, old))
+                    },
+                ),
+            )
+            .route(
+                "/upload/image",
+                post(|State(seen): State<Shared>, body: Bytes| async move {
+                    let text = String::from_utf8_lossy(&body).into_owned();
+                    let name = text
+                        .split("filename=\"")
+                        .nth(1)
+                        .and_then(|rest| rest.split('"').next())
+                        .unwrap_or("")
+                        .to_string();
+                    assert!(text.contains("name=\"overwrite\"\r\n\r\ntrue"), "{text}");
+                    seen.lock().unwrap().uploads.push(text);
+                    Json(json!({ "name": name, "subfolder": "edits", "type": "input" }))
+                }),
             )
             .route(
                 "/prompt",
@@ -824,11 +986,193 @@ mod tests {
         assert_eq!(graph["1"]["inputs"]["ckpt_name"], "sd15.safetensors");
     }
 
+    /// `args` asking to edit `n` small pictures, each with its own bytes.
+    fn edit_args(n: usize) -> ImageArgs {
+        ImageArgs {
+            prompt: "make it night".into(),
+            edit: (0..n)
+                .map(|i| EditPicture {
+                    name: format!("p{i}.png"),
+                    bytes: format!("PNG picture {i}").into_bytes(),
+                })
+                .collect(),
+            ..args(false)
+        }
+    }
+
+    /// Edit with `model` on a mock server (`old`: before the edit nodes);
+    /// what the server saw, and the result.
+    async fn edit_on(model: &str, old: bool, job: &ImageArgs) -> (Shared, Result<Drawn, Miss>) {
+        let seen: Shared = Arc::new(Mutex::new(Seen {
+            old,
+            ..Seen::default()
+        }));
+        let server = Server {
+            base_url: server(seen.clone()).await,
+            api_key: String::new(),
+        };
+        let out = draw_drawn(
+            &entry(model),
+            &server,
+            job,
+            7,
+            &CancellationToken::new(),
+            &env(),
+        )
+        .await;
+        (seen, out)
+    }
+
+    #[tokio::test]
+    async fn an_edit_uploads_each_picture_and_binds_it_into_the_workflow() {
+        let (seen, out) = edit_on(QWEN21, false, &edit_args(2)).await;
+        let drawn = out.unwrap();
+        let s = seen.lock().unwrap();
+        assert_eq!(s.uploads.len(), 2);
+        let names: Vec<String> = s
+            .uploads
+            .iter()
+            .map(|u| {
+                assert!(
+                    u.contains("name=\"image\"; filename=\"haruspex-edit-"),
+                    "{u}"
+                );
+                u.split("filename=\"")
+                    .nth(1)
+                    .unwrap()
+                    .split('"')
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
+        assert_ne!(names[0], names[1], "each under a name of its own");
+        assert!(s.uploads[0].contains("PNG picture 0") && s.uploads[1].contains("PNG picture 1"));
+        let graph = &s.prompts[0]["prompt"];
+        assert_eq!(graph["4"]["class_type"], "TextEncodeQwenImage21");
+        assert_eq!(
+            graph["4"]["inputs"]["images.image_2"],
+            json!(["edit_image_2", 0])
+        );
+        // The name the server gave, in the folder it put it in.
+        assert_eq!(
+            graph["edit_image_1"]["inputs"]["image"],
+            format!("edits/{}", names[0])
+        );
+        assert_eq!(graph["4"]["inputs"]["prompt"], "make it night");
+        assert_eq!(graph["7"]["inputs"]["seed"], 7);
+        assert_eq!(graph["7"]["inputs"]["latent_image"], json!(["4", 2]));
+        assert_eq!(
+            graph["2"]["inputs"]["clip_name"],
+            "qwen3vl_8b_int8_convrot.safetensors"
+        );
+        assert_eq!(drawn.made.bytes, png());
+        assert_eq!(drawn.made.model, QWEN21);
+        assert!(drawn
+            .made
+            .notes
+            .iter()
+            .any(|n| n == super::super::image::NON_COMMERCIAL));
+    }
+
+    #[tokio::test]
+    async fn a_klein_edit_takes_four_pictures_and_passes_five_over() {
+        let (seen, out) = edit_on(KLEIN, false, &edit_args(4)).await;
+        out.unwrap();
+        {
+            let s = seen.lock().unwrap();
+            assert_eq!(s.uploads.len(), 4);
+            let graph = &s.prompts[0]["prompt"];
+            assert_eq!(
+                graph["11"]["inputs"]["positive"],
+                json!(["edit_positive_4", 0])
+            );
+            assert_eq!(
+                graph["edit_scale_1"]["class_type"],
+                "ImageScaleToTotalPixels"
+            );
+        }
+
+        let (seen, out) = edit_on(KLEIN, false, &edit_args(5)).await;
+        let miss = out.unwrap_err();
+        assert!(miss.pass_over);
+        assert_eq!(miss.kind, ImageErrorKind::Unconfigured);
+        assert_eq!(miss.message, "Ming can't combine 5 pictures in one edit.");
+        let s = seen.lock().unwrap();
+        assert!(s.uploads.is_empty() && s.prompts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_family_or_a_server_that_cannot_edit_is_passed_over_before_uploading() {
+        // Ming has no edit workflow.
+        let (seen, out) = edit_on(MING, false, &edit_args(1)).await;
+        let miss = out.unwrap_err();
+        assert!(miss.pass_over);
+        assert_eq!(miss.kind, ImageErrorKind::Unconfigured);
+        assert_eq!(miss.message, NO_EDIT_WORKFLOW);
+        assert!(seen.lock().unwrap().uploads.is_empty());
+
+        // A ComfyUI from before the edit nodes draws with these but can't edit.
+        for model in [QWEN21, KLEIN] {
+            let (seen, out) = edit_on(model, true, &edit_args(1)).await;
+            let miss = out.unwrap_err();
+            assert!(miss.pass_over, "{model}");
+            assert_eq!(miss.kind, ImageErrorKind::Unconfigured);
+            assert_eq!(miss.message, "Ming can't edit pictures.");
+            let s = seen.lock().unwrap();
+            assert!(s.uploads.is_empty() && s.prompts.is_empty(), "{model}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_drawing_never_runs_an_edit_workflow() {
+        for model in [QWEN21, KLEIN] {
+            for transparent in [false, true] {
+                let (seen, out) = edit_on(model, false, &args(transparent)).await;
+                out.unwrap();
+                let s = seen.lock().unwrap();
+                assert!(s.uploads.is_empty());
+                let text = serde_json::to_string(&s.prompts[0]["prompt"]).unwrap();
+                assert!(
+                    !text.contains("edit_image") && !text.contains("LoadImage"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_transparent_edit_says_its_background_is_solid() {
+        let job = ImageArgs {
+            transparent: true,
+            ..edit_args(1)
+        };
+        let (seen, out) = edit_on(QWEN21, false, &job).await;
+        let drawn = out.unwrap();
+        assert!(drawn.made.notes.iter().any(|n| n == EDIT_IS_OPAQUE));
+        // The plain edit graph: no alpha wrapper on the prompt.
+        let s = seen.lock().unwrap();
+        assert_eq!(
+            s.prompts[0]["prompt"]["4"]["inputs"]["prompt"],
+            "make it night"
+        );
+    }
+
     #[test]
     fn capabilities_come_from_the_workflows() {
         let sd = capabilities_of(&entry("sd15.safetensors"));
         assert_eq!((sd.transparency, sd.seamless_tiling), (false, true));
         assert_eq!((sd.loras, sd.max_loras), (true, 2));
+        assert_eq!((sd.edit, sd.max_edit_images), (false, 0));
+        let edits = |model: &str| {
+            let caps = capabilities_of(&entry(model));
+            (caps.edit, caps.max_edit_images)
+        };
+        assert_eq!(edits(MING), (false, 0));
+        assert_eq!(edits(QWEN21), (true, 3));
+        assert_eq!(edits("qwen_image_2.1_turbo_int8.safetensors"), (true, 3));
+        assert_eq!(edits(KLEIN), (true, 4));
+        assert_eq!(edits("qwen_image_edit_2511_int8.safetensors"), (true, 3));
         // A half-set custom workflow can't be read: nothing.
         let half = Entry {
             workflow_path: "/tmp/wf.json".into(),
