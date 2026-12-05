@@ -91,6 +91,7 @@ pub struct HaruspexCore {
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
     job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
+    job_video: Arc<RwLock<Option<Arc<dyn crate::job_video::JobVideoHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
 }
 
@@ -144,6 +145,7 @@ impl HaruspexCore {
             job_worktrees: Arc::new(RwLock::new(None)),
             notifier: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
+            job_video: Arc::new(RwLock::new(None)),
             model_judges: Arc::new(RwLock::new(None)),
         }
     }
@@ -226,6 +228,18 @@ impl HaruspexCore {
     /// The host's image models; `None` in a core with no host for them.
     pub fn job_images(&self) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
         self.job_images.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's video models, for a job that makes clips.
+    pub fn set_job_video(&self, host: Arc<dyn crate::job_video::JobVideoHost>) {
+        if let Ok(mut guard) = self.job_video.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// The host's video models; `None` in a core with no host for them.
+    pub fn job_video(&self) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
+        self.job_video.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's judge of 3D models, for the models job.
