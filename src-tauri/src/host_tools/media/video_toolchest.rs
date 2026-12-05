@@ -955,7 +955,7 @@ mod tests {
     use axum::http::StatusCode;
     use haruspex_core::job_video::ContinueFrom;
 
-    use super::fake::{caches, deleted, done, entry, serve, Fake};
+    use super::fake::{caches, deleted, done, entry, serve, Caches, Fake};
     use super::*;
     use crate::host_tools::media::video::Owner;
 
@@ -1405,6 +1405,74 @@ mod tests {
         assert_eq!(made.model, "ti2v");
     }
 
+    /// The live tests' setup: the server in `HARUSPEX_VIDEO_TOOLCHEST`
+    /// (compute2 by default), the instance in `HARUSPEX_VIDEO_TOOLCHEST_MODEL`
+    /// (`default` when unset), and caches that poll as the app does.
+    async fn live_setup(default: &str) -> (Entry, VideoCaps, Caches) {
+        let base = std::env::var("HARUSPEX_VIDEO_TOOLCHEST")
+            .unwrap_or_else(|_| "http://compute2:3000".to_string());
+        let model =
+            std::env::var("HARUSPEX_VIDEO_TOOLCHEST_MODEL").unwrap_or_else(|_| default.to_string());
+        let mut live = entry(&model, &base, &model);
+        live.api_key = std::env::var("HARUSPEX_VIDEO_TOOLCHEST_KEY").unwrap_or_default();
+        let caps = capabilities(&live, &CancellationToken::new())
+            .await
+            .unwrap();
+        let mut c = caches();
+        c.env.poll = super::super::video::POLL;
+        (live, caps, c)
+    }
+
+    /// A one-second request at the instance's default size.
+    fn live_request(caps: &VideoCaps, model: &str, prompt: &str) -> VideoRequest {
+        let fit = haruspex_core::job_video::fit_clip(
+            &caps.limits,
+            model,
+            Some(1.0),
+            false,
+            caps.frame_step,
+        );
+        VideoRequest {
+            title: "Live".into(),
+            prompt: prompt.into(),
+            width: fit.width,
+            height: fit.height,
+            frames: fit.frames,
+            fps: fit.fps,
+            seed: 7,
+            ..VideoRequest::default()
+        }
+    }
+
+    /// Prints each change of progress, not every poll.
+    fn live_listener() -> impl Fn(VideoUpdate) + Send + Sync {
+        let last = Mutex::new(String::new());
+        move |u: VideoUpdate| {
+            let line = format!("{u:?}");
+            let mut last = last.lock().unwrap();
+            if *last != line {
+                eprintln!("{line}");
+                *last = line;
+            }
+        }
+    }
+
+    /// Copies a clip to `HARUSPEX_LIVE_OUT`, when set: the cache is a temp
+    /// folder.
+    fn keep_live(c: &Caches, made: &VideoResult) {
+        let Ok(out) = std::env::var("HARUSPEX_LIVE_OUT") else {
+            return;
+        };
+        std::fs::create_dir_all(&out).unwrap();
+        for file in std::fs::read_dir(&c.env.audio_dir).unwrap().flatten() {
+            if file.file_name().to_string_lossy().starts_with(&made.hash) {
+                let to = std::path::Path::new(&out).join(file.file_name());
+                std::fs::copy(file.path(), &to).unwrap();
+                eprintln!("kept {}", to.display());
+            }
+        }
+    }
+
     /// One second of clip on a real server, at the instance's default size:
     /// `HARUSPEX_VIDEO_TOOLCHEST=http://host:3000 cargo test -- --ignored
     /// live_toolchest_clip` (`HARUSPEX_VIDEO_TOOLCHEST_MODEL` names the
@@ -1412,38 +1480,69 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn live_toolchest_clip() {
-        let base = std::env::var("HARUSPEX_VIDEO_TOOLCHEST")
-            .unwrap_or_else(|_| "http://compute2:3000".to_string());
-        let model =
-            std::env::var("HARUSPEX_VIDEO_TOOLCHEST_MODEL").unwrap_or_else(|_| "ti2v".to_string());
-        let mut wan = entry(&model, &base, &model);
-        wan.api_key = std::env::var("HARUSPEX_VIDEO_TOOLCHEST_KEY").unwrap_or_default();
-        let cancel = CancellationToken::new();
-        let caps = capabilities(&wan, &cancel).await.unwrap();
-        let fit = haruspex_core::job_video::fit_clip(
-            &caps.limits,
-            &model,
-            Some(1.0),
-            false,
-            caps.frame_step,
+        let (live, caps, c) = live_setup("ti2v").await;
+        let req = live_request(
+            &caps,
+            &live.model,
+            "a red fox trots through fresh snow, side view",
         );
-        let c = caches();
-        let req = VideoRequest {
-            title: "Live".into(),
-            prompt: "a red fox trots through fresh snow, side view".into(),
-            width: fit.width,
-            height: fit.height,
-            frames: fit.frames,
-            fps: fit.fps,
-            seed: 7,
-            ..VideoRequest::default()
-        };
-        let on = |u: VideoUpdate| eprintln!("{u:?}");
+        let (on, cancel) = (live_listener(), CancellationToken::new());
         let started = std::time::Instant::now();
-        let (made, _) = generate(&wan, &req, run_with(&c.owner, &on, &cancel, &c.env))
+        let (made, _) = generate(&live, &req, run_with(&c.owner, &on, &cancel, &c.env))
             .await
             .unwrap();
         eprintln!("{made:?} in {:?}", started.elapsed());
         assert!(!made.hash.is_empty());
+        keep_live(&c, &made);
+    }
+
+    /// A kept clip continued on a real server, then let go of:
+    /// `live_toolchest_continue`, set up as `live_toolchest_clip` (`ltx25`
+    /// by default; the instance must advertise `continue`).
+    #[tokio::test]
+    #[ignore]
+    async fn live_toolchest_continue() {
+        let (live, caps, c) = live_setup("ltx25").await;
+        let overlap = caps
+            .continues
+            .clone()
+            .expect("the instance can't continue a clip");
+        let (on, cancel) = (live_listener(), CancellationToken::new());
+        let first = VideoRequest {
+            keep: true,
+            ..live_request(
+                &caps,
+                &live.model,
+                "a red fox trots through fresh snow, side view",
+            )
+        };
+        let (made, handle) = generate(&live, &first, run_with(&c.owner, &on, &cancel, &c.env))
+            .await
+            .unwrap();
+        eprintln!("{made:?}");
+        assert!(made.kept);
+        keep_live(&c, &made);
+        let handle = handle.unwrap();
+        let next = VideoRequest {
+            continue_from: Some(ContinueFrom {
+                job_id: handle.id.clone(),
+                overlap_frames: overlap.overlap_frames,
+            }),
+            ..live_request(&caps, &live.model, "the fox stops and looks at the camera")
+        };
+        // A continuation's frames count the overlap it holds, as the
+        // sequence planner asks: a second more of clip.
+        let next = VideoRequest {
+            frames: next.frames + overlap.overlap_frames - 1,
+            ..next
+        };
+        let (more, _) = generate(&live, &next, run_with(&c.owner, &on, &cancel, &c.env))
+            .await
+            .unwrap();
+        eprintln!("{more:?}");
+        assert!(more.continued);
+        assert!(more.frames < next.frames, "the new part alone");
+        keep_live(&c, &more);
+        release(&handle, &live.api_key).await;
     }
 }
