@@ -10,7 +10,7 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
 import { CoreTurnStream, type CoreRoundText } from '#lib/stores/chat/coreStream.ts';
@@ -299,6 +299,23 @@ export interface AwaitCoreTurnOptions {
 	onStep?: (label: string | null) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice?: (detail: string) => void;
+	/**
+	 * The turn ended: why core stopped it (`agentStopReason` reads it), or
+	 * null when the model finished on its own.
+	 */
+	onComplete?: (stopReason: string | null) => void;
+}
+
+/**
+ * What a core turn's stop reason means to a view: the step limit, an early
+ * stop (stuck, or a tool call the server kept refusing), or null when the
+ * model finished on its own.
+ */
+export function agentStopReason(core: string | null | undefined): AgentStopReason | null {
+	if (!core) return null;
+	if (core === 'max_iterations') return 'max_iterations';
+	if (core.startsWith('stuck') || core.startsWith('tool_call_rejected')) return 'forced_stop';
+	return null;
 }
 
 function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): CoreToolStepUpdate {
@@ -355,7 +372,10 @@ function applyStreamEvent(
 		opts.onContextNotice?.(event.detail);
 		return null;
 	}
-	if (event.type === 'turnComplete') return 'done';
+	if (event.type === 'turnComplete') {
+		opts.onComplete?.(event.stop_reason ?? null);
+		return 'done';
+	}
 	if (event.type === 'turnError') return event.message;
 	return null;
 }

@@ -67,6 +67,9 @@ const project = vi.hoisted(() => ({
 	shellProject: vi.fn<(cwd: string | null) => Promise<{ root: string | null; agentsMd: unknown }>>(
 		async () => ({ root: null, agentsMd: null })
 	),
+	knownShellProject: vi.fn<
+		(cwd: string | null) => Promise<{ root: string | null; agentsMd: unknown }>
+	>(async () => ({ root: null, agentsMd: null })),
 	setRepoTrusted: vi.fn()
 }));
 vi.mock('#lib/skills/project.ts', () => project);
@@ -828,7 +831,12 @@ describe('ShellSession mid-turn checkpoints', () => {
 			steering: { text: 'check journalctl instead', images: [] }
 		});
 		expect(s.checkpoint).toBeNull();
-		expect(s.messages.at(-1)).toEqual({ role: 'assistant', content: 'fixed' });
+		// What the user said at the checkpoint stays in the thread, before the answer.
+		expect(s.messages.slice(-2)).toEqual([
+			{ role: 'user', content: 'check journalctl instead' },
+			{ role: 'assistant', content: 'fixed' }
+		]);
+		expect(s.liveSteering).toEqual([]);
 	});
 
 	it('clears the checkpoint on cancelTurn()', async () => {
@@ -854,5 +862,104 @@ describe('ShellSession mid-turn checkpoints', () => {
 
 		expect(s.checkpoint).toBeNull();
 		expect(s.lastError).toBe('Cancelled.');
+	});
+});
+
+describe('what a core Shell turn is sent and reports', () => {
+	const md = {
+		files: ['AGENTS.md'],
+		text: 'From AGENTS.md:\nRun make check.',
+		truncated: false,
+		totalBytes: 31
+	};
+	const submit = (s: ShellSession) =>
+		s.submitShell({
+			body: 'run the tests',
+			sessionContext: {} as never,
+			currentCwd: '/code/repo',
+			recentHistory: []
+		});
+
+	/** Start the last turn as core would be asked to, and return the request. */
+	async function sentToCore(): Promise<Record<string, unknown>> {
+		vi.mocked(invoke).mockResolvedValueOnce({ turnId: 't1' });
+		const opts = coreTurn.mock.calls.at(-1)![0] as { startTurn: () => Promise<string> };
+		await opts.startTurn();
+		const call = vi.mocked(invoke).mock.calls.findLast((c) => c[0] === 'shell_send_turn')!;
+		return (call[1] as { req: Record<string, unknown> }).req;
+	}
+
+	/** Have core report usage and how the turn ended, then answer. */
+	function coreEnds(stopReason: string | null) {
+		coreTurn.mockImplementationOnce(
+			async (opts: {
+				onUsage: (u: object) => void;
+				onComplete: (reason: string | null) => void;
+			}) => {
+				await new Promise((r) => setTimeout(r, 5));
+				opts.onUsage({ promptTokens: 900, completionTokens: 40, totalTokens: 940 });
+				opts.onComplete(stopReason);
+				return 'answer';
+			}
+		);
+	}
+
+	it("sends the Think toggle and the trusted repo's instructions", async () => {
+		project.shellProject.mockResolvedValueOnce({ root: '/code/repo', agentsMd: md });
+		const s = createShellSession();
+		s.thinkingEnabled = false;
+		await submit(s);
+
+		const req = await sentToCore();
+		expect(req.thinkingEnabled).toBe(false);
+		expect(req.projectInstructions).toContain('Run make check.');
+	});
+
+	it('sends no instructions outside a trusted repo', async () => {
+		const s = createShellSession();
+		await submit(s);
+		expect((await sentToCore()).projectInstructions).toBeNull();
+	});
+
+	it('shows the answer’s speed, and no stop when the model finished', async () => {
+		coreEnds(null);
+		const s = createShellSession();
+		await submit(s);
+
+		expect(s.messageStats[1]?.completionTokens).toBe(40);
+		expect(s.messageStats[1]?.tokensPerSecond).toBeGreaterThan(0);
+		expect(s.messageStops[1]).toBeUndefined();
+	});
+
+	it('marks an answer core stopped at the step limit, or early', async () => {
+		coreEnds('max_iterations');
+		const s = createShellSession();
+		await submit(s);
+		expect(s.messageStops[1]).toBe('max_iterations');
+
+		coreEnds('stuck: repeated run_command 3 times');
+		await submit(s);
+		expect(s.messageStops[3]).toBe('forced_stop');
+	});
+
+	it('reads AGENTS.md again after a turn wrote it, without asking', async () => {
+		coreTurn.mockImplementationOnce(async (opts: { onToolStep: (step: object) => void }) => {
+			opts.onToolStep({
+				stepId: 's1',
+				toolName: 'write_agents_md',
+				status: 'done',
+				label: 'Saved AGENTS.md',
+				detail: null,
+				images: null
+			});
+			return 'Saved it.';
+		});
+		project.knownShellProject.mockResolvedValueOnce({ root: '/code/repo', agentsMd: md });
+		const s = createShellSession();
+		await submit(s);
+
+		expect(project.knownShellProject).toHaveBeenCalled();
+		expect(s.agentsMd).toEqual(md);
+		expect(s.projectRoot).toBe('/code/repo');
 	});
 });

@@ -20,7 +20,12 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 	}
 }));
 
-import { CoreChatDriver, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
+import {
+	agentStopReason,
+	awaitCoreTurn,
+	CoreChatDriver,
+	runLiveCoreChatTurn
+} from '#lib/stores/chat/coreDriver.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 
 describe('CoreChatDriver', () => {
@@ -174,5 +179,36 @@ describe('runLiveCoreChatTurn', () => {
 		expect(second).toContain('plan two');
 		expect(second).not.toContain('plan one');
 		expect(shown.at(-1)).not.toContain('Searching.');
+	});
+});
+
+describe('how a core turn ended', () => {
+	it('hands the stop reason over when the turn completes', async () => {
+		let reason: string | null | undefined;
+		const turn = awaitCoreTurn({
+			sessionId: 'sh-7',
+			signal: new AbortController().signal,
+			startTurn: async () => 't7',
+			cancelTurn: async () => true,
+			onDelta: () => {},
+			onComplete: (r) => (reason = r)
+		});
+		await Promise.resolve();
+		__emitCoreEventForTest({
+			type: 'turnComplete',
+			session_id: 'sh-7',
+			turn_id: 't7',
+			stop_reason: 'max_iterations'
+		} as never);
+		await turn;
+		expect(reason).toBe('max_iterations');
+	});
+
+	it('reads core’s reasons as the stop marker does', () => {
+		expect(agentStopReason('max_iterations')).toBe('max_iterations');
+		expect(agentStopReason('stuck: repeated run_command 3 times')).toBe('forced_stop');
+		expect(agentStopReason('tool_call_rejected: bad JSON')).toBe('forced_stop');
+		expect(agentStopReason(null)).toBeNull();
+		expect(agentStopReason('something else')).toBeNull();
 	});
 });
