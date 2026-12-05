@@ -136,6 +136,8 @@ npm-debug.log*
 site/guide/
 # "Things you can do", built from docs/showcase/ by scripts/build-showcase.mjs.
 site/showcase/
+# The next release's copy of both, built from main by scripts/build-site.mjs.
+site/next/
 # The web client build (npm run build:web), bundled as a resource. The folder
 # stays in git so tauri-build finds the resource before anything is built.
 src-tauri/web-client/*

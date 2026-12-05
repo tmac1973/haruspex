@@ -120,6 +120,13 @@ header .section-tabs a.on {
 		width: 100%;
 	}
 }
+.version-note {
+	margin: 0.75rem 0 0;
+	padding: 0.5rem 0.75rem;
+	border-left: 3px solid var(--accent);
+	font-size: 0.9rem;
+	color: var(--muted);
+}
 .guide-nav {
 	display: flex;
 	flex-wrap: wrap;

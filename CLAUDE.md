@@ -194,7 +194,10 @@ that finishes it.
 
 `docs/guide/` is the user guide: compiled into the app, where the model reads
 it through `haruspex_docs` to answer questions about Haruspex, and published
-on the website. It has to describe the app as it is.
+on the website. It has to describe the app as it is on `main`. The website
+carries two copies (`scripts/build-site.mjs`): `/guide/` from the latest
+published release's tag, and `/next/guide/` from `main`. Publishing a
+release moves `/guide/` to it.
 
 - A change users can see (a setting, a tool, a job type, a slash command, a
   shortcut, a shipped skill, or different behaviour) updates its page in the

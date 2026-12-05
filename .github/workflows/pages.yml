@@ -1,8 +1,10 @@
 name: pages
 
 # The public site in site/: home page, privacy policy, terms of service, and
-# the user guide, rendered from docs/guide/ into site/guide/ at publish time,
-# and Things you can do, from docs/showcase/ into site/showcase/.
+# the user guide and Things you can do, rendered from docs/guide/ and
+# docs/showcase/ at publish time, twice (scripts/build-site.mjs): /guide/ and
+# /showcase/ from the latest published release's tag, and /next/guide/ and
+# /next/showcase/ from main.
 # Google's OAuth consent screen links to these, so they must stay reachable
 # at https://haruspex.spronglehump.com/. See docs/google-sign-in.md.
 # site/oauth/client.json is Haruspex's OAuth client ID metadata document for
@@ -18,13 +20,18 @@ on:
       - 'docs/showcase/**'
       - 'scripts/build-guide.mjs'
       - 'scripts/build-showcase.mjs'
+      - 'scripts/build-site.mjs'
       - '.github/workflows/pages.yml'
+  # Publishing a release (a draft, by hand) moves /guide/ to it. A tag push
+  # would not do: release.yml makes the tag with GITHUB_TOKEN, which starts
+  # no workflows, and the draft is not what users can download yet. The
+  # release run only re-runs this workflow on main (see `on-release`).
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -34,20 +41,40 @@ concurrency:
 # milliseconds after the upload and sometimes found no artifact yet ("No
 # artifacts named github-pages"), so the site silently stayed on an old build.
 jobs:
+  # The github-pages environment deploys only from main, and a release run's
+  # ref is its tag, so it starts a run on main instead. GITHUB_TOKEN may start
+  # a workflow_dispatch run, unlike most events.
+  on-release:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
+
   build:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     steps:
+      # Full history, for the release's tag.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       # Only `marked` is needed; --ignore-scripts skips every install hook.
       - run: npm ci --ignore-scripts
-      # The user guide: docs/guide/*.md rendered into site/guide/.
-      - run: node scripts/build-guide.mjs
-      # Things you can do: docs/showcase/*.md rendered into site/showcase/.
-      - run: node scripts/build-showcase.mjs
+      # The latest published release (not a draft or prerelease) is /guide/.
+      - name: Build the guide and Things you can do
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          node scripts/build-site.mjs "$tag"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -56,6 +83,9 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
