@@ -1,32 +1,18 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
-import type { AgentLoopOptions, AgentStopReason } from '#lib/agent/loop.ts';
+import type { CoreChatTurnArgs } from '#lib/testing/coreChat.ts';
+import type { CheckpointEvent } from '#lib/agent/loop.ts';
 
 // Conversations running turns side by side: each has its own run state
 // (streaming text, Stop, error banner), and one conversation's turn never
 // blocks another's send. Mock setup mirrors chat.recovery.test.ts.
 
-vi.mock('#lib/agent/loop.ts', () => ({
-	runAgentLoop: vi.fn()
-}));
+// The turn runs in haruspex-core; each test scripts what core does.
+vi.mock('#lib/stores/chat/coreDriver.ts', async (importOriginal) =>
+	(await import('#lib/testing/coreChat.ts')).mockCoreChatDriver(importOriginal)
+);
 
-const slots = vi.hoisted(() => ({
-	fake: { held: true, release: () => {}, reacquire: async () => {} },
-	/** Each turn's `onRequeue`, in the order the turns asked for a slot. */
-	onRequeue: [] as ((ticket: unknown) => void)[]
-}));
-
-vi.mock('#lib/agent/loop/turnTools.ts', () => ({ resolveTurnTools: () => ({ tools: [] }) }));
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
-	withInferenceSlot: async <T>(
-		opts: { onAdmitted?: () => void; onRequeue?: (ticket: unknown) => void },
-		fn: (slot: unknown) => Promise<T>
-	): Promise<T> => {
-		if (opts.onRequeue) slots.onRequeue.push(opts.onRequeue);
-		opts.onAdmitted?.();
-		return fn(slots.fake);
-	},
-	getRunningCount: () => 0
-}));
+/** What core is told to steer a running turn with, and whether it took it. */
+const steer = vi.hoisted(() => ({ calls: [] as unknown[], takes: true }));
 
 vi.mock('#lib/api.ts', async (importOriginal) => {
 	// The pure helpers and error classes are the real ones; a copy here could
@@ -50,9 +36,17 @@ vi.mock('#lib/api.ts', async (importOriginal) => {
 });
 
 vi.mock('@tauri-apps/api/core', async () =>
-	(await import('#lib/testing/invoke.ts')).mockTauriCore({}, () => {
-		throw new Error('not available');
-	})
+	(await import('#lib/testing/invoke.ts')).mockTauriCore(
+		{
+			chat_steer_turn: (args) => {
+				steer.calls.push(args);
+				return steer.takes;
+			}
+		},
+		() => {
+			throw new Error('not available');
+		}
+	)
 );
 
 // The task notices and store, reduced to what the chat store uses: the test
@@ -75,7 +69,8 @@ vi.mock('#lib/tasks/notices.ts', () => ({
 vi.mock('#lib/tasks/store.svelte.ts', () => ({
 	hasPendingNotices: (owner: string) => tasks.pending.has(owner),
 	initTasks: async () => {},
-	ownersWithNotices: () => []
+	ownersWithNotices: () => [],
+	getTasks: () => []
 }));
 
 const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
@@ -96,7 +91,8 @@ describe('concurrent chat conversations', () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
-		slots.onRequeue = [];
+		steer.calls = [];
+		steer.takes = true;
 	});
 
 	async function setup() {
@@ -111,43 +107,29 @@ describe('concurrent chat conversations', () => {
 	}
 
 	/**
-	 * A model that streams `text` and then waits until the test lets it
-	 * finish (or the turn is stopped), so turns can overlap. Like the real
-	 * loop, it delivers queued steering before it finishes, and hands back
-	 * what it never delivered when stopped.
+	 * Core streams `answer in <id>` and then waits until the test lets it
+	 * finish (or the turn is stopped), so turns can overlap.
 	 */
 	async function heldTurns() {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		const finish = new Map<string, (meta?: { stopReason: AgentStopReason }) => void>();
-		vi.mocked(runAgentLoop).mockImplementation(
-			(options: AgentLoopOptions) =>
-				new Promise<void>((resolve, reject) => {
-					const id = options.conversationId!;
-					options.onStreamChunk({ delta: { content: `answer in ${id}` }, finish_reason: null });
-					options.signal?.addEventListener('abort', () => {
-						const left = options.takeSteering?.() ?? [];
-						if (left.length) {
-							options.onComplete({
-								stopReason: 'complete',
-								aborted: true,
-								undeliveredSteering: left
-							});
-						}
-						reject(new DOMException('aborted', 'AbortError'));
-					});
-					finish.set(id, (meta) => {
-						const steers = options.takeSteering?.() ?? [];
-						if (steers.length) options.onSteering?.(steers);
-						options.onComplete(meta);
-						resolve();
-					});
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		const finish = new Map<string, () => void>();
+		vi.mocked(runLiveCoreChatTurn).mockImplementation(
+			(options: CoreChatTurnArgs) =>
+				new Promise<string>((resolve, reject) => {
+					const id = options.conversationId;
+					const text = `answer in ${id}`;
+					options.onDelta(text);
+					options.signal.addEventListener('abort', () =>
+						reject(new DOMException('aborted', 'AbortError'))
+					);
+					finish.set(id, () => resolve(text));
 				})
 		);
-		return finish;
+		return { finish, runLiveCoreChatTurn };
 	}
 
 	it('runs a turn in a second conversation while the first is still running', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -176,54 +158,34 @@ describe('concurrent chat conversations', () => {
 		expect(conv(b).messages.map((m) => m.content)).toEqual(['second', `answer in ${b}`]);
 	});
 
-	it('gives the loop its slot, and shows it waiting while it takes the slot back', async () => {
-		const finish = await heldTurns();
-		const chat = await setup();
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-
-		const a = chat.createConversation();
-		const sent = chat.sendMessage('first');
-		await settle();
-		expect(vi.mocked(runAgentLoop).mock.calls[0][0].slot).toBe(slots.fake);
-		expect(chat.getRun(a).waitingForSlot).toBe(false);
-
-		slots.onRequeue[0]({ id: 'main:2', consumer: 'chat', state: 'waiting', enqueuedAt: 0 });
-		expect(chat.getRun(a).waitingForSlot).toBe(true);
-		slots.onRequeue[0](null);
-		expect(chat.getRun(a).waitingForSlot).toBe(false);
-
-		finish.get(a)!();
-		await sent;
-	});
-
-	it('steers a busy conversation with a second send, ahead of the answer', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		const finish = await heldTurns();
+	it('steers a busy conversation with a second send, through core', async () => {
+		const { finish, runLiveCoreChatTurn } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
 		const sent = chat.sendMessage('first');
 		await settle();
 		expect(await chat.sendMessage('also this')).toBe(true);
-		expect(chat.getRun(a).steering).toEqual([{ text: 'also this', images: [] }]);
+		await settle();
+		expect(steer.calls).toEqual([{ conversationId: a, message: 'also this', images: null }]);
 		// No second turn: the running one takes it.
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 
 		finish.get(a)!();
 		await sent;
-		const conv = chat.getConversations().find((c) => c.id === a)!;
-		expect(conv.messages.map((m) => m.content)).toEqual(['first', 'also this', `answer in ${a}`]);
-		expect(chat.getRun(a).steering).toEqual([]);
+		expect(chat.getRun(a).takeReturned()).toEqual({ text: [], images: [] });
 	});
 
-	it('hands steering a stopped turn never delivered back to the input box', async () => {
+	it('hands steering back to the input box when the turn ended before core took it', async () => {
 		await heldTurns();
 		const chat = await setup();
+		steer.takes = false;
 
 		const a = chat.createConversation();
 		const sent = chat.sendMessage('first');
 		await settle();
 		await chat.sendMessage('never mind');
+		await settle();
 		chat.cancelGeneration(a);
 		await sent;
 
@@ -233,7 +195,7 @@ describe('concurrent chat conversations', () => {
 	});
 
 	it('marks a conversation unread when its turn ends elsewhere, until it is opened', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -257,7 +219,7 @@ describe('concurrent chat conversations', () => {
 	}
 
 	it('runs a notice turn in an idle conversation that is not open, and says so', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 		await chat.initChatStore();
 
@@ -281,8 +243,7 @@ describe('concurrent chat conversations', () => {
 	});
 
 	it('holds a notice for a busy conversation until its turn ends', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		const finish = await heldTurns();
+		const { finish, runLiveCoreChatTurn } = await heldTurns();
 		const chat = await setup();
 		await chat.initChatStore();
 
@@ -291,13 +252,13 @@ describe('concurrent chat conversations', () => {
 		await settle();
 		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
 		await settle();
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 
 		finish.get(a)!();
 		await sent;
 		await new Promise((r) => setTimeout(r, 0));
 		await settle();
-		expect(runAgentLoop).toHaveBeenCalledTimes(2);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(2);
 		const conv = chat.getConversations().find((c) => c.id === a)!;
 		expect(conv.messages.map((m) => m.content).slice(0, 3)).toEqual([
 			'first',
@@ -306,36 +267,8 @@ describe('concurrent chat conversations', () => {
 		]);
 	});
 
-	it('holds notices after the turn limit until the user carries on', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		const finish = await heldTurns();
-		const chat = await setup();
-		await chat.initChatStore();
-
-		const a = chat.createConversation();
-		const sent = chat.sendMessage('first');
-		await settle();
-		finish.get(a)!({ stopReason: 'max_iterations' });
-		await sent;
-		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
-
-		const resumed = chat.continueTurn(a);
-		await settle();
-		finish.get(a)!();
-		await resumed;
-		await new Promise((r) => setTimeout(r, 0));
-		await settle();
-		expect(runAgentLoop).toHaveBeenCalledTimes(3);
-		const conv = chat.getConversations().find((c) => c.id === a)!;
-		expect(conv.messages.at(-1)?.content).toBe('Video render finished: /tmp/a.mp4.');
-	});
-
 	it('holds notices after the user stops a turn', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		await heldTurns();
+		const { runLiveCoreChatTurn } = await heldTurns();
 		const chat = await setup();
 		await chat.initChatStore();
 
@@ -347,12 +280,12 @@ describe('concurrent chat conversations', () => {
 		taskEnded(a, 'Video render finished: /tmp/a.mp4.');
 		await new Promise((r) => setTimeout(r, 0));
 		await settle();
-		expect(runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(1);
 		expect(chat.getRun(a).busy).toBe(false);
 	});
 
 	it('does not mark unread a conversation shown on the Remote control page', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -367,7 +300,7 @@ describe('concurrent chat conversations', () => {
 	});
 
 	it('does not mark the open conversation unread', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -380,7 +313,7 @@ describe('concurrent chat conversations', () => {
 	});
 
 	it('stopping one conversation leaves the other running', async () => {
-		const finish = await heldTurns();
+		const { finish } = await heldTurns();
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -399,37 +332,9 @@ describe('concurrent chat conversations', () => {
 		await sentA;
 	});
 
-	it('tells the next turn that the user stopped the one before it answered', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		const { UNANSWERED_NOTICE } =
-			await vi.importActual<typeof import('#lib/api.ts')>('#lib/api.ts');
-		// Stopped mid-tool-call: no answer text has streamed.
-		vi.mocked(runAgentLoop).mockImplementationOnce(
-			(options: AgentLoopOptions) =>
-				new Promise<void>((_resolve, reject) => {
-					options.signal?.addEventListener('abort', () =>
-						reject(new DOMException('aborted', 'AbortError'))
-					);
-				})
-		);
-		const chat = await setup();
-
-		const a = chat.createConversation();
-		const stopped = chat.sendMessage('run the long build');
-		await settle();
-		chat.cancelGeneration(a);
-		await stopped;
-
-		vi.mocked(runAgentLoop).mockImplementationOnce(async (options) => options.onComplete());
-		await chat.sendMessage('what does stats.js export?');
-		const opening = String(vi.mocked(runAgentLoop).mock.calls.at(-1)![0].messages.at(-1)?.content);
-		expect(opening).toContain(UNANSWERED_NOTICE);
-		expect(opening).toContain('what does stats.js export?');
-	});
-
 	it("shows a failed turn's error only in its own conversation", async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		vi.mocked(runAgentLoop).mockRejectedValueOnce(new Error('boom'));
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		vi.mocked(runLiveCoreChatTurn).mockRejectedValueOnce(new Error('boom'));
 		const chat = await setup();
 
 		const a = chat.createConversation();
@@ -461,20 +366,25 @@ describe('concurrent chat conversations', () => {
 		expect(chat.getRun(a).generating).toBe(false);
 	});
 
-	it('resolves an active checkpoint via sendMessage steering, ignores empty input, and wraps up cleanly', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		let resolved: unknown = null;
-		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
-			expect(opts.onCheckpoint).toBeTypeOf('function');
-			resolved = await opts.onCheckpoint!({
-				kind: 'step_limit',
-				stepsTaken: 15,
-				stepBudget: 15,
-				stepIncrement: 15
-			});
-			opts.onStreamChunk({ delta: { content: 'steered answer' }, finish_reason: 'stop' });
-			opts.onComplete({ stopReason: 'complete' });
+	/** A turn that stops at core's checkpoint, then answers `text`. */
+	async function checkpointTurn(event: CheckpointEvent, text: string, seen: { decision: unknown }) {
+		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
+		const { promptSessionCheckpoint } = await import('#lib/agent/loop/checkpointGate.ts');
+		vi.mocked(runLiveCoreChatTurn).mockImplementationOnce(async (opts: CoreChatTurnArgs) => {
+			seen.decision = await promptSessionCheckpoint(opts.conversationId, event, opts.signal);
+			if (opts.signal.aborted) throw new DOMException('aborted', 'AbortError');
+			if (text) opts.onDelta(text);
+			return text;
 		});
+	}
+
+	it('resolves an active checkpoint via sendMessage steering, ignores empty input, and wraps up cleanly', async () => {
+		const seen = { decision: null as unknown };
+		await checkpointTurn(
+			{ kind: 'step_limit', stepsTaken: 15, stepBudget: 15, stepIncrement: 15 },
+			'steered answer',
+			seen
+		);
 
 		const chat = await setup();
 		const id = chat.createConversation();
@@ -485,32 +395,26 @@ describe('concurrent chat conversations', () => {
 		expect(await chat.sendMessage('   ')).toBe(false);
 		expect(chat.getRun(id).checkpoint?.kind).toBe('step_limit');
 
-		// Non-empty input resolves checkpoint directly instead of queueing into run.steering.
+		// Non-empty input resolves the checkpoint instead of steering core.
 		expect(await chat.sendMessage('focus on primary sources')).toBe(true);
 		await turn;
 
-		expect(resolved).toEqual({
+		expect(seen.decision).toEqual({
 			action: 'continue',
 			steering: { text: 'focus on primary sources', images: [] }
 		});
+		expect(steer.calls).toEqual([]);
 		expect(chat.getRun(id).checkpoint).toBeNull();
-		expect(chat.getRun(id).steering).toEqual([]);
-		expect(chat.getActiveConversation()?.messageStops ?? {}).toEqual({});
+		expect(chat.getActiveConversation()?.messages.at(-1)?.content).toBe('steered answer');
 	});
 
 	it('resolves wrap_up cleanly via resolveCheckpoint and clears checkpoint on cancelGeneration', async () => {
-		const { runAgentLoop } = await import('#lib/agent/loop.ts');
-		let decision: unknown = null;
-		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
-			decision = await opts.onCheckpoint!({
-				kind: 'step_limit',
-				stepsTaken: 15,
-				stepBudget: 15,
-				stepIncrement: 15
-			});
-			opts.onStreamChunk({ delta: { content: 'wrapped' }, finish_reason: 'stop' });
-			opts.onComplete({ stopReason: 'complete' });
-		});
+		const seen = { decision: null as unknown };
+		await checkpointTurn(
+			{ kind: 'step_limit', stepsTaken: 15, stepBudget: 15, stepIncrement: 15 },
+			'wrapped',
+			seen
+		);
 
 		const chat = await setup();
 		const id = chat.createConversation();
@@ -518,18 +422,19 @@ describe('concurrent chat conversations', () => {
 		await vi.waitFor(() => expect(chat.getRun(id).checkpoint?.kind).toBe('step_limit'));
 		chat.resolveCheckpoint({ action: 'wrap_up' });
 		await turn;
-		expect(decision).toEqual({ action: 'wrap_up' });
-		expect(chat.getActiveConversation()?.messageStops ?? {}).toEqual({});
+		expect(seen.decision).toEqual({ action: 'wrap_up' });
 
 		// Cancelling while paused aborts cleanly and clears checkpoint.
-		vi.mocked(runAgentLoop).mockImplementationOnce(async (opts: AgentLoopOptions) => {
-			await opts.onCheckpoint!({
+		await checkpointTurn(
+			{
 				kind: 'stuck',
 				reason: 'repeated_tool',
 				detail: 'repeated web_search 3 times',
 				stepsTaken: 3
-			});
-		});
+			},
+			'',
+			seen
+		);
 		const turn2 = chat.sendMessage('go again');
 		await vi.waitFor(() => expect(chat.getRun(id).checkpoint?.kind).toBe('stuck'));
 		chat.cancelGeneration();

@@ -31,20 +31,6 @@ export const SEEDED_SETTINGS = {
 	}
 };
 
-/** Load a scenario into the fake LLM; it also forgets earlier requests. */
-export async function useScenario(name: string): Promise<void> {
-	const r = await fetch(`${FAKE_LLM}/__scenario`, {
-		method: 'POST',
-		body: JSON.stringify({ name })
-	});
-	if (!r.ok) throw new Error(`fake LLM refused scenario ${name}: ${await r.text()}`);
-}
-
-/** Every chat request the fake has received since the scenario was loaded. */
-export async function llmRequests(): Promise<{ messages: { role: string; content: unknown }[] }[]> {
-	return (await fetch(`${FAKE_LLM}/__requests`)).json();
-}
-
 /**
  * A page with the settings seeded before the app loads, and a check after
  * each test that nothing called an IPC command the mock table lacks.

@@ -17,7 +17,7 @@ import {
 	lastUserImages,
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
-import { type Conversation } from '#lib/stores/chat/state.svelte.ts';
+import { markUnreadUnlessOpen, type Conversation } from '#lib/stores/chat/state.svelte.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
@@ -126,7 +126,11 @@ export async function executeCoreChatTurn(
 		unregisterCheckpoint();
 		hosted.end();
 	}
-	if (!reply) return;
+	if (reply) commitReply(conversation, reply, turnStats);
+}
+
+/** Show core's answer with the turn's steps, sources and stats, as the turn's end. */
+function commitReply(conversation: Conversation, reply: string, turnStats: TurnStats): void {
 	const completedSteps = conversation.searchSteps.filter((st) => st.status === 'done');
 	const fetched = extractUrlsFromSteps(completedSteps);
 	const { citedUrls } = processCitations(reply, fetched);
@@ -137,4 +141,5 @@ export async function executeCoreChatTurn(
 	if (stats) conversation.messageStats[msgIdx] = stats;
 	conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
 	conversation.searchSteps = [];
+	markUnreadUnlessOpen(conversation);
 }

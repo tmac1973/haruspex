@@ -22,7 +22,6 @@ const MODEL_CALLS = [
 	'runInSlot',
 	'chatCompletion(',
 	'runTurnCore(',
-	'runEphemeralTurn(',
 	'runAgentLoop('
 ];
 

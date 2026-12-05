@@ -145,35 +145,3 @@ export function markLeanHinted(modelId: string | null): void {
 	if (!modelId || getSettings().leanHintedModels.includes(modelId)) return;
 	commit({ ...getSettings(), leanHintedModels: [...getSettings().leanHintedModels, modelId] });
 }
-
-/**
- * The IMAGES block. `drawn`: the turn has the image tools, so it is told a
- * picture it made is the answer's image.
- */
-export function getIncludeImagesPrompt(opts: { lean?: boolean; drawn?: boolean } = {}): string {
-	if (!getSettings().includeImages) return '';
-	const drawn =
-		opts.drawn && !opts.lean
-			? '\n- A picture you drew, edited or upscaled is the image. Add no found ones unless the user asks.'
-			: '';
-	return `
-
-IMAGES:
-- Images add to a researched answer and never replace one: follow the SEARCH RULES first. Calling image_search is not research.
-- When the answer is about something visual — a place, an animal, an object, a person, a plant, a building — add 1 to 3 images. Fewer is better.
-- Do NOT include images for abstract or technical questions — code, maths, definitions, numbers, step-by-step instructions.
-- Use an [Image: <url>] line from a fetched page, or the thumb_url from an image_search result. Never invent an image URL.
-- Write each into the answer as ![short description](URL), right after the paragraph it illustrates. An image you do not write is never shown.${drawn}`;
-}
-
-export function getResponseFormatPrompt(): string {
-	switch (getSettings().responseFormat) {
-		case 'minimal':
-			return 'Format your responses as plain text. Use short paragraphs. Do not use markdown formatting, tables, bullet points, or emojis.';
-		case 'rich':
-			return 'Format your responses using rich markdown. Use headings, bullet points, numbered lists, tables, bold, italic, and code blocks where appropriate. Use relevant emojis to make the response visually engaging and easy to scan.';
-		case 'standard':
-		default:
-			return 'Format your responses using markdown where helpful (headings, bullet points, code blocks). Keep formatting clean and readable.';
-	}
-}

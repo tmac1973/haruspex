@@ -1,10 +1,21 @@
 [
 	{
 		"match": { "lastUser": "search" },
-		"reply": { "tool_calls": [{ "name": "web_search", "arguments": { "query": "haruspex bronze liver" } }] }
+		"reply": {
+			"tool_calls": [{ "name": "web_search", "arguments": { "query": "haruspex bronze liver" } }]
+		}
 	},
 	{
 		"match": {},
 		"reply": { "content": "The Piacenza Liver is a bronze model of a sheep's liver." }
+	},
+	{
+		"search": [
+			{
+				"title": "Liver of Piacenza: a haruspex's bronze liver",
+				"url": "https://example.com/piacenza-liver",
+				"content": "The bronze liver of Piacenza, a model a haruspex read omens from."
+			}
+		]
 	}
 ]

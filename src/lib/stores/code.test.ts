@@ -248,6 +248,13 @@ vi.mock('#lib/notify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/notify.ts')>()),
 	notify: mocks.notify
 }));
+// These sessions run their turns in this window's own loop, as a WSL session
+// does (`coreRunsCodeSession`): core can't run a turn in a distro yet. A turn
+// core runs goes through `stores/code/coreDriver.ts` and its own tests.
+vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/stores/code/coreDriver.ts')>()),
+	coreRunsCodeSession: () => false
+}));
 vi.mock('#lib/agent/loop.ts', () => ({ runAgentLoop: mocks.runAgentLoop }));
 vi.mock('#lib/agent/loop/turnTools.ts', () => ({ resolveTurnTools: () => ({ tools: [] }) }));
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({

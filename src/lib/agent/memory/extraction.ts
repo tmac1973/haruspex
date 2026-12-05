@@ -18,9 +18,8 @@ import { invoke } from '@tauri-apps/api/core';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { MemoryCursor } from '#lib/ipc/gen/MemoryCursor.ts';
 import type { MemoryHit } from '#lib/ipc/gen/MemoryHit.ts';
-import { runEphemeralTurn } from '#lib/agent/runEphemeralTurn.ts';
-import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
-import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { getToolSchemas } from '#lib/agent/tools/index.ts';
 import {
 	parseSubmittedMemories,
 	SUBMIT_MEMORIES_TOOL,
@@ -161,37 +160,26 @@ export async function extractMemories(conversationId: string): Promise<Extractio
 	if (fresh.length < MIN_NEW_MESSAGES) return { added: 0, deduped: 0, skipped: 'too-short' };
 
 	const highWater = Math.max(...fresh.map((m) => m.sortOrder));
-	const descriptor = resolveBackendDescriptor();
 
-	let submitted: ReturnType<typeof parseSubmittedMemories> = [];
+	let submitted: ReturnType<typeof parseSubmittedMemories>;
 	try {
-		// Inside the slot: extraction must queue behind whatever the user is
-		// actually doing. On a single-slot local server, competing with a live
-		// chat turn would be felt immediately.
-		await withInferenceSlot(
-			{ consumer: 'memory' },
-			async () =>
-				await runEphemeralTurn({
-					userMessage: extractionUserMessage(renderTranscript(fresh)),
-					systemPrompt: extractionSystemPrompt(),
-					workingDir: null,
-					contextSize: descriptor.contextSize,
-					visionSupported: false,
-					// Nobody is watching: an extraction that stopped to ask a
-					// question would park forever. Thinking adds latency without
-					// improving short JSON extraction.
-					interactive: false,
-					thinkingEnabled: false,
-					maxIterations: 2,
-					toolAllowlist: [SUBMIT_MEMORIES_TOOL],
-					forceFinalTool: SUBMIT_MEMORIES_TOOL,
-					onToolStart: (call) => {
-						if (call.name === SUBMIT_MEMORIES_TOOL) {
-							submitted = parseSubmittedMemories(call.arguments);
-						}
-					}
-				})
-		);
+		// Nobody is watching: thinking adds latency without improving short
+		// JSON extraction.
+		const tools = getToolSchemas({
+			hasWorkingDir: false,
+			toolAllowlist: [SUBMIT_MEMORIES_TOOL]
+		}) as unknown as Record<string, unknown>[];
+		const res = await rpc.core_ephemeral_turn({
+			req: {
+				systemPrompt: extractionSystemPrompt(),
+				userMessage: extractionUserMessage(renderTranscript(fresh)),
+				thinkingEnabled: false,
+				maxIterations: 2,
+				forceFinalTool: SUBMIT_MEMORIES_TOOL,
+				overrideTools: tools
+			}
+		});
+		submitted = parseSubmittedMemories(res.forcedToolArgs ?? undefined);
 	} catch (e) {
 		logDebug('memory', 'extraction turn failed', { conversationId, error: errMessage(e) });
 		return { added: 0, deduped: 0, skipped: 'failed' };

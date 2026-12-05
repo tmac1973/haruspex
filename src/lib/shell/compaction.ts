@@ -19,16 +19,6 @@ const SHELL_SUMMARY_HEADER =
 	"[Summary of this chat's earlier turns. The system may have changed since: " +
 	'check its state again rather than relying on this.]';
 
-export const SHELL_SUMMARY_PROMPT = `You summarise a terminal session between a user and an AI assistant that runs commands in the user's shell, so the assistant can carry on without the turns you summarise. Write plain prose and short lists under these headings, leaving out any with nothing to say:
-Task: what the user wants, and how that changed.
-Instructions: what the user told the assistant to do or not do, their answers to its questions, and preferences they stated.
-Environment: the machine and how it was reached (host, OS, shell, user), and facts found about it: addresses, devices, services, versions, config values, paths.
-Changes: what was changed on the system (files, config, services, packages), with the exact commands, and any backups taken.
-Commands: commands run and what came of them.
-Tried and failed: approaches that did not work, and why.
-State: where the work stands and what is left to do.
-Keep hosts, addresses, paths, commands, config keys and error messages exact. Output only the summary.`;
-
 /** What the model is sent of a Shell thread: the summary, then what follows it. */
 export function shellModelThread(
 	messages: ChatMessage[],

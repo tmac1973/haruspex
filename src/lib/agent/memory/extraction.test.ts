@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 
 const mocks = vi.hoisted(() => ({
-	runEphemeralTurn: vi.fn(),
+	turn: vi.fn(),
 	memoryActive: vi.fn(() => true)
 }));
 
@@ -13,13 +13,8 @@ vi.mock('@tauri-apps/api/core', async () =>
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
-vi.mock('#lib/agent/runEphemeralTurn.ts', () => ({ runEphemeralTurn: mocks.runEphemeralTurn }));
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
-	withInferenceSlot: async <T>(_opts: unknown, fn: () => Promise<T>): Promise<T> => fn()
-}));
-vi.mock('#lib/inference/descriptor.ts', () => ({
-	resolveBackendDescriptor: () => ({ contextSize: 32768 })
-}));
+// The extraction and review turns run in haruspex-core (`core_ephemeral_turn`).
+vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: { core_ephemeral_turn: mocks.turn } }));
 vi.mock('#lib/stores/memory.svelte.ts', () => ({
 	memoryActive: mocks.memoryActive,
 	refreshMemoryCount: vi.fn()
@@ -57,12 +52,7 @@ const FOUR_TURNS = [
 
 /** Make the extraction turn "call" submit_memories with these candidates. */
 function turnSubmits(memories: unknown) {
-	mocks.runEphemeralTurn.mockImplementation(
-		async (opts: { onToolStart?: (c: { name: string; arguments: unknown }) => void }) => {
-			opts.onToolStart?.({ name: 'submit_memories', arguments: { memories } });
-			return { finalText: '', rawText: '' };
-		}
-	);
+	mocks.turn.mockResolvedValue({ finalText: '', forcedToolArgs: { memories } });
 }
 
 beforeEach(() => {
@@ -157,7 +147,7 @@ describe('extractMemories — gates', () => {
 		vi.mocked(invoke).mockResolvedValueOnce({ memory_enabled: false, memory_extracted_to: -1 });
 		const result = await extractMemories('conv-1');
 		expect(result.skipped).toBe('incognito');
-		expect(mocks.runEphemeralTurn).not.toHaveBeenCalled();
+		expect(mocks.turn).not.toHaveBeenCalled();
 	});
 
 	it('does nothing for a conversation with too few new turns', async () => {
@@ -166,7 +156,7 @@ describe('extractMemories — gates', () => {
 			.mockResolvedValueOnce(conversation([message(0, 'user', 'hi')]));
 		const result = await extractMemories('conv-1');
 		expect(result.skipped).toBe('too-short');
-		expect(mocks.runEphemeralTurn).not.toHaveBeenCalled();
+		expect(mocks.turn).not.toHaveBeenCalled();
 	});
 });
 
@@ -201,6 +191,16 @@ describe('extractMemories — storing', () => {
 		const result = await extractMemories('conv-1');
 
 		expect(result.added).toBe(1);
+		const { req } = mocks.turn.mock.calls[0][0];
+		expect(req).toMatchObject({
+			forceFinalTool: 'submit_memories',
+			thinkingEnabled: false,
+			maxIterations: 2
+		});
+		expect(req.userMessage).toContain('I always use tabs, never spaces.');
+		expect(req.overrideTools.map((t: { function: { name: string } }) => t.function.name)).toEqual([
+			'submit_memories'
+		]);
 		expect(invoke).toHaveBeenCalledWith('memory_add', {
 			content: 'Prefers tabs over spaces.',
 			category: 'preference',
@@ -278,7 +278,7 @@ describe('extractMemories — storing', () => {
 	});
 
 	it('leaves the watermark alone when the model call fails', async () => {
-		mocks.runEphemeralTurn.mockRejectedValueOnce(new Error('backend down'));
+		mocks.turn.mockRejectedValueOnce(new Error('backend down'));
 		const result = await extractMemories('conv-1');
 		expect(result.skipped).toBe('failed');
 		expect(invoke).not.toHaveBeenCalledWith(
@@ -314,24 +314,16 @@ describe('extractMemories — the duplicate review', () => {
 
 	/** The extraction turn submits FACT; the review turn answers with `decisions`. */
 	function turns(decisions: unknown, reviewFails = false) {
-		mocks.runEphemeralTurn.mockImplementation(
-			async (opts: {
-				forceFinalTool?: string;
-				userMessage?: string;
-				onToolStart?: (c: { name: string; arguments: unknown }) => void;
-			}) => {
-				if (opts.forceFinalTool === 'resolve_memories') {
-					if (reviewFails) throw new Error('model gone');
-					opts.onToolStart?.({ name: 'resolve_memories', arguments: { decisions } });
-				} else {
-					opts.onToolStart?.({
-						name: 'submit_memories',
-						arguments: { memories: [{ content: FACT, category: 'project' }] }
-					});
-				}
-				return { finalText: '', rawText: '' };
+		mocks.turn.mockImplementation(async ({ req }: { req: { forceFinalTool?: string } }) => {
+			if (req.forceFinalTool === 'resolve_memories') {
+				if (reviewFails) throw new Error('model gone');
+				return { finalText: '', forcedToolArgs: { decisions } };
 			}
-		);
+			return {
+				finalText: '',
+				forcedToolArgs: { memories: [{ content: FACT, category: 'project' }] }
+			};
+		});
 	}
 
 	beforeEach(() => {
@@ -346,7 +338,7 @@ describe('extractMemories — the duplicate review', () => {
 		const result = await extractMemories('conv-1');
 		expect(result).toMatchObject({ added: 0, deduped: 1 });
 		expect(invoke).toHaveBeenCalledWith('memory_touch', { id: 'mem-learned' });
-		const review = mocks.runEphemeralTurn.mock.calls[1][0];
+		const review = mocks.turn.mock.calls[1][0].req;
 		expect(review.userMessage).toContain(FACT);
 		expect(review.userMessage).toContain('[mem-learned] Builds Haruspex. (learned)');
 	});

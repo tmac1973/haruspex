@@ -1,8 +1,7 @@
 /**
  * Summarising a conversation too long for one request: the chunked, rolling
- * summary behind Chat's compaction (`agent/compaction.ts`), guest chats
- * (`remote/conversation.ts`) and Code sessions (`code/compaction.ts`). Each
- * caller brings its own prompt.
+ * summary behind a Code session's compaction in this window
+ * (`code/compaction.ts`). The caller brings its own prompt.
  *
  * Every request is sized to the window: the summary so far plus as much of
  * what is left as fits, so a conversation of any length can be summarised.

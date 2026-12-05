@@ -143,7 +143,7 @@ const SEARCH_TASKS = {
 	],
 	memory: [
 		'Where are recalled memories ranked, including the penalty for older memories?',
-		['src-tauri/src/db/memories.rs', 'src/lib/agent/memory/recall.ts']
+		['src-tauri/crates/haruspex-core/src/db/memories.rs']
 	],
 	mcp: [
 		'Where is a very large result from an MCP server tool trimmed before the model sees it?',

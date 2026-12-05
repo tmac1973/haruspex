@@ -1,20 +1,10 @@
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
 import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
-import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
-import type { ChatMessage } from '#lib/api.ts';
-import { runAgentLoop } from '#lib/agent/loop.ts';
-import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
-import { looksLikeFileOutputRequest } from '#lib/agent/systemPrompt.ts';
-import { recallForTurn, renderMemorySection } from '#lib/agent/memory/recall.ts';
-import { chatTurnMaxIterations, getSettings } from '#lib/stores/settings.ts';
-import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import {
 	getActiveConversationId,
-	getWorkingDirFor,
 	setActiveConversationId,
 	setWorkingDirState
 } from '#lib/stores/session.svelte.ts';
@@ -69,25 +59,14 @@ import {
 	setConversationMemoryEnabled,
 	setDeliverNoticesHandler
 } from '#lib/stores/chat/conversations.ts';
-import { chatTurnTools, compactIfNeeded } from '#lib/stores/chat/compactionBridge.ts';
 import {
-	buildApiPrompt,
-	captureToolPairsForNextTurn,
 	commitPartialOnAbort,
 	finalizeUserTurn,
-	lastUserText,
-	priorUserTexts,
 	resetTurnState,
 	sendableConversation,
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
-import {
-	buildAgentLoopCallbacks,
-	getSourceUrls,
-	handleTurnError,
-	recordRecallStep,
-	renderStreamingHtml
-} from '#lib/stores/chat/streaming.ts';
+import { getSourceUrls, handleTurnError, renderStreamingHtml } from '#lib/stores/chat/streaming.ts';
 
 function queueTurnForStartup(run: ChatRun): void {
 	run.queuedForStartup = true;
@@ -154,86 +133,6 @@ export async function initChatStore(): Promise<void> {
 		.catch((e: unknown) => console.warn('chat: could not deliver waiting notices:', e));
 }
 
-async function executeTurnBody(
-	conversation: Conversation,
-	run: ChatRun,
-	signal: AbortSignal,
-	exhaustive: boolean,
-	turnStats: TurnStats
-): Promise<void> {
-	const currentWorkingDir = getWorkingDirFor(conversation.id);
-	const content = lastUserText(conversation);
-	const { leanMode, leanFileWrites, keepRecentToolResults } = getSettings();
-	const expectsFileOutput =
-		!!currentWorkingDir &&
-		(!leanMode || leanFileWrites) &&
-		looksLikeFileOutputRequest(content, { lean: leanMode });
-
-	const backendDescriptor = resolveBackendDescriptor();
-	const activeCtxSize = backendDescriptor.contextSize;
-	const recalled = await recallForTurn({
-		conversationId: conversation.id,
-		userMessage: content,
-		priorUserTurns: priorUserTexts(conversation),
-		contextSize: activeCtxSize
-	});
-	recordRecallStep(conversation, run.currentTurnId, recalled);
-
-	const skills = await prepareTurnSkills({});
-	const turnTools = chatTurnTools(conversation, currentWorkingDir, skills, exhaustive);
-	const appended: ChatMessage[] = [];
-	const messagesForApi = buildApiPrompt(
-		conversation,
-		currentWorkingDir,
-		keepRecentToolResults,
-		exhaustive,
-		renderMemorySection(recalled),
-		skillsPromptSection(skills),
-		turnTools
-	);
-
-	run.waitingForSlot = true;
-	await withInferenceSlot(
-		{
-			consumer: 'chat',
-			signal,
-			onAdmitted: () => {
-				run.waitingForSlot = false;
-			},
-			onRequeue: (ticket) => {
-				run.waitingForSlot = ticket !== null;
-			}
-		},
-		(slot) =>
-			runAgentLoop({
-				messages: messagesForApi,
-				turnTools,
-				workingDir: currentWorkingDir,
-				maxIterations: chatTurnMaxIterations(
-					getSettings().chatMaxIterations,
-					exhaustive,
-					getSettings().chatMaxIterationsEnabled
-				),
-				onCheckpoint: (event) => run.awaitCheckpoint(event, signal),
-				contextSize: activeCtxSize,
-				scaleResponseToContext: true,
-				streamToolRounds: true,
-				deepResearch: exhaustive,
-				expectsFileOutput,
-				visionSupported: backendDescriptor.vision,
-				interactive: true,
-				conversationId: conversation.id,
-				skills,
-				signal,
-				slot,
-				...buildAgentLoopCallbacks(conversation, run, activeCtxSize, turnStats, exhaustive),
-				onMessageAdded: (m) => appended.push(m)
-			})
-	);
-
-	captureToolPairsForNextTurn(conversation, appended, keepRecentToolResults);
-}
-
 /** Run one agent turn against the conversation's existing history. */
 async function runCurrentTurn(conversation: Conversation): Promise<void> {
 	const run = runFor(conversation.id);
@@ -243,11 +142,7 @@ async function runCurrentTurn(conversation: Conversation): Promise<void> {
 	const turnStats: TurnStats = { lastCallStats: null, startedAt: Date.now() };
 
 	try {
-		if (isCoreCutoverActive()) {
-			await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
-		} else {
-			await executeTurnBody(conversation, run, signal, exhaustive, turnStats);
-		}
+		await executeCoreChatTurn(conversation, run, signal, exhaustive, turnStats);
 	} catch (e) {
 		if (isAbortError(e)) {
 			commitPartialOnAbort(conversation, run, turnStats);
@@ -297,31 +192,27 @@ export function sendMessage(
 
 function trySteerRunningChat(id: string | null, content: string, images: string[]): boolean {
 	const running = id ? runs.get(id) : undefined;
-	if (!running) return false;
+	if (!running || !id) return false;
 	if (running.generating && running.checkpoint) {
 		running.resolveCheckpoint({ action: 'continue', steering: { text: content.trim(), images } });
 		return true;
 	}
 	if (!running.busy) return false;
-	if (isCoreCutoverActive() && id) {
-		const steering = { text: content.trim(), images };
-		void rpc
-			.chat_steer_turn({
-				conversationId: id,
-				message: steering.text,
-				images: images.length ? images : null
-			})
-			.then((taken) => {
-				// The turn ended first: hand the message back to the composer.
-				if (!taken) running.handBack([steering]);
-			})
-			.catch((e: unknown) => {
-				console.warn('chat: steering was not delivered:', errMessage(e));
-				running.handBack([steering]);
-			});
-	} else {
-		running.steer({ text: content.trim(), images });
-	}
+	const steering = { text: content.trim(), images };
+	void rpc
+		.chat_steer_turn({
+			conversationId: id,
+			message: steering.text,
+			images: images.length ? images : null
+		})
+		.then((taken) => {
+			// The turn ended first: hand the message back to the composer.
+			if (!taken) running.handBack([steering]);
+		})
+		.catch((e: unknown) => {
+			console.warn('chat: steering was not delivered:', errMessage(e));
+			running.handBack([steering]);
+		});
 	return true;
 }
 
@@ -342,10 +233,7 @@ export async function sendMessageTo(
 		await loadConversationMessages(conversation.id);
 	}
 	run.contextNotice = null;
-	if (!isCoreCutoverActive()) {
-		await compactIfNeeded(conversation, run, content);
-	}
-	finalizeUserTurn(conversation, content, images, skill, !isCoreCutoverActive());
+	finalizeUserTurn(conversation, content, images, skill, false);
 
 	if (getServerState().status === 'starting') {
 		queueTurnForStartup(run);

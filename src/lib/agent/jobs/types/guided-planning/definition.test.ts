@@ -1,7 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
 
-// The definition imports the pipeline, which reaches Tauri and the stores.
-vi.mock('./pipeline', () => ({ runGuidedPlanningPipeline: vi.fn() }));
 vi.mock('./Editor.svelte', () => ({ default: {} }));
 
 import { guidedPlanningJobType, type GuidedPlanningEditorState } from './definition';

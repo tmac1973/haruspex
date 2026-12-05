@@ -100,7 +100,8 @@
 
 	function diffOf(step: SearchStep): FileDiff | null {
 		if (step.status !== 'done') return null;
-		if (step.toolName === 'fs_edit_text') return editDiffFromStep(step);
+		// Core's edit says only "Edited <path>": its diff comes with the step.
+		if (step.toolName === 'fs_edit_text') return editDiffFromStep(step) ?? step.fileDiff ?? null;
 		if (step.toolName === 'fs_write_text') return step.fileDiff ?? null;
 		return null;
 	}

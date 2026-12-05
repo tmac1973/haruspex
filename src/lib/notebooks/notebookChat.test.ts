@@ -1,20 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NotebookDetail } from '#lib/ipc/gen/NotebookDetail.ts';
 import type { ChatMessage } from '#lib/api.ts';
+import type { AwaitCoreTurnOptions } from '#lib/stores/chat/coreDriver.ts';
 
 const m = vi.hoisted(() => ({
 	stored: new Map<string, unknown[]>(),
 	turn: vi.fn(),
-	prepare: vi.fn(),
-	changed: vi.fn(),
-	detail: null as unknown,
-	settings: { notebooks: {} } as { notebooks: { folders?: Record<string, string> } }
+	send: vi.fn(),
+	changed: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore({
-		notebook_conversation: (a) => `notebook-${String(a?.notebookId)}`,
-		notebook_work_dir: (a) => `/data/notebook_work/${String(a?.notebookId)}`
+		notebook_conversation: (a) => `notebook-${String(a?.notebookId)}`
 	})
 );
 vi.mock('#lib/stores/db.ts', () => ({
@@ -26,45 +23,23 @@ vi.mock('#lib/stores/db.ts', () => ({
 		m.stored.set(id, [...msgs]);
 	})
 }));
-vi.mock('#lib/notebooks/api.ts', () => ({ getNotebook: vi.fn(async () => m.detail) }));
 vi.mock('#lib/stores/notebooks.svelte.ts', () => ({ emitNotebookChanged: m.changed }));
-vi.mock('#lib/agent/runEphemeralTurn.ts', () => ({ runEphemeralTurn: m.turn }));
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
-	withInferenceSlot: (_opts: unknown, fn: (slot: unknown) => Promise<unknown>) => fn({})
-}));
-vi.mock('#lib/remote/conversation.ts', () => ({ prepareHistory: m.prepare }));
-vi.mock('#lib/inference/descriptor.ts', () => ({
-	resolveBackendDescriptor: () => ({ contextSize: 32768, calibrationKey: 'k' })
-}));
-vi.mock('#lib/agent/tools/_notebookFormat.ts', () => ({
-	cardOutline: (c: { title: string }) => `- ${c.title}`
-}));
-vi.mock('#lib/stores/settings.ts', () => ({
-	getSettings: () => m.settings,
-	getLiveSettings: () => m.settings,
-	updateSettings: (p: Partial<typeof m.settings>) => Object.assign(m.settings, p),
-	notebookChatMaxIterations: () => 10,
-	clampStepLimit: (n: number | undefined, fallback: number) => n ?? fallback
+// The turn runs in haruspex-core; `awaitCoreTurn` is where the window waits on it.
+vi.mock('#lib/stores/chat/coreDriver.ts', () => ({ awaitCoreTurn: m.turn }));
+vi.mock('#lib/ipc/rpc.ts', () => ({
+	rpc: { notebook_chat_send: m.send, chat_cancel_turn: vi.fn(async () => true) }
 }));
 
-import { setNotebookFolder } from './chatFolder.ts';
+import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
 import {
 	anyNotebookChatBusy,
 	clearNotebookChat,
 	getNotebookChat,
-	notebookContext,
 	resolveNotebookCheckpoint,
 	sendNotebookChat,
 	stopNotebookChat,
 	visibleMessages
 } from './notebookChat.svelte.ts';
-
-function detail(titles: string[], title = 'Trip'): NotebookDetail {
-	return {
-		notebook: { id: 'nb', title },
-		cards: titles.map((t) => ({ title: t }))
-	} as unknown as NotebookDetail;
-}
 
 /** A fresh notebook id per test: the chats are module state. */
 let n = 0;
@@ -73,15 +48,10 @@ const nextId = () => `nb${++n}`;
 beforeEach(() => {
 	m.stored.clear();
 	m.turn.mockReset();
-	m.turn.mockResolvedValue({ finalText: 'Done.' });
-	m.prepare.mockReset();
-	m.prepare.mockImplementation(async (history: ChatMessage[]) => ({
-		messages: history,
-		rewritten: false
-	}));
+	m.turn.mockResolvedValue('Done.');
+	m.send.mockReset();
+	m.send.mockResolvedValue({ conversationId: 'c', turnId: 't1' });
 	m.changed.mockReset();
-	m.detail = detail(['Flights']);
-	m.settings = { notebooks: {} };
 });
 
 describe('visibleMessages', () => {
@@ -101,64 +71,49 @@ describe('visibleMessages', () => {
 	});
 });
 
-describe('notebookContext', () => {
-	it('names the notebook and lists its cards', () => {
-		const text = notebookContext(detail(['Flights', 'Hotels'], 'Japan'));
-		expect(text).toContain('"Japan" (id nb)');
-		expect(text).toContain('- Flights\n\n- Hotels');
-	});
-
-	it('says when there are no cards', () => {
-		expect(notebookContext(detail([]))).toContain('(no cards yet)');
-	});
-
-	it('cuts a long outline and points at notebook_read', () => {
-		const text = notebookContext(detail(Array.from({ length: 400 }, (_, i) => `Card ${i}`)));
-		expect(text).toContain('…(more: use notebook_read)');
-		expect(text).not.toContain('Card 399');
-	});
-});
-
 describe('sendNotebookChat', () => {
-	it('loads the chat, runs the turn and keeps both sides', async () => {
+	it('loads the chat, runs the turn in core and shows both sides', async () => {
 		const id = nextId();
-		await sendNotebookChat(id, 'What is booked?');
-		const conv = `notebook-${id}`;
-		expect(m.stored.get(conv)).toEqual([
-			{ role: 'user', content: 'What is booked?' },
-			{ role: 'assistant', content: 'Done.' }
-		]);
-		const chat = getNotebookChat(id);
-		expect(chat.messages.map((x) => x.content)).toEqual(['What is booked?', 'Done.']);
-		expect(chat.busy).toBe(false);
-		expect(m.turn.mock.calls[0][0]).toMatchObject({
-			userMessage: 'What is booked?',
-			conversationId: conv,
-			keepFamilies: ['notebooks'],
-			notebookChat: { notebookId: id, title: 'Trip' }
+		m.stored.set(`notebook-${id}`, [{ role: 'user', content: 'Earlier' }]);
+		m.turn.mockImplementationOnce(async (opts: AwaitCoreTurnOptions) => {
+			expect(await opts.startTurn()).toBe('t1');
+			return 'Done.';
 		});
+		await sendNotebookChat(id, 'What is booked?');
+		const chat = getNotebookChat(id);
+		expect(chat.messages.map((x) => x.content)).toEqual(['Earlier', 'What is booked?', 'Done.']);
+		expect(chat.busy).toBe(false);
+		expect(m.turn.mock.calls[0][0].sessionId).toBe(`notebook-${id}`);
+		expect(m.send).toHaveBeenCalledWith({ notebookId: id, content: 'What is booked?' });
+		// Core keeps the conversation; the window saves nothing of a turn that ran.
+		expect(m.stored.get(`notebook-${id}`)).toHaveLength(1);
 		expect(m.changed).toHaveBeenCalledWith(id);
 	});
 
-	it("works in the notebook's scratch folder when none is picked", async () => {
+	it('shows the streamed answer and the step while the turn runs', async () => {
 		const id = nextId();
-		await sendNotebookChat(id, 'Make a deck');
-		const opts = m.turn.mock.calls[0][0];
-		expect(opts.workingDir).toBe(`/data/notebook_work/${id}`);
-		expect(opts.history[0].content).toContain("this notebook's scratch folder");
+		const seen: { streaming: string; step: string | null }[] = [];
+		m.turn.mockImplementationOnce(async (opts: AwaitCoreTurnOptions) => {
+			opts.onStep?.('Read notebook Trip');
+			opts.onDelta('Half');
+			const chat = getNotebookChat(id);
+			seen.push({ streaming: chat.streaming, step: chat.step });
+			return 'Half done.';
+		});
+		await sendNotebookChat(id, 'go');
+		expect(seen).toEqual([{ streaming: 'Half', step: 'Read notebook Trip' }]);
+		expect(getNotebookChat(id).streaming).toBe('');
+		expect(getNotebookChat(id).step).toBeNull();
 	});
 
-	it('works in the folder the user picked for this notebook', async () => {
+	it('says so when the turn has no answer', async () => {
 		const id = nextId();
-		setNotebookFolder(id, '/home/me/talks');
-		setNotebookFolder('other', '/elsewhere');
-		await sendNotebookChat(id, 'Read the drafts');
-		const opts = m.turn.mock.calls[0][0];
-		expect(opts.workingDir).toBe('/home/me/talks');
-		expect(opts.history[0].content).toContain('one the user picked');
-
-		setNotebookFolder(id, null);
-		expect(m.settings.notebooks.folders).toEqual({ other: '/elsewhere' });
+		m.turn.mockResolvedValueOnce('  ');
+		await sendNotebookChat(id, 'go');
+		expect(getNotebookChat(id).messages.at(-1)).toEqual({
+			role: 'assistant',
+			content: '(No answer.)'
+		});
 	});
 
 	it('ignores a blank message', async () => {
@@ -168,36 +123,23 @@ describe('sendNotebookChat', () => {
 
 	it('ignores a second message while a turn runs', async () => {
 		const id = nextId();
-		let finish: (v: unknown) => void = () => {};
+		let finish: (v: string) => void = () => {};
 		m.turn.mockImplementationOnce(() => new Promise((r) => (finish = r)));
 		const first = sendNotebookChat(id, 'one');
 		await vi.waitFor(() => expect(m.turn).toHaveBeenCalledTimes(1));
 		await sendNotebookChat(id, 'two');
-		finish({ finalText: 'ok' });
+		finish('ok');
 		await first;
 		expect(m.turn).toHaveBeenCalledTimes(1);
 		expect(getNotebookChat(id).messages.map((x) => x.content)).toEqual(['one', 'ok']);
 	});
 
-	it('saves the history the turn compacted', async () => {
-		const id = nextId();
-		m.stored.set(`notebook-${id}`, [{ role: 'user', content: 'old' }]);
-		m.prepare.mockResolvedValueOnce({
-			messages: [{ role: 'system', content: 'summary' }],
-			rewritten: true
-		});
-		await sendNotebookChat(id, 'new');
-		expect(m.stored.get(`notebook-${id}`)?.slice(0, 2)).toEqual([
-			{ role: 'system', content: 'summary' },
-			{ role: 'user', content: 'new' }
-		]);
-	});
-
 	it('keeps the partial answer of a stopped turn, with no error', async () => {
 		const id = nextId();
-		m.turn.mockImplementationOnce(async (opts: { onAssistantDelta: (s: string) => void }) => {
-			opts.onAssistantDelta('Half an ans');
+		m.turn.mockImplementationOnce(async (opts: AwaitCoreTurnOptions) => {
+			opts.onDelta('Half an ans');
 			stopNotebookChat(id);
+			expect(opts.signal.aborted).toBe(true);
 			throw new DOMException('Aborted', 'AbortError');
 		});
 		await sendNotebookChat(id, 'go');
@@ -212,7 +154,7 @@ describe('sendNotebookChat', () => {
 		const seen: boolean[] = [];
 		m.turn.mockImplementationOnce(async () => {
 			seen.push(anyNotebookChatBusy());
-			return { finalText: 'Done.' };
+			return 'Done.';
 		});
 		await sendNotebookChat(id, 'go');
 		expect(seen).toEqual([true]);
@@ -233,7 +175,8 @@ describe('sendNotebookChat', () => {
 describe('clearNotebookChat', () => {
 	it('empties the conversation', async () => {
 		const id = nextId();
-		await sendNotebookChat(id, 'hello');
+		m.stored.set(`notebook-${id}`, [{ role: 'user', content: 'hello' }]);
+		await sendNotebookChat(id, 'hello again');
 		await clearNotebookChat(id);
 		expect(m.stored.get(`notebook-${id}`)).toEqual([]);
 		expect(getNotebookChat(id).messages).toEqual([]);
@@ -241,72 +184,56 @@ describe('clearNotebookChat', () => {
 });
 
 describe('notebook chat mid-turn checkpoints', () => {
-	it('pauses on onCheckpoint, resolves with steering, persists steering, and clears on completion', async () => {
+	it('shows core’s checkpoint, answers it with the user’s choice, and clears it after', async () => {
 		const id = nextId();
 		let decision: unknown = null;
-		m.turn.mockImplementationOnce(
-			async (opts: {
-				onCheckpoint?: (ev: unknown) => Promise<unknown>;
-				onSteering?: (s: { text: string }[]) => void;
-			}) => {
-				expect(opts.onCheckpoint).toBeTypeOf('function');
-				decision = await opts.onCheckpoint!({
-					kind: 'step_limit',
-					stepsTaken: 25,
-					stepBudget: 25,
-					stepIncrement: 25
-				});
-				opts.onSteering?.([{ text: 'skip archived cards' }]);
-				return { finalText: 'Organized.' };
-			}
-		);
+		m.turn.mockImplementationOnce(async () => {
+			decision = await promptSessionCheckpoint(`notebook-${id}`, {
+				kind: 'step_limit',
+				stepsTaken: 25,
+				stepBudget: 25,
+				stepIncrement: 25
+			});
+			return 'Organized.';
+		});
 
 		const turn = sendNotebookChat(id, 'organize');
 		await vi.waitFor(() => expect(getNotebookChat(id).checkpoint?.kind).toBe('step_limit'));
-
 		resolveNotebookCheckpoint(id, {
 			action: 'continue',
 			steering: { text: 'skip archived cards' }
 		});
 		await turn;
 
-		expect(decision).toEqual({
-			action: 'continue',
-			steering: { text: 'skip archived cards' }
-		});
+		expect(decision).toEqual({ action: 'continue', steering: { text: 'skip archived cards' } });
 		expect(getNotebookChat(id).checkpoint).toBeNull();
-		expect(getNotebookChat(id).messages.map((x) => x.content)).toEqual([
-			'organize',
-			'skip archived cards',
-			'Organized.'
-		]);
-		expect(
-			(m.stored.get(`notebook-${id}`) as ChatMessage[] | undefined)?.map((x) => x.content)
-		).toEqual(['organize', 'skip archived cards', 'Organized.']);
 	});
 
-	it('omits onCheckpoint for remote peer notebook turns and clears checkpoint on stopNotebookChat', async () => {
+	it('wraps up a remote turn’s checkpoint, and clears one on stop', async () => {
 		const id = nextId();
-		let seenHandler: unknown = 'unset';
-		m.turn.mockImplementationOnce(async (opts: { onCheckpoint?: unknown }) => {
-			seenHandler = opts.onCheckpoint;
-			return { finalText: 'Remote done.' };
+		let remoteDecision: unknown = null;
+		m.turn.mockImplementationOnce(async () => {
+			remoteDecision = await promptSessionCheckpoint(`notebook-${id}`, {
+				kind: 'step_limit',
+				stepsTaken: 25,
+				stepBudget: 25,
+				stepIncrement: 25
+			});
+			return 'Remote done.';
 		});
 		await sendNotebookChat(id, 'remote prompt', { remote: true });
-		expect(seenHandler).toBeUndefined();
+		expect(remoteDecision).toEqual({ action: 'wrap_up' });
 
 		const id2 = nextId();
-		m.turn.mockImplementationOnce(
-			async (opts: { onCheckpoint?: (ev: unknown) => Promise<unknown> }) => {
-				await opts.onCheckpoint!({
-					kind: 'stuck',
-					reason: 'error_streak',
-					detail: '6 consecutive tool errors',
-					stepsTaken: 6
-				});
-				return { finalText: '' };
-			}
-		);
+		m.turn.mockImplementationOnce(async () => {
+			await promptSessionCheckpoint(`notebook-${id2}`, {
+				kind: 'stuck',
+				reason: 'error_streak',
+				detail: '6 consecutive tool errors',
+				stepsTaken: 6
+			});
+			return '';
+		});
 		const turn2 = sendNotebookChat(id2, 'go');
 		await vi.waitFor(() => expect(getNotebookChat(id2).checkpoint?.kind).toBe('stuck'));
 		stopNotebookChat(id2);

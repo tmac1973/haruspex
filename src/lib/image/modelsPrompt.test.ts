@@ -10,7 +10,6 @@ vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 );
 
 import { imageModelsPrompt } from './modelsPrompt';
-import { buildSystemPrompt } from '#lib/agent/systemPrompt.ts';
 
 const base = { transparency: false, seamlessTiling: false, loras: false, maxLoras: 0 };
 
@@ -66,13 +65,5 @@ IMAGE MODELS, in the order the image tools use them:
 		expect(imageModelsPrompt()).toContain(
 			'- Upscalers, which upscale_image tries first: real-esrgan (×4), esrgan-x2.'
 		);
-	});
-
-	it('goes into a Chat prompt asking for it, and not a lean one', () => {
-		state.models = THREE;
-		const text = (opts: object) => buildSystemPrompt(null, opts).content as string;
-		expect(text({ imageModels: true })).toContain('IMAGE MODELS');
-		expect(text({ imageModels: true, lean: true })).not.toContain('IMAGE MODELS');
-		expect(text({})).not.toContain('IMAGE MODELS');
 	});
 });

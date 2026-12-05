@@ -11,11 +11,8 @@ import { updateSettings, getSettings } from '#lib/stores/settings.ts';
 import type { AgentLoopOptions } from '#lib/agent/loop.ts';
 
 /**
- * The ceiling is resolved in `buildLoopContext` rather than in
- * `runEphemeralTurn` on purpose: that is the single point every entry into the
- * agent loop passes through. Resolving it one layer up covered jobs only and
- * left the chat tab — which calls `runAgentLoop` directly and can itself be a
- * file-writing turn — pinned to the fallback constant.
+ * The ceiling is resolved in `buildLoopContext` on purpose: that is the single
+ * point every entry into the agent loop passes through.
  */
 /**
  * A deliberately large context so the half-the-window clamp never binds —

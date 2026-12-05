@@ -69,10 +69,126 @@ export async function sendChat(text) {
 	await browser.keys('Enter');
 }
 
+/** Every chat request the fake LLM has had since its scenario was loaded. */
+export async function llmRequests() {
+	return (await fetch(`${FAKE_LLM}/__requests`)).json();
+}
+
+/** A string as an XPath literal, quotes and all. */
+function xpathLiteral(s) {
+	if (!s.includes("'")) return `'${s}'`;
+	if (!s.includes('"')) return `"${s}"`;
+	return `concat('${s.replaceAll("'", `', "'", '`)}')`;
+}
+
+/**
+ * The XPath test for an accessible name: the aria-label, the title, or the
+ * text. `match` is 'exact', 'prefix' or 'contains'.
+ */
+function nameTest(name, match) {
+	const n = xpathLiteral(name);
+	const test = (v) =>
+		match === 'exact'
+			? `normalize-space(${v})=${n}`
+			: match === 'prefix'
+				? `starts-with(normalize-space(${v}), ${n})`
+				: `contains(normalize-space(${v}), ${n})`;
+	return `(${test('@aria-label')} or ${test('@title')} or ${test('.')})`;
+}
+
+/**
+ * Elements with `role` (a button, or anything with that role attribute) named
+ * `name`, as Playwright's getByRole finds them. Hidden ones included: pick a
+ * displayed one with `shown`.
+ */
+export function byRole(role, name, match = 'exact') {
+	const tag = role === 'button' ? `(self::button or @role='button')` : `@role='${role}'`;
+	return $$(`//*[${tag} and ${nameTest(name, match)}]`);
+}
+
+/**
+ * The first displayed element `find` (a function returning a `$$` query)
+ * finds, waiting for one. A function, so each try queries the page again.
+ */
+export async function shown(find, timeout = 15_000) {
+	let found;
+	await browser.waitUntil(
+		async () => {
+			for (const el of await find()) {
+				if (await el.isDisplayed()) {
+					found = el;
+					return true;
+				}
+			}
+			return false;
+		},
+		{ timeout, timeoutMsg: 'no such element was displayed' }
+	);
+	return found;
+}
+
+/** A displayed element with `role` and `name`. */
+export function role(role, name, match = 'exact', timeout = 15_000) {
+	return shown(() => byRole(role, name, match), timeout);
+}
+
+/**
+ * From now on, keep a log of the IPC calls the page makes, and answer the
+ * commands in `stubs` with their value instead of running them (a print
+ * window, a send). `__TAURI_INTERNALS__.invoke` can't be replaced, but each
+ * call goes out as a `fetch` to the IPC protocol (`ipc://localhost/<cmd>`,
+ * `http://ipc.localhost/<cmd>` on Windows), so that is where this listens. A
+ * reload drops it.
+ */
+export async function spyIpc(stubs = {}) {
+	await browser.execute((stubs) => {
+		window.__ipcCalls = [];
+		window.__realFetch ??= window.fetch;
+		const realFetch = window.__realFetch;
+		window.fetch = (input, init) => {
+			const url = typeof input === 'string' ? input : (input?.url ?? '');
+			const hit = /^(?:ipc:\/\/localhost|https?:\/\/ipc\.localhost)\/([^?#]+)/.exec(url);
+			if (!hit) return realFetch(input, init);
+			const cmd = decodeURIComponent(hit[1]);
+			let args = null;
+			try {
+				args = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+			} catch {
+				// A binary body: the command name is enough.
+			}
+			window.__ipcCalls.push({ cmd, args });
+			if (!Object.hasOwn(stubs, cmd)) return realFetch(input, init);
+			return Promise.resolve(
+				new Response(JSON.stringify(stubs[cmd] ?? null), {
+					headers: { 'Tauri-Response': 'ok', 'Content-Type': 'application/json' }
+				})
+			);
+		};
+	}, stubs);
+}
+
+/** The arguments of each call to `cmd` since `spyIpc`. */
+export function ipcCalls(cmd) {
+	return browser.execute(
+		(cmd) => (window.__ipcCalls ?? []).filter((c) => c.cmd === cmd).map((c) => c.args),
+		cmd
+	);
+}
+
 /** An element whose text contains `text`. */
 export function byText(text) {
 	return $(
 		`//*[contains(normalize-space(.), ${JSON.stringify(text)}) and not(*[contains(normalize-space(.), ${JSON.stringify(text)})])]`
+	);
+}
+
+/** The first displayed element whose text contains `text`, waiting for one. */
+export function textShown(text, timeout = 15_000) {
+	const t = xpathLiteral(text);
+	return shown(
+		() =>
+			$$(`//*[contains(normalize-space(.), ${t}) and not(*[contains(normalize-space(.), ${t})])]`),
+		timeout
 	);
 }
 

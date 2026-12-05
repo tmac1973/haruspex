@@ -14,7 +14,6 @@ import {
 import { takeNotices } from '#lib/tasks/notices.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta } from '#lib/code/db.ts';
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { coreRunsCodeSession, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
 import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
@@ -93,9 +92,9 @@ function resolveFirstTurnName(
 	return trimmed && !isSlashCommand(trimmed) ? trimmed : null;
 }
 
-/** Whether the session's turns run in `haruspex-core` rather than the TypeScript loop. */
+/** Whether the session's turns run in `haruspex-core`; a WSL session's run in the window. */
 function runsInCore(host: CodeSessionHost): boolean {
-	return isCoreCutoverActive() && coreRunsCodeSession(host);
+	return coreRunsCodeSession(host);
 }
 
 function trySteerRunningCode(host: CodeSessionHost, text: string, images: string[]): boolean {

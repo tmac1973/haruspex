@@ -11,12 +11,7 @@ vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 );
 vi.mock('#lib/stores/memory.svelte.ts', () => ({ memoryActive: mocks.memoryActive }));
 
-import {
-	__resetSchedulerForTests,
-	cancelAllExtraction,
-	noteConversationLeft,
-	noteTurnFinished
-} from './scheduler';
+import { __resetSchedulerForTests, cancelAllExtraction, noteConversationLeft } from './scheduler';
 
 /**
  * Let the single-flight queue drain. Under fake timers a bare `setTimeout(0)`
@@ -36,62 +31,11 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-describe('idle trigger', () => {
-	it('extracts once the conversation has been still for the idle delay', async () => {
-		noteTurnFinished('conv-1');
-		expect(mocks.extractMemories).not.toHaveBeenCalled();
-
-		await vi.advanceTimersByTimeAsync(120_000);
-		expect(mocks.extractMemories).toHaveBeenCalledWith('conv-1');
-	});
-
-	/**
-	 * A back-and-forth exchange should be distilled once when it settles, not
-	 * once per turn — each turn restarts the countdown.
-	 */
-	it('restarts the countdown on every turn', async () => {
-		noteTurnFinished('conv-1');
-		await vi.advanceTimersByTimeAsync(90_000);
-		noteTurnFinished('conv-1');
-		await vi.advanceTimersByTimeAsync(90_000);
-		expect(mocks.extractMemories).not.toHaveBeenCalled();
-
-		await vi.advanceTimersByTimeAsync(30_000);
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
-	});
-
-	it('tracks conversations independently', async () => {
-		noteTurnFinished('conv-1');
-		await vi.advanceTimersByTimeAsync(60_000);
-		noteTurnFinished('conv-2');
-		await vi.advanceTimersByTimeAsync(60_000);
-
-		expect(mocks.extractMemories).toHaveBeenCalledWith('conv-1');
-		expect(mocks.extractMemories).not.toHaveBeenCalledWith('conv-2');
-	});
-
-	it('does not arm a timer while memory is off', async () => {
-		mocks.memoryActive.mockReturnValue(false);
-		noteTurnFinished('conv-1');
-		await vi.advanceTimersByTimeAsync(300_000);
-		expect(mocks.extractMemories).not.toHaveBeenCalled();
-	});
-});
-
 describe('chat-switch trigger', () => {
 	it('extracts the conversation just left, immediately', async () => {
 		noteConversationLeft('conv-1');
 		await settle();
 		expect(mocks.extractMemories).toHaveBeenCalledWith('conv-1');
-	});
-
-	it('cancels the pending idle timer for that conversation', async () => {
-		// Same work, happening sooner — it must not then run a second time.
-		noteTurnFinished('conv-1');
-		noteConversationLeft('conv-1');
-		await settle();
-		await vi.advanceTimersByTimeAsync(300_000);
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
 	});
 
 	it('ignores a null conversation', async () => {
@@ -166,14 +110,21 @@ describe('single-flight queue', () => {
 
 describe('cancelAllExtraction', () => {
 	/**
-	 * Switching memory off must not leave a timer armed from when it was on —
+	 * Switching memory off must not leave a pass queued from when it was on:
 	 * that would record from a chat the user has since decided should not be
 	 * remembered.
 	 */
-	it('disarms pending idle timers', async () => {
-		noteTurnFinished('conv-1');
+	it('drops the passes still queued', async () => {
+		let release: (() => void) | undefined;
+		mocks.extractMemories.mockImplementationOnce(
+			() => new Promise((r) => (release = () => r({ added: 0, deduped: 0 })))
+		);
+		noteConversationLeft('conv-1');
+		noteConversationLeft('conv-2');
+		await settle();
 		cancelAllExtraction();
-		await vi.advanceTimersByTimeAsync(300_000);
-		expect(mocks.extractMemories).not.toHaveBeenCalled();
+		release?.();
+		await settle();
+		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
 	});
 });

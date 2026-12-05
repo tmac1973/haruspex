@@ -8,10 +8,8 @@ import {
 	getOpenRouterReasoningParam,
 	setActiveLocalModel,
 	SETTINGS_KEY,
-	getIncludeImagesPrompt,
 	clampResponseTokens,
 	chatTurnMaxIterations,
-	notebookChatMaxIterations,
 	DEFAULT_MAX_RESPONSE_TOKENS,
 	DEFAULT_MAX_RESPONSE_TOKENS_FILE_WRITE,
 	MIN_MAX_RESPONSE_TOKENS,
@@ -1012,34 +1010,8 @@ describe('include images setting', () => {
 		expect(getSettings().includeImages).toBe(true);
 	});
 
-	it('produces no prompt fragment once switched off', () => {
-		updateSettings({ includeImages: false });
-		expect(getIncludeImagesPrompt()).toBe('');
-	});
-
-	it('produces the IMAGES block once switched on', () => {
-		updateSettings({ includeImages: true });
-		const prompt = getIncludeImagesPrompt();
-		expect(prompt).toContain('IMAGES:');
-		// Both halves of the instruction matter: a 9B told only "include
-		// relevant images" either ignores it or puts one after every
-		// paragraph, so the categories that do NOT qualify are named too.
-		expect(prompt).toContain('1 to 3');
-		expect(prompt).toContain('Do NOT include images for abstract or technical questions');
-		expect(prompt).toContain('Never invent an image URL');
-	});
-
 	// A drawn picture of an animal is still "about something visual", so
 	// without this line the model goes looking for photos to add to it.
-	it('says a drawn picture is the image only when the turn can draw', () => {
-		updateSettings({ includeImages: true });
-		expect(getIncludeImagesPrompt()).not.toContain('you drew');
-		expect(getIncludeImagesPrompt({ drawn: false })).not.toContain('you drew');
-		expect(getIncludeImagesPrompt({ drawn: true, lean: true })).not.toContain('you drew');
-		expect(getIncludeImagesPrompt({ drawn: true })).toContain(
-			'A picture you drew, edited or upscaled is the image'
-		);
-	});
 });
 
 describe('MCP servers', () => {
@@ -1388,19 +1360,6 @@ describe('load-time Shell Full access default migration', () => {
 	it('prefers the new key once it has been written', async () => {
 		const s = await loadWith({ shellCodeModeDefault: true, shellFullAccessDefault: false });
 		expect(s.shellFullAccessDefault).toBe(false);
-	});
-});
-
-describe('notebookChatMaxIterations', () => {
-	it('defaults to 25 (enabled), returns null when disabled, and clamps 5–500', () => {
-		expect(getSettings().notebooks.chatMaxIterations).toBe(25);
-		expect(getSettings().notebooks.chatMaxIterationsEnabled).toBe(true);
-		expect(notebookChatMaxIterations(40, true)).toBe(40);
-		expect(notebookChatMaxIterations(12, true)).toBe(12);
-		expect(notebookChatMaxIterations(0, true)).toBe(5);
-		expect(notebookChatMaxIterations(5000, true)).toBe(500);
-		expect(notebookChatMaxIterations(Number.NaN, true)).toBe(25);
-		expect(notebookChatMaxIterations(25, false)).toBeNull();
 	});
 });
 

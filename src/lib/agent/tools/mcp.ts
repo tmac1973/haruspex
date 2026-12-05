@@ -181,25 +181,6 @@ export function registeredMcpToolNames(): string[] {
 	return [...entries.keys()].sort();
 }
 
-/**
- * The servers whose tools the model can currently see, by label.
- *
- * Read from the registry rather than from settings, because that is exactly
- * the set the prompt should describe: a configured server that failed to start
- * has no tools, and telling the model to prefer it would send it looking for
- * something that is not there. `offered`, the turn's tool names, narrows it
- * further.
- */
-export function registeredMcpServerLabels(offered?: ReadonlySet<string>): string[] {
-	// With the turn's tools, only the servers it has a tool of: one whose
-	// every tool is switched off in Settings → MCP, or a job's allowlist that
-	// names none, is not named.
-	const labels = [...entries]
-		.filter(([name]) => !offered || offered.has(name))
-		.map(([, e]) => e.serverLabel);
-	return [...new Set(labels)].sort();
-}
-
 /** The servers that have tools registered, by id, sorted by label. */
 export function registeredMcpServers(): { id: string; label: string }[] {
 	const byId = new Map([...entries.values()].map((e) => [e.serverId, e.serverLabel]));

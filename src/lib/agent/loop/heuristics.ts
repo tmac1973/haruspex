@@ -94,8 +94,7 @@ function assistantTouchesCode(toolCalls: NonNullable<ChatMessage['tool_calls']>)
 /** The "open 2-3 distinct sources" nudge pushed when a turn researched too narrowly. */
 /**
  * Recognises a request that images alone can satisfy, so the research nudge
- * does not fire on someone who only wanted a picture. Same shape as
- * `looksLikeReviewQuery` / `looksLikeFileOutputRequest` in systemPrompt.ts.
+ * does not fire on someone who only wanted a picture.
  */
 const IMAGE_ONLY_PATTERNS =
 	/\b(show|find|get|give|send)\s+(me\s+)?(a\s+|some\s+|the\s+)?(pic(ture)?s?|photos?|images?|shots?)\b|\bwhat\s+do(es)?\s+.*look\s+like\b|\bpic(ture)?s?\s+of\b|\bimages?\s+of\b/i;

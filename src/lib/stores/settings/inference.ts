@@ -32,14 +32,6 @@ export function codeTurnMaxIterations(
 	return clampStepLimit(s.codeMaxIterations, defaults.codeMaxIterations);
 }
 
-/** Steps a Shell-tab turn may take (`null` = unlimited). */
-export function shellTurnMaxIterations(
-	s: Pick<AppSettings, 'shellMaxIterations' | 'shellMaxIterationsEnabled'> = getSettings()
-): number | null {
-	if (!s.shellMaxIterationsEnabled) return null;
-	return clampStepLimit(s.shellMaxIterations, defaults.shellMaxIterations);
-}
-
 export function updateInferenceBackend(partial: Partial<InferenceBackendConfig>): void {
 	const current = getSettings().inferenceBackend;
 	commit({
@@ -202,7 +194,6 @@ interface ModelSamplingProfiles {
  * The tuned sampling-profile families we ship. `BackendDescriptor.samplingFamily`
  * is typed against this — the resolver in `#lib/inference/descriptor` is the
  * only code that maps model identities to a family.
-
 
 /**
  * Recommended sampling parameters per model family. Values are taken

@@ -16,10 +16,10 @@
  * the handle into multiple subtrees.
  */
 
-import { prepareTurnSkills, skillsPromptSection, type TurnSkills } from '#lib/skills/turn.ts';
+import { prepareTurnSkills, skillsPromptSection } from '#lib/skills/turn.ts';
 import { callRpc } from '#lib/ipc/transport.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
-import { knownShellProject, setRepoTrusted, shellProject } from '#lib/skills/project.ts';
+import { setRepoTrusted, shellProject } from '#lib/skills/project.ts';
 import { renderSlashMessage } from '#lib/skills/content.ts';
 import { knownTrustedRoot } from '#lib/slash/slash.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
@@ -46,21 +46,14 @@ import {
 	CheckpointGate,
 	registerSessionCheckpointHandler
 } from '#lib/agent/loop/checkpointGate.ts';
-import { markStepDone, markStepProgress, newRunningStep } from '#lib/agent/steps.ts';
-import { describeContextManaged } from '#lib/agent/contextBudget.ts';
 import { logDebug } from '#lib/debugLog.ts';
-import { getSettings, shellTurnMaxIterations } from '#lib/stores/settings.ts';
+import { getSettings } from '#lib/stores/settings.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { remapIndexedRecords } from '#lib/agent/compaction.ts';
-import { compactCodeThread, compactionDue } from '#lib/code/compaction.ts';
 import type { CodeCompaction } from '#lib/code/session.ts';
-import {
-	SHELL_SUMMARY_PROMPT,
-	compactionAfterTrim,
-	shellModelThread
-} from '#lib/shell/compaction.ts';
-import { computeMessageStats, type MessageStats } from '#lib/stores/chat.svelte.ts';
+import { compactionAfterTrim, shellModelThread } from '#lib/shell/compaction.ts';
+import type { MessageStats } from '#lib/stores/chat.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
 	buildShellSystemPrompt,
@@ -72,12 +65,10 @@ import {
 	resetSessionApproval,
 	SHELL_APPROVAL_KEY
 } from '#lib/stores/codeCommandApproval.svelte.ts';
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { applyCoreToolStep, awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { startShellHostedTurn } from '#lib/shell/hostedTurn.ts';
-import { runShellTurn } from '#lib/shell/runShellTurn.ts';
 import { truncateCapturedOutput } from '#lib/shell/truncate.ts';
 import {
 	setWatchCompletionHandler,
@@ -764,56 +755,6 @@ export class ShellSession {
 	};
 
 	/**
-	 * Commit a completed turn to the thread. `added` is every message the agent
-	 * loop appended this turn: assistant tool_calls + tool results, plus its
-	 * own nudges. We keep those pairs (so the next turn — especially "continue"
-	 * after the step cap — replays what this turn actually did instead of
-	 * re-investigating from scratch) and drop
-	 * the loop's synthetic recovery / "answer now" nudges, since the assistant
-	 * prose supersedes them. The context-budget fitter stubs and drops these as
-	 * the window fills, so the PAYLOAD stays bounded and tool pairs never
-	 * orphan; `trimThreadIfNeeded` separately bounds the RENDERED thread.
-	 */
-	private recordAssistantTurn(
-		added: ChatMessage[],
-		result: { finalText: string; rawText: string; stopReason: AgentStopReason },
-		lastCallStats: { durationMs: number; completionTokens: number } | null,
-		turnStartedAt: number,
-		steered?: ReadonlySet<ChatMessage>
-	): void {
-		const toolPairs = added.filter(
-			(m) => m.role === 'tool' || (m.role === 'assistant' && m.tool_calls) || steered?.has(m)
-		);
-		const wroteAgentsMd = toolPairs.some((m) =>
-			m.tool_calls?.some((c) => c.function?.name === 'write_agents_md')
-		);
-		if (wroteAgentsMd) void this.showWrittenAgentsMd();
-		// `rawText`, not `finalText`: the renderer turns `<think>` blocks into the
-		// collapsible reasoning UI (convertThinkingBlocks), which finalizeStreamText
-		// now strips. Storing finalText here would silently drop reasoning display.
-		const assistantMsg: ChatMessage = { role: 'assistant', content: result.rawText };
-		// Steps/stats/stops are keyed by the prose message's final index, which
-		// now sits after any spliced-in tool pairs.
-		const assistantIndex = this.messages.length + toolPairs.length;
-		this.messages = [...this.messages, ...toolPairs, assistantMsg];
-		// Snapshot the live steps onto this assistant message so the thread
-		// shows what tools ran for each turn after the live row clears.
-		if (this.searchSteps.length > 0) {
-			this.messageSteps = { ...this.messageSteps, [assistantIndex]: this.searchSteps };
-		}
-		const stats = computeMessageStats(lastCallStats, Date.now() - turnStartedAt);
-		if (stats) {
-			this.messageStats = { ...this.messageStats, [assistantIndex]: stats };
-		}
-		// Record when the system forced this turn to stop (turn-limit / degraded
-		// output) so the sidebar can show why + offer Continue.
-		if (result.stopReason !== 'complete') {
-			this.messageStops = { ...this.messageStops, [assistantIndex]: result.stopReason };
-		}
-		this.trimThreadIfNeeded();
-	}
-
-	/**
 	 * Bound the RENDERED thread. The context-budget fitter bounds what's sent
 	 * to the model, but nothing bounded what stayed mounted in the sidebar —
 	 * a marathon Full-access session accumulated every bubble, step row, and
@@ -869,12 +810,7 @@ export class ShellSession {
 	 * beginning.`). Folding happens here, on the outgoing copy only, so the
 	 * sidebar still renders those notes as their own entries.
 	 */
-	private async buildTurnMessages(payload: ShellSubmission): Promise<{
-		messages: ChatMessage[];
-		skills: TurnSkills | undefined;
-		/** The same prompt over the thread as it stands now (after a compaction). */
-		rebuild: () => ChatMessage[];
-	}> {
+	private async buildTurnMessages(payload: ShellSubmission): Promise<ChatMessage[]> {
 		// Both modes take AGENTS.md from the repo the shell is in — "how do I run
 		// the tests?" is a troubleshooting question too — and the first turn in a
 		// repo with AGENTS.md or project skills asks to trust it. Project skills
@@ -901,65 +837,85 @@ export class ShellSession {
 			fullAccess: this.fullAccess
 		});
 		const notice = [unansweredNotice(this.messages), note].filter(Boolean).join('\n\n');
-		const rebuild = () => {
-			const view = shellModelThread(this.messages, this.compaction);
-			const thread = notice ? withNotice(view, notice) : view;
-			return mergeLeadingSystemMessages([systemPrompt, ...thread]);
-		};
-		return { messages: rebuild(), skills, rebuild };
+		const view = shellModelThread(this.messages, this.compaction);
+		const thread = notice ? withNotice(view, notice) : view;
+		return mergeLeadingSystemMessages([systemPrompt, ...thread]);
 	}
 
-	/**
-	 * Summarise the older turns when `prompt`, about to go out, is near the
-	 * window's edge, and return it rebuilt over the summary. Null when it isn't
-	 * due, or nothing was summarised: the turn then goes ahead on the prompt it
-	 * has, and the per-request fit keeps that inside the window.
-	 */
-	private async compactIfDue(
-		prompt: ChatMessage[],
-		rebuild: () => ChatMessage[],
-		contextSize: number,
+	/** Run the turn in `haruspex-core`, hosting the window's tools for it. */
+	private async runCoreTurn(
+		payload: ShellSubmission,
+		turnMessages: ChatMessage[],
 		signal: AbortSignal
-	): Promise<ChatMessage[] | null> {
-		const descriptor = resolveBackendDescriptor();
-		const last = this.lastUsage?.contextSize === contextSize ? this.lastUsage.promptTokens : 0;
-		if (!compactionDue(prompt, contextSize, last, descriptor.calibrationKey)) return null;
-		this.compacting = true;
-		let next: CodeCompaction | null;
+	): Promise<void> {
+		const contextSize = resolveBackendDescriptor().contextSize;
+		const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
+		const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
+		const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
+		const images = payload.images ?? [];
+		const unregisterCheckpoint = registerSessionCheckpointHandler(sessionId, (event, withdrawn) =>
+			this.checkpointGate.prompt(event, signal, withdrawn)
+		);
+		const hosted = startShellHostedTurn({
+			sessionId,
+			messages: turnMessages,
+			fullAccess: this.fullAccess,
+			cwd: payload.currentCwd ?? null,
+			ptyId: this.boundSessionId ?? null,
+			name: () => this.name,
+			images
+		});
 		try {
-			next = await compactCodeThread({
-				messages: this.messages,
-				compaction: this.compaction,
-				backend: null,
-				contextSize,
+			const streamed = await awaitCoreTurn({
+				sessionId,
 				signal,
-				prompt: SHELL_SUMMARY_PROMPT
+				startTurn: async () => {
+					const ack = await rpc.shell_send_turn({
+						req: {
+							sessionId,
+							content: payload.body,
+							cwd: payload.currentCwd ?? '',
+							osName:
+								payload.sessionContext.os ||
+								(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
+							shellKind: payload.sessionContext.shellName || 'bash',
+							fullAccess: this.fullAccess,
+							terminalState: {
+								cwd: payload.currentCwd ?? null,
+								lastCommand: payload.recentHistory.at(-1) ?? null,
+								lastExitCode: null,
+								recentOutput,
+								foregroundProcess: payload.nestedSession?.command ?? null
+							},
+							history,
+							images: images.length > 0 ? images : null
+						},
+						desktop: hosted.desktop
+					});
+					return ack.turnId;
+				},
+				cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
+				onDelta: (full) => (this.streamingContent = full),
+				onToolStep: (step) => {
+					this.searchSteps = applyCoreToolStep(this.searchSteps, step);
+				},
+				onUsage: (u) => {
+					this.lastUsage = { promptTokens: u.promptTokens, contextSize };
+				}
 			});
-		} catch (e) {
-			if (signal.aborted) throw e;
-			logDebug('shell', 'compaction failed', { error: errMessage(e) });
-			return null;
+			if (streamed) {
+				const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
+				if (doneSteps.length > 0) {
+					this.messageSteps = { ...this.messageSteps, [this.messages.length]: doneSteps };
+				}
+				this.messages = [...this.messages, { role: 'assistant', content: streamed }];
+				this.searchSteps = [];
+				this.trimThreadIfNeeded();
+			}
 		} finally {
-			this.compacting = false;
+			unregisterCheckpoint();
+			hosted.end();
 		}
-		if (!next) return null;
-		this.compaction = next;
-		this.contextNotice = 'Earlier turns were summarised to make room.';
-		return rebuild();
-	}
-
-	/**
-	 * After a turn saved the repo's AGENTS.md (`/init`; the tool is named as a
-	 * string, since importing its module registers tools, which a store must
-	 * not). The badge shows what the turn started with, which didn't have the
-	 * file, so read it again. Never the trust prompt: approving the file
-	 * already trusted a repo nobody had asked about, and an earlier "no" stands.
-	 */
-	private async showWrittenAgentsMd(): Promise<void> {
-		const live = await this.fetchLiveContext().catch(() => null);
-		const project = await knownShellProject(hostCwd(live?.currentCwd ?? null));
-		this.projectRoot = project.root;
-		this.agentsMd = project.agentsMd;
 	}
 
 	/**
@@ -985,154 +941,10 @@ export class ShellSession {
 			};
 		}
 
-		const { messages: turnMessages, skills, rebuild } = await this.buildTurnMessages(payload);
-		// What the loop appends to `turnMessages`. Not a slice of it from its
-		// pre-turn length: the context fit drops old turns from its front.
-		const added: ChatMessage[] = [];
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity
-		const steered = new Set<ChatMessage>();
-
+		const turnMessages = await this.buildTurnMessages(payload);
 		this.abortController = new AbortController();
-		const signal = this.abortController.signal;
-		const contextSize = resolveBackendDescriptor().contextSize;
-
-		// Tok/s timing: the agent loop emits per-call stats via onCallStats; the
-		// final answer is the last call, so keep overwriting and read it back
-		// once the turn completes.
-		let lastCallStats: { durationMs: number; completionTokens: number } | null = null;
-		// Wall clock for the footer's elapsed figure. Started before the turn
-		// rather than inside the loop: a code-mode turn spends most of its time
-		// in tool calls, which no single call's duration accounts for.
-		const turnStartedAt = Date.now();
-
 		try {
-			if (isCoreCutoverActive()) {
-				const sessionId = String(this.boundSessionId ?? `shell-${this.name}`);
-				const history = toTurnHistory($state.snapshot(this.messages).slice(0, -1) as ChatMessage[]);
-				const recentOutput = payload.recentHistory.length ? payload.recentHistory.join('\n') : null;
-				const images = payload.images ?? [];
-				const unregisterCheckpoint = registerSessionCheckpointHandler(
-					sessionId,
-					(event, withdrawn) => this.checkpointGate.prompt(event, signal, withdrawn)
-				);
-				const hosted = startShellHostedTurn({
-					sessionId,
-					messages: turnMessages,
-					fullAccess: this.fullAccess,
-					cwd: payload.currentCwd ?? null,
-					ptyId: this.boundSessionId ?? null,
-					name: () => this.name,
-					images
-				});
-				try {
-					const streamed = await awaitCoreTurn({
-						sessionId,
-						signal,
-						startTurn: async () => {
-							const ack = await rpc.shell_send_turn({
-								req: {
-									sessionId,
-									content: payload.body,
-									cwd: payload.currentCwd ?? '',
-									osName:
-										payload.sessionContext.os ||
-										(typeof navigator !== 'undefined' ? navigator.platform : 'linux'),
-									shellKind: payload.sessionContext.shellName || 'bash',
-									fullAccess: this.fullAccess,
-									terminalState: {
-										cwd: payload.currentCwd ?? null,
-										lastCommand: payload.recentHistory.at(-1) ?? null,
-										lastExitCode: null,
-										recentOutput,
-										foregroundProcess: payload.nestedSession?.command ?? null
-									},
-									history,
-									images: images.length > 0 ? images : null
-								},
-								desktop: hosted.desktop
-							});
-							return ack.turnId;
-						},
-						cancelTurn: () => rpc.shell_cancel_turn({ sessionId }),
-						onDelta: (full) => (this.streamingContent = full),
-						onToolStep: (step) => {
-							this.searchSteps = applyCoreToolStep(this.searchSteps, step);
-						},
-						onUsage: (u) => {
-							this.lastUsage = { promptTokens: u.promptTokens, contextSize };
-						}
-					});
-					if (streamed) {
-						const doneSteps = this.searchSteps.filter((st) => st.status === 'done');
-						if (doneSteps.length > 0) {
-							this.messageSteps = { ...this.messageSteps, [this.messages.length]: doneSteps };
-						}
-						this.messages = [...this.messages, { role: 'assistant', content: streamed }];
-						this.searchSteps = [];
-					}
-				} finally {
-					unregisterCheckpoint();
-					hosted.end();
-				}
-				return;
-			}
-			const result = await runShellTurn({
-				messages: turnMessages,
-				contextSize,
-				compactIfDue: () => this.compactIfDue(turnMessages, rebuild, contextSize, signal),
-				onUsage: (usage) => (this.lastUsage = { promptTokens: usage.prompt_tokens, contextSize }),
-				visionSupported: true,
-				cwd: payload.currentCwd,
-				sessionId: this.boundSessionId,
-				name: () => this.name,
-				// Full access is the registry's Shell code profile (codeMode with
-				// shellMode): the same tools Code mode had.
-				codeMode: this.fullAccess,
-				skills,
-				maxIterations: shellTurnMaxIterations(getSettings()),
-				codeAutoApprove: getSettings().codeAutoApprove,
-				thinkingEnabled: this.thinkingEnabled,
-				// Full access is the "write me a whole file" path, so it gets the
-				// file-write ceiling from Settings → Inference → Model defaults rather
-				// than a hardcoded literal. The old 16384 could not be raised by any
-				// setting, and was additionally gated on thinking being ON — so the
-				// one case that most needs room, a heavy reasoner writing a whole
-				// file, was capped below what the user had configured.
-				//
-				// Passed explicitly instead of via `expectsFileOutput` because that
-				// flag also arms the file-write nudge, and `fileWritten` is only set
-				// by fs_write_* tools. Full access legitimately writes files with a
-				// shell heredoc, which would leave the nudge nagging about a file
-				// that is already on disk.
-				maxResponseTokens: this.fullAccess ? getSettings().maxResponseTokensFileWrite : undefined,
-				signal,
-				onTicket: (t) => (this.ticket = t),
-				onAdmitted: () => (this.ticket = null),
-				onRequeue: (t) => (this.ticket = t),
-				onAssistantDelta: (full) => (this.streamingContent = full),
-				onCallStats: (stats) => (lastCallStats = stats),
-				// The notice is for the pre-send fit, which can drop turns; the
-				// in-loop trim only stubs old tool results and happens often.
-				onContextManaged: (info) => {
-					if (info.kind === 'fit') this.contextNotice = describeContextManaged(info);
-				},
-				onMessageAdded: (m) => added.push(m),
-				onCheckpoint: (event) => this.checkpointGate.prompt(event, signal),
-				onSteering: (steers) => {
-					for (const m of added.slice(-steers.length)) steered.add(m);
-					this.liveSteering = [...this.liveSteering, ...steers];
-				},
-				onToolStart: (call) => {
-					this.searchSteps = [...this.searchSteps, newRunningStep(call)];
-				},
-				onToolProgress: (call, status) => {
-					this.searchSteps = markStepProgress(this.searchSteps, call, status);
-				},
-				onToolEnd: (call, result, thumbDataUrl, artifacts) => {
-					this.searchSteps = markStepDone(this.searchSteps, call, result, thumbDataUrl, artifacts);
-				}
-			});
-			this.recordAssistantTurn(added, result, lastCallStats, turnStartedAt, steered);
+			await this.runCoreTurn(payload, turnMessages, this.abortController.signal);
 		} catch (e) {
 			const msg = errMessage(e);
 			if (msg.includes('Aborted')) {

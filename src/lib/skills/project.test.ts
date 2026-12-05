@@ -16,7 +16,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 );
 
 import { invoke } from '@tauri-apps/api/core';
-import { knownShellProject, noteProjectSkill, trustApprovedAgentsMd } from './project';
+import { noteProjectSkill, trustApprovedAgentsMd } from './project';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
 beforeEach(() => {
@@ -75,29 +75,6 @@ describe('trustApprovedAgentsMd', () => {
 		settings.repos = {};
 		repo({ skillNames: ['x'], origin: null });
 		expect(await trustApprovedAgentsMd('/r')).toBe(false);
-		expect(settings.updateSkills).not.toHaveBeenCalled();
-	});
-});
-
-describe('knownShellProject', () => {
-	const md = { files: ['AGENTS.md'], text: 'x', truncated: false, totalBytes: 1 };
-	beforeEach(() => {
-		vi.mocked(invoke).mockImplementation(
-			invokeRouter({ skills_project_root: '/r', skills_agents_md: md })
-		);
-	});
-
-	it("reads a trusted repo's AGENTS.md without asking", async () => {
-		settings.repos = { '/r': { trusted: true } };
-		expect(await knownShellProject('/r/src')).toEqual({ root: '/r', agentsMd: md });
-	});
-
-	it('gives nothing for a repo not trusted, or never asked about', async () => {
-		const answers: Record<string, RepoTrust>[] = [{ '/r': { trusted: false } }, {}];
-		for (const repos of answers) {
-			settings.repos = repos;
-			expect(await knownShellProject('/r')).toEqual({ root: null, agentsMd: null });
-		}
 		expect(settings.updateSkills).not.toHaveBeenCalled();
 	});
 });

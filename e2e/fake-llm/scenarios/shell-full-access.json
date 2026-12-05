@@ -2,7 +2,16 @@
 	{
 		"match": { "lastUser": "(?:^|\\n)clean the build" },
 		"reply": {
-			"tool_calls": [{ "name": "run_command", "arguments": { "command": "rm -rf build" } }]
+			"tool_calls": [
+				{
+					"name": "run_command",
+					"arguments": { "command": "rm -rf ./haruspex-e2e-nothing-here" }
+				}
+			]
 		}
+	},
+	{
+		"match": { "toolResult": "." },
+		"reply": { "content": "Left the build alone." }
 	}
 ]

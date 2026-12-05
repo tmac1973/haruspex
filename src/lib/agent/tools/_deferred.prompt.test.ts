@@ -64,7 +64,6 @@ import '#lib/agent/tools/index.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import { messageText } from '#lib/api.ts';
 import type { AgentLoopOptions } from '#lib/agent/loop.ts';
-import { buildSystemPrompt } from '#lib/agent/systemPrompt.ts';
 import { buildCodeSystemPrompt } from '#lib/code/systemPrompt.ts';
 import { buildLoopContext } from '#lib/agent/loop/context.ts';
 import { resolveTurnTools, type TurnToolsInput } from '#lib/agent/loop/turnTools.ts';
@@ -90,15 +89,6 @@ const CODE: TurnToolsInput = {
 	codeSessionId: 's'
 };
 
-const chatPrompt = (deferred = resolveTurnTools(CHAT).deferredTools) =>
-	messageText(
-		buildSystemPrompt('/work', {
-			includeImages: true,
-			imageModels: true,
-			guide: true,
-			deferred
-		}).content
-	);
 const codePrompt = (deferred = resolveTurnTools(CODE).deferredTools) =>
 	messageText(buildCodeSystemPrompt({ root: '/repo', deferred }).content);
 
@@ -107,25 +97,6 @@ const size = (t: { tools: unknown[]; deferredTools?: DeferredFamily[] }) =>
 	JSON.stringify(t.tools).length + toolIndexSection(t.deferredTools).length;
 
 describe('the system prompt with deferred families', () => {
-	it('lists each deferred family once, in the MORE TOOLS index', () => {
-		const deferred = resolveTurnTools(CHAT).deferredTools!;
-		const prompt = chatPrompt(deferred);
-		expect(prompt).toContain('MORE TOOLS');
-		for (const f of deferred) expect(prompt).toContain(`- ${f.line}`);
-	});
-
-	it('names no deferred tool outside the index (Chat)', () => {
-		const deferred = resolveTurnTools(CHAT).deferredTools!;
-		const prompt = chatPrompt(deferred);
-		for (const name of deferred.flatMap((f) => f.schemas.map((s) => s.function.name))) {
-			expect(prompt, name).not.toMatch(new RegExp(`\\b${name}\\b`));
-		}
-		expect(prompt).not.toContain('IMAGE MODELS');
-		expect(prompt).not.toContain('EMAIL INTEGRATION');
-		// Email still shows as connected, so the model knows to load it.
-		expect(prompt).toContain('CONNECTED INTEGRATIONS: Email');
-	});
-
 	it('names no deferred tool outside the index (Code tab)', () => {
 		const deferred = resolveTurnTools(CODE).deferredTools!;
 		const prompt = codePrompt(deferred);
@@ -133,17 +104,6 @@ describe('the system prompt with deferred families', () => {
 		for (const name of deferred.flatMap((f) => f.schemas.map((s) => s.function.name))) {
 			expect(prompt, name).not.toMatch(new RegExp(`\\b${name}\\b`));
 		}
-	});
-
-	it('is unchanged without deferred families', () => {
-		expect(chatPrompt([])).toBe(
-			messageText(
-				buildSystemPrompt('/work', { includeImages: true, imageModels: true, guide: true }).content
-			)
-		);
-		expect(chatPrompt([])).toContain('fs_write_document');
-		expect(chatPrompt([])).toContain('EMAIL INTEGRATION');
-		expect(codePrompt([])).toContain('make_asset');
 	});
 
 	it('moves the text it leaves out into the load_tools result', () => {
@@ -197,13 +157,5 @@ describe('preloading the documents family', () => {
 		expect(run([{ role: 'user', content: 'Hi.' }], false).added).toEqual([]);
 		const { ctx: first } = run([{ role: 'user', content: 'Make me a PDF.' }], true);
 		expect(run(first.messages, true).added).toEqual([]);
-	});
-});
-
-describe('the fs_list_dir rule', () => {
-	it('points a deferring turn at load_tools, and leaves the others as they were', () => {
-		expect(chatPrompt()).toContain('call load_tools first instead');
-		expect(chatPrompt([])).toContain('Use fs_list_dir first to see what files exist');
-		expect(chatPrompt([])).not.toContain('load_tools');
 	});
 });

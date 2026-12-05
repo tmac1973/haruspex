@@ -58,6 +58,10 @@ on.
 `npm run e2e:ui` starts the fake LLM and a dev server in the `e2e` Vite mode
 on port 1430, then runs `e2e/ui/*.spec.ts` in Chromium.
 
+This build has no `haruspex-core` behind it, so nothing here runs a model
+turn: a flow that sends Chat, Code, Shell or a notebook a message is a
+real-app spec (below).
+
 - **The IPC mocks** are `src/lib/e2e/installMocks.ts`, installed by
   `src/hooks.client.ts` in the `e2e` mode only. CI builds the app for
   production and fails if the mocks' marker string is in the output.
@@ -70,8 +74,8 @@ on port 1430, then runs `e2e/ui/*.spec.ts` in Chromium.
   `test.use({ settings: { … } })`.
 - **Nothing leaves the machine.** Requests to anything but localhost are
   aborted and listed in the test's annotations.
-- **From a spec:** `useScenario(name)` and `llmRequests()` from the fixtures,
-  and `window.__e2e.mock(cmd, value)` to change one command's answer.
+- **From a spec:** `window.__e2e.mock(cmd, value)` changes one command's
+  answer, and `window.__e2e.calls` lists the calls made.
 
 **Screenshots** (`e2e/ui/visual.spec.ts`, tagged `@visual`) are compared only
 inside the pinned Playwright image, because fonts and rendering differ between
@@ -111,8 +115,21 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
   that file) and restarts the app at `/`. `REMOTE` points it at the fake LLM.
   `LOCAL` is a fresh install, which with a stub `.gguf` in its models folder
   starts the stub llama-server.
+- **From a spec:** `useScenario(name)` and `llmRequests()` drive the fake
+  LLM; `role(role, name)`, `shown(find)` and `textShown(text)` find what is
+  on screen; `spyIpc(stubs)` logs the IPC calls the page makes from then on,
+  answering `stubs` itself (a print window, an email send), and
+  `ipcCalls(cmd)` reads them back. The fake answers `GET /search` as a
+  SearXNG instance with a scenario's `search` list, so `web_search` stays on
+  this machine.
 - **The specs:**
-  - a chat round trip;
+  - a chat round trip, and a tool call shown as its step;
+  - a Code session on a real git folder: an edit and a command shown as
+    cards, Open in Shell, and forks (a worktree, and read-only);
+  - a notebook's chat adding a table, and a Chat table saved to a notebook;
+  - printing and emailing an answer, the email preview in the dark theme,
+    and contact suggestions;
+  - a detached Shell window asking its own command approvals;
   - a tool call writing a real file, through a research job's working
     directory (Chat's needs a native folder dialog, which WebDriver can't
     drive);

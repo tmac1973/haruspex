@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import type { Page, PageAssertionsToHaveScreenshotOptions } from '@playwright/test';
-import { test, expect, useScenario } from './fixtures';
+import { test, expect } from './fixtures';
 
 /**
  * Screenshots of the main pages, compared with committed baselines. Fonts and
@@ -26,15 +26,6 @@ function shotOptions(app: Page, extraMasks: string[] = []): PageAssertionsToHave
 
 test.describe('@visual', () => {
 	test.skip(!process.env.E2E_VISUAL, 'screenshots run in the pinned Playwright image only');
-
-	test('chat with an answer', async ({ app }) => {
-		await useScenario('chat-hello');
-		const input = app.getByPlaceholder(/Type a message/);
-		await input.fill('hello there');
-		await input.press('Enter');
-		await expect(app.getByText('Hello from the fake model.', { exact: false })).toBeVisible();
-		await expect(app).toHaveScreenshot('chat.png', shotOptions(app));
-	});
 
 	test('settings', async ({ app }) => {
 		await app.getByRole('button', { name: 'Settings' }).click();
