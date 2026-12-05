@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     paths:
       # Everything except prose. A change that only touches markdown, plan/ or
       # docs/ has nothing for these jobs to check — prettier covers src/ only,
