@@ -14,6 +14,7 @@ pub mod continue_prompt;
 pub mod estimate;
 pub mod files;
 pub mod generate;
+pub mod io;
 pub mod keyframes;
 pub mod parse;
 pub mod pick;

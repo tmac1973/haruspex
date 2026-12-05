@@ -125,6 +125,7 @@ pub const MEDIA_COMMANDS: &[&str] = &[
     "task_list",
     "task_cancel",
     "task_take_notices",
+    "audio_cache_import",
     "audio_save_in_folder",
     "audio_join",
     "audio_crossfade_join",
