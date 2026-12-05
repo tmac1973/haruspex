@@ -22,8 +22,8 @@ use async_trait::async_trait;
 use haruspex_core::db::Database;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{
-    DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest, ImageResult,
-    JobImageHost,
+    CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
+    ImageResult, JobImageHost,
 };
 use tauri::AppHandle;
 
@@ -77,6 +77,38 @@ impl JobImageHost for AppJobImages {
         let env = app_env(&self.app, &self.db);
         generate_on(&all, request, cancel, &env).await
     }
+
+    fn catalogue(&self) -> Vec<CatalogueModel> {
+        catalogue_models()
+    }
+
+    async fn toolchest_family(&self) -> Option<String> {
+        let all = entries_with_keys(&self.db).await;
+        let entry = drawing_entry(&all).filter(|e| e.backend == TOOLCHEST)?;
+        super::image::toolchest_family(&entry)
+            .await
+            .map(String::from)
+    }
+}
+
+/// The shipped image catalogue as a job reads it. A model is matched by its
+/// diffusion weights' file name.
+pub fn catalogue_models() -> Vec<CatalogueModel> {
+    crate::image_models::image_registry()
+        .into_iter()
+        .map(|m| CatalogueModel {
+            filename: m
+                .files
+                .iter()
+                .find(|f| f.role == crate::image_models::ImageFileRole::Diffusion)
+                .map(|f| f.filename.clone())
+                .unwrap_or_default(),
+            id: m.id,
+            native_edge: m.native_edge,
+            license: m.license,
+            description: m.description,
+        })
+        .collect()
 }
 
 /// The model a transparent drawing would go to (`drawingEntry`), among those
@@ -281,6 +313,17 @@ mod tests {
     use haruspex_core::job_images::{LoraRef, SamplerSettings};
     use serde_json::{json, Value};
     use std::time::Duration;
+
+    #[test]
+    fn the_catalogue_names_each_model_by_its_diffusion_file() {
+        let models = catalogue_models();
+        let ming = models.iter().find(|m| m.id == "ming").unwrap();
+        assert!(ming.filename.ends_with(".gguf"), "{}", ming.filename);
+        assert_eq!(ming.native_edge, 1024);
+        assert!(models
+            .iter()
+            .all(|m| !m.filename.is_empty() && !m.license.is_empty()));
+    }
 
     fn env(openrouter_base: &str) -> Env {
         Env {

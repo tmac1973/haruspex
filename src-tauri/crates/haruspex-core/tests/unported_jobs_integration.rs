@@ -5,7 +5,7 @@
 
 mod common;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
 use common::{harness_with, make_job, run_job, Harness, Reply};
 
@@ -73,50 +73,6 @@ async fn model_generation_refuses_a_block_that_is_not_a_mesh() {
 
     assert_eq!(run.status, "failed");
     assert!(run.error.unwrap().contains("not a mesh"));
-}
-
-#[tokio::test]
-async fn asset_generation_fails_when_no_image_was_generated() {
-    // No image backend is set up, so every `generate_image` call fails.
-    let list = json!([{ "name": "icon", "prompt": "a flat app icon" }]).to_string();
-    let h = harness(vec![text(&list)], Reply::Echo).await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert!(
-        run.error
-            .as_deref()
-            .unwrap()
-            .starts_with("No image was generated (0 of 1)"),
-        "{:?}",
-        run.error
-    );
-    assert!(!ws.join("assets/icon.png").exists());
-    // The manifest records the attempt, and says it did not work.
-    let manifest: Value = serde_json::from_str(
-        &std::fs::read_to_string(ws.join("assets/assets_manifest.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(manifest["generated"], 0);
-    assert_eq!(manifest["assets"][0]["ok"], false);
-}
-
-#[tokio::test]
-async fn asset_generation_fails_when_the_model_lists_no_assets() {
-    let h = harness(vec![], text("I would draw something nice.")).await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(
-        run.error.as_deref(),
-        Some("The model returned no asset list to generate from.")
-    );
 }
 
 #[tokio::test]

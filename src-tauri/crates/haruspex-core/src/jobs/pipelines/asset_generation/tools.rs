@@ -9,13 +9,143 @@
 //! anything.
 //!
 //! Guided planning's `submit_plan_asset_spec` lives in `jobs::specs::assets`,
-//! with the structs it fills; it is re-exported here.
+//! with the structs it fills; it is re-exported here. The job's own spec
+//! tool, `submit_asset_spec`, is registered with the coding tools in the
+//! window (`src/lib/agent/tools/coding.ts`); here it is only ever forced.
 
 use serde_json::{json, Value};
 
 use crate::tools::ToolDefinition;
 
 pub use crate::jobs::specs::assets::{submit_plan_asset_spec_tool, SUBMIT_PLAN_ASSET_SPEC_TOOL};
+
+pub const SUBMIT_ASSET_SPEC_TOOL: &str = "submit_asset_spec";
+
+/// The spec stage's tool (`SUBMIT_ASSET_SPEC_TOOL` in
+/// `src/lib/agent/tools/coding.ts`). Deliberately no `id` and no `out`: the
+/// runner assigns both (`derive::derive_spec`), so a model cannot rename a
+/// thing halfway down a list, collide two paths, or escape the project.
+pub fn submit_asset_spec_tool() -> ToolDefinition {
+    ToolDefinition::function(
+        SUBMIT_ASSET_SPEC_TOOL,
+        "Report the list of images this project needs, as structured data. Call this \
+         exactly once, at the end. Cover everything the project actually needs and \
+         nothing it does not.",
+        json!({
+            "type": "object",
+            "properties": {
+                "style": {
+                    "type": "object",
+                    "description": "What every asset has in common. This is what makes the \
+                        set cohere.",
+                    "properties": {
+                        "prompt": {
+                            "type": "string",
+                            "description": "The look, appended to every asset prompt. ONE SHORT \
+                                LINE, at most about 25 words: the image model reads only the \
+                                first 77 tokens of a prompt, and a long style pushes the subject \
+                                out of that window. Medium, line weight and saturation only. \
+                                e.g. \"flat pixel art, limited palette, thick dark outline, no \
+                                gradients\". Never a colour scheme (it tints every asset), a \
+                                subject, a camera angle or a genre."
+                        },
+                        "negativePrompt": {
+                            "type": "string",
+                            "description": "What every asset must avoid, e.g. \"photo, 3d \
+                                render, gradient\"."
+                        }
+                    },
+                    "required": ["prompt"]
+                },
+                "anchorSheet": {
+                    "type": "string",
+                    "description": "The one sheet name, from the entries, whose subjects \
+                        together show the set's look best. It is generated first, for \
+                        approval before the rest. Not four characters, not four icons: a spread."
+                },
+                "entries": {
+                    "type": "array",
+                    "description": "Every image the project needs.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {
+                                "type": "string",
+                                "description": "What the thing is, e.g. \"Iron sword\". Two or \
+                                    three words."
+                            },
+                            "kind": {
+                                "type": "string",
+                                "enum": ["sprite", "texture", "icon"],
+                                "description": "sprite: an object or character on a transparent \
+                                    background. texture: ground or wall that must tile \
+                                    seamlessly. icon: a small UI symbol."
+                            },
+                            "prompt": {
+                                "type": "string",
+                                "description": "What to draw, subject only, with its own colours \
+                                    — the shared style is added automatically. e.g. \"a straight \
+                                    iron longsword, blade upward\". For a texture, the surface \
+                                    alone: \"seamless\" or \"tiling\" draws a grid."
+                            },
+                            "sheet": {
+                                "type": "string",
+                                "description": "Sprites and icons only. A short group name, e.g. \
+                                    \"items\" or \"characters\": entries with the same name are \
+                                    drawn together on one sheet, at one scale and from one view. \
+                                    Group things that belong side by side; never a coin with a \
+                                    building."
+                            },
+                            "negativePrompt": {
+                                "type": "string",
+                                "description": "Anything to avoid for this asset in particular. \
+                                    Usually omitted."
+                            },
+                            "notes": {
+                                "type": "string",
+                                "description": "A note for whoever reads the file. Never affects \
+                                    generation."
+                            }
+                        },
+                        "required": ["title", "kind", "prompt"]
+                    }
+                },
+                "transitions": {
+                    "type": "array",
+                    "description": "Edge tile sets where textures meet: \"top\" for two ground \
+                        textures that touch on the map, \"side\" for platform ground against \
+                        air. Both name texture entries.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {
+                                "type": "string",
+                                "description": "A short name, e.g. \"Grass to dirt\"."
+                            },
+                            "view": { "type": "string", "enum": ["top", "side"] },
+                            "a": {
+                                "type": "string",
+                                "description": "The title of a texture entry: one material, or \
+                                    the platform ground."
+                            },
+                            "b": {
+                                "type": "string",
+                                "description": "Top only: the title of the other texture entry."
+                            },
+                            "cap": {
+                                "type": "string",
+                                "description": "Side only, optional: the title of the texture on \
+                                    its upward faces (grass on dirt)."
+                            }
+                        },
+                        "required": ["view", "a"]
+                    }
+                }
+            },
+            "required": ["style", "entries"]
+        }),
+    )
+}
 
 pub const SUBMIT_ASSET_JUDGEMENT_TOOL: &str = "submit_asset_judgement";
 
@@ -231,6 +361,18 @@ pub fn parse_recipes(args: Option<&Value>) -> Vec<(String, SubmittedRecipe)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spec_tool_asks_for_titles_not_ids_or_paths() {
+        let v = serde_json::to_value(submit_asset_spec_tool()).unwrap();
+        assert_eq!(v["function"]["name"], "submit_asset_spec");
+        let params = &v["function"]["parameters"];
+        assert_eq!(params["required"], json!(["style", "entries"]));
+        let item = &params["properties"]["entries"]["items"];
+        assert_eq!(item["required"], json!(["title", "kind", "prompt"]));
+        assert!(item["properties"].get("id").is_none());
+        assert!(item["properties"].get("out").is_none());
+    }
 
     fn judgement(ok: bool, reason: &str) -> Option<AssetJudgement> {
         Some(AssetJudgement {

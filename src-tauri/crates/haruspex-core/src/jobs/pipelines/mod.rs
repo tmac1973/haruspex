@@ -86,6 +86,7 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Result<Vec<String>, String> {
         "camera_digest" => Ok(camera_digest::plan_step_prompts()),
         "audit" => Ok(audit::plan_step_prompts(job)),
         "guided_planning" => Ok(guided_planning::plan_step_prompts(job)),
+        "asset_generation" => Ok(asset_generation::plan_step_prompts()),
         "autonomous_coding" => Ok(autonomous_coding::plan_step_prompts()),
         _ if job.steps.is_empty() => Ok(vec![format!("Run {} job", job.job_type)]),
         _ => Ok(job.steps.iter().map(|s| s.prompt.clone()).collect()),
@@ -137,6 +138,11 @@ pub enum TurnTools<'a> {
     /// None.
     None,
 }
+
+/// The tools a job stage gets when it should look at the project but never
+/// change it (`PROJECT_READ_TOOLS`). A stage adds `recall_result` and its own
+/// submit tool as extra tools.
+pub const PROJECT_READ_TOOLS: &[&str] = &["fs_read_text", "fs_list_dir", "code_grep", "code_glob"];
 
 /// Tool rounds a job turn takes when its pipeline names no limit.
 pub const DEFAULT_TURN_ITERATIONS: u32 = 10;
@@ -704,7 +710,7 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
         "audit" => audit::run(ctx).await,
         "autonomous_coding" => autonomous_coding::run(ctx).await,
         "guided_planning" => guided_planning::run(ctx).await,
-        "asset_generation" => asset_generation::run(ctx).await.map(Into::into),
+        "asset_generation" => asset_generation::run(ctx).await,
         "model_generation" => model_generation::run(ctx).await.map(Into::into),
         "video_sequence" => video_sequence::run(ctx).await.map(Into::into),
         other => Err(format!("Unsupported Rust job pipeline: {other}")),

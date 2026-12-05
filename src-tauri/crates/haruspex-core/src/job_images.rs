@@ -135,6 +135,21 @@ pub struct DrawingModel {
     pub model: String,
 }
 
+/// One model of the app's image catalogue (`image_models`): what a job reads
+/// about it to size its drawings and name their licence.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CatalogueModel {
+    pub id: String,
+    /// The file the model draws with. Empty when there is none to match by.
+    pub filename: String,
+    /// The edge the model was trained at.
+    pub native_edge: u32,
+    /// One short sentence about the licence.
+    pub license: String,
+    /// The model's name as people know it.
+    pub description: String,
+}
+
 /// The host's image models, as a job draws on them.
 #[async_trait]
 pub trait JobImageHost: Send + Sync {
@@ -151,4 +166,17 @@ pub trait JobImageHost: Send + Sync {
         request: &ImageRequest,
         cancel: &CancellationToken,
     ) -> Result<ImageResult, ImageError>;
+
+    /// The models Haruspex knows (`image_models`). Empty when the host has
+    /// no catalogue, and nothing is then matched against it.
+    fn catalogue(&self) -> Vec<CatalogueModel> {
+        Vec::new()
+    }
+
+    /// The catalogue id of the llama-toolchest instance a drawing would go to
+    /// (`toolchestFamily`): `ming` or `qwen21`. `None` when the drawing model
+    /// is not on llama-toolchest, or its recipe is neither.
+    async fn toolchest_family(&self) -> Option<String> {
+        None
+    }
 }
