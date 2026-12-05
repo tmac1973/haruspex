@@ -574,12 +574,22 @@ impl NativeTool for NotebookCreateTool {
                 .filter(|t| !t.is_empty())
                 .collect();
             let nb = db.notebook_create(&text_arg(&args, "title"), &tags)?;
+            notebook_changed(&ctx.bus, &nb.id, &[]);
             Ok(format!(
                 "Made notebook \"{}\", id {}. Link: [{}](notebook:{})",
                 nb.title, nb.id, nb.title, nb.id
             ))
         })())
     }
+}
+
+/// Tell the window and remote clients that `notebook_id` changed, so an open
+/// notebook reads its cards again.
+pub fn notebook_changed(bus: &crate::events::EventBus, notebook_id: &str, card_ids: &[&str]) {
+    bus.publish(crate::events::CoreEvent::NotebookChanged {
+        notebook_id: notebook_id.to_string(),
+        card_ids: card_ids.iter().map(|c| (*c).to_string()).collect(),
+    });
 }
 
 // ── notebook_add_card ────────────────────────────────────────────────────
@@ -657,6 +667,7 @@ impl NativeTool for NotebookAddCardTool {
             let after = text_arg(&args, "after");
             let after = Some(after.trim()).filter(|a| !a.is_empty());
             let added = db.notebook_card_add(&nb.id, after, &card, &source_of(ctx))?;
+            notebook_changed(&ctx.bus, &nb.id, &[&added.id]);
             let rows = kind == "table" || kind == "checklist";
             let what = if rows {
                 format!(" with {} rows", added.row_count)
@@ -789,6 +800,7 @@ impl NativeTool for NotebookEditCardTool {
                     &source,
                 )
             })?;
+            notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
             let more = match saved.kind.as_str() {
                 "python" if given(&args, "code") => {
                     "\nNot run again: it runs from the Notebooks tab.".to_string()
@@ -918,6 +930,7 @@ impl NativeTool for NotebookTableRowsTool {
                 .join(", ");
                 db.notebook_rows_apply(&card.id, card.version, &ops, &source)
             })?;
+            notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
             Ok(format!(
                 "Card {}: {summary} rows; {} rows now.",
                 saved.id, saved.row_count
@@ -1016,6 +1029,7 @@ impl NativeTool for NotebookTableColumnsTool {
                     &source,
                 )
             })?;
+            notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
             let cols: Vec<String> = columns_for(&saved)
                 .iter()
                 .map(|c| format!("{}:{}", c.name, c.kind))
@@ -1056,6 +1070,7 @@ impl NativeTool for NotebookMoveCardTool {
             let card = db.notebook_card_get(text_arg(&args, "card").trim())?;
             let after = text_arg(&args, "after");
             db.notebook_card_move(&card.id, Some(after.trim()).filter(|a| !a.is_empty()))?;
+            notebook_changed(&ctx.bus, &card.notebook_id, &[&card.id]);
             Ok(format!("Moved card {}.", card.id))
         })())
     }
@@ -1086,6 +1101,7 @@ impl NativeTool for NotebookDeleteCardTool {
             let db = db_of(ctx)?;
             let card = db.notebook_card_get(text_arg(&args, "card").trim())?;
             db.notebook_card_set_deleted(&card.id, true)?;
+            notebook_changed(&ctx.bus, &card.notebook_id, &[&card.id]);
             Ok(format!("Moved card {} to Trash.", card.id))
         })())
     }

@@ -15,6 +15,7 @@
 //! The Rust side of `src/lib/agent/jobs/types/audit/`.
 
 pub mod cluster;
+pub mod notebook;
 pub mod report;
 
 use serde_json::{json, Value};

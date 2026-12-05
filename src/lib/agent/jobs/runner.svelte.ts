@@ -1464,33 +1464,58 @@ export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress
 		(e: unknown) => console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
 	);
 	if (ev.status === 'succeeded') {
-		void saveCoreRunResults(ev.job_id, ev.run_id).catch((e: unknown) =>
-			console.warn(`Run ${ev.run_id}'s results were not saved to a notebook:`, errMessage(e))
+		void showCoreNotebookSave(ev.run_id).catch((e: unknown) =>
+			console.warn(`Run ${ev.run_id}'s notebook notice failed:`, errMessage(e))
 		);
 	}
 }
 
-/** The core runs whose results this window has saved to a notebook, or is saving. */
+/** The core runs whose notebook notice this window has shown. */
 const coreResultsSaved = new SvelteSet<number>();
 
+/** What the core's runner says it saved, in a run's result (`savedToNotebook`). */
+interface CoreNotebookSave {
+	notebookId?: string;
+	message?: string;
+	error?: string;
+}
+
 /**
- * A core run's results in a notebook, when its job asks for that: what
- * `saveResultsToNotebook` does for a run of this window. Notebooks are the
- * desktop window's, so a browser saves nothing, and neither does a run that
- * ends while the window is closed.
+ * The notice for a core run whose results the core saved to a notebook (it
+ * saves them itself, so a run that ends with the window closed is saved
+ * too): what `saveResultsToNotebook` shows for a run of this window.
  */
-async function saveCoreRunResults(jobId: number, runId: number): Promise<void> {
+async function showCoreNotebookSave(runId: number): Promise<void> {
 	if (!isTauriRuntime() || coreResultsSaved.has(runId)) return;
 	coreResultsSaved.add(runId);
-	const job = await getJob(jobId);
-	if (!job || !getJobType(job.job_type)?.notebookCards) return;
 	const stored = await getJobRun(runId);
 	if (stored?.status !== 'succeeded' || !stored.result_json) return;
-	let result: unknown;
+	let saved: CoreNotebookSave | undefined;
 	try {
-		result = JSON.parse(stored.result_json);
+		saved = (JSON.parse(stored.result_json) as { savedToNotebook?: CoreNotebookSave })
+			.savedToNotebook;
 	} catch {
 		return;
 	}
-	await saveResultsToNotebook(job, runId, { status: 'succeeded', result });
+	if (!saved) return;
+	const { showToast } = await import('#lib/stores/toasts.svelte.ts');
+	if (saved.error) {
+		showToast(saved.error, { kind: 'error' });
+		return;
+	}
+	const id = saved.notebookId;
+	if (!id || !saved.message) return;
+	showToast(saved.message, {
+		kind: 'success',
+		actionLabel: 'Open',
+		onAction: () => {
+			void Promise.all([
+				import('#lib/stores/activeTab.svelte.ts'),
+				import('#lib/stores/notebooks.svelte.ts')
+			]).then(([{ setActiveTab }, nb]) => {
+				setActiveTab('notebooks');
+				void nb.openNotebook(id);
+			});
+		}
+	});
 }

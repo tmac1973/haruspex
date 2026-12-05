@@ -8,4 +8,8 @@ export type CoreEvent = { "type": "tokenDelta", session_id: string, turn_id: str
 /**
  * The running step's live checklist (the coding loop's items).
  */
-checklist?: Array<ChecklistEntry>, } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };
+checklist?: Array<ChecklistEntry>, } | { "type": "notebookChanged", notebook_id: string, 
+/**
+ * The cards added or changed; empty when that isn't known.
+ */
+card_ids: Array<string>, } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };

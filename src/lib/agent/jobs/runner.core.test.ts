@@ -260,56 +260,59 @@ describe('jobs runner — a type haruspex-core owns', () => {
 	});
 });
 
-describe('jobs runner — a core run that saves its results to a notebook', () => {
-	const RESULT = { numRuns: 1, findings: [] };
-
-	/** An audit that keeps a notebook, and its finished run in the core. */
-	function auditWithNotebook(typeConfig: object) {
+describe('jobs runner — a core run that saved its results to a notebook', () => {
+	/** An audit whose finished core run stored `result`. */
+	function auditRun(result: object) {
 		notebook.saveRunResults.mockReset().mockResolvedValue(null);
 		mocks.getJob.mockImplementation(async (id: number) =>
 			makeJob({
 				id,
 				name: 'Repo audit',
 				job_type: 'audit',
-				type_config: JSON.stringify(typeConfig)
+				type_config: '{"notebook_output":"new"}'
 			})
 		);
 		mocks.getJobRun.mockResolvedValue({
 			...storedRun(500, 'succeeded', [['succeeded', 'Report']]),
-			result_json: JSON.stringify(RESULT)
+			result_json: JSON.stringify(result)
 		});
 	}
 
-	it('saves once when the run succeeds, however often the core says so', async () => {
-		auditWithNotebook({ notebook_output: 'new' });
+	it('tells what the core saved once, and saves nothing itself', async () => {
+		auditRun({
+			numRuns: 1,
+			findings: [],
+			savedToNotebook: { notebookId: 'nb-1', message: 'Saved Repo audit’s results to X.' }
+		});
 		const r = await freshRunner();
 
 		r.applyCoreJobProgress(progress(500, 'running'));
 		await tick();
-		expect(notebook.saveRunResults).not.toHaveBeenCalled();
+		expect(toasts.showToast).not.toHaveBeenCalled();
 		r.applyCoreJobProgress(progress(500, 'succeeded'));
 		r.applyCoreJobProgress(progress(500, 'succeeded'));
 		await tick();
 
-		expect(notebook.saveRunResults).toHaveBeenCalledTimes(1);
-		expect(notebook.saveRunResults.mock.calls[0][0]).toMatchObject({ runId: 500, result: RESULT });
+		expect(notebook.saveRunResults).not.toHaveBeenCalled();
+		expect(toasts.showToast).toHaveBeenCalledTimes(1);
+		expect(toasts.showToast).toHaveBeenCalledWith(
+			'Saved Repo audit’s results to X.',
+			expect.objectContaining({ kind: 'success', actionLabel: 'Open' })
+		);
 	});
 
-	it('saves nothing for a job that does not ask, a failed run, or a browser', async () => {
-		auditWithNotebook({});
+	it("says when the core's save failed, and nothing when it saved nothing", async () => {
+		auditRun({ numRuns: 1, findings: [], savedToNotebook: { error: 'Saving failed: disk' } });
 		const r = await freshRunner();
 		r.applyCoreJobProgress(progress(500, 'succeeded'));
 		await tick();
+		expect(toasts.showToast).toHaveBeenCalledWith('Saving failed: disk', { kind: 'error' });
 
-		auditWithNotebook({ notebook_output: 'new' });
-		r.applyCoreJobProgress(progress(501, 'failed'));
+		toasts.showToast.mockReset();
+		auditRun({ numRuns: 1, findings: [] });
+		r.applyCoreJobProgress(progress(501, 'succeeded'));
 		await tick();
-
-		runtime.desktop = false;
-		r.applyCoreJobProgress(progress(502, 'succeeded'));
-		await tick();
-
-		expect(notebook.saveRunResults).not.toHaveBeenCalled();
+		expect(toasts.showToast).not.toHaveBeenCalled();
 	});
 });
 
