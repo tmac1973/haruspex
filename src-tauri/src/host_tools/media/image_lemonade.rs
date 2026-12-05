@@ -14,8 +14,9 @@ use haruspex_core::job_images::{ImageCapabilities, SamplerSettings};
 use serde_json::{json, Value};
 
 use super::image::{
-    could_not_start, extras_block, family_sampler, seen_notes, start_for, stoppable, Drawn, Entry,
-    Env, Family, ImageArgs, Made, Miss, Resolved, MAX_EXTRAS_CHARS, NON_COMMERCIAL, SECTION,
+    could_not_start, edit_fields, extras_block, family_sampler, seen_notes, send_form, start_for,
+    stoppable, Drawn, Entry, Env, Family, ImageArgs, Made, Miss, Resolved, MAX_EXTRAS_CHARS,
+    NON_COMMERCIAL, SECTION,
 };
 use super::music::{error_body, Server};
 use crate::comfy::{ComfyCall, ComfyError};
@@ -30,6 +31,9 @@ const HEALTH_ROUTE: &str = "/api/v1/health";
 const SYSTEM_INFO_ROUTE: &str = "/api/v1/system-info";
 const MODELS_ROUTE: &str = "/api/v1/models?show_all=true";
 const GENERATE_ROUTE: &str = "/api/v1/images/generations";
+const EDITS_ROUTE: &str = "/api/v1/images/edits";
+/// Pictures one Qwen edit combines here, as on the bundled engine.
+const MAX_EDIT_IMAGES: u32 = 3;
 const UNLOAD_ROUTE: &str = "/api/v1/unload";
 /// One generation, plus a model load when another image model is resident.
 const GENERATE_TIMEOUT_MS: u64 = 900_000;
@@ -78,6 +82,8 @@ pub struct ServerState {
     pub downloaded: HashSet<String>,
     /// Of those, the ones whose saved arguments an older Haruspex wrote.
     pub stale: HashSet<String>,
+    /// Of those, the ones with vision weights (`llm_vision`), which edit.
+    pub edits: HashSet<String>,
 }
 
 fn text(v: Option<&Value>) -> Option<&str> {
@@ -144,6 +150,11 @@ pub fn read_server(health: &Value, system_info: &Value, models: &Value) -> Serve
                 stale_args(text(m.pointer("/recipe_options/sdcpp_args")).unwrap_or(""))
             }),
         ),
+        edits: named(&mut down.iter().filter(|m| {
+            m.get("checkpoints")
+                .and_then(Value::as_object)
+                .is_some_and(|c| c.contains_key("llm_vision"))
+        })),
     }
 }
 
@@ -201,14 +212,36 @@ async fn server_state(server: &Server, cancel: &CancellationToken) -> Result<Ser
 
 /// What a Lemonade entry can do (`capabilities()`): both families draw
 /// transparent pictures, neither tiles here, and LoRAs are not offered.
-pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
+/// Editing depends on what is installed, so the server is asked.
+pub async fn capabilities_of(entry: &Entry) -> ImageCapabilities {
+    let known = matches!(entry.model.trim(), "ming" | "qwen21");
+    let edits = known && edits_here(entry).await;
     ImageCapabilities {
-        transparency: matches!(entry.model.trim(), "ming" | "qwen21"),
-        seamless_tiling: false,
-        loras: false,
-        max_loras: 0,
+        transparency: known,
+        edit: edits,
+        max_edit_images: if edits { MAX_EDIT_IMAGES } else { 0 },
         ..ImageCapabilities::default()
     }
+}
+
+/// The entry's model has its vision weights on the server, so it edits.
+async fn edits_here(entry: &Entry) -> bool {
+    let Some(model) = crate::lemonade::lemonade_catalogue()
+        .into_iter()
+        .find(|m| m.id == entry.model.trim())
+    else {
+        return false;
+    };
+    let server = Server {
+        base_url: entry.url.trim().to_string(),
+        api_key: entry.api_key.clone(),
+    };
+    if server.base_url.is_empty() {
+        return false;
+    }
+    server_state(&server, &CancellationToken::new())
+        .await
+        .is_ok_and(|state| state.edits.contains(bare_name(&model.name)))
 }
 
 /// The request for one picture (`buildGeneration`).
@@ -363,6 +396,14 @@ pub async fn draw_drawn(
         ..miss
     })?;
     let (model, family) = ready(entry, &state).map_err(Miss::pass)?;
+    let editing = !args.edit.is_empty();
+    if editing && !state.edits.contains(bare_name(&model.name)) {
+        return Err(Miss::pass(format!(
+            "{} on Lemonade can't edit — {SECTION} → Add editing.",
+            label_of(&model)
+        ))
+        .of_kind(haruspex_core::job_images::ImageErrorKind::Unconfigured));
+    }
 
     let name = bare_name(&model.name);
     if state.stale.contains(name) {
@@ -371,9 +412,14 @@ pub async fn draw_drawn(
     }
 
     // Both families draw transparent pictures. A tiling texture is opaque by
-    // nature; asked for both, it would tile (`transparentStart`).
-    let transparent = args.transparent && !args.seamless;
-    let (prompt, canvas) = start_for(family, args, transparent).map_err(Miss::stop)?;
+    // nature; asked for both, it would tile (`transparentStart`). An edit
+    // draws from its pictures: no clear start or RGBA phrase.
+    let transparent = !editing && args.transparent && !args.seamless;
+    let (prompt, canvas) = if editing {
+        (args.prompt.clone(), None)
+    } else {
+        start_for(family, args, transparent).map_err(Miss::stop)?
+    };
     let size = (args.width, args.height);
     let sampler = args
         .sampler
@@ -390,11 +436,23 @@ pub async fn draw_drawn(
     )
     .map_err(Miss::stop)?;
 
+    // An edit's pictures travel as file parts beside the fields
+    // (`buildEditFields`), so the limit on the prompt's block doesn't reach them.
+    let (route, body) = if editing {
+        (EDITS_ROUTE, edit_fields(body))
+    } else {
+        (GENERATE_ROUTE, body)
+    };
     let mut attempt = 1;
     let answer = loop {
-        let mut call = request(server, "POST", GENERATE_ROUTE, Some(body.clone()));
+        let mut call = request(server, "POST", route, Some(body.clone()));
         call.timeout_ms = GENERATE_TIMEOUT_MS;
-        match stoppable(call, cancel, lemonade_json, miss_of).await {
+        let sent = if editing {
+            send_form(call, &args.edit, cancel, crate::lemonade::LEMONADE, miss_of).await
+        } else {
+            stoppable(call, cancel, lemonade_json, miss_of).await
+        };
+        match sent {
             Err(miss) if attempt < EMPTY_RESULT_ATTEMPTS && miss.message.contains(EMPTY_RESULT) => {
                 attempt += 1;
                 tokio::select! {
@@ -438,7 +496,7 @@ pub async fn draw_drawn(
         resolved: Resolved {
             sampler,
             loras: Vec::new(),
-            seam_failed: args.seamless.then(|| NO_TILING.to_string()),
+            seam_failed: (args.seamless && !editing).then(|| NO_TILING.to_string()),
             transparency_failed: lost.then(|| TRANSPARENCY_LOST.to_string()),
         },
     })
@@ -579,6 +637,10 @@ mod tests {
         /// What each generation answers, in turn; the last one repeats.
         answers: Arc<Mutex<Vec<(StatusCode, Value)>>>,
         keys: Arc<Mutex<Vec<String>>>,
+        /// Ming has vision weights, so it edits.
+        vision: Arc<Mutex<bool>>,
+        /// Each edit form, as the text it was sent as.
+        edits: Arc<Mutex<Vec<String>>>,
     }
 
     fn picture(bytes: Vec<u8>) -> (StatusCode, Value) {
@@ -618,7 +680,27 @@ mod tests {
                     }))
                 }),
             )
-            .route("/api/v1/models", get(|| async { Json(models()) }))
+            .route(
+                "/api/v1/models",
+                get(|State(fake): State<Fake>| async move {
+                    let mut all = models();
+                    if *fake.vision.lock().unwrap() {
+                        all["data"][0]["checkpoints"] = json!({ "main": "m.gguf", "llm_vision": "v.gguf" });
+                    }
+                    Json(all)
+                }),
+            )
+            .route(
+                "/api/v1/images/edits",
+                post(|State(fake): State<Fake>, body: axum::body::Bytes| async move {
+                    fake.edits
+                        .lock()
+                        .unwrap()
+                        .push(String::from_utf8_lossy(&body).into_owned());
+                    let (status, answer) = picture(solid());
+                    (status, Json(answer))
+                }),
+            )
             .route(
                 "/api/v1/images/generations",
                 post(
@@ -685,6 +767,52 @@ mod tests {
         let keys = fake.keys.lock().unwrap().clone();
         assert!(!keys.is_empty());
         assert!(keys.iter().all(|key| key == &format!("Bearer {KEY}")));
+    }
+
+    #[tokio::test]
+    async fn an_edit_is_a_form_to_a_model_with_vision_weights() {
+        let fake = Fake::default();
+        let server = serve(fake.clone()).await;
+        let mut ming = entry("ming");
+        ming.url = server.base_url.clone();
+        ming.api_key = KEY.into();
+        let edit = ImageArgs {
+            edit: vec![haruspex_core::job_images::EditPicture {
+                name: "fox.png".into(),
+                bytes: solid(),
+            }],
+            transparent: true,
+            ..call(json!({ "prompt": "make it night" }))
+        };
+
+        // Without its vision weights it can't, and says where to add them.
+        assert!(!capabilities_of(&ming).await.edit);
+        let miss = make(&server, "ming", &edit).await.unwrap_err();
+        assert!(miss.pass_over);
+        assert_eq!(
+            miss.message,
+            "Ming-Image 0.2 Design on Lemonade can't edit — Settings → Image generation → Add editing."
+        );
+        assert!(fake.edits.lock().unwrap().is_empty());
+
+        *fake.vision.lock().unwrap() = true;
+        let caps = capabilities_of(&ming).await;
+        assert!(caps.edit && caps.transparency);
+        assert_eq!(caps.max_edit_images, 3);
+        let made = make(&server, "ming", &edit).await.unwrap();
+        assert_eq!(made.bytes, solid());
+        assert!(made.notes.is_empty(), "{:?}", made.notes);
+        let form = fake.edits.lock().unwrap()[0].clone();
+        for want in [
+            "name=\"image[]\"; filename=\"fox.png\"",
+            "name=\"model\"\r\n\r\nuser.Ming-Image-0.2-Design-GGUF\r\n",
+            "name=\"n\"\r\n\r\n1\r\n",
+        ] {
+            assert!(form.contains(want), "{want:?} missing from the form");
+        }
+        assert!(form.contains("</sd_cpp_extra_args> make it night"));
+        assert!(!form.contains("init_image"));
+        assert!(fake.posted.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

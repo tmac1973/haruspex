@@ -41,6 +41,8 @@ pub(super) const SECTION: &str = "Settings → Image generation";
 const MODELS_ROUTE: &str = "/v1/models";
 const GENERATE_ROUTE: &str = "/v1/images/generations";
 const JOBS_ROUTE: &str = "/v1/images/jobs";
+/// The blocking edit form, for a build without edit jobs.
+const EDITS_ROUTE: &str = "/v1/images/edits";
 /// The blocking route waits through the queue and the render.
 const SYNC_TIMEOUT_MS: u64 = 900_000;
 /// sd-server fails above about this many characters of parameters.
@@ -381,6 +383,8 @@ pub struct Instance {
     /// The routes this build serves; an old build lists none and has the
     /// blocking one.
     pub api: Vec<String>,
+    /// How many pictures one edit takes, where the server says.
+    pub max_edit_images: Option<u32>,
 }
 
 impl Instance {
@@ -397,7 +401,29 @@ impl Instance {
     }
 
     fn has_jobs(&self) -> bool {
-        self.api.iter().any(|route| route == "images.jobs")
+        self.serves("images.jobs")
+    }
+
+    fn serves(&self, api: &str) -> bool {
+        self.api.iter().any(|route| route == api)
+    }
+
+    /// The set edits, and this build serves `/v1/images/edits` for it
+    /// (`canEdit`).
+    fn can_edit(&self) -> bool {
+        self.has("edit") && self.serves("images.edits")
+    }
+
+    /// How many pictures one edit takes (`maxEditImages`): what the server
+    /// says, or, from a build that doesn't, 3 for Qwen-Image (as the bundled
+    /// engine takes) and FLUX.2 klein's 4 for any other.
+    fn edit_limit(&self) -> u32 {
+        self.max_edit_images
+            .unwrap_or(if self.recipe.starts_with("qwen-image") {
+                3
+            } else {
+                4
+            })
     }
 }
 
@@ -453,6 +479,11 @@ async fn ready_instance(server: &Server, chosen: &str) -> Result<Instance, Strin
         } else {
             vec!["images.sync".to_string()]
         },
+        max_edit_images: meta
+            .and_then(|m| m.get("max_edit_images"))
+            .and_then(Value::as_u64)
+            .filter(|n| *n > 0)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
     })
 }
 
@@ -702,19 +733,76 @@ where
     }
 }
 
-/// Draw with `instance`: the PNG bytes of its first picture.
+/// An edit's form (`/v1/images/edits`, or a job of one) to `to`: the fields
+/// as text parts and the pictures as `image[]` parts (`editUploads`). A
+/// stopped turn drops it; `miss` words a failure.
+pub(super) async fn send_form(
+    mut call: crate::comfy::ComfyCall,
+    pictures: &[EditPicture],
+    cancel: &CancellationToken,
+    to: crate::comfy::ImageServer,
+    miss: fn(crate::comfy::ComfyError, &str) -> Miss,
+) -> Result<Value, Miss> {
+    let parts = pictures
+        .iter()
+        .map(|p| crate::comfy::FilePart {
+            field: "image[]".to_string(),
+            filename: p.name.clone(),
+            bytes: p.bytes.clone(),
+        })
+        .collect();
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = call.path.clone();
+    call.id = Some(id.clone());
+    let send = crate::comfy::upload_json(call, to, parts, crate::comfy::FormShape::Fields);
+    tokio::select! {
+        _ = cancel.cancelled() => {
+            crate::comfy::comfy_cancel(id);
+            Err(Miss::stop("Cancelled."))
+        }
+        out = send => out.map_err(|e| miss(e, &path)),
+    }
+}
+
+/// The fields of an edit form (`buildEditFields`): the drawing body's, each
+/// as a text part, with the seed and sampler in the prompt's extras block.
+pub(super) fn edit_fields(body: Value) -> Value {
+    let field = |k: &str| body.get(k).cloned().unwrap_or(Value::Null);
+    json!({
+        "model": field("model"),
+        "prompt": field("prompt"),
+        "size": field("size"),
+        "n": "1",
+        "response_format": field("response_format"),
+    })
+}
+
+/// Draw with `instance`: the PNG bytes of its first picture. With
+/// `pictures`, an edit of them, sent as a form.
 async fn draw(
     server: &Server,
     body: Value,
+    pictures: &[EditPicture],
     instance: &Instance,
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<Vec<u8>, Miss> {
     let none = || Miss::stop("llama-toolchest returned no image.");
-    if !instance.has_jobs() {
-        let mut call = server.request("POST", GENERATE_ROUTE, Some(body));
+    let edit = !pictures.is_empty();
+    let as_job = if edit {
+        instance.serves("images.jobs.edits")
+    } else {
+        instance.has_jobs()
+    };
+    if !as_job {
+        let route = if edit { EDITS_ROUTE } else { GENERATE_ROUTE };
+        let mut call = server.request("POST", route, Some(body));
         call.timeout_ms = SYNC_TIMEOUT_MS;
-        let answer = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
+        let answer = if edit {
+            send_form(call, pictures, cancel, crate::toolchest::TOOLCHEST, miss_of).await?
+        } else {
+            stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?
+        };
         let b64 = answer
             .pointer("/data/0/b64_json")
             .and_then(Value::as_str)
@@ -724,7 +812,11 @@ async fn draw(
             .map_err(|_| none());
     }
     let call = server.request("POST", JOBS_ROUTE, Some(body));
-    let created = stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?;
+    let created = if edit {
+        send_form(call, pictures, cancel, crate::toolchest::TOOLCHEST, miss_of).await?
+    } else {
+        stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?
+    };
     let created = read_job(&created).ok_or_else(|| Miss::stop("llama-toolchest made no job."))?;
     let job = follow_job(server, created, cancel, every).await?;
     match job.status.as_str() {
@@ -824,17 +916,29 @@ async fn draw_on(
     let instance = ready_instance(server, &entry.model)
         .await
         .map_err(Miss::pass)?;
+    let editing = !args.edit.is_empty();
+    if editing && !instance.can_edit() {
+        return Err(Miss::pass(format!(
+            "{} can't edit pictures — choose a model that can in {SECTION}.",
+            instance.id
+        ))
+        .of_kind(ImageErrorKind::Unconfigured));
+    }
     let mut notes = Vec::new();
-    let transparent = args.transparent && instance.can_be_transparent();
-    if args.transparent && !transparent {
+    // An edit draws from its pictures: no clear start or RGBA phrase.
+    let transparent = !editing && args.transparent && instance.can_be_transparent();
+    if !editing && args.transparent && !transparent {
         notes.push(
             "This model cannot make transparent images, so the background is solid.".to_string(),
         );
     }
     // A tiling texture is opaque by nature; asked for both, it tiles
     // (`transparentStart`).
-    let (prompt, canvas) =
-        transparent_start(&instance, args, transparent && !args.seamless).map_err(Miss::stop)?;
+    let (prompt, canvas) = if editing {
+        (args.prompt.clone(), None)
+    } else {
+        transparent_start(&instance, args, transparent && !args.seamless).map_err(Miss::stop)?
+    };
     let size = (args.width, args.height);
     // The request's sampler, else the family's; with neither, the instance's own.
     let sent = args
@@ -851,7 +955,8 @@ async fn draw_on(
         canvas.as_deref(),
     )
     .map_err(Miss::stop)?;
-    let bytes = draw(server, body, &instance, cancel, every).await?;
+    let body = if editing { edit_fields(body) } else { body };
+    let bytes = draw(server, body, &args.edit, &instance, cancel, every).await?;
 
     notes.splice(0..0, seen_notes(&bytes, transparent));
     if instance.family() == Some(Family::Qwen21) {
@@ -864,7 +969,7 @@ async fn draw_on(
             cfg: 0.0,
         }),
         loras: Vec::new(),
-        seam_failed: args.seamless.then(|| NO_TILING.to_string()),
+        seam_failed: (args.seamless && !editing).then(|| NO_TILING.to_string()),
         transparency_failed: None,
     };
     Ok(Drawn {
@@ -889,8 +994,11 @@ pub(super) async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
         api_key: entry.api_key.clone(),
     };
     let instance = ready_instance(&server, &entry.model).await.ok();
+    let edit = instance.as_ref().is_some_and(Instance::can_edit);
     ImageCapabilities {
-        transparency: instance.is_some_and(|i| i.can_be_transparent()),
+        transparency: instance.as_ref().is_some_and(Instance::can_be_transparent),
+        edit,
+        max_edit_images: instance.filter(|_| edit).map_or(0, |i| i.edit_limit()),
         ..ImageCapabilities::default()
     }
 }
@@ -1320,6 +1428,7 @@ mod tests {
             recipe: recipe.into(),
             capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
             api: vec!["images.jobs".into()],
+            max_edit_images: None,
         }
     }
 
@@ -1543,6 +1652,12 @@ mod tests {
         fake.keys.lock().unwrap().push(key);
     }
 
+    /// A posted body: its JSON, or a form as the text it was sent as.
+    fn sent(body: &[u8]) -> Value {
+        serde_json::from_slice(body)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(body).into_owned()))
+    }
+
     async fn serve(fake: Fake) -> String {
         if fake.meta.lock().unwrap().is_null() {
             *fake.meta.lock().unwrap() = json!({
@@ -1567,13 +1682,23 @@ mod tests {
             )
             .route(
                 "/v1/images/jobs",
-                post(|State(fake): State<Fake>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                post(|State(fake): State<Fake>, headers: HeaderMap, body: axum::body::Bytes| async move {
                     note_key(&fake, &headers);
-                    fake.posted.lock().unwrap().push(("jobs".into(), body));
+                    fake.posted.lock().unwrap().push(("jobs".into(), sent(&body)));
                     let answer = fake.created.lock().unwrap().clone();
                     let (status, body) = answer
                         .unwrap_or((StatusCode::ACCEPTED, json!({ "id": "j1", "status": "queued" })));
                     (status, Json(body))
+                }),
+            )
+            .route(
+                "/v1/images/edits",
+                post(|State(fake): State<Fake>, headers: HeaderMap, body: axum::body::Bytes| async move {
+                    note_key(&fake, &headers);
+                    fake.posted.lock().unwrap().push(("edits".into(), sent(&body)));
+                    let b64 = base64::engine::general_purpose::STANDARD
+                        .encode(fake.picture.lock().unwrap().clone());
+                    (StatusCode::OK, Json(json!({ "data": [{ "b64_json": b64 }] })))
                 }),
             )
             .route(
@@ -1976,6 +2101,104 @@ mod tests {
             make(&entries, &named("Chroma")).await.unwrap_err(),
             "Chroma isn't ready: it needs the Haruspex window open on this computer (its backend is forge)."
         );
+    }
+
+    fn pictures(n: usize) -> Vec<EditPicture> {
+        (0..n)
+            .map(|i| EditPicture {
+                name: format!("p{i}.png"),
+                bytes: png(),
+            })
+            .collect()
+    }
+
+    fn editor(api: &[&str]) -> Value {
+        json!({
+            "kind": "image", "state": "running", "recipe": "flux2-klein",
+            "capabilities": ["edit"], "api": api, "max_edit_images": 2
+        })
+    }
+
+    #[tokio::test]
+    async fn an_edit_is_a_form_of_its_pictures_sent_as_a_job() {
+        let fake = Fake::default();
+        *fake.meta.lock().unwrap() = editor(&["images.jobs", "images.edits", "images.jobs.edits"]);
+        *fake.polls.lock().unwrap() = vec![done()];
+        let url = serve(fake.clone()).await;
+        let entry = toolchest("Klein", &url);
+        let caps = toolchest_capabilities(&entry).await;
+        assert!(caps.edit && !caps.transparency);
+        assert_eq!(caps.max_edit_images, 2);
+
+        let call = ImageArgs {
+            edit: pictures(2),
+            transparent: true,
+            ..args(json!({ "prompt": "make it night" }))
+        };
+        let made = make(&[entry], &call).await.unwrap();
+        assert_eq!(made.bytes, png());
+        // An edit draws from its pictures: no transparency note or canvas.
+        assert!(made.notes.is_empty(), "{:?}", made.notes);
+        let (route, form) = fake.posted.lock().unwrap()[0].clone();
+        assert_eq!(route, "jobs");
+        let form = form.as_str().unwrap().to_string();
+        for want in [
+            "name=\"image[]\"; filename=\"p0.png\"",
+            "name=\"image[]\"; filename=\"p1.png\"",
+            "name=\"model\"\r\n\r\nimg\r\n",
+            "name=\"n\"\r\n\r\n1\r\n",
+            "name=\"size\"\r\n\r\n1024x1024\r\n",
+        ] {
+            assert!(form.contains(want), "{want:?} missing from the form");
+        }
+        assert!(form.contains("</sd_cpp_extra_args> make it night"));
+        assert!(!form.contains("init_image") && !form.contains("RGBA"));
+    }
+
+    #[tokio::test]
+    async fn an_older_build_edits_with_one_blocking_form() {
+        let fake = Fake::default();
+        *fake.meta.lock().unwrap() = editor(&["images.jobs", "images.edits"]);
+        let url = serve(fake.clone()).await;
+        let call = ImageArgs {
+            edit: pictures(1),
+            ..args(json!({ "prompt": "make it night" }))
+        };
+        let made = make(&[toolchest("Klein", &url)], &call).await.unwrap();
+        assert_eq!(made.bytes, png());
+        assert_eq!(fake.posted.lock().unwrap()[0].0, "edits");
+    }
+
+    #[tokio::test]
+    async fn a_model_that_cannot_edit_is_passed_over_before_anything_is_sent() {
+        let fake = Fake::default();
+        let url = serve(fake.clone()).await;
+        let entry = toolchest("Ming", &url);
+        let caps = toolchest_capabilities(&entry).await;
+        assert!(!caps.edit && caps.max_edit_images == 0);
+        let call = ImageArgs {
+            edit: pictures(1),
+            ..args(json!({ "prompt": "make it night" }))
+        };
+        let miss = draw_on(
+            &entry,
+            &Server {
+                base_url: url.clone(),
+                api_key: KEY.into(),
+            },
+            &call,
+            7,
+            &CancellationToken::new(),
+            Duration::from_millis(5),
+        )
+        .await
+        .unwrap_err();
+        assert!(miss.pass_over);
+        assert_eq!(
+            miss.message,
+            "img can't edit pictures — choose a model that can in Settings → Image generation."
+        );
+        assert!(fake.posted.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

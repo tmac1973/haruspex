@@ -55,6 +55,11 @@ pub trait LocalEngine: Send + Sync {
     async fn start(&self, model_id: &str) -> Result<(), ImageEngineError>;
     /// POST `body` to the running engine at `path`; its reply's text.
     async fn request(&self, path: &str, body: String, timeout_ms: u64) -> Result<String, String>;
+    /// Catalogue model `model_id` can edit with what is on disk (Qwen with
+    /// its vision weights).
+    fn can_edit(&self, _model_id: &str) -> bool {
+        false
+    }
 }
 
 /// The app's engine.
@@ -72,6 +77,24 @@ impl LocalEngine for AppEngine {
     async fn request(&self, path: &str, body: String, timeout_ms: u64) -> Result<String, String> {
         crate::image_engine::image_engine_request(path.to_string(), body, timeout_ms).await
     }
+
+    fn can_edit(&self, model_id: &str) -> bool {
+        use tauri::Manager;
+        let models = self.0.state::<crate::models::ModelManager>();
+        crate::image_models::catalogue_with_state(models.models_dir())
+            .iter()
+            .any(|m| m.id == model_id && m.can_edit)
+    }
+}
+
+/// Pictures one Qwen edit combines (`MAX_EDIT_IMAGES`).
+const MAX_EDIT_IMAGES: u32 = 3;
+
+const NO_EDIT_HERE: &str = "The bundled engine edits only with Qwen-Image 2.1 and its editing weights — Settings → Image generation → Add editing.";
+
+/// `id` edits on `engine`: Qwen with its vision weights on disk.
+fn edits(engine: Option<&Arc<dyn LocalEngine>>, id: &str) -> bool {
+    family_of_id(id) == Some(Family::Qwen21) && engine.is_some_and(|e| e.can_edit(id))
 }
 
 /// A catalogue id's family; the catalogue's ids are their families.
@@ -86,15 +109,19 @@ fn family_of_id(id: &str) -> Option<Family> {
 /// What the engine can do with the model it would run (`declaredCapabilities`):
 /// both families draw transparent pictures and tile through the seam pass,
 /// and neither takes LoRAs here. A model it does not know gets what the
-/// pinned build declares (`capabilities.json`).
-pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
-    match family_of_id(entry.model.trim()) {
+/// pinned build declares (`capabilities.json`). Qwen edits with its vision
+/// weights, when `engine` says they are on disk.
+pub fn capabilities_of(entry: &Entry, engine: Option<&Arc<dyn LocalEngine>>) -> ImageCapabilities {
+    let id = entry.model.trim();
+    let edit = edits(engine, id);
+    match family_of_id(id) {
         Some(_) => ImageCapabilities {
             transparency: true,
             seamless_tiling: true,
             loras: false,
             max_loras: 0,
-            ..ImageCapabilities::default()
+            edit,
+            max_edit_images: if edit { MAX_EDIT_IMAGES } else { 0 },
         },
         None => ImageCapabilities {
             transparency: false,
@@ -113,6 +140,8 @@ pub enum Start<'a> {
     Clear(&'a str),
     /// The seam pass: the rolled texture and the mask over its seams.
     Repaint { image: &'a str, mask: &'a str },
+    /// An edit's pictures, base64: a txt2img with them as `extra_images`.
+    References(&'a [String]),
 }
 
 /// The route and A1111 body of one picture (`buildRequest`): txt2img, or
@@ -148,6 +177,10 @@ pub fn request_body(
             body["init_images"] = json!([canvas]);
             body["denoising_strength"] = json!(CLEAR_START_STRENGTH);
             (IMG2IMG, body)
+        }
+        Some(Start::References(pictures)) => {
+            body["extra_images"] = json!(pictures);
+            (TXT2IMG, body)
         }
         None => (TXT2IMG, body),
     }
@@ -232,6 +265,10 @@ pub async fn draw_drawn(
     let id = entry.model.trim();
     let family = family_of_id(id)
         .ok_or_else(|| Miss::pass(NOT_CONFIGURED).of_kind(ImageErrorKind::Unconfigured))?;
+    let editing = !args.edit.is_empty();
+    if editing && !edits(Some(engine), id) {
+        return Err(Miss::pass(NO_EDIT_HERE).of_kind(ImageErrorKind::Unconfigured));
+    }
     tokio::select! {
         _ = cancel.cancelled() => return Err(Miss::stop("Cancelled.")),
         started = engine.start(id) => started.map_err(start_miss)?,
@@ -242,18 +279,26 @@ pub async fn draw_drawn(
         .clone()
         .unwrap_or_else(|| family_sampler(family));
     // A tiling texture is opaque by nature; asked for both, it tiles
-    // (`transparentStart`).
-    let transparent = args.transparent && !args.seamless;
-    let (prompt, canvas) = start_for(family, args, transparent).map_err(Miss::stop)?;
+    // (`transparentStart`). An edit draws from its pictures: no clear start
+    // or RGBA phrase.
+    let transparent = !editing && args.transparent && !args.seamless;
+    let (prompt, canvas) = if editing {
+        (args.prompt.clone(), None)
+    } else {
+        start_for(family, args, transparent).map_err(Miss::stop)?
+    };
+    let references: Vec<String> = args
+        .edit
+        .iter()
+        .map(|p| base64::engine::general_purpose::STANDARD.encode(&p.bytes))
+        .collect();
+    let start = if editing {
+        Some(Start::References(&references))
+    } else {
+        canvas.as_deref().map(Start::Clear)
+    };
     let size = (args.width, args.height);
-    let (path, body) = request_body(
-        &prompt,
-        &args.negative_prompt,
-        seed,
-        size,
-        &sampler,
-        canvas.as_deref().map(Start::Clear),
-    );
+    let (path, body) = request_body(&prompt, &args.negative_prompt, seed, size, &sampler, start);
     let mut bytes = send(engine, path, body, cancel, env).await?;
 
     let mut seam_failed = None;
@@ -406,6 +451,8 @@ mod tests {
         bodies: Mutex<Vec<(String, Value)>>,
         start_error: Mutex<Option<ImageEngineError>>,
         replies: Mutex<Vec<Result<String, String>>>,
+        /// Qwen's vision weights are on disk.
+        vision: bool,
     }
 
     #[async_trait]
@@ -430,6 +477,55 @@ mod tests {
                 .push((path.into(), serde_json::from_str(&body).unwrap()));
             self.replies.lock().unwrap().remove(0)
         }
+
+        fn can_edit(&self, model_id: &str) -> bool {
+            self.vision && model_id == "qwen21"
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_sends_its_pictures_to_qwen_with_its_vision_weights() {
+        let edit = ImageArgs {
+            edit: vec![haruspex_core::job_images::EditPicture {
+                name: "fox.png".into(),
+                bytes: vec![1, 2, 3],
+            }],
+            transparent: true,
+            ..args(false)
+        };
+        let run = |fake: &Arc<Fake>, model: &str| {
+            let engine: Arc<dyn LocalEngine> = fake.clone();
+            let (entry, edit) = (entry(model), edit.clone());
+            async move { draw_on(&entry, &engine, &edit, 7, &CancellationToken::new(), &env()).await }
+        };
+        // Without the weights, or with Ming, it can't, and nothing starts.
+        for (vision, model) in [(false, "qwen21"), (true, "ming")] {
+            let fake = Arc::new(Fake {
+                vision,
+                ..Fake::default()
+            });
+            let engine: Arc<dyn LocalEngine> = fake.clone();
+            assert!(!capabilities_of(&entry(model), Some(&engine)).edit);
+            let miss = run(&fake, model).await.unwrap_err();
+            assert!(miss.pass_over);
+            assert_eq!(miss.message, NO_EDIT_HERE);
+            assert!(fake.started.lock().unwrap().is_empty());
+        }
+
+        let fake = Arc::new(Fake {
+            vision: true,
+            ..Fake::default()
+        });
+        *fake.replies.lock().unwrap() = vec![Ok(picture_reply())];
+        let engine: Arc<dyn LocalEngine> = fake.clone();
+        let caps = capabilities_of(&entry("qwen21"), Some(&engine));
+        assert_eq!((caps.edit, caps.max_edit_images), (true, 3));
+        run(&fake, "qwen21").await.unwrap();
+        let (path, body) = fake.bodies.lock().unwrap()[0].clone();
+        assert_eq!(path, TXT2IMG);
+        assert_eq!(body["extra_images"], json!(["AQID"]));
+        assert_eq!(body["prompt"], "a red fox");
+        assert!(body.get("init_images").is_none());
     }
 
     fn png() -> Vec<u8> {
@@ -656,7 +752,7 @@ mod tests {
 
     #[test]
     fn both_families_draw_transparent_and_tile_and_take_no_loras() {
-        let ming = capabilities_of(&entry("ming"));
+        let ming = capabilities_of(&entry("ming"), None);
         assert_eq!(
             ming,
             ImageCapabilities {
@@ -668,7 +764,7 @@ mod tests {
             }
         );
         // Not a catalogue model: what the pinned build declares.
-        assert_eq!(capabilities_of(&entry("sdxl")).max_loras, 4);
+        assert_eq!(capabilities_of(&entry("sdxl"), None).max_loras, 4);
     }
 
     #[tokio::test]

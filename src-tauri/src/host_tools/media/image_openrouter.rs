@@ -86,6 +86,17 @@ impl ImageModel {
             .is_none_or(|formats| formats.iter().any(|f| f != "svg"))
     }
 
+    /// Pictures one edit takes (`input_references`'s most); 0 when it
+    /// takes none.
+    fn max_edit_images(&self) -> u32 {
+        match self.param("input_references") {
+            Some(Param::Range { max, .. }) if max > 0.0 => {
+                max.floor().min(f64::from(u32::MAX)) as u32
+            }
+            _ => 0,
+        }
+    }
+
     fn transparency(&self) -> bool {
         self.enum_of("background")
             .is_some_and(|v| v.iter().any(|b| b == "transparent"))
@@ -176,6 +187,7 @@ pub fn image_body(
     (width, height): (u32, u32),
     seed: u64,
     transparent: bool,
+    references: &[String],
 ) -> Value {
     let mut body = json!({
         "model": model.id,
@@ -206,7 +218,25 @@ pub fn image_body(
     if model.params.contains_key("seed") {
         body["seed"] = json!(seed);
     }
+    if !references.is_empty() {
+        body["input_references"] = references
+            .iter()
+            .map(|url| json!({ "type": "image_url", "image_url": { "url": url } }))
+            .collect();
+    }
     body
+}
+
+/// A picture to edit as a data URL (`imageDataUrl`).
+fn data_url(bytes: &[u8]) -> String {
+    let mime = match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Jpeg) => "image/jpeg",
+        Ok(image::ImageFormat::WebP) => "image/webp",
+        Ok(image::ImageFormat::Gif) => "image/gif",
+        _ => "image/png",
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{mime};base64,{b64}")
 }
 
 /// The pictures in an answer, as base64, in order (`picturesFrom`).
@@ -372,12 +402,14 @@ pub async fn capabilities_of(entry: &Entry, env: &Env) -> ImageCapabilities {
     let id = entry.model.trim();
     let models = image_models(env, &CancellationToken::new()).await;
     let model = models.ok().and_then(|m| m.into_iter().find(|m| m.id == id));
+    let most = model.as_ref().map_or(0, ImageModel::max_edit_images);
     ImageCapabilities {
         transparency: model.is_some_and(|m| m.transparency()),
         seamless_tiling: false,
         loras: false,
         max_loras: 0,
-        ..ImageCapabilities::default()
+        edit: most > 0,
+        max_edit_images: most,
     }
 }
 
@@ -425,6 +457,13 @@ pub async fn draw_drawn(
         )));
     }
 
+    if !args.edit.is_empty() && model.max_edit_images() == 0 {
+        return Err(
+            Miss::pass(format!("{} on OpenRouter can't edit pictures.", model.name))
+                .of_kind(haruspex_core::job_images::ImageErrorKind::Unconfigured),
+        );
+    }
+    let references: Vec<String> = args.edit.iter().map(|p| data_url(&p.bytes)).collect();
     let seed = seed % SEED_LIMIT;
     let transparent = args.transparent && model.transparency();
     let mut notes = Vec::new();
@@ -434,7 +473,7 @@ pub async fn draw_drawn(
         );
     }
     let size = (args.width, args.height);
-    let body = image_body(&model, &args.prompt, size, seed, transparent);
+    let body = image_body(&model, &args.prompt, size, seed, transparent, &references);
     let client = client(env, GENERATE_TIMEOUT)?;
     let payload = json_of(
         request(
@@ -522,6 +561,13 @@ mod tests {
                     "input_references": { "type": "range", "min": 1, "max": 4 }
                 }
             },
+            {
+                "id": "acme/mixer",
+                "name": "Mixer",
+                "supported_parameters": {
+                    "input_references": { "type": "range", "min": 0, "max": 2 }
+                }
+            },
             { "name": "no id" }
         ]})
     }
@@ -583,9 +629,9 @@ mod tests {
     #[test]
     fn a_body_sends_only_what_the_model_lists() {
         let models = parse_models(&model_list());
-        assert_eq!(models.len(), 2, "the row with no id is left out");
+        assert_eq!(models.len(), 3, "the row with no id is left out");
         assert!(models[0].draws_pictures() && !models[1].draws_pictures());
-        let wide = image_body(&models[0], "fox", (1344, 768), 7, true);
+        let wide = image_body(&models[0], "fox", (1344, 768), 7, true, &[]);
         assert_eq!(wide["aspect_ratio"], "16:9");
         assert_eq!(
             wide["resolution"], "2K",
@@ -594,7 +640,7 @@ mod tests {
         assert_eq!(wide["output_format"], "png");
         assert_eq!(wide["background"], "transparent");
         assert_eq!(wide["seed"], 7);
-        let bare = image_body(&models[1], "fox", (1024, 1024), 7, true);
+        let bare = image_body(&models[1], "fox", (1024, 1024), 7, true, &[]);
         assert_eq!(
             bare,
             json!({ "model": "acme/editor", "prompt": "fox", "response_format": "b64_json" })
@@ -638,6 +684,44 @@ mod tests {
             "fitted to the size asked for"
         );
         assert_eq!(sent.lock().unwrap()[0]["aspect_ratio"], "16:9");
+    }
+
+    #[tokio::test]
+    async fn an_edit_sends_its_pictures_as_data_urls_to_a_model_that_takes_them() {
+        let (base, sent) = server((200, json!({ "data": [{ "b64_json": png(8, 8) }] }))).await;
+        let cancel = CancellationToken::new();
+        let edit = ImageArgs {
+            edit: vec![haruspex_core::job_images::EditPicture {
+                name: "fox.png".into(),
+                bytes: base64::engine::general_purpose::STANDARD
+                    .decode(png(4, 4))
+                    .unwrap(),
+            }],
+            ..args(json!({ "prompt": "make it night" }))
+        };
+
+        let mixer = entry("acme/mixer", "sk-or-key");
+        let caps = capabilities_of(&mixer, &env(&base)).await;
+        assert_eq!((caps.edit, caps.max_edit_images), (true, 2));
+        draw_on(&mixer, &edit, 7, &cancel, &env(&base))
+            .await
+            .unwrap();
+        let refs = sent.lock().unwrap()[0]["input_references"].clone();
+        assert_eq!(refs[0]["type"], "image_url");
+        assert!(refs[0]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,iVBOR"));
+
+        // One that takes no pictures is passed over before anything is paid.
+        let painter = entry("acme/painter", "sk-or-key");
+        assert!(!capabilities_of(&painter, &env(&base)).await.edit);
+        let miss = draw_on(&painter, &edit, 7, &cancel, &env(&base))
+            .await
+            .unwrap_err();
+        assert!(miss.pass_over);
+        assert_eq!(miss.message, "Painter on OpenRouter can't edit pictures.");
+        assert_eq!(sent.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

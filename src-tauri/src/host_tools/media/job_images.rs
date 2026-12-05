@@ -169,8 +169,8 @@ pub async fn capabilities_for(entry: &Entry, env: &Env) -> ImageCapabilities {
 async fn live_capabilities(entry: &Entry, env: &Env) -> ImageCapabilities {
     match entry.backend.as_str() {
         super::image_comfy::COMFYUI => super::image_comfy::capabilities_of(entry),
-        super::image_local::LOCAL => super::image_local::capabilities_of(entry),
-        super::image_lemonade::LEMONADE => super::image_lemonade::capabilities_of(entry),
+        super::image_local::LOCAL => super::image_local::capabilities_of(entry, env.local.as_ref()),
+        super::image_lemonade::LEMONADE => super::image_lemonade::capabilities_of(entry).await,
         super::image_openrouter::OPENROUTER => {
             super::image_openrouter::capabilities_of(entry, env).await
         }
@@ -517,7 +517,7 @@ mod tests {
     use super::*;
     use axum::routing::{get, post};
     use axum::{Json, Router};
-    use haruspex_core::job_images::{LoraRef, SamplerSettings};
+    use haruspex_core::job_images::{EditPicture, LoraRef, SamplerSettings};
     use serde_json::{json, Value};
     use std::time::Duration;
 
@@ -698,6 +698,100 @@ mod tests {
             ..request()
         };
         assert_eq!(names(&loras), ["Opaque", "Unknown"]);
+    }
+
+    fn editor(name: &str, max_edit_images: u32) -> Entry {
+        Entry {
+            caps: Some(ImageCapabilities {
+                edit: max_edit_images > 0,
+                max_edit_images,
+                ..ImageCapabilities::default()
+            }),
+            ..entry(name, "comfyui", "m")
+        }
+    }
+
+    fn edit_of(pictures: usize) -> ImageRequest {
+        ImageRequest {
+            edit: (0..pictures)
+                .map(|i| EditPicture {
+                    name: format!("p{i}.png"),
+                    bytes: vec![1],
+                })
+                .collect(),
+            ..request()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edit_goes_only_to_models_that_take_that_many_pictures() {
+        let on = [
+            entry("Unknown", "comfyui", "m"),
+            editor("Drawer", 0),
+            editor("One", 1),
+            editor("Three", 3),
+        ];
+        let names = |req: &ImageRequest| {
+            capable_entries(&on, req)
+                .iter()
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&edit_of(1)), ["One", "Three", "Unknown"]);
+        assert_eq!(names(&edit_of(2)), ["Three", "Unknown"]);
+        assert!(can_edit(&on));
+        assert!(!can_edit(&[editor("Drawer", 0)]));
+        assert!(can_edit(&[entry("Unknown", "comfyui", "m")]));
+
+        // None known to: say what can, as the window does.
+        let cancel = CancellationToken::new();
+        let none = generate_on(&[editor("Drawer", 0)], &edit_of(1), &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (none.kind, none.message.as_str()),
+            (ImageErrorKind::Unconfigured, NO_EDIT)
+        );
+        let few = generate_on(&[editor("One", 1)], &edit_of(2), &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            few.message,
+            "This model combines at most 1 picture in one edit."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_named_model_that_cannot_edit_says_which_can() {
+        let all = [editor("Drawer", 0), editor("Three", 3)];
+        let args = ImageArgs {
+            model: "drawer".into(),
+            ..args_of(&edit_of(1))
+        };
+        let cancel = CancellationToken::new();
+        let refused = route_drawn(&all, &args, 7, &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind, ImageErrorKind::Rejected);
+        assert_eq!(refused.message, "Drawer can't edit pictures. Three can.");
+        let alone = route_drawn(&all[..1], &args, 7, &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            alone.message,
+            format!("Drawer can't edit pictures. {NO_EDIT}")
+        );
+        let missing = ImageArgs {
+            model: "nobody".into(),
+            ..args.clone()
+        };
+        assert_eq!(
+            route_drawn(&all, &missing, 7, &cancel, &env(""))
+                .await
+                .unwrap_err()
+                .message,
+            "There is no image model called \"nobody\". The models are: Drawer, Three."
+        );
     }
 
     #[tokio::test]
