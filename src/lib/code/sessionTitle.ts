@@ -8,7 +8,6 @@
  */
 
 import { chatCompletion, type BackendOverride, type ChatMessage } from '#lib/api.ts';
-import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
@@ -88,7 +87,7 @@ export async function generateTitle(
 	message: string,
 	backend: BackendOverride | null
 ): Promise<string> {
-	if (isCoreCutoverActive() && !backend) {
+	if (!backend) {
 		const res = await rpc.core_ephemeral_turn({
 			req: {
 				systemPrompt: SYSTEM_PROMPT,

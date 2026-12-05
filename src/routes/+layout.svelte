@@ -91,7 +91,6 @@
 	import { refreshSavedVoices } from '#lib/audio/savedVoices.ts';
 	import { onMount, tick, untrack } from 'svelte';
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
-	import { isCoreCutoverActive } from '#lib/ipc/coreCutover.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
@@ -288,11 +287,10 @@
 		if (!isTauriRuntime()) {
 			void resolveSessionRole();
 		}
+		// The Playwright mock build has no core to listen to.
 		if (typeof window !== 'undefined' && !('__e2e' in window)) {
 			void startCoreEventBridge();
-		}
-		if (isCoreCutoverActive()) {
-			// The job runs haruspex-core owns, shown beside this window's own.
+			// The job runs haruspex-core owns.
 			const driver = new CoreJobRunsDriver({
 				onActiveRuns: syncCoreActiveRuns,
 				onJobProgress: applyCoreJobProgress,
