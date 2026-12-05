@@ -7,6 +7,22 @@
 //!    its ```python builder script. A run with no mesh fails.
 //! 3. A `render_3d_preview` check when a desktop window is attached.
 
+pub mod animate;
+pub mod attempts;
+pub mod config;
+pub mod create;
+pub mod derive;
+pub mod io;
+pub mod prompts;
+pub mod report;
+pub mod review;
+pub mod spec;
+pub mod stages;
+pub mod state;
+pub mod tools;
+pub mod validate;
+pub mod write;
+
 use serde_json::json;
 
 use crate::code::run_check_3d;
