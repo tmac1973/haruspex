@@ -491,27 +491,13 @@ export function emitNotebookChanged(notebookId: string, cardIds: string[] = []):
 	forwardToMain({ notebookId, cardIds });
 }
 
-const NOTEBOOK_WRITE_TOOLS = new Set([
-	'notebook_create',
-	'notebook_add_card',
-	'notebook_edit_card',
-	'notebook_delete_card',
-	'notebook_table_rows',
-	'notebook_table_columns',
-	'notebook_move_card'
-]);
-
-/** Main window / remote browser: refresh when other windows or Rust core tools change a notebook. */
+/**
+ * Main window / remote browser: refresh when other windows change a notebook,
+ * or the core does (a core turn's notebook tools, or a job saving its run).
+ */
 export async function listenForOtherWindowsNotebookChanges(): Promise<() => void> {
 	const offCore = registerCoreEventListener((event) => {
-		if (
-			event.type === 'toolStep' &&
-			event.status === 'done' &&
-			NOTEBOOK_WRITE_TOOLS.has(event.tool_name)
-		) {
-			if (openId && backend.kind === 'local') void reloadOpen();
-			if (listLoaded) void loadNotebookList();
-		}
+		if (event.type === 'notebookChanged') noteChangeHere(event.notebook_id, event.card_ids);
 	});
 	const offTauri = await listenForNotebookChanges((c) =>
 		noteChangeHere(c.notebookId, c.cardIds)

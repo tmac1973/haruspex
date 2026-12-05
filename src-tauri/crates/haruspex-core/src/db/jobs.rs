@@ -261,6 +261,31 @@ impl Database {
         Ok(())
     }
 
+    /// Set one key of job `job_id`'s `type_config` in place, leaving the rest
+    /// (a run remembering the notebook it keeps up to date). The job's
+    /// `updated_at` is left alone: the user didn't edit it.
+    pub fn set_job_config_key(
+        &self,
+        job_id: i64,
+        key: &str,
+        value: &serde_json::Value,
+    ) -> Result<(), String> {
+        let affected = self
+            .conn()
+            .execute(
+                "UPDATE jobs SET type_config = json_set(
+                     CASE WHEN json_valid(type_config) THEN type_config ELSE '{}' END,
+                     '$.' || ?2, json(?3))
+                 WHERE id = ?1",
+                rusqlite::params![job_id, key, value.to_string()],
+            )
+            .map_err(|e| format!("Job config update failed: {e}"))?;
+        if affected == 0 {
+            return Err(format!("No job with id {job_id}"));
+        }
+        Ok(())
+    }
+
     /// See `db_set_job_api_key_ref`.
     pub fn set_job_api_key_ref(&self, job_id: i64, key_id: &str) -> Result<(), String> {
         let affected = self

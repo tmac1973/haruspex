@@ -101,6 +101,13 @@ pub enum CoreEvent {
         #[ts(optional)]
         checklist: Option<Vec<ChecklistEntry>>,
     },
+    /// A notebook's cards changed outside the window (a core turn or job, or
+    /// Remote control), so an open notebook reads them again.
+    NotebookChanged {
+        notebook_id: String,
+        /// The cards added or changed; empty when that isn't known.
+        card_ids: Vec<String>,
+    },
     /// Local model download progress (replaces direct `AppHandle::emit("download-progress")`).
     DownloadProgress {
         id: String,

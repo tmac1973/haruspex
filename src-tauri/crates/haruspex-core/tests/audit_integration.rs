@@ -353,3 +353,128 @@ async fn cancelling_during_a_sample_marks_the_run_and_that_step_cancelled() {
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert!(h.llm.request_count() <= 1, "no later sample started");
 }
+
+// ── Saving to a notebook ────────────────────────────────────────────────
+
+fn notebook_of(h: &Harness, id: &str) -> haruspex_core::db::notebooks::NotebookDetail {
+    h.db.notebook_get(id).unwrap()
+}
+
+fn rows_of(h: &Harness, card_id: &str) -> Vec<Value> {
+    h.db.notebook_rows_get(card_id, 0, 100)
+        .unwrap()
+        .iter()
+        .map(|r| serde_json::from_str(&r.cells).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_run_that_asks_saves_its_findings_to_a_new_notebook_and_says_so() {
+    let found = finding("src/a.ts", "3", "Duplicated parser");
+    let h = harness(
+        vec![
+            findings(std::slice::from_ref(&found)),
+            verdict(json!({ "verdict": "confirmed", "evidence": "seen" })),
+        ],
+        findings(&[]),
+    )
+    .await;
+    let mut events = h.core.events.subscribe();
+    let (job_id, _) = audit_job(&h, json!({ "num_runs": 1, "notebook_output": "new" }));
+
+    let run = run_job(&h, job_id).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let saved = &result_of(&run)["savedToNotebook"];
+    let id = saved["notebookId"].as_str().expect("a notebook");
+    assert!(saved["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Saved audit's results to audit · "));
+    let nb = notebook_of(&h, id);
+    let titles: Vec<&str> = nb.cards.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, vec!["Audit summary", "Findings"]);
+    let rows = rows_of(&h, &nb.cards[1].id);
+    assert_eq!(rows[0]["finding"], "Duplicated parser");
+    assert_eq!(rows[0]["triage"], "Open");
+
+    // The window and remote clients are told, so an open notebook reloads.
+    let mut told = false;
+    while let Some(ev) = events.try_recv() {
+        if let haruspex_core::events::CoreEvent::NotebookChanged {
+            notebook_id,
+            card_ids,
+        } = ev.event
+        {
+            told |= notebook_id == id && card_ids.len() == 2;
+        }
+    }
+    assert!(
+        told,
+        "a notebookChanged event for the new notebook and its cards"
+    );
+}
+
+#[tokio::test]
+async fn a_kept_notebook_is_updated_and_a_finding_gone_is_marked_not_found() {
+    let found = finding("src/a.ts", "3", "Duplicated parser");
+    let h = harness(
+        vec![
+            findings(std::slice::from_ref(&found)),
+            verdict(json!({ "verdict": "confirmed", "evidence": "seen" })),
+            findings(&[]),
+        ],
+        findings(&[]),
+    )
+    .await;
+    let (job_id, _) = audit_job(&h, json!({ "num_runs": 1, "notebook_output": "one" }));
+
+    let first = run_job(&h, job_id).await;
+    assert_eq!(first.status, "succeeded", "{:?}", first.error);
+    let id = result_of(&first)["savedToNotebook"]["notebookId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let config: Value = serde_json::from_str(
+        h.db.get_job(job_id)
+            .unwrap()
+            .type_config
+            .as_deref()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        config["notebook_output_id"],
+        id.as_str(),
+        "the job keeps its notebook"
+    );
+    assert_eq!(config["num_runs"], 1, "and the rest of its settings");
+
+    let second = run_job(&h, job_id).await;
+    assert_eq!(second.status, "succeeded", "{:?}", second.error);
+    let saved = &result_of(&second)["savedToNotebook"];
+    assert_eq!(saved["notebookId"], id.as_str(), "the same notebook");
+    assert!(saved["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Updated audit with"));
+    let nb = notebook_of(&h, &id);
+    assert!(
+        nb.cards[0].body.starts_with("Last run "),
+        "{}",
+        nb.cards[0].body
+    );
+    let rows = rows_of(&h, &nb.cards[1].id);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["triage"], "Not found");
+}
+
+#[tokio::test]
+async fn a_run_that_does_not_ask_saves_nothing() {
+    let h = harness(vec![], findings(&[])).await;
+    let (job_id, _) = audit_job(&h, json!({ "num_runs": 1 }));
+    let run = run_job(&h, job_id).await;
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert!(result_of(&run).get("savedToNotebook").is_none());
+    assert!(h.db.notebook_list(false).unwrap().is_empty());
+}

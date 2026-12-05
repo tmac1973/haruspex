@@ -728,3 +728,42 @@ async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
     assert_eq!(stamped["ref"], json!("7:42"));
     assert!(!db.notebook_card_history(&card).unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn every_write_tells_the_window_which_notebook_and_card_changed() {
+    let db = Arc::new(Database::open_in_memory());
+    let (nb, card, rows) = seeded(&db).await;
+    let ctx = chat(&db);
+    let mut events = ctx.bus.subscribe();
+    let changed = |events: &mut crate::events::EventReceiver| {
+        let mut seen = Vec::new();
+        while let Some(ev) = events.try_recv() {
+            if let crate::events::CoreEvent::NotebookChanged {
+                notebook_id,
+                card_ids,
+            } = ev.event
+            {
+                seen.push((notebook_id, card_ids));
+            }
+        }
+        seen
+    };
+
+    let out = run(
+        &NotebookTableRowsTool,
+        json!({"card": card, "delete": rows[0]}),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(changed(&mut events), vec![(nb.clone(), vec![card.clone()])]);
+
+    // A read says nothing.
+    let out = run(&NotebookReadTool, json!({"notebook": nb}), &ctx).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(changed(&mut events).is_empty());
+
+    let out = run(&NotebookDeleteCardTool, json!({"card": card}), &ctx).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(changed(&mut events), vec![(nb, vec![card])]);
+}

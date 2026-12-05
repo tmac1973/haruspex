@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
@@ -398,6 +398,31 @@ impl JobRunner {
     }
 }
 
+/// `result` with what saving it to a notebook did, when its job asks for
+/// that (`jobs::notebook_output`): the notebook and the line the window shows,
+/// or why it failed. Saving never fails the run.
+fn with_notebook_save(
+    core: &HaruspexCore,
+    job: &JobWithSteps,
+    run_id: i64,
+    result: Value,
+) -> Value {
+    use crate::jobs::notebook_output::{save_run_results, SAVED_KEY};
+    let saved = match save_run_results(&core.db, &core.events, job, run_id, &result, now_ms()) {
+        Ok(None) => return result,
+        Ok(Some(saved)) => json!({ "notebookId": saved.notebook_id, "message": saved.message }),
+        Err(e) => {
+            log::warn!("jobs: run {run_id}'s results were not saved to a notebook: {e}");
+            json!({ "error": format!("Saving {}'s results to a notebook failed: {e}", job.name) })
+        }
+    };
+    let mut result = result;
+    if let Value::Object(map) = &mut result {
+        map.insert(SAVED_KEY.into(), saved);
+    }
+    result
+}
+
 /// The model a job's turns run on: the job's own when it names one, else
 /// Settings → Inference.
 fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDescriptor {
@@ -578,9 +603,10 @@ impl Shared {
         match dispatch_pipeline(&ctx).await {
             Ok(outcome) => {
                 if let Some(result) = &outcome.result {
+                    let stored = with_notebook_save(core, &job, run_id, result.clone());
                     log_db_error(
                         "run result",
-                        core.db.set_run_result(run_id, &result.to_string()),
+                        core.db.set_run_result(run_id, &stored.to_string()),
                     );
                 }
                 if !ctx.steps_marked() {

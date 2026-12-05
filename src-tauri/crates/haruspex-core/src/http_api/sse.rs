@@ -30,6 +30,7 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
             CoreEvent::JobProgress { .. }
             | CoreEvent::DownloadProgress { .. }
             | CoreEvent::SettingsChanged { .. }
+            | CoreEvent::NotebookChanged { .. }
             | CoreEvent::ShellOutput { .. }
             | CoreEvent::ShellExit { .. } => false,
         },
