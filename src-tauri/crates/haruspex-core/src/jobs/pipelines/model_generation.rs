@@ -1,11 +1,23 @@
-//! `model_generation`, a port in progress. NOT at parity with
-//! `src/lib/agent/jobs/types/model-generation/` (#1541): the desktop window
-//! runs this job type. It has no Create and Animate stages; it asks the model
-//! for a mesh and saves what comes back:
-//! 1. A 3D model specification (`spec.json`).
-//! 2. A Wavefront OBJ mesh: the model's own ```obj block, or the output of
-//!    its ```python builder script. A run with no mesh fails.
-//! 3. A `render_3d_preview` check when a desktop window is attached.
+//! `model_generation`: the 3D models a project needs, built in code and
+//! judged in code. Ports `src/lib/agent/jobs/types/model-generation/`
+//! (`pipeline.ts`, with the stage turns of `create.ts`, `animate.ts` and
+//! `review.ts`). Still a port in progress (#1541): the desktop window runs
+//! this job type.
+//!
+//! Five stages, whose indices never move ([`stages::SPEC`] and on):
+//! 1. Spec: read the spec someone wrote, or derive one from the description
+//!    in a turn that may read the project but not change it.
+//! 2. Create: build every model, one at a time, on the creation model. The
+//!    model writes `<id>.js` and checks it with `check_3d`; the host's
+//!    [`ModelJudge`] decides in code whether it is done. When someone is
+//!    there, they review each model and may have it rebuilt with a note.
+//! 3. Animate: clips for every built model that has them, on the animation
+//!    model, judged the same way.
+//! 4. Report: `REPORT-models.md` beside the spec.
+//! 5. Hand off: start the coding run this run was chained ahead of.
+//!
+//! The run stores no result, as in the window: the models and the report are
+//! the files.
 
 pub mod animate;
 pub mod attempts;
@@ -23,156 +35,633 @@ pub mod tools;
 pub mod validate;
 pub mod write;
 
-use serde_json::json;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
-use crate::code::run_check_3d;
-use crate::jobs::output::{JobOutputItem, JobRunOutput};
-use crate::jobs::pipelines::PipelineContext;
+use crate::agent::deferred::recall_result_definition;
+use crate::agent::{AgentTurnResult, EndTurnWhen};
+use crate::db::StepStats;
+use crate::jobs::chain_coding::{handoff_to_coding, run_trigger, CodingHandoff};
+use crate::jobs::chain_model::{stage_model, ModelColumns};
+use crate::jobs::pipelines::asset_generation::deps::tool_call_args;
+use crate::jobs::pipelines::{
+    add_step_stats, step_stats_from_turn, PipelineContext, PipelineOutcome, TurnSpec, TurnTools,
+    CANCELLED, PROJECT_READ_TOOLS,
+};
+use crate::sync_util::LockExt;
+use crate::time_util::now_ms;
+use crate::tools::delegates::{QuestionImage, QuestionOptionDetail, UserQuestionRequest};
+use crate::tools::native::fs::resolve_path;
 
-fn extract_fenced_block(text: &str, lang: &str) -> Option<String> {
-    let marker = format!("```{lang}");
-    let start = text.find(&marker)?;
-    let rest = &text[start + marker.len()..];
-    let after_nl = rest.find('\n').map(|i| &rest[i + 1..]).unwrap_or(rest);
-    let end = after_nl.find("```")?;
-    Some(after_nl[..end].trim().to_string())
+use animate::{
+    animate_stage_description, animate_tool_allowlist, clips_checklist, clips_summary,
+    finish_clips, record_animate_attempt, start_clips, wants_clips, BuildGuard, ANIMATE_TURN_KIND,
+};
+use attempts::{Attempt, Attempts, AttemptsInput, ModelJudge, ModelStage};
+use config::ModelGenerationConfig;
+use create::{
+    colour_options, create_stage_description, create_tool_allowlist, end_when_passing,
+    entry_checklist, entry_summary, finish_build, record_create_attempt, start_build,
+    CREATE_TURN_KIND,
+};
+use io::{data_url_bytes, write_model_bytes};
+use prompts::{
+    animate_entry_prompt, animate_repair_prompt, animate_system_prompt, create_entry_prompt,
+    create_repair_prompt, create_system_prompt, model_spec_prompt, model_spec_retry_prompt,
+    model_spec_user_message,
+};
+use report::{models_report_path, render_model_report, ModelReportInput};
+use review::{
+    apply_verdicts, is_attended, review_indices, review_question, verdict_of, ReviewAnswer,
+    ReviewQuestion,
+};
+use spec::ModelSpec;
+use stages::{
+    derive_failed, derived_spec_line, existing_spec, handoff_description, handoff_extra_config,
+    handoff_missing_note, no_model_built, report_output, stage_model_label, write_root_note,
+    ANIMATE, CREATE, DERIVE_TURNS, DERIVE_TURN_KIND, HANDOFF, MAX_DERIVE_ATTEMPTS,
+    NOBODY_TO_REVIEW, NOT_SUBMITTED, NO_JUDGE, NO_SPEC_NO_DESCRIPTION, NO_WORKDIR, REPORT, SPEC,
+    STAGE_TITLES,
+};
+use state::{initial_entry_states, EntryState};
+use tools::{spec_from_submission, submit_model_spec_tool, SUBMIT_MODEL_SPEC_TOOL};
+use validate::validate_model_spec;
+
+fn start(ctx: &PipelineContext, stage: usize) {
+    ctx.start_step(stage as i64, STAGE_TITLES[stage]);
+    ctx.emit_progress(STAGE_TITLES[stage]);
 }
 
-/// Whether `text` is an OBJ mesh: at least one vertex and one face.
-fn is_obj_mesh(text: &str) -> bool {
-    let has = |prefix: &str| text.lines().any(|l| l.trim_start().starts_with(prefix));
-    has("v ") && has("f ")
+fn finish(ctx: &PipelineContext, stage: usize, output: &str, stats: Option<&StepStats>) {
+    ctx.finish_step(stage as i64, output, stats);
 }
 
-pub async fn run(ctx: &PipelineContext) -> Result<JobRunOutput, String> {
-    let Some(workdir) = ctx.workdir.clone() else {
-        return Err("Model generation needs a working folder to save the model in.".into());
-    };
-    let cfg = ctx.type_config();
-    let prompt = cfg
-        .get("prompt")
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .or_else(|| ctx.job.description.clone())
-        .unwrap_or_else(|| ctx.job.name.clone());
-    let output_dir = cfg
-        .get("outputDir")
-        .or_else(|| cfg.get("output_dir"))
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("models");
+/// `rel` in the working folder as text, or `None` when it cannot be read.
+async fn read_text(workdir: &Path, rel: &str) -> Option<String> {
+    let path = resolve_path(rel, Some(workdir)).ok()?;
+    tokio::fs::read_to_string(path).await.ok()
+}
 
-    let system = "You are Haruspex running a 3D Model Generation pipeline. Produce a clean 3D specification and valid Wavefront OBJ geometry (inside an ```obj fenced block) or Python mesh script (inside a ```python fenced block) that writes `model.obj`.";
+/// The attempts one stage turn's end-of-batch test judged, each with the
+/// count after it, for the run to note on the entry once the turn is over.
+type Judged = Arc<Mutex<Vec<(Option<Attempt>, u32)>>>;
 
-    ctx.emit_progress("Model generation: designing 3D geometry spec");
-    let spec_text = ctx
-        .run_turn_with_tools(
-            "spec",
-            system,
-            format!(
-                "Design a 3D model for: {prompt}\nInclude dimensions, materials, and a complete ```obj mesh block (or ```python builder script writing `model.obj`)."
-            ),
-            6,
-            &["fs_write_text", "fs_read_text"],
-        )
-        .await?;
+/// One entry's attempts, shared with its turn's end-of-batch test.
+type SharedAttempts = Arc<tokio::sync::Mutex<Attempts>>;
 
-    let mut items = Vec::new();
-    let mut written_paths = Vec::new();
-    let saved = |what: &str, e: std::io::Error| format!("{what} was not saved: {e}");
+/// Judge the files as they stand, and the count after it.
+async fn judge_now(attempts: &SharedAttempts) -> Result<(Option<Attempt>, u32), String> {
+    let mut a = attempts.lock().await;
+    let judged = a.judge().await?;
+    Ok((judged, a.count))
+}
 
-    let out_base = crate::tools::native::fs::resolve_path(output_dir, Some(&workdir))?;
-    std::fs::create_dir_all(&out_base).map_err(|e| saved("The output folder", e))?;
-    let spec_json = json!({
-        "job": ctx.job.name,
-        "prompt": prompt,
-        "spec": spec_text,
-    });
-    std::fs::write(
-        out_base.join("spec.json"),
-        serde_json::to_string_pretty(&spec_json).unwrap_or_default(),
-    )
-    .map_err(|e| saved("spec.json", e))?;
-    let rel = format!("{output_dir}/spec.json");
-    written_paths.push(rel.clone());
-    items.push(JobOutputItem {
-        title: rel,
-        url: None,
-        summary: "3D geometry specification".into(),
-    });
+/// The build module creation left, which an animation turn must not change.
+struct Untouched {
+    guard: Arc<BuildGuard>,
+    workdir: std::path::PathBuf,
+    entry: spec::ModelEntry,
+}
 
-    // The mesh is the job's whole point: a run that has none fails, rather
-    // than leave a stand-in that looks like a result.
-    let obj_path = out_base.join("model.obj");
-    if let Some(obj_src) = extract_fenced_block(&spec_text, "obj") {
-        std::fs::write(&obj_path, obj_src).map_err(|e| saved("model.obj", e))?;
-    } else if let Some(py_src) = extract_fenced_block(&spec_text, "python") {
-        std::fs::write(out_base.join("build_model.py"), &py_src)
-            .map_err(|e| saved("build_model.py", e))?;
-        written_paths.push(format!("{output_dir}/build_model.py"));
-        let tool_ctx = ctx.tool_exec_ctx("build_3d");
-        let built = ctx
+/// A stage turn's `endTurnWhen` (`endWhenPassing`): after a batch that ran
+/// `check_3d`, judge the entry as the stage will once the turn ends, and end
+/// the turn when it passes. For animation, only with the build module as
+/// creation left it: a changed one is put back after the turn.
+fn end_when_judged_done(
+    attempts: SharedAttempts,
+    judged: Judged,
+    untouched: Option<Arc<Untouched>>,
+) -> EndTurnWhen {
+    EndTurnWhen::new(move |calls| {
+        let attempts = attempts.clone();
+        let judged = judged.clone();
+        let untouched = untouched.clone();
+        async move {
+            end_when_passing(calls.iter().map(|c| c.name.as_str()), || async {
+                if let Some(u) = &untouched {
+                    if !u.guard.untouched(&u.workdir, &u.entry).await {
+                        return Ok(false);
+                    }
+                }
+                let (attempt, count) = judge_now(&attempts).await?;
+                let done = attempt.as_ref().is_some_and(|a| a.done);
+                judged.lock_or_recover().push((attempt, count));
+                Ok(done)
+            })
+            .await
+        }
+    })
+}
+
+/// The run as its stage turns see it.
+struct Run<'a> {
+    ctx: &'a PipelineContext,
+    cfg: &'a ModelGenerationConfig,
+    workdir: &'a Path,
+    judge: Arc<dyn ModelJudge>,
+    /// What the current stage's turns spent.
+    stats: Mutex<Option<StepStats>>,
+}
+
+impl Run<'_> {
+    /// Run one turn and add what it spent to the stage's.
+    async fn turn(&self, turn: TurnSpec<'_>) -> Result<AgentTurnResult, String> {
+        let started = now_ms();
+        let res = self.ctx.run(turn).await;
+        self.ctx.check_cancelled()?;
+        let res = res?;
+        let spent = step_stats_from_turn(&res, now_ms() - started);
+        let mut stats = self.stats.lock_or_recover();
+        *stats = Some(match stats.take() {
+            Some(so_far) => add_step_stats(&so_far, &spent),
+            None => spent,
+        });
+        Ok(res)
+    }
+
+    fn take_stats(&self) -> Option<StepStats> {
+        self.stats.lock_or_recover().take()
+    }
+
+    fn attempts(&self, entry: &spec::ModelEntry, stage: ModelStage, start: u32) -> SharedAttempts {
+        Arc::new(tokio::sync::Mutex::new(Attempts::new(AttemptsInput {
+            workdir: self.workdir.to_path_buf(),
+            entry: entry.clone(),
+            stage,
+            start,
+            cancel: self.ctx.cancel.clone(),
+            judge: self.judge.clone(),
+        })))
+    }
+
+    /// A spec from the description, in turns that may read the project but
+    /// not change it; one retry with the problems quoted (`deriveModelSpec`).
+    async fn derive(&self, description: &str, spec_path: &str) -> Result<ModelSpec, String> {
+        let system = model_spec_prompt(description, spec_path);
+        let mut problems: Vec<String> = Vec::new();
+        for attempt in 0..MAX_DERIVE_ATTEMPTS {
+            self.ctx.check_cancelled()?;
+            let tag = format!("{DERIVE_TURN_KIND}-{attempt}");
+            let user = if attempt == 0 {
+                model_spec_user_message()
+            } else {
+                model_spec_retry_prompt(&problems)
+            };
+            let mut turn = TurnSpec::new(&tag, system.clone(), user);
+            turn.max_iterations = DERIVE_TURNS;
+            turn.tools = TurnTools::Only(PROJECT_READ_TOOLS);
+            turn.extra_tools = vec![recall_result_definition(), submit_model_spec_tool()];
+            turn.force_final_tool = Some(SUBMIT_MODEL_SPEC_TOOL.into());
+            let res = self.turn(turn).await?;
+            // The last call wins, as the window's capture keeps the last.
+            let calls = tool_call_args(&res, SUBMIT_MODEL_SPEC_TOOL);
+            let Some(args) = calls.last() else {
+                problems = vec![NOT_SUBMITTED.into()];
+                continue;
+            };
+            let candidate = spec_from_submission(args);
+            problems = validate_model_spec(&candidate);
+            if problems.is_empty() {
+                return Ok(candidate);
+            }
+        }
+        Err(derive_failed(&problems))
+    }
+
+    fn publish_create(&self, spec: &ModelSpec, states: &[EntryState], running: Option<&str>) {
+        self.ctx
+            .emit_checklist(entry_checklist(spec, states, self.cfg.rounds, running));
+    }
+
+    /// Build entry `i` (`buildEntry`): up to `rounds` turns, each judged in
+    /// code. Its rounds count afresh, so a rebuild after review gets them
+    /// all; its attempts go on counting. Every judged build that passed the
+    /// check has its GLB and sheet written, so out of rounds the best one is
+    /// what stays on disk.
+    async fn build_entry(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+        i: usize,
+        first_message: String,
+    ) -> Result<(), String> {
+        let entry = &spec.entries[i];
+        let system = format!(
+            "{}{}",
+            create_system_prompt(spec, colour_options(self.cfg)),
+            write_root_note(&entry.dir)
+        );
+        let tools = create_tool_allowlist(self.cfg.allow_textures);
+        let tool_names: Vec<&str> = tools.iter().map(String::as_str).collect();
+
+        start_build(&mut states[i]);
+        // A rebuild after review starts a new best: the user turned the old
+        // one down.
+        let attempts = self.attempts(entry, ModelStage::Create, states[i].attempts);
+        let judged: Judged = Arc::default();
+        let mut problems: Vec<String> = Vec::new();
+        while states[i].rounds < self.cfg.rounds {
+            self.ctx.check_cancelled()?;
+            let user = if states[i].rounds == 0 {
+                first_message.clone()
+            } else {
+                create_repair_prompt(entry, &problems)
+            };
+            let tag = format!("{CREATE_TURN_KIND}-{}-{}", entry.id, states[i].attempts);
+            let mut turn = TurnSpec::new(&tag, system.clone(), user);
+            turn.max_iterations = self.cfg.create_turns;
+            turn.tools = TurnTools::Only(&tool_names);
+            // Writes outside the model's own folder are refused.
+            turn.write_root = Some(entry.dir.clone());
+            turn.model = self.cfg.create_model.clone();
+            turn.end_turn_when = Some(end_when_judged_done(attempts.clone(), judged.clone(), None));
+            self.turn(turn).await?;
+            for (a, count) in std::mem::take(&mut *judged.lock_or_recover()) {
+                record_create_attempt(&mut states[i], a.as_ref(), count);
+            }
+            states[i].rounds += 1;
+
+            // The repair message gets what this turn left; the entry keeps
+            // its best.
+            let (last, count) = judge_now(&attempts).await?;
+            record_create_attempt(&mut states[i], last.as_ref(), count);
+            problems = create::round_problems(entry, last.as_ref());
+            self.publish_create(spec, states, Some(&entry.id));
+            if last.is_some_and(|a| a.done) {
+                break;
+            }
+        }
+        let best = attempts.lock().await.finish().await?;
+        finish_build(&mut states[i], best.as_ref(), problems);
+        Ok(())
+    }
+
+    /// Build every entry, in spec order, one at a time (`createStage`).
+    async fn create_stage(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+    ) -> Result<(), String> {
+        let model = stage_model(&self.ctx.job, self.cfg.create_model.as_ref());
+        self.ctx
+            .emit_progress(create_stage_description(&stage_model_label(&model)));
+        self.publish_create(spec, states, None);
+        for (i, entry) in spec.entries.iter().enumerate() {
+            self.ctx.check_cancelled()?;
+            self.publish_create(spec, states, Some(&entry.id));
+            self.build_entry(spec, states, i, create_entry_prompt(entry, None))
+                .await?;
+            self.publish_create(spec, states, Some(&entry.id));
+        }
+        Ok(())
+    }
+
+    /// The sheet as a picture in the host's image cache, for the question.
+    async fn sheet_image(&self, data_url: &str) -> Option<QuestionImage> {
+        let png = data_url_bytes(data_url)?;
+        let (width, height) = image::ImageReader::new(Cursor::new(&png))
+            .with_guessed_format()
+            .ok()?
+            .into_dimensions()
+            .ok()?;
+        let hash = self
+            .ctx
             .core
-            .tools
-            .execute(
-                "run_python",
-                json!({ "code": py_src, "timeout_secs": 60 }),
-                &tool_ctx,
+            .job_images()?
+            .store_image(&png, width, height)
+            .await?;
+        Some(QuestionImage {
+            hash,
+            mime: "image/png".into(),
+            width,
+            height,
+        })
+    }
+
+    /// Ask one review question. `None` when the person dismissed it.
+    async fn ask(&self, q: &ReviewQuestion) -> Result<Option<String>, String> {
+        self.ctx.check_cancelled()?;
+        let image = match &q.image_url {
+            Some(url) => self.sheet_image(url).await,
+            None => None,
+        };
+        let asked = self
+            .ctx
+            .interaction
+            .ask_user(
+                UserQuestionRequest {
+                    session_id: format!("job-{}-run-{}", self.ctx.job.id, self.ctx.run_id),
+                    question: q.question.clone(),
+                    options: q.options.iter().map(|o| o.label.to_string()).collect(),
+                    multi_select: false,
+                    option_details: q
+                        .options
+                        .iter()
+                        .map(|o| QuestionOptionDetail {
+                            label: o.label.to_string(),
+                            description: o.description.map(String::from),
+                            recommended: o.recommended,
+                        })
+                        .collect(),
+                    image,
+                    body: q.body.clone(),
+                },
+                self.ctx.cancel.clone(),
             )
             .await;
-        if built.is_error {
-            return Err(format!("The mesh builder script failed: {}", built.content));
-        }
-    }
-    // With neither block, the model may have written the file with its tools.
-    let mesh = std::fs::read_to_string(&obj_path)
-        .map_err(|_| format!("The run produced no mesh: there is no {output_dir}/model.obj."))?;
-    if !is_obj_mesh(&mesh) {
-        return Err("model.obj is not a mesh: it has no vertices or no faces.".into());
-    }
-    let rel = format!("{output_dir}/model.obj");
-    written_paths.push(rel.clone());
-    items.push(JobOutputItem {
-        title: rel,
-        url: None,
-        summary: "Generated 3D Wavefront OBJ mesh".into(),
-    });
-
-    let mut preview_note = String::new();
-    if let Some(ext) = ctx.core.external_delegate() {
-        if ext.supports("render_3d_preview") {
-            ctx.emit_progress("Model generation: running Three.js 3D preview check");
-            if let Ok(out) = run_check_3d(
-                ext.as_ref(),
-                &format!("job-{}-run-{}", ctx.job.id, ctx.run_id),
-                json!({ "spec": { "prompt": prompt, "files": written_paths } }),
-                ctx.cancel.clone(),
-            )
-            .await
-            {
-                preview_note = format!("\n\n## 3D Preview Check\n\n{}", out.content);
+        self.ctx.check_cancelled()?;
+        match asked {
+            Ok(answer) => Ok(Some(answer)),
+            Err(e) => {
+                let lower = e.to_ascii_lowercase();
+                if lower.contains("abort") || lower.contains("cancel") {
+                    Ok(None)
+                } else {
+                    Err(format!(
+                        "The run stopped because a question could not be asked: {e}"
+                    ))
+                }
             }
         }
     }
 
-    let files_note = format!(
-        "\n\n## Generated Artefacts\n\n{}",
-        written_paths
-            .iter()
-            .map(|p| format!("- `{p}`"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    );
-    let markdown = format!("## 3D Model Spec\n\n{spec_text}{files_note}{preview_note}");
-    let summary = format!("Generated 3D model artefacts: {}", written_paths.join(", "));
+    /// Stop the run: Stop, a dismissed question, or an answer not offered.
+    fn stop(&self) -> String {
+        self.ctx.cancel.cancel();
+        CANCELLED.into()
+    }
 
-    Ok(JobRunOutput {
-        kind: "model_generation".into(),
-        title: ctx.job.name.clone(),
-        summary,
-        markdown,
-        items: items.iter().map(JobOutputItem::to_value).collect(),
-        notebook_id: None,
-    })
+    /// Review every built model, rebuilding the noted ones with their note,
+    /// until nothing is left to rebuild (`reviewStage`). Every answer of a
+    /// round is collected first, so nobody waits on a build between
+    /// questions; only the models rebuilt are asked about again.
+    async fn review_stage(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+    ) -> Result<(), String> {
+        let mut indices = review_indices(states);
+        while !indices.is_empty() {
+            let mut verdicts = Vec::new();
+            for &i in &indices {
+                let q = review_question(&spec.entries[i], &states[i]);
+                let Some(reply) = self.ask(&q).await? else {
+                    return Err(self.stop());
+                };
+                // An answer we did not offer ends the run rather than guess.
+                let Some(verdict) = verdict_of(&ReviewAnswer::from_reply(&reply)) else {
+                    return Err(self.stop());
+                };
+                verdicts.push((i, verdict));
+            }
+            let rebuild = apply_verdicts(states, &verdicts);
+            self.publish_create(spec, states, None);
+            for &i in &rebuild {
+                let entry = &spec.entries[i];
+                self.publish_create(spec, states, Some(&entry.id));
+                let first = create_entry_prompt(entry, states[i].note.as_deref());
+                self.build_entry(spec, states, i, first).await?;
+                self.publish_create(spec, states, None);
+            }
+            indices = rebuild;
+        }
+        Ok(())
+    }
+
+    fn publish_clips(&self, spec: &ModelSpec, states: &[EntryState], running: Option<&str>) {
+        self.ctx
+            .emit_checklist(clips_checklist(spec, states, self.cfg.rounds, running));
+    }
+
+    /// Animate entry `i` (`animateEntry`): up to `rounds` turns, each judged
+    /// in code. The build module is creation's: a turn that changes it has
+    /// it put back and is told so.
+    async fn animate_entry(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+        i: usize,
+    ) -> Result<(), String> {
+        let entry = &spec.entries[i];
+        let guard = Arc::new(BuildGuard::read(self.workdir, entry).await?);
+        start_clips(&mut states[i]);
+        let first_message = animate_entry_prompt(entry, &guard.source());
+        let system = format!("{}{}", animate_system_prompt(), write_root_note(&entry.dir));
+        let tools = animate_tool_allowlist();
+        let tool_names: Vec<&str> = tools.iter().map(String::as_str).collect();
+        let attempts = self.attempts(entry, ModelStage::Animate, 0);
+        let judged: Judged = Arc::default();
+        let untouched = Arc::new(Untouched {
+            guard: guard.clone(),
+            workdir: self.workdir.to_path_buf(),
+            entry: entry.clone(),
+        });
+
+        loop {
+            let clips = states[i].clips.as_ref().expect("started above");
+            if clips.rounds >= self.cfg.rounds {
+                break;
+            }
+            self.ctx.check_cancelled()?;
+            let user = if clips.rounds == 0 {
+                first_message.clone()
+            } else {
+                animate_repair_prompt(entry, &clips.problems)
+            };
+            let tag = format!("{ANIMATE_TURN_KIND}-{}-{}", entry.id, clips.rounds);
+            let mut turn = TurnSpec::new(&tag, system.clone(), user);
+            turn.max_iterations = self.cfg.animate_turns;
+            turn.tools = TurnTools::Only(&tool_names);
+            turn.write_root = Some(entry.dir.clone());
+            turn.model = self.cfg.animate_model.clone();
+            // Only an untouched build module counts: a changed one is put
+            // back after the turn, and the model told why.
+            turn.end_turn_when = Some(end_when_judged_done(
+                attempts.clone(),
+                judged.clone(),
+                Some(untouched.clone()),
+            ));
+            self.turn(turn).await?;
+            for (a, count) in std::mem::take(&mut *judged.lock_or_recover()) {
+                record_animate_attempt(&mut states[i], a.as_ref(), count);
+            }
+
+            let changed = !guard.untouched(self.workdir, entry).await;
+            if changed {
+                guard.restore(self.workdir, entry).await?;
+            }
+            // Judged with the build module put back, so a pass is a pass.
+            let (last, count) = judge_now(&attempts).await?;
+            record_animate_attempt(&mut states[i], last.as_ref(), count);
+            let clips = states[i].clips.as_mut().expect("started above");
+            clips.rounds += 1;
+            clips.problems = animate::round_problems(entry, changed, last.as_ref());
+            self.publish_clips(spec, states, Some(&entry.id));
+            if last.is_some_and(|a| a.done) {
+                break;
+            }
+        }
+        let best = attempts.lock().await.finish().await?;
+        finish_clips(&mut states[i], best.as_ref());
+        Ok(())
+    }
+
+    /// Animate every entry that wants clips, in spec order, one at a time
+    /// (`animateStage`). The rest pass through untouched.
+    async fn animate_stage(
+        &self,
+        spec: &ModelSpec,
+        states: &mut [EntryState],
+    ) -> Result<(), String> {
+        let model = stage_model(&self.ctx.job, self.cfg.animate_model.as_ref());
+        self.ctx
+            .emit_progress(animate_stage_description(&stage_model_label(&model)));
+        self.publish_clips(spec, states, None);
+        for (i, entry) in spec.entries.iter().enumerate() {
+            if !wants_clips(entry, &states[i]) {
+                continue;
+            }
+            self.ctx.check_cancelled()?;
+            self.publish_clips(spec, states, Some(&entry.id));
+            self.animate_entry(spec, states, i).await?;
+            self.publish_clips(spec, states, None);
+        }
+        Ok(())
+    }
+}
+
+/// The label of a stage's model: its override, or the job's own.
+fn label_of(ctx: &PipelineContext, stage_override: Option<&ModelColumns>) -> String {
+    stage_model_label(&stage_model(&ctx.job, stage_override))
+}
+
+pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
+    let cfg = ModelGenerationConfig::parse(&ctx.type_config());
+    let spec_path = cfg.resolve_spec_path().to_string();
+    let trigger = run_trigger(ctx);
+    let workdir = ctx.workdir.clone().ok_or(NO_WORKDIR)?;
+    // One judge for the run: the browser it starts on its first call serves
+    // the rest, and goes when the run ends.
+    let judge = ctx
+        .core
+        .model_judge(&workdir, ctx.cancel.clone())
+        .ok_or(NO_JUDGE)?;
+    let attended = is_attended(&trigger, cfg.run_mode);
+    if attended && !ctx.interaction.can_ask() {
+        return Err(NOBODY_TO_REVIEW.into());
+    }
+    let run = Run {
+        ctx,
+        cfg: &cfg,
+        workdir: &workdir,
+        judge,
+        stats: Mutex::new(None),
+    };
+
+    // ── Spec ────────────────────────────────────────────────────────────
+    start(ctx, SPEC);
+    ctx.check_cancelled()?;
+    let spec = match read_text(&workdir, &spec_path).await {
+        Some(json) => {
+            let (spec, output) = existing_spec(&spec_path, &json)?;
+            finish(ctx, SPEC, &output, None);
+            spec
+        }
+        None => {
+            let description = cfg.description.as_deref().ok_or(NO_SPEC_NO_DESCRIPTION)?;
+            let spec = run.derive(description, &spec_path).await?;
+            write_model_bytes(
+                &workdir,
+                &spec_path,
+                write::render_model_spec(&spec).as_bytes(),
+            )
+            .await?;
+            finish(
+                ctx,
+                SPEC,
+                &derived_spec_line(&spec_path, &spec),
+                run.take_stats().as_ref(),
+            );
+            spec
+        }
+    };
+
+    // ── Create ──────────────────────────────────────────────────────────
+    start(ctx, CREATE);
+    let mut states = initial_entry_states(&spec);
+    run.create_stage(&spec, &mut states).await?;
+    // The review belongs to creation: its rebuilds are creation turns, and
+    // the step stays live while the user answers.
+    if attended {
+        run.review_stage(&spec, &mut states).await?;
+    }
+    finish(
+        ctx,
+        CREATE,
+        &entry_summary(&spec, &states),
+        run.take_stats().as_ref(),
+    );
+
+    // ── Animate ─────────────────────────────────────────────────────────
+    start(ctx, ANIMATE);
+    run.animate_stage(&spec, &mut states).await?;
+    finish(
+        ctx,
+        ANIMATE,
+        &clips_summary(&spec, &states),
+        run.take_stats().as_ref(),
+    );
+
+    // ── Report ──────────────────────────────────────────────────────────
+    start(ctx, REPORT);
+    ctx.check_cancelled()?;
+    let report_path = models_report_path(&spec_path);
+    let create_label = label_of(ctx, cfg.create_model.as_ref());
+    let animate_label = label_of(ctx, cfg.animate_model.as_ref());
+    let report = render_model_report(&ModelReportInput {
+        spec: &spec,
+        states: &states,
+        report_path: &report_path,
+        create_label: &create_label,
+        animate_label: &animate_label,
+    });
+    write_model_bytes(&workdir, &report_path, report.as_bytes()).await?;
+    // Written first: a run where nothing built still leaves the report that
+    // says why.
+    if !states.iter().any(|s| s.glb) {
+        return Err(no_model_built(&report_path));
+    }
+    // Needs work is not a failure: the report says what is open.
+    finish(
+        ctx,
+        REPORT,
+        &report_output(&spec, &states, &report_path),
+        None,
+    );
+
+    // ── Hand off ────────────────────────────────────────────────────────
+    start(ctx, HANDOFF);
+    ctx.check_cancelled()?;
+    // A model marked needs work has its GLB on disk, so the code loads it;
+    // only one with no GLB, or one the review skipped, is missing.
+    let line = handoff_to_coding(
+        ctx,
+        &trigger,
+        CodingHandoff {
+            coding_run: cfg.coding_run.as_ref(),
+            hand_off: cfg.hand_off,
+            base_name: cfg.chain_base_name.as_deref(),
+            coding_model: cfg.chain_coding_model.as_ref(),
+            // After coding_run, so an asset_spec_path a 2D run left there
+            // stays and the coding run knows both specs.
+            extra_config: handoff_extra_config(&spec_path, &states),
+            description: handoff_description(ctx.run_id, &spec_path),
+            missing_note: handoff_missing_note(&states),
+            spec_path: &spec_path,
+        },
+    );
+    finish(ctx, HANDOFF, &line, None);
+
+    Ok(PipelineOutcome::none())
 }

@@ -20,62 +20,6 @@ fn text(s: &str) -> Reply {
 }
 
 #[tokio::test]
-async fn model_generation_fails_when_the_model_returns_no_mesh() {
-    let h = harness(vec![], text("A chair has four legs and a seat.")).await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert_eq!(
-        run.error.as_deref(),
-        Some("The run produced no mesh: there is no models/model.obj.")
-    );
-    assert!(
-        !ws.join("models/model.obj").exists(),
-        "no stand-in mesh is left behind"
-    );
-}
-
-#[tokio::test]
-async fn model_generation_saves_the_mesh_the_model_wrote() {
-    let mesh = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3";
-    let h = harness(
-        vec![text(&format!("A triangle.\n```obj\n{mesh}\n```"))],
-        Reply::Echo,
-    )
-    .await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    assert_eq!(
-        std::fs::read_to_string(ws.join("models/model.obj")).unwrap(),
-        mesh
-    );
-    assert!(ws.join("models/spec.json").is_file());
-}
-
-#[tokio::test]
-async fn model_generation_refuses_a_block_that_is_not_a_mesh() {
-    let h = harness(
-        vec![text("```obj\n# a comment, no geometry\n```")],
-        Reply::Echo,
-    )
-    .await;
-    let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), None, &[]);
-
-    let run = run_job(&h, job_id).await;
-
-    assert_eq!(run.status, "failed");
-    assert!(run.error.unwrap().contains("not a mesh"));
-}
-
-#[tokio::test]
 async fn video_sequence_fails_when_no_video_was_produced() {
     // No video backend and no window: `generate_video` cannot run.
     let shots = json!([{ "id": "shot_01", "prompt": "a sunrise", "duration_secs": 5 }]).to_string();

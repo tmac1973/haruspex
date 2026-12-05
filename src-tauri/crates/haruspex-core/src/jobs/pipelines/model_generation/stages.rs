@@ -10,6 +10,9 @@ use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
 
+use crate::inference::is_openrouter_url;
+use crate::jobs::chain_model::ModelColumns;
+
 use super::report::model_report_table;
 use super::spec::{parse_model_spec, ModelSpec};
 use super::state::{EntryState, EntryStatus};
@@ -38,6 +41,56 @@ pub const DERIVE_TURN_KIND: &str = "models.derive";
 
 pub const NO_WORKDIR: &str = "No working directory — the job needs somewhere to write models.";
 pub const NO_SPEC_NO_DESCRIPTION: &str = "No models.json and no description.";
+/// The error when the host has no judge: every model is judged in a
+/// headless browser (`check_3d`'s page), and the run builds nothing it
+/// cannot judge. Worded as `check_3d` words its own missing browser.
+pub const NO_JUDGE: &str = "The 3D models job needs a Chromium-family browser (Chrome, \
+                            Chromium, Brave or Edge) installed to check its models.";
+
+/// The error when an attended run has nobody to answer its review. Said
+/// before any turn, not after every model was built.
+pub const NOBODY_TO_REVIEW: &str = "The models need reviewing, and nobody can answer this run. \
+                                    Start it from the Haruspex window, or run it unattended.";
+
+/// What a stage turn's system prompt adds for its write root: the window's
+/// `ambientContextNote` line for a `writeRoot`. Core adds no ambient note to
+/// a job turn's own system prompt, so the stage says it.
+pub fn write_root_note(root: &str) -> String {
+    [
+        String::new(),
+        String::new(),
+        format!("- You may only WRITE inside `{root}` (relative to the working directory)."),
+        "  A write anywhere else is refused, and a write path must be relative —".into(),
+        "  an absolute one is refused even if it points inside the working directory.".into(),
+    ]
+    .join("\n")
+}
+
+/// A stage's model as its step and the report name it (`modelFormSummary`
+/// of `describeModel`): the Settings model, or the server kind and model.
+pub fn stage_model_label(cols: &ModelColumns) -> String {
+    let Some(url) = cols
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    else {
+        return "Settings default".into();
+    };
+    let kind = if is_openrouter_url(url) {
+        "OpenRouter"
+    } else {
+        "Remote"
+    };
+    let model = cols
+        .model_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .unwrap_or("no model picked");
+    format!("{kind} · {model}")
+}
+
 /// The retry's problem when a turn ended without the tool call.
 pub const NOT_SUBMITTED: &str = "No spec was submitted — call the tool.";
 
@@ -265,6 +318,40 @@ mod tests {
         st[3].status = EntryStatus::Done;
         st[2].status = EntryStatus::Done;
         assert_eq!(handoff_missing_note(&st), "");
+    }
+
+    #[test]
+    fn names_a_stage_model_as_the_job_form_does() {
+        let cols = |url: Option<&str>, model: Option<&str>| ModelColumns {
+            base_url: url.map(String::from),
+            model_id: model.map(String::from),
+            ..ModelColumns::default()
+        };
+        assert_eq!(
+            stage_model_label(&cols(None, Some("x"))),
+            "Settings default"
+        );
+        assert_eq!(
+            stage_model_label(&cols(Some(" "), None)),
+            "Settings default"
+        );
+        assert_eq!(
+            stage_model_label(&cols(Some("https://openrouter.ai/api/v1"), Some("qwen"))),
+            "OpenRouter · qwen"
+        );
+        assert_eq!(
+            stage_model_label(&cols(Some("http://compute:3000"), None)),
+            "Remote · no model picked"
+        );
+    }
+
+    #[test]
+    fn notes_the_write_root_as_the_window_does() {
+        let note = write_root_note("assets/generated/model/fox/");
+        assert!(note.starts_with(
+            "\n\n- You may only WRITE inside `assets/generated/model/fox/` (relative to the \
+             working directory).\n  A write anywhere else is refused"
+        ));
     }
 
     #[test]

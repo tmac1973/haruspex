@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use haruspex_core::code::{run_check_3d, CodeSendTurnRequest, CodeTurnService};
+use haruspex_core::code::{CodeSendTurnRequest, CodeTurnService};
 use haruspex_core::db::Database;
 use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
@@ -23,9 +23,8 @@ use haruspex_core::inference::{
 };
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTerminalState, ShellTurnService};
 use haruspex_core::tools::{
-    ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
-    FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
-    ToolOutput, UserQuestionRequest,
+    ApprovalDecision, ApprovalRequest, FileConflictDecision, FileConflictRequest,
+    InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse, UserQuestionRequest,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -163,24 +162,6 @@ impl InteractionDelegate for ApprovalMockDelegate {
         _: CancellationToken,
     ) -> Result<FileConflictDecision, String> {
         Ok(FileConflictDecision::Overwrite)
-    }
-}
-
-struct Mock3dDelegate;
-
-#[async_trait]
-impl ExternalToolDelegate for Mock3dDelegate {
-    fn supports(&self, tool_name: &str) -> bool {
-        tool_name == "render_3d_preview"
-    }
-    async fn execute(
-        &self,
-        _session_id: &str,
-        _tool_name: &str,
-        args: Value,
-        _cancel: CancellationToken,
-    ) -> Result<ToolOutput, String> {
-        Ok(ToolOutput::ok(format!("3d-rendered:{args}")))
     }
 }
 
@@ -335,7 +316,7 @@ async fn a_repository_instructions_reach_a_code_turn_only_once_trusted() {
 }
 
 #[tokio::test]
-async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
+async fn code_turn_injects_agents_md_and_runs_a_subtask() {
     let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Code analysis complete.")).await;
 
     let dir = tempfile::tempdir().unwrap();
@@ -405,17 +386,6 @@ async fn code_turn_injects_agents_md_runs_subtask_and_check_3d() {
         .await
         .unwrap();
     assert_eq!(sub_out, "Code analysis complete.");
-
-    // delegate_3d / check_3d invokes ExternalToolDelegate("render_3d_preview").
-    let preview = run_check_3d(
-        &Mock3dDelegate,
-        "code-1",
-        json!({ "mesh": "cube" }),
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    assert!(preview.content.contains("3d-rendered"));
 }
 
 #[tokio::test]
