@@ -70,6 +70,8 @@ pub enum AutoPosition {
 pub struct RecordedOutcome {
     /// Either Ok(latency_ms) on success or Err(kind) on failure.
     pub result: Result<u64, SearchFailureKind>,
+    /// How long the attempt took, success or not.
+    pub elapsed_ms: u64,
     pub position: Option<AutoPosition>,
 }
 
@@ -121,6 +123,7 @@ pub(super) fn record_outcome_both(
         attempt: true,
         success,
         latency_ms,
+        failure_latency_ms: if success { 0 } else { outcome.elapsed_ms },
         failure_column,
         now_ms: now,
         first_choice: matches!(outcome.position, Some(AutoPosition::First)),
@@ -145,14 +148,17 @@ pub(crate) fn record_engine_result(
     let outcome = match result {
         Ok(r) if r.is_empty() => RecordedOutcome {
             result: Err(SearchFailureKind::Empty),
+            elapsed_ms,
             position,
         },
         Ok(_) => RecordedOutcome {
             result: Ok(elapsed_ms),
+            elapsed_ms,
             position,
         },
         Err(f) => RecordedOutcome {
             result: Err(f.kind),
+            elapsed_ms,
             position,
         },
     };
@@ -270,6 +276,7 @@ impl SearchStats {
             }
             Err(kind) => {
                 *entry.failures_by_kind.entry(kind).or_insert(0) += 1;
+                entry.core.total_failure_latency_ms += outcome.elapsed_ms;
                 entry.core.last_failure_at = Some(now);
             }
         }
@@ -302,6 +309,7 @@ mod tests {
     fn fail(kind: SearchFailureKind) -> RecordedOutcome {
         RecordedOutcome {
             result: Err(kind),
+            elapsed_ms: 0,
             position: None,
         }
     }
@@ -309,6 +317,7 @@ mod tests {
     fn success(latency_ms: u64, pos: Option<AutoPosition>) -> RecordedOutcome {
         RecordedOutcome {
             result: Ok(latency_ms),
+            elapsed_ms: latency_ms,
             position: pos,
         }
     }
@@ -324,6 +333,7 @@ mod tests {
             "ddg",
             &RecordedOutcome {
                 result: Err(SearchFailureKind::RateLimited),
+                elapsed_ms: 15_000,
                 position: Some(AutoPosition::First),
             },
         );
@@ -338,6 +348,7 @@ mod tests {
         assert_eq!(e.core.successes, 2);
         assert_eq!(e.core.total_latency_ms, 400);
         assert_eq!(e.core.max_latency_ms, 300);
+        assert_eq!(e.core.total_failure_latency_ms, 15_000);
         assert_eq!(e.core.first_choice_attempts, 3);
         assert_eq!(e.core.fallback_attempts, 0);
         assert_eq!(

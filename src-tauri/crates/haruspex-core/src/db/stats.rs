@@ -66,6 +66,11 @@ impl Database {
         let fallback_inc: u64 = if delta.fallback { 1 } else { 0 };
         let fallback_success_inc: u64 = if delta.fallback_success { 1 } else { 0 };
         let latency = if delta.success { delta.latency_ms } else { 0 };
+        let failure_latency = if delta.success {
+            0
+        } else {
+            delta.failure_latency_ms
+        };
         let success_ts: i64 = if delta.success && delta.now_ms > 0 {
             delta.now_ms
         } else {
@@ -95,7 +100,8 @@ impl Database {
                 last_failure_at = CASE WHEN ?14 > 0 THEN ?14 ELSE last_failure_at END,
                 first_choice_attempts = first_choice_attempts + ?15,
                 fallback_attempts = fallback_attempts + ?16,
-                fallback_successes = fallback_successes + ?17
+                fallback_successes = fallback_successes + ?17,
+                total_failure_latency_ms = total_failure_latency_ms + ?19
              WHERE engine = ?18",
             params![
                 attempt_inc as i64,
@@ -116,6 +122,7 @@ impl Database {
                 fallback_inc as i64,
                 fallback_success_inc as i64,
                 engine,
+                failure_latency as i64,
             ],
         )
         .map_err(|e| format!("Stats update failed: {}", e))?;
@@ -235,7 +242,8 @@ impl Database {
                         fail_network, fail_timeout, fail_other, fail_irrelevant,
                         total_latency_ms, max_latency_ms,
                         last_success_at, last_failure_at,
-                        first_choice_attempts, fallback_attempts, fallback_successes
+                        first_choice_attempts, fallback_attempts, fallback_successes,
+                        total_failure_latency_ms
                  FROM search_stats_engines
                  ORDER BY engine",
             )
@@ -250,6 +258,7 @@ impl Database {
                         successes: row.get::<_, i64>(2)? as u64,
                         total_latency_ms: row.get::<_, i64>(11)? as u64,
                         max_latency_ms: row.get::<_, i64>(12)? as u64,
+                        total_failure_latency_ms: row.get::<_, i64>(18)? as u64,
                         last_success_at: row.get::<_, Option<i64>>(13)?,
                         last_failure_at: row.get::<_, Option<i64>>(14)?,
                         first_choice_attempts: row.get::<_, i64>(15)? as u64,

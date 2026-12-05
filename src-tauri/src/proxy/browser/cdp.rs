@@ -241,12 +241,19 @@ fn evaluated_value(reply: &Value) -> Result<Value, String> {
 
 /// Open `url` in a fresh tab, wait for `ready`, and return the DOM.
 ///
+/// `settle` says how long to keep waiting once the page has finished loading
+/// and is still not ready, given its DOM: a page that loaded without results
+/// will mostly never get them, and waiting out the whole `timeout` for it
+/// cost 15 s per empty or walled engine. `timeout` still bounds a page that
+/// never finishes loading.
+///
 /// The tab is always closed, including on error: tabs are ~100 MB each and a
 /// search burst opens one per engine per query.
 pub(super) async fn render(
     port: u16,
     url: &str,
     ready: &(dyn Fn(&str) -> bool + Sync),
+    settle: &(dyn Fn(&str) -> Duration + Sync),
     timeout: Duration,
 ) -> Result<RenderOutcome, String> {
     let browser_ws = browser_socket_url(port).await?;
@@ -262,7 +269,7 @@ pub(super) async fn render(
         .ok_or("browser opened no tab")?
         .to_string();
 
-    let outcome = render_in_target(port, &target_id, ready, timeout).await;
+    let outcome = render_in_target(port, &target_id, ready, settle, timeout).await;
     // Close the tab whatever happened.
     let _ = browser
         .call("Target.closeTarget", json!({ "targetId": target_id }))
@@ -274,6 +281,7 @@ async fn render_in_target(
     port: u16,
     target_id: &str,
     ready: &(dyn Fn(&str) -> bool + Sync),
+    settle: &(dyn Fn(&str) -> Duration + Sync),
     timeout: Duration,
 ) -> Result<RenderOutcome, String> {
     let deadline = Instant::now() + timeout;
@@ -282,14 +290,22 @@ async fn render_in_target(
     page.call("Page.enable", json!({})).await?;
 
     let mut last_html = String::new();
+    // When the current document reached `complete`. Reset when it leaves that
+    // state, which is what a proof-of-work page does when it navigates on to
+    // the results it was guarding.
+    let mut loaded_at: Option<Instant> = None;
     loop {
         // Guarded: documentElement is null for a moment after navigation.
-        let html = page
-            .eval_string("document.documentElement ? document.documentElement.outerHTML : ''")
+        let snapshot = page
+            .eval_string(
+                "document.readyState + '|' + \
+                 (document.documentElement ? document.documentElement.outerHTML : '')",
+            )
             .await?
             .unwrap_or_default();
+        let (state, html) = split_snapshot(&snapshot);
         if !html.is_empty() {
-            last_html = html;
+            last_html = html.to_string();
             if ready(&last_html) {
                 return Ok(RenderOutcome {
                     html: last_html,
@@ -297,9 +313,21 @@ async fn render_in_target(
                 });
             }
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        loaded_at = if state == "complete" {
+            Some(loaded_at.unwrap_or(now))
+        } else {
+            None
+        };
+        let settled = loaded_at.is_some_and(|at| now - at >= settle(&last_html));
+        if settled || now >= deadline {
             debug!(
-                "browser search: render deadline hit with {} bytes of DOM",
+                "browser search: gave up waiting ({}) with {} bytes of DOM",
+                if settled {
+                    "loaded, not ready"
+                } else {
+                    "deadline"
+                },
                 last_html.len()
             );
             return Ok(RenderOutcome {
@@ -309,6 +337,12 @@ async fn render_in_target(
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
+}
+
+/// Split `"<readyState>|<html>"` into its two parts. A snapshot with no
+/// separator is all HTML from a page with no state to report.
+fn split_snapshot(snapshot: &str) -> (&str, &str) {
+    snapshot.split_once('|').unwrap_or(("", snapshot))
 }
 
 /// Find the WebSocket URL for our tab.
@@ -347,6 +381,17 @@ async fn page_socket_url(port: u16, target_id: &str, deadline: Instant) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the first `|` separates: the HTML itself is full of them.
+    #[test]
+    fn snapshot_splits_at_the_first_bar_only() {
+        assert_eq!(
+            split_snapshot("complete|<a title=\"a|b\">x</a>"),
+            ("complete", "<a title=\"a|b\">x</a>")
+        );
+        assert_eq!(split_snapshot("loading|"), ("loading", ""));
+        assert_eq!(split_snapshot(""), ("", ""));
+    }
 
     /// The shape `Runtime.evaluate` returns for a page whose documentElement
     /// is still null — no `value` key at all. Reading it as a string must

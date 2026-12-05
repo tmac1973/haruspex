@@ -33,6 +33,8 @@ pub struct ProxyState {
     /// one index would make each mode's starting point depend on how often the
     /// other ran.
     browser_rotation_cursor: Mutex<usize>,
+    /// When each engine last answered with an empty page (browser mode).
+    engine_empties: Mutex<HashMap<String, Instant>>,
 }
 
 impl ProxyState {
@@ -45,6 +47,7 @@ impl ProxyState {
             auto_rotation_cursor: Mutex::new(0),
             browser_fallback: Mutex::new(None),
             browser_rotation_cursor: Mutex::new(0),
+            engine_empties: Mutex::new(HashMap::new()),
         }
     }
 
@@ -82,26 +85,46 @@ impl ProxyState {
         }
     }
 
-    /// Index browser mode should try first, for a rotation of `len` engines.
+    /// Index browser mode should try first for a new search, over a rotation
+    /// of `len` engines. Moves the cursor on as it reads it.
     ///
     /// Rotating matters more here than it looks. Without it the first engine
     /// answers every search — and since it is the strongest one, it always
-    /// succeeds, so the other four are never exercised and their stats stay
+    /// succeeds, so the others are never exercised and their stats stay
     /// empty. That is precisely the state in which "the standard rotation has
     /// a backup" stops being true without anyone noticing.
-    pub(super) fn browser_rotation_offset(&self, len: usize) -> usize {
+    ///
+    /// Taken at the start, not advanced at the end: searches the model sends
+    /// together run at the same time, and a cursor that moves only when one
+    /// finishes would start them all on the same engine, where its rate limit
+    /// spaces them out one by one.
+    pub(super) fn take_browser_rotation_offset(&self, len: usize) -> usize {
         if len == 0 {
             return 0;
         }
-        *self.browser_rotation_cursor.lock_or_recover() % len
+        let mut cursor = self.browser_rotation_cursor.lock_or_recover();
+        let offset = *cursor % len;
+        *cursor = (offset + 1) % len;
+        offset
     }
 
-    pub(super) fn advance_browser_rotation_cursor(&self, len: usize) {
-        if len == 0 {
-            return;
-        }
-        let mut cursor = self.browser_rotation_cursor.lock_or_recover();
-        *cursor = (*cursor + 1) % len;
+    /// Note that `engine` answered with nothing a parser could read.
+    ///
+    /// Kept apart from `record_failure`: an empty page is often a real answer
+    /// to an odd query, so it moves the engine to the back of the next
+    /// searches' order rather than out of them.
+    pub(super) fn note_empty(&self, engine: &str) {
+        self.engine_empties
+            .lock_or_recover()
+            .insert(engine.to_string(), Instant::now());
+    }
+
+    /// Whether `engine` answered with nothing within the last `window`.
+    pub(super) fn was_recently_empty(&self, engine: &str, window: Duration) -> bool {
+        self.engine_empties
+            .lock_or_recover()
+            .get(engine)
+            .is_some_and(|at| at.elapsed() < window)
     }
 
     /// Note that browser-assisted search could not run. Returns true only on the

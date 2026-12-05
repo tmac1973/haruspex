@@ -205,6 +205,8 @@ pub struct EngineStatDelta {
     pub attempt: bool,
     pub success: bool,
     pub latency_ms: u64,
+    /// How long a failed attempt took (0 for a success).
+    pub failure_latency_ms: u64,
     pub failure_column: Option<&'static str>,
     pub now_ms: i64,
     pub first_choice: bool,
@@ -224,6 +226,11 @@ pub struct EngineStatsCore {
     pub total_latency_ms: u64,
     #[ts(type = "number")]
     pub max_latency_ms: u64,
+    /// Time spent on failed attempts. A failure can cost far more than a
+    /// success (a render that waits for results that never come), and the
+    /// success-only mean hid it.
+    #[ts(type = "number")]
+    pub total_failure_latency_ms: u64,
     #[ts(type = "number | null")]
     pub last_success_at: Option<i64>,
     #[ts(type = "number | null")]
