@@ -6,11 +6,6 @@ import {
 	parseNewsDigestConfig,
 	type NewsDigestConfig
 } from '#lib/agent/jobs/types/news-digest/config.ts';
-import {
-	planNewsDigestSteps,
-	resultSchema,
-	runNewsDigestPipeline
-} from '#lib/agent/jobs/types/news-digest/pipeline.ts';
 
 function missing({ config }: JobValidateInput): string[] {
 	const c = config as unknown as NewsDigestConfig;
@@ -28,8 +23,7 @@ export const newsDigestJobType: JobTypeDefinition = {
 	badgeLabel: 'news',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
-	background: true,
-	resultSchema: resultSchema(DEFAULT_MAX),
+	resultSchema: { idField: 'id', fields: { summary: 'string' }, max: DEFAULT_MAX },
 	Editor,
 	configDefaults: () => ({ ...newsDigestDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseNewsDigestConfig(typeConfig) }),
@@ -51,7 +45,5 @@ export const newsDigestJobType: JobTypeDefinition = {
 		return null;
 	},
 	missingRequired: missing,
-	persistSteps: () => [],
-	planSteps: planNewsDigestSteps,
-	runPipeline: runNewsDigestPipeline
+	persistSteps: () => []
 };

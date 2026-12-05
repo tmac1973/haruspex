@@ -7,10 +7,6 @@ import {
 	validateNotebookRefresh,
 	type NotebookRefreshConfig
 } from '#lib/agent/jobs/types/notebook-refresh/config.ts';
-import {
-	planNotebookRefreshSteps,
-	runNotebookRefreshPipeline
-} from '#lib/agent/jobs/types/notebook-refresh/pipeline.ts';
 import { getNotebookList } from '#lib/stores/notebooks.svelte.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 
@@ -21,7 +17,6 @@ export const notebookRefreshJobType: JobTypeDefinition = {
 	badgeLabel: 'notebook',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
-	background: true,
 	available: async () => getSettings().notebooksTab && !getSettings().leanMode,
 	Editor,
 	configDefaults: () => ({ ...notebookRefreshDefaults() }),
@@ -38,7 +33,5 @@ export const notebookRefreshJobType: JobTypeDefinition = {
 			...(c.instruction?.trim() ? [] : ['What to update'])
 		];
 	},
-	persistSteps: () => [],
-	planSteps: planNotebookRefreshSteps,
-	runPipeline: runNotebookRefreshPipeline
+	persistSteps: () => []
 };

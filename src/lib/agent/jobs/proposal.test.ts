@@ -23,8 +23,6 @@ function fakeDef(over: Partial<JobTypeDefinition> = {}): JobTypeDefinition {
 		configDefaults: () => ({ mode: 'a', count: 3, flag: true }),
 		configFromJob: () => ({}),
 		configToJson: () => null,
-		planSteps: () => [],
-		runPipeline: async () => {},
 		propose: {
 			settings: {
 				mode: { help: 'm', values: ['a', 'b'] },

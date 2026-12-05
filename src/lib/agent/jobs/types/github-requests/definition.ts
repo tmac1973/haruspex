@@ -10,11 +10,6 @@ import {
 	parseGitHubRequestsConfig,
 	type GitHubRequestsConfig
 } from '#lib/agent/jobs/types/github-requests/config.ts';
-import {
-	planGitHubRequestsSteps,
-	resultSchema,
-	runGitHubRequestsPipeline
-} from '#lib/agent/jobs/types/github-requests/pipeline.ts';
 
 export { SUPPORTED_VERBS } from '#lib/agent/jobs/types/github-requests/verbs.ts';
 
@@ -31,8 +26,7 @@ export const gitHubRequestsJobType: JobTypeDefinition = {
 	badgeLabel: 'github',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
-	background: true,
-	resultSchema,
+	resultSchema: { idField: 'id', fields: { title: 'string', url: 'string' }, max: 50 },
 	Editor,
 	configDefaults: () => ({ ...gitHubRequestsDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseGitHubRequestsConfig(typeConfig) }),
@@ -57,7 +51,5 @@ export const gitHubRequestsJobType: JobTypeDefinition = {
 		// and validate says what is still missing.
 		normalize: (config) => ({ ...parseGitHubRequestsConfig(JSON.stringify(config)) })
 	},
-	persistSteps: () => [],
-	planSteps: planGitHubRequestsSteps,
-	runPipeline: runGitHubRequestsPipeline
+	persistSteps: () => []
 };

@@ -2,10 +2,10 @@
  * Job-type plugin contract (job-plugins Phase 02).
  *
  * A job type is a self-contained module under `types/<id>/` that registers a
- * `JobTypeDefinition` describing everything the shared machinery needs: picker
- * metadata, the editor form section, the step planner, and the pipeline. The
- * runner builds one `JobRunContext` per run and hands it to the pipeline —
- * run-scoped capabilities only, never the runner's module state.
+ * `JobTypeDefinition` describing what the window needs to create, edit, list
+ * and show its jobs: picker metadata, the editor form section, config
+ * parsing and validation, and how a run's result becomes notebook cards.
+ * `haruspex-core` runs every type.
  *
  * Deliberately minimal: fields are added when their first consumer converts
  * (badge/run-button rules, tool categories, prompt scopes → Phase 03;
@@ -13,107 +13,11 @@
  */
 
 import type { Component } from 'svelte';
-import type { EphemeralTurnOptions, EphemeralTurnResult } from '#lib/agent/runEphemeralTurn.ts';
 import type { JobStepInput, JobSummary, JobType, JobWithSteps } from '#lib/stores/jobs.svelte.ts';
-import type { RunStatus, RunStepState, RunTrigger } from '#lib/agent/jobs/runner.svelte.ts';
 import type { ResultSchema } from '#lib/agent/jobs/cardResult.ts';
-import type { ModelColumns } from '#lib/agent/jobs/chainModel.ts';
 import type { JobModelForm } from '#lib/agent/jobs/jobModelForm.ts';
 import type { NewCard } from '#lib/notebooks/api.ts';
 import type { NotebookUpdate } from '#lib/agent/jobs/notebookOutput.ts';
-
-/** One planned display/execution step of a run (see the runner's planSteps). */
-export interface PlannedStep {
-	authored: string;
-	deepResearch: boolean;
-	/**
-	 * Prompt to display as "rendered" before the step runs. Research step 0 has
-	 * no prepend so it shows as-authored; steps that render at execution time
-	 * (audit sample wrapping, guided stages) leave this unset.
-	 */
-	initialRendered?: string;
-	/**
-	 * Stage description shown in the run view INSTEAD of the prompt text —
-	 * for types whose steps are named stages (guided planning), not prompts.
-	 */
-	description?: string;
-}
-
-/** Everything a pipeline needs from the runner, bound to one run. */
-export interface JobRunContext {
-	job: JobWithSteps;
-	runId: number;
-	abort: AbortController;
-	/** How the run started — pipelines that need a human at kickoff (the
-	 *  coding preflight) refuse 'scheduled' runs with a clear error. */
-	trigger: RunTrigger;
-	/** One ephemeral agent turn under the job harness (slot, auto-approve, backend). */
-	runJobTurn: (
-		opts: Omit<EphemeralTurnOptions, 'workingDir' | 'backend' | 'signal' | 'jobSubtasks'> & {
-			/**
-			 * What kind of turn this is, for the per-kind token split on the
-			 * step's stats. Free-form and pipeline-owned — "planning.write",
-			 * "verify.review". Omit and the turn's calls are counted in the
-			 * step total but attributed to no kind.
-			 */
-			turnKind?: string;
-			/**
-			 * Run this turn on another model than the job's: its backend, its
-			 * inference slot lane, and (unless `visionSupported` is passed) its
-			 * vision. The job's reasoning and sampling policy still applies.
-			 */
-			model?: ModelColumns;
-			/**
-			 * Run this turn's tools in this folder instead of the job's (a
-			 * request's own worktree). The job's folder still decides which
-			 * runs may start together.
-			 */
-			workingDir?: string;
-		}
-	) => Promise<EphemeralTurnResult>;
-	patchStep: (stepIndex: number, patch: Partial<RunStepState>) => void;
-	buildStreamCallbacks: (
-		stepIndex: number
-	) => Pick<
-		EphemeralTurnOptions,
-		'onAssistantDelta' | 'onToolStart' | 'onToolEnd' | 'onSubtaskUpdate'
-	>;
-	setCurrentStepIndex: (stepIndex: number) => void;
-	/** The step that was live when an error/cancel propagated (0 if unknown). */
-	liveStepIndex: () => number;
-	stepAuthored: (stepIndex: number) => string;
-	/** False once this run is no longer the runner's current run. */
-	isLive: () => boolean;
-	contextSize: () => number;
-	visionSupported: () => boolean;
-	/** What a model a turn may run on is: its label for display, vision and context size. */
-	describeModel: (columns: ModelColumns) => { label: string; vision: boolean; contextSize: number };
-	finalizeRun: (status: RunStatus, error: string | null) => void;
-	/** Runner-owned cleanup (clear the active abort, drain the queue). Call exactly once, when the pipeline settles. */
-	onSettled: () => void;
-	/**
-	 * Queue another job as a `chained` run, returning its run id or null when
-	 * it could not start (unknown job, or a job type unavailable on this
-	 * platform).
-	 *
-	 * Provided by the runner rather than imported by the pipeline: the runner
-	 * already imports every pipeline through the type registry, so a pipeline
-	 * importing `enqueue` back out of the runner is a cycle — one that only
-	 * surfaces when something imports a job definition directly.
-	 */
-	startChainedRun: (jobId: number) => Promise<number | null>;
-	/**
-	 * Stop another job's run: cancel it when it is running, or take it out of
-	 * the queue (marked cancelled) when it is queued. Provided by the runner
-	 * for the same reason as `startChainedRun`.
-	 */
-	cancelRun: (runId: number, jobId: number) => Promise<void>;
-	/**
-	 * Store the run's structured result (a Home card job's `{ items }`). Await
-	 * it before `finalizeRun`, so the finished run carries it.
-	 */
-	setResult: (value: unknown) => Promise<void>;
-}
 
 /**
  * Every type's editor section receives the same props (declare the subset it
@@ -234,17 +138,11 @@ export interface JobTypeDefinition {
 	 * editor and makes the scheduler skip the job. Absent = schedulable.
 	 */
 	supportsSchedule?: boolean;
-	/**
-	 * A Home card's job: its model turns wait while the lane has any chat,
-	 * Code or other foreground turn, so a card never holds up the user.
-	 */
-	background?: boolean;
 	/** What one item of the run's `{ items }` result holds (see `cardResult.ts`). */
 	resultSchema?: ResultSchema;
 	/**
-	 * A finished run's result (what it gave `ctx.setResult`) as notebook
-	 * cards, for the run view's Save to notebook. Built from the result, not
-	 * by a model; an empty list when there is nothing to save. Absent = the
+	 * A finished run's stored result as notebook cards, for the run view's
+	 * Save to notebook. Built from the result, not by a model; an empty list when there is nothing to save. Absent = the
 	 * type offers no Save to notebook.
 	 */
 	notebookCards?: (result: unknown) => NewCard[];
@@ -295,8 +193,4 @@ export interface JobTypeDefinition {
 	 * For types whose runs keep their progress on disk. Absent = never.
 	 */
 	canResume?: (run: { status: string }, job: JobWithSteps) => boolean;
-	/** The display/execution step list a fresh run starts with. */
-	planSteps: (job: JobWithSteps) => PlannedStep[];
-	/** Execute one run. Must finalize the run and call ctx.onSettled() when done. */
-	runPipeline: (ctx: JobRunContext) => Promise<void>;
 }

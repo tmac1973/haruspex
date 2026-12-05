@@ -1,5 +1,4 @@
 import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
-import { planResearchSteps, runResearchPipeline } from '#lib/agent/jobs/types/research/pipeline.ts';
 import Editor from '#lib/agent/jobs/types/research/Editor.svelte';
 
 export const researchJobType: JobTypeDefinition = {
@@ -19,7 +18,5 @@ export const researchJobType: JobTypeDefinition = {
 	missingRequired: ({ steps }) =>
 		steps.some((s) => s.prompt.trim().length > 0) ? [] : ['Step prompt'],
 	// The steps are the job: the brief is kept as its description.
-	propose: { settings: {} },
-	planSteps: planResearchSteps,
-	runPipeline: runResearchPipeline
+	propose: { settings: {} }
 };

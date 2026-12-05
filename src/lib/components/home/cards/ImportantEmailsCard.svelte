@@ -5,7 +5,7 @@
 	 * each is the model's.
 	 */
 	import type { HomeCard } from '#lib/ipc/gen/HomeCard.ts';
-	import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/pipeline.ts';
+	import type { ImportantEmail } from '#lib/agent/jobs/types/email-digest/result.ts';
 	import { cardRunState } from '#lib/home/cardRun.ts';
 	import { CARD_JOB_WAIT_TIP } from '#lib/home/jobsCard.ts';
 	import { lastActive } from '#lib/code/sessionList.ts';

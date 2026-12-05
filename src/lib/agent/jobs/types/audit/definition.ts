@@ -1,5 +1,4 @@
 import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
-import { planAuditSteps, runAuditPipeline } from '#lib/agent/jobs/types/audit/pipeline.ts';
 import { parseAuditConfig } from '#lib/agent/jobs/types/audit/config.ts';
 import {
 	DEFAULT_SAMPLE_INSTRUCTIONS,
@@ -109,7 +108,5 @@ export const auditJobType: JobTypeDefinition = {
 			.map((s) => ({ prompt: s.prompt.trim(), deep_research: false }))
 			.filter((s) => s.prompt.length > 0),
 	notebookCards: auditNotebookCards,
-	notebookUpdate: auditNotebookUpdate,
-	planSteps: planAuditSteps,
-	runPipeline: runAuditPipeline
+	notebookUpdate: auditNotebookUpdate
 };

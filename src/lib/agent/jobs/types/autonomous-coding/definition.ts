@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import type { JobTypeDefinition, PlannedStep } from '#lib/agent/jobs/types/types.ts';
-import { runAutonomousCodingPipeline } from '#lib/agent/jobs/types/autonomous-coding/pipeline.ts';
+import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import {
 	DEFAULT_MAX_TURNS,
 	MAX_MAX_TURNS,
@@ -26,46 +25,6 @@ export interface AutonomousCodingEditorState {
 	missing_models: string[];
 	/** Carried untouched, like the chain's fields: set by code, never by the editor. */
 	confined: boolean;
-}
-
-/**
- * Display stages, in step-index order — the pipeline's stage constants
- * (PREFLIGHT = 0, …) must match. The Decompose stage replaces the run's
- * step list with the real TODO items once they exist (Phase 06).
- */
-const CODING_STAGES: ReadonlyArray<{ title: string; description: string }> = [
-	{
-		title: 'Preflight',
-		description:
-			'Reading the plan and interviewing you about every open decision — the last human checkpoint before the run goes unattended.'
-	},
-	{
-		title: 'Decompose',
-		description:
-			"Reading the plan's own phases and steps into the checklist (TODO-coding.md) — parsed directly when the plan follows the guided-planning template, decomposed by the model otherwise."
-	},
-	{
-		title: 'Coding loop',
-		description:
-			'Implementing the checklist — each step checked and committed, each phase deep-verified at its boundary — until every step is done or blocked.'
-	},
-	{
-		title: 'Finalize',
-		description: 'Writing REPORT-coding.md: what was built, what is blocked and why, next steps.'
-	},
-	{
-		title: 'Document',
-		description:
-			'Writing README.md for the project itself — what it does, how to build and run it, and what the run did not finish.'
-	}
-];
-
-function planCodingSteps(): PlannedStep[] {
-	return CODING_STAGES.map((stage) => ({
-		authored: stage.title,
-		deepResearch: false,
-		description: stage.description
-	}));
 }
 
 export const autonomousCodingJobType: JobTypeDefinition = {
@@ -167,7 +126,5 @@ export const autonomousCodingJobType: JobTypeDefinition = {
 			},
 			max_turns: { help: `Model steps per coding turn, ${MIN_MAX_TURNS} to ${MAX_MAX_TURNS}.` }
 		}
-	},
-	planSteps: planCodingSteps,
-	runPipeline: runAutonomousCodingPipeline
+	}
 };

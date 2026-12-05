@@ -75,17 +75,6 @@ describe('guided planning stage models in the editor', () => {
 });
 
 describe('guided planning overview only', () => {
-	const job = (typeConfig: string) =>
-		({ type_config: typeConfig }) as unknown as Parameters<
-			typeof guidedPlanningJobType.planSteps
-		>[0];
-
-	it('plans the overview stage alone', () => {
-		const steps = guidedPlanningJobType.planSteps(job(toJson(state({ overview_only: true }))));
-		expect(steps.map((s) => s.authored)).toEqual(['Overview']);
-		expect(guidedPlanningJobType.planSteps(job(toJson(state()))).length).toBe(8);
-	});
-
 	it('stores the flag only when it is on, and loads it back', () => {
 		expect(JSON.parse(toJson(state())).overview_only).toBeUndefined();
 		const loaded = guidedPlanningJobType.configFromJob(
@@ -155,12 +144,5 @@ describe('guided planning 3D models', () => {
 		expect(
 			validate(state({ generate_models: false, chain_models_create_model: blank }))
 		).toBeNull();
-	});
-
-	it('plans a 3D models stage between Assets and Approval', () => {
-		const steps = guidedPlanningJobType.planSteps({
-			type_config: toJson(state())
-		} as unknown as Parameters<typeof guidedPlanningJobType.planSteps>[0]);
-		expect(steps.map((s) => s.authored).slice(4, 7)).toEqual(['Assets', '3D models', 'Approval']);
 	});
 });

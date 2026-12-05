@@ -15,9 +15,7 @@ function def(id: string, available?: () => Promise<boolean>): JobTypeDefinition 
 		Editor: (() => {}) as unknown as JobTypeDefinition['Editor'],
 		configDefaults: () => ({}),
 		configFromJob: () => ({}),
-		configToJson: () => null,
-		planSteps: () => [],
-		runPipeline: async () => {}
+		configToJson: () => null
 	};
 }
 

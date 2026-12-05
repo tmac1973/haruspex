@@ -9,11 +9,6 @@ import {
 	type EmailResearchConfig
 } from '#lib/agent/jobs/types/email-research/config.ts';
 import { accountTakenBy } from '#lib/agent/jobs/types/email-research/accountJobs.svelte.ts';
-import {
-	planEmailResearchSteps,
-	resultSchema,
-	runEmailResearchPipeline
-} from '#lib/agent/jobs/types/email-research/pipeline.ts';
 
 function canSend(accountId: string): boolean {
 	const account = getSettings().integrations.email.accounts.find((a) => a.id === accountId);
@@ -36,8 +31,7 @@ export const emailResearchJobType: JobTypeDefinition = {
 	badgeLabel: 'email',
 	hasPlannedSteps: false,
 	supportsSchedule: true,
-	background: true,
-	resultSchema,
+	resultSchema: { idField: 'id', fields: { subject: 'string' }, max: 50 },
 	Editor,
 	configDefaults: () => ({ ...emailResearchDefaults() }),
 	configFromJob: (typeConfig) => ({ ...parseEmailResearchConfig(typeConfig) }),
@@ -50,7 +44,5 @@ export const emailResearchJobType: JobTypeDefinition = {
 			canSend
 		}),
 	missingRequired: missing,
-	persistSteps: () => [],
-	planSteps: planEmailResearchSteps,
-	runPipeline: runEmailResearchPipeline
+	persistSteps: () => []
 };

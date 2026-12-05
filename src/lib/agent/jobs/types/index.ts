@@ -39,4 +39,4 @@ export {
 	ensureTypeAvailabilityLoaded,
 	isJobTypeAvailable
 } from '#lib/agent/jobs/types/availability.svelte.ts';
-export type { JobTypeDefinition, JobRunContext, PlannedStep } from '#lib/agent/jobs/types/types.ts';
+export type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';

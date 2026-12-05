@@ -1,6 +1,5 @@
-import type { JobTypeDefinition, PlannedStep } from '#lib/agent/jobs/types/types.ts';
+import type { JobTypeDefinition } from '#lib/agent/jobs/types/types.ts';
 import type { ModelColumns } from '#lib/agent/jobs/chainModel.ts';
-import { runAssetGenerationPipeline } from '#lib/agent/jobs/types/asset-generation/pipeline.ts';
 import { isPowerOfTwo } from '#lib/assets/spec/validate.ts';
 import {
 	parseAssetGenerationConfig,
@@ -39,46 +38,6 @@ export interface AssetGenerationEditorState {
 	chain_base_name: string | null;
 	chain_coding_model: ModelColumns | null;
 	chain_next_job_id: number | null;
-}
-
-/**
- * Display stages, in step-index order — the pipeline's stage constants
- * (SPEC = 0, …) must match. Five from the start, including the handoff the
- * chain phase fills in: adding a stage later would move every index after it.
- */
-const ASSET_STAGES: ReadonlyArray<{ title: string; description: string }> = [
-	{
-		title: 'Spec',
-		description:
-			'Reading the asset spec, or writing one from your description — every asset to make, with its id, kind, prompt and output path.'
-	},
-	{
-		title: 'Style anchor',
-		description:
-			'Generating the reference sheet every asset is conditioned on, and committing it with the recipe that made it. The only point a run stops for you.'
-	},
-	{
-		title: 'Generate',
-		description:
-			'Making each asset, normalizing it to the shared palette and pixel grid, and writing it where the spec says.'
-	},
-	{
-		title: 'Report',
-		description:
-			'Writing REPORT-assets.md: what was made, what was degraded, what could not be made.'
-	},
-	{
-		title: 'Handoff',
-		description: 'Starting the coding run, when this job was chained from a plan.'
-	}
-];
-
-function planAssetSteps(): PlannedStep[] {
-	return ASSET_STAGES.map((stage) => ({
-		authored: stage.title,
-		deepResearch: false,
-		description: stage.description
-	}));
 }
 
 /** The first attempt or concurrency count out of range, or null. */
@@ -230,7 +189,5 @@ export const assetGenerationJobType: JobTypeDefinition = {
 				return 'errors' in parsed ? parsed.errors : validateAssetSpec(parsed.spec);
 			}
 		}
-	},
-	planSteps: planAssetSteps,
-	runPipeline: runAssetGenerationPipeline
+	}
 };
