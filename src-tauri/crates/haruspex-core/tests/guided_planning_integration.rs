@@ -324,14 +324,10 @@ async fn a_run_nobody_can_answer_fails_before_it_asks_the_model_anything() {
 async fn settings_this_runner_cannot_honour_fail_the_run_and_say_which() {
     for (config, needle) in [
         (
-            json!({ "run_mode": "unattended_chain" }),
-            "\"Unattended plan + code\"",
+            json!({ "run_mode": "unattended_chain", "generate_assets": true }),
+            "asset spec",
         ),
         (json!({ "generate_models": true }), "3D models"),
-        (
-            json!({ "planning_skill": "game" }),
-            "planning skill (\"game\")",
-        ),
     ] {
         let h = harness(vec![], text("unexpected request")).await;
         let user = User::answering(&[]);
@@ -671,4 +667,137 @@ async fn dismissing_a_question_cancels_the_run_and_a_broken_one_fails_it() {
         Some("The run stopped because a question could not be asked: Prompt channel closed")
     );
     assert_eq!(h.llm.request_count(), 2);
+}
+
+// ── The chain into coding, and a planning skill ─────────────────────────
+
+#[tokio::test]
+async fn a_chain_starts_a_coding_job_on_the_reviewed_plan() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    let h = harness(script, text("unexpected request")).await;
+    let user = User::answering(&[]);
+    let config = json!({
+        "run_mode": "unattended_chain",
+        "chain_models": { "coding": {
+            "model_remote_base_url": "http://coder:3000",
+            "model_remote_model_id": "coder-35b"
+        } },
+        "coding_run": { "max_turns": 120 }
+    });
+
+    let (run, ws) = run_with(&h, config, &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let handoff = step_output(&run, 7);
+    assert!(
+        handoff.starts_with("Started coding job ")
+            && handoff.ends_with(
+                "on the plan in plan/app/, on coder-35b. The last review found nothing outstanding."
+            ),
+        "{handoff}"
+    );
+    let jobs = h.db.list_jobs().unwrap();
+    let coding = jobs
+        .iter()
+        .find(|j| j.job_type == "autonomous_coding")
+        .expect("a coding job");
+    assert_eq!(coding.name, "guided_planning — coding");
+    assert_eq!(coding.parent_job_id, Some(run.job_id));
+    let job = h.db.get_job(coding.id).unwrap();
+    assert_eq!(job.working_dir, ws.to_string_lossy());
+    assert_eq!(job.model_remote_model_id.as_deref(), Some("coder-35b"));
+    let cfg: Value = serde_json::from_str(job.type_config.as_deref().unwrap()).unwrap();
+    assert_eq!(cfg["plan_dir"], OUT);
+    assert_eq!(cfg["max_turns"], 120);
+    assert_eq!(cfg["open_findings"], json!([]));
+    let runs = h.db.list_job_runs(coding.id).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].trigger, "chained");
+    h.runner.cancel_run(runs[0].id);
+    wait_for_run(&h.db, runs[0].id).await;
+}
+
+#[tokio::test]
+async fn a_chain_whose_review_broke_starts_nothing() {
+    let mut script = script_through_planning();
+    script.push(Reply::Error);
+    let h = harness(script, Reply::Error).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({ "run_mode": "unattended_chain" }), &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    assert_eq!(
+        step_output(&run, 7),
+        "Not started — verification did not run, so nothing has checked this plan"
+    );
+    assert!(!h
+        .db
+        .list_jobs()
+        .unwrap()
+        .iter()
+        .any(|j| j.job_type == "autonomous_coding"));
+}
+
+#[tokio::test]
+async fn a_planning_skill_shapes_the_interview_the_outline_and_the_review() {
+    let mut script = script_through_planning();
+    script.push(text("PLAN OK"));
+    let h = harness(script, text("unexpected request")).await;
+    let dir = h.core.data_dir.join("skills").join("web-game");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: web-game\ndescription: Games for the browser\n---\n\n# Web game\n\n## Questions\n\n- Which engine?\n\n## Plan requirements\n\n- Phase 01 sets up the test runner.\n",
+    )
+    .unwrap();
+    let user = User::answering(&[]);
+    let config = json!({ "run_mode": "unattended_plan", "planning_skill": "web-game" });
+
+    let (run, _) = run_with(&h, config, &user).await;
+
+    assert_eq!(run.status, "succeeded", "{:?}", run.error);
+    let first = step_output(&run, 0).lines().next().unwrap_or_default();
+    assert_eq!(
+        first,
+        "Overview approved → plan/app/overview.md · planning skill: web-game"
+    );
+    assert!(h
+        .llm
+        .system_prompt(0)
+        .contains("<skill_content name=\"web-game\">\n# Web game"));
+    let outline = (0..h.llm.request_count())
+        .find(|i| {
+            h.llm
+                .system_prompt(*i)
+                .contains("submit_plan_outline` exactly once")
+        })
+        .unwrap();
+    assert!(h
+        .llm
+        .system_prompt(outline)
+        .ends_with("- Phase 01 sets up the test runner."));
+    let review = (0..h.llm.request_count())
+        .find(|i| h.llm.system_prompt(*i).contains("INDEPENDENT reviewer"))
+        .unwrap();
+    let reviewer = h.llm.system_prompt(review);
+    assert!(reviewer.contains("exactly five kinds"));
+    assert!(reviewer.contains("--- PLAN REQUIREMENTS (from the planning skill the user chose) ---\n- Phase 01 sets up the test runner."));
+}
+
+#[tokio::test]
+async fn a_planning_skill_that_cannot_be_found_fails_the_run_before_any_turn() {
+    let h = harness(vec![], text("unexpected request")).await;
+    let user = User::answering(&[]);
+
+    let (run, _) = run_with(&h, json!({ "planning_skill": "nope" }), &user).await;
+
+    assert_eq!(run.status, "failed");
+    let error = run.error.unwrap();
+    assert!(
+        error.starts_with("Couldn't read the planning skill \"nope\": no skill named \"nope\"."),
+        "{error}"
+    );
+    assert_eq!(h.llm.request_count(), 0);
 }

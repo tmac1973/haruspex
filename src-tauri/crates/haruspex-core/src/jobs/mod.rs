@@ -1,6 +1,7 @@
 //! Jobs in `haruspex-core`: the runner, the scheduler, and the pipelines of
 //! the job types that run with no window open (see [`RUST_OWNED_JOB_TYPES`]).
 
+pub mod chain_model;
 pub mod notebook_output;
 pub mod output;
 pub mod pipelines;

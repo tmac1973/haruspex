@@ -14,15 +14,20 @@
 //! 4. Verification: `full`, `lite` or `skip` (see [`verify`]).
 //! 5. Approval, when a person is there, and the hand-off line.
 //!
-//! What is not here fails the run before it starts, with the reason: a
-//! planning skill, the 3D model list, and run mode "Unattended plan + code"
-//! (which also covers the asset spec, since only a chain writes one). The
-//! "Edit here" answer is not offered, since only the window has the editor.
+//! A planning skill's questions go into the interview, and its plan
+//! requirements into the outline and the review ([`skill`]). Run mode
+//! "Unattended plan + code" ends by starting a coding job on the finished
+//! plan, with the review's open findings for its preflight.
+//!
+//! What is not here fails the run before it starts, with the reason: the 3D
+//! model list, and the asset spec a chain with art would write. The "Edit
+//! here" answer is not offered, since only the window has the editor.
 //! `fs_read_pdf` and `recall_result` are not offered, since core has neither.
 
 pub mod checks;
 pub mod config;
 pub mod prompts;
+pub mod skill;
 pub mod verify;
 
 use std::collections::HashMap;
@@ -36,7 +41,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use crate::agent::AgentTurnResult;
-use crate::db::{JobWithSteps, StepStats};
+use crate::db::{JobInput, JobWithSteps, StepStats};
+use crate::jobs::chain_model::stage_model;
 use crate::jobs::pipelines::{
     add_step_stats, step_stats_from_turn, PipelineContext, PipelineOutcome, TurnSpec, TurnTools,
     CANCELLED,
@@ -136,17 +142,12 @@ pub fn plan_step_prompts(job: &JobWithSteps) -> Vec<String> {
 /// Why this runner cannot run a job with these settings, or `None`.
 fn unsupported(cfg: &Config) -> Option<String> {
     const WINDOW: &str = "Run the job from the Haruspex window.";
-    if let Some(skill) = &cfg.planning_skill {
-        return Some(format!(
-            "This runner cannot yet apply a planning skill (\"{skill}\"). {WINDOW}"
-        ));
-    }
     if cfg.overview_only {
         return None;
     }
-    if cfg.run_mode == RunMode::UnattendedChain {
+    if cfg.run_mode == RunMode::UnattendedChain && cfg.generate_assets {
         return Some(format!(
-            "This runner cannot yet start the coding run that run mode \"{}\" ends with. {WINDOW}",
+            "This runner cannot yet write the asset spec that run mode \"{}\" generates art from. {WINDOW}",
             cfg.run_mode.label()
         ));
     }
@@ -218,6 +219,11 @@ struct Planner<'a> {
     notes: Mutex<HashMap<i64, Vec<String>>>,
     stats: Mutex<HashMap<i64, StepStats>>,
     turns: AtomicU32,
+    /// The planning skill the user picked, read once when the run starts.
+    skill: Option<skill::PlanningSkill>,
+    /// What the review found, for the hand-off: `None` when no review ran,
+    /// which is a different thing from one that came back clean.
+    review: Mutex<Option<Vec<String>>>,
 }
 
 pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
@@ -230,6 +236,16 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     if !ctx.interaction.can_ask() {
         return Err(NOBODY_TO_ASK.into());
     }
+    // Read once, so editing the skill mid-run changes nothing a later stage sees.
+    let skill = match &cfg.planning_skill {
+        Some(name) => Some(skill::load(
+            &ctx.core.data_dir,
+            &workdir,
+            &ctx.core.db,
+            name,
+        )?),
+        None => None,
+    };
     let out_dir = cfg.output_dir(&ctx.job.name);
     let planner = Planner {
         ctx,
@@ -240,6 +256,8 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         notes: Mutex::default(),
         stats: Mutex::default(),
         turns: AtomicU32::new(0),
+        skill,
+        review: Mutex::default(),
     };
     planner.run().await?;
     // The plan is the files; the run stores no result, as in the window.
@@ -493,8 +511,13 @@ impl Planner<'_> {
     async fn overview(&self) -> Result<(), String> {
         let cfg = &self.cfg;
         let path = &self.overview_path;
-        let prompt =
-            prompts::overview_stage(&self.out_dir, path, cfg.web_research, cfg.overview_only);
+        let prompt = prompts::overview_stage(
+            &self.out_dir,
+            path,
+            cfg.web_research,
+            cfg.overview_only,
+            self.skill.as_ref(),
+        );
         let brief = cfg
             .initial_description
             .as_deref()
@@ -566,7 +589,12 @@ impl Planner<'_> {
                 }
             }
         }
-        self.finish(OVERVIEW, &format!("Overview approved → {path}"));
+        let skill = self
+            .skill
+            .as_ref()
+            .map(|s| format!(" · planning skill: {}", s.name))
+            .unwrap_or_default();
+        self.finish(OVERVIEW, &format!("Overview approved → {path}{skill}"));
         Ok(())
     }
 
@@ -597,7 +625,11 @@ impl Planner<'_> {
             user = "You did not call submit_plan_outline, so no phases were recorded. Call it \
                     now with the COMPLETE dependency-ordered phase list for the whole project."
                 .into();
-            system = prompts::outline_revise(&self.overview_path, self.cfg.web_research);
+            system = prompts::outline_revise(
+                &self.overview_path,
+                self.cfg.web_research,
+                self.skill.as_ref(),
+            );
         }
         Err(format!(
             "The model never produced a plan outline (no submit_plan_outline call) after \
@@ -633,7 +665,11 @@ impl Planner<'_> {
                          testing phase at the end. Keep strict dependency order and full \
                          end-to-end coverage."
                     ),
-                    prompts::outline_revise(&self.overview_path, self.cfg.web_research),
+                    prompts::outline_revise(
+                        &self.overview_path,
+                        self.cfg.web_research,
+                        self.skill.as_ref(),
+                    ),
                 )
                 .await?;
         }
@@ -648,7 +684,12 @@ impl Planner<'_> {
                     "The overview at {} is approved. Now design the phased plan OUTLINE.",
                     self.overview_path
                 ),
-                prompts::outline_stage(&self.out_dir, &self.overview_path, web),
+                prompts::outline_stage(
+                    &self.out_dir,
+                    &self.overview_path,
+                    web,
+                    self.skill.as_ref(),
+                ),
             )
             .await?;
         let mut outline = self.repair_outline_ordering(first).await?;
@@ -671,7 +712,7 @@ impl Planner<'_> {
                     outline = self
                         .obtain_outline(
                             format!("Please revise the outline. The user asked for: {text}"),
-                            prompts::outline_revise(&self.overview_path, web),
+                            prompts::outline_revise(&self.overview_path, web, self.skill.as_ref()),
                         )
                         .await?;
                 }
@@ -769,7 +810,15 @@ impl Planner<'_> {
                     "Review the phase files in {} against {}.",
                     self.out_dir, self.overview_path
                 ),
-                prompts::verifier(&self.out_dir, &self.overview_path, &overview),
+                prompts::verifier(
+                    &self.out_dir,
+                    &self.overview_path,
+                    &overview,
+                    self.skill
+                        .as_ref()
+                        .and_then(|s| skill::plan_requirements(&s.body))
+                        .as_deref(),
+                ),
                 25,
                 Toolset::Verifier,
             )
@@ -838,7 +887,11 @@ impl Planner<'_> {
         };
         match verify::verify_plan(lite, &mut review).await {
             Ok(outcome) => {
-                self.finish(VERIFY, &verification_summary(lite, &outcome).message);
+                let summary = verification_summary(lite, &outcome);
+                if let Ok(mut review) = self.review.lock() {
+                    *review = Some(summary.findings);
+                }
+                self.finish(VERIFY, &summary.message);
                 Ok(())
             }
             Err(e) => {
@@ -957,11 +1010,92 @@ impl Planner<'_> {
         self.approval().await?;
 
         self.start(HANDOFF);
-        self.finish(
-            HANDOFF,
-            &format!("Skipped — run mode is \"{}\"", self.cfg.run_mode.label()),
-        );
+        let line = self.handoff();
+        self.finish(HANDOFF, &line);
         Ok(())
+    }
+
+    /// Create and start the coding run, or say why not: the line the hand-off
+    /// step finishes with. Never fails: a run that has made a good plan is
+    /// not recorded as failed over a hand-off it could not complete.
+    fn handoff(&self) -> String {
+        if self.cfg.run_mode != RunMode::UnattendedChain {
+            return format!("Skipped — run mode is \"{}\"", self.cfg.run_mode.label());
+        }
+        // "Reviewed and imperfect" and "nothing has looked at this" are
+        // different states, and only the second is unsafe.
+        let Some(open_findings) = self.review.lock().ok().and_then(|r| r.clone()) else {
+            return "Not started — verification did not run, so nothing has checked this plan"
+                .into();
+        };
+        let job = &self.ctx.job;
+        let model = stage_model(job, self.cfg.chain_coding.as_ref());
+        // Handed over rather than gated on: verification cannot certify a
+        // plan clean, so the coding run is told what the review found and
+        // settles each in its preflight.
+        let mut config = serde_json::json!({
+            "plan_dir": self.out_dir,
+            "use_git": self.cfg.use_git,
+            "web_research": self.cfg.web_research,
+            "open_findings": open_findings,
+        });
+        if let Some(turns) = self.cfg.coding_max_turns {
+            config["max_turns"] = serde_json::json!(turns);
+        }
+        let mut input = JobInput {
+            name: format!("{} — coding", job.name),
+            description: Some(format!(
+                "Started automatically by guided-planning run {} from the plan in {}.",
+                self.ctx.run_id, self.out_dir
+            )),
+            working_dir: job.working_dir.clone(),
+            auto_approve_tools: true,
+            job_type: "autonomous_coding".into(),
+            schedule_kind: "manual".into(),
+            schedule_config: None,
+            next_due_at: None,
+            type_config: Some(config.to_string()),
+            model_remote_base_url: None,
+            model_remote_api_key: None,
+            model_remote_api_key_id: None,
+            model_remote_model_id: None,
+            model_remote_context_size: None,
+            model_remote_vision_supported: None,
+            model_advanced: None,
+            parent_job_id: Some(job.id),
+            parent_run_id: Some(self.ctx.run_id),
+        };
+        model.apply(&mut input);
+        let job_id = match self.ctx.core.db.create_job(&input) {
+            Ok(id) => id,
+            Err(e) => {
+                log::warn!("guided_planning: the coding job wasn't created: {e}");
+                return "Could not create the coding job — nothing was started".into();
+            }
+        };
+        let carried = if open_findings.is_empty() {
+            " The last review found nothing outstanding.".to_string()
+        } else {
+            format!(
+                " Carried {} unresolved finding(s) over for its preflight to settle.",
+                open_findings.len()
+            )
+        };
+        match self.ctx.start_chained_run(job_id) {
+            Ok(run_id) => format!(
+                "Started coding job {job_id} (run {run_id}) on the plan in {}, on {}.{carried}",
+                self.out_dir,
+                model.describe()
+            ),
+            Err(e) => {
+                log::warn!("guided_planning: the coding run didn't start: {e}");
+                format!(
+                    "Created coding job {job_id} on {}, but it could not be started — \
+                     autonomous coding may be unavailable on this platform.{carried}",
+                    model.describe()
+                )
+            }
+        }
     }
 }
 
@@ -1021,12 +1155,17 @@ mod tests {
         assert_eq!(refusal(json!({ "run_mode": "unattended_plan" })), None);
         // Assets are only generated by a chain, so the flag alone changes nothing.
         assert_eq!(refusal(json!({ "generate_assets": true })), None);
-        let chain = refusal(json!({ "run_mode": "unattended_chain" })).unwrap();
-        assert!(chain.contains("\"Unattended plan + code\""), "{chain}");
+        // A chain into coding, and a planning skill, run here now.
+        assert_eq!(refusal(json!({ "run_mode": "unattended_chain" })), None);
+        assert_eq!(refusal(json!({ "planning_skill": "game" })), None);
+        let art =
+            refusal(json!({ "run_mode": "unattended_chain", "generate_assets": true })).unwrap();
+        assert!(
+            art.contains("asset spec") && art.contains("\"Unattended plan + code\""),
+            "{art}"
+        );
         let models = refusal(json!({ "generate_models": true })).unwrap();
         assert!(models.contains("3D models"), "{models}");
-        let skill = refusal(json!({ "planning_skill": "game", "overview_only": true })).unwrap();
-        assert!(skill.contains("planning skill (\"game\")"), "{skill}");
         // An overview-only run stops before either of the other two matters.
         assert_eq!(
             refusal(json!({

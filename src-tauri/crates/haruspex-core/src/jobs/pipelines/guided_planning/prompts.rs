@@ -11,6 +11,8 @@ use serde_json::json;
 
 use crate::tools::ToolDefinition;
 
+use super::skill::{interview_section, outline_requirements_section, PlanningSkill};
+
 /// The tool an outline turn must end with. It is not in the registry: the
 /// agent loop records the call and the pipeline reads its arguments.
 pub const SUBMIT_PLAN_OUTLINE_TOOL: &str = "submit_plan_outline";
@@ -33,6 +35,15 @@ fn fill(template: &str, out_dir: &str, overview_path: &str) -> String {
         .replace("{{OVERVIEW_PATH}}", overview_path)
 }
 
+/// `section` on the end of `prompt`, on its own line, when there is one.
+fn with_section(mut prompt: String, section: String) -> String {
+    if !section.is_empty() {
+        prompt.push('\n');
+        prompt.push_str(&section);
+    }
+    prompt
+}
+
 /// The web rules of an interview turn, to go after a prompt. They start with
 /// a blank line.
 fn interview_research_rules(asked_in: &str) -> String {
@@ -53,6 +64,7 @@ pub fn overview_stage(
     overview_path: &str,
     web_research: bool,
     overview_only: bool,
+    skill: Option<&PlanningSkill>,
 ) -> String {
     let template = if overview_only {
         OVERVIEW_ONLY
@@ -65,7 +77,7 @@ pub fn overview_stage(
             "the project description or any answer the user gives",
         ));
     }
-    prompt
+    with_section(prompt, skill.map(interview_section).unwrap_or_default())
 }
 
 pub fn overview_revise(out_dir: &str, overview_path: &str, web_research: bool) -> String {
@@ -88,17 +100,29 @@ pub fn overview_revise(out_dir: &str, overview_path: &str, web_research: bool) -
     prompt
 }
 
-pub fn outline_stage(out_dir: &str, overview_path: &str, web_research: bool) -> String {
+pub fn outline_stage(
+    out_dir: &str,
+    overview_path: &str,
+    web_research: bool,
+    skill: Option<&PlanningSkill>,
+) -> String {
     let mut prompt = fill(OUTLINE, out_dir, overview_path);
     if web_research {
         prompt.push_str(&interview_research_rules(
             "the overview or any answer the user gives",
         ));
     }
-    prompt
+    with_section(
+        prompt,
+        skill.map(outline_requirements_section).unwrap_or_default(),
+    )
 }
 
-pub fn outline_revise(overview_path: &str, web_research: bool) -> String {
+pub fn outline_revise(
+    overview_path: &str,
+    web_research: bool,
+    skill: Option<&PlanningSkill>,
+) -> String {
     let mut prompt = format!(
         "You are revising the implementation-plan OUTLINE. Planning only — write no\n\
          files, edit no code.\n\
@@ -112,7 +136,10 @@ pub fn outline_revise(overview_path: &str, web_research: bool) -> String {
     if web_research {
         prompt.push_str(&interview_research_rules("the change the user asked for"));
     }
-    prompt
+    with_section(
+        prompt,
+        skill.map(outline_requirements_section).unwrap_or_default(),
+    )
 }
 
 /// The prompt of a turn that writes one phase file. The overview's text rides
@@ -139,8 +166,38 @@ pub fn phase_write(
     fill(&template, out_dir, overview_path).replace("{{OVERVIEW_TEXT}}", overview_text)
 }
 
-pub fn verifier(out_dir: &str, overview_path: &str, overview_text: &str) -> String {
-    fill(VERIFIER, out_dir, overview_path).replace("{{OVERVIEW_TEXT}}", overview_text)
+/// The verifier's prompt. `requirements` is the planning skill's `## Plan
+/// requirements`, when the run has one: a fifth kind of problem to look for.
+pub fn verifier(
+    out_dir: &str,
+    overview_path: &str,
+    overview_text: &str,
+    requirements: Option<&str>,
+) -> String {
+    let mut template = VERIFIER.to_string();
+    if let Some(req) = requirements {
+        template = template
+            .replacen("exactly four kinds", "exactly five kinds", 1)
+            .replacen("those four kinds", "those five kinds", 1)
+            .replacen(
+                "\n\nYou write NOTHING to disk.",
+                "\n   e. MISSING PLAN REQUIREMENT — a requirement under PLAN REQUIREMENTS\n      \
+                 below that no phase file meets. Not a problem when the\n      \
+                 overview's ## Decisions records the user choosing otherwise. Quote\n      \
+                 the requirement and say which phase should meet it.\n\nYou write NOTHING to disk.",
+                1,
+            )
+            .replacen(
+                "\n\n--- OVERVIEW (",
+                "\n\n--- PLAN REQUIREMENTS (from the planning skill the user chose) ---\n\
+                 {{PLAN_REQUIREMENTS}}\n--- END PLAN REQUIREMENTS ---\n\n--- OVERVIEW (",
+                1,
+            );
+        // Last but for the overview, so nothing in them is taken for a placeholder.
+        template = fill(&template, out_dir, overview_path).replace("{{PLAN_REQUIREMENTS}}", req);
+        return template.replace("{{OVERVIEW_TEXT}}", overview_text);
+    }
+    fill(&template, out_dir, overview_path).replace("{{OVERVIEW_TEXT}}", overview_text)
 }
 
 pub fn plan_revise(out_dir: &str, web_research: bool) -> String {
@@ -207,13 +264,13 @@ mod tests {
 
     fn all_prompts(web: bool) -> Vec<String> {
         vec![
-            overview_stage(OUT, PATH, web, false),
-            overview_stage(OUT, PATH, web, true),
+            overview_stage(OUT, PATH, web, false, None),
+            overview_stage(OUT, PATH, web, true, None),
             overview_revise(OUT, PATH, web),
-            outline_stage(OUT, PATH, web),
-            outline_revise(PATH, web),
+            outline_stage(OUT, PATH, web, None),
+            outline_revise(PATH, web, None),
             phase_write(OUT, PATH, web, "# App — Project Overview", true),
-            verifier(OUT, PATH, "# App — Project Overview"),
+            verifier(OUT, PATH, "# App — Project Overview", None),
             plan_revise(OUT, web),
         ]
     }
@@ -272,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_overview_prompt_names_the_file_the_section_and_how_to_ask() {
-        let prompt = overview_stage(OUT, PATH, false, false);
+        let prompt = overview_stage(OUT, PATH, false, false, None);
         assert!(prompt.contains("Write the overview to `plan/app/overview.md`"));
         assert!(prompt.contains("Write ONLY inside `plan/app/`"));
         assert!(prompt.contains(&format!("then ## {HEADING_IN_PROMPTS} — ONE")));
@@ -281,14 +338,14 @@ mod tests {
         assert!(prompt.contains("an `options` array of short strings"));
         assert!(prompt.contains("`multi_select: true`"));
         assert!(prompt.contains("that is stage 2"));
-        let only = overview_stage(OUT, PATH, false, true);
+        let only = overview_stage(OUT, PATH, false, true, None);
         assert!(only.contains("no stage 2 in this session"));
         assert!(only.contains("Do NOT\n   write a phased plan."));
     }
 
     #[test]
     fn the_outline_prompt_puts_a_new_test_suite_in_phase_one() {
-        let prompt = outline_stage(OUT, PATH, false);
+        let prompt = outline_stage(OUT, PATH, false, None);
         assert!(prompt.contains("must be phase 01"));
         assert!(prompt.contains(&format!("\"## {HEADING_IN_PROMPTS}\"")));
         assert!(prompt.contains("calling `submit_plan_outline` exactly once"));
@@ -306,7 +363,7 @@ mod tests {
         assert!(revise.contains("SPECIFY THE WORK — DO NOT WRITE IT:"));
         assert!(revise.contains("delete the code and put the contract in"));
         assert!(!revise.contains("overwrite"));
-        let review = verifier(OUT, PATH, "o");
+        let review = verifier(OUT, PATH, "o", None);
         assert!(review.contains("Look for exactly four kinds of problem"));
         assert!(review.contains("c. EMBEDDED IMPLEMENTATION CODE"));
         assert!(review.contains("d. CONTRADICTORY OR UNREACHABLE STEP"));
@@ -321,5 +378,53 @@ mod tests {
         assert_eq!(tool["function"]["name"], SUBMIT_PLAN_OUTLINE_TOOL);
         let items = &tool["function"]["parameters"]["properties"]["phases"]["items"];
         assert_eq!(items["required"], json!(["id", "title", "summary"]));
+    }
+
+    fn game_skill() -> PlanningSkill {
+        PlanningSkill {
+            name: "web-game".into(),
+            body: "# Web game\n\n## Questions\n\n- Engine?\n\n## Plan requirements\n\n- Tests in phase 01.".into(),
+        }
+    }
+
+    #[test]
+    fn a_planning_skill_rides_on_the_interview_and_the_outline() {
+        let skill = game_skill();
+        let overview = overview_stage(OUT, PATH, true, false, Some(&skill));
+        assert!(
+            overview.ends_with("- Tests in phase 01.\n</skill_content>"),
+            "{overview}"
+        );
+        assert!(overview.find("WEB RESEARCH").unwrap() < overview.find("PLANNING SKILL").unwrap());
+        for prompt in [
+            outline_stage(OUT, PATH, false, Some(&skill)),
+            outline_revise(PATH, false, Some(&skill)),
+        ] {
+            assert!(prompt.contains("\n\nPLAN REQUIREMENTS (from the \"web-game\" planning skill"));
+            assert!(prompt.ends_with("- Tests in phase 01."), "{prompt}");
+        }
+    }
+
+    #[test]
+    fn plan_requirements_give_the_reviewer_a_fifth_kind() {
+        let plain = verifier(OUT, PATH, "o", None);
+        assert!(plain.contains("exactly four kinds") && !plain.contains("e. MISSING"));
+        let review = verifier(
+            OUT,
+            PATH,
+            "OVERVIEW {{OUT_DIR}}",
+            Some("- Tests in phase 01."),
+        );
+        assert!(review.contains("exactly five kinds") && review.contains("those five kinds"));
+        let e = review.find("   e. MISSING PLAN REQUIREMENT").unwrap();
+        let nothing = review.find("You write NOTHING").unwrap();
+        let req = review
+            .find("--- PLAN REQUIREMENTS (from the planning skill the user chose) ---\n- Tests in phase 01.\n--- END PLAN REQUIREMENTS ---")
+            .unwrap();
+        let overview = review
+            .find("--- OVERVIEW (plan/app/overview.md) ---")
+            .unwrap();
+        assert!(e < nothing && nothing < req && req < overview, "{review}");
+        assert!(review.ends_with("OVERVIEW {{OUT_DIR}}\n--- END OVERVIEW ---"));
     }
 }

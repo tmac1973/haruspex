@@ -4,6 +4,7 @@
 use serde_json::Value;
 
 use super::checks::slugify;
+use crate::jobs::chain_model::{parse_chain_model, ModelColumns};
 
 /// Who is at the keyboard, and what happens after the plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,11 @@ pub struct Config {
     pub run_mode: RunMode,
     pub planning_skill: Option<String>,
     pub overview_only: bool,
+    /// The chained coding job's model (`chain_models.coding`); `None` is this job's.
+    pub chain_coding: Option<ModelColumns>,
+    /// The chained coding job's tool rounds a turn (`coding_run.max_turns`),
+    /// passed on unclamped: the coding job's own parser clamps it.
+    pub coding_max_turns: Option<i64>,
 }
 
 impl Config {
@@ -94,6 +100,14 @@ impl Config {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             overview_only: is_true("overview_only"),
+            chain_coding: raw
+                .pointer("/chain_models/coding")
+                .and_then(parse_chain_model),
+            coding_max_turns: raw
+                .pointer("/coding_run/max_turns")
+                .and_then(Value::as_f64)
+                .filter(|n| n.is_finite())
+                .map(|n| n.round() as i64),
         }
     }
 
