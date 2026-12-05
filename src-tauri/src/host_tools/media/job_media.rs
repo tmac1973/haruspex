@@ -241,6 +241,7 @@ enum Call {
     TaskCancel(String),
     TaskNotices(String),
     SaveAudio(Save),
+    ImportAudio(Import),
     Join(Join<crate::video::commands::AudioSlice>),
     Crossfade(Join<String>),
     Silences(Silences),
@@ -269,6 +270,15 @@ struct Save {
     hash: String,
     workdir: String,
     rel_path: String,
+}
+
+/// A file in the working folder into the audio cache, for no chat.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Import {
+    working_dir: String,
+    path: String,
+    overrides: BinaryOverrides,
 }
 
 #[derive(Deserialize)]
@@ -345,6 +355,7 @@ fn decode(name: &str, args: &Value) -> Result<Call, String> {
         "task_cancel" => Call::TaskCancel(arg::<Id>(name, args)?.id),
         "task_take_notices" => Call::TaskNotices(arg::<NamedOwner>(name, args)?.owner),
         "audio_save_in_folder" => Call::SaveAudio(arg(name, args)?),
+        "audio_cache_import" => Call::ImportAudio(arg(name, args)?),
         "audio_join" => Call::Join(arg(name, args)?),
         "audio_crossfade_join" => Call::Crossfade(arg(name, args)?),
         "audio_silences" => Call::Silences(arg(name, args)?),
@@ -400,6 +411,19 @@ impl AppJobMedia {
                 )?;
                 crate::audio_cache::commands::save_in_folder(&self.db, &dir, &a.hash, &to)?;
                 Ok(Value::Null)
+            }
+            Call::ImportAudio(a) => {
+                let dir = crate::audio_cache::cache_dir(&self.app)?;
+                let stored = crate::media_commands::import_audio_in(
+                    &self.db,
+                    &dir,
+                    &a.working_dir,
+                    &a.path,
+                    (None, None),
+                    &a.overrides,
+                )
+                .await?;
+                answer(stored)
             }
             Call::Join(a) => {
                 answer(video::audio_join(a.working_dir, a.parts, a.out, a.overrides).await?)
@@ -548,6 +572,10 @@ mod tests {
             "audio_save_in_folder" => {
                 json!({ "hash": "h", "workdir": "/w", "relPath": "ep1/a.wav" })
             }
+            "audio_cache_import" => json!({
+                "workingDir": "/w", "path": "ep1/speech/l1.wav",
+                "conversationId": null, "codeSessionId": null
+            }),
             "audio_join" => json!({
                 "workingDir": "/w", "out": "ep1/n.wav",
                 "parts": [{ "path": "ep1/a.wav", "fromSecs": 0.0, "toSecs": 1.5 }]

@@ -92,8 +92,13 @@ pub trait SoundDeps: Send + Sync {
     /// Join `parts` into `out`, crossfading each into the next.
     async fn join(&self, parts: &[String], crossfade_secs: u32, out: &str) -> Result<(), String>;
     async fn exists(&self, rel: &str) -> bool;
-    /// Write the progress file, after each piece is made.
-    async fn save_progress(&self) -> Result<(), String>;
+    /// Write the progress file with the beds and lines as they are now,
+    /// after each piece is made.
+    async fn save_progress(
+        &self,
+        music: &BTreeMap<String, FileProgress>,
+        narration: &BTreeMap<String, FileProgress>,
+    ) -> Result<(), String>;
     /// A line of progress for the step.
     fn status(&self, text: &str);
     fn seed(&self) -> u64;
@@ -250,7 +255,7 @@ pub async fn make_sound(run: &mut SoundRun<'_>, deps: &dyn SoundDeps) -> Result<
                     file: Some(file),
                 },
             );
-            deps.save_progress().await?;
+            deps.save_progress(&run.music, &run.narration).await?;
             out.made += 1;
         }
         out.beds.push(BedMade {
@@ -277,7 +282,7 @@ pub async fn make_sound(run: &mut SoundRun<'_>, deps: &dyn SoundDeps) -> Result<
                     file: Some(file),
                 },
             );
-            deps.save_progress().await?;
+            deps.save_progress(&run.music, &run.narration).await?;
             out.made += 1;
         }
         let start = run.sections.get(&line.section).map_or(0.0, |s| s.start);
@@ -396,7 +401,11 @@ mod tests {
             self.saved.lock_or_recover().iter().any(|s| s == rel)
                 || self.joined.lock_or_recover().iter().any(|j| j.2 == rel)
         }
-        async fn save_progress(&self) -> Result<(), String> {
+        async fn save_progress(
+            &self,
+            _music: &BTreeMap<String, FileProgress>,
+            _narration: &BTreeMap<String, FileProgress>,
+        ) -> Result<(), String> {
             Ok(())
         }
         fn status(&self, _text: &str) {}
