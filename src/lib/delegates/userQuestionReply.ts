@@ -1,8 +1,9 @@
 /**
  * A question core asks through `InteractionDelegate::ask_user`, and the answer
  * it takes back. Core sends `{ question, options: string[], multi_select }`,
- * and may add `option_details` (an option's description and mark, by label)
- * and `image` (a picture in the image cache the question is about). It reads
+ * and may add `option_details` (an option's description and mark, by label),
+ * `image` (a picture in the image cache the question is about) and `body`
+ * (longer markdown shown under the question). It reads
  * the reply's `answer` as ONE STRING: an answer sent in the dialog's own shape
  * reached the model, and a job's approval check, as a blob of JSON. The
  * desktop window and the browser page both answer through here.
@@ -51,11 +52,13 @@ export function coreQuestionRequest(payload: Record<string, unknown>): UserQuest
 		? payload.options.filter((v): v is string => typeof v === 'string')
 		: [];
 	const imageUrl = imageUrlOf(payload.image);
+	const body = typeof payload.body === 'string' && payload.body.trim() ? payload.body : null;
 	return {
 		question: typeof payload.question === 'string' ? payload.question : '',
 		options: options.map((label) => optionOf(label, payload.option_details)),
 		...(payload.multi_select === true ? { allowMultiple: true } : {}),
-		...(imageUrl ? { imageUrl } : {})
+		...(imageUrl ? { imageUrl } : {}),
+		...(body ? { body } : {})
 	};
 }
 

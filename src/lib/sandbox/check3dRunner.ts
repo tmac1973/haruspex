@@ -17,8 +17,16 @@
  * - `POST /host/progress` `{ stage }`, not awaited.
  *
  * The app attaches the reply's sheet itself, and cancels by closing the tab.
+ *
+ * The 3D models job's judge (`judgeModel`) runs here too, through
+ * `window.__hxJudgeModel`: it only reads, and its server refuses writes.
  */
 import { runCheck3d, type Check3dHost, type Check3dReply } from '#lib/helpers/three/call.ts';
+import type { LoadIo } from '#lib/helpers/three/load.ts';
+import { modelFiles, type ModelFiles } from '#lib/models3d/spec/paths.ts';
+import type { ModelEntry } from '#lib/models3d/spec/types.ts';
+import { judgeModel, type ModelStage, type ModelVerdict } from '#lib/models3d/verdict.ts';
+import { bytesToBase64 } from '#lib/utils/base64.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { runFrameAt } from '#lib/sandbox/frameAt.ts';
 
@@ -98,6 +106,38 @@ export async function runCheck3dHeadless(
 ): Promise<Check3dReply> {
 	try {
 		return await runCheck3d(args, fetchHost(token, opts, fetchFn));
+	} catch (e) {
+		return { error: errMessage(e) };
+	}
+}
+
+/** What the app asks the judge about: one entry, its files and the stage. */
+export interface JudgeRunInput {
+	entry: ModelEntry;
+	/** The entry's paths; `clipSheet` comes from the entry when not given. */
+	files: Omit<ModelFiles, 'clipSheet'> & Partial<Pick<ModelFiles, 'clipSheet'>>;
+	stage: ModelStage;
+}
+
+/** A verdict as JSON: the GLB in base64, the sheets the data URLs they are. */
+export type SerializedVerdict = Omit<ModelVerdict, 'glb'> & { glb: string | null };
+
+/**
+ * Judge one model of a models run over the app's endpoints (`judgeModel`,
+ * unchanged). A throw comes back as `{ error }`.
+ */
+export async function runJudgeHeadless(
+	input: JudgeRunInput,
+	opts: { cwd: string | null },
+	token = pageToken(),
+	fetchFn?: typeof fetch
+): Promise<SerializedVerdict | { error: string }> {
+	try {
+		const host = fetchHost(token, { cwd: opts.cwd, canSee: false }, fetchFn);
+		const io: LoadIo = { read: host.read, cwd: host.cwd, runFrame: host.runFrame };
+		const files: ModelFiles = { ...modelFiles(input.entry), ...input.files };
+		const verdict = await judgeModel({ entry: input.entry, files, stage: input.stage, io });
+		return { ...verdict, glb: verdict.glb ? bytesToBase64(verdict.glb) : null };
 	} catch (e) {
 		return { error: errMessage(e) };
 	}

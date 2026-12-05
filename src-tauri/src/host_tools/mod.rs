@@ -40,7 +40,7 @@ pub struct TauriHostToolBridge {
     /// The generation tools Rust runs when no window is there to.
     media: Option<media::HeadlessMedia>,
     /// `check_3d` in a headless browser when no window is there to run it.
-    check3d: Option<check3d::HeadlessCheck3d>,
+    check3d: Option<Arc<check3d::HeadlessCheck3d>>,
 }
 
 impl TauriHostToolBridge {
@@ -68,8 +68,15 @@ impl TauriHostToolBridge {
 
     /// Also run `check_3d` when no window is open (see [`check3d`]).
     pub fn with_check3d(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
-        self.check3d = Some(check3d::HeadlessCheck3d::new(app, db));
+        self.check3d = Some(Arc::new(check3d::HeadlessCheck3d::new(app, db)));
         self
+    }
+
+    /// The 3D models job's judge, on `check_3d`'s browser (see [`check3d`]).
+    pub fn model_judges(&self) -> Option<Arc<dyn haruspex_core::model_judge::ModelJudgeHost>> {
+        self.check3d
+            .clone()
+            .map(|c| c as Arc<dyn haruspex_core::model_judge::ModelJudgeHost>)
     }
 
     /// Look for a browser now, so the first turn doesn't wait for it.

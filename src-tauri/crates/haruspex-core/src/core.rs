@@ -91,6 +91,7 @@ pub struct HaruspexCore {
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
     job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
+    model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
 }
 
 impl HaruspexCore {
@@ -143,6 +144,7 @@ impl HaruspexCore {
             job_worktrees: Arc::new(RwLock::new(None)),
             notifier: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
+            model_judges: Arc::new(RwLock::new(None)),
         }
     }
 
@@ -226,6 +228,24 @@ impl HaruspexCore {
         self.job_images.read().ok().and_then(|g| g.clone())
     }
 
+    /// The host's judge of 3D models, for the models job.
+    pub fn set_model_judges(&self, host: Arc<dyn crate::model_judge::ModelJudgeHost>) {
+        if let Ok(mut guard) = self.model_judges.write() {
+            *guard = Some(host);
+        }
+    }
+
+    /// A judge of the 3D models under `workdir`, stopped by `cancel`; `None`
+    /// in a core with no host for it, or a host that can't judge.
+    pub fn model_judge(
+        &self,
+        workdir: &std::path::Path,
+        cancel: CancellationToken,
+    ) -> Option<Arc<dyn crate::model_judge::ModelJudge>> {
+        let host = self.model_judges.read().ok().and_then(|g| g.clone())?;
+        host.model_judge(workdir, cancel)
+    }
+
     pub fn external_delegate(&self) -> Option<Arc<dyn ExternalToolDelegate>> {
         self.desktop_external.read().ok().and_then(|g| g.clone())
     }
@@ -271,12 +291,31 @@ impl HaruspexCore {
     /// `config`, told which of the registry's tools the user has switched
     /// off in Settings.
     fn without_switched_off_tools(&self, mut config: AgentTurnConfig) -> AgentTurnConfig {
-        use crate::tools::settings_gates::{families_switched_off, tools_without_a_backend};
+        use crate::tools::settings_gates::{
+            code_helpers_switched_off, families_switched_off, tools_without_a_backend,
+        };
         let mut off = self
             .tools
             .names_in_families(&families_switched_off(&self.db));
         off.extend(
             tools_without_a_backend(&self.db)
+                .into_iter()
+                .map(String::from),
+        );
+        // A job's turn names the helpers it uses, and gets them whatever the
+        // switch says; any other turn gets a helper only while it is on.
+        let named = |name: &str| {
+            config
+                .tool_allowlist
+                .as_ref()
+                .is_some_and(|allow| allow.contains(name))
+                || config
+                    .override_tools
+                    .as_ref()
+                    .is_some_and(|defs| defs.iter().any(|d| d.function.name == name))
+        };
+        off.extend(
+            code_helpers_switched_off(&self.db, named)
                 .into_iter()
                 .map(String::from),
         );

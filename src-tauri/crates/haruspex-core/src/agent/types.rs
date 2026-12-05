@@ -216,6 +216,49 @@ impl SteeringQueue {
     }
 }
 
+/// Asked after each tool batch, with that batch's calls (their names and
+/// arguments): `true` ends the turn there, as a normal end, with no further
+/// model call: no forced final tool and no wrap-up answer. For a stage whose
+/// "done" is decided in code, so a model that has already passed cannot keep
+/// polishing to its iteration cap. Mirrors `endTurnWhen` in the window's
+/// `agent/loop.ts`, which is asked at the same point: after the batch's
+/// results are in the transcript and a forced final tool has had its say,
+/// before the stuck check and before the model sees the results.
+///
+/// The future is `'static`: a predicate that judges files on disk owns what
+/// it reads (an `Arc`), since the turn's config outlives no borrow.
+#[derive(Clone)]
+pub struct EndTurnWhen(
+    Arc<
+        dyn Fn(
+                Vec<crate::agent::parser::ResolvedToolCall>,
+            ) -> futures_util::future::BoxFuture<'static, bool>
+            + Send
+            + Sync,
+    >,
+);
+
+impl EndTurnWhen {
+    pub fn new<F, Fut>(predicate: F) -> Self
+    where
+        F: Fn(Vec<crate::agent::parser::ResolvedToolCall>) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = bool> + Send + 'static,
+    {
+        Self(Arc::new(move |calls| Box::pin(predicate(calls))))
+    }
+
+    /// Whether the turn ends after a batch of `calls`.
+    pub async fn ends_after(&self, calls: &[crate::agent::parser::ResolvedToolCall]) -> bool {
+        (self.0)(calls.to_vec()).await
+    }
+}
+
+impl std::fmt::Debug for EndTurnWhen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EndTurnWhen(..)")
+    }
+}
+
 /// Configuration for a single [`super::loop_driver::run_agent_loop`] execution.
 #[derive(Clone, Debug)]
 pub struct AgentTurnConfig {
@@ -235,6 +278,8 @@ pub struct AgentTurnConfig {
     pub max_response_tokens: u32,
     pub expects_file_output: bool,
     pub force_final_tool: Option<String>,
+    /// Ends the turn after a tool batch when it says so; see [`EndTurnWhen`].
+    pub end_turn_when: Option<EndTurnWhen>,
     pub thinking_enabled: bool,
     pub reasoning_effort: String,
     /// Where the sampling values come from; a job may choose.
@@ -323,6 +368,7 @@ impl AgentTurnConfig {
             max_response_tokens: 8192,
             expects_file_output: false,
             force_final_tool: None,
+            end_turn_when: None,
             thinking_enabled: true,
             reasoning_effort: "medium".into(),
             sampling: crate::inference::SamplingSource::Profile,

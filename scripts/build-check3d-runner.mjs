@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Build static/helpers/check3d-runner.js: check_3d's call and its host over
 // the app's loopback endpoints, as one classic (IIFE) script for the page the
-// app opens in headless Chromium (src/lib/sandbox/check3dRunnerEntry.ts).
+// app opens in headless Chromium (src/lib/sandbox/check3dRunnerEntry.ts),
+// with the 3D models job's judge (src/lib/models3d/verdict.ts).
 // Skipped when the output is newer than every source it can include.
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -19,6 +20,9 @@ const sources = (dir) =>
 const inputs = [
 	...sources('src/lib/glb'),
 	...sources('src/lib/helpers/three'),
+	...sources('src/lib/models3d'),
+	...sources('src/lib/models3d/spec'),
+	...sources('src/lib/assets/spec'),
 	...sources('src/lib/sandbox'),
 	...sources('src/lib/utils'),
 	join(root, 'node_modules/three/package.json'),

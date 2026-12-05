@@ -1,6 +1,10 @@
 //! The settings that turn tools off: a switch for a whole family, or a
 //! backend that is not set up.
 //!
+//! A Code helper's tool (`check_3d`) has its own switch in Settings → Code →
+//! Helpers, which a job's turn is not held to: a job gets the helpers its
+//! tool list names, as in the window (`helperToolOffered`).
+//!
 //! Such a tool is neither offered nor run: the turn gets its name in
 //! `AgentTurnConfig::switched_off_tools`, which the loop applies to the
 //! registry's offer and again to each call.
@@ -79,6 +83,28 @@ pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
     off
 }
 
+/// The Code helpers the host runs, by tool: the id Settings → Code → Helpers
+/// switches each with (`src/lib/helpers/*/helper.ts`).
+pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d")];
+
+/// The Code helpers' tools whose helper is off (it is until switched on),
+/// bar those the turn names itself (`named`): a job's.
+pub fn code_helpers_switched_off(db: &Database, named: impl Fn(&str) -> bool) -> Vec<&'static str> {
+    let helpers = setting(db, "codeHelpers");
+    CODE_HELPER_TOOLS
+        .iter()
+        .filter(|(tool, helper)| {
+            let on = helpers
+                .as_ref()
+                .and_then(|h| h.get(*helper))
+                .and_then(Value::as_bool)
+                == Some(true);
+            !on && !named(tool)
+        })
+        .map(|(tool, _)| *tool)
+        .collect()
+}
+
 /// The tool families switched off in Settings right now.
 pub fn families_switched_off(db: &Database) -> Vec<&'static str> {
     let mut off: Vec<&'static str> = SWITCHES
@@ -119,6 +145,21 @@ mod tests {
             .unwrap_or_else(|| json!({}));
         stored[key] = value;
         put_section_value(db, section, &stored).unwrap();
+    }
+
+    #[test]
+    fn a_code_turn_gets_a_helper_only_while_it_is_on_and_a_job_whenever_it_names_it() {
+        let (_dir, db) = db();
+        let code_turn = |_: &str| false;
+        let job_naming_it = |name: &str| name == "check_3d";
+        // Off until switched on.
+        assert_eq!(code_helpers_switched_off(&db, code_turn), ["check_3d"]);
+        assert!(code_helpers_switched_off(&db, job_naming_it).is_empty());
+        save(&db, "codeHelpers", json!({ "3d": false }));
+        assert_eq!(code_helpers_switched_off(&db, code_turn), ["check_3d"]);
+        assert!(code_helpers_switched_off(&db, job_naming_it).is_empty());
+        save(&db, "codeHelpers", json!({ "3d": true }));
+        assert!(code_helpers_switched_off(&db, code_turn).is_empty());
     }
 
     #[test]

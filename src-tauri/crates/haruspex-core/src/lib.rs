@@ -29,6 +29,7 @@ pub mod jobs;
 pub mod keep_awake;
 pub mod memory_pipeline;
 pub mod model_fit;
+pub mod model_judge;
 pub mod models;
 pub mod net_auth;
 pub mod notify;

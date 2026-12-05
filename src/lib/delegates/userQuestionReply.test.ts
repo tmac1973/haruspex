@@ -52,6 +52,16 @@ describe('coreQuestionRequest', () => {
 		);
 	});
 
+	it('shows the longer text core sends under the question', () => {
+		const body = 'Open problems:\n\n- The legs float.';
+		expect(coreQuestionRequest({ question: 'Keep this model?', body }).body).toBe(body);
+		expect(coreQuestionRequest({ question: 'Keep?', body: '  ' })).toEqual({
+			question: 'Keep?',
+			options: []
+		});
+		expect(coreQuestionRequest({ question: 'Keep?', body: 7 }).body).toBe(undefined);
+	});
+
 	it('drops what is not a question or an option', () => {
 		expect(coreQuestionRequest({ question: 7, options: ['Yes', 3, null] })).toEqual({
 			question: '',

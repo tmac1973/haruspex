@@ -103,6 +103,12 @@ impl Check3dServer {
         format!("{}/check3d?t={}", self.shared.origin, self.shared.token)
     }
 
+    /// Forget the frames registered so far: a page that makes many calls
+    /// (the models judge) would otherwise keep every build module it ran.
+    pub(crate) fn clear_frames(&self) {
+        self.shared.frames.lock_or_recover().clear();
+    }
+
     #[cfg(test)]
     pub(crate) fn origin(&self) -> &str {
         &self.shared.origin

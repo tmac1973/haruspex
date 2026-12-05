@@ -9,6 +9,7 @@
 //!
 //! Prototyped in `plan/misc_futures/phase-17-prototype/`.
 
+pub mod guide;
 pub mod layers;
 pub mod noise;
 pub mod recipe;
@@ -22,6 +23,34 @@ pub use recipe::{validate, TextureRecipe};
 
 /// Most variants one call may ask for.
 pub const MAX_VARIANTS: u32 = 8;
+
+/// A 32-bit seed from text (FNV-1a over UTF-16 code units, as `seedOf`
+/// reads them), so the same name draws the same tiles.
+pub fn seed_of(text: &str) -> u32 {
+    let mut h: u32 = 0x811c_9dc5;
+    for ch in text.chars() {
+        // `charCodeAt(0)` of each code point: the high surrogate for one
+        // outside the Basic Multilingual Plane.
+        let mut buf = [0u16; 2];
+        h ^= ch.encode_utf16(&mut buf)[0] as u32;
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    h
+}
+
+/// Every tile file of a texture with `n` variants: `out` first, then
+/// `<stem>_k`.
+pub fn variant_paths(out: &str, n: u32) -> Vec<String> {
+    let slash = out.rfind('/');
+    let dot = out.rfind('.');
+    let (stem, ext) = match dot {
+        Some(d) if slash.is_none_or(|s| d > s) => (&out[..d], &out[d..]),
+        _ => (out, ""),
+    };
+    std::iter::once(out.to_string())
+        .chain((1..n).map(|k| format!("{stem}_{k}{ext}")))
+        .collect()
+}
 
 /// Draw `variants` tiles of `size` pixels from one recipe. Variant 0 is the
 /// base; each is snapped to `palette` (packed `0xRRGGBBAA`) when one is given,

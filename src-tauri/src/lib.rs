@@ -484,6 +484,9 @@ pub fn run() {
                     ),
                 );
                 host_bridge.warm_up();
+                if let Some(judges) = host_bridge.model_judges() {
+                    core_arc.set_model_judges(judges);
+                }
                 core_arc.tools.set_host_bridge(host_bridge);
                 core_arc.set_code_write_host(std::sync::Arc::new(
                     code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),
