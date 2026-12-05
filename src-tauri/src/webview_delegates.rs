@@ -86,13 +86,18 @@ pub struct ExternalToolReply {
 }
 
 /// The window a request for `session_id` goes to: the session's own detached
-/// Code window when it has one, otherwise the main window. `None` when
-/// neither is open. Every window listens, so a broadcast would run a tool,
-/// or ask a question, once per open window.
+/// window when it has one (a Code session's `code-<id>`, a Shell's
+/// `shell-<pty>`: a Shell turn's session is its PTY), otherwise the main
+/// window. `None` when none is open. Every window listens, so a broadcast
+/// would run a tool, or ask a question, once per open window.
 fn window_for_session(app: &AppHandle, session_id: &str) -> Option<String> {
-    [format!("code-{session_id}"), "main".to_string()]
-        .into_iter()
-        .find(|label| app.get_webview_window(label).is_some())
+    [
+        format!("code-{session_id}"),
+        format!("shell-{session_id}"),
+        "main".to_string(),
+    ]
+    .into_iter()
+    .find(|label| app.get_webview_window(label).is_some())
 }
 
 /// A tool request the WebView has not answered yet.

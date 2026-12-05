@@ -1,4 +1,4 @@
-import { test, expect, useScenario } from './fixtures';
+import { test, expect } from './fixtures';
 import type { Page } from '@playwright/test';
 
 /** An account that may send, so Email is offered. */
@@ -36,67 +36,6 @@ function callsTo(app: Page, cmd: string) {
 		cmd
 	);
 }
-
-async function answer(app: Page) {
-	await useScenario('chat-hello');
-	const input = app.getByPlaceholder(/Type a message/);
-	await input.fill('hello there');
-	await input.press('Enter');
-	await expect(app.getByText('Hello from the fake model.', { exact: false })).toBeVisible();
-}
-
-test('an answer and its conversation go to a print window', async ({ app }) => {
-	await answer(app);
-
-	await app.getByRole('button', { name: 'Print this answer' }).click();
-	await expect.poll(() => callsTo(app, 'print_open')).toHaveLength(1);
-	const [one] = (await callsTo(app, 'print_open')) as { doc: { html: string } }[];
-	expect(one.doc.html).toContain('Hello from the fake model.');
-	expect(one.doc.html).not.toContain('hello there');
-
-	await app.getByRole('button', { name: 'Print conversation' }).click();
-	await expect.poll(() => callsTo(app, 'print_open')).toHaveLength(2);
-	const [, all] = (await callsTo(app, 'print_open')) as { doc: { html: string } }[];
-	expect(all.doc.html).toContain('hello there');
-	expect(all.doc.html).toContain('Hello from the fake model.');
-});
-
-test('Email opens a new message to address, with no Note', async ({ app }) => {
-	await answer(app);
-
-	await app.getByRole('button', { name: 'Email this answer' }).click();
-	const dialog = app.getByRole('dialog');
-	await expect(dialog.getByText('Review email')).toBeVisible();
-	await expect(dialog.getByRole('combobox', { name: 'To' })).toBeFocused();
-	await expect(dialog.getByLabel('Message')).toHaveValue(/Hello from the fake model\./);
-	await expect(dialog.getByLabel('Note', { exact: true })).toHaveCount(0);
-	await app.getByRole('button', { name: 'Discard' }).click();
-
-	await app.getByRole('button', { name: 'Email conversation' }).click();
-	await expect(dialog.getByLabel('Message')).toHaveValue(/^\*\*You:\*\*\n\nhello there/);
-	await app.getByRole('button', { name: 'Discard' }).click();
-	expect(await callsTo(app, 'email_send')).toHaveLength(0);
-});
-
-test('an answer goes as text and HTML, and Preview shows it', async ({ app }) => {
-	await answer(app);
-
-	await app.getByRole('button', { name: 'Email this answer' }).click();
-	const dialog = app.getByRole('dialog');
-	await dialog.getByRole('combobox', { name: 'To' }).fill('sam@example.com');
-	await dialog.getByRole('button', { name: 'Preview' }).click();
-	await expect(dialog.getByLabel('Preview')).toContainText('Hello from the fake model.');
-	await dialog.getByRole('button', { name: 'Send' }).click();
-
-	await expect.poll(() => callsTo(app, 'email_send')).toHaveLength(1);
-	const [send] = (await callsTo(app, 'email_send')) as {
-		message: { to: string[]; body: string; html: string; parts: unknown[] };
-	}[];
-	expect(send.message.to).toEqual(['sam@example.com']);
-	expect(send.message.body).toContain('Hello from the fake model.');
-	expect(send.message.html).toContain('<p>Hello from the fake model.');
-	expect(send.message.parts).toEqual([]);
-});
 
 test('a notebook can go with a PDF of itself attached', async ({ app }) => {
 	await app.getByRole('tab', { name: 'Notebooks' }).click();

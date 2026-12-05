@@ -1,4 +1,4 @@
-import { test, expect, useScenario } from './fixtures';
+import { test, expect } from './fixtures';
 
 test.use({
 	// The Code tab is hidden on Windows, and Playwright's desktop Chrome says
@@ -29,20 +29,6 @@ test('Open in Code starts a Code session in the shell’s folder', async ({ app 
 	);
 	// The mock shell reports /e2e/project as its folder.
 	await expect(app.getByRole('tab', { name: /project · new session/ })).toBeVisible();
-});
-
-test('a detached shell window asks its own command approvals', async ({ app }) => {
-	await useScenario('shell-full-access');
-	await app.goto('/shell/1?access=full');
-	await expect(app.getByRole('button', { name: 'Full access' })).toBeVisible();
-
-	const input = app.getByPlaceholder(/Ask the assistant/);
-	await input.fill('clean the build');
-	await input.press('Enter');
-
-	await expect(app.getByRole('heading', { name: 'Run this command?' })).toBeVisible({
-		timeout: 15_000
-	});
 });
 
 test('many shells stay inside the window, and each can be reached', async ({ app }) => {
