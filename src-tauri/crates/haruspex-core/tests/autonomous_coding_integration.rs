@@ -27,6 +27,7 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 use haruspex_core::db::{Database, JobRunWithSteps};
+use haruspex_core::events::{ChecklistEntry, CoreEvent};
 use haruspex_core::jobs::pipelines::autonomous_coding::loop_state::{
     parse_todo_plan, render_todo_plan, LoopPlan, PhaseInfo, PhaseVerify, TaskItem, TaskStatus,
     MAX_PHASE_REPAIR_CYCLES,
@@ -35,6 +36,7 @@ use haruspex_core::jobs::pipelines::autonomous_coding::{
     DECOMPOSE, DOCUMENT, FINALIZE, LOOP, PREFLIGHT,
 };
 use haruspex_core::jobs::JobRunner;
+use haruspex_core::notify::Notifier;
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedTargets};
 use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
@@ -445,7 +447,27 @@ struct Ended {
     repo: PathBuf,
     model: Model,
     host: Arc<FakeHost>,
+    /// Every notification the run showed, as `(title, body)`.
+    notes: Arc<Notes>,
+    /// Every live checklist the run sent, in order.
+    checklists: Vec<Vec<ChecklistEntry>>,
     _dir: tempfile::TempDir,
+}
+
+/// A notifier that keeps what it was asked to show.
+#[derive(Default)]
+struct Notes(Mutex<Vec<(String, String)>>);
+
+impl Notifier for Notes {
+    fn notify(&self, title: &str, body: &str) {
+        self.0.lock().unwrap().push((title.into(), body.into()));
+    }
+}
+
+impl Notes {
+    fn shown(&self) -> Vec<(String, String)> {
+        self.0.lock().unwrap().clone()
+    }
 }
 
 impl Ended {
@@ -592,9 +614,11 @@ async fn run(opts: Opts) -> Ended {
             .await
             .unwrap();
     }
+    let notes = Arc::new(Notes::default());
+    core.set_notifier(notes.clone());
+    let mut events = core.events.subscribe();
     let runner = Arc::new(JobRunner::new(core.clone()));
     runner.set_test_descriptor(Some(descriptor));
-    runner.set_allow_unported(true);
 
     let mut config = json!({ "plan_dir": PLAN_DIR });
     for (key, value) in opts.config.as_object().unwrap() {
@@ -604,11 +628,26 @@ async fn run(opts: Opts) -> Ended {
     let run_id = runner.run_now(job_id, opts.trigger).unwrap();
     let _ = cancel.set((runner.clone(), run_id));
     let run = wait_for_end(&db, run_id).await;
+    let mut checklists = Vec::new();
+    while let Some(ev) = events.try_recv() {
+        if let CoreEvent::JobProgress {
+            run_id: id,
+            checklist: Some(list),
+            ..
+        } = ev.event
+        {
+            if id == run_id {
+                checklists.push(list);
+            }
+        }
+    }
     Ended {
         run,
         repo,
         model,
         host,
+        notes,
+        checklists,
         _dir: dir,
     }
 }
@@ -659,6 +698,24 @@ async fn a_run_goes_through_every_stage_and_commits_each() {
         ]
     );
     assert!(r.run.result_json.is_none());
+
+    // The window was told how the loop went, and the user who walked away
+    // is told it finished.
+    let first = r.checklists.first().expect("a live checklist");
+    assert!(first.iter().all(|e| e.status == "todo"), "{first:?}");
+    assert!(first[0].label.starts_with("01. "), "{first:?}");
+    let last = r.checklists.last().unwrap();
+    assert!(last.iter().all(|e| e.status == "done"), "{last:?}");
+    assert_eq!(
+        r.notes.shown(),
+        vec![(
+            "Autonomous coding finished".to_string(),
+            format!(
+                "autonomous_coding: {} done, 0 blocked — report in {REPORT}",
+                last.len()
+            )
+        )]
+    );
 }
 
 #[tokio::test]
@@ -672,6 +729,15 @@ async fn a_scheduled_run_is_refused_before_any_turn() {
     assert_eq!(r.run.status, "failed");
     assert!(r.error().contains("not on a schedule"), "{}", r.error());
     assert!(r.turns().is_empty());
+    let shown = r.notes.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0, "Autonomous coding failed");
+    assert!(
+        shown[0]
+            .1
+            .starts_with("autonomous_coding: Autonomous coding runs start"),
+        "{shown:?}"
+    );
 }
 
 #[tokio::test]
@@ -697,6 +763,10 @@ async fn a_cancelled_run_marks_the_step_in_flight_cancelled() {
     assert_eq!(r.run.status, "cancelled");
     assert_eq!(r.step(LOOP).status, "cancelled");
     assert!(r.turns_of("finalize.report").is_empty());
+    assert!(
+        r.notes.shown().is_empty(),
+        "a stop the user made needs no notice"
+    );
 }
 
 #[tokio::test]
@@ -1368,6 +1438,19 @@ async fn a_result_for_another_item_counts_as_a_failed_attempt() {
     let plan = r.todo();
     let repair = plan.items.iter().find(|i| i.id == "03").unwrap();
     assert_eq!((repair.status, repair.attempts), (TaskStatus::Blocked, 1));
+    // The window saw the repair run on its one attempt, then blocked.
+    let shown = |status: &str| {
+        r.checklists
+            .iter()
+            .flatten()
+            .find(|e| e.label.starts_with("03.") && e.status == status)
+            .and_then(|e| e.detail.clone())
+    };
+    assert_eq!(shown("running").as_deref(), Some("attempt 1/1"));
+    assert_eq!(
+        shown("blocked").as_deref(),
+        Some("blocked after 1 attempt(s)")
+    );
     assert!(r.file(PROGRESS).contains(
         "BLOCKED after 1 failed attempt(s). Reported a result for \"01\" instead of the assigned item 03"
     ));

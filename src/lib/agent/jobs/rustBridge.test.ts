@@ -42,11 +42,14 @@ describe('where a job runs', () => {
 	});
 
 	it('only names job types that exist, and that can run with nobody there', () => {
+		// Run by hand only: its preflight interviews the user, so it has no
+		// schedule and the core refuses a scheduled run of it.
+		const manualOnly = new Set(['autonomous_coding']);
 		for (const type of RUST_OWNED_JOB_TYPES) {
 			const def = getJobType(type);
 			expect(def, type).toBeDefined();
 			// The core starts a scheduled run with no one to answer a question.
-			expect(def?.supportsSchedule, type).not.toBe(false);
+			expect(def?.supportsSchedule === false, type).toBe(manualOnly.has(type));
 		}
 	});
 });

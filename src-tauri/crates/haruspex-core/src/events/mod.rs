@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast;
 
-pub use types::{CoreEvent, SequencedEvent};
+pub use types::{ChecklistEntry, CoreEvent, SequencedEvent};
 
 /// Default bounded broadcast ring capacity.
 pub const DEFAULT_BUS_CAPACITY: usize = 2_048;

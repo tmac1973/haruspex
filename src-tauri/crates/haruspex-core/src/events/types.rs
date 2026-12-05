@@ -96,6 +96,10 @@ pub enum CoreEvent {
         status: String,
         #[ts(optional = nullable)]
         detail: Option<String>,
+        /// The running step's live checklist (the coding loop's items).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        checklist: Option<Vec<ChecklistEntry>>,
     },
     /// Local model download progress (replaces direct `AppHandle::emit("download-progress")`).
     DownloadProgress {
@@ -119,6 +123,19 @@ pub enum CoreEvent {
         #[ts(type = "number")]
         last_seq: u64,
     },
+}
+
+/// One line of a running step's live checklist.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[ts(export)]
+pub struct ChecklistEntry {
+    pub label: String,
+    /// `todo`, `running`, `done` or `blocked`.
+    pub status: String,
+    /// A short note after the label ("attempt 2/3").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 
 /// Envelope carrying a monotonically increasing sequence number alongside a [`CoreEvent`].

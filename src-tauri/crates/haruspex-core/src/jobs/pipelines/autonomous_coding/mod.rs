@@ -47,8 +47,8 @@ use loop_state::{
     begin_repair_cycle, clip_note, ensure_phased, mark_done, mark_phase_items_done,
     next_actionable, normalize_task_list_plan, parse_todo_plan, phase_needing_verify,
     record_failure, record_phase_build, record_phase_build_failure, render_overview,
-    render_todo_plan, set_phase_verify, summarize, LoopPlan, PhaseVerify, TaskItem, TaskStatus,
-    MAX_PHASE_BUILD_ATTEMPTS, MAX_PHASE_REPAIR_CYCLES, NOTE_CHARS,
+    render_todo_plan, set_phase_verify, summarize, LoopPlan, LoopSummary, PhaseVerify, TaskItem,
+    TaskStatus, MAX_PHASE_BUILD_ATTEMPTS, MAX_PHASE_REPAIR_CYCLES, NOTE_CHARS,
 };
 use plan_parse::{
     extract_decision_command, is_phase_file, parse_guided_plan, PlanFile,
@@ -94,6 +94,42 @@ const DOCUMENT_MAX_ITERATIONS: u32 = 60;
 const MAX_WRITE_ATTEMPTS: u32 = 3;
 /// Failures before an item worked on its own is blocked. A repair gets one.
 const ITEM_MAX_ATTEMPTS: u32 = 3;
+
+/// The loop step's live checklist, as the window shows it: each item's
+/// status, `running` for `running_id`, and its attempts against its cap (a
+/// repair gets one).
+pub fn checklist(
+    items: &[TaskItem],
+    running_id: Option<&str>,
+) -> Vec<crate::events::ChecklistEntry> {
+    items
+        .iter()
+        .map(|i| {
+            let running = running_id == Some(i.id.as_str());
+            let cap = if i.repair { 1 } else { ITEM_MAX_ATTEMPTS };
+            let status = match (running, i.status) {
+                (true, _) => "running",
+                (_, TaskStatus::Todo) => "todo",
+                (_, TaskStatus::Done) => "done",
+                (_, TaskStatus::Blocked) => "blocked",
+            };
+            let detail = if i.status == TaskStatus::Blocked {
+                Some(format!("blocked after {} attempt(s)", i.attempts))
+            } else if running {
+                Some(format!("attempt {}/{cap}", i.attempts + 1))
+            } else if i.attempts > 0 {
+                Some(format!("attempt {}/{cap}", i.attempts))
+            } else {
+                None
+            };
+            crate::events::ChecklistEntry {
+                label: format!("{}. {}", i.id, i.title),
+                status: status.into(),
+                detail,
+            }
+        })
+        .collect()
+}
 /// How many recent progress entries go into an iteration's prompt.
 const PROGRESS_TAIL_ENTRIES: usize = 12;
 const GIT_TIMEOUT_SECS: u64 = 120;
@@ -709,6 +745,7 @@ impl LoopState {
         self.progress.push('\n');
         self.progress.push_str(&entry);
         self.run_entries.push(entry);
+        run.ctx.emit_checklist(checklist(&self.plan.items, None));
         if !log_only {
             run.write_text(&run.todo_path, &render_todo_plan(&self.plan))?;
         }
@@ -947,6 +984,30 @@ impl LoopState {
 /// Run the whole pipeline. The folder's lease is held from the first stage
 /// to the last, so no Code session writes the same files meanwhile.
 pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
+    let result = run_job(ctx).await;
+    // The morning-after signal: the user started this and walked away.
+    match &result {
+        Ok((sum, report)) => ctx.core.notify(
+            "Autonomous coding finished",
+            &format!(
+                "{}: {} done, {} blocked — report in {report}",
+                ctx.job.name, sum.done, sum.blocked
+            ),
+        ),
+        Err(e) if !ctx.cancel.is_cancelled() => {
+            let short: String = e.chars().take(180).collect();
+            ctx.core.notify(
+                "Autonomous coding failed",
+                &format!("{}: {short}", ctx.job.name),
+            );
+        }
+        Err(_) => {}
+    }
+    result.map(|_| PipelineOutcome::none())
+}
+
+/// The run; what the loop left, and where the report is.
+async fn run_job(ctx: &PipelineContext) -> Result<(LoopSummary, String), String> {
     let cfg = parse_config(&ctx.type_config());
     let trigger = ctx
         .core
@@ -1009,10 +1070,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     };
     let result = run_stages(&run, &trigger).await;
     leases.release_folder(&session).await;
-    result.map(|()| PipelineOutcome::none())
+    result.map(|sum| (sum, run.report_path.clone()))
 }
 
-async fn run_stages(run: &Run<'_>, trigger: &str) -> Result<(), String> {
+async fn run_stages(run: &Run<'_>, trigger: &str) -> Result<LoopSummary, String> {
     let ctx = run.ctx;
     let cfg = &run.cfg;
     // A chained run was started by a run that has ended: nobody is there to
@@ -1150,6 +1211,7 @@ async fn run_stages(run: &Run<'_>, trigger: &str) -> Result<(), String> {
         saw_command: false,
         iteration: 0,
     };
+    ctx.emit_checklist(checklist(&state.plan.items, None));
     let looped = run_loop(run, &mut state, git, max_turns).await;
     if looped.is_err() {
         // What the loop had logged is kept on the step that failed.
@@ -1229,7 +1291,7 @@ async fn run_stages(run: &Run<'_>, trigger: &str) -> Result<(), String> {
         Err(e) => format!("README.md was not written — {e}"),
     };
     run.finish(DOCUMENT, &readme_note);
-    Ok(())
+    Ok(sum)
 }
 
 /// The README turn. It writes at the repository root, so it has no write root.
@@ -1377,6 +1439,7 @@ async fn run_loop(
             target.title,
             target.attempts + 1
         ));
+        ctx.emit_checklist(checklist(&state.plan.items, Some(&target.id)));
 
         // The tree as the turn finds it: a failed phase's work is still
         // uncommitted here, so a dirty tree after the turn proves nothing.

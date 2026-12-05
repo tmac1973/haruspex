@@ -6,8 +6,7 @@
 //! pushed and opened as a draft pull request.
 //!
 //! The Rust side of `pipeline.test.ts` in
-//! `src/lib/agent/jobs/types/github-requests/`. The type is still the
-//! window's (#1541), so these runs opt in with `set_allow_unported`.
+//! `src/lib/agent/jobs/types/github-requests/`.
 
 mod common;
 
@@ -328,7 +327,6 @@ fn github_settings(enabled: bool) -> Value {
 
 async fn setup(script: Vec<Reply>) -> Setup {
     let h = harness_with(script, Reply::Text("Nothing more.".into()), 0, |_| {}).await;
-    h.runner.set_allow_unported(true);
     let gh = Arc::new(FakeGitHub::default());
     h.core.tools.set_mcp_bridge(Arc::new(Bridge(gh.clone())));
     let git = Arc::new(FakeGit {

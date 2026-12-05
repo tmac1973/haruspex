@@ -386,6 +386,7 @@ impl JobRunner {
             run_id,
             status: "queued".into(),
             detail: None,
+            checklist: None,
         });
 
         let shared = self.shared.clone();
@@ -559,6 +560,7 @@ impl Shared {
             run_id,
             status: "running".into(),
             detail: None,
+            checklist: None,
         });
 
         let ctx = PipelineContext::new(
@@ -632,6 +634,7 @@ impl Shared {
             run_id,
             status: status.to_string(),
             detail: error.map(String::from),
+            checklist: None,
         });
     }
 }
