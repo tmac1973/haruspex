@@ -307,6 +307,15 @@ pub fn run() {
                     tools: None,
                 },
             ));
+            // Runs a previous session left queued or running (a hard close, a
+            // crash) can't go on: mark them interrupted, once, before this
+            // session's runner takes any. Not the window's job: a webview
+            // reload must not touch a run the core is still doing.
+            match core_facade.db.recover_orphan_runs() {
+                Ok(swept) if swept > 0 => log::info!("jobs: {swept} unfinished run(s) marked interrupted"),
+                Ok(_) => {}
+                Err(e) => log::warn!("jobs: unfinished runs not recovered: {e}"),
+            }
             let job_runner =
                 std::sync::Arc::new(haruspex_core::jobs::JobRunner::new(core_facade.clone()));
             let job_scheduler = std::sync::Arc::new(haruspex_core::jobs::JobScheduler::new(

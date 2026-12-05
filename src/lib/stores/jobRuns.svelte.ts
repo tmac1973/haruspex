@@ -1,4 +1,3 @@
-import { logDebug } from '#lib/debugLog.ts';
 import { dbMutate, dbQuery } from '#lib/stores/dbCall.ts';
 
 export type JobRunStatus =
@@ -177,20 +176,4 @@ export async function markRunFinished(
 		ctx: { runId }
 	});
 	void loadRunsForJob(jobId);
-}
-
-/**
- * Sweep run rows orphaned by the previous session — anything stuck at
- * 'queued' or 'running' becomes 'interrupted'. Called once at app startup
- * before any Jobs UI mounts so the user never sees a stale "running" row
- * left behind by a hard close or crash. Idempotent.
- */
-export async function recoverOrphanRuns(): Promise<number> {
-	const swept = await dbQuery<number>({
-		cmd: 'db_recover_orphan_runs',
-		onError: 'recoverOrphanRuns failed',
-		fallback: 0
-	});
-	if (swept > 0) logDebug('jobs', 'recoverOrphanRuns swept stale rows', { swept });
-	return swept;
 }
