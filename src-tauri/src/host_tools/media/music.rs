@@ -1426,6 +1426,66 @@ mod tests {
         assert_eq!(fake.posted.lock().unwrap().len(), 2);
     }
 
+    /// A job's song on a real server, then lengthened with a repaint:
+    /// `HARUSPEX_MUSIC_TOOLCHEST=http://host:3000 cargo test -- --ignored
+    /// live_job_song_extend` (`HARUSPEX_MUSIC_TOOLCHEST_MODEL` names the
+    /// instance). `HARUSPEX_LIVE_OUT` keeps both songs.
+    #[tokio::test]
+    #[ignore]
+    async fn live_job_song_extend() {
+        let var = |k: &str, or: &str| std::env::var(k).unwrap_or_else(|_| or.to_string());
+        let server = Server {
+            base_url: var("HARUSPEX_MUSIC_TOOLCHEST", "http://asmodean:3000"),
+            api_key: var("HARUSPEX_MUSIC_TOOLCHEST_KEY", ""),
+        };
+        let model = var("HARUSPEX_MUSIC_TOOLCHEST_MODEL", "ace-xl");
+        let db = Database::open_in_memory();
+        let cache = crate::test_util::temp_dir("live_job_song");
+        let cancel = CancellationToken::new();
+        let (_, tasks) = ready_instance_tasks(&server, &model).await.unwrap();
+        eprintln!("tasks {tasks:?}");
+        let first = SongRequest {
+            duration_sec: 30.0,
+            ..bed(None)
+        };
+        let started = std::time::Instant::now();
+        let (hash, said) = make_job_song(&server, &model, &first, (&db, &cache), &cancel, POLL)
+            .await
+            .unwrap();
+        eprintln!("song {hash} said {said:?} in {:?}", started.elapsed());
+        let (start, end, duration) =
+            haruspex_core::job_media::extend_fields(said.unwrap_or(30.0), 20.0, false);
+        let longer = SongRequest {
+            duration_sec: duration,
+            repaint: Some(haruspex_core::job_media::Repaint {
+                source_hash: hash.clone(),
+                source_name: "intro.mp3".into(),
+                start,
+                end,
+            }),
+            ..first.clone()
+        };
+        let started = std::time::Instant::now();
+        let (extended, said) =
+            make_job_song(&server, &model, &longer, (&db, &cache), &cancel, POLL)
+                .await
+                .unwrap();
+        eprintln!(
+            "extended {extended} said {said:?} in {:?}",
+            started.elapsed()
+        );
+        let out = var("HARUSPEX_LIVE_OUT", "");
+        if !out.is_empty() {
+            std::fs::create_dir_all(&out).unwrap();
+            for (name, h) in [("song", &hash), ("extended", &extended)] {
+                let bytes = crate::audio_cache::commands::read_bytes(&db, &cache, h).unwrap();
+                let to = std::path::Path::new(&out).join(format!("{name}-{}.mp3", &h[..12]));
+                std::fs::write(&to, bytes).unwrap();
+                eprintln!("kept {}", to.display());
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_song_is_queued_followed_and_handed_back_with_its_file() {
         let fake = Fake::default();
