@@ -500,7 +500,7 @@ pub fn parse_sequence_spec(json: &Value) -> Parsed {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{fox_spec, presenter_spec};
+    use super::super::test_specs::{fox_spec, presenter_spec};
     use super::*;
     use serde_json::json;
 

@@ -387,7 +387,7 @@ pub fn validate_sequence_spec(spec: &SequenceSpec, ctx: &ValidateContext) -> Val
 mod tests {
     use super::super::parse::parse_sequence_spec;
     use super::super::spec::{GeneratedSection, Narration};
-    use super::super::testing::{fox_spec, ltx, presenter_spec, s2v_10s, LTX_CAPS, S2V_CAPS};
+    use super::super::test_specs::{fox_spec, ltx, presenter_spec, s2v_10s, LTX_CAPS, S2V_CAPS};
     use super::*;
 
     fn words(w: &[&str]) -> Vec<String> {
