@@ -1914,4 +1914,62 @@ mod tests {
         );
         assert_eq!(graph["empty"]["inputs"]["length"], 49);
     }
+
+    /// One second of clip on a real ComfyUI, at the family's default size:
+    /// `HARUSPEX_VIDEO_COMFY=http://host:8188 cargo test -- --ignored
+    /// live_comfy_clip` (`HARUSPEX_VIDEO_COMFY_MODEL` names the diffusion
+    /// file; Wan 2.2 TI2V 5B by default). `HARUSPEX_LIVE_OUT` keeps the clip.
+    #[tokio::test]
+    #[ignore]
+    async fn live_comfy_clip() {
+        let var = |k: &str, or: &str| std::env::var(k).unwrap_or_else(|_| or.to_string());
+        let base = var("HARUSPEX_VIDEO_COMFY", "http://asmodean:8188");
+        let model = var("HARUSPEX_VIDEO_COMFY_MODEL", TI2V);
+        let live = entry("live", &base, &model);
+        let mut c = caches();
+        c.env.poll = super::super::video::POLL;
+        let cancel = CancellationToken::new();
+        let caps = capabilities(&live, &c.env, &cancel).await.unwrap();
+        let fit = haruspex_core::job_video::fit_clip(
+            &caps.limits,
+            &model,
+            Some(1.0),
+            false,
+            caps.frame_step,
+        );
+        let req = VideoRequest {
+            title: "Live".into(),
+            prompt: "a red fox trots through fresh snow, side view".into(),
+            width: fit.width,
+            height: fit.height,
+            frames: fit.frames,
+            fps: fit.fps,
+            seed: 7,
+            ..VideoRequest::default()
+        };
+        let last = Mutex::new(String::new());
+        let on = |u: VideoUpdate| {
+            let line = format!("{u:?}");
+            let mut last = last.lock().unwrap();
+            if *last != line {
+                eprintln!("{line}");
+                *last = line;
+            }
+        };
+        let started = std::time::Instant::now();
+        let (made, _) = generate(&live, &req, run_with(&c.owner, &on, &cancel, &c.env))
+            .await
+            .unwrap();
+        eprintln!("{made:?} in {:?}", started.elapsed());
+        if let Ok(out) = std::env::var("HARUSPEX_LIVE_OUT") {
+            std::fs::create_dir_all(&out).unwrap();
+            for file in std::fs::read_dir(&c.env.audio_dir).unwrap().flatten() {
+                if file.file_name().to_string_lossy().starts_with(&made.hash) {
+                    let to = std::path::Path::new(&out).join(file.file_name());
+                    std::fs::copy(file.path(), &to).unwrap();
+                    eprintln!("kept {}", to.display());
+                }
+            }
+        }
+    }
 }
