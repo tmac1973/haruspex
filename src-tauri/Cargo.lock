@@ -3129,6 +3129,7 @@ dependencies = [
  "globset",
  "grep",
  "ignore",
+ "image",
  "ipnet",
  "libc",
  "log",

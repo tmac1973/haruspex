@@ -235,14 +235,14 @@ fn png_of(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
 }
 
 /// The canvas and mask for `edit_image`'s `area` or `extend`
-/// (`image_gen::mask`), kept in the cache so the edit sends them by hash.
+/// (`image_ops::mask`), kept in the cache so the edit sends them by hash.
 #[tauri::command]
 pub async fn image_mask_prepare(
     app: AppHandle,
     db: State<'_, Database>,
     source: MaskSource,
-    area: Option<crate::image_gen::mask::MaskArea>,
-    extend: Option<crate::image_gen::mask::MaskExtend>,
+    area: Option<haruspex_core::image_ops::mask::MaskArea>,
+    extend: Option<haruspex_core::image_ops::mask::MaskExtend>,
     conversation_id: Option<String>,
 ) -> Result<PreparedEdit, String> {
     let dir = cache_dir(&app)?;
@@ -252,8 +252,8 @@ pub async fn image_mask_prepare(
         (None, None) => return Err("No picture was given.".into()),
     };
     let (canvas, mask) = tokio::task::spawn_blocking(move || {
-        let src = crate::image_gen::png::decode_rgba(&bytes, "picture")?;
-        let p = crate::image_gen::mask::prepare(&src, area, extend)?;
+        let src = haruspex_core::image_ops::png::decode_rgba(&bytes, "picture")?;
+        let p = haruspex_core::image_ops::mask::prepare(&src, area, extend)?;
         let (w, h) = p.canvas.dimensions();
         Ok::<_, String>((
             (png_of(&image::DynamicImage::ImageRgba8(p.canvas))?, w, h),
@@ -283,7 +283,7 @@ pub async fn image_mask_prepare(
     })
 }
 
-/// How much an edit changed where its mask allows (`image_gen::mask::masked_change`),
+/// How much an edit changed where its mask allows (`image_ops::mask::masked_change`),
 /// 0–255: the backend's picture as the raw body, the cached canvas and mask
 /// named by `x-canvas-hash` and `x-mask-hash`.
 #[tauri::command]
@@ -304,8 +304,8 @@ pub async fn image_mask_change(
     );
     let edited = edited.clone();
     tokio::task::spawn_blocking(move || {
-        let load = crate::image_gen::png::decode;
-        Ok(crate::image_gen::mask::masked_change(
+        let load = haruspex_core::image_ops::png::decode;
+        Ok(haruspex_core::image_ops::mask::masked_change(
             &load(&canvas, "canvas")?.to_rgba8(),
             &load(&edited, "edited picture")?.to_rgba8(),
             &load(&mask, "mask")?.to_luma8(),
@@ -337,8 +337,8 @@ pub async fn image_mask_finish(
     );
     let edited = edited.clone();
     let png = tokio::task::spawn_blocking(move || {
-        let load = crate::image_gen::png::decode;
-        let out = crate::image_gen::mask::composite(
+        let load = haruspex_core::image_ops::png::decode;
+        let out = haruspex_core::image_ops::mask::composite(
             &load(&canvas, "canvas")?.to_rgba8(),
             &load(&edited, "edited picture")?.to_rgba8(),
             &load(&mask, "mask")?.to_luma8(),
@@ -357,7 +357,7 @@ fn header<'a>(request: &'a tauri::ipc::Request<'_>, name: &str) -> Option<&'a st
 /// Finish an upscale and keep it: the engine's result arrives as the raw body
 /// (it can be 20 MB or more, too much for a JSON number array), resized to
 /// `x-width`×`x-height` with the alpha of the cached source `x-source-hash` put
-/// back ([`crate::image_gen::upscale::finish_upscale`]), stored as a generated
+/// back ([`haruspex_core::image_ops::upscale::finish_upscale`]), stored as a generated
 /// picture and linked to `x-conversation-id` when there is one.
 #[tauri::command]
 pub async fn image_store_upscaled(
@@ -380,7 +380,7 @@ pub async fn image_store_upscaled(
     let source = read_cached(&db, &dir, hash)?;
     let upscaled = upscaled.clone();
     let finished = tokio::task::spawn_blocking(move || {
-        crate::image_gen::upscale::finish_upscale(&upscaled, &source, width, height)
+        haruspex_core::image_ops::upscale::finish_upscale(&upscaled, &source, width, height)
     })
     .await
     .map_err(|e| format!("The upscale could not be finished: {e}"))??;
@@ -512,7 +512,7 @@ pub async fn image_read_rgb(
 ) -> Result<tauri::ipc::Response, String> {
     let bytes = read_cached(&db, &cache_dir(&app)?, &hash)?;
     {
-        use crate::image_gen::png;
+        use haruspex_core::image_ops::png;
         let what = "picture to upscale";
         png::encode_rgb(&png::decode(&bytes, what)?.to_rgb8(), what)
     }

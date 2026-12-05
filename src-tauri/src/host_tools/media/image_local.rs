@@ -279,7 +279,7 @@ mod tests {
     }
 
     fn png() -> Vec<u8> {
-        crate::image_gen::commands::image_clear_canvas(8, 8).unwrap()
+        haruspex_core::image_ops::ops::image_clear_canvas(8, 8).unwrap()
     }
 
     fn picture_reply() -> String {

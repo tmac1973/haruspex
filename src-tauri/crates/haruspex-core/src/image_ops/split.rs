@@ -558,7 +558,7 @@ mod tests {
 #[cfg(test)]
 mod fixtures {
     use super::*;
-    use crate::image_gen::normalize::harden_alpha;
+    use crate::image_ops::normalize::harden_alpha;
 
     fn load(bytes: &[u8]) -> RgbaImage {
         let mut img = image::load_from_memory(bytes).unwrap().to_rgba8();
@@ -569,7 +569,7 @@ mod fixtures {
     #[test]
     fn a_ming_sheet_that_came_out_right_cuts_into_its_nine_sprites() {
         let img = load(include_bytes!(
-            "../../tests/fixtures/image_gen/ming_sheet_items.png"
+            "../../tests/fixtures/image_ops/ming_sheet_items.png"
         ));
         let pieces = split_sheet(&img, SplitOptions::default());
         assert_eq!(pieces.len(), 9);
@@ -588,7 +588,7 @@ mod fixtures {
         // so the cut reports seven pieces, one of them four sprites tall, and
         // the caller sees a merge rather than a guess.
         let img = load(include_bytes!(
-            "../../tests/fixtures/image_gen/ming_sheet_topdown_touching.png"
+            "../../tests/fixtures/image_ops/ming_sheet_topdown_touching.png"
         ));
         let pieces = split_sheet(&img, SplitOptions::default());
         assert_eq!(pieces.len(), 7);

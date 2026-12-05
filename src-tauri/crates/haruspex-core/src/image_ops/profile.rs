@@ -166,7 +166,7 @@ pub struct NormalizeProfile {
     /// Generation happens at `target_size * upscale`; the downscale factor is
     /// exactly this number. See [`effective_upscale`] for the clamp.
     pub upscale: u32,
-    /// How many colours [`crate::image_gen::palette::extract_palette`] returns.
+    /// How many colours [`crate::image_ops::palette::extract_palette`] returns.
     pub palette_size: u32,
     /// Empty until the style anchor fills it. Packed `0xRRGGBBAA`.
     pub palette: Vec<u32>,

@@ -436,7 +436,7 @@ pub(super) fn start_for(
             None,
         )),
         Family::Ming => {
-            let canvas = crate::image_gen::commands::image_clear_canvas(args.width, args.height)?;
+            let canvas = haruspex_core::image_ops::ops::image_clear_canvas(args.width, args.height)?;
             Ok((
                 format!("RGBA, 4-channel, transparent background. {}", args.prompt),
                 Some(base64::engine::general_purpose::STANDARD.encode(canvas)),
@@ -632,7 +632,7 @@ fn random_seed() -> u64 {
 /// What the picture shows that the server's "done" does not (`resultNotes`):
 /// a blank frame, or a transparent request with no alpha.
 pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
-    let Ok(check) = crate::image_gen::commands::image_result_check(bytes.to_vec()) else {
+    let Ok(check) = haruspex_core::image_ops::ops::image_result_check(bytes.to_vec()) else {
         return Vec::new();
     };
     let mut seen = Vec::new();

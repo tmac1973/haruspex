@@ -420,11 +420,11 @@ pub async fn draw_on(
         .decode(picture.split_once(',').map_or(picture.as_str(), |(_, d)| d))
         .map_err(|e| Miss::stop(format!("OpenRouter's picture could not be read: {e}")))?;
     // Every backend returns a PNG of the size asked for.
-    let bytes = crate::image_gen::commands::image_fit_cover(raw, args.width, args.height)
+    let bytes = haruspex_core::image_ops::ops::image_fit_cover(raw, args.width, args.height)
         .map_err(|e| Miss::stop(format!("OpenRouter's picture could not be read: {e}")))?;
 
     let lost = transparent
-        && crate::image_gen::commands::image_transparent_fraction(bytes.clone())
+        && haruspex_core::image_ops::ops::image_transparent_fraction(bytes.clone())
             .is_ok_and(|f| f == 0.0);
     // `seen_notes` would also say "no part of it is transparent": the
     // backend's own sentence says it better.
@@ -451,7 +451,7 @@ mod tests {
 
     fn png(width: u32, height: u32) -> String {
         base64::engine::general_purpose::STANDARD
-            .encode(crate::image_gen::commands::image_clear_canvas(width, height).unwrap())
+            .encode(haruspex_core::image_ops::ops::image_clear_canvas(width, height).unwrap())
     }
 
     fn model_list() -> Value {

@@ -303,7 +303,7 @@ function groundLines(palette: number[], tone?: SpriteTone): string[] {
 
 /**
  * The recipe stage: one recipe per texture, from a fixed vocabulary of layers
- * that all wrap at the tile edge (`src-tauri/src/image_gen/texture/`).
+ * that all wrap at the tile edge (`src-tauri/crates/haruspex-core/src/image_ops/texture/`).
  *
  * The palette is the sprites', from the anchor, and it is named so the ground
  * stays clear of it. It used to be offered for the ground to use ("prefer

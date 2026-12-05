@@ -20,6 +20,7 @@ pub mod guide;
 pub mod hash_util;
 pub mod host_util;
 pub mod http_api;
+pub mod image_ops;
 pub mod inference;
 pub mod inference_queue;
 pub mod job_worktree;

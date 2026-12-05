@@ -1,5 +1,5 @@
 /**
- * Textures drawn by code from a recipe (`src-tauri/src/image_gen/texture/`),
+ * Textures drawn by code from a recipe (`src-tauri/crates/haruspex-core/src/image_ops/texture/`),
  * and the transition sets drawn from them: the asset job and `make_asset`
  * both draw through here.
  */

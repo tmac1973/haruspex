@@ -530,7 +530,7 @@ mod tests {
     fn record_prototype_pixels() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/src/image_gen/texture/fixtures/prototype-pixels.json"
+            "/src/image_ops/texture/fixtures/prototype-pixels.json"
         );
         let text = serde_json::to_string_pretty(&prototype_hashes()).unwrap();
         std::fs::write(path, text + "\n").unwrap();

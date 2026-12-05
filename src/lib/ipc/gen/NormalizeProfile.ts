@@ -17,7 +17,7 @@ target_size: number,
  */
 upscale: number, 
 /**
- * How many colours [`crate::image_gen::palette::extract_palette`] returns.
+ * How many colours [`crate::image_ops::palette::extract_palette`] returns.
  */
 palette_size: number, 
 /**
