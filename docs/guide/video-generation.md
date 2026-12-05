@@ -24,7 +24,7 @@ A ComfyUI entry lists the four models Haruspex can run there, with their licence
 - **Wan 2.2 S2V**: a person in a picture says some speech, 16 fps, up to 4.8 s. Apache 2.0.
 - **LTX-2.3**: from a prompt or a picture, with its own sound. Its licence allows commercial use only below a revenue threshold, so you're asked before it downloads.
 
-Install downloads into ComfyUI on this computer, goes through ComfyUI-Manager elsewhere, or lists the files to copy by hand. ComfyUI 0.39 or later has every node these need.
+Install downloads into ComfyUI here, goes through ComfyUI-Manager elsewhere, or lists the files to copy by hand. ComfyUI 0.39 or later has every node these need.
 
 On llama-toolchest, add models in llama-toolchest. A stopped instance starts when Haruspex first uses it.
 
@@ -44,7 +44,7 @@ To keep a character, product or style the same across clips, give up to three re
 
 A clip takes minutes, so it runs in the background. It gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the assistant places it in the conversation, where it plays; **Save as…** under the player saves a copy. The card and the result name the backend that made it. With a working folder set, ask "save it as fox.webm" to save it there, then or later.
 
-If Haruspex closes first, the clip is picked up when it reopens, if the server still has the job.
+If Haruspex closes first, the clip is picked up when it reopens, if the server still has the job. With the window closed, clips are still made, and the turn waits for each (see the `tray` page).
 
 ## Make someone speak
 
@@ -62,16 +62,16 @@ LTX-2.3 and speaking clips have sound; Wan clips are silent. The assistant says 
 
 ## How long a clip can be
 
-The model's own size and length are used unless you ask otherwise. The assistant knows each model's longest clip, also shown on its row in Settings → Video generation; a longer request is cut to fit, with a note. A video-sequence job plans its clips to that length. On llama-toolchest the limit is what each instance was measured for; measure it larger on its Server page for longer clips.
+The model's own size and length are used unless you ask. The assistant knows each model's longest clip, also shown on its row in Settings → Video generation; a longer request is cut to fit, with a note. A video-sequence job plans its clips to that length. On llama-toolchest the limit is what each instance was measured for; measure it larger on its Server page for longer clips.
 
 ## Where clips are kept
 
-Haruspex downloads each clip and keeps its own copy beside your songs. A clip that belongs to a chat or a Code session stays until you delete that chat or session. Settings → Music generation → **Clear unused audio** clears unused clips too.
+Haruspex keeps its own copy of each clip beside your songs. A clip that belongs to a chat or a Code session stays until you delete that chat or session. Settings → Music generation → **Clear unused audio** clears unused clips too.
 
 ## What it doesn't do
 
 - The bundled image engine makes no video.
 - It doesn't run your own ComfyUI video workflows.
 - It can't change a clip once made, or add sound to a silent one.
-- Clips are WebM, or MP4 from OpenRouter; to edit one with your footage, see the `video-editing` page.
+- Clips are WebM, or MP4 from OpenRouter.
 - The Shell assistant and scheduled jobs don't make clips.

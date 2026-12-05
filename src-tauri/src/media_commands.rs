@@ -217,24 +217,31 @@ pub async fn audio_cache_import(
     code_session_id: Option<String>,
     overrides: BinaryOverrides,
 ) -> Result<StoredAudio, String> {
-    let file = resolve_in_workdir(Path::new(&working_dir), &path)?;
+    let dir = cache_dir(&app)?;
+    let owner = (conversation_id.as_deref(), code_session_id.as_deref());
+    import_audio_in(&db, &dir, &working_dir, &path, owner, &overrides).await
+}
+
+/// [`audio_cache_import`] with the cache passed in, for a caller in Rust.
+pub(crate) async fn import_audio_in(
+    db: &Database,
+    dir: &Path,
+    working_dir: &str,
+    path: &str,
+    (conversation_id, code_session_id): (Option<&str>, Option<&str>),
+    overrides: &BinaryOverrides,
+) -> Result<StoredAudio, String> {
+    let file = resolve_in_workdir(Path::new(working_dir), path)?;
     if !file.is_file() {
         return Err(format!(
             "No file named {} in the working folder.",
             path.trim()
         ));
     }
-    let dir = cache_dir(&app)?;
     if dropped_mime(&file).is_some() {
-        return store_dropped(
-            &db,
-            &dir,
-            &file,
-            conversation_id.as_deref(),
-            code_session_id.as_deref(),
-        );
+        return store_dropped(db, dir, &file, conversation_id, code_session_id);
     }
-    let found = binaries::resolve(&overrides).await;
+    let found = binaries::resolve(overrides).await;
     let ffmpeg = found.require(Tool::Ffmpeg)?;
     let temp = dir.join(temp_name());
     let mut cmd = tokio::process::Command::new(ffmpeg);
@@ -254,14 +261,14 @@ pub async fn audio_cache_import(
         return Err(format!("{} has no sound Haruspex can read.", path.trim()));
     }
     store_file(
-        &db,
-        &dir,
+        db,
+        dir,
         &temp,
         "audio/wav",
         None,
         None,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
+        conversation_id,
+        code_session_id,
     )
     .await
 }

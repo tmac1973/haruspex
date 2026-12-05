@@ -902,6 +902,24 @@ fn cached_clip(app: &tauri::AppHandle, hash: &str) -> Result<std::path::PathBuf,
         .map_err(|_| "That clip is no longer in the cache.".to_string())
 }
 
+/// A cached clip's type and file in the cache in `dir`, by hash.
+fn cached_clip_in(
+    db: &crate::db::Database,
+    dir: &Path,
+    hash: &str,
+) -> Result<(String, std::path::PathBuf), String> {
+    let gone = || "That clip is no longer in the cache.".to_string();
+    if !crate::blob_cache::is_valid_hash(hash) {
+        return Err("That is not a generated clip's hash.".into());
+    }
+    let row = db.audio_by_hash(hash).ok().flatten().ok_or_else(gone)?;
+    let path = crate::audio_cache::audio_path(dir, hash);
+    if !path.is_file() {
+        return Err(gone());
+    }
+    Ok((row.mime, path))
+}
+
 /// Run ffmpeg to the end, or say why it failed.
 async fn ffmpeg_run(ffmpeg: &str, args: &[std::ffi::OsString], what: &str) -> Result<(), String> {
     let mut all = vec![std::ffi::OsString::from("-y")];
@@ -951,14 +969,35 @@ pub async fn video_mux_audio(
     code_session_id: Option<String>,
     overrides: BinaryOverrides,
 ) -> Result<crate::audio_cache::commands::StoredAudio, String> {
-    let video = cached_clip(&app, &video_hash)?;
-    let audio = cached_clip(&app, &audio_hash)?;
-    let (mime, _) = crate::audio_cache::protocol::locate(&app, &video_hash)
-        .map_err(|_| "That clip is no longer in the cache.".to_string())?;
-    let webm = mime != "video/mp4";
-    let found = binaries::resolve(&overrides).await;
-    let ffmpeg = found.require(Tool::Ffmpeg)?;
     let dir = crate::audio_cache::cache_dir(&app)?;
+    let owner = (conversation_id.as_deref(), code_session_id.as_deref());
+    mux_audio_in(
+        &db,
+        &dir,
+        &video_hash,
+        &audio_hash,
+        title,
+        owner,
+        &overrides,
+    )
+    .await
+}
+
+/// [`video_mux_audio`] with the cache passed in, for a caller in Rust.
+pub(crate) async fn mux_audio_in(
+    db: &crate::db::Database,
+    dir: &Path,
+    video_hash: &str,
+    audio_hash: &str,
+    title: Option<String>,
+    (conversation_id, code_session_id): (Option<&str>, Option<&str>),
+    overrides: &BinaryOverrides,
+) -> Result<crate::audio_cache::commands::StoredAudio, String> {
+    let (mime, video) = cached_clip_in(db, dir, video_hash)?;
+    let (_, audio) = cached_clip_in(db, dir, audio_hash)?;
+    let webm = mime != "video/mp4";
+    let found = binaries::resolve(overrides).await;
+    let ffmpeg = found.require(Tool::Ffmpeg)?;
     let temp = dir.join(crate::audio_cache::commands::temp_name());
     if let Err(e) = ffmpeg_run(
         ffmpeg,
@@ -971,14 +1010,14 @@ pub async fn video_mux_audio(
         return Err(e);
     }
     crate::audio_cache::commands::store_file(
-        &db,
-        &dir,
+        db,
+        dir,
         &temp,
         if webm { "video/webm" } else { "video/mp4" },
         title,
         None,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
+        conversation_id,
+        code_session_id,
     )
     .await
 }
@@ -1034,24 +1073,37 @@ pub async fn video_cache_webm(
     code_session_id: Option<String>,
     overrides: BinaryOverrides,
 ) -> Result<crate::audio_cache::commands::StoredAudio, String> {
-    let clip = cached_clip(&app, &hash)?;
-    let found = binaries::resolve(&overrides).await;
-    let ffmpeg = found.require(Tool::Ffmpeg)?;
     let dir = crate::audio_cache::cache_dir(&app)?;
+    let owner = (conversation_id.as_deref(), code_session_id.as_deref());
+    cache_webm_in(&db, &dir, &hash, title, owner, &overrides).await
+}
+
+/// [`video_cache_webm`] with the cache passed in, for a caller in Rust.
+pub(crate) async fn cache_webm_in(
+    db: &crate::db::Database,
+    dir: &Path,
+    hash: &str,
+    title: Option<String>,
+    (conversation_id, code_session_id): (Option<&str>, Option<&str>),
+    overrides: &BinaryOverrides,
+) -> Result<crate::audio_cache::commands::StoredAudio, String> {
+    let (_, clip) = cached_clip_in(db, dir, hash)?;
+    let found = binaries::resolve(overrides).await;
+    let ffmpeg = found.require(Tool::Ffmpeg)?;
     let temp = dir.join(crate::audio_cache::commands::temp_name());
     if let Err(e) = ffmpeg_run(ffmpeg, &webm_args(&clip, &temp), "Converting the clip").await {
         let _ = std::fs::remove_file(&temp);
         return Err(e);
     }
     crate::audio_cache::commands::store_file(
-        &db,
-        &dir,
+        db,
+        dir,
         &temp,
         "video/webm",
         title,
         None,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
+        conversation_id,
+        code_session_id,
     )
     .await
 }
@@ -1265,6 +1317,19 @@ pub async fn video_probe_cached(
     let ffprobe = found.require(Tool::Ffprobe)?.to_string();
     let file = cached_clip(&app, &hash)?;
     probe::probe_file(&ffprobe, &file, hash).await
+}
+
+/// [`video_probe_cached`] with the cache passed in, for a caller in Rust.
+pub(crate) async fn probe_cached_in(
+    db: &crate::db::Database,
+    dir: &Path,
+    hash: &str,
+    overrides: &BinaryOverrides,
+) -> Result<probe::ClipInfo, String> {
+    let (_, file) = cached_clip_in(db, dir, hash)?;
+    let found = binaries::resolve(overrides).await;
+    let ffprobe = found.require(Tool::Ffprobe)?.to_string();
+    probe::probe_file(&ffprobe, &file, hash.to_string()).await
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]

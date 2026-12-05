@@ -99,7 +99,7 @@ pub struct MusicArgs {
 }
 
 /// A title from the caption: its first five words, each capitalised.
-fn title_from(text: &str) -> String {
+pub(super) fn title_from(text: &str) -> String {
     text.replace(['[', ']', '(', ')'], "")
         .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
         .filter(|word| !word.is_empty())

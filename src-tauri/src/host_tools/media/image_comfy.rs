@@ -35,7 +35,7 @@ const HTTP_TIMEOUT_MS: u64 = 120_000;
 const GENERATION_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// One call to the server, with its key.
-fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
+pub(super) fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
     ComfyCall {
         base_url: server.base_url.clone(),
         api_key: server.api_key.clone(),
@@ -132,7 +132,7 @@ async fn ready(entry: &Entry, server: &Server) -> Result<Vec<Template>, Miss> {
 
 /// The prompt ids the server is running and has waiting, or `None` when it
 /// can't say (`queueState`).
-async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> {
+pub(super) async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> {
     let q = crate::comfy::comfy_json(call(server, "GET", "/queue", None))
         .await
         .ok()?;
@@ -150,7 +150,7 @@ async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> {
 /// Stop our prompt and nothing else (`cancelPrompt`): off the queue while it
 /// waits, interrupted by its id while it runs, untouched when the queue can't
 /// be read. Best effort: the run is ending either way.
-async fn cancel_prompt(server: &Server, prompt_id: &str) {
+pub(super) async fn cancel_prompt(server: &Server, prompt_id: &str) {
     let Some((running, pending)) = queue_state(server).await else {
         return;
     };
@@ -165,7 +165,7 @@ async fn cancel_prompt(server: &Server, prompt_id: &str) {
 }
 
 /// `/view` for one saved file (`viewPath`).
-fn view_path(file: &OutputImage) -> String {
+pub(super) fn view_path(file: &OutputImage) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("filename", &file.filename)
         .append_pair("subfolder", &file.subfolder)
