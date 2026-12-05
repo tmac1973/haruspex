@@ -10,8 +10,12 @@
 //! `applyFieldMap`), and the readers for ComfyUI's answers (`rejectionMessage`,
 //! `history` and `throwIfFailed`).
 //!
-//! Only drawing is here. The edit workflows are left out, so nothing can pick
-//! one for a drawing; inpaint, upscale and resume stay in the window.
+//! Drawing and plain edits are here. An edit workflow is chosen only for an
+//! edit ([`select_edit_template`]) and a drawing never gets one
+//! ([`select_template`]); how many pictures each family combines is
+//! [`max_edit_images`], and whether the server has the nodes an edit needs is
+//! [`server_edits`] (`editsByServer`). Masked edits, inpaint, upscale and
+//! resume stay in the window.
 //!
 //! A field map is kept as JSON, as the window keeps it, so a user's own map
 //! (Settings → Image generation → Custom workflow) is read and checked by the
@@ -480,7 +484,7 @@ const QWEN_EDIT_SAMPLER: Sampler = Sampler {
 const CUSTOM_SAMPLER: Sampler = SD_SAMPLER;
 
 /// One workflow and the field map that says where a request's values go
-/// (`WorkflowTemplate`), for drawing.
+/// (`WorkflowTemplate`), for drawing or editing.
 #[derive(Clone, Debug)]
 pub struct Template {
     id: String,
@@ -489,6 +493,9 @@ pub struct Template {
     map: Value,
     transparent: bool,
     seamless: bool,
+    /// Changes the request's pictures rather than drawing from nothing
+    /// (`supports.edit`). Only ever chosen for an edit.
+    edit: bool,
     default_sampler: Sampler,
     /// Applied to the prompt when this template serves a transparent request.
     wrap_prompt: Option<fn(&str) -> String>,
@@ -503,6 +510,9 @@ impl Template {
     }
     pub fn supports_seamless(&self) -> bool {
         self.seamless
+    }
+    pub fn supports_edit(&self) -> bool {
+        self.edit
     }
     /// What it samples with when a request names nothing (`defaultSampler`).
     pub fn default_sampler(&self) -> SamplerSettings {
@@ -739,6 +749,22 @@ fn qwen_edit_bindings() -> Vec<(&'static str, Value)> {
     ]
 }
 
+/// Editing with Qwen-Image-2.1's own text encoder (`editBindings`): the
+/// drawing bindings without a size, which is the first picture's at
+/// `resolution`, and the pictures on the encoder's `images` slots.
+fn qwen21_edit_bindings(base: Vec<(&'static str, Value)>) -> Value {
+    let mut kept: Vec<(&'static str, Value)> = base
+        .into_iter()
+        .filter(|(k, _)| *k != "width" && *k != "height")
+        .collect();
+    kept.push((
+        "editImages",
+        json!({ "kind": "editImages", "node": "4", "prefix": "images.image_" }),
+    ));
+    kept.push(("resolution", at("4", "resolution")));
+    field_map(kept)
+}
+
 /// `base` with `more` added.
 fn with(mut base: Vec<(&'static str, Value)>, more: Vec<(&'static str, Value)>) -> Value {
     base.extend(more);
@@ -765,8 +791,16 @@ const KLEIN: &str =
     include_str!("../../../../src/lib/image/comfyui/templates/flux2_klein_t2i.json");
 const QWEN_EDIT_DRAW: &str =
     include_str!("../../../../src/lib/image/comfyui/templates/qwen_edit_2511_t2i.json");
+const QWEN21_EDIT: &str =
+    include_str!("../../../../src/lib/image/comfyui/templates/qwen21_edit.json");
+const QWEN21_TURBO_EDIT: &str =
+    include_str!("../../../../src/lib/image/comfyui/templates/qwen21_turbo_edit.json");
+const KLEIN_EDIT: &str =
+    include_str!("../../../../src/lib/image/comfyui/templates/flux2_klein_edit.json");
+const QWEN_EDIT: &str =
+    include_str!("../../../../src/lib/image/comfyui/templates/qwen_edit_2511_edit.json");
 
-/// Every bundled drawing workflow (`TEMPLATES` without the edit ones).
+/// Every bundled workflow (`TEMPLATES`): the drawing ones, then the edit ones.
 fn bundled() -> &'static [Template] {
     static ALL: OnceLock<Vec<Template>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -783,8 +817,16 @@ fn bundled() -> &'static [Template] {
             map,
             transparent,
             seamless,
+            edit: false,
             default_sampler,
             wrap_prompt,
+        };
+        // Neither alpha nor tiling, and sized from the first picture.
+        let e = |id: &str, family: Family, src: &str, map: Value, default_sampler: Sampler| {
+            Template {
+                edit: true,
+                ..t(id, family, src, map, (false, false), default_sampler, None)
+            }
         };
         vec![
             t(
@@ -927,12 +969,52 @@ fn bundled() -> &'static [Template] {
                 QWEN_EDIT_SAMPLER,
                 None,
             ),
+            e(
+                "qwen21_edit",
+                Family::Qwen21,
+                QWEN21_EDIT,
+                qwen21_edit_bindings(qwen21_bindings()),
+                QWEN21_SAMPLER,
+            ),
+            e(
+                "qwen21_turbo_edit",
+                Family::Qwen21Turbo,
+                QWEN21_TURBO_EDIT,
+                qwen21_edit_bindings(qwen21_turbo_bindings()),
+                QWEN21_TURBO_SAMPLER,
+            ),
+            e(
+                "flux2_klein_edit",
+                Family::Flux2Klein,
+                KLEIN_EDIT,
+                with(
+                    klein_bindings(),
+                    vec![(
+                        "referenceLatents",
+                        json!({ "kind": "referenceLatents", "guider": "11", "vae": "3", "size": "14" }),
+                    )],
+                ),
+                KLEIN_SAMPLER,
+            ),
+            // The first picture goes through `FluxKontextImageScale`, which sizes it.
+            e(
+                "qwen_edit_2511_edit",
+                Family::QwenEdit2511,
+                QWEN_EDIT,
+                with(
+                    qwen_edit_bindings(),
+                    vec![(
+                        "editImages",
+                        json!({ "kind": "editImages", "node": ["4", "5"], "prefix": "image", "firstThrough": "6" }),
+                    )],
+                ),
+                QWEN_EDIT_SAMPLER,
+            ),
         ]
     })
 }
 
-/// The bundled templates for drawing with `family` (`templatesFor`, without
-/// the edit workflows).
+/// The bundled templates for `family` (`templatesFor`), edit ones included.
 pub fn templates_for(family: Family) -> Vec<Template> {
     bundled()
         .iter()
@@ -965,6 +1047,8 @@ pub fn custom_template(
         map,
         transparent: false,
         seamless: true,
+        // The window's custom template leaves `supports.edit` unset.
+        edit: false,
         default_sampler: CUSTOM_SAMPLER,
         wrap_prompt: None,
     })
@@ -972,22 +1056,66 @@ pub fn custom_template(
 
 /// The template for a drawing (`selectTemplate`, then `templateFor`'s
 /// fallback to the first). Exact first; then keep transparency and drop
-/// seamless; then opaque. Never an edit workflow: there are none here.
+/// seamless; then opaque. Never an edit workflow: an edit and a drawing
+/// never stand in for each other.
 pub fn select_template(
     templates: &[Template],
     transparent: bool,
     seamless: bool,
 ) -> Option<&Template> {
-    let find = |t: bool, s: bool| {
-        templates
-            .iter()
-            .find(|x| x.transparent == t && x.seamless == s)
-    };
+    let drawing = || templates.iter().filter(|x| !x.edit);
+    let find = |t: bool, s: bool| drawing().find(|x| x.transparent == t && x.seamless == s);
     find(transparent, seamless)
         .or_else(|| find(transparent, false))
         .or_else(|| find(false, seamless))
         .or_else(|| find(false, false))
-        .or_else(|| templates.first())
+        .or_else(|| drawing().next())
+}
+
+/// The template for an edit (`selectTemplate` with `edit`): the family's
+/// first edit workflow, or none when it has none.
+pub fn select_edit_template(templates: &[Template]) -> Option<&Template> {
+    templates.iter().find(|t| t.edit)
+}
+
+/// Pictures one edit combines, by family (`MAX_EDIT_IMAGES`): Qwen-Image-2.1's
+/// encoder takes up to 16, and three is where it still keeps them apart;
+/// klein is made for four. One for a family the window has no number for.
+pub fn max_edit_images(family: Family) -> u32 {
+    match family {
+        Family::Qwen21 | Family::Qwen21Turbo | Family::QwenEdit2511 => 3,
+        Family::Flux2Klein => 4,
+        Family::Sd | Family::Ming => 1,
+    }
+}
+
+/// Whether the server can run `family`'s edit workflow (`serverEdits`).
+/// Qwen-Image-2.1: ComfyUI added its encoder's `images` input (and `vae`)
+/// after the node itself, so an older build draws with it but can't edit.
+/// klein: `ReferenceLatent`. 2511: its encoder. A server that won't say
+/// can't. Asked on every edit, where the window remembers it per server.
+pub async fn server_edits(lister: &dyn ComfyLister, family: Family) -> bool {
+    let class = match family {
+        Family::Flux2Klein => "ReferenceLatent",
+        Family::QwenEdit2511 => "TextEncodeQwenImageEditPlus",
+        Family::Qwen21 | Family::Qwen21Turbo => "TextEncodeQwenImage21",
+        Family::Sd | Family::Ming => return false,
+    };
+    let Ok(info) = lister.get(&format!("/object_info/{class}")).await else {
+        return false;
+    };
+    let Some(node) = info.get(class).filter(|n| n.is_object()) else {
+        return false;
+    };
+    if class != "TextEncodeQwenImage21" {
+        return true;
+    }
+    let has = |input: &str| {
+        ["required", "optional"]
+            .iter()
+            .any(|group| node["input"][*group].get(input).is_some())
+    };
+    has("images") && has("vae")
 }
 
 /// Whether `template` needs companion files: a DiT family whose map binds a
@@ -1308,7 +1436,7 @@ fn apply_lora_chain(graph: &mut Value, binding: &Value, wanted: &[LoraRef]) -> R
     Ok(())
 }
 
-/// What one drawing asks for.
+/// What one drawing or edit asks for.
 pub struct Draw<'a> {
     pub prompt: &'a str,
     /// Empty leaves the workflow's own, as a request without one does.
@@ -1317,6 +1445,9 @@ pub struct Draw<'a> {
     pub width: u32,
     pub height: u32,
     pub transparent: bool,
+    /// An edit's pictures, as `LoadImage` names them once uploaded; empty
+    /// for a drawing.
+    pub pictures: &'a [String],
 }
 
 /// What a job may choose beyond [`Draw`]: the sampler (`None` for the
@@ -1395,27 +1526,12 @@ pub fn build_graph_with(
     if let Some(loras) = map.get("loras").filter(|b| truthy(Some(b))) {
         apply_lora_chain(&mut out, loras, choice.loras)?;
     }
-    // A drawing has no pictures, so a map that wants some can't draw.
+    // `applyPictures`: a map that wants pictures can't run without them.
     if let Some(edit) = map.get("editImages").filter(|b| truthy(Some(b))) {
-        let mut nodes = flat(edit.get("node"));
-        nodes.extend(flat(edit.get("firstThrough").filter(|v| !v.is_null())));
-        for node in nodes.into_iter().map(|n| js_str(Some(n))) {
-            if !has_node(&out, &node) {
-                return Err(format!(
-                    "Workflow has no node \"{node}\" for the edit's pictures."
-                ));
-            }
-        }
-        return Err("An edit workflow needs at least one picture.".to_string());
+        apply_edit_images(&mut out, edit, draw.pictures)?;
     }
     if let Some(refs) = map.get("referenceLatents").filter(|b| truthy(Some(b))) {
-        for key in ["guider", "vae", "size"] {
-            let node = js_str(refs.get(key));
-            if !has_node(&out, &node) {
-                return Err(format!("Workflow has no node \"{node}\" for the edit."));
-            }
-        }
-        return Err("An edit workflow needs at least one picture.".to_string());
+        apply_reference_latents(&mut out, refs, draw)?;
     }
 
     // Unique per request, so two runs can't be confused in /history.
@@ -1428,6 +1544,118 @@ pub fn build_graph_with(
         inputs.insert("filename_prefix".to_string(), Value::from(prefix));
     }
     Ok(out)
+}
+
+/// Each picture in a `LoadImage` of its own, wired to the binding's nodes'
+/// `<prefix>1`, `<prefix>2`, …; the first through `firstThrough` when the map
+/// names one (`applyEditImages`).
+fn apply_edit_images(graph: &mut Value, binding: &Value, names: &[String]) -> Result<(), String> {
+    let nodes: Vec<String> = flat(binding.get("node"))
+        .into_iter()
+        .map(|n| js_str(Some(n)))
+        .collect();
+    let through = binding
+        .get("firstThrough")
+        .filter(|v| !v.is_null())
+        .map(|v| js_str(Some(v)));
+    for node in nodes.iter().chain(through.iter()) {
+        if !has_node(graph, node) {
+            return Err(format!(
+                "Workflow has no node \"{node}\" for the edit's pictures."
+            ));
+        }
+    }
+    if names.is_empty() {
+        return Err("An edit workflow needs at least one picture.".to_string());
+    }
+    let prefix = js_str(binding.get("prefix"));
+    for (i, name) in names.iter().enumerate() {
+        let id = format!("edit_image_{}", i + 1);
+        graph[id.as_str()] = json!({ "class_type": "LoadImage", "inputs": { "image": name } });
+        let mut source = json!([id, 0]);
+        if let (0, Some(through)) = (i, &through) {
+            graph[through.as_str()]["inputs"]["image"] = source;
+            source = json!([through, 0]);
+        }
+        for node in &nodes {
+            graph[node.as_str()]["inputs"][format!("{prefix}{}", i + 1)] = source.clone();
+        }
+    }
+    Ok(())
+}
+
+/// Each picture loaded, scaled to the request's area, VAE-encoded and chained
+/// through a `ReferenceLatent` onto both of the guider's conditionings; the
+/// size node reads the first as scaled (`applyReferenceLatents`).
+fn apply_reference_latents(graph: &mut Value, binding: &Value, draw: &Draw) -> Result<(), String> {
+    let [guider, vae, size] = ["guider", "vae", "size"].map(|k| js_str(binding.get(k)));
+    for node in [&guider, &vae, &size] {
+        if !has_node(graph, node) {
+            return Err(format!("Workflow has no node \"{node}\" for the edit."));
+        }
+    }
+    if draw.pictures.is_empty() {
+        return Err("An edit workflow needs at least one picture.".to_string());
+    }
+    let area = f64::from(draw.width) * f64::from(draw.height);
+    let megapixels = (js_round(area / 1_048_576.0 / 0.01) * 0.01).max(0.01);
+    // `Number(megapixels.toFixed(2))`.
+    let megapixels = num(js_round(megapixels * 100.0) / 100.0);
+    let mut positive = graph[guider.as_str()]["inputs"]["positive"].clone();
+    let mut negative = graph[guider.as_str()]["inputs"]["negative"].clone();
+    for (i, name) in draw.pictures.iter().enumerate() {
+        let n = i + 1;
+        let (image, scale, latent) = (
+            format!("edit_image_{n}"),
+            format!("edit_scale_{n}"),
+            format!("edit_latent_{n}"),
+        );
+        let nodes = [
+            (
+                image.clone(),
+                json!({ "class_type": "LoadImage", "inputs": { "image": name } }),
+            ),
+            (
+                scale.clone(),
+                json!({ "class_type": "ImageScaleToTotalPixels", "inputs": {
+                    "image": [image, 0],
+                    "upscale_method": "nearest-exact",
+                    "megapixels": megapixels,
+                    "resolution_steps": 1
+                } }),
+            ),
+            (
+                latent.clone(),
+                json!({ "class_type": "VAEEncode", "inputs": {
+                    "pixels": [scale, 0],
+                    "vae": [vae, 0]
+                } }),
+            ),
+            (
+                format!("edit_positive_{n}"),
+                json!({ "class_type": "ReferenceLatent", "inputs": {
+                    "conditioning": positive,
+                    "latent": [latent, 0]
+                } }),
+            ),
+            (
+                format!("edit_negative_{n}"),
+                json!({ "class_type": "ReferenceLatent", "inputs": {
+                    "conditioning": negative,
+                    "latent": [latent, 0]
+                } }),
+            ),
+        ];
+        for (id, node) in nodes {
+            graph[id.as_str()] = node;
+        }
+        positive = json!([format!("edit_positive_{n}"), 0]);
+        negative = json!([format!("edit_negative_{n}"), 0]);
+    }
+    graph[guider.as_str()]["inputs"]["positive"] = positive;
+    graph[guider.as_str()]["inputs"]["negative"] = negative;
+    graph[size.as_str()]["inputs"]["image"] = json!(["edit_scale_1", 0]);
+    Ok(())
 }
 
 // ---- ComfyUI's answers --------------------------------------------------------------
@@ -2004,16 +2232,55 @@ mod tests {
             );
             assert_eq!(template_problem(t), None, "{}", t.id);
         }
-        assert_eq!(bundled().len(), 11);
+        assert_eq!(bundled().len(), 15);
     }
 
     #[test]
     fn every_workflow_binds_a_size_seed_prompt_and_model() {
         for t in bundled() {
-            for key in ["width", "height", "seed", "prompt", "model"] {
+            for key in ["seed", "prompt", "model"] {
                 assert!(truthy(t.map.get(key)), "{} binds no {key}", t.id);
             }
+            // An edit is sized from its first picture; a drawing from the request.
+            for key in ["width", "height"] {
+                assert_eq!(truthy(t.map.get(key)), !t.edit, "{} {key}", t.id);
+            }
+            let pictures = truthy(t.map.get("editImages")) || truthy(t.map.get("referenceLatents"));
+            assert_eq!(pictures, t.edit, "{}", t.id);
         }
+    }
+
+    #[test]
+    fn the_edit_workflows_are_the_window_s() {
+        let edits: Vec<(&str, Family)> = bundled()
+            .iter()
+            .filter(|t| t.edit)
+            .map(|t| (t.id.as_str(), t.family))
+            .collect();
+        assert_eq!(
+            edits,
+            [
+                ("qwen21_edit", Family::Qwen21),
+                ("qwen21_turbo_edit", Family::Qwen21Turbo),
+                ("flux2_klein_edit", Family::Flux2Klein),
+                ("qwen_edit_2511_edit", Family::QwenEdit2511),
+            ]
+        );
+        for family in FAMILIES {
+            let all = templates_for(family);
+            let picked = select_edit_template(&all).map(Template::id);
+            let want = edits.iter().find(|(_, f)| *f == family).map(|(id, _)| *id);
+            assert_eq!(picked, want, "{family:?}");
+        }
+        assert_eq!(
+            FAMILIES.map(max_edit_images),
+            [1, 1, 3, 3, 4, 3],
+            "SD and Ming have no edit workflow; the rest as MAX_EDIT_IMAGES"
+        );
+        assert!(bundled()
+            .iter()
+            .filter(|t| t.edit)
+            .all(|t| !t.transparent && !t.seamless));
     }
 
     #[test]
@@ -2147,6 +2414,7 @@ mod tests {
             width: 768,
             height: 512,
             transparent,
+            pictures: &[],
         };
         build_graph(&template(id), &draw, model, c, "haruspex/cid").unwrap()
     }
@@ -2394,6 +2662,7 @@ mod tests {
             width: 512,
             height: 512,
             transparent: false,
+            pictures: &[],
         };
         let g = build_graph(&template("qwen21_t2i"), &draw, "q", None, "p").unwrap();
         assert_eq!(g["4"]["inputs"]["negative_prompt"], "blurry");
@@ -2445,6 +2714,7 @@ mod tests {
             width,
             height: 384,
             transparent: false,
+            pictures: &[],
         };
         build_graph(&t, &draw, "resolved", None, "haruspex/cid")
     }
@@ -2523,6 +2793,188 @@ mod tests {
             fill(test_graph(), no_lora_node, 512).unwrap_err(),
             "Workflow has no LoRA node \"404\"."
         );
+    }
+
+    /// `id` filled as an edit of `pictures`, at 1024×768 and seed 7, as the
+    /// window's `backend.edit.test.ts` asks.
+    fn edited(id: &str, pictures: &[String], c: Option<&Companions>) -> Value {
+        let draw = Draw {
+            prompt: "make it night",
+            negative_prompt: "",
+            seed: 7,
+            width: 1024,
+            height: 768,
+            transparent: false,
+            pictures,
+        };
+        build_graph(&template(id), &draw, "m.safetensors", c, "haruspex/cid").unwrap()
+    }
+
+    #[test]
+    fn a_qwen_image_2_1_edit_wires_one_load_image_per_picture_into_the_encoder() {
+        let two = names(&["a.png", "sub/b.png"]);
+        for id in ["qwen21_edit", "qwen21_turbo_edit"] {
+            let g = edited(id, &two, None);
+            assert_eq!(g["4"]["class_type"], "TextEncodeQwenImage21");
+            assert_eq!(
+                g["4"]["inputs"]["images.image_1"],
+                json!(["edit_image_1", 0])
+            );
+            assert_eq!(
+                g["4"]["inputs"]["images.image_2"],
+                json!(["edit_image_2", 0])
+            );
+            assert_eq!(
+                g["edit_image_2"],
+                json!({ "class_type": "LoadImage", "inputs": { "image": "sub/b.png" } })
+            );
+            assert_eq!(g["4"]["inputs"]["vae"], json!(["3", 0]));
+            // Sampling starts from the encoder's latent, sized from the first picture.
+            assert_eq!(g["7"]["inputs"]["latent_image"], json!(["4", 2]));
+            assert_eq!(g["4"]["inputs"]["resolution"], 896);
+            assert_eq!(g["4"]["inputs"]["prompt"], "make it night");
+            assert_eq!(g["9"]["inputs"]["filename_prefix"], "haruspex/cid");
+        }
+        assert_eq!(
+            edited("qwen21_turbo_edit", &two, None)["11"]["class_type"],
+            "ManualSigmas"
+        );
+    }
+
+    #[test]
+    fn a_klein_edit_chains_each_picture_onto_both_conditionings() {
+        let c = companions("qwen_3_4b.safetensors", "flux2-vae.safetensors", None);
+        let g = edited("flux2_klein_edit", &names(&["a.png", "b.png"]), Some(&c));
+        assert_eq!(
+            g["edit_scale_1"]["inputs"],
+            json!({ "image": ["edit_image_1", 0], "upscale_method": "nearest-exact",
+                "megapixels": 0.75, "resolution_steps": 1 })
+        );
+        assert_eq!(
+            g["edit_latent_2"]["inputs"],
+            json!({ "pixels": ["edit_scale_2", 0], "vae": ["3", 0] })
+        );
+        assert_eq!(
+            g["edit_positive_1"]["inputs"]["conditioning"],
+            json!(["4", 0])
+        );
+        assert_eq!(
+            g["edit_positive_2"]["inputs"]["conditioning"],
+            json!(["edit_positive_1", 0])
+        );
+        assert_eq!(
+            g["edit_negative_1"]["inputs"]["conditioning"],
+            json!(["5", 0])
+        );
+        assert_eq!(g["11"]["inputs"]["positive"], json!(["edit_positive_2", 0]));
+        assert_eq!(g["11"]["inputs"]["negative"], json!(["edit_negative_2", 0]));
+        assert_eq!(g["14"]["inputs"]["image"], json!(["edit_scale_1", 0]));
+        assert_eq!(g["6"]["inputs"]["width"], json!(["14", 0]));
+        assert_eq!(g["10"]["inputs"]["height"], json!(["14", 1]));
+        assert_eq!(g["10"]["inputs"]["steps"], 4);
+        assert_eq!(g["2"]["inputs"]["clip_name"], "qwen_3_4b.safetensors");
+        assert_eq!(g["3"]["inputs"]["vae_name"], "flux2-vae.safetensors");
+    }
+
+    #[test]
+    fn a_2511_edit_takes_the_first_picture_through_the_scaler() {
+        let lora = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors";
+        let c = companions(
+            "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+            "qwen_image_vae.safetensors",
+            Some(lora),
+        );
+        let g = edited("qwen_edit_2511_edit", &names(&["a.png", "b.png"]), Some(&c));
+        assert_eq!(g["6"]["inputs"]["image"], json!(["edit_image_1", 0]));
+        for node in ["4", "5"] {
+            assert_eq!(g[node]["inputs"]["image1"], json!(["6", 0]), "{node}");
+            assert_eq!(
+                g[node]["inputs"]["image2"],
+                json!(["edit_image_2", 0]),
+                "{node}"
+            );
+            assert!(g[node]["inputs"].get("image3").is_none(), "{node}");
+        }
+        assert_eq!(g["4"]["inputs"]["prompt"], "make it night");
+        assert_eq!(g["5"]["inputs"]["prompt"], "");
+        assert_eq!(
+            g["12"],
+            json!({ "class_type": "VAEEncode", "inputs": { "pixels": ["6", 0], "vae": ["3", 0] } })
+        );
+        assert_eq!(g["13"]["inputs"]["model"], json!(["15", 0]));
+        assert_eq!(
+            (
+                &g["13"]["inputs"]["steps"],
+                &g["13"]["inputs"]["cfg"],
+                &g["13"]["inputs"]["seed"]
+            ),
+            (&json!(4), &json!(1), &json!(7))
+        );
+        assert_eq!(g["15"]["inputs"]["lora_name"], lora);
+    }
+
+    #[test]
+    fn an_edit_workflow_without_pictures_is_refused() {
+        for id in ["qwen21_edit", "flux2_klein_edit", "qwen_edit_2511_edit"] {
+            let draw = Draw {
+                prompt: "x",
+                negative_prompt: "",
+                seed: 1,
+                width: 512,
+                height: 512,
+                transparent: false,
+                pictures: &[],
+            };
+            assert_eq!(
+                build_graph(&template(id), &draw, "m", None, "p").unwrap_err(),
+                "An edit workflow needs at least one picture.",
+                "{id}"
+            );
+        }
+    }
+
+    /// A server whose `/object_info/<class>` answers `info` for every class.
+    struct Info(Value);
+
+    #[async_trait::async_trait]
+    impl ComfyLister for Info {
+        async fn get(&self, path: &str) -> Result<Value, String> {
+            let cls = path.strip_prefix("/object_info/").unwrap();
+            Ok(self
+                .0
+                .get(cls)
+                .map_or_else(|| json!({}), |n| json!({ cls: n })))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_server_check_for_each_family_is_the_window_s() {
+        let old = Info(json!({
+            "TextEncodeQwenImage21": { "input": { "required": { "clip": ["CLIP"] }, "optional": {} } }
+        }));
+        let new = Info(json!({
+            "TextEncodeQwenImage21": { "input": { "required": { "clip": ["CLIP"] },
+                "optional": { "vae": ["VAE"], "images": ["AUTOGROW"] } } },
+            "ReferenceLatent": { "input": { "required": { "conditioning": ["CONDITIONING"] } } },
+            "TextEncodeQwenImageEditPlus": { "input": { "required": { "clip": ["CLIP"] } } }
+        }));
+        for family in [
+            Family::Qwen21,
+            Family::Qwen21Turbo,
+            Family::Flux2Klein,
+            Family::QwenEdit2511,
+        ] {
+            assert!(server_edits(&new, family).await, "{family:?}");
+            assert!(!server_edits(&old, family).await, "{family:?}");
+        }
+        for family in [Family::Sd, Family::Ming] {
+            assert!(!server_edits(&new, family).await, "{family:?}");
+        }
+        let broken = FakeServer {
+            broken: true,
+            ..FakeServer::new(&[])
+        };
+        assert!(!server_edits(&broken, Family::Flux2Klein).await);
     }
 
     #[test]
