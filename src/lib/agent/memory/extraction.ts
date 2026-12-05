@@ -161,7 +161,7 @@ export async function extractMemories(conversationId: string): Promise<Extractio
 
 	const highWater = Math.max(...fresh.map((m) => m.sortOrder));
 
-	let submitted: ReturnType<typeof parseSubmittedMemories> = [];
+	let submitted: ReturnType<typeof parseSubmittedMemories>;
 	try {
 		// Nobody is watching: thinking adds latency without improving short
 		// JSON extraction.

@@ -133,14 +133,6 @@ export function chatTurnMaxIterations(
 	return deepResearch ? Math.max(DEEP_RESEARCH_MIN_ITERATIONS, steps) : steps;
 }
 
-/** Steps a notebook chat turn may take (`null` = unlimited). */
-export function notebookChatMaxIterations(
-	setting: number | undefined,
-	enabled = true
-): number | null {
-	if (!enabled) return null;
-	return clampStepLimit(setting, defaults.notebooks.chatMaxIterations);
-}
 export const DEFAULT_SEARXNG_URL = 'http://localhost:8080';
 export const DEFAULT_TTS_VOICE = 'af_heart';
 

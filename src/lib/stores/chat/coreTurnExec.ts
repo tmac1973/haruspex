@@ -17,7 +17,8 @@ import {
 	lastUserImages,
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
-import { type Conversation } from '#lib/stores/chat/state.svelte.ts';
+import { markUnreadUnlessOpen, type Conversation } from '#lib/stores/chat/state.svelte.ts';
+import { noteTurnFinished } from '#lib/agent/memory/scheduler.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
@@ -137,4 +138,6 @@ export async function executeCoreChatTurn(
 	if (stats) conversation.messageStats[msgIdx] = stats;
 	conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
 	conversation.searchSteps = [];
+	markUnreadUnlessOpen(conversation);
+	noteTurnFinished(conversation.id);
 }

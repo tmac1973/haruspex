@@ -1,23 +1,8 @@
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
-import {
-	type ChatMessage,
-	messageText,
-	mergeLeadingSystemMessages,
-	unansweredNotice,
-	withNotice
-} from '#lib/api.ts';
+import { type ChatMessage, messageText } from '#lib/api.ts';
 import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
-import type { TurnTools } from '#lib/agent/loop/turnTools.ts';
-import { withoutRecalls } from '#lib/agent/recallArchive.ts';
-import { chatModelView } from '#lib/agent/compaction.ts';
-import {
-	buildSystemPrompt,
-	injectMessageHints,
-	offeredToolNames
-} from '#lib/agent/systemPrompt.ts';
 import { beginTurn } from '#lib/debugLog.ts';
-import { getSettings } from '#lib/stores/settings.ts';
 import { processCitations } from '#lib/markdown.ts';
 import { isFetchFailureResult } from '#lib/agent/tools/_helpers.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
@@ -113,57 +98,6 @@ export function resetTurnState(conversation: Conversation, run: ChatRun): AbortS
 	return run.begin(beginTurn({ id: conversation.id, title: conversation.title }));
 }
 
-/** Assemble the message array sent to the agent loop. */
-export function buildApiPrompt(
-	conversation: Conversation,
-	workingDir: string | null,
-	keepRecentTools: boolean,
-	exhaustive: boolean,
-	memorySection: string,
-	skillsSection = '',
-	turnTools?: TurnTools
-): ChatMessage[] {
-	const historyMessages = chatModelView(conversation.messages).filter(
-		(m) => m.role !== 'tool' && !m.tool_calls
-	);
-	const unanswered = unansweredNotice(historyMessages);
-	const s = getSettings();
-	let messagesForApi: ChatMessage[] = [
-		buildSystemPrompt(workingDir, {
-			skillsSection,
-			includeImages: s.includeImages,
-			imageModels: true,
-			guide: true,
-			feedback: true,
-			lean: s.leanMode,
-			leanFileWrites: s.leanFileWrites,
-			deferred: turnTools?.deferredTools,
-			offered: turnTools && offeredToolNames(turnTools)
-		}),
-		...(unanswered ? withNotice(historyMessages, unanswered) : historyMessages)
-	];
-
-	if (keepRecentTools && conversation.lastTurnTools && conversation.lastTurnTools.length > 0) {
-		const insertIdx = messagesForApi.length - 2;
-		if (insertIdx >= 0 && messagesForApi[insertIdx].role === 'assistant') {
-			messagesForApi = [
-				...messagesForApi.slice(0, insertIdx),
-				...conversation.lastTurnTools,
-				...messagesForApi.slice(insertIdx)
-			];
-		}
-	}
-
-	messagesForApi = mergeLeadingSystemMessages(messagesForApi);
-	return injectMessageHints(messagesForApi, {
-		workingDir,
-		exhaustiveResearch: exhaustive,
-		lean: s.leanMode,
-		leanFileWrites: s.leanFileWrites,
-		memorySection
-	});
-}
-
 /** Persist a completed assistant message, snapshot steps & stats, and clear live steps. */
 export function commitMessage(
 	conversation: Conversation,
@@ -193,22 +127,6 @@ export function commitMessage(
 	conversation.searchSteps = [];
 }
 
-/** Capture tool-call / tool-result pairs from the completed turn for optional splicing. */
-export function captureToolPairsForNextTurn(
-	conversation: Conversation,
-	appended: ChatMessage[],
-	keepRecentTools: boolean
-): void {
-	if (keepRecentTools) {
-		const toolPairs = withoutRecalls(
-			appended.filter((m) => m.role === 'tool' || (m.role === 'assistant' && m.tool_calls))
-		);
-		conversation.lastTurnTools = toolPairs.length > 0 ? toolPairs : undefined;
-	} else {
-		conversation.lastTurnTools = undefined;
-	}
-}
-
 /** Persist whatever content streamed before an AbortError. */
 export function commitPartialOnAbort(
 	conversation: Conversation,
@@ -220,14 +138,6 @@ export function commitPartialOnAbort(
 	const { content, citedUrls } = processCitations(run.streamingContent, fetched);
 	commitMessage(conversation, content, stats);
 	conversation.sourceUrls = citedUrls;
-}
-
-/** The user's own recent messages, oldest first, excluding the one being sent. */
-export function priorUserTexts(conversation: Conversation): string[] {
-	const texts = conversation.messages
-		.filter((m) => m.role === 'user')
-		.map((m) => typedText(messageText(m.content)));
-	return texts.slice(0, -1).slice(-2);
 }
 
 /** Text of the most recent user message — the turn being (re)run. */

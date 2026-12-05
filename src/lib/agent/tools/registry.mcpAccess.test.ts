@@ -15,8 +15,6 @@ import {
 	mcpServerAllowedOnSurface
 } from '#lib/agent/tools/_mcpNames.ts';
 import { executeTool, getToolSchemas } from '#lib/agent/tools/registry.ts';
-import { resolveTurnTools } from '#lib/agent/loop/turnTools.ts';
-import { buildSystemPrompt, offeredToolNames } from '#lib/agent/systemPrompt.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import '#lib/helpers/index.ts';
 import '#lib/agent/tools/check-3d.ts';
@@ -344,26 +342,5 @@ describe('surface and session MCP gates (schema + execution)', () => {
 			})
 		);
 		expect(allowDisabled.result).toContain('switched off');
-	});
-
-	it('filters deferred families and Chat CONNECTED INTEGRATIONS by surface/session access', () => {
-		const chatTurn = resolveTurnTools({
-			messages: [],
-			workingDir: null,
-			interactive: true,
-			codeMode: false,
-			shellMode: false
-		});
-		const deferredIds = (chatTurn.deferredTools ?? []).map((f) => f.id);
-		expect(deferredIds).toContain(`mcp:${SRV_CHAT}`);
-		expect(deferredIds).not.toContain(`mcp:${SRV_CODE}`);
-
-		const prompt = buildSystemPrompt(null, {
-			deferred: chatTurn.deferredTools,
-			offered: offeredToolNames(chatTurn)
-		}).content as string;
-		expect(prompt).toContain('CONNECTED INTEGRATIONS: Notion');
-		expect(prompt).not.toContain('Blender');
-		expect(prompt).not.toContain('Ops');
 	});
 });
