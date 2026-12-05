@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { JobSummary } from '#lib/stores/jobs.svelte.ts';
 import type { EmailResearchConfig } from './config';
@@ -6,11 +6,7 @@ import type { EmailResearchConfig } from './config';
 const mocks = vi.hoisted(() => ({
 	invoke: vi.fn(),
 	listen: vi.fn(),
-	getJob: vi.fn(),
-	enqueue: vi.fn(),
-	active: new Set<number>(),
-	queued: new Set<number>(),
-	open: vi.fn()
+	getJob: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
@@ -20,21 +16,13 @@ vi.mock('#lib/stores/jobs.svelte.ts', () => ({
 	isJobsLoaded: () => true,
 	loadJobs: vi.fn()
 }));
-vi.mock('#lib/stores/emailRequests.ts', () => ({ openEmailRequests: mocks.open }));
-vi.mock('#lib/agent/jobs/runner.svelte.ts', () => ({
-	enqueue: mocks.enqueue,
-	getActiveRunForJob: (id: number) => (mocks.active.has(id) ? { jobId: id } : null),
-	getPendingQueue: () => [...mocks.queued].map((jobId) => ({ jobId }))
-}));
 
 import {
-	FOLLOW_UPS_MS,
 	_resetEmailWatchForTests,
 	emailWatchState,
-	onEmailWatchHit,
 	syncEmailWatch,
 	watchEntries
-} from './watch.svelte';
+} from './watch.svelte.ts';
 
 function account(over: Partial<EmailAccount> = {}): EmailAccount {
 	return {
@@ -59,10 +47,6 @@ beforeEach(() => {
 	_resetEmailWatchForTests();
 	mocks.invoke.mockReset().mockResolvedValue([]);
 	mocks.getJob.mockReset();
-	mocks.enqueue.mockReset().mockResolvedValue(10);
-	mocks.open.mockReset().mockResolvedValue([]);
-	mocks.active.clear();
-	mocks.queued.clear();
 });
 
 describe('watchEntries', () => {
@@ -122,66 +106,5 @@ describe('syncEmailWatch', () => {
 		await syncEmailWatch([summary(1)], [account()]);
 		expect(mocks.invoke).toHaveBeenCalledTimes(2);
 		warn.mockRestore();
-	});
-});
-
-describe('onEmailWatchHit', () => {
-	beforeEach(() => {
-		vi.useFakeTimers();
-	});
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
-	async function at(ms: number) {
-		await vi.advanceTimersByTimeAsync(ms);
-	}
-
-	it('runs the job at once, and follows up while a request waits for its Sent copy', async () => {
-		await onEmailWatchHit(1);
-		expect(mocks.enqueue).toHaveBeenCalledWith(1, 'email');
-		mocks.open.mockResolvedValue([{ state: 'waiting_sent' }]);
-		await at(FOLLOW_UPS_MS[0]);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(2);
-		// The copy arrived and that run claimed it: the next follow-up ends them.
-		mocks.open.mockResolvedValue([{ state: 'researching' }]);
-		await at(FOLLOW_UPS_MS[1] - FOLLOW_UPS_MS[0]);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(2);
-		await at(FOLLOW_UPS_MS[3]);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(2);
-		expect(mocks.open).toHaveBeenCalledTimes(2);
-	});
-
-	it('runs once more after the run it was busy with', async () => {
-		mocks.active.add(1);
-		await onEmailWatchHit(1);
-		expect(mocks.enqueue).not.toHaveBeenCalled();
-		// Still running at the first follow-up.
-		await at(FOLLOW_UPS_MS[0]);
-		expect(mocks.enqueue).not.toHaveBeenCalled();
-		mocks.active.delete(1);
-		await at(FOLLOW_UPS_MS[1] - FOLLOW_UPS_MS[0]);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(1);
-		expect(mocks.enqueue).toHaveBeenCalledWith(1, 'email');
-	});
-
-	it('treats a queued run as busy too', async () => {
-		mocks.queued.add(1);
-		await onEmailWatchHit(1);
-		expect(mocks.enqueue).not.toHaveBeenCalled();
-	});
-
-	it('starts the follow-ups again on a new hit', async () => {
-		await onEmailWatchHit(1);
-		await at(FOLLOW_UPS_MS[0] - 1000);
-		await onEmailWatchHit(1);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(2);
-		mocks.open.mockResolvedValue([{ state: 'waiting_sent' }]);
-		// The first hit's first follow-up would have been now; it was cleared.
-		await at(1000);
-		expect(mocks.open).not.toHaveBeenCalled();
-		await at(FOLLOW_UPS_MS[0] - 1000);
-		expect(mocks.open).toHaveBeenCalledTimes(1);
-		expect(mocks.enqueue).toHaveBeenCalledTimes(3);
 	});
 });

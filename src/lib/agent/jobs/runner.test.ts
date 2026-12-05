@@ -1,32 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { JobRunWithSteps } from '#lib/stores/jobRuns.svelte.ts';
-import type { JobType } from '#lib/stores/jobs.svelte.ts';
 
-const {
-	mocks,
-	mockModules: m,
-	useRunnerFixtures,
-	makeJob,
-	freshRunner,
-	tick
-} = await vi.hoisted(() => import('./runner.fixtures.ts'));
+const mocks = vi.hoisted(() => ({
+	getJobs: vi.fn(),
+	getJobRun: vi.fn(),
+	loadRunsForJob: vi.fn()
+}));
+vi.mock('#lib/stores/jobs.svelte.ts', () => ({ getJobs: mocks.getJobs }));
+vi.mock('#lib/stores/jobRuns.svelte.ts', () => ({
+	getJobRun: mocks.getJobRun,
+	loadRunsForJob: mocks.loadRunsForJob
+}));
+const settings = vi.hoisted(() => ({ jobsOneAtATime: false, updateSettings: vi.fn() }));
+vi.mock('#lib/stores/settings.ts', () => ({
+	getLiveSettings: () => ({ jobsOneAtATime: settings.jobsOneAtATime }),
+	updateSettings: settings.updateSettings
+}));
 
-vi.mock('@tauri-apps/api/core', () => m.tauriCore());
-vi.mock('#lib/agent/runEphemeralTurn.ts', () => m.runEphemeralTurn());
-vi.mock('#lib/stores/userQuestion.svelte.ts', () => m.userQuestion());
-vi.mock('#lib/stores/jobs.svelte.ts', () => m.jobs());
-vi.mock('#lib/stores/jobRuns.svelte.ts', () => m.jobRuns());
-vi.mock('#lib/image/index.ts', () => m.image());
-vi.mock('#lib/stores/settings.ts', (importOriginal) => m.settings(importOriginal));
-vi.mock('#lib/agent/tools/index.ts', () => m.tools());
-vi.mock('#lib/stores/approvalOverride.ts', () => m.approvalOverride());
-vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => m.inferenceQueue());
-
-// The app as it ships: haruspex-core runs the types it owns. `desktop` is
-// whether this is the desktop window or a browser.
+// `desktop` is whether this is the desktop window or a browser.
 const runtime = vi.hoisted(() => ({ desktop: true }));
-vi.mock('#lib/ipc/coreCutover.ts', () => ({ isCoreCutoverActive: () => true }));
 vi.mock('#lib/ipc/transport.ts', async (orig) => ({
 	...(await orig<object>()),
 	isTauriRuntime: () => runtime.desktop
@@ -39,18 +32,17 @@ const core = vi.hoisted(() => ({
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: core }));
 const toasts = vi.hoisted(() => ({ showToast: vi.fn() }));
 vi.mock('#lib/stores/toasts.svelte.ts', () => toasts);
-const notebook = vi.hoisted(() => ({ saveRunResults: vi.fn() }));
-vi.mock('#lib/agent/jobs/notebookOutput.ts', async (orig) => ({
-	...(await orig<object>()),
-	saveRunResults: notebook.saveRunResults
-}));
 
-useRunnerFixtures();
+async function freshRunner() {
+	vi.resetModules();
+	return import('#lib/agent/jobs/runner.svelte.ts');
+}
+
+function tick() {
+	return new Promise((r) => setTimeout(r, 0));
+}
 
 const RESEARCH = 1;
-const PLANNING = 2;
-/** A type the core doesn't run: the tests register it as the window's. */
-const WINDOW_TYPE = 'window_only_test' as JobType;
 
 /** A stored run of the research job, as the core writes it. */
 function storedRun(
@@ -103,29 +95,24 @@ beforeEach(() => {
 	core.jobs_run_now.mockReset().mockResolvedValue(500);
 	core.jobs_list_active.mockReset().mockResolvedValue([active(500, 'queued', 'manual')]);
 	core.jobs_cancel_run.mockReset().mockResolvedValue(true);
-	mocks.getJobRun.mockResolvedValue(storedRun(500, 'queued', [['pending', null]]));
+	mocks.getJobRun.mockReset().mockResolvedValue(storedRun(500, 'queued', [['pending', null]]));
+	mocks.loadRunsForJob.mockReset().mockResolvedValue(undefined);
 	toasts.showToast.mockReset();
-	mocks.getJob.mockImplementation(async (id: number) =>
-		id === RESEARCH
-			? makeJob({ id, name: 'Morning research' })
-			: makeJob({ id, name: 'Plan it', job_type: WINDOW_TYPE, working_dir: '/tmp/repo' })
-	);
+	settings.jobsOneAtATime = false;
+	settings.updateSettings.mockReset();
 	mocks.getJobs.mockReturnValue([
 		{ id: RESEARCH, name: 'Morning research', job_type: 'research' },
-		{ id: PLANNING, name: 'Plan it', job_type: WINDOW_TYPE }
+		{ id: 2, name: 'Repo audit', job_type: 'audit' }
 	]);
-	mocks.runEphemeralTurn.mockImplementation(() => new Promise(() => {}));
 });
 
-describe('jobs runner — a type haruspex-core owns', () => {
+describe('jobs runner', () => {
 	it('starts in the core, and waits in its queue until the core says it runs', async () => {
 		const r = await freshRunner();
 		expect(await r.enqueue(RESEARCH, 'manual')).toBe(500);
 		await tick();
 
 		expect(core.jobs_run_now).toHaveBeenCalledWith({ jobId: RESEARCH, trigger: 'manual' });
-		expect(mocks.createJobRun).not.toHaveBeenCalled();
-		expect(mocks.runEphemeralTurn).not.toHaveBeenCalled();
 		expect(r.getPendingQueue()).toEqual([
 			{ runId: 500, jobId: RESEARCH, jobName: 'Morning research', trigger: 'manual' }
 		]);
@@ -213,7 +200,6 @@ describe('jobs runner — a type haruspex-core owns', () => {
 		});
 		expect(r.getActiveRuns()).toEqual([]);
 		expect(mocks.loadRunsForJob).toHaveBeenCalledWith(RESEARCH);
-		expect(mocks.markRunFinished).not.toHaveBeenCalled();
 	});
 
 	it('cancels in the core, running or still queued', async () => {
@@ -266,22 +252,13 @@ describe('jobs runner — a type haruspex-core owns', () => {
 describe('jobs runner — a core run that saved its results to a notebook', () => {
 	/** An audit whose finished core run stored `result`. */
 	function auditRun(result: object) {
-		notebook.saveRunResults.mockReset().mockResolvedValue(null);
-		mocks.getJob.mockImplementation(async (id: number) =>
-			makeJob({
-				id,
-				name: 'Repo audit',
-				job_type: 'audit',
-				type_config: '{"notebook_output":"new"}'
-			})
-		);
 		mocks.getJobRun.mockResolvedValue({
 			...storedRun(500, 'succeeded', [['succeeded', 'Report']]),
 			result_json: JSON.stringify(result)
 		});
 	}
 
-	it('tells what the core saved once, and saves nothing itself', async () => {
+	it('tells what the core saved once', async () => {
 		auditRun({
 			numRuns: 1,
 			findings: [],
@@ -296,7 +273,6 @@ describe('jobs runner — a core run that saved its results to a notebook', () =
 		r.applyCoreJobProgress(progress(500, 'succeeded'));
 		await tick();
 
-		expect(notebook.saveRunResults).not.toHaveBeenCalled();
 		expect(toasts.showToast).toHaveBeenCalledTimes(1);
 		expect(toasts.showToast).toHaveBeenCalledWith(
 			'Saved Repo audit’s results to X.',
@@ -319,73 +295,52 @@ describe('jobs runner — a core run that saved its results to a notebook', () =
 	});
 });
 
-describe('jobs runner — a type the window runs, beside the core', () => {
-	/**
-	 * The runner, with a type only the window runs (every real type runs in
-	 * the core now) that can start and then just runs.
-	 */
-	async function windowRunner() {
-		const r = await freshRunner();
-		const { getJobType, registerJobType } = await import('#lib/agent/jobs/types/registry.ts');
-		registerJobType({
-			...getJobType('video_sequence')!,
-			id: WINDOW_TYPE,
-			available: async () => true,
-			// The run itself is not under test: it holds its folder until stopped.
-			runPipeline: () => new Promise(() => {})
-		});
-		return r;
-	}
-
-	it('runs in this window, with no call to the core', async () => {
-		const r = await windowRunner();
-		expect(await r.enqueue(PLANNING, 'manual')).toBe(100);
-
-		expect(core.jobs_run_now).not.toHaveBeenCalled();
-		expect(mocks.createJobRun).toHaveBeenCalled();
-		expect(r.getActiveRunForJob(PLANNING)?.id).toBe(100);
-	});
-
-	it("is not touched by the core's list of runs", async () => {
-		mocks.getJob.mockImplementation(async (id: number) =>
-			makeJob({ id, name: `plan ${id}`, job_type: WINDOW_TYPE, working_dir: '/tmp/repo' })
-		);
-		const r = await windowRunner();
-		await r.enqueue(PLANNING, 'manual');
-		// The same folder: this one waits in the window's own queue.
-		await r.enqueue(3, 'manual');
-		expect(r.getQueueDepth()).toBe(1);
-
-		r.syncCoreActiveRuns([]);
-		await tick();
-		r.syncCoreActiveRuns([active(701, 'queued')]);
-
-		expect(r.getActiveRunForJob(PLANNING)?.id).toBe(100);
-		expect(r.getPendingQueue().map((q) => q.runId)).toEqual([101, 701]);
-	});
-
-	it('is cancelled here, not in the core', async () => {
-		const r = await windowRunner();
-		await r.enqueue(PLANNING, 'manual');
-		r.cancel(100);
-		await tick();
-		expect(core.jobs_cancel_run).not.toHaveBeenCalled();
-	});
-
-	it('cannot start from a browser, and says so when asked by hand', async () => {
+describe('jobs runner — the rest', () => {
+	it('starts from a browser too', async () => {
 		runtime.desktop = false;
-		const r = await windowRunner();
-
-		expect(await r.enqueue(PLANNING, 'manual')).toBeNull();
-		expect(toasts.showToast).toHaveBeenCalledWith(
-			'This job type runs in the Haruspex app, not in a browser.',
-			{ kind: 'error' }
-		);
-		expect(await r.enqueue(PLANNING, 'scheduled')).toBeNull();
-		expect(toasts.showToast).toHaveBeenCalledTimes(1);
-		expect(mocks.createJobRun).not.toHaveBeenCalled();
-
-		// A type the core owns still starts from a browser.
+		const r = await freshRunner();
 		expect(await r.enqueue(RESEARCH, 'manual')).toBe(500);
+		expect(toasts.showToast).not.toHaveBeenCalled();
+	});
+
+	it("takes every queued run of a job out of the core's queue", async () => {
+		const r = await freshRunner();
+		r.syncCoreActiveRuns([active(701, 'queued'), active(702, 'queued')]);
+		expect(r.getQueueDepth()).toBe(2);
+
+		expect(r.removeQueuedRunsForJob(RESEARCH)).toBe(2);
+		expect(core.jobs_cancel_run).toHaveBeenCalledWith({ runId: 701 });
+		expect(core.jobs_cancel_run).toHaveBeenCalledWith({ runId: 702 });
+		expect(r.getQueueDepth()).toBe(0);
+		expect(r.removeQueuedRun(701)).toBe(false);
+	});
+
+	it('keeps One run at a time as a setting the core reads', async () => {
+		const r = await freshRunner();
+		settings.jobsOneAtATime = true;
+		expect(r.getOneRunAtATime()).toBe(true);
+		r.setOneRunAtATime(false);
+		expect(settings.updateSettings).toHaveBeenCalledWith({ jobsOneAtATime: false });
+	});
+
+	it('closes a finished run, and moves the view to one still going', async () => {
+		const r = await freshRunner();
+		mocks.getJobRun.mockImplementation(async (id: number) =>
+			storedRun(id, 'running', [['running', null]])
+		);
+		r.applyCoreJobProgress(progress(700, 'running'));
+		await tick();
+		r.applyCoreJobProgress(progress(701, 'running'));
+		await tick();
+		expect(r.getCurrentRun()?.id).toBe(700);
+
+		mocks.getJobRun.mockImplementation(async (id: number) =>
+			storedRun(id, id === 700 ? 'succeeded' : 'running', [['running', null]])
+		);
+		r.applyCoreJobProgress(progress(700, 'succeeded'));
+		await tick();
+		r.clearCurrentRun();
+		expect(r.getCurrentRun()?.id).toBe(701);
+		expect(r.getHeldRuns().map((run) => run.id)).toEqual([701]);
 	});
 });

@@ -55,37 +55,6 @@ describe('jobRuns store', () => {
 		expect(getRunsForJob(42)).toEqual([]);
 	});
 
-	it('createJobRun forwards jobId, trigger, stepPrompts and returns the new id', async () => {
-		vi.mocked(invoke)
-			.mockResolvedValueOnce(77) // db_create_job_run
-			.mockResolvedValueOnce([summary(77)]); // automatic loadRunsForJob refresh
-
-		const { createJobRun } = await import('#lib/stores/jobRuns.svelte.ts');
-		const id = await createJobRun(1, 'scheduled', ['a', 'b']);
-
-		expect(id).toBe(77);
-		expect(invoke).toHaveBeenNthCalledWith(1, 'db_create_job_run', {
-			jobId: 1,
-			trigger: 'scheduled',
-			stepPrompts: ['a', 'b']
-		});
-		expect(invoke).toHaveBeenNthCalledWith(2, 'db_list_job_runs', { jobId: 1 });
-	});
-
-	it('createJobRun returns null on failure', async () => {
-		vi.mocked(invoke).mockRejectedValueOnce(new Error('insert failed'));
-		const { createJobRun } = await import('#lib/stores/jobRuns.svelte.ts');
-		const id = await createJobRun(1, 'manual', ['only']);
-		expect(id).toBeNull();
-	});
-
-	it('markRunStarted invokes db_mark_run_started with start time', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const { markRunStarted } = await import('#lib/stores/jobRuns.svelte.ts');
-		await markRunStarted(5, 9999);
-		expect(invoke).toHaveBeenCalledWith('db_mark_run_started', { runId: 5, startedAt: 9999 });
-	});
-
 	it('markRunFinished invokes the finish command and refreshes the job list', async () => {
 		vi.mocked(invoke)
 			.mockResolvedValueOnce(undefined) // db_mark_run_finished
@@ -101,60 +70,6 @@ describe('jobRuns store', () => {
 			error: 'oops'
 		});
 		expect(invoke).toHaveBeenNthCalledWith(2, 'db_list_job_runs', { jobId: 1 });
-	});
-
-	it('markRunStepStarted forwards run + ordering + rendered prompt', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const { markRunStepStarted } = await import('#lib/stores/jobRuns.svelte.ts');
-		await markRunStepStarted(5, 2, 500, 'rendered prompt');
-		expect(invoke).toHaveBeenCalledWith('db_mark_run_step_started', {
-			runId: 5,
-			ordering: 2,
-			startedAt: 500,
-			promptRendered: 'rendered prompt'
-		});
-	});
-
-	it('markRunStepFinished forwards status, output, error, finishedAt', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const { markRunStepFinished } = await import('#lib/stores/jobRuns.svelte.ts');
-		await markRunStepFinished(5, 0, 'succeeded', 'out', null, 600);
-		expect(invoke).toHaveBeenCalledWith('db_mark_run_step_finished', {
-			runId: 5,
-			ordering: 0,
-			status: 'succeeded',
-			output: 'out',
-			error: null,
-			finishedAt: 600,
-			// No provider registered in this suite: a step whose totals nobody
-			// can supply records as "not recorded", never as zeros.
-			stats: null
-		});
-	});
-
-	it('attaches the registered provider’s stats to the finish call', async () => {
-		vi.mocked(invoke).mockResolvedValueOnce(undefined);
-		const mod = await import('#lib/stores/jobRuns.svelte.ts');
-		const stats = {
-			tokens_prompt: 41200,
-			tokens_completion: 3100,
-			tokens_reasoning: 1900,
-			tokens_reasoning_exact: false,
-			peak_prompt_tokens: 12400,
-			model_calls: 7,
-			reasoning_ms: 251000,
-			total_ms: 412000,
-			turn_stats: null
-		};
-		mod.setStepStatsProvider((runId, ordering) => (runId === 5 && ordering === 2 ? stats : null));
-		await mod.markRunStepFinished(5, 2, 'succeeded', 'out', null, 600);
-		expect(invoke).toHaveBeenCalledWith(
-			'db_mark_run_step_finished',
-			expect.objectContaining({ stats })
-		);
-		// Leave the module as we found it — the provider is module state and
-		// the suite order must not matter.
-		mod.setStepStatsProvider(() => null);
 	});
 
 	it('getJobRun returns the full payload', async () => {
