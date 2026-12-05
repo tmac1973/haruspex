@@ -5,7 +5,8 @@
 //!
 //! Each call runs one of `job_media::MEDIA_COMMANDS` with the arguments the
 //! window sends. The host fills in Settings → Video editing's tools and
-//! format, so none are passed here. A stopped run drops the call.
+//! format, so none are passed here. A stopped run drops the call, except
+//! `task_cancel` and `task_take_notices`, which a stop needs.
 
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::files::RunFiles;
+use super::stage_error::StageError;
 use crate::db::types::BackgroundTask;
 use crate::inference::CancellationToken;
 use crate::job_images::JobImageHost;
@@ -22,6 +24,10 @@ use crate::job_video::JobVideoHost;
 /// Said when the core has no host for the app's media commands.
 pub const NO_MEDIA: &str =
     "The video sequence job needs the Haruspex app: this core has no media commands.";
+
+/// Said when the core has no host for music and speech.
+pub const NO_SOUND: &str =
+    "The video sequence job needs the Haruspex app for music and speech: this core has none.";
 
 /// The hosts a run uses, and where its files are.
 #[derive(Clone)]
@@ -79,6 +85,21 @@ impl RunIo {
     /// Run `name` with `args`; its answer.
     pub async fn command(&self, name: &str, args: Value) -> Result<Value, String> {
         self.media.command(name, args, &self.cancel).await
+    }
+
+    /// Why a call failed: `Cancelled` once the run was stopped, since a
+    /// stopped run's calls fail as dropped; else `e`.
+    pub fn failed(&self, e: impl Into<StageError>) -> StageError {
+        if self.cancel.is_cancelled() {
+            StageError::Cancelled
+        } else {
+            e.into()
+        }
+    }
+
+    /// The sound host, or why there is none.
+    pub fn sound_host(&self) -> Result<&Arc<dyn JobSoundHost>, String> {
+        self.sound.as_ref().ok_or_else(|| NO_SOUND.to_string())
     }
 
     fn folder(&self) -> Value {
@@ -311,16 +332,22 @@ impl RunIo {
         serde_json::from_value(out).map_err(|e| format!("task_list: {e}"))
     }
 
-    /// Ask a task to stop (`task_cancel`).
+    /// Ask a task to stop (`task_cancel`). It runs when the run was stopped
+    /// too: that is how the stop reaches the task.
     pub async fn cancel_task(&self, id: &str) -> Result<(), String> {
-        self.command("task_cancel", json!({ "id": id }))
+        let args = json!({ "id": id });
+        self.media
+            .command("task_cancel", args, &CancellationToken::new())
             .await
             .map(|_| ())
     }
 
-    /// Mark `owner`'s ended tasks heard (`task_take_notices`).
+    /// Mark `owner`'s ended tasks heard (`task_take_notices`). It runs when
+    /// the run was stopped too, so a stopped task's notice reaches no chat.
     pub async fn take_notices(&self, owner: &str) -> Result<(), String> {
-        self.command("task_take_notices", json!({ "owner": owner }))
+        let args = json!({ "owner": owner });
+        self.media
+            .command("task_take_notices", args, &CancellationToken::new())
             .await
             .map(|_| ())
     }
@@ -382,6 +409,72 @@ pub(crate) mod fake {
         }
     }
 
+    /// A sound host that records what it is asked. Songs are as long as
+    /// asked; lines are 2 s.
+    pub struct FakeSound {
+        pub place: crate::job_media::MusicPlace,
+        /// What `music_tasks` answers.
+        pub tasks: Vec<String>,
+        /// A song fails with this.
+        pub fail: Option<String>,
+        pub songs: Mutex<Vec<crate::job_media::SongRequest>>,
+        /// Each line spoken, and its voice.
+        pub said: Mutex<Vec<(String, Option<String>)>>,
+    }
+
+    impl Default for FakeSound {
+        fn default() -> Self {
+            Self {
+                place: crate::job_media::MusicPlace::Here,
+                tasks: vec!["text2music".into(), "repaint".into()],
+                fail: None,
+                songs: Mutex::default(),
+                said: Mutex::default(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl JobSoundHost for FakeSound {
+        fn music(&self) -> crate::job_media::MusicPlace {
+            self.place
+        }
+
+        async fn music_tasks(&self, _cancel: &CancellationToken) -> Result<Vec<String>, String> {
+            Ok(self.tasks.clone())
+        }
+
+        async fn song(
+            &self,
+            request: &crate::job_media::SongRequest,
+            _cancel: &CancellationToken,
+        ) -> Result<crate::job_media::Sound, String> {
+            if let Some(e) = &self.fail {
+                return Err(e.clone());
+            }
+            let mut songs = self.songs.lock().unwrap();
+            songs.push(request.clone());
+            Ok(crate::job_media::Sound {
+                hash: format!("song-{}", songs.len()),
+                secs: request.duration_sec,
+            })
+        }
+
+        async fn speak(
+            &self,
+            text: &str,
+            voice: Option<&str>,
+            _cancel: &CancellationToken,
+        ) -> Result<crate::job_media::Sound, String> {
+            let mut said = self.said.lock().unwrap();
+            said.push((text.into(), voice.map(str::to_string)));
+            Ok(crate::job_media::Sound {
+                hash: format!("line-{}", said.len()),
+                secs: 2.0,
+            })
+        }
+    }
+
     /// A video host with no models, for runs that make no clips.
     pub struct NoVideo;
 
@@ -428,6 +521,25 @@ pub(crate) mod fake {
             crate::job_video::VideoErrorKind::Unconfigured,
             crate::job_video::NOT_SET_UP,
         )
+    }
+
+    /// A run in the working folder `dir`, episode `ep1`, over `media` and
+    /// `sound`, with no video models.
+    pub fn run_io_in(
+        dir: &std::path::Path,
+        media: Arc<dyn JobMediaHost>,
+        sound: Option<Arc<dyn JobSoundHost>>,
+    ) -> RunIo {
+        RunIo {
+            video: Arc::new(NoVideo),
+            images: None,
+            sound,
+            media,
+            files: RunFiles::new(Some(dir), "ep1"),
+            working_dir: dir.to_string_lossy().into_owned(),
+            episode: "ep1".into(),
+            cancel: CancellationToken::new(),
+        }
     }
 
     /// A run in `/w`, episode `ep1`, over `media` and `video`.
