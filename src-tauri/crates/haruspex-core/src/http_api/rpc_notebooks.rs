@@ -7,7 +7,7 @@ use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::chat::ChatSendTurnRequest;
+use crate::agent::HostTurnOptions;
 use crate::db::notebook_rows::RowOp;
 use crate::db::NewCard;
 use crate::http_api::routes::{redacted_error, HttpApiState};
@@ -410,28 +410,14 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            let conversation_id = match db.conversation_for_notebook(&a.notebook_id) {
-                Ok(id) => id,
-                Err(e) => return Some(err_500(state, &e)),
-            };
-            let req = ChatSendTurnRequest {
-                conversation_id,
-                content: a.content,
-                workdir: None,
-                thinking_enabled: None,
-                reasoning_effort: None,
-                custom_instructions: Some(format!(
-                    "You are assisting with Notebook ID `{}`. Use the notebook tools to read or update its cards when helpful.",
-                    a.notebook_id
-                )),
-                images: None,
-                max_iterations: None,
-                deep_research: None,
-            };
-            match state
-                .chat
-                .send_turn(req, Some(Arc::new(state.web_interaction.clone())), None)
-            {
+            match state.chat.send_notebook_turn(
+                &a.notebook_id,
+                a.content,
+                Some(Arc::new(state.web_interaction.clone())),
+                None,
+                HostTurnOptions::default(),
+                true,
+            ) {
                 Ok(ack) => ok_json(ack),
                 Err(e) => err_500(state, &e),
             }

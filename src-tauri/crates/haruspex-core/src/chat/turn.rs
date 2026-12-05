@@ -10,6 +10,9 @@ use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMAR
 use crate::agent::{
     AgentTurnConfig, ChatMessage, HostTurnOptions, ImageUrlPart, MessageContent, MessageContentPart,
 };
+use crate::chat::notebook::{
+    notebook_chat_settings, notebook_context, notebook_work_dir, NotebookFolder,
+};
 use crate::chat::steering::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::db::MessageInput;
@@ -18,7 +21,7 @@ use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler
 use crate::prompts::{
     build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
 };
-use crate::settings::step_limit::{clamp_step_limit, step_limit, CHAT_STEP_LIMIT};
+use crate::settings::step_limit::{clamp_step_limit, step_limit as step_limit_of, CHAT_STEP_LIMIT};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::tools::{
@@ -110,6 +113,19 @@ pub fn encode_stored_message_parts(parts: &serde_json::Value) -> String {
     format!("{MULTIMODAL_PREFIX}{parts}")
 }
 
+/// Settings → Chat → Custom instructions, when there are some.
+fn custom_system_prompt(db: &crate::db::Database) -> Option<String> {
+    get_section_value(db, SettingsSection::Inference)
+        .ok()
+        .flatten()
+        .and_then(|v| {
+            v.get("customSystemPrompt")
+                .and_then(|s| s.as_str())
+                .map(String::from)
+        })
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// Request payload for starting a Chat turn in `haruspex-core`.
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -185,6 +201,16 @@ pub struct CoreEphemeralTurnResponse {
     pub final_text: String,
     #[ts(optional = nullable, type = "Record<string, unknown> | null")]
     pub forced_tool_args: Option<serde_json::Value>,
+}
+
+/// What only some callers give `start_turn`.
+#[derive(Default)]
+struct TurnExtras {
+    /// Told how the turn ended, once its answer is saved.
+    done: Option<tokio::sync::oneshot::Sender<TurnOutcome>>,
+    /// The turn's step limit, in place of the request's and Settings →
+    /// Chat's: `Some(None)` for none.
+    step_limit: Option<Option<u32>>,
 }
 
 /// Orchestrates Chat and Notebook turns backed by [`HaruspexCore`].
@@ -267,7 +293,7 @@ impl ChatTurnService {
             external,
             tool_allowlist,
             HostTurnOptions::default(),
-            None,
+            TurnExtras::default(),
         )
     }
 
@@ -288,7 +314,10 @@ impl ChatTurnService {
             None,
             Some(tool_allowlist),
             HostTurnOptions::default(),
-            Some(done),
+            TurnExtras {
+                done: Some(done),
+                step_limit: None,
+            },
         )?;
         Ok((ack, outcome))
     }
@@ -301,7 +330,14 @@ impl ChatTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
         host: HostTurnOptions,
     ) -> Result<ChatTurnAck, String> {
-        self.start_turn(req, interaction, external, None, host, None)
+        self.start_turn(
+            req,
+            interaction,
+            external,
+            None,
+            host,
+            TurnExtras::default(),
+        )
     }
 
     fn start_turn(
@@ -311,8 +347,9 @@ impl ChatTurnService {
         external: Option<Arc<dyn ExternalToolDelegate>>,
         tool_allowlist: Option<Vec<String>>,
         host: HostTurnOptions,
-        done: Option<tokio::sync::oneshot::Sender<TurnOutcome>>,
+        extras: TurnExtras,
     ) -> Result<ChatTurnAck, String> {
+        let TurnExtras { done, step_limit } = extras;
         let conv_id = req.conversation_id.clone();
         let images = req.images.clone().unwrap_or_default();
         let stored_user_content = encode_stored_message_content(&req.content, &images);
@@ -366,17 +403,7 @@ impl ChatTurnService {
             .custom_instructions
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| {
-                get_section_value(&self.core.db, SettingsSection::Inference)
-                    .ok()
-                    .flatten()
-                    .and_then(|v| {
-                        v.get("customSystemPrompt")
-                            .and_then(|s| s.as_str())
-                            .map(String::from)
-                    })
-                    .filter(|s| !s.trim().is_empty())
-            });
+            .or_else(|| custom_system_prompt(&self.core.db));
 
         let deferred_families: Vec<String> = self
             .core
@@ -449,9 +476,10 @@ impl ChatTurnService {
         // A request that names no limit takes Settings → Chat's, as the
         // window's own turns do (`chatTurnMaxIterations`): none when it is
         // off, and at least `DEEP_RESEARCH_MIN_STEPS` for deep research.
-        cfg.max_iterations = match req.max_iterations {
-            Some(max_it) => Some(clamp_step_limit(max_it)),
-            None => step_limit(&self.core.db, CHAT_STEP_LIMIT).map(|n| {
+        cfg.max_iterations = match (step_limit, req.max_iterations) {
+            (Some(limit), _) => limit.map(clamp_step_limit),
+            (None, Some(max_it)) => Some(clamp_step_limit(max_it)),
+            (None, None) => step_limit_of(&self.core.db, CHAT_STEP_LIMIT).map(|n| {
                 if deep_research {
                     n.max(DEEP_RESEARCH_MIN_STEPS)
                 } else {
@@ -534,29 +562,65 @@ impl ChatTurnService {
         })
     }
 
-    /// Start a Notebook chat turn by resolving the notebook's backing conversation.
+    /// Start a turn in a notebook's own chat. It is told which notebook it is
+    /// in and what that holds now, works in the folder the user picked for
+    /// the notebook's chat or else its scratch folder, and is held to
+    /// Settings → Notebooks → Max steps. `remote`: the turn comes from a
+    /// browser, which always gets a limit.
     pub fn send_notebook_turn(
         &self,
         notebook_id: &str,
         content: String,
         interaction: Option<Arc<dyn InteractionDelegate>>,
         external: Option<Arc<dyn ExternalToolDelegate>>,
+        host: HostTurnOptions,
+        remote: bool,
     ) -> Result<ChatTurnAck, String> {
-        let conv_id = self.core.db.conversation_for_notebook(notebook_id)?;
+        let conversation_id = self.core.db.conversation_for_notebook(notebook_id)?;
+        let detail = self.core.db.notebook_get(notebook_id)?;
+        let ui = get_section_value(&self.core.db, SettingsSection::Ui)
+            .ok()
+            .flatten();
+        let settings = notebook_chat_settings(ui.as_ref(), notebook_id);
+        let (workdir, folder) = match settings.picked_folder.clone() {
+            Some(dir) => (Some(dir), NotebookFolder::Picked),
+            None => match self.core.notebook_work_root() {
+                Some(root) => {
+                    let dir = notebook_work_dir(&root, notebook_id)?;
+                    (
+                        Some(dir.to_string_lossy().into_owned()),
+                        NotebookFolder::Scratch,
+                    )
+                }
+                None => (None, NotebookFolder::None),
+            },
+        };
+        let instructions = std::iter::once(notebook_context(&detail, folder))
+            .chain(custom_system_prompt(&self.core.db))
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let req = ChatSendTurnRequest {
-            conversation_id: conv_id,
+            conversation_id,
             content,
-            workdir: None,
+            workdir,
             thinking_enabled: None,
             reasoning_effort: None,
-            custom_instructions: Some(format!(
-                "You are assisting the user inside Notebook `{notebook_id}`."
-            )),
+            custom_instructions: Some(instructions),
             images: None,
             max_iterations: None,
             deep_research: None,
         };
-        self.send_turn(req, interaction, external)
+        self.start_turn(
+            req,
+            interaction,
+            external,
+            None,
+            host,
+            TurnExtras {
+                done: None,
+                step_limit: Some(settings.limit_for(remote)),
+            },
+        )
     }
 
     /// Compact older turns of `conversation_id` into a leading summary message.

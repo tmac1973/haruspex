@@ -5,6 +5,7 @@
  * gets the notebook's scratch folder (`notebook_work_dir`), so file tools
  * always have somewhere to write and a deck can become an attachment card.
  */
+import { invoke } from '@tauri-apps/api/core';
 import { getLiveSettings, getSettings, updateSettings } from '#lib/stores/settings.ts';
 
 /** The folder the user picked for a notebook's chat, or null. */
@@ -24,4 +25,13 @@ export function setNotebookFolder(notebookId: string, dir: string | null): void 
 	if (dir) folders[notebookId] = dir;
 	else delete folders[notebookId];
 	updateSettings({ notebooks: { ...notebooks, folders } });
+}
+
+/**
+ * The folder a notebook's chat turn works in: the one picked for it, or the
+ * notebook's scratch folder. Core works out the same folder for the turn
+ * itself; the window needs it for the tools it hosts.
+ */
+export async function chatWorkingDir(notebookId: string): Promise<string> {
+	return notebookFolder(notebookId) ?? (await invoke<string>('notebook_work_dir', { notebookId }));
 }

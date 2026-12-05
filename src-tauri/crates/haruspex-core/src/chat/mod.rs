@@ -2,6 +2,7 @@
 
 pub mod citations;
 pub mod images;
+pub mod notebook;
 pub mod steering;
 pub mod turn;
 

@@ -58,9 +58,12 @@ describe('notebooks and the model', () => {
 		await role('button', 'Soundcore Motion 300');
 		await hasLink('https://example.com/b');
 
-		// The turn had the notebook's tools, and was told which notebook it is in.
+		// The turn had the notebook's tools, was told which notebook it is in,
+		// and works in the notebook's scratch folder.
 		const [first] = await llmRequests();
-		expect(JSON.stringify(first.messages[0])).toContain('inside Notebook');
+		const system = first.messages[0].content;
+		expect(system).toContain('You are working in the user\'s notebook "Speakers"');
+		expect(system).toContain("this notebook's scratch folder");
 		expect(first.tools.map((t) => t.function.name)).toContain('notebook_table_rows');
 	});
 
