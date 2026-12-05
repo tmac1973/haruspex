@@ -756,9 +756,9 @@ pub async fn image_engine_upscale(
 }
 
 /// `bytes` as an RGB PNG: the upscaler refuses any other channel count. The
-/// alpha it drops is put back afterwards (`image_gen::upscale`).
+/// alpha it drops is put back afterwards (`image_ops::upscale`).
 pub(crate) fn rgb_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    use crate::image_gen::png;
+    use haruspex_core::image_ops::png;
     let what = "picture to upscale";
     png::encode_rgb(&png::decode(bytes, what)?.to_rgb8(), what)
 }

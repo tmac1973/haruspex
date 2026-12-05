@@ -347,7 +347,7 @@ mod tests {
     const MING: &str = "ming_image_0.2_design_int8_convrot.safetensors";
 
     fn png() -> Vec<u8> {
-        crate::image_gen::commands::image_clear_canvas(8, 8).unwrap()
+        haruspex_core::image_ops::ops::image_clear_canvas(8, 8).unwrap()
     }
 
     fn object_info(node: &str) -> Value {

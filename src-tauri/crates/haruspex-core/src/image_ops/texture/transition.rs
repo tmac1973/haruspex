@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::layers;
 use super::noise::{fbm, variant_seed, Rng};
 use super::recipe::{parse_color, validate, TextureRecipe, DESIGN_SIZE};
-use crate::image_gen::palette::quantize_to;
+use crate::image_ops::palette::quantize_to;
 
 /// Tiles in a set, and across its sheet.
 pub const TILES: u32 = 16;
@@ -299,7 +299,7 @@ pub fn transition_preview(view: TransitionView, sheet: &RgbaImage, n: u32) -> Rg
                     let (ox, oy) = (tx as u32 * t + x, ty as u32 * t + y);
                     let p = sheet.get_pixel(sx + x / scale, sy + y / scale).0;
                     let px = if p[3] == 0 {
-                        crate::image_gen::sheet::checker(ox, oy)
+                        crate::image_ops::sheet::checker(ox, oy)
                     } else {
                         p
                     };

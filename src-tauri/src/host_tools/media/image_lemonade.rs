@@ -346,7 +346,7 @@ pub async fn draw_on(
     // Ming's clear start rides in the prompt; a server that dropped it hands
     // back a solid picture without a word.
     let lost = canvas.is_some()
-        && crate::image_gen::commands::image_transparent_fraction(bytes.clone())
+        && haruspex_core::image_ops::ops::image_transparent_fraction(bytes.clone())
             .is_ok_and(|clear| clear <= 0.0);
     let mut notes = seen_notes(&bytes, args.transparent && !lost);
     if lost {

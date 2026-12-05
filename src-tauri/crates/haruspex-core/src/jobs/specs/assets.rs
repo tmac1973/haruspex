@@ -342,7 +342,7 @@ struct TransitionEntry {
 
 // The default normalize profile. Core cannot depend on the app crate, so these
 // are copied from `NormalizeProfile::default()` in
-// `src-tauri/src/image_gen/profile.rs`, which the window fetches through the
+// `src-tauri/crates/haruspex-core/src/image_ops/profile.rs`, which the window fetches through the
 // `image_default_profile` command and spreads whole into the spec. Keep them
 // in step with that function. The field order is the Rust struct's, which is
 // the order the window receives and writes.

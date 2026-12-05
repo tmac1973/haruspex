@@ -76,7 +76,7 @@ pub fn evaluate(stats: &ImageStats, profile: &NormalizeProfile) -> CheckReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_gen::profile::{effective_profile, AssetKind};
+    use crate::image_ops::profile::{effective_profile, AssetKind};
 
     fn stats(alpha: f32, entropy: f32, palette_distance: f32) -> ImageStats {
         ImageStats {
