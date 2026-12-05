@@ -581,6 +581,52 @@ mod tests {
         assert!(decode("rm_rf", &json!({})).is_err());
     }
 
+    /// The cut spec the core's video sequence job builds is one the app's
+    /// `video_project_cut` reads, with every field filled in.
+    #[test]
+    fn the_core_s_cut_spec_reads_as_the_app_s() {
+        use haruspex_core::jobs::pipelines::video_sequence::assemble as core;
+        use haruspex_core::jobs::pipelines::video_sequence::spec::Fit;
+        let cut = core::CutSpec {
+            project: Some("ep1/ep1.mlt".into()),
+            editor: Some(core::Format::Kdenlive),
+            preset: Some("720p24".into()),
+            intro: Some(core::EndClip::Settings(true)),
+            outro: Some(core::EndClip::Path("outro.mp4".into())),
+            items: vec![core::CutItemSpec {
+                path: Some("ep1/generated/snow-01.webm".into()),
+                in_frame: Some(1),
+                out_frame: Some(143),
+                crossfade_secs: Some(1.0),
+                fit: Some(Fit::Crop { x: 0.0, y: 0.1, w: 1.0, h: 0.8 }),
+                gain_ranges: Some(vec![core::RangeSpec {
+                    from_secs: 0.0,
+                    to_secs: 5.04,
+                    gain_db: -70.0,
+                }]),
+                ..core::CutItemSpec::default()
+            }],
+            audio: Some(vec![core::CutAudioSpec {
+                path: Some("ep1/music/piano.mp3".into()),
+                at_secs: Some(0.0),
+                lufs: Some(-30.0),
+                ..core::CutAudioSpec::default()
+            }]),
+            crossfade_secs: None,
+            normalize: Some(true),
+        };
+        let json = serde_json::to_value(&cut).unwrap();
+        let app: crate::video::project::CutSpec = serde_json::from_value(json.clone()).unwrap();
+        // Nothing is lost on the way: the app writes back what the core sent.
+        assert_eq!(serde_json::to_value(&app).unwrap(), json);
+        // And it goes through the job's command as the window's does.
+        let args = with_settings(
+            json!({ "workingDir": "/w", "episode": "ep1", "spec": json }),
+            &VideoSettings::default(),
+        );
+        assert!(decode("video_project_cut", &args).is_ok());
+    }
+
     #[test]
     fn every_command_a_job_may_run_is_one_the_window_registers() {
         let registered = include_str!("../../lib.rs");
