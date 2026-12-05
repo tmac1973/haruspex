@@ -7,6 +7,8 @@
 //! 3. `storyboard.json` is written and the clips are joined into
 //!    `sequence.mp4`. A run that produced no video fails.
 
+pub mod spec;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
