@@ -1,16 +1,18 @@
-//! `generate_image` with no window, on a llama-toolchest server.
+//! `generate_image` with no window.
 //!
 //! The rules, the request and the answer are the window tool's
-//! (`src/lib/agent/tools/image-gen.ts`, `src/lib/image/route.ts`,
-//! `src/lib/image/toolchest/`): the image models of Settings → Image
-//! generation are tried in the user's order, the picture is a job on the
-//! server's queue where its build has them (`/v1/images/jobs`) and one
-//! blocking request where it has not, and it is kept in the image cache.
+//! (`src/lib/agent/tools/image-gen.ts`, `src/lib/image/route.ts`): the image
+//! models of Settings → Image generation are tried in the user's order, and
+//! the picture is kept in the image cache. This module routes and speaks to
+//! llama-toolchest (`src/lib/image/toolchest/`: a job on the server's queue
+//! where its build has them, `/v1/images/jobs`, one blocking request where it
+//! has not); Lemonade, the bundled engine and OpenRouter have modules of
+//! their own.
 //!
 //! What differs, because nobody is there:
 //!
-//! - an image model on ComfyUI, the bundled engine, Lemonade or OpenRouter is
-//!   passed over, since only the window speaks to those;
+//! - an image model on ComfyUI is passed over, since only the window speaks
+//!   to it yet;
 //! - `background` is not honoured: the call waits for its picture;
 //! - the answer never says the picture is attached, since a tool here cannot
 //!   tell whether the model sees. A model that does is still handed it.
@@ -59,7 +61,13 @@ fn job_route(id: &str) -> String {
 
 /// Whether an image model on `backend` can be run from here.
 pub fn runs_here(backend: &str) -> bool {
-    backend == TOOLCHEST || backend == super::image_lemonade::LEMONADE
+    [
+        TOOLCHEST,
+        super::image_lemonade::LEMONADE,
+        super::image_local::LOCAL,
+        super::image_openrouter::OPENROUTER,
+    ]
+    .contains(&backend)
 }
 
 /// One image model of Settings → Image generation (`ImageModelEntry`).
@@ -599,13 +607,15 @@ async fn draw(
 }
 
 /// A picture a model made, with what the answer says about it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Made {
     pub bytes: Vec<u8>,
     pub seed: u64,
     pub model: String,
     pub served_by: String,
     pub notes: Vec<String>,
+    /// What it cost in US dollars, from a backend that charges and said so.
+    pub cost_usd: Option<f64>,
 }
 
 /// A seed for a picture, as the window draws one.
@@ -668,6 +678,7 @@ async fn draw_on(
         model: instance.id,
         served_by: served_by(server),
         notes,
+        cost_usd: None,
     })
 }
 
@@ -734,6 +745,10 @@ pub struct Env {
     pub retry_wait: Duration,
     /// Settings → Network (`proxy`).
     pub proxy: Option<crate::proxy::ProxyConfig>,
+    /// The bundled image engine, where the app has one.
+    pub local: Option<std::sync::Arc<dyn super::image_local::LocalEngine>>,
+    /// OpenRouter's API (`image_openrouter::OPENROUTER_BASE`, or a test's).
+    pub openrouter_base: String,
 }
 
 /// Draw on `entry`, one of `models_on` that are on, if it can be run here.
@@ -753,6 +768,15 @@ async fn try_on(
         TOOLCHEST => draw_on(entry, &server, args, seed, cancel, env.poll).await?,
         super::image_lemonade::LEMONADE => {
             super::image_lemonade::draw_on(entry, &server, args, seed, cancel, env).await?
+        }
+        super::image_local::LOCAL => match &env.local {
+            Some(engine) => {
+                super::image_local::draw_on(entry, engine, args, seed, cancel, env).await?
+            }
+            None => return Err(Miss::pass("This computer has no bundled image engine.")),
+        },
+        super::image_openrouter::OPENROUTER => {
+            super::image_openrouter::draw_on(entry, args, seed, cancel, env).await?
         }
         other => {
             return Err(Miss::pass(format!(
@@ -819,9 +843,13 @@ pub fn answer(made: &Made, size: (u32, u32), markdown: &str, saved: Option<&str>
     } else {
         format!(", backend: {}", made.served_by)
     };
+    let cost = made
+        .cost_usd
+        .map(|c| format!(", cost {}", super::image_openrouter::format_usd(c)))
+        .unwrap_or_default();
     let mut lines = vec![
         format!(
-            "Image ready ({}×{}, {}, seed {}{backend}).",
+            "Image ready ({}×{}, {}, seed {}{backend}{cost}).",
             size.0, size.1, made.model, made.seed
         ),
         format!("Put {markdown} in your answer where it belongs; it needs no other images."),
@@ -883,6 +911,10 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         poll: POLL,
         retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
         proxy: setting(&media.db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
+        local: Some(std::sync::Arc::new(super::image_local::AppEngine(
+            media.app.clone(),
+        ))),
+        openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
     };
     let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
         Ok(made) => made,
@@ -936,6 +968,8 @@ mod tests {
             poll: Duration::from_millis(5),
             retry_wait: Duration::from_millis(5),
             proxy: None,
+            local: None,
+            openrouter_base: String::new(),
         }
     }
 
@@ -1128,6 +1162,7 @@ mod tests {
             model: "ming".into(),
             served_by: "llama-toolchest at compute:3000".into(),
             notes: vec!["Made with Ming.".into()],
+            cost_usd: None,
         };
         assert_eq!(
             answer(

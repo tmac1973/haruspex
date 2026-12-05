@@ -18,6 +18,8 @@
 
 pub mod image;
 pub mod image_lemonade;
+pub mod image_local;
+pub mod image_openrouter;
 pub mod music;
 pub mod speech;
 
@@ -324,15 +326,15 @@ mod tests {
             with(&["comfyui", "llama-toolchest"]).tools(),
             ["generate_speech", "generate_image"]
         );
-        // The window's own backends still need the window.
-        assert_eq!(
-            with(&["comfyui", "local", "openrouter"]).tools(),
-            ["generate_speech"]
-        );
-        assert_eq!(
-            with(&["lemonade"]).tools(),
-            ["generate_speech", "generate_image"]
-        );
+        // ComfyUI still needs the window.
+        assert_eq!(with(&["comfyui"]).tools(), ["generate_speech"]);
+        for backend in ["lemonade", "local", "openrouter"] {
+            assert_eq!(
+                with(&[backend]).tools(),
+                ["generate_speech", "generate_image"],
+                "{backend}"
+            );
+        }
     }
 
     #[test]

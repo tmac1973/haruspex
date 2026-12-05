@@ -361,6 +361,7 @@ pub async fn draw_on(
         model: model.id,
         served_by: served_by(server),
         notes,
+        cost_usd: None,
     })
 }
 
@@ -381,6 +382,8 @@ mod tests {
             poll: Duration::from_millis(5),
             retry_wait: Duration::from_millis(5),
             proxy: None,
+            local: None,
+            openrouter_base: String::new(),
         }
     }
 
