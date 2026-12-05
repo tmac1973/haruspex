@@ -100,15 +100,16 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "edit_image",
-            "Edit an existing image from this conversation or working folder using the configured image generation backend.",
+            "Change a picture: one you drew earlier or a file in the working folder. Describe the change (\"make it night\", \"remove the car\"), or combine pictures (\"put the cat from the second picture on the sofa\"). Uses the image generation in Settings → Image generation; takes 10 s to a few minutes. The original is kept.",
             json!({
                 "type": "object",
                 "properties": {
-                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
-                    "prompt": { "type": "string", "description": "Describe the edit to make." },
-                    "path": { "type": "string", "description": "Optional relative path to save the edited .png." },
-                    "overwrite": { "type": "boolean" },
-                    "model": { "type": "string" }
+                    "image": { "type": "string", "description": "The picture: a haruspex-img:// URL from this conversation, or an image file in the working folder." },
+                    "prompt": { "type": "string", "description": "The change, in one or two plain sentences. Say what stays the same if it matters." },
+                    "also": { "type": "array", "items": { "type": "string" }, "description": "More pictures to combine with it, named the same way." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .png." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "model": { "type": "string", "description": "Optional configured image model name." }
                 },
                 "required": ["image", "prompt"]
             }),

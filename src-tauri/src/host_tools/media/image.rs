@@ -1224,7 +1224,19 @@ pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
 
 /// The answer for a finished picture (`imageAnswerText`, for a model that is
 /// not told it sees).
+#[cfg(test)]
 pub fn answer(made: &Made, size: (u32, u32), markdown: &str, saved: Option<&str>) -> String {
+    answer_as("Image ready", made, size, markdown, saved)
+}
+
+/// [`answer`] with its first word: "Edited" for an edit.
+pub fn answer_as(
+    verb: &str,
+    made: &Made,
+    size: (u32, u32),
+    markdown: &str,
+    saved: Option<&str>,
+) -> String {
     let backend = if made.served_by.is_empty() {
         String::new()
     } else {
@@ -1236,7 +1248,7 @@ pub fn answer(made: &Made, size: (u32, u32), markdown: &str, saved: Option<&str>
         .unwrap_or_default();
     let mut lines = vec![
         format!(
-            "Image ready ({}×{}, {}, seed {}{backend}{cost}).",
+            "{verb} ({}×{}, {}, seed {}{backend}{cost}).",
             size.0, size.1, made.model, made.seed
         ),
         format!("Put {markdown} in your answer where it belongs; it needs no other images."),
@@ -1295,6 +1307,29 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     };
 
     let size = (parsed.width, parsed.height);
+    deliver(
+        media,
+        ctx,
+        &made,
+        size,
+        &alt_of(&parsed.prompt),
+        "Image ready",
+        target.as_ref(),
+    )
+    .await
+}
+
+/// Keep a made picture in the image cache, save it where the call said, and
+/// answer with it: shown to a model that sees (`answerWithImage`).
+pub(super) async fn deliver(
+    media: &HeadlessMedia,
+    ctx: &ToolExecContext,
+    made: &Made,
+    size: (u32, u32),
+    alt: &str,
+    verb: &str,
+    target: Option<&super::SaveTarget>,
+) -> ToolOutput {
     let cache = match crate::image_cache::cache_dir(&media.app) {
         Ok(cache) => cache,
         Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
@@ -1305,15 +1340,15 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     };
     let url = cache_url("haruspex-img", &hash);
 
-    let saved = match &target {
+    let saved = match target {
         Some(target) => {
             let written = save_image_in(&media.db, &cache, target, &hash).await;
             Some(saved_line(target, written))
         }
         None => None,
     };
-    let markdown = format!("![{}]({url})", alt_of(&parsed.prompt));
-    let mut out = ToolOutput::ok(answer(&made, size, &markdown, saved.as_deref()));
+    let markdown = format!("![{alt}]({url})");
+    let mut out = ToolOutput::ok(answer_as(verb, made, size, &markdown, saved.as_deref()));
     // The loop hands this to a model that sees, and to no other.
     out.model_images.push(ModelImage {
         label: url,
