@@ -216,6 +216,11 @@ const PRESETS: [(&str, u32, u32, u32); 5] = [
     ("2160p30", 3840, 2160, 30),
 ];
 
+/// The ids a spec's `preset` can name, in order (`VIDEO_PRESETS`).
+pub fn preset_ids() -> impl Iterator<Item = &'static str> {
+    PRESETS.iter().map(|p| p.0)
+}
+
 /// The project format (`projectFormat`): the preset nearest the video
 /// model's own size at its frame rate (720p24 for LTX-2.3's 1280×704), else
 /// the spec's, else the one in Settings → Video editing when it has the
