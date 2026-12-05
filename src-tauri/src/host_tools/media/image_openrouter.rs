@@ -377,6 +377,7 @@ pub async fn capabilities_of(entry: &Entry, env: &Env) -> ImageCapabilities {
         seamless_tiling: false,
         loras: false,
         max_loras: 0,
+        ..ImageCapabilities::default()
     }
 }
 

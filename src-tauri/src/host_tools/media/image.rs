@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use base64::Engine;
 use haruspex_core::inference::CancellationToken;
-use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, LoraRef, SamplerSettings};
+use haruspex_core::job_images::{
+    EditPicture, ImageCapabilities, ImageErrorKind, LoraRef, SamplerSettings,
+};
 use haruspex_core::tools::{ModelImage, ToolExecContext, ToolOutput};
 use serde_json::{json, Value};
 
@@ -136,15 +138,26 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
 /// Saved capabilities (`ImageBackendCapabilities`), as far as a job reads them.
 fn caps_of(caps: &Value) -> ImageCapabilities {
     let flag = |key: &str| caps.get(key).and_then(Value::as_bool) == Some(true);
+    let count = |key: &str| {
+        caps.get(key)
+            .and_then(Value::as_u64)
+            .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+    };
     let loras = flag("loras");
+    let edit = flag("edit");
     ImageCapabilities {
         transparency: flag("transparency"),
         seamless_tiling: flag("seamlessTiling"),
         loras,
         max_loras: if loras {
-            caps.get("maxLoras")
-                .and_then(Value::as_u64)
-                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+            count("maxLoras").unwrap_or(0)
+        } else {
+            0
+        },
+        edit,
+        // Absent means one (`maxEditImages`).
+        max_edit_images: if edit {
+            count("maxEditImages").unwrap_or(1)
         } else {
             0
         },
@@ -181,6 +194,8 @@ pub struct ImageArgs {
     pub loras: Vec<LoraRef>,
     /// An edge-wrapping picture (terrain textures).
     pub seamless: bool,
+    /// The pictures to edit; empty for a drawing.
+    pub edit: Vec<EditPicture>,
 }
 
 /// The size of a shape: square unless the call says wide or tall.
@@ -234,6 +249,7 @@ pub fn parse_args(args: &Value) -> Result<ImageArgs, String> {
         sampler: None,
         loras: Vec::new(),
         seamless: false,
+        edit: Vec::new(),
     })
 }
 
@@ -920,7 +936,11 @@ pub(super) fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
 }
 
 /// The entry a call named, or why there is none (`routeNamed`).
-fn named_entry<'a>(all: &'a [Entry], on: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
+pub(super) fn named_entry<'a>(
+    all: &'a [Entry],
+    on: &'a [Entry],
+    name: &str,
+) -> Result<&'a Entry, String> {
     let want = name.trim().to_lowercase();
     if let Some(entry) = on
         .iter()

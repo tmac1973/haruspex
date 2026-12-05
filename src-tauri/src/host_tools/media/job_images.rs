@@ -78,6 +78,10 @@ impl JobImageHost for AppJobImages {
         generate_on(&all, request, cancel, &env).await
     }
 
+    async fn can_edit(&self) -> bool {
+        can_edit(&read_entries(setting(&self.db, "imageModels").as_ref()))
+    }
+
     fn catalogue(&self) -> Vec<CatalogueModel> {
         catalogue_models()
     }
@@ -175,28 +179,111 @@ async fn live_capabilities(entry: &Entry, env: &Env) -> ImageCapabilities {
     }
 }
 
-/// `caps` can take `loras` LoRAs (`meetsNeed` for a drawing).
-fn takes_loras(caps: &ImageCapabilities, loras: usize) -> bool {
+/// What a request asks of an image model (`ImageNeed`): the pictures one
+/// edit combines (0 for a drawing) and the LoRAs it fills, which it needs;
+/// transparency and tiling, which it only wants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    pub pictures: usize,
+    pub loras: usize,
+    pub transparent: bool,
+    pub seamless: bool,
+}
+
+impl Need {
+    pub fn of(args: &ImageArgs) -> Self {
+        Self {
+            pictures: args.edit.len(),
+            loras: args.loras.len(),
+            transparent: args.transparent,
+            seamless: args.seamless,
+        }
+    }
+
+    /// The need of an edit of `pictures` pictures, and nothing more.
+    pub fn edit(pictures: usize) -> Self {
+        Self {
+            pictures,
+            ..Self::default()
+        }
+    }
+
+    /// Asks more than drawing: a probe must say the model can.
+    fn asks_more(&self) -> bool {
+        self.pictures > 0 || self.loras > 0
+    }
+}
+
+/// `caps` can do what `need` requires; what it only wants is not asked
+/// (`meetsNeed`).
+pub fn meets_need(caps: &ImageCapabilities, need: &Need) -> bool {
+    let fits = |n: usize, most: u32| u32::try_from(n).is_ok_and(|n| n <= most);
     let slots = if caps.loras { caps.max_loras } else { 0 };
-    u32::try_from(loras).is_ok_and(|n| n <= slots)
+    if !fits(need.loras, slots) {
+        return false;
+    }
+    need.pictures == 0 || (caps.edit && fits(need.pictures, caps.max_edit_images))
 }
 
 /// `caps` does what the request would like: transparency and tiling
 /// (`meetsWants`).
-fn meets_wants(caps: &ImageCapabilities, request: &ImageRequest) -> bool {
-    (!request.transparent || caps.transparency) && (!request.seamless || caps.seamless_tiling)
+fn meets_wants(caps: &ImageCapabilities, need: &Need) -> bool {
+    (!need.transparent || caps.transparency) && (!need.seamless || caps.seamless_tiling)
+}
+
+/// "can't edit pictures": what a model with `caps` lacks for `need`
+/// (`cannot`).
+fn cannot(need: &Need, caps: &ImageCapabilities) -> String {
+    if need.pictures > 0 {
+        return if caps.edit && need.pictures > 1 {
+            format!("can't combine {} pictures in one edit", need.pictures)
+        } else {
+            "can't edit pictures".to_string()
+        };
+    }
+    if need.loras > 0 {
+        format!("can't take {} LoRAs", need.loras)
+    } else {
+        "can't draw this".to_string()
+    }
+}
+
+/// What the window says when no image model can edit (`NO_EDIT_SENTENCE`).
+pub const NO_EDIT: &str = "The image generation in Settings → Image generation can't edit pictures. Qwen-Image 2.1 can, on the bundled engine or Lemonade (Settings → Image generation → Add editing) or ComfyUI 0.39 or later, and so can FLUX.2 klein 4B (on ComfyUI or llama-toolchest) and Qwen-Image-Edit-2511 (on ComfyUI).";
+
+/// Why no model with these capabilities can do `need` (`noneCanSay`).
+fn none_can_say<'a>(need: &Need, all: impl IntoIterator<Item = &'a ImageCapabilities>) -> String {
+    if need.pictures == 0 {
+        return NONE_CAN_DRAW.to_string();
+    }
+    let most = all
+        .into_iter()
+        .filter(|c| c.edit)
+        .map(|c| c.max_edit_images)
+        .max()
+        .unwrap_or(0);
+    match most {
+        0 => NO_EDIT.to_string(),
+        1 => "This model combines at most 1 picture in one edit.".to_string(),
+        n => format!("This model combines at most {n} pictures in one edit."),
+    }
 }
 
 /// The models to try for `request`, in order (`capableEntries`): those known
 /// to be able to, the ones that also do what it would like first; then
 /// those no probe has answered for.
+#[cfg(test)]
 pub fn capable_entries<'a>(on: &'a [Entry], request: &ImageRequest) -> Vec<&'a Entry> {
-    let loras = request.loras.len();
+    capable_for(on, &Need::of(&args_of(request)))
+}
+
+/// [`capable_entries`] for a need.
+pub fn capable_for<'a>(on: &'a [Entry], need: &Need) -> Vec<&'a Entry> {
     let known: Vec<&Entry> = on
         .iter()
-        .filter(|e| e.caps.as_ref().is_some_and(|c| takes_loras(c, loras)))
+        .filter(|e| e.caps.as_ref().is_some_and(|c| meets_need(c, need)))
         .collect();
-    let wanted = |e: &&Entry| e.caps.as_ref().is_some_and(|c| meets_wants(c, request));
+    let wanted = |e: &&Entry| e.caps.as_ref().is_some_and(|c| meets_wants(c, need));
     let mut order: Vec<&Entry> = known.iter().copied().filter(wanted).collect();
     order.extend(known.iter().copied().filter(|e| !wanted(e)));
     order.extend(on.iter().filter(|e| e.caps.is_none()));
@@ -219,6 +306,7 @@ fn args_of(request: &ImageRequest) -> ImageArgs {
         sampler: request.sampler.clone(),
         loras: request.loras.clone(),
         seamless: request.seamless,
+        edit: request.edit.clone(),
     }
 }
 
@@ -235,42 +323,78 @@ pub async fn generate_on(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<ImageResult, ImageError> {
+    let seed = request.seed.unwrap_or_else(random_seed);
+    let (drawn, entry) = route_drawn(all, &args_of(request), seed, cancel, env).await?;
+    result_of(drawn, &entry)
+}
+
+/// What a model that no probe has answered for can do, when `need` asks more
+/// than drawing: `None` when it can, else why not (what `ready` checks
+/// after its probe).
+async fn unable(entry: &Entry, need: &Need, env: &Env) -> Option<(String, ImageCapabilities)> {
+    if !need.asks_more() {
+        return None;
+    }
+    let caps = match &entry.caps {
+        Some(caps) => caps.clone(),
+        None => live_capabilities(entry, env).await,
+    };
+    (!meets_need(&caps, need)).then(|| (format!("{} {}.", entry.name, cannot(need, &caps)), caps))
+}
+
+/// Make `args` on the model it names, or on the first in `all` that can and
+/// answers (`routeImage`), and say which ran. A model that isn't reachable
+/// or set up is passed over; a request one refuses is not tried elsewhere.
+pub async fn route_drawn(
+    all: &[Entry],
+    args: &ImageArgs,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<(Drawn, Entry), ImageError> {
     let on: Vec<Entry> = all.iter().filter(|e| !e.disabled).cloned().collect();
     if on.is_empty() {
         return Err(ImageError::new(ImageErrorKind::Unconfigured, NOT_SET_UP));
     }
-    let order = capable_entries(&on, request);
+    let need = Need::of(args);
+    let saved = || on.iter().filter_map(|e| e.caps.as_ref());
+    if !args.model.is_empty() {
+        return route_named(all, &on, args, &need, seed, cancel, env).await;
+    }
+    let order = capable_for(&on, &need);
     if order.is_empty() {
-        return Err(ImageError::new(ImageErrorKind::Unconfigured, NONE_CAN_DRAW));
+        return Err(ImageError::new(
+            ImageErrorKind::Unconfigured,
+            none_can_say(&need, saved()),
+        ));
     }
 
-    let args = args_of(request);
-    let seed = request.seed.unwrap_or_else(random_seed);
-    // Each model passed over, with why, and whether it was only unable.
-    let mut missed: Vec<(&Entry, Miss, bool)> = Vec::new();
+    // Each model passed over, with why, and what it can do when that was why.
+    let mut missed: Vec<(&Entry, Miss, Option<ImageCapabilities>)> = Vec::new();
     for entry in order {
         if cancel.is_cancelled() {
             return Err(ImageError::new(ImageErrorKind::Cancelled, "Cancelled."));
         }
-        // What `ready` checks after its probe: a model no probe has answered
-        // for may have fewer LoRA slots than the request fills.
-        if !request.loras.is_empty() && entry.caps.is_none() {
-            let caps = live_capabilities(entry, env).await;
-            if !takes_loras(&caps, request.loras.len()) {
-                let message = format!("{} can't take {} LoRAs.", entry.name, request.loras.len());
-                let miss = Miss::pass(message).of_kind(ImageErrorKind::Unconfigured);
-                missed.push((entry, miss, true));
+        if entry.caps.is_none() {
+            if let Some((why, caps)) = unable(entry, &need, env).await {
+                let miss = Miss::pass(why).of_kind(ImageErrorKind::Unconfigured);
+                missed.push((entry, miss, Some(caps)));
                 continue;
             }
         }
-        match try_on_drawn(entry, on.len(), &args, seed, cancel, env).await {
-            Ok(drawn) => return result_of(drawn, entry),
-            Err(miss) if miss.pass_over => missed.push((entry, miss, false)),
+        match try_on_drawn(entry, on.len(), args, seed, cancel, env).await {
+            Ok(drawn) => return Ok((drawn, entry.clone())),
+            Err(miss) if miss.pass_over => missed.push((entry, miss, None)),
             Err(miss) => return Err(error_of(miss)),
         }
     }
-    if missed.iter().all(|(_, _, unable)| *unable) {
-        return Err(ImageError::new(ImageErrorKind::Unconfigured, NONE_CAN_DRAW));
+    // None could, now that they were asked: say what can.
+    if missed.iter().all(|(_, _, caps)| caps.is_some()) {
+        let live: Vec<ImageCapabilities> = missed.iter().filter_map(|m| m.2.clone()).collect();
+        return Err(ImageError::new(
+            ImageErrorKind::Unconfigured,
+            none_can_say(&need, live.iter().chain(saved())),
+        ));
     }
     if missed.len() == 1 {
         let (_, miss, _) = missed.remove(0);
@@ -285,6 +409,58 @@ pub async fn generate_on(
         ImageErrorKind::Unreachable,
         format!("No image model answered: {each}."),
     ))
+}
+
+/// Run `args` on the model it names, or refuse saying who can (`routeNamed`).
+async fn route_named(
+    all: &[Entry],
+    on: &[Entry],
+    args: &ImageArgs,
+    need: &Need,
+    seed: u64,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<(Drawn, Entry), ImageError> {
+    let entry = super::image::named_entry(all, on, &args.model)
+        .map_err(|why| ImageError::new(ImageErrorKind::Rejected, why))?;
+    if let Some((why, caps)) = unable(entry, need, env).await {
+        let can: Vec<&str> = capable_for(on, need)
+            .into_iter()
+            .filter(|e| e.caps.is_some() && e.name != entry.name)
+            .map(|e| e.name.as_str())
+            .collect();
+        let tail = if can.is_empty() {
+            none_can_say(
+                need,
+                std::iter::once(&caps).chain(on.iter().filter_map(|e| e.caps.as_ref())),
+            )
+        } else {
+            format!("{} can.", can.join(", "))
+        };
+        return Err(ImageError::new(
+            ImageErrorKind::Rejected,
+            format!("{why} {tail}"),
+        ));
+    }
+    match try_on_drawn(entry, on.len(), args, seed, cancel, env).await {
+        Ok(drawn) => Ok((drawn, entry.clone())),
+        Err(miss) if miss.pass_over => Err(ImageError::new(
+            miss.kind,
+            format!("{} isn't ready: {}", entry.name, miss.message),
+        )),
+        Err(miss) => Err(error_of(miss)),
+    }
+}
+
+/// Whether some model that is on and runs here can edit one picture
+/// (`canEdit`): one known to, or one no probe has answered for.
+pub fn can_edit(all: &[Entry]) -> bool {
+    let on: Vec<Entry> = all
+        .iter()
+        .filter(|e| !e.disabled && runs_here(&e.backend))
+        .cloned()
+        .collect();
+    !capable_for(&on, &Need::edit(1)).is_empty()
 }
 
 /// A drawn picture as the core reads it: PNG bytes, with the size from
@@ -411,6 +587,7 @@ mod tests {
                 seamless_tiling: true,
                 loras: false,
                 max_loras: 0,
+                ..ImageCapabilities::default()
             })
         );
         assert!(drawing_entry(&read_entries(None)).is_none());
@@ -434,6 +611,7 @@ mod tests {
                 seamless_tiling: true,
                 loras: false,
                 max_loras: 0,
+                ..ImageCapabilities::default()
             }
         );
         let sd = capabilities_for(&entry("SD", "comfyui", "sd15.safetensors"), &env("")).await;
@@ -479,6 +657,7 @@ mod tests {
                 seamless_tiling: false,
                 loras: false,
                 max_loras: 0,
+                ..ImageCapabilities::default()
             }
         );
         let solid = capabilities_for(&entry("S", "openrouter", "acme/solid"), &env(&base)).await;
@@ -495,6 +674,7 @@ mod tests {
                 seamless_tiling: false,
                 loras: max_loras > 0,
                 max_loras,
+                ..ImageCapabilities::default()
             }),
             ..entry(name, "comfyui", "m")
         };

@@ -271,6 +271,7 @@ pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
         seamless_tiling: templates.iter().any(Template::supports_seamless),
         loras: slots > 0,
         max_loras: slots,
+        ..ImageCapabilities::default()
     }
 }
 

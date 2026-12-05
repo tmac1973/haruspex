@@ -207,6 +207,7 @@ pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
         seamless_tiling: false,
         loras: false,
         max_loras: 0,
+        ..ImageCapabilities::default()
     }
 }
 

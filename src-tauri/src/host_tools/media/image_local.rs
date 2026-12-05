@@ -94,12 +94,14 @@ pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
             seamless_tiling: true,
             loras: false,
             max_loras: 0,
+            ..ImageCapabilities::default()
         },
         None => ImageCapabilities {
             transparency: false,
             seamless_tiling: true,
             loras: true,
             max_loras: 4,
+            ..ImageCapabilities::default()
         },
     }
 }
@@ -662,6 +664,7 @@ mod tests {
                 seamless_tiling: true,
                 loras: false,
                 max_loras: 0,
+                ..ImageCapabilities::default()
             }
         );
         // Not a catalogue model: what the pinned build declares.
