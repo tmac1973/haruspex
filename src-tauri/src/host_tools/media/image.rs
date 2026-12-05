@@ -879,6 +879,20 @@ pub(super) async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
     }
 }
 
+/// The catalogue id of the instance `entry` names (`toolchestFamily`), when
+/// its recipe is of a family Haruspex knows. Asks the server.
+pub(super) async fn toolchest_family(entry: &Entry) -> Option<&'static str> {
+    let server = Server {
+        base_url: entry.url.clone(),
+        api_key: entry.api_key.clone(),
+    };
+    let instance = ready_instance(&server, &entry.model).await.ok()?;
+    instance.family().map(|family| match family {
+        Family::Ming => "ming",
+        Family::Qwen21 => "qwen21",
+    })
+}
+
 /// Where an entry is, for an error: its host, or this computer.
 pub(super) fn place_of(entry: &Entry) -> String {
     if entry.url.is_empty() {

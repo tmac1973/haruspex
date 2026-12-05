@@ -52,7 +52,7 @@ const VERIFY_ITERATIONS: u32 = 40;
 pub const MAX_VERIFICATIONS: usize = 50;
 
 /// The read-only tools a sample or a verification turn is offered.
-const READ_TOOLS: &[&str] = &["fs_read_text", "fs_list_dir", "code_grep", "code_glob"];
+const READ_TOOLS: &[&str] = super::PROJECT_READ_TOOLS;
 
 /// The synthesis step's label. No model reads it.
 pub const SYNTHESIS_PROMPT: &str =

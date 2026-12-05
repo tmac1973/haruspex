@@ -56,7 +56,9 @@ pub fn native_edge_for(
         .find(|m| {
             (!id.is_empty() && m.id == id)
                 || (!name.is_empty()
-                    && (m.id == name || m.filename == name || name.ends_with(&m.filename)))
+                    && (m.id == name
+                        || (!m.filename.is_empty()
+                            && (m.filename == name || name.ends_with(&m.filename)))))
         })
         .map(|m| m.native_edge)
 }
@@ -122,6 +124,22 @@ mod tests {
 
     fn edge_for(spec_model: Option<&str>, d: Option<DrawingModel>) -> Option<u32> {
         native_edge_for(spec_model, d.as_ref(), None, &catalogue())
+    }
+
+    #[test]
+    fn a_model_with_no_file_name_is_matched_by_id_alone() {
+        let nameless = [CatalogueEntry {
+            id: "ming".into(),
+            filename: String::new(),
+            native_edge: 1024,
+        }];
+        let comfy = drawing("comfyui", "mystery.safetensors");
+        assert_eq!(native_edge_for(None, Some(&comfy), None, &nameless), None);
+        let local = drawing("local", "ming");
+        assert_eq!(
+            native_edge_for(None, Some(&local), None, &nameless),
+            Some(1024)
+        );
     }
 
     #[test]
