@@ -38,11 +38,11 @@ export function camerasUsable(backend?: BackendOverride | null): boolean {
  * pass. `executeTool` runs this for every camera tool, offered or not.
  */
 export function cameraAccessRefusal(
-	ctx: Pick<ToolContext, 'backend' | 'codeMode' | 'shellMode' | 'subtask'>
+	ctx: Pick<ToolContext, 'backend' | 'codeMode' | 'shellMode'>
 ): string | null {
 	if (getSettings().cameras.length === 0) return NO_CAMERAS;
 	if (!cameraDataAllowed(resolveBackendDescriptor(ctx.backend ?? undefined))) return NOT_LOCAL;
-	if (ctx.codeMode || ctx.shellMode || ctx.subtask) return CHAT_ONLY;
+	if (ctx.codeMode || ctx.shellMode) return CHAT_ONLY;
 	return null;
 }
 

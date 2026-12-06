@@ -111,16 +111,15 @@ export interface McpTurnScope {
 	interactive: boolean;
 	codeMode: boolean;
 	shellMode: boolean;
-	subtask: boolean;
 	codeMcpServers?: string[] | null;
 }
 
 /**
  * The master-enabled MCP server ids allowed on a non-allowlisted turn.
- * Non-interactive runs, subtasks and Read-only Shell receive none.
+ * Non-interactive runs and Read-only Shell receive none.
  */
 export function allowedMcpServerIds(scope: McpTurnScope): Set<string> {
-	if (!scope.interactive || scope.subtask) return new Set();
+	if (!scope.interactive) return new Set();
 	if (scope.codeMode && !scope.shellMode) {
 		return new Set(codeSessionMcpServers(scope.codeMcpServers).map((s) => s.id));
 	}
@@ -151,7 +150,6 @@ export interface McpExecContext {
 	codeMode: boolean;
 	shellMode: boolean;
 	codeReadOnly?: boolean;
-	subtask?: { depth: 1 };
 	codeMcpServers?: string[] | null;
 	toolAllowlist?: ReadonlySet<string>;
 }
@@ -169,7 +167,7 @@ function surfaceRefusal(name: string, ctx: McpExecContext): string {
 /**
  * Execution-time hard gate for MCP tools (`registry.ts` `runTool`).
  * Mirrors `offeredSchemas` so a server toggled off mid-session (or excluded by
- * surface, read-only mode, subtask, or non-interactive run) cannot execute via
+ * surface, read-only mode, or non-interactive run) cannot execute via
  * history-cached or hallucinated tool names. Returns null when allowed.
  */
 export function mcpAccessRefusal(
@@ -180,7 +178,6 @@ export function mcpAccessRefusal(
 	if (!isMcpToolEnabled(name)) {
 		return `${name} is switched off. The user can enable it in Settings → MCP servers.`;
 	}
-	if (ctx.subtask) return 'MCP tools are not available to delegated subtasks.';
 	if (ctx.toolAllowlist?.has(name)) return null;
 	if (!ctx.interactive) {
 		return 'MCP tools are only available in an interactive session with the user.';
@@ -192,7 +189,6 @@ export function mcpAccessRefusal(
 		interactive: true,
 		codeMode: ctx.codeMode,
 		shellMode: ctx.shellMode,
-		subtask: false,
 		codeMcpServers: ctx.codeMcpServers
 	});
 	if (!isMcpToolAllowed(name, allowed)) return surfaceRefusal(name, ctx);

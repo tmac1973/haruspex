@@ -29,7 +29,6 @@ export const MAX_REPORTS_PER_TURN = 3;
 
 function turnMode(ctx: ToolContext): string {
 	if (ctx.feedback?.origin === 'reflection') return 'job-review';
-	if (ctx.subtask) return 'subtask';
 	if (ctx.codeMode) return ctx.shellMode ? 'shell-code' : 'code';
 	if (ctx.shellMode) return 'shell';
 	return 'chat';

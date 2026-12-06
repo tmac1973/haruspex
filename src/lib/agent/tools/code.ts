@@ -97,10 +97,6 @@ async function ensureCommandApproved(
 	// reach Haruspex's own database and services unasked.
 	const boundary = await checkCommandBoundary(command, ctx);
 	if (boundary !== 'ok') return boundary;
-	// A read-only subtask has nobody to ask: what reads runs, nothing else does.
-	if (ctx.subtask && ctx.codeReadOnly) {
-		return isReadOnlyCommand(command) ? 'ok' : { message: toolError(SUBTASK_READ_ONLY_REFUSAL) };
-	}
 	// A read-only session asks about every command: a "harmless" one can
 	// still write. Neither auto-approve nor "for this session" skips it.
 	if (ctx.codeReadOnly) {
@@ -140,7 +136,6 @@ async function ensureCommandApproved(
 
 /** Why this turn can't start a background command, or null when it can. */
 function backgroundRefusal(ctx: ToolContext): string | null {
-	if (ctx.subtask) return "Subtasks can't leave processes running; run it in the foreground.";
 	if (ctx.shellSandbox) {
 		return "This run's commands are sandboxed, and a background one can't be. Run it in the foreground.";
 	}
@@ -149,10 +144,6 @@ function backgroundRefusal(ctx: ToolContext): string | null {
 	}
 	return null;
 }
-
-/** What a read-only subtask is told when a command might write. */
-export const SUBTASK_READ_ONLY_REFUSAL =
-	'A read-only subtask can only run commands that read (ls, cat, grep, git log…), not tests, builds or installs. Report what you would run instead.';
 
 /** Why a read-only session's command is asked about. */
 const READ_ONLY_REASON: RiskMatch = {

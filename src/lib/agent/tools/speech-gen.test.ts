@@ -63,9 +63,6 @@ describe('generate_speech is offered', () => {
 		expect(
 			names({ hasWorkingDir: true, interactive: true, codeMode: true, shellMode: true })
 		).not.toContain('generate_speech');
-		expect(
-			names({ hasWorkingDir: true, interactive: true, codeMode: true, subtask: true })
-		).not.toContain('generate_speech');
 		expect(names({ hasWorkingDir: true, interactive: false })).not.toContain('generate_speech');
 	});
 });

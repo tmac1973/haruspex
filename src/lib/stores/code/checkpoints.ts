@@ -57,6 +57,9 @@ export async function rewindSession(
 		);
 	} finally {
 		host.rewinding = false;
+		// No turn ran meanwhile to take what was sent: it goes back to the input.
+		handBackSteering(host, host.steering);
+		host.steering = [];
 	}
 	const cut = cutThread(host.snapshot(), at);
 	host.messages = cut.messages;

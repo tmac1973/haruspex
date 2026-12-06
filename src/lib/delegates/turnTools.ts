@@ -21,8 +21,6 @@ export interface TurnToolsInput {
 	codeReadOnly?: boolean;
 	codeRemote?: boolean;
 	interactive?: boolean;
-	subtask?: { depth: 1 };
-	subtaskHelpers?: string[];
 	toolAllowlist?: Iterable<string>;
 	forceFinalTool?: string;
 	feedback?: FeedbackTurn;
@@ -55,8 +53,6 @@ export function turnSchemaOpts(options: TurnToolsInput): ToolSchemaOpts {
 		codeHelperConfig: options.codeHelperConfig,
 		codeMcpServers: options.codeMcpServers,
 		interactive: options.interactive ?? false,
-		subtask: options.subtask !== undefined,
-		subtaskHelpers: options.subtaskHelpers,
 		// The forced final tool is always offered. A stage once listed its
 		// read tools but not its submit tool: the model, correctly, never
 		// called a tool it was not given, and the forced call then named a

@@ -113,8 +113,7 @@ describe('MCP access helpers', () => {
 			...allowedMcpServerIds({
 				interactive: false,
 				codeMode: false,
-				shellMode: false,
-				subtask: false
+				shellMode: false
 			})
 		]).toEqual([]);
 	});
@@ -266,40 +265,6 @@ describe('surface and session MCP gates (schema + execution)', () => {
 		);
 		expect(refusedUnannotated.result).toContain('read-only');
 		expect(invoke).toHaveBeenCalledTimes(1);
-	});
-
-	it('Code subtasks exclude MCP (even with allowlist) while helper-backed delegate_3d keeps check_3d', async () => {
-		const subNames = getToolSchemas({
-			hasWorkingDir: true,
-			codeMode: true,
-			interactive: true,
-			subtask: true
-		}).map((s) => s.function.name);
-		expect(subNames.some((n) => n.startsWith('mcp__'))).toBe(false);
-
-		const allowSub = getToolSchemas({
-			hasWorkingDir: true,
-			codeMode: true,
-			interactive: true,
-			subtask: true,
-			subtaskHelpers: ['3d'],
-			toolAllowlist: ['check_3d', `mcp__${SRV_CODE}__list_objects`]
-		}).map((s) => s.function.name);
-		expect(allowSub).toContain('check_3d');
-		expect(allowSub).not.toContain(`mcp__${SRV_CODE}__list_objects`);
-
-		const refused = await executeTool(
-			`mcp__${SRV_CODE}__list_objects`,
-			{},
-			makeToolContext({
-				codeMode: true,
-				interactive: true,
-				subtask: { depth: 1 },
-				toolAllowlist: new Set([`mcp__${SRV_CODE}__list_objects`])
-			})
-		);
-		expect(refused.result).toContain('delegated subtasks');
-		expect(invoke).not.toHaveBeenCalled();
 	});
 
 	it('Non-interactive background jobs exclude MCP unless explicitly allowlisted (and still respect master switch)', async () => {

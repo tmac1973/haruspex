@@ -91,9 +91,6 @@ describe('generate_music is offered', () => {
 		expect(
 			names({ hasWorkingDir: true, interactive: true, codeMode: true, shellMode: true })
 		).not.toContain('generate_music');
-		expect(
-			names({ hasWorkingDir: true, interactive: true, codeMode: true, subtask: true })
-		).not.toContain('generate_music');
 		expect(names({ hasWorkingDir: false, interactive: false })).not.toContain('generate_music');
 		state.backend = 'none';
 		expect(names({ hasWorkingDir: false, interactive: true })).not.toContain('generate_music');

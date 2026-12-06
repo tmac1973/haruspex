@@ -279,6 +279,60 @@ pub fn load_agents_md(repo_root: &Path) -> Option<String> {
     Some(format!("{}\n\n[AGENTS.md truncated at 16 KB]", &raw[..end]))
 }
 
+/// Settings → Code → Subtasks is Off.
+pub(crate) fn subtasks_off(db: &crate::db::Database) -> bool {
+    get_section_value(db, crate::settings::section_for_app_key("codeSubtasks"))
+        .ok()
+        .flatten()
+        .and_then(|section| section.get("codeSubtasks").cloned())
+        .is_some_and(|v| v.as_str() == Some("off"))
+}
+
+/// What a worktree fork's turn is told about its folder; None for a session
+/// with no worktree of its own.
+fn worktree_note(
+    db: &crate::db::Database,
+    row: &crate::db::CodeSessionRow,
+    repo_root: &str,
+) -> Option<crate::prompts::code::WorktreeNote> {
+    let top = row.worktree.as_deref()?;
+    let folder = crate::wsl_path::session_folder(top, row.wsl_distro.as_deref()).ok()?;
+    let source = row
+        .forked_from
+        .as_deref()
+        .and_then(|id| db.load_code_session(id).ok())
+        .map(|source| source.root)
+        .filter(|root| root != repo_root);
+    Some(crate::prompts::code::WorktreeNote {
+        branch: checked_out_branch(&folder),
+        source,
+    })
+}
+
+/// The branch checked out in the git folder `dir`, from its `HEAD`; None
+/// when it is detached or no repository. A worktree's `.git` is a file that
+/// names its git directory (a Linux path in a WSL distro, reached through
+/// the distro's share).
+fn checked_out_branch(dir: &Path) -> Option<String> {
+    let dot_git = dir.join(".git");
+    let git_dir = if dot_git.is_file() {
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let target = text.trim().strip_prefix("gitdir:")?.trim().to_string();
+        match crate::wsl_path::parse_wsl_unc(&dir.to_string_lossy()) {
+            Some((distro, _)) if target.starts_with('/') => {
+                crate::wsl_path::share_path(&distro, &target)
+            }
+            _ => dir.join(target),
+        }
+    } else {
+        dot_git
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    head.trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(str::to_string)
+}
+
 /// Orchestrates Code tab turns and subtasks backed by [`HaruspexCore`].
 pub struct CodeTurnService {
     core: Arc<HaruspexCore>,
@@ -428,16 +482,16 @@ impl CodeTurnService {
                 denied_tools.insert(t.to_string());
             }
         }
+        // Settings → Code → Subtasks → Off: no sub-agents.
+        if subtasks_off(&self.core.db) {
+            denied_tools.insert("delegate".to_string());
+        }
 
         let descriptor = self.descriptor_for(&host);
         // A WSL session's folder is a Linux path in its distro (the stored
         // row says which); its tools reach it through the distro's share.
-        let wsl_distro = self
-            .core
-            .db
-            .load_code_session(&req.session_id)
-            .ok()
-            .and_then(|row| row.wsl_distro);
+        let row = self.core.db.load_code_session(&req.session_id).ok();
+        let wsl_distro = row.as_ref().and_then(|row| row.wsl_distro.clone());
         let repo_path = match crate::wsl_path::session_folder(&req.repo_root, wsl_distro.as_deref())
         {
             Ok(path) => path,
@@ -456,6 +510,9 @@ impl CodeTurnService {
             repo_root: req.repo_root.clone(),
             agents_md,
             wsl_distro: wsl_distro.clone(),
+            worktree: row
+                .as_ref()
+                .and_then(|row| worktree_note(&self.core.db, row, &req.repo_root)),
         });
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             &self.core.data_dir,
@@ -609,6 +666,44 @@ impl CodeTurnService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtasks_are_off_only_when_settings_say_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        assert!(!subtasks_off(&db), "on by default");
+        for (value, off) in [("off", true), ("read", false), ("write", false)] {
+            crate::settings::put_section_value(
+                &db,
+                crate::settings::section_for_app_key("codeSubtasks"),
+                &serde_json::json!({ "codeSubtasks": value }),
+            )
+            .unwrap();
+            assert_eq!(subtasks_off(&db), off, "{value}");
+        }
+    }
+
+    #[test]
+    fn the_branch_is_read_from_a_repo_or_a_worktree_head() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(checked_out_branch(&repo).as_deref(), Some("main"));
+
+        // A worktree's `.git` names its git directory.
+        let wt = tmp.path().join("wt");
+        let gitdir = repo.join(".git/worktrees/wt");
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(gitdir.join("HEAD"), "ref: refs/heads/fix-build\n").unwrap();
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        assert_eq!(checked_out_branch(&wt).as_deref(), Some("fix-build"));
+
+        std::fs::write(gitdir.join("HEAD"), "4f1c2d0e\n").unwrap();
+        assert_eq!(checked_out_branch(&wt), None, "detached");
+        assert_eq!(checked_out_branch(tmp.path()), None, "no repository");
+    }
     use crate::agent::WireToolCallFunction;
 
     fn message(role: &str, content: &str) -> TurnHistoryMessage {

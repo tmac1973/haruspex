@@ -30,7 +30,6 @@ import {
 	notebooksOn,
 	sandboxOn,
 	shouldIncludeTool,
-	subtaskExcludes,
 	type ToolFilterOpts,
 	type ToolSchemaOpts
 } from '#lib/agent/tools/registry/policy.ts';
@@ -42,11 +41,9 @@ export function getToolSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 
 function allowlistedSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 	const allow = new Set(opts.toolAllowlist);
-	const subtaskHelpers = new Set(opts.subtaskHelpers);
 	const schemas: ToolDefinition[] = [];
 	for (const reg of allTools()) {
 		const name = reg.schema.function.name;
-		if (opts.subtask && subtaskExcludes(reg, subtaskHelpers)) continue;
 		if (reg.category === 'harness-feedback') {
 			const doesWork = [...allow].some((n) => n !== name && !n.startsWith('submit_'));
 			if (opts.harnessFeedback && feedbackOn() && (doesWork || allow.has(name))) {
@@ -55,12 +52,7 @@ function allowlistedSchemas(opts: ToolSchemaOpts): ToolDefinition[] {
 			continue;
 		}
 		if (reg.category === 'mcp' && !isMcpToolEnabled(name)) continue;
-		if (
-			allow.has(name) &&
-			name !== 'email_compose' &&
-			reg.category !== 'skills-write' &&
-			reg.category !== 'tools-load'
-		) {
+		if (allow.has(name) && name !== 'email_compose' && reg.category !== 'skills-write') {
 			schemas.push(reg.schema);
 		}
 	}
@@ -76,8 +68,7 @@ function buildModeFlags(opts: ToolSchemaOpts) {
 		shellMode: Boolean(opts.shellMode),
 		codeMode: Boolean(opts.codeMode),
 		codeReadOnly: Boolean(opts.codeReadOnly),
-		codeRemote: Boolean(opts.codeRemote),
-		subtask: Boolean(opts.subtask)
+		codeRemote: Boolean(opts.codeRemote)
 	};
 }
 
@@ -92,10 +83,8 @@ function buildFilterOpts(opts: ToolSchemaOpts): ToolFilterOpts {
 			interactive: mode.interactive,
 			codeMode: mode.codeMode,
 			shellMode: mode.shellMode,
-			subtask: mode.subtask,
 			codeMcpServers: opts.codeMcpServers
 		}),
-		subtaskHelpers: new Set(opts.subtaskHelpers),
 		hasEmail: hasEnabledEmailAccount(),
 		hasCalendar: hasEnabledCalendarAccount(),
 		hasContacts: hasEnabledContactsAccount(),
@@ -135,7 +124,7 @@ function skillsWriteSchema(
 	filter: ToolFilterOpts,
 	opts: ToolSchemaOpts
 ): ToolDefinition | null {
-	if (!opts.hasSkills || !filter.interactive || filter.codeReadOnly || filter.subtask) return null;
+	if (!opts.hasSkills || !filter.interactive || filter.codeReadOnly) return null;
 	if (reg.schema.function.name === 'write_agents_md') {
 		return filter.codeMode ? reg.schema : null;
 	}
@@ -147,8 +136,7 @@ function specialCategorySchema(
 	filter: ToolFilterOpts,
 	opts: ToolSchemaOpts
 ): ToolDefinition | null | undefined {
-	if (reg.category === 'tools-load') return null;
-	if (reg.category === 'guide') return filter.interactive && !filter.subtask ? reg.schema : null;
+	if (reg.category === 'guide') return filter.interactive ? reg.schema : null;
 	if (reg.category === 'harness-feedback') return feedbackOn() ? reg.schema : null;
 	if (reg.category === 'recall') return reg.schema;
 	if (reg.category === 'skills-write') return skillsWriteSchema(reg, filter, opts);

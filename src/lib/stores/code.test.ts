@@ -516,6 +516,38 @@ describe('a Code session', () => {
 		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
 	});
 
+	it('keeps steering sent before core takes the turn, and gives it to core then', async () => {
+		const s = await newSession('/proj');
+		let admit = () => {};
+		const admitted = new Promise<void>((r) => (admit = r));
+		turns.mockImplementationOnce(
+			scripted(
+				async (t) => {
+					await admitted;
+					t.admit();
+					await vi.waitFor(() =>
+						expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toHaveLength(1)
+					);
+					return answer('done');
+				},
+				{ admitted: false }
+			)
+		);
+		const sending = s.send('run the tests');
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
+		await s.send('only the unit ones');
+		// Core has no turn yet: nothing goes to it, and nothing comes back.
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([]);
+		expect(s.steering.map((m) => m.text)).toEqual(['only the unit ones']);
+		admit();
+		await sending;
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([
+			{ sessionId: s.id, message: 'only the unit ones', images: null }
+		]);
+		expect(s.steering).toEqual([]);
+		expect(s.returnedSteering).toEqual([]);
+	});
+
 	it('hands messages sent during a turn to core as steering', async () => {
 		const s = await newSession('/proj');
 		const turn = heldTurn();
@@ -1019,6 +1051,41 @@ describe('Auto-fix', () => {
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 	});
 
+	it('tells the user once when its turn waits for an approval', async () => {
+		const s = await newSession('/proj');
+		bindPr(s.id, [failed]);
+		db.takes.push({ kind: 'run', events: [failed], snapshot });
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				t.hooks.onApprovalWait?.(true);
+				t.hooks.onApprovalWait?.(false);
+				t.hooks.onApprovalWait?.(true);
+				return answer('Fixed.');
+			})
+		);
+		pending(s.id);
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(s.status).toBe('idle'));
+		expect(mocks.notify).toHaveBeenCalledTimes(1);
+		expect(mocks.notify).toHaveBeenCalledWith(
+			'#7 Fix parsing',
+			'Auto-fix is waiting for your approval.'
+		);
+	});
+
+	it('says nothing when a turn the user sent waits for an approval', async () => {
+		const s = await newSession('/proj');
+		bindPr(s.id, []);
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				t.hooks.onApprovalWait?.(true);
+				return answer('Done.');
+			})
+		);
+		await s.send('run it');
+		expect(mocks.notify).not.toHaveBeenCalled();
+	});
+
 	it('opens a session in the background without changing the shown one', async () => {
 		const shown = await newSession('/proj');
 		const closed = await newSession('/other');
@@ -1360,8 +1427,7 @@ describe('rewind to here', () => {
 
 	it('counts as busy while the files go back, so nothing is sent meanwhile', async () => {
 		const s = await twoTurns();
-		// No turn runs in core while the files go back: it takes no steering.
-		db.steer.taken = false;
+		// No turn runs in core while the files go back: what is sent is kept.
 		const rewinding = s.rewind(1, { restoreFiles: true });
 		expect(s.busy).toBe(true);
 		await s.send('in between');
@@ -1677,7 +1743,8 @@ describe('a turn stopped before core takes it', () => {
 		// Core has no turn to give it to yet.
 		db.steer.taken = false;
 		await s.send('and this');
-		await vi.waitFor(() => expect(s.returnedSteering).toEqual(['and this']));
+		// Kept for the turn, which core never takes.
+		expect(s.returnedSteering).toEqual([]);
 		s.stop();
 		await sending;
 		expect(s.status).toBe('idle');
@@ -1686,7 +1753,7 @@ describe('a turn stopped before core takes it', () => {
 		expect(s.messages.map((m) => m.content)).toEqual(['hello', 'ok']);
 		expect(s.fileNotes).toEqual([]);
 		expect(saves()).toBe(savedBefore);
-		expect(s.takeReturnedSteering()).toEqual(['and this', 'next thing']);
+		expect(s.takeReturnedSteering()).toEqual(['next thing\n\nand this']);
 		expect(s.takeReturnedImages()).toEqual(['data:image/png;base64,y']);
 		// The note it would have opened with is still news to the next turn.
 		await s.send('again');

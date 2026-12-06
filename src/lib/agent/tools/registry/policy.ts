@@ -97,21 +97,6 @@ const ALLOWLIST_ONLY_CATEGORIES: ReadonlySet<string> = new Set([
 	'job'
 ]);
 
-/** Categories always excluded from delegated subtasks. */
-const SUBTASK_EXCLUDED_CATEGORIES: ReadonlySet<string> = new Set([
-	'speech',
-	'video-gen',
-	'video',
-	'interaction',
-	'desktop',
-	'camera',
-	'job-proposal',
-	'mcp'
-]);
-
-/** Tool names always excluded from delegated subtasks. */
-const SUBTASK_EXCLUDED_NAMES: ReadonlySet<string> = new Set(['make_asset', 'save_generated']);
-
 export interface ToolFilterOpts {
 	hasWorkingDir: boolean;
 	interactive: boolean;
@@ -124,8 +109,6 @@ export interface ToolFilterOpts {
 	helpers: Set<string>;
 	helperConfig: SessionHelperConfig | null;
 	mcpServers: Set<string>;
-	subtask: boolean;
-	subtaskHelpers: Set<string>;
 	hasEmail: boolean;
 	sandboxEnabled: boolean;
 	memoryWritable: boolean;
@@ -155,8 +138,6 @@ export interface ToolSchemaOpts {
 	codeHelpers?: string[] | null;
 	codeHelperConfig?: SessionHelperConfig | null;
 	codeMcpServers?: string[] | null;
-	subtask?: boolean;
-	subtaskHelpers?: string[];
 	interactive?: boolean;
 	toolAllowlist?: Iterable<string>;
 	skillNames?: string[];
@@ -169,7 +150,7 @@ export interface ToolSchemaOpts {
 
 /** A Chat turn with someone at it while lean mode is on. */
 export function isLeanTurn(f: ToolFilterOpts): boolean {
-	return f.lean && f.interactive && !f.subtask && !f.codeMode && !f.shellMode;
+	return f.lean && f.interactive && !f.codeMode && !f.shellMode;
 }
 
 /** The Code tab: the code toolset with no live terminal behind it. */
@@ -180,20 +161,6 @@ export function isCodeTab(opts: ToolFilterOpts): boolean {
 /** Whether `generate_video` is offered: a backend, someone there, and a task owner. */
 export function videoGenOffered(opts: ToolFilterOpts): boolean {
 	return opts.videoGeneration && !!opts.taskOwner && !opts.shellMode;
-}
-
-/**
- * What a subtask never gets: another subtask, anything that asks the user or
- * opens something for them, anything left running after it ends, and art.
- */
-export function subtaskExcludes(reg: ToolRegistration, subtaskHelpers: Set<string>): boolean {
-	const name = reg.schema.function.name;
-	if (SUBTASK_EXCLUDED_NAMES.has(name) || SONG_TOOLS.has(name) || CODE_TAB_ONLY.has(name)) {
-		return true;
-	}
-	if (SUBTASK_EXCLUDED_CATEGORIES.has(reg.category)) return true;
-	const helper = helperForTool(name);
-	return helper !== undefined && !subtaskHelpers.has(helper.id);
 }
 
 /** Whether a helper's tool is offered in the Code tab. */
@@ -293,7 +260,6 @@ function shouldIncludeCrossMode(reg: ToolRegistration, opts: ToolFilterOpts): bo
 }
 
 export function shouldIncludeTool(reg: ToolRegistration, opts: ToolFilterOpts): boolean {
-	if (opts.subtask && subtaskExcludes(reg, opts.subtaskHelpers)) return false;
 	const cross = shouldIncludeCrossMode(reg, opts);
 	if (cross !== undefined) return cross;
 	if (opts.codeMode) return shouldIncludeCodeTool(reg, opts);

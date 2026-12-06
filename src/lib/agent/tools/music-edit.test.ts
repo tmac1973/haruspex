@@ -92,9 +92,6 @@ describe('edit_music is offered', () => {
 		expect(names({ hasWorkingDir: true, interactive: true, codeMode: true })).toContain(
 			'edit_music'
 		);
-		expect(
-			names({ hasWorkingDir: true, interactive: true, codeMode: true, subtask: true })
-		).not.toContain('edit_music');
 		state.backend = 'none';
 		expect(names({ hasWorkingDir: false, interactive: true })).not.toContain('edit_music');
 	});
