@@ -200,6 +200,16 @@ fn lines_up(stored: &Value, incoming: &Value) -> bool {
     }
 }
 
+/// Whether Settings holds the API key `key_id` for the server at `url`: the
+/// only server a call made for a Remote control client may send it to.
+pub fn key_saved_for(db: &Database, key_id: &str, url: &str) -> Result<bool, String> {
+    let url = url.trim();
+    if key_id.trim().is_empty() || url.is_empty() {
+        return Ok(false);
+    }
+    Ok(saved_key_bindings(db)?.contains(&remote_policy::binding(key_id.trim(), url)))
+}
+
 /// Every key-and-server pairing the frontend settings hold now.
 fn saved_key_bindings(db: &Database) -> Result<std::collections::HashSet<String>, String> {
     let mut saved = std::collections::HashSet::new();
@@ -498,6 +508,24 @@ mod tests {
             ]
         });
         put_section_value_remote(&db, SettingsSection::Media, &added).unwrap();
+    }
+
+    #[test]
+    fn a_key_is_saved_only_for_its_own_servers() {
+        let (_dir, db) = db_with(&[(
+            SettingsSection::Media,
+            json!({
+                "speechServerBaseUrl": "http://tts.lan:3000",
+                "speechServerApiKeyId": "k1",
+                "imageModels": [{ "id": "m", "url": "https://img.example/", "keyId": "k2" }]
+            }),
+        )]);
+        assert!(key_saved_for(&db, "k1", "http://tts.lan:3000/").unwrap());
+        assert!(key_saved_for(&db, "k2", "https://img.example").unwrap());
+        assert!(!key_saved_for(&db, "k1", "https://img.example").unwrap());
+        assert!(!key_saved_for(&db, "k1", "https://evil.example").unwrap());
+        assert!(!key_saved_for(&db, "k9", "http://tts.lan:3000").unwrap());
+        assert!(!key_saved_for(&db, "k1", "").unwrap());
     }
 
     #[test]

@@ -4,6 +4,13 @@
 //! devices, the audio cache and the video tools, which live in this crate
 //! rather than in core.
 //!
+//! A call to a server the user runs (a probe, a model list, a toolchest or
+//! Lemonade request) can name a stored API key as `haruspex-key-ref:<id>`
+//! where the key would go, since a browser never holds key values. The key's
+//! value goes in only when Settings holds that key for that very server
+//! ([`haruspex_core::settings::key_saved_for`]), so a browser can use a key
+//! where the desktop already sends it and nowhere else.
+//!
 //! A command that runs ffmpeg or melt uses the program paths stored in
 //! Settings → Video editing, never ones the browser sends: core refuses
 //! those settings from a browser, and a path is a program to run.
@@ -22,6 +29,41 @@ use tauri::{AppHandle, Manager};
 use super::staging;
 use crate::db::{Database, RestoreMode};
 use crate::video::binaries::BinaryOverrides;
+
+/// How a browser names a stored API key in a call ([`resolve_key`]).
+const KEY_REF: &str = "haruspex-key-ref:";
+
+/// The key a call to `url` carries: a value the browser sent as it is, or for
+/// a [`KEY_REF`] the stored key's value, refused unless Settings holds that
+/// key for `url`.
+async fn resolve_key(
+    app: &AppHandle,
+    url: &str,
+    key: Option<String>,
+) -> Result<Option<String>, String> {
+    let Some(key) = key.filter(|k| !k.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(id) = key.strip_prefix(KEY_REF) else {
+        return Ok(Some(key));
+    };
+    let db = app.state::<Database>();
+    if !haruspex_core::settings::key_saved_for(&db, id, url)? {
+        return Err(format!(
+            "That API key isn't saved for {}. Pair them in Settings on the computer Haruspex runs on.",
+            url.trim()
+        ));
+    }
+    crate::host_tools::media::api_key(&db, id)
+        .await
+        .map(Some)
+        .ok_or_else(|| "The API key has no value on the computer Haruspex runs on.".to_string())
+}
+
+/// A server call's failure, as JSON the window turns back into a `ComfyError`.
+fn comfy_err(e: crate::comfy::ComfyError) -> String {
+    serde_json::to_string(&e).unwrap_or_else(|_| "The request failed.".to_string())
+}
 
 /// The ffmpeg and melt Settings → Video editing chose, from the stored settings.
 fn stored_overrides(app: &AppHandle) -> BinaryOverrides {
@@ -123,6 +165,23 @@ struct Shims {
     enabled: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerProbe {
+    base_url: String,
+    api_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ServerCall {
+    call: crate::comfy::ComfyCall,
+}
+
+#[derive(Deserialize)]
+struct CallId {
+    id: String,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("voice_set_ref_text", HostRpcAccess::Drive),
@@ -158,6 +217,14 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("video_binaries_status", HostRpcAccess::Read),
     ("video_encoders_test", HostRpcAccess::Drive),
     ("media_shims_set", HostRpcAccess::Drive),
+    ("probe_inference_server", HostRpcAccess::Drive),
+    ("server_models_list", HostRpcAccess::Drive),
+    ("speech_server_models", HostRpcAccess::Drive),
+    ("toolchest_json", HostRpcAccess::Drive),
+    ("lemonade_json", HostRpcAccess::Drive),
+    ("ace_json", HostRpcAccess::Drive),
+    ("lemonade_catalogue", HostRpcAccess::Read),
+    ("comfy_cancel", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -374,6 +441,37 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "media_shims_set" => {
             let a: Shims = parse(args)?;
             to_json(crate::video::commands::media_shims_set(app, a.enabled).await?)
+        }
+        "probe_inference_server" | "server_models_list" | "speech_server_models" => {
+            let a: ServerProbe = parse(args)?;
+            let key = resolve_key(&app, &a.base_url, a.api_key).await?;
+            match cmd {
+                "probe_inference_server" => {
+                    to_json(crate::inference::probe_inference_server(a.base_url, key).await?)
+                }
+                "server_models_list" => {
+                    to_json(crate::rerank::server_models_list(a.base_url, key).await?)
+                }
+                _ => to_json(crate::speech_server::speech_server_models(a.base_url, key).await?),
+            }
+        }
+        "toolchest_json" | "lemonade_json" | "ace_json" => {
+            let ServerCall { mut call } = parse(args)?;
+            call.api_key = resolve_key(&app, &call.base_url, Some(call.api_key.clone()))
+                .await?
+                .unwrap_or_default();
+            let answer = match cmd {
+                "toolchest_json" => crate::toolchest::toolchest_json(call).await,
+                "lemonade_json" => crate::lemonade::lemonade_json(call).await,
+                _ => crate::ace::ace_json(call).await,
+            };
+            answer.map_err(comfy_err)
+        }
+        "lemonade_catalogue" => to_json(crate::lemonade::lemonade_catalogue()),
+        "comfy_cancel" => {
+            let a: CallId = parse(args)?;
+            crate::comfy::comfy_cancel(a.id);
+            Ok(Value::Null)
         }
         _ => Err(format!("Unknown RPC command: {cmd}")),
     }

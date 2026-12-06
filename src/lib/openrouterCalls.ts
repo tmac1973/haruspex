@@ -8,6 +8,7 @@
  * calls: OpenRouter is CORS-open.
  */
 
+import { ownKey } from '#lib/utils/apiKeyRef.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { errorBody, readErrorText } from '#lib/utils/http.ts';
 import { OPENROUTER_ATTRIBUTION_HEADERS, OPENROUTER_BASE_URL } from '#lib/openrouter.ts';
@@ -27,8 +28,9 @@ export const openRouterUrl = (path: string) => `${OPENROUTER_BASE_URL}${path}`;
 
 /** The headers every call sends, with the key when there is one. */
 export function openRouterHeaders(apiKey?: string, json = false): Record<string, string> {
+	const key = ownKey(apiKey);
 	return {
-		...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+		...(key ? { Authorization: `Bearer ${key}` } : {}),
 		...(json ? { 'Content-Type': 'application/json' } : {}),
 		...OPENROUTER_ATTRIBUTION_HEADERS
 	};

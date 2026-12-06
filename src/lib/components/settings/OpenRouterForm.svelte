@@ -7,6 +7,7 @@
 	 * CORS-open and the Rust probe would 404/429 against it.
 	 */
 	import { untrack } from 'svelte';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import type { InferenceBackendConfig } from '#lib/stores/settings.ts';
 	import { getApiKeyValue, getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
@@ -177,9 +178,11 @@
 				<a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>.
 				Managed in Settings → API keys.
 			</p>
-			<button class="btn btn-small" onclick={testKey} disabled={keyLoading || !apiKeyId}>
-				{keyLoading ? 'Checking…' : 'Test key'}
-			</button>
+			{#if isTauriRuntime()}
+				<button class="btn btn-small" onclick={testKey} disabled={keyLoading || !apiKeyId}>
+					{keyLoading ? 'Checking…' : 'Test key'}
+				</button>
+			{/if}
 		</div>
 	</div>
 

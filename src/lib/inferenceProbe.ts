@@ -10,9 +10,8 @@
  * stays in each component — only the shared shape and the model-pick precedence
  * live here.
  */
-import { invoke } from '@tauri-apps/api/core';
-import { getApiKeyValue } from '#lib/stores/settings.ts';
-import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
+import { toolchestKeyFor } from '#lib/toolchest/models.ts';
 import type {
 	InferenceBackendKind,
 	RemoteReasoningCaps,
@@ -100,9 +99,8 @@ export async function probeInferenceServer(
 	apiKeyId: string | null,
 	inlineKey = ''
 ): Promise<ProbeResult> {
-	await apiKeysReady();
-	const resolvedKey = getApiKeyValue(apiKeyId) ?? inlineKey;
-	return invoke<ProbeResult>('probe_inference_server', {
+	const resolvedKey = (apiKeyId ? await toolchestKeyFor(apiKeyId) : '') || inlineKey;
+	return callRpc<ProbeResult>('probe_inference_server', {
 		baseUrl,
 		apiKey: resolvedKey || null
 	});

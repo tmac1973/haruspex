@@ -5,8 +5,8 @@
  * models. Not tied to code search, so memory recall can use it too.
  */
 import { invoke } from '@tauri-apps/api/core';
-import { getApiKeyValue } from '#lib/stores/settings.ts';
-import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
+import { toolchestKeyFor } from '#lib/toolchest/models.ts';
 import type { RerankResult } from '#lib/ipc/gen/RerankResult.ts';
 import type { ServerModel } from '#lib/ipc/gen/ServerModel.ts';
 
@@ -20,8 +20,7 @@ export interface RerankEndpoint {
 }
 
 async function resolveKey(keyId: string | null): Promise<string | null> {
-	await apiKeysReady();
-	return getApiKeyValue(keyId) || null;
+	return (await toolchestKeyFor(keyId)) || null;
 }
 
 /** Rank `documents` against `query`, highest score first. Rejects on a
@@ -45,7 +44,7 @@ export async function rerankDocuments(
 
 /** The models a server lists at `GET /v1/models`, sorted by id. */
 export async function listServerModels(url: string, keyId: string | null): Promise<ServerModel[]> {
-	return invoke<ServerModel[]>('server_models_list', {
+	return callRpc<ServerModel[]>('server_models_list', {
 		baseUrl: url,
 		apiKey: await resolveKey(keyId)
 	});
