@@ -13,6 +13,7 @@
 	import DeferToolsSetting from '#lib/components/settings/DeferToolsSetting.svelte';
 	import BackgroundSetting from '#lib/components/settings/BackgroundSetting.svelte';
 	import KeepAwakeSetting from '#lib/components/settings/KeepAwakeSetting.svelte';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 	let responseFormat = $state<ResponseFormat>(getSettings().responseFormat);
 	let theme = $state<ThemeMode>(getSettings().theme);
@@ -96,7 +97,9 @@
 
 <KeepAwakeSetting />
 
-<BackgroundSetting />
+{#if isTauriRuntime()}
+	<BackgroundSetting />
+{/if}
 
 <section class="settings-section">
 	<h2>Theme</h2>

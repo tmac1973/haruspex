@@ -179,7 +179,7 @@ describe('settings navigation', () => {
 });
 
 describe('settings in a browser', () => {
-	it('sends MCP servers and skills to this computer, and keeps the rest', async () => {
+	it('sends the sections core refuses to this computer, and keeps the rest', async () => {
 		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
 		__setTransportRuntimeForTest('browser');
 		try {
@@ -187,8 +187,19 @@ describe('settings in a browser', () => {
 			rail('MCP servers').click();
 			await shows('Change these on the computer Haruspex runs on.');
 			expect(document.body.textContent).not.toContain('MCP integrations');
-			rail('Skills').click();
-			await shows('Change these on the computer Haruspex runs on.');
+			for (const name of [
+				'Skills',
+				'API keys',
+				'Network',
+				'Integrations',
+				'Cameras',
+				'Guest chat'
+			]) {
+				rail('Chat').click();
+				await hides('Change these on the computer Haruspex runs on.');
+				rail(name).click();
+				await shows('Change these on the computer Haruspex runs on.');
+			}
 			rail('Chat').click();
 			await hides('Change these on the computer Haruspex runs on.');
 		} finally {

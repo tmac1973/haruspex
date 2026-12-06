@@ -15,6 +15,7 @@
 	import { agentPowershell } from '#lib/code/powershell.ts';
 	import type { AgentPowershell } from '#lib/ipc/gen/AgentPowershell.ts';
 	import { onMount } from 'svelte';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import HelpersSection from '#lib/components/settings/HelpersSection.svelte';
 
 	let codeRunCommandTimeoutSecs = $state(getSettings().codeRunCommandTimeoutSecs);
@@ -31,7 +32,8 @@
 	let powershell = $state<AgentPowershell | null>(null);
 
 	onMount(async () => {
-		powershell = await agentPowershell();
+		// Which shell this computer runs is set here (`shellBinary` is refused from a browser).
+		if (isTauriRuntime()) powershell = await agentPowershell();
 	});
 
 	function persistTimeout() {

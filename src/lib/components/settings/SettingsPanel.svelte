@@ -258,7 +258,15 @@
 	const activeDef = $derived(categories.find((c) => c.id === activeCategory));
 
 	/** Sections a browser (Remote control) may not change: core refuses their settings. */
-	const HOST_ONLY: ReadonlySet<Category> = new Set<Category>(['mcp', 'skills']);
+	const HOST_ONLY: ReadonlySet<Category> = new Set<Category>([
+		'apiKeys',
+		'network',
+		'integrations',
+		'mcp',
+		'skills',
+		'cameras',
+		'remote'
+	]);
 </script>
 
 <div class="settings-header">
@@ -311,7 +319,7 @@
 				<section class="settings-section">
 					<p
 						class="host-only"
-						title="Remote control can't change what this computer runs or the skills it loads."
+						title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
 					>
 						Change these on the computer Haruspex runs on.
 					</p>

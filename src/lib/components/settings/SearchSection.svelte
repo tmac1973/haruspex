@@ -21,6 +21,10 @@
 		type SecretStoreKind
 	} from '#lib/stores/secrets.ts';
 	import { errMessage } from '#lib/utils/error.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+
+	/** The desktop window; a browser can't reach the secret store or this computer's browsers. */
+	const desktop = isTauriRuntime();
 
 	let searchProvider = $state<SearchProvider>(getSettings().searchProvider);
 	let searchRecency = $state(getSettings().searchRecency);
@@ -29,7 +33,7 @@
 	let braveSaved = $state(hasBraveApiKey());
 	let braveError = $state('');
 	let storeKind = $state<SecretStoreKind>('keychain');
-	void secretStoreKind().then((k) => (storeKind = k));
+	if (desktop) void secretStoreKind().then((k) => (storeKind = k));
 	let searxngUrl = $state(getSettings().searxngUrl);
 
 	let browserPath = $state(getSettings().browserPath);
@@ -60,6 +64,7 @@
 		// Probe only when the mode is actually selected: launching --version on
 		// every Settings visit is process churn for a label most users never
 		// read.
+		if (!desktop) return;
 		if (searchProvider === 'browser') void probeBrowser();
 		const unlisten = [
 			listen<BrowserFallbackState>('browser-search-fallback', (e) => (fallback = e.payload)),
@@ -76,7 +81,7 @@
 	function setSearchProvider(provider: SearchProvider) {
 		searchProvider = provider;
 		updateSettings({ searchProvider: provider });
-		if (provider === 'browser' && !browser && !browserFailure) void probeBrowser();
+		if (desktop && provider === 'browser' && !browser && !browserFailure) void probeBrowser();
 	}
 
 	async function saveBraveKey() {
@@ -136,7 +141,11 @@
 		</div>
 	{/if}
 
-	{#if searchProvider === 'brave'}
+	{#if searchProvider === 'brave' && !desktop}
+		<p class="hint">
+			{braveSaved ? 'A key is saved.' : 'No key is saved.'} Change it on the computer Haruspex runs on.
+		</p>
+	{:else if searchProvider === 'brave'}
 		<div class="search-field">
 			<label for="brave-key">Brave API Key:</label>
 			<input
@@ -155,7 +164,9 @@
 		</div>
 	{/if}
 
-	{#if searchProvider === 'browser'}
+	{#if searchProvider === 'browser' && !desktop}
+		<p class="hint">Searches run in a browser on the computer Haruspex runs on. Set it up there.</p>
+	{:else if searchProvider === 'browser'}
 		<div class="browser-block">
 			{#if fallback}
 				<!-- Deliberately not dismissible: dismissing would restore exactly
