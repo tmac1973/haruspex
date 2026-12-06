@@ -5,6 +5,7 @@
 	 * corrected, or deleted. Adding one from a file needs the consent box
 	 * ticked under the warning; `voice_from_clip` asks the same in chat.
 	 */
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { invoke } from '@tauri-apps/api/core';
 	import { open } from '@tauri-apps/plugin-dialog';
 	import { onMount } from 'svelte';
@@ -162,7 +163,11 @@
 		</div>
 	{:else}
 		<div class="actions">
-			<button class="btn btn-small" onclick={pickFile}>Add from file…</button>
+			{#if isTauriRuntime()}
+				<button class="btn btn-small" onclick={pickFile}>Add from file…</button>
+			{:else}
+				<p class="detail">Add a voice on the computer Haruspex runs on.</p>
+			{/if}
 		</div>
 	{/if}
 	{#if error}

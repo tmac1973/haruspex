@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { appLog, serverLog } from '#lib/reportLogs.ts';
 	import { onMount } from 'svelte';
@@ -362,7 +363,9 @@
 					{:else}
 						<button class="primary-btn" onclick={goToDownload}>Download Model</button>
 					{/if}
-					<button class="secondary-btn" onclick={handleImport}>Use existing GGUF file</button>
+					{#if isTauriRuntime()}
+						<button class="secondary-btn" onclick={handleImport}>Use existing GGUF file</button>
+					{/if}
 					{#if canExit}
 						<button class="secondary-btn" onclick={() => goto('/')}>Cancel</button>
 					{/if}

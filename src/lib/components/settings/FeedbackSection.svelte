@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { invoke } from '@tauri-apps/api/core';
 	import { openFeedbackIssue, saveFullDiagnostics } from '#lib/feedback.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -76,14 +77,18 @@
 		<button class="btn btn-primary" onclick={onSendFeedback} disabled={status.kind === 'busy'}>
 			Open feedback issue…
 		</button>
-		<button class="btn" onclick={onSaveDiagnostics} disabled={status.kind === 'busy'}>
-			Save Full Diagnostics…
-		</button>
+		{#if isTauriRuntime()}
+			<button class="btn" onclick={onSaveDiagnostics} disabled={status.kind === 'busy'}>
+				Save Full Diagnostics…
+			</button>
+		{/if}
 	</div>
-	<p class="hint">
-		If logs would help diagnose your issue, use <em>Save Full Diagnostics</em> to export the full bundle
-		(logs + lifetime search stats), then drag the file onto the GitHub issue as an attachment.
-	</p>
+	{#if isTauriRuntime()}
+		<p class="hint">
+			If logs would help diagnose your issue, use <em>Save Full Diagnostics</em> to export the full bundle
+			(logs + lifetime search stats), then drag the file onto the GitHub issue as an attachment.
+		</p>
+	{/if}
 	{#if status.kind !== 'idle'}
 		<p class="status" class:error={status.kind === 'error'}>{status.message}</p>
 	{/if}
@@ -106,7 +111,9 @@
 		>
 			View reports…
 		</button>
-		<button class="btn" onclick={openReports}>Open reports folder</button>
+		{#if isTauriRuntime()}
+			<button class="btn" onclick={openReports}>Open reports folder</button>
+		{/if}
 	</div>
 	{#if folderError}
 		<p class="status error">{folderError}</p>
