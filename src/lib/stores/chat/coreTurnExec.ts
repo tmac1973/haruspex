@@ -9,7 +9,11 @@ import { latestUserAudio } from '#lib/agent/loop/context.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { processCitations } from '#lib/markdown.ts';
-import { applyCoreToolStep, runLiveCoreChatTurn } from '#lib/stores/chat/coreDriver.ts';
+import {
+	agentStopReason,
+	applyCoreToolStep,
+	runLiveCoreChatTurn
+} from '#lib/stores/chat/coreDriver.ts';
 import {
 	computeStats,
 	extractUrlsFromSteps,
@@ -17,7 +21,12 @@ import {
 	lastUserImages,
 	type TurnStats
 } from '#lib/stores/chat/messages.ts';
-import { markUnreadUnlessOpen, type Conversation } from '#lib/stores/chat/state.svelte.ts';
+import {
+	heldNotices,
+	markUnreadUnlessOpen,
+	type Conversation
+} from '#lib/stores/chat/state.svelte.ts';
+import type { AgentStopReason } from '#lib/agent/loop.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';
@@ -75,6 +84,7 @@ export async function executeCoreChatTurn(
 	);
 	const hosted = hostChatTurn(conversation, workdir, descriptor.vision, exhaustive, images);
 	let reply: string;
+	let stop: AgentStopReason | null = null;
 	try {
 		reply = await runLiveCoreChatTurn({
 			conversationId: conversation.id,
@@ -120,17 +130,27 @@ export async function executeCoreChatTurn(
 				run.streamingContent = '';
 				conversation.searchSteps = applyCoreToolStep(conversation.searchSteps, step);
 			},
-			onContextNotice: (detail) => (run.contextNotice = detail)
+			onContextNotice: (detail) => (run.contextNotice = detail),
+			onComplete: (reason) => (stop = agentStopReason(reason))
 		});
 	} finally {
 		unregisterCheckpoint();
 		hosted.end();
 	}
-	if (reply) commitReply(conversation, reply, turnStats);
+	if (reply) commitReply(conversation, reply, turnStats, stop);
 }
 
-/** Show core's answer with the turn's steps, sources and stats, as the turn's end. */
-function commitReply(conversation: Conversation, reply: string, turnStats: TurnStats): void {
+/**
+ * Show core's answer with the turn's steps, sources and stats, as the turn's
+ * end. An answer core stopped (`stop`) gets the stop marker with Continue, and
+ * the chat's waiting notices are held until the user goes on.
+ */
+function commitReply(
+	conversation: Conversation,
+	reply: string,
+	turnStats: TurnStats,
+	stop: AgentStopReason | null
+): void {
 	const completedSteps = conversation.searchSteps.filter((st) => st.status === 'done');
 	const fetched = extractUrlsFromSteps(completedSteps);
 	const { citedUrls } = processCitations(reply, fetched);
@@ -139,6 +159,10 @@ function commitReply(conversation: Conversation, reply: string, turnStats: TurnS
 	if (completedSteps.length > 0) conversation.messageSteps[msgIdx] = completedSteps;
 	const stats = computeStats(turnStats);
 	if (stats) conversation.messageStats[msgIdx] = stats;
+	if (stop) {
+		conversation.messageStops[msgIdx] = stop;
+		heldNotices.add(conversation.id);
+	}
 	conversation.messages = [...conversation.messages, { role: 'assistant', content: reply }];
 	conversation.searchSteps = [];
 	markUnreadUnlessOpen(conversation);

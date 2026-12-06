@@ -443,6 +443,8 @@ export async function runLiveCoreChatTurn(args: {
 	onUsage?: (usage: CoreUsageUpdate) => void;
 	onToolStep?: (step: CoreToolStepUpdate) => void;
 	onContextNotice: (detail: string) => void;
+	/** How the turn ended: core's stop reason, or null (`agentStopReason`). */
+	onComplete?: (stopReason: string | null) => void;
 }): Promise<string> {
 	const fullText = await awaitCoreTurn({
 		sessionId: args.conversationId,
@@ -469,7 +471,8 @@ export async function runLiveCoreChatTurn(args: {
 		onRound: (round) => args.onDelta(round.display),
 		onUsage: args.onUsage,
 		onToolStep: args.onToolStep,
-		onContextNotice: args.onContextNotice
+		onContextNotice: args.onContextNotice,
+		onComplete: args.onComplete
 	});
 	const reloaded = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
 	const lastMsg = reloaded?.messages.at(-1);
