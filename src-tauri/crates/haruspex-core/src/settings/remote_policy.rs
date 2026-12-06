@@ -234,8 +234,28 @@ fn binding(key_id: &str, url: &str) -> String {
     format!("{key_id}\n{}", url.trim().trim_end_matches('/'))
 }
 
+/// Settings that pair a key with a server as two fields of a section rather
+/// than as one object: `(key id field, URL field)`.
+const FLAT_KEY_FIELDS: &[(&str, &str)] = &[
+    ("speechServerApiKeyId", "speechServerBaseUrl"),
+    ("musicToolchestApiKeyId", "musicToolchestBaseUrl"),
+];
+
+/// The pairings a section's own fields make ([`FLAT_KEY_FIELDS`]).
+pub fn flat_key_bindings(fields: &serde_json::Map<String, Value>, out: &mut HashSet<String>) {
+    for (key_field, url_field) in FLAT_KEY_FIELDS {
+        if let Some(key_id) = first_text(fields, &[key_field]) {
+            out.insert(binding(
+                key_id,
+                first_text(fields, &[url_field]).unwrap_or(""),
+            ));
+        }
+    }
+}
+
 /// Every key-and-server pairing in `value`: each object, at any depth, that
-/// names a key id, with the URL beside it (empty when there is none).
+/// names a key id, with the URL beside it (empty when there is none), and the
+/// pairs of fields in [`FLAT_KEY_FIELDS`].
 pub fn key_bindings(value: &Value, out: &mut HashSet<String>) {
     match value {
         Value::Array(items) => items.iter().for_each(|item| key_bindings(item, out)),
@@ -246,6 +266,7 @@ pub fn key_bindings(value: &Value, out: &mut HashSet<String>) {
                     first_text(fields, KEY_URL_FIELDS).unwrap_or(""),
                 ));
             }
+            flat_key_bindings(fields, out);
             fields.values().for_each(|field| key_bindings(field, out));
         }
         _ => {}
