@@ -2,11 +2,11 @@
  * Save as for a picture in Chat: from the image viewer, and from the button on
  * each picture in an answer or on a step. The desktop reads the bytes (to name
  * the file by its real type), asks where in the native save dialog, and copies
- * the cached file there (`image_save_as`). The web client downloads it.
+ * the cached file there (`image_save_as`). A browser downloads it.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
-import { isWebClient } from '#lib/buildFlags.ts';
+import { downloadBytes, downloadUrl, hasSaveDialog } from '#lib/utils/download.ts';
 import { imageSrc } from '#lib/images/url.ts';
 import { readCachedImage } from '#lib/image/bytes.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
@@ -34,18 +34,17 @@ export function imageFileName(alt: string, ext: string): string {
 	return `${base}.${ext}`;
 }
 
-export type ImageSaveResult = { kind: 'saved'; path: string } | { kind: 'cancelled' };
+export type ImageSaveResult =
+	{ kind: 'saved'; path: string } | { kind: 'downloaded'; name: string } | { kind: 'cancelled' };
 
 export async function saveImageAs(hash: string, alt: string): Promise<ImageSaveResult> {
-	if (isWebClient) {
+	if (!hasSaveDialog()) {
 		const r = await fetch(imageSrc(hash) ?? '', { credentials: 'same-origin' });
 		if (!r.ok) throw new Error(`Image not found (${r.status})`);
 		const bytes = new Uint8Array(await r.arrayBuffer());
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(new Blob([bytes]));
-		a.download = imageFileName(alt, imageExtension(bytes));
-		a.click();
-		return { kind: 'saved', path: a.download };
+		const name = imageFileName(alt, imageExtension(bytes));
+		downloadBytes(bytes, name, r.headers.get('content-type') ?? '');
+		return { kind: 'downloaded', name };
 	}
 	const bytes = await readCachedImage(hash);
 	const ext = imageExtension(bytes);
@@ -68,12 +67,10 @@ export async function saveImageAs(hash: string, alt: string): Promise<ImageSaveR
 export async function saveDataUrlImageAs(dataUrl: string, alt: string): Promise<ImageSaveResult> {
 	const bytes = dataUrlBytes(dataUrl);
 	if (!bytes) throw new Error('The picture has no data to save.');
-	if (isWebClient) {
-		const a = document.createElement('a');
-		a.href = dataUrl;
-		a.download = imageFileName(alt, imageExtension(bytes));
-		a.click();
-		return { kind: 'saved', path: a.download };
+	if (!hasSaveDialog()) {
+		const name = imageFileName(alt, imageExtension(bytes));
+		downloadUrl(dataUrl, name);
+		return { kind: 'downloaded', name };
 	}
 	const bitmap = await createImageBitmap(new Blob([bytes as BlobPart]));
 	const { width, height } = bitmap;
@@ -93,6 +90,7 @@ export async function saveWithToast(run: () => Promise<ImageSaveResult>): Promis
 	try {
 		const result = await run();
 		if (result.kind === 'saved') showToast(`Saved to ${result.path}`);
+		else if (result.kind === 'downloaded') showToast(`Downloaded ${result.name}`);
 	} catch (e) {
 		showToast(`Could not save: ${errMessage(e)}`, { kind: 'error' });
 	}

@@ -11,6 +11,7 @@
 -->
 <script lang="ts">
 	import { save } from '@tauri-apps/plugin-dialog';
+	import { downloadBytes, hasSaveDialog } from '#lib/utils/download.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { invoke } from '@tauri-apps/api/core';
 	import { formatDuration, formatTokens } from '#lib/utils/format.ts';
@@ -56,6 +57,14 @@
 		exportState = 'saving';
 		try {
 			const now = Date.now();
+			if (!hasSaveDialog()) {
+				const name = statsExportFilename(meta, now);
+				const doc = buildStatsExport({ rows, environment, meta, contextSize, exportedAt: now });
+				downloadBytes(JSON.stringify(doc, null, 2), name, 'application/json');
+				exportNote = `Downloaded ${name}`;
+				exportState = 'saved';
+				return;
+			}
 			const chosen = await save({
 				title: 'Export run stats',
 				defaultPath: statsExportFilename(meta, now),

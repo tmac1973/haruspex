@@ -160,7 +160,7 @@ pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
     web_root(app)
 }
 
-/// Real media resolver backing `/api/v1/media/{images,audio}/{id}` on `haruspex-core::http_api`.
+/// Real media resolver backing `/api/v1/media/{images,audio,notebook-files}/{id}` on `haruspex-core::http_api`.
 pub struct AppCoreMedia(pub AppHandle);
 
 impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
@@ -172,6 +172,9 @@ impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
             "audio" => crate::audio_cache::protocol::locate(&self.0, id)
                 .ok()
                 .and_then(|(mime, path)| std::fs::read(path).ok().map(|b| (b, mime))),
+            "notebook-files" => crate::notebook_files::protocol::load(&self.0, id)
+                .ok()
+                .map(|(mime, bytes)| (bytes, mime)),
             _ => None,
         }
     }

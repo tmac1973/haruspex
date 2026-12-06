@@ -6,6 +6,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
+import { downloadBytes, hasSaveDialog } from '#lib/utils/download.ts';
 import { Marked } from 'marked';
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard, NotebookDetail, NotebookRow } from '#lib/notebooks/api.ts';
@@ -303,6 +304,15 @@ export async function exportNotebook(id: string, format: NotebookFormat): Promis
 		const full = await fullNotebook(id);
 		const title = full.detail.notebook.title;
 		const built = await build(full, format);
+		if (!hasSaveDialog()) {
+			const ext = built.zip ? 'zip' : EXT[format].ext;
+			downloadBytes(
+				built.bytes,
+				`${safeFileName(title)}.${ext}`,
+				built.zip ? 'application/zip' : MIME[format]
+			);
+			return true;
+		}
 		const path = await ask(title, format, built.zip);
 		if (!path) return false;
 		await writeBytes(path, built.bytes);
@@ -333,6 +343,12 @@ export async function exportTable(card: NotebookCard, format: TableFormat): Prom
 			card.row_count > card.rows.length ? await api.getRows(card.id, 0, card.row_count) : card.rows;
 		const cells = tableCells(card, rows);
 		const title = card.title || 'table';
+		if (!hasSaveDialog()) {
+			// A browser gets CSV only: the Excel writer is the desktop's (`fs_write_xlsx`).
+			if (format !== 'csv') throw new Error('Excel export needs the desktop app.');
+			downloadBytes(writeCsv(cells) + '\n', `${safeFileName(title)}.csv`, 'text/csv');
+			return true;
+		}
 		const path = await ask(title, format);
 		if (!path) return false;
 		if (format === 'csv') {

@@ -22,6 +22,7 @@
 	import { emailNotebook, fileOnGitHub, printNotebook } from '#lib/notebooks/share.ts';
 	import { githubReady } from '#lib/github/issues.ts';
 	import { canEmail } from '#lib/share/email.ts';
+	import { hasSaveDialog } from '#lib/utils/download.ts';
 	import { getLiveSettings } from '#lib/stores/settings.ts';
 	import {
 		emitNotebookChanged,
@@ -145,7 +146,9 @@
 		if (card.kind === 'table' && getOpenBackend().kind === 'local') {
 			items.push(
 				{ label: 'Export table as CSV…', run: () => void exportTable(card, 'csv') },
-				{ label: 'Export table as Excel…', run: () => void exportTable(card, 'xlsx') }
+				...(hasSaveDialog()
+					? [{ label: 'Export table as Excel…', run: () => void exportTable(card, 'xlsx') }]
+					: [])
 			);
 		}
 		return items;
