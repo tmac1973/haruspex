@@ -289,9 +289,9 @@
 			>
 				{turbo ? 'whisper large-v3-turbo' : 'whisper base.en (voice input’s)'}
 			</span>
-			{#if turbo}
+			{#if turbo && isTauriRuntime()}
 				<button class="btn" type="button" onclick={() => void deleteTurbo()}>Delete</button>
-			{:else if !downloading}
+			{:else if !downloading && isTauriRuntime()}
 				<button class="btn" type="button" onclick={() => void downloadTurbo()}>
 					Download large-v3-turbo (1.6 GB)
 				</button>
