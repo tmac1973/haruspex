@@ -1,5 +1,101 @@
 # Changelog
 
+## [0.3.0](https://github.com/tmac1973/haruspex/compare/v0.2.28...v0.3.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* switch tray close to destroy WebView, remove Chromium throttling flags, and finalize 0.3.0 docs ([#1535](https://github.com/tmac1973/haruspex/issues/1535))
+
+### Features
+
+* 2026-12-02 architecture review bugs (B1-B7) and improvements (I1-I6) ([#1520](https://github.com/tmac1973/haruspex/issues/1520)) ([e98aba7](https://github.com/tmac1973/haruspex/commit/e98aba780f2ea475720465307d0dd64a7ce2dde4))
+* **3d:** support native Three.js inspection without GLB export ([#1531](https://github.com/tmac1973/haruspex/issues/1531)) ([75034f0](https://github.com/tmac1973/haruspex/commit/75034f082214f630cfed12535adc505801f6d74c))
+* **chat:** cut over Desktop Chat, Notebooks, and memory pipeline to haruspex-core ([#1530](https://github.com/tmac1973/haruspex/issues/1530)) ([3cd5ced](https://github.com/tmac1973/haruspex/commit/3cd5ced741045922138e56bbe3769e9794d93e65))
+* **code-shell:** cut over Desktop Shell and Code tabs to haruspex-core ([#1532](https://github.com/tmac1973/haruspex/issues/1532)) ([b5526a1](https://github.com/tmac1973/haruspex/commit/b5526a126d509a3fae448cc4154700f5a9df0381))
+* **code:** background and watched commands in core turns ([#1606](https://github.com/tmac1973/haruspex/issues/1606)) ([4a872f9](https://github.com/tmac1973/haruspex/commit/4a872f933eccaf0dcf8ba96525e26b5c9edfa23f))
+* **code:** check_3d with no window, in a headless Chromium ([#1574](https://github.com/tmac1973/haruspex/issues/1574)) ([871449f](https://github.com/tmac1973/haruspex/commit/871449f1c39cd391548d14ebab4bdbb49a5554b4))
+* **code:** WSL sessions run in core ([#1604](https://github.com/tmac1973/haruspex/issues/1604)) ([706818b](https://github.com/tmac1973/haruspex/commit/706818b24da4c786bc5ca6b30301de2188a125d0))
+* **core:** a headless 3D judge, turn hooks, draw_texture ([#1576](https://github.com/tmac1973/haruspex/issues/1576)) ([7cb9bc6](https://github.com/tmac1973/haruspex/commit/7cb9bc65921dffdec2997ece7c05a15451b9e845))
+* **core:** add HaruspexCore facade, Rust agent loop, native tools, and pluggable delegates ([#1528](https://github.com/tmac1973/haruspex/issues/1528)) ([a1d0245](https://github.com/tmac1973/haruspex/commit/a1d0245c96383862d5ba8fb71ec1ceeda6ddd62c))
+* **core:** an image host for jobs, and the asset job's pure modules ([#1570](https://github.com/tmac1973/haruspex/issues/1570)) ([96045d4](https://github.com/tmac1973/haruspex/commit/96045d47614e36e1f472ddd67d6765b46e55f489))
+* **core:** create haruspex-core workspace crate and typed ts-rs RPC generator ([#1524](https://github.com/tmac1973/haruspex/issues/1524)) ([e54c2f0](https://github.com/tmac1973/haruspex/commit/e54c2f0b54330c3b979b95605db66205777b2bce))
+* **core:** Load tools when needed decides which turns defer their tools ([#1618](https://github.com/tmac1973/haruspex/issues/1618)) ([aec5141](https://github.com/tmac1973/haruspex/commit/aec514161bb1b470e37da0e8bb6ed7b0cc78c214))
+* **core:** move Model Catalog to haruspex-core and add Rust inference client and EventBus ([#1527](https://github.com/tmac1973/haruspex/issues/1527)) ([7e248cd](https://github.com/tmac1973/haruspex/commit/7e248cdc186da09436ea0469d3d2a39b030c219e))
+* **core:** music, speech and media commands for jobs ([#1584](https://github.com/tmac1973/haruspex/issues/1584)) ([626aae7](https://github.com/tmac1973/haruspex/commit/626aae77136c5cf1164de3743cf20e95e287c564))
+* **core:** run MCP tools in core turns as the window runs them ([#1549](https://github.com/tmac1973/haruspex/issues/1549)) ([48d5ae3](https://github.com/tmac1973/haruspex/commit/48d5ae39a9ee0486c68ee466bc11e389e0d52acc))
+* **core:** show the style anchor in the question that approves it ([#1573](https://github.com/tmac1973/haruspex/issues/1573)) ([bb740c8](https://github.com/tmac1973/haruspex/commit/bb740c8af77205bff6596534dc21d064c953cc30))
+* **core:** the 3D models job's pure modules ([#1575](https://github.com/tmac1973/haruspex/issues/1575)) ([9a89b71](https://github.com/tmac1973/haruspex/commit/9a89b714949c372cbd1453823b3d97a4b6a62dc4))
+* **core:** the 3D models job's run ([#1577](https://github.com/tmac1973/haruspex/issues/1577)) ([708ed07](https://github.com/tmac1973/haruspex/commit/708ed07dc4edf361fd20fb35c2a18940038f7bc5))
+* **core:** the asset job's run, report, review and hand-off ([#1572](https://github.com/tmac1973/haruspex/issues/1572)) ([6e6591c](https://github.com/tmac1973/haruspex/commit/6e6591c7903a93ce758c1d7a3033ae96f233c335))
+* **core:** the asset job's stages: anchor, generation, sheets, gate, textures ([#1571](https://github.com/tmac1973/haruspex/issues/1571)) ([a92547c](https://github.com/tmac1973/haruspex/commit/a92547c6f88ec685b8bf66c20adc4269f274f63d))
+* **core:** the video sequence job's run, with integration tests ([#1587](https://github.com/tmac1973/haruspex/issues/1587)) ([2f5d8e1](https://github.com/tmac1973/haruspex/commit/2f5d8e102e4fdbf05a99b048799429f7ce77689a))
+* **core:** the video sequence job's stages ([#1586](https://github.com/tmac1973/haruspex/issues/1586)) ([3dc3d2c](https://github.com/tmac1973/haruspex/commit/3dc3d2c88482886e7fffc2d4c1af259d064cc806))
+* **core:** the video sequence spec and the job's pure modules ([#1585](https://github.com/tmac1973/haruspex/issues/1585)) ([f38777c](https://github.com/tmac1973/haruspex/commit/f38777c9637fa26e250f33d85455efd876c758c0))
+* haruspex-core cutover, unified SvelteKit UI, host uv Python sandbox & remote shell ([#1539](https://github.com/tmac1973/haruspex/issues/1539)) ([f06044f](https://github.com/tmac1973/haruspex/commit/f06044f41eb8826b9dfe794747624ae2895e4620))
+* **jobs:** guided_planning in core takes a planning skill and chains into coding ([#1562](https://github.com/tmac1973/haruspex/issues/1562)) ([0e584ca](https://github.com/tmac1973/haruspex/commit/0e584cae7a881dde40618e8bd799337d19257f4c))
+* **jobs:** move scheduler and 8 unattended job pipelines to haruspex-core ([#1529](https://github.com/tmac1973/haruspex/issues/1529)) ([e8db7d2](https://github.com/tmac1973/haruspex/commit/e8db7d220f9c906cd02ac6b80b148dadd5702832))
+* **jobs:** port github_requests' check, claim, investigate and post to core ([#1557](https://github.com/tmac1973/haruspex/issues/1557)) ([c18ebb3](https://github.com/tmac1973/haruspex/commit/c18ebb3d14d1ee2301da8c9e0e9bd7381436342c))
+* **jobs:** port github_requests' fix stages to core ([#1558](https://github.com/tmac1973/haruspex/issues/1558)) ([47d48f6](https://github.com/tmac1973/haruspex/commit/47d48f69ef3d421a8be5bcccf27876cffdc10548))
+* **jobs:** port remaining 5 heavy multi-stage pipelines to haruspex-core ([#1533](https://github.com/tmac1973/haruspex/issues/1533)) ([b640306](https://github.com/tmac1973/haruspex/commit/b6403064106c1f78012790e1b9bba9fb32ae22b0))
+* **jobs:** run autonomous_coding and github_requests in core ([#1559](https://github.com/tmac1973/haruspex/issues/1559)) ([e513cc9](https://github.com/tmac1973/haruspex/commit/e513cc9542d43bbe9e6f20be04917cc1885425aa))
+* **jobs:** run guided planning, asset generation and 3D models in core ([#1578](https://github.com/tmac1973/haruspex/issues/1578)) ([f6aa70d](https://github.com/tmac1973/haruspex/commit/f6aa70d92a71d36ea1e3014d1ce4778c12157ccd))
+* **jobs:** run the video sequence job in core ([#1588](https://github.com/tmac1973/haruspex/issues/1588)) ([2bc8dd7](https://github.com/tmac1973/haruspex/commit/2bc8dd70f8dcd6d6bd4e116beae647b106bdd3c0))
+* **jobs:** save core job results to notebooks, and tell the window ([#1561](https://github.com/tmac1973/haruspex/issues/1561)) ([79e6169](https://github.com/tmac1973/haruspex/commit/79e61694cef1c3e5421ae002876cec9660ace628))
+* **media:** draw pictures with no window on the bundled engine and OpenRouter ([#1567](https://github.com/tmac1973/haruspex/issues/1567)) ([dd666f3](https://github.com/tmac1973/haruspex/commit/dd666f3b2927642139a5ad0a792a11840c041545))
+* **media:** edit pictures with no window, and edit for jobs ([#1581](https://github.com/tmac1973/haruspex/issues/1581)) ([15beef4](https://github.com/tmac1973/haruspex/commit/15beef4457b40f4a0a539f402a3ac4fc55cdb34c))
+* **media:** make video clips with no window, and a video host for jobs ([#1579](https://github.com/tmac1973/haruspex/issues/1579)) ([cc9037e](https://github.com/tmac1973/haruspex/commit/cc9037e43673d2aa5e08e6a4043ca4463e800a80))
+* **memory:** core recalls, extracts and saves memories with embeddings, and the window's extractor moves into core ([#1600](https://github.com/tmac1973/haruspex/issues/1600)) ([ab3419a](https://github.com/tmac1973/haruspex/commit/ab3419a9157020119e098a8ac07e326edadd96f2))
+* **sandbox:** run Python in an AppContainer on Windows ([#1552](https://github.com/tmac1973/haruspex/issues/1552)) ([c156cbe](https://github.com/tmac1973/haruspex/commit/c156cbe98b69750d67f0c8d776364d0a57bb984d))
+* **settings:** phase 03 — unify settings into versioned SQLite with 0.2.x migration and split settings.ts ([#1525](https://github.com/tmac1973/haruspex/issues/1525)) ([47bcd4c](https://github.com/tmac1973/haruspex/commit/47bcd4cab435859e906a943f449322f0667598b0))
+* **site:** link the next release's guide from the home page ([#1565](https://github.com/tmac1973/haruspex/issues/1565)) ([476bb77](https://github.com/tmac1973/haruspex/commit/476bb775cbdde57b02e9ea0efc009382001a72f7))
+* **site:** publish the released guide at /guide/ and main's at /next/guide/ ([#1563](https://github.com/tmac1973/haruspex/issues/1563)) ([531f165](https://github.com/tmac1973/haruspex/commit/531f165a4aa5f28f050550b2ca149ecf307d959d))
+* switch tray close to destroy WebView, remove Chromium throttling flags, and finalize 0.3.0 docs ([#1535](https://github.com/tmac1973/haruspex/issues/1535)) ([7e43a2f](https://github.com/tmac1973/haruspex/commit/7e43a2f65f0c914a3fc00abaf7a4659d4f6deebc))
+* **web-peers:** unify Owner and Guest on src/web/ over haruspex-core HTTP/SSE and direct peer routing ([#1534](https://github.com/tmac1973/haruspex/issues/1534)) ([6ff1b87](https://github.com/tmac1973/haruspex/commit/6ff1b87425a4bc9579b40ef033077619201fcc52))
+* **web:** folder pickers browse this computer's folders in a browser ([#1621](https://github.com/tmac1973/haruspex/issues/1621)) ([7daad9a](https://github.com/tmac1973/haruspex/commit/7daad9a8653ab529e8d2680788902d6f30b415f0))
+* **web:** notebook files and imports upload from a browser ([#1624](https://github.com/tmac1973/haruspex/issues/1624)) ([7361425](https://github.com/tmac1973/haruspex/commit/7361425f5e7fc6748bbe1d5a093e93040f01e3b4))
+* **web:** Save As and exports download in a browser ([#1622](https://github.com/tmac1973/haruspex/issues/1622)) ([d55d9c7](https://github.com/tmac1973/haruspex/commit/d55d9c70b7a8729381af4fa4f6fc9e01d06bc679))
+
+
+### Bug Fixes
+
+* **chat:** allow fetched hero images in phantom-image check and label nudge retries ([#1521](https://github.com/tmac1973/haruspex/issues/1521)) ([03b097c](https://github.com/tmac1973/haruspex/commit/03b097cdaea0ac8429e87abf353ea34e741de7e5))
+* **chat:** an answer core stopped shows why, with Continue, and holds the chat's notices ([#1599](https://github.com/tmac1973/haruspex/issues/1599)) ([6d23627](https://github.com/tmac1973/haruspex/commit/6d236277dd5c9b95016ac437d5b98fcc71d81ef4))
+* **chat:** end a turn whose end the event bus dropped, and fail an empty answer ([#1609](https://github.com/tmac1973/haruspex/issues/1609)) ([6ebf311](https://github.com/tmac1973/haruspex/commit/6ebf311d7f0b4c1984c761d5d4204b6c8b43404d))
+* **chat:** keep a running turn's conversation when the list refreshes ([#1566](https://github.com/tmac1973/haruspex/issues/1566)) ([72c7aae](https://github.com/tmac1973/haruspex/commit/72c7aae5c6b4287141af848854594de050cf9232))
+* **chat:** show only the model call in flight, as the window's loop did ([#1548](https://github.com/tmac1973/haruspex/issues/1548)) ([72e7c9d](https://github.com/tmac1973/haruspex/commit/72e7c9d103c43062f455e84b3a99d50e2e000516))
+* **code:** close the core-turn gaps part three found ([#1608](https://github.com/tmac1973/haruspex/issues/1608)) ([87eb036](https://github.com/tmac1973/haruspex/commit/87eb036017c7d70f1c4a17c857ed799c2bf0c35b))
+* **code:** keep the agent to what the user asked ([#1519](https://github.com/tmac1973/haruspex/issues/1519)) ([b72d18e](https://github.com/tmac1973/haruspex/commit/b72d18e17fe9c456dd57771e22378f7181d8ef27))
+* **code:** place each round's text and reasoning with its steps, and host MCP tools in the window ([#1546](https://github.com/tmac1973/haruspex/issues/1546)) ([c88180c](https://github.com/tmac1973/haruspex/commit/c88180c15886a3ed4d9376f6572f1b332216cb14))
+* **code:** run PowerShell commands from a script file, not -EncodedCommand ([#1616](https://github.com/tmac1973/haruspex/issues/1616)) ([c6ae51f](https://github.com/tmac1973/haruspex/commit/c6ae51f15049e699292bc08b8d79fbe044948747))
+* **code:** tell PowerShell sessions how to write their commands ([#1611](https://github.com/tmac1973/haruspex/issues/1611)) ([988c5f2](https://github.com/tmac1973/haruspex/commit/988c5f21a8923630ed73d28015f478db262a4e96))
+* **code:** typing no longer lags in a long session ([#1612](https://github.com/tmac1973/haruspex/issues/1612)) ([974df65](https://github.com/tmac1973/haruspex/commit/974df655584582f1459e92875d9cf5d511ba947b))
+* **core:** free an inference slot however its call ends, and reap orphaned search browsers ([#1614](https://github.com/tmac1973/haruspex/issues/1614)) ([f6c6761](https://github.com/tmac1973/haruspex/commit/f6c676111a452766dfdc3e05849c0219dbaa6211))
+* **core:** honour each tab's step limit, and close five cutover items ([#1547](https://github.com/tmac1973/haruspex/issues/1547)) ([f3b1d67](https://github.com/tmac1973/haruspex/commit/f3b1d67d376fb75d1137a494af4047f2a811c19f))
+* **core:** memory count follows core's saves, recall shows while streaming, draft reply Stop ends its turn ([#1602](https://github.com/tmac1973/haruspex/issues/1602)) ([5a5cb7c](https://github.com/tmac1973/haruspex/commit/5a5cb7c25c8a9e216bf453f8188ea7ec29f36581))
+* **core:** send tool pictures to a model that can see them ([#1556](https://github.com/tmac1973/haruspex/issues/1556)) ([a00f017](https://github.com/tmac1973/haruspex/commit/a00f0177c344889b91d51e8cfb8ac41bff026e9d))
+* **jobs:** keep a GitHub fix's pull request to the fix ([#1560](https://github.com/tmac1973/haruspex/issues/1560)) ([a91b1ad](https://github.com/tmac1973/haruspex/commit/a91b1ad1c31450acd4f309b1419bbb7c3d4660d1))
+* **mcp:** save a file Playwright names into the turn's folder ([#1553](https://github.com/tmac1973/haruspex/issues/1553)) ([8d6480c](https://github.com/tmac1973/haruspex/commit/8d6480ccc795b9a18cc591ad4656b66d680e92ec))
+* **notebooks:** a notebook chat turn in core knows its notebook, works in its folder and keeps to its step limit ([#1596](https://github.com/tmac1973/haruspex/issues/1596)) ([af44906](https://github.com/tmac1973/haruspex/commit/af449066bc7103d682ed5e59bf0a0a5eda067d73))
+* **sandbox:** check the Linux sandbox across distros, and fix what they found ([#1551](https://github.com/tmac1973/haruspex/issues/1551)) ([e866ae4](https://github.com/tmac1973/haruspex/commit/e866ae4253a44b35de9136949d6aebd7a8a512e2))
+* **sandbox:** give back Windows Python grants no session uses, and refuse FAT and network folders ([#1554](https://github.com/tmac1973/haruspex/issues/1554)) ([dd058e3](https://github.com/tmac1973/haruspex/commit/dd058e30b6e1b0cfa67d1ee2d4ec9ca4f8a1831a))
+* **sandbox:** keep macOS Python off this computer's services, and test it on macOS ([#1550](https://github.com/tmac1973/haruspex/issues/1550)) ([ba962e2](https://github.com/tmac1973/haruspex/commit/ba962e2e2d53cdd803933c4426165cad61f9da8c))
+* **search:** run browser searches side by side and stop waiting on empty pages ([#1582](https://github.com/tmac1973/haruspex/issues/1582)) ([d752ca3](https://github.com/tmac1973/haruspex/commit/d752ca364d625186f121411b5108494aa2e66acb))
+* **shell:** a core Shell turn gets Think, the repo's AGENTS.md and a summary of older turns, and shows its speed and why it stopped ([#1597](https://github.com/tmac1973/haruspex/issues/1597)) ([fc0cffd](https://github.com/tmac1973/haruspex/commit/fc0cffd2510b5cf05f5ec7197eccb0db9e7f79e1))
+* **web:** the folder picker's Hidden folders toggle works ([#1623](https://github.com/tmac1973/haruspex/issues/1623)) ([d306fed](https://github.com/tmac1973/haruspex/commit/d306fed8524a716bcce6dfb3d9897d7a718733bf))
+
+
+### Code Refactoring
+
+* **core:** move the image pipeline into haruspex-core as image_ops ([#1569](https://github.com/tmac1973/haruspex/issues/1569)) ([b9411b6](https://github.com/tmac1973/haruspex/commit/b9411b68fdb41981345dd1f987b617f3668a142c))
+* **frontend:** split registry, chat, and code God-files and adopt typed RPC ([#1526](https://github.com/tmac1973/haruspex/issues/1526)) ([217d026](https://github.com/tmac1973/haruspex/commit/217d026d402755a87880116108e875ef4d7ca80f))
+* **rust:** break 28-module backend cycles, restore db leaf, and add CI cycle guard ([#1523](https://github.com/tmac1973/haruspex/issues/1523)) ([251b6a4](https://github.com/tmac1973/haruspex/commit/251b6a411dc3db8eb578636aec613756b9cc89fb))
+
+
+### Documentation
+
+* **plan:** add phased 0.3.x haruspex-core architectural modernization plan ([#1522](https://github.com/tmac1973/haruspex/issues/1522)) ([6238cc1](https://github.com/tmac1973/haruspex/commit/6238cc1c46fcd3cc175e404b6a3dc17e13a8648b))
+
 ## [0.2.28](https://github.com/tmac1973/haruspex/compare/v0.2.27...v0.2.28) (2026-12-02)
 
 

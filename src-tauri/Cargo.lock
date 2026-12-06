@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex"
-version = "0.2.28"
+version = "0.3.0"
 dependencies = [
  "apple-native-keyring-store",
  "arboard",
