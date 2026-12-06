@@ -12,10 +12,8 @@ import type {
 	CheckpointEvent,
 	SearchStep,
 	SteeringMessage
-} from '#lib/agent/loop.ts';
-import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
-import { SubtaskStops, type SubtaskState } from '#lib/code/subtask.ts';
-import type { BackgroundSubtasks, CompletedSubtask } from '#lib/code/backgroundSubtasks.ts';
+} from '#lib/agent/turnTypes.ts';
+import { CheckpointGate } from '#lib/agent/checkpointGate.ts';
 import type { MessageStats } from '#lib/stores/chat.svelte.ts';
 import { codeApprovalKey, resetSessionApproval } from '#lib/stores/codeCommandApproval.svelte.ts';
 import { clearCodeWatches, setCodeWatchCompletionHandler } from '#lib/shell/backgroundWatch.ts';
@@ -61,10 +59,6 @@ import {
 	refreshSessionGit,
 	stopSessionBackground
 } from '#lib/stores/code/worktrees.ts';
-import {
-	createSessionBackgroundSubtasks,
-	runningBackgroundSubtasksOf
-} from '#lib/stores/code/subtasks.ts';
 import {
 	countSessionCall,
 	flushPrEventsOn,
@@ -135,11 +129,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	branchSeenByAgent: string | null | undefined = undefined;
 	prEndTold: string | null = null;
 	abortController: AbortController | null = null;
-	readonly subtaskStops = new SubtaskStops();
-	backgroundSubtasks: BackgroundSubtasks;
-	completedSubtasks: CompletedSubtask[] = [];
 	turnGuard: TurnWriteGuard | null = null;
-	backgroundSubtaskCount = $state(0);
 	private draftReader: (() => Prefill) | null = null;
 	saving: Promise<void> = Promise.resolve();
 	pendingCheckpoint: ChatMessage[] | null = null;
@@ -185,7 +175,6 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.unwatch = setCodeWatchCompletionHandler(this.id, () => {
 			void this.flushWatchNotifications();
 		});
-		this.backgroundSubtasks = createSessionBackgroundSubtasks(this);
 		this.unwatchShell = setShellWaitListener(this.id, (wait) => this.onShellWait(wait));
 		this.unwatchTasks = setTaskHandler(`code:${this.id}`, () => {
 			void this.flushWatchNotifications();
@@ -256,20 +245,11 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.checkpointGate.cancel();
 		this.abortController?.abort();
 		this.cutCleanup?.();
-		this.subtaskStops.stopAll({ background: false });
 	};
 
 	resolveCheckpoint = (decision: CheckpointDecision): void => {
 		this.checkpointGate.resolve(decision);
 	};
-
-	stopSubtask = (id: string): void => {
-		this.subtaskStops.stop(id);
-	};
-
-	runningBackgroundSubtasks(): SubtaskState[] {
-		return runningBackgroundSubtasksOf(this);
-	}
 
 	stopBackground = (id: string): Promise<void> => stopSessionBackground(this, id);
 
@@ -408,7 +388,6 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	dispose = async (): Promise<void> => {
 		this.closed = true;
 		this.stop();
-		this.subtaskStops.stopAll();
 		this.unwatch();
 		this.unwatchShell();
 		this.unwatchTasks();
@@ -418,7 +397,6 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		if (this.bgTimer !== null) clearTimeout(this.bgTimer);
 		this.bgTimer = null;
 		await this.turnDone;
-		await this.backgroundSubtasks.settle();
 		await releaseFolder(this.id);
 	};
 

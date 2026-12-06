@@ -2,7 +2,7 @@
 	import { renderMarkdown, splitThinkChannels, stripMarkdownForTTS } from '#lib/markdown.ts';
 	import { resolvedImages, stripFor } from '#lib/images/figure.ts';
 	import ChatImageStrip from '#lib/components/ChatImageStrip.svelte';
-	import type { SearchStep } from '#lib/agent/loop.ts';
+	import type { SearchStep } from '#lib/agent/turnTypes.ts';
 	import ThinkingPanel from '#lib/components/ThinkingPanel.svelte';
 	import SpeakerButton from '#lib/components/SpeakerButton.svelte';
 	import { getLiveSettings, getSettings } from '#lib/stores/settings.ts';

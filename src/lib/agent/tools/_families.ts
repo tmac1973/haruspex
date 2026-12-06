@@ -176,7 +176,6 @@ export const CODE_CORE: ReadonlySet<string> = new Set([
 	'run_command',
 	'web_search',
 	'research_url',
-	'delegate',
 	'command_output',
 	'command_stop',
 	'open_in_shell',

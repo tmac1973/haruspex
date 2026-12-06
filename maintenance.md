@@ -99,37 +99,34 @@ updating every consumer.
 
 ## 3. Agent loop
 
-The LLM agent lives in `src/lib/agent/`. The dispatch flow is:
+Every turn (Chat, notebook chat, Shell, Code, jobs) runs in `haruspex-core`'s
+loop, `src-tauri/crates/haruspex-core/src/agent/`:
 
 ```
-sendMessage (chat.svelte.ts)
-  → runAgentLoop (loop.ts)                ← thin for-loop dispatcher (~25 LOC)
-      → runIteration (loop/iteration.ts)  ← per-turn work, 6 nudge branches
-          → NudgeState (loop/nudges.ts)   ← recovery counters
-          → executeTool (tools/registry.ts) ← tool dispatch
-      → runMaxIterationsFinalSynthesis    ← when MAX_ITERATIONS hit
+ChatTurnService / CodeTurnService / ShellTurnService / the job pipelines
+  → HaruspexCore::run_agent_turn (core.rs)
+      → run_agent_loop (agent/loop_driver.rs)   ← one model call per pass
+          → iteration.rs                         ← tool batches, nudges, stuckness
+          → ToolRegistry::execute (tools/registry.rs) ← native, host, MCP or window-hosted
+      → forced_final.rs / final_answer.rs        ← the wrap-up at the step limit
 ```
+
+The window starts a turn through a command (`chat_send_turn`,
+`code_send_turn`, …) and follows its `CoreEvent`s: `stores/chat/coreDriver.ts`
+and `stores/code/coreDriver.ts`. The shapes it shows and stores a turn in
+(`SearchStep`, `AgentStopReason`, checkpoints, steering) are in
+`src/lib/agent/turnTypes.ts`. Tools only the window can run (previews, the
+editor, camera, video) are hosted for core turns by
+`src/lib/delegates/hostedTools.ts`.
 
 ### Where to add what
 
-- **New nudge / recovery heuristic** → add a counter + predicate to
-  `NudgeState`. Predicates follow `needsX()` / transitions follow `markX()` /
-  consumers follow `consumeX()`. The runIteration body should read as a
-  series of `if (nudges.needsX()) { … nudges.consumeX(); continue; }`.
-- **Change the per-turn execution flow** → edit `runIteration`. Don't put
-  per-turn state in `runAgentLoop` — it intentionally stays a dispatcher.
-- **Add a system-prompt fragment** → `systemPrompt.ts`. Don't inline
-  prompts inside `runIteration`.
-- **Add a streaming-response hook** → `iteration.ts:streamFinalSynthesis` is
-  the canonical helper.
-
-### LoopContext / LoopState
-
-`LoopContext` is the read-mostly bag of dependencies (api client, abort
-signal, system prompt, settings snapshot). `LoopState` is the per-turn
-mutable scratchpad (messages, pending images, nudge counters). Pass
-`ctx`/`state` through — don't reach back into the chat store from inside
-the loop.
+- **New nudge / recovery heuristic** → `agent/nudges.rs`, read in
+  `iteration.rs`.
+- **A new native tool** → `tools/native/`, registered in
+  `tools/registry.rs`; one the window must run → `WEBVIEW_HOSTED_TOOLS` in
+  `hostedTools.ts`.
+- **A prompt fragment** → `prompts/` in core.
 
 ---
 
@@ -871,7 +868,6 @@ Exemptions: `.svelte` files (markup + style inflate counts), `*.test.ts` /
 deferred.** They include:
 
 - `chat.svelte.ts` (810 LOC, sendMessage 118 LOC)
-- `loop/iteration.ts` (656 LOC, runIteration 284 LOC + complexity 57)
 - `settings.ts` (484 LOC)
 - `setup.svelte.ts` (runTestQuery 130 LOC + complexity 33)
 - `python.worker.ts` (846 LOC — Pyodide bridge)

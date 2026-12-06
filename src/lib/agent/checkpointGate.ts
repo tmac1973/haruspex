@@ -6,7 +6,7 @@
  * own `$state`.
  */
 
-import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
 
 interface PendingGate {
 	resolve: (decision: CheckpointDecision) => void;

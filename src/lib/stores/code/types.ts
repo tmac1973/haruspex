@@ -7,10 +7,8 @@ import type {
 	CheckpointEvent,
 	SearchStep,
 	SteeringMessage
-} from '#lib/agent/loop.ts';
-import type { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
-import type { SubtaskStops } from '#lib/code/subtask.ts';
-import type { BackgroundSubtasks, CompletedSubtask } from '#lib/code/backgroundSubtasks.ts';
+} from '#lib/agent/turnTypes.ts';
+import type { CheckpointGate } from '#lib/agent/checkpointGate.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 import type { CodeCompaction, CodeSessionState } from '#lib/code/session.ts';
 import type { LiveTurn } from '#lib/code/liveTurn.svelte.ts';
@@ -142,11 +140,7 @@ export interface CodeSessionHost {
 	branchSeenByAgent: string | null | undefined;
 	prEndTold: string | null;
 	abortController: AbortController | null;
-	readonly subtaskStops: SubtaskStops;
-	backgroundSubtasks: BackgroundSubtasks;
-	completedSubtasks: CompletedSubtask[];
 	turnGuard: TurnWriteGuard | null;
-	backgroundSubtaskCount: number;
 	saving: Promise<void>;
 	pendingCheckpoint: ChatMessage[] | null;
 	turnDone: Promise<void> | null;

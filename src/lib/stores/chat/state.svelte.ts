@@ -1,5 +1,5 @@
 import type { ChatMessage } from '#lib/api.ts';
-import type { AgentStopReason, CheckpointDecision, SearchStep } from '#lib/agent/loop.ts';
+import type { AgentStopReason, CheckpointDecision, SearchStep } from '#lib/agent/turnTypes.ts';
 import { SETTINGS_KEY, updateSettings } from '#lib/stores/settings.ts';
 import {
 	getActiveConversationId,

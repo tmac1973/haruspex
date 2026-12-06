@@ -1,5 +1,5 @@
 import type { ResolvedToolCall } from '#lib/agent/parser.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { getDisplayLabel, type Artifact, type LintIssue } from '#lib/agent/tools/index.ts';
 import { gatedSkill } from '#lib/skills/content.ts';
 import { STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';

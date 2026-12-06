@@ -19,7 +19,7 @@
 	import { codePathFromClick, codePreviewFromClick } from '#lib/markdown.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import { isWatchNotification, watchNotificationCommands } from '#lib/shell/backgroundWatch.ts';
-	import { isSubtaskNotification } from '#lib/code/backgroundSubtasks.ts';
+	import { isSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 	import { isTaskNotice, taskNoticeTitle } from '#lib/tasks/noticeText.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import CheckpointBar from '#lib/components/CheckpointBar.svelte';
@@ -32,7 +32,7 @@
 	import { messageText } from '#lib/api.ts';
 	import { TURNS_PER_PAGE, turnsBefore, windowStart } from '#lib/code/sessionList.ts';
 	import type { CodeSessionView } from '#lib/code/sessionView.ts';
-	import type { SteeringMessage } from '#lib/agent/loop.ts';
+	import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
 	import { makeCodePathLinker, relativeToRoot } from '#lib/code/paths.ts';
 	import { openFileFromClick } from '#lib/code/openEditor.ts';
 	import { forkFromMessage } from '#lib/code/windows.ts';
@@ -359,7 +359,6 @@
 				openFile={openRemote}
 				openInShell={session.capabilities.openInShell}
 				{onPreview}
-				onStopSubtask={session.stopSubtask}
 			/>
 		{/if}
 		{#each segment.steers as steer, j (j)}

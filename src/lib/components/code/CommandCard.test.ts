@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import CommandCard from './CommandCard.svelte';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { registerShellCommandOpener } from '#lib/code/shellBridge.ts';
 
 let unregister = () => {};

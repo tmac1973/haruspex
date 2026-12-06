@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import SearchStep from './SearchStep.svelte';
-import type { SearchStep as Step } from '#lib/agent/loop.ts';
+import type { SearchStep as Step } from '#lib/agent/turnTypes.ts';
 import type { Artifact } from '#lib/sandbox/protocol.ts';
 
 vi.mock('@tauri-apps/api/core', async () =>
@@ -145,24 +145,5 @@ describe('SearchStep artifacts', () => {
 	it('renders nothing for an empty steps array', () => {
 		const { container } = render(SearchStep, { steps: [] });
 		expect(container.firstElementChild).toBeNull();
-	});
-});
-
-describe('SearchStep subtasks', () => {
-	it('draws a subtask card for any tool that carries one', async () => {
-		const { finishedSubtask, newSubtaskState } = await import('#lib/code/subtask.ts');
-		for (const toolName of ['delegate', 'delegate_3d']) {
-			const subtask = finishedSubtask(newSubtaskState('s1', 'Spaceship', 'Make it.', 'write'), {
-				status: 'done',
-				report: `report from ${toolName}`,
-				steps: []
-			});
-			const { unmount } = render(SearchStep, {
-				steps: [makeStep([], { id: 's1', toolName, query: 'Spaceship', subtask })]
-			});
-			screen.getByTestId('subtask-card');
-			screen.getByText(`report from ${toolName}`);
-			unmount();
-		}
 	});
 });

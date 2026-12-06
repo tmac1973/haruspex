@@ -90,7 +90,6 @@ export interface CodeSessionView {
 	continueTurn: S['continueTurn'];
 	compactNow: S['compactNow'];
 	cancelShellWait: S['cancelShellWait'];
-	stopSubtask: S['stopSubtask'];
 	setEffort: S['setEffort'];
 	setBackend: S['setBackend'];
 	takePrefill: S['takePrefill'];

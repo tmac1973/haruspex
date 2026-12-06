@@ -18,7 +18,7 @@
 	import { localChatSource } from '#lib/stores/chat.svelte.ts';
 	import type { ChatSource } from '#lib/chat/source.ts';
 	import { peerColor } from '#lib/peers/color.ts';
-	import type { SteeringMessage } from '#lib/agent/loop.ts';
+	import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
 	import SlashMenu from '#lib/components/SlashMenu.svelte';
 	import { runSlash, type SlashHost } from '#lib/slash/slash.ts';
 	import { InputHistory, recallInto, sentHistory } from '#lib/inputHistory.ts';

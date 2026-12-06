@@ -15,7 +15,7 @@ import { editWorkdirFiles } from '#lib/stores/fileEditor.svelte.ts';
 import type { CodeForkMode } from '#lib/ipc/gen/CodeForkMode.ts';
 import type { RewindFile, RewindReport } from '#lib/code/checkpoints.ts';
 import { peerImageByHash, peerImageUrl } from '#lib/peers/images.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { onPeerGone, type PeerView } from '#lib/peers/store.svelte.ts';
 import {
 	getOpenViews,
@@ -296,10 +296,6 @@ export class RemoteCodeSession implements CodeSessionView {
 
 	cancelShellWait = (): void => {
 		void this.op({ type: 'session.cancelShellWait', id: this.sessionId });
-	};
-
-	stopSubtask = (id: string): void => {
-		void this.op({ type: 'session.stopBackground', id: this.sessionId, processId: id });
 	};
 
 	stopBackground = async (id: string): Promise<void> => {

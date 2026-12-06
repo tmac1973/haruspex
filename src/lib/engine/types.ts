@@ -9,7 +9,7 @@ import type { RowOp } from '#lib/ipc/gen/RowOp.ts';
 import type { HomeEmailRequest } from '#lib/home/emailRequests.ts';
 import type { HomeGitHubRequest } from '#lib/home/githubRequests.ts';
 import type { ChatMessage } from '#lib/api.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { FileDiff } from '#lib/code/diff.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';

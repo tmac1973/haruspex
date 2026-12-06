@@ -8,7 +8,7 @@
  * off is hidden, not disabled.
  */
 import type * as Store from '#lib/stores/chat.svelte.ts';
-import type { CheckpointDecision } from '#lib/agent/loop.ts';
+import type { CheckpointDecision } from '#lib/agent/turnTypes.ts';
 
 type Ret<F extends (...args: never[]) => unknown> = ReturnType<F>;
 

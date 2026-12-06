@@ -118,7 +118,7 @@ describe("another computer's Code session", () => {
 		const s = await openRemoteSession(p.view, 's1');
 		s.stop();
 		s.cancelShellWait();
-		s.stopSubtask('bg1');
+		void s.stopBackground('bg1').catch(() => {});
 		expect(await s.compactNow('keep the API')).toBe('compacted');
 		await s.setEffort('low');
 		await s.setModel({ baseUrl: 'http://box:8080/v1', modelId: 'qwen' });

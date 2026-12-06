@@ -110,7 +110,7 @@ import {
 import { setPtyBusy } from '#lib/stores/shellPtyBusy.svelte.ts';
 import { UNANSWERED_NOTICE, type ChatMessage } from '#lib/api.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
-import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
+import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
 
 /** The prompt the window built for the turn's hosted tools, turn `n` (0-based). */
 function hostedPrompt(n = -1): ChatMessage[] {

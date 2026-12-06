@@ -2,7 +2,7 @@
  * Rich artifacts that window-hosted tools produce, held until core's step
  * event for that tool arrives (`applyCoreToolStep` in `coreDriver.ts`).
  */
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 
 type StepArtifacts = NonNullable<SearchStep['artifacts']>;
 const pendingExternalArtifacts = new Map<string, StepArtifacts[]>();

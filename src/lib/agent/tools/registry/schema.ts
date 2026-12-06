@@ -191,33 +191,8 @@ function schemaFor(
 }
 
 function profileSchema(schema: ToolDefinition, filter: ToolFilterOpts): ToolDefinition {
-	if (schema.function.name === 'delegate') return delegateSchema(schema, filter);
 	const override = isCodeTab(filter) ? CODE_TAB_DESCRIPTIONS[schema.function.name] : undefined;
 	return override ? withDescription(schema, override) : schema;
-}
-
-function delegateSchema(schema: ToolDefinition, filter: ToolFilterOpts): ToolDefinition {
-	if (getSettings().codeSubtasks === 'write' && !filter.codeReadOnly) return schema;
-	const params = schema.function.parameters as {
-		properties: Record<string, Record<string, unknown>>;
-	};
-	return {
-		...schema,
-		function: {
-			...schema.function,
-			parameters: {
-				...params,
-				properties: {
-					...params.properties,
-					mode: {
-						type: 'string',
-						enum: ['read'],
-						description: 'read: the subtask reads and searches the project only.'
-					}
-				}
-			}
-		}
-	};
 }
 
 function withDescription(schema: ToolDefinition, override: DescriptionOverride): ToolDefinition {

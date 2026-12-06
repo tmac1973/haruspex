@@ -14,7 +14,7 @@
 	import { messageText } from '#lib/api.ts';
 	import { InputHistory, placeCaret, recallInto, sentHistory } from '#lib/inputHistory.ts';
 	import { isWatchNotification } from '#lib/shell/backgroundWatch.ts';
-	import { isSubtaskNotification } from '#lib/code/backgroundSubtasks.ts';
+	import { isSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 	import { isTaskNotice } from '#lib/tasks/noticeText.ts';
 
 	/** A turn Haruspex sent on the user's behalf, not one they typed. */

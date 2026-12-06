@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import type { CoreChatTurnArgs } from '#lib/testing/coreChat.ts';
-import type { CheckpointEvent } from '#lib/agent/loop.ts';
+import type { CheckpointEvent } from '#lib/agent/turnTypes.ts';
 
 // Conversations running turns side by side: each has its own run state
 // (streaming text, Stop, error banner), and one conversation's turn never
@@ -417,7 +417,7 @@ describe('concurrent chat conversations', () => {
 	/** A turn that stops at core's checkpoint, then answers `text`. */
 	async function checkpointTurn(event: CheckpointEvent, text: string, seen: { decision: unknown }) {
 		const { runLiveCoreChatTurn } = await import('#lib/stores/chat/coreDriver.ts');
-		const { promptSessionCheckpoint } = await import('#lib/agent/loop/checkpointGate.ts');
+		const { promptSessionCheckpoint } = await import('#lib/agent/checkpointGate.ts');
 		vi.mocked(runLiveCoreChatTurn).mockImplementationOnce(async (opts: CoreChatTurnArgs) => {
 			seen.decision = await promptSessionCheckpoint(opts.conversationId, event, opts.signal);
 			if (opts.signal.aborted) throw new DOMException('aborted', 'AbortError');

@@ -3,7 +3,7 @@
  * event carries, and what the driver reads. Reads only the session's public
  * state, so it is the same thing the desktop's own UI renders.
  */
-import type { SearchStep, SteeringMessage } from '#lib/agent/loop.ts';
+import type { SearchStep, SteeringMessage } from '#lib/agent/turnTypes.ts';
 import { editDiffFromStep } from '#lib/code/diff.ts';
 import type { CodeSession } from '#lib/stores/code.svelte.ts';
 import type { SessionMeta, SessionState, StepState } from '#lib/engine/types.ts';
@@ -16,9 +16,7 @@ function withDiff(step: SearchStep): StepState {
 		if (step.toolName === 'fs_edit_text') diff = editDiffFromStep(step);
 		else if (step.toolName === 'fs_write_text') diff = step.fileDiff ?? null;
 	}
-	// The web client shows a subtask's status and report, not its steps.
-	const subtask = step.subtask && { ...step.subtask, steps: [] };
-	return { ...step, diff, ...(subtask ? { subtask } : {}) };
+	return { ...step, diff };
 }
 
 export const stepsState = (steps: SearchStep[]): StepState[] => snapshot(steps.map(withDiff));

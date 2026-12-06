@@ -4,36 +4,12 @@
  * finished yet.
  */
 
-import type { PartialToolCall } from '#lib/agent/loop.ts';
+import type { PartialToolCall } from '#lib/streamAssembly.ts';
 import { formatBytes } from '#lib/utils/format.ts';
 
 /** A call in the round in flight; `index` is its position in that round. */
 export interface PendingToolCall extends PartialToolCall {
 	index: number;
-}
-
-/** Add or update the call at `index`, keeping the list in index order. */
-export function upsertPendingCall(
-	calls: PendingToolCall[],
-	index: number,
-	call: PartialToolCall
-): PendingToolCall[] {
-	const next = calls.filter((c) => c.index !== index);
-	next.push({ ...call, index });
-	return next.sort((a, b) => a.index - b.index);
-}
-
-/**
- * Drop the pending row for a call that has started running: the one with its
- * id, or, when the stream gave none, the first with its name.
- */
-export function dropPendingCall(
-	calls: PendingToolCall[],
-	started: { id: string; name: string }
-): PendingToolCall[] {
-	let k = calls.findIndex((c) => c.id === started.id);
-	if (k < 0) k = calls.findIndex((c) => !c.id && c.name === started.name);
-	return k < 0 ? calls : calls.filter((_, i) => i !== k);
 }
 
 const ESCAPES: Record<string, string> = {

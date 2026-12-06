@@ -15,7 +15,7 @@ import {
 } from './resolve.svelte.ts';
 import { imageSrc } from './url.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { ImageRequest } from '#lib/ipc/gen/ImageRequest.ts';
 import type { ImageRow } from '#lib/ipc/gen/ImageRow.ts';
 

@@ -156,7 +156,7 @@ export async function handOffSession(id: string): Promise<boolean> {
 	const idx = sessions.findIndex((s) => s.id === id);
 	if (idx < 0) return false;
 	const session = sessions[idx];
-	if (session.busy || session.backgroundSubtaskCount > 0) return false;
+	if (session.busy) return false;
 	const draft = session.readDraft();
 	sessions.splice(idx, 1);
 	if (getActiveSessionId() === id) {

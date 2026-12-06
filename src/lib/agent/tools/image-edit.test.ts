@@ -20,7 +20,7 @@ vi.mock('#lib/image/forTool.ts', () => ({ generateForTool: state.generate }));
 
 import { executeTool, getToolSchemas } from '#lib/agent/tools/index.ts';
 import { editSize, resolveImage } from './_imageSource';
-import { latestUserImages } from '#lib/agent/loop/context.ts';
+import { latestUserImages } from '#lib/agent/latestUser.ts';
 import { ImageBackendError } from '#lib/image/types.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { invoke } from '@tauri-apps/api/core';

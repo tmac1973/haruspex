@@ -18,8 +18,7 @@ export const CODE_TAB_ONLY: ReadonlySet<string> = new Set([
 	'command_output',
 	'command_stop',
 	'open_in_shell',
-	'open_in_editor',
-	'delegate'
+	'open_in_editor'
 ]);
 
 /**

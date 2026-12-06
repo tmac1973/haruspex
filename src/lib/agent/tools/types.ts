@@ -1,8 +1,6 @@
 import type { CommandSandbox } from '#lib/ipc/gen/CommandSandbox.ts';
 import type { RecallArchive } from '#lib/agent/recallArchive.ts';
-import type { BackendOverride, ChatMessage, ToolDefinition, Usage } from '#lib/api.ts';
-import type { SubtaskState, SubtaskStops } from '#lib/code/subtask.ts';
-import type { JobSubtaskHost, SubtaskSpec } from '#lib/code/subtaskRun.ts';
+import type { BackendOverride, ChatMessage, ToolDefinition } from '#lib/api.ts';
 import type { Artifact } from '#lib/sandbox/sandbox.ts';
 import type { LintIssue } from '#lib/sandbox/lint.ts';
 import type { FileDiff } from '#lib/code/diff.ts';
@@ -297,8 +295,6 @@ export interface ToolContext {
 	 * running.
 	 */
 	subtask?: { depth: 1 };
-	/** How many subtasks this turn has started, shared by its calls (`delegate`'s cap). */
-	subtasksStartedThisTurn?: { count: number };
 	/** The Code session's own helper settings (`delegate_3d`'s model); null: Settings. */
 	codeHelperConfig?: SessionHelperConfig | null;
 	/** The Code session's MCP server allowlist; null: Code defaults in Settings → MCP servers. */
@@ -315,26 +311,6 @@ export interface ToolContext {
 	toolCallId?: string;
 	/** Results this turn's context fit trimmed, for `recall_result`. */
 	recallArchive?: RecallArchive;
-	/** A subtask's card changed (`delegate`); the loop routes it to the call's step. */
-	onSubtask?: (state: SubtaskState) => void;
-	/** Each model call a `delegate` subtask makes, for the Code session's token count. */
-	/**
-	 * `ownModel`: the call was on a subtask profile's own model, not the
-	 * session's, so the session's prices never apply to it.
-	 */
-	onSubtaskUsage?: (usage: Usage, ownModel?: boolean) => void;
-	/** Where a Code session keeps its running subtasks' stop handles. */
-	subtaskStops?: SubtaskStops;
-	/**
-	 * Hand a background subtask to the Code session, which runs it after the
-	 * turn and reports it in a notification turn. Absent outside the Code tab.
-	 */
-	startBackgroundSubtask?: (spec: SubtaskSpec, initial: SubtaskState) => void;
-	/**
-	 * Set on a job's turns: `delegate` there starts read-only subtasks that
-	 * follow the job's model settings. Absent in the Code tab.
-	 */
-	jobSubtasks?: JobSubtaskHost;
 	/**
 	 * A `run_command` approval prompt opened (true) or closed (false). A
 	 * subtask's card says it is waiting for the user meanwhile.

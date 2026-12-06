@@ -40,11 +40,8 @@ import type {
 	CheckpointEvent,
 	SearchStep,
 	SteeringMessage
-} from '#lib/agent/loop.ts';
-import {
-	CheckpointGate,
-	registerSessionCheckpointHandler
-} from '#lib/agent/loop/checkpointGate.ts';
+} from '#lib/agent/turnTypes.ts';
+import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { ShellSelection } from '#lib/ipc/gen/ShellSelection.ts';

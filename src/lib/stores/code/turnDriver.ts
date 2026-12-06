@@ -1,9 +1,8 @@
 import { messageText, type BackendOverride, type ChatMessage, type Usage } from '#lib/api.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
-import type { SteeringMessage } from '#lib/agent/loop.ts';
+import type { SteeringMessage } from '#lib/agent/turnTypes.ts';
 import { markStepsStopped } from '#lib/agent/steps.ts';
-import { buildSubtaskNotification } from '#lib/code/backgroundSubtasks.ts';
 import { computeMessageStats } from '#lib/stores/chat.svelte.ts';
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import {
@@ -15,9 +14,8 @@ import { takeNotices } from '#lib/tasks/notices.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
-import { coreRunsCodeSession, runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
-import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
-import { runWindowCodeTurn } from '#lib/stores/code/windowTurn.ts';
+import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { addSessionCall, catalogPrices } from '#lib/code/usageTotals.ts';
 import { getOpenRouterCatalog } from '#lib/stores/openrouterCatalog.svelte.ts';
 import { branchSeen } from '#lib/code/git.ts';
@@ -98,20 +96,16 @@ function trySteerRunningCode(host: CodeSessionHost, text: string, images: string
 		return true;
 	}
 	if (!host.busy) return false;
-	if (coreRunsCodeSession()) {
-		void rpc
-			.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
-			.then((taken) => {
-				// The turn ended first: hand the message back to the composer.
-				if (!taken) giveBack(host, text, images);
-			})
-			.catch((e: unknown) => {
-				logDebug('code', 'steering was not delivered', { id: host.id, error: errMessage(e) });
-				giveBack(host, text, images);
-			});
-	} else {
-		host.steering = [...host.steering, { text, images }];
-	}
+	void rpc
+		.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
+		.then((taken) => {
+			// The turn ended first: hand the message back to the composer.
+			if (!taken) giveBack(host, text, images);
+		})
+		.catch((e: unknown) => {
+			logDebug('code', 'steering was not delivered', { id: host.id, error: errMessage(e) });
+			giveBack(host, text, images);
+		});
 	return true;
 }
 
@@ -138,13 +132,12 @@ export async function sendToSession(
 	else if (namesFrom) host.named = false;
 }
 
-/** Deliver waiting watched commands, background tasks, subtasks, and PR auto-fix events. */
+/** Deliver waiting watched commands, background tasks, and PR auto-fix events. */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
 	const completed = peekCompletedCodeWatches(host.id);
 	if (completed.length === 0) {
 		if (await flushTaskNoticesOn(host)) return;
-		if (await flushSubtaskNotificationsOn(host)) return;
 		await flushPrEventsOn(host);
 		return;
 	}
@@ -176,14 +169,6 @@ async function flushTaskNoticesOn(host: CodeSessionHost): Promise<boolean> {
 	return true;
 }
 
-async function flushSubtaskNotificationsOn(host: CodeSessionHost): Promise<boolean> {
-	if (host.busy || host.closed || host.completedSubtasks.length === 0) return false;
-	const done = host.completedSubtasks;
-	host.completedSubtasks = [];
-	await runSessionTurn(host, { role: 'user', content: buildSubtaskNotification(done) });
-	return true;
-}
-
 /** Auto-fix (#1391): hand pending PR events to a turn once idle. */
 export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
@@ -201,24 +186,19 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 	}
 	if (!content) return;
 	if (host.busy) host.steering = [...host.steering, { text: content, images: [] }];
-	else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
+	else await runSessionTurn(host, { role: 'user', content });
 }
 
 /** Run a turn opening with `opening`. Resolves to whether the turn ran. */
 export function runSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	opts: { typed?: boolean; autoFix?: boolean } = {}
+	opts: { typed?: boolean } = {}
 ): Promise<boolean> {
 	if (host.busy || host.closed) return Promise.resolve(false);
 	if (opts.typed) host.noticesHeld = false;
 	host.status = 'running';
-	const done = executeSessionTurn(
-		host,
-		opening,
-		opts.typed ?? false,
-		opts.autoFix ?? false
-	).finally(() => {
+	const done = executeSessionTurn(host, opening, opts.typed ?? false).finally(() => {
 		host.status = 'idle';
 		host.shellWait = null;
 		host.turnDone = null;
@@ -269,8 +249,7 @@ async function cleanupAfterTurn(
 async function executeSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	typed: boolean,
-	autoFix = false
+	typed: boolean
 ): Promise<boolean> {
 	host.lastError = null;
 	host.contextNotice = null;
@@ -300,7 +279,6 @@ async function executeSessionTurn(
 	const tracking: TurnTracking = {
 		admitted: false,
 		pushed: false,
-		toldWaiting: false,
 		lastCallStats: null
 	};
 	let started = true;
@@ -312,10 +290,8 @@ async function executeSessionTurn(
 			return false;
 		}
 		const notice = await takeSessionNotice(host);
-		const callbacks = buildTurnCallbacks(host, abort, autoFix, tracking);
-		const result = coreRunsCodeSession()
-			? await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking)
-			: await runWindowCodeTurn(host, guard, notice, abort.signal, callbacks);
+		const callbacks = buildTurnCallbacks(host, tracking);
+		const result = await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking);
 		if (typed && result.outcome === 'aborted' && !tracking.admitted) started = false;
 		else commitTurnResult(host, result, tracking.lastCallStats, startedAt);
 	} catch (e) {

@@ -4,7 +4,7 @@
 	 * step limit or stuckness threshold. Lets the user continue, lift the cap
 	 * for the turn, wrap up cleanly, or type steering in the composer below.
 	 */
-	import type { CheckpointEvent } from '#lib/agent/loop.ts';
+	import type { CheckpointEvent } from '#lib/agent/turnTypes.ts';
 
 	interface Props {
 		event: CheckpointEvent;

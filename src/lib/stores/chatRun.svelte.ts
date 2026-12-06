@@ -8,8 +8,8 @@
  * the `Conversation` in the chat store.
  */
 
-import type { CheckpointDecision, CheckpointEvent, SteeringMessage } from '#lib/agent/loop.ts';
-import { CheckpointGate } from '#lib/agent/loop/checkpointGate.ts';
+import type { CheckpointDecision, CheckpointEvent, SteeringMessage } from '#lib/agent/turnTypes.ts';
+import { CheckpointGate } from '#lib/agent/checkpointGate.ts';
 
 export class ChatRun {
 	/**
