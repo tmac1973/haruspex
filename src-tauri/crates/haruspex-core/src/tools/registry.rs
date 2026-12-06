@@ -107,6 +107,19 @@ pub trait ShellPtyExecutor: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// A background command a host started (`run_command` with `background` or
+/// `watch`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackgroundStarted {
+    /// What `command_output` and `command_stop` take.
+    pub id: String,
+    /// How to name its process to the model ("PID 4242"); None when nothing
+    /// the model could use (a WSL relay's pid).
+    pub process: Option<String>,
+    /// A `watch` will be reported: a window is there to send the turn.
+    pub watched: bool,
+}
+
 /// How one `run_command` ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommandOutcome {
@@ -160,6 +173,19 @@ pub trait CommandHost: Send + Sync {
             available: false,
             reason: Some("this host has no command sandbox".into()),
         }
+    }
+
+    /// Start `command` in `cwd` and return at once, the process owned by the
+    /// Code session `owner` (it stops when that session does). With `watch`,
+    /// the session is sent a turn when it ends, where a window can send one.
+    async fn start_background(
+        &self,
+        _command: &str,
+        _cwd: &std::path::Path,
+        _owner: &str,
+        _watch: bool,
+    ) -> Result<BackgroundStarted, String> {
+        Err("this host can't run background commands".into())
     }
 
     /// [`Self::run`], inside `sandbox` when one is given. A host with no

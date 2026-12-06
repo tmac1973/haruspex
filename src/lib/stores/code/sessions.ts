@@ -8,7 +8,11 @@ import {
 	codeApprovalKey,
 	isSessionApproved
 } from '#lib/stores/codeCommandApproval.svelte.ts';
-import { adoptCodeWatches, takeCodeWatches } from '#lib/shell/backgroundWatch.ts';
+import {
+	adoptCodeWatches,
+	registerCodeBgWatch,
+	takeCodeWatches
+} from '#lib/shell/backgroundWatch.ts';
 import {
 	createCodeSession,
 	deleteCodeSession,
@@ -227,12 +231,43 @@ export function listenForPrPending(opts: { opensClosed: boolean }): void {
 	});
 }
 
-setOnSessionConstructed(() => listenForPrPending({ opensClosed: false }));
+let bgWatchListening = false;
 
-/** Forget the listener, for tests. */
+/** A watched background command a core turn started (`code://bg-watch`). */
+interface BgWatchEvent {
+	owner: string;
+	processId: string;
+	command: string;
+	logPath: string;
+	startedAtMs: number;
+}
+
+/**
+ * Follow the watched background commands core turns start, in the window
+ * that holds their session, as for one this window's own loop started: the
+ * session gets a turn when the command ends (`flushWatchNotificationsOn`).
+ */
+export function listenForBgWatches(): void {
+	if (bgWatchListening) return;
+	bgWatchListening = true;
+	void listen<BgWatchEvent>('code://bg-watch', (e) => {
+		if (sessions.some((s) => s.id === e.payload.owner)) registerCodeBgWatch(e.payload);
+	}).catch((e: unknown) => {
+		bgWatchListening = false;
+		console.warn('code: could not listen for watched background commands:', e);
+	});
+}
+
+setOnSessionConstructed(() => {
+	listenForPrPending({ opensClosed: false });
+	listenForBgWatches();
+});
+
+/** Forget the listeners, for tests. */
 export function resetPrPendingListener(): void {
 	prPendingListening = false;
 	prPendingOpensClosed = false;
+	bgWatchListening = false;
 }
 
 async function onPrPending(id: string): Promise<void> {

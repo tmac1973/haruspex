@@ -9,7 +9,9 @@ use haruspex_core::db::Database;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::settings::{get_section_value, section_for_app_key};
 use haruspex_core::tools::native::boundary::{ProtectedPath, ProtectedPort, ProtectedTargets};
-use haruspex_core::tools::{CommandHost, CommandOutcome, CommandSandbox, SandboxProbe};
+use haruspex_core::tools::{
+    BackgroundStarted, CommandHost, CommandOutcome, CommandSandbox, SandboxProbe,
+};
 use serde_json::Value;
 use tauri::AppHandle;
 
@@ -34,6 +36,14 @@ impl TauriCommandHost {
             .ok()
             .flatten()
             .and_then(|section| section.get(key).cloned())
+    }
+
+    /// Settings → Shell → Memory limit, as a share of RAM.
+    fn memory_limit_percent(&self) -> u8 {
+        self.setting("commandMemoryLimitPercent")
+            .and_then(|v| v.as_u64())
+            .and_then(|percent| u8::try_from(percent).ok())
+            .unwrap_or(DEFAULT_MEMORY_LIMIT_PERCENT)
     }
 
     /// The ports of the ComfyUI servers Settings → Image generation names
@@ -113,6 +123,75 @@ impl CommandHost for TauriCommandHost {
             .await
     }
 
+    async fn start_background(
+        &self,
+        command: &str,
+        cwd: &Path,
+        owner: &str,
+        watch: bool,
+    ) -> Result<BackgroundStarted, String> {
+        use tauri::{Emitter, Manager};
+        let (cwd, wsl_distro) = match crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()) {
+            Some((distro, linux)) => (linux, Some(distro)),
+            None => (cwd.to_string_lossy().into_owned(), None),
+        };
+        let in_wsl = wsl_distro.is_some();
+        let memory_limit = self.memory_limit_percent();
+        let log_cap = code_tools::background::log_cap_bytes(
+            self.setting("codeBgLogCapMb")
+                .and_then(|v| v.as_u64())
+                .and_then(|mb| u32::try_from(mb).ok()),
+        );
+        let manager = self.app.state::<code_tools::background::CodeBgManager>();
+        let (owner, command) = (owner.to_string(), command.to_string());
+        let started = match log_cap {
+            Some(cap) => {
+                manager
+                    .start_with_log_cap(
+                        owner.clone(),
+                        cwd,
+                        wsl_distro,
+                        command.clone(),
+                        Some(memory_limit),
+                        cap,
+                    )
+                    .await
+            }
+            None => {
+                manager
+                    .start(
+                        owner.clone(),
+                        cwd,
+                        wsl_distro,
+                        command.clone(),
+                        Some(memory_limit),
+                    )
+                    .await
+            }
+        }?;
+        // Only a window sends the turn a watch promises.
+        let watched = watch && !self.app.webview_windows().is_empty();
+        if watched {
+            let event = code_tools::background::BgWatch {
+                owner,
+                process_id: started.id.clone(),
+                command,
+                log_path: started.log_path.clone(),
+                started_at_ms: haruspex_core::time_util::now_ms_u64(),
+            };
+            if let Err(e) = self.app.emit(code_tools::background::BG_WATCH_EVENT, event) {
+                log::warn!("[run_command] the watch was not sent to the window: {e}");
+            }
+        }
+        Ok(BackgroundStarted {
+            // A WSL command's pid is the Windows relay, which `kill` in Linux
+            // can't reach.
+            process: (!in_wsl).then(|| format!("PID {}", started.pid)),
+            id: started.id,
+            watched,
+        })
+    }
+
     async fn sandbox_probe(&self) -> SandboxProbe {
         let probe = crate::command_sandbox::command_sandbox_probe().await;
         SandboxProbe {
@@ -133,11 +212,7 @@ impl CommandHost for TauriCommandHost {
             CommandSandbox::NoNetwork => crate::command_sandbox::CommandSandbox::NoNetwork,
         });
         let command_id = uuid::Uuid::new_v4().to_string();
-        let memory_limit = self
-            .setting("commandMemoryLimitPercent")
-            .and_then(|v| v.as_u64())
-            .and_then(|percent| u8::try_from(percent).ok())
-            .unwrap_or(DEFAULT_MEMORY_LIMIT_PERCENT);
+        let memory_limit = self.memory_limit_percent();
         // A WSL session's folder comes as its distro's share: the command
         // runs in the distro, in the Linux folder.
         let (cwd, shell) = match crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()) {

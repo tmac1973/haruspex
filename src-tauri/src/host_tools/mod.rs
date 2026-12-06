@@ -8,6 +8,7 @@
 //! hosted by the WebView instead and declared per turn: see
 //! `src/lib/delegates/hostedTools.ts`.
 
+mod bg_commands;
 pub mod check3d;
 pub mod command_host;
 pub mod dav_camera;
@@ -388,29 +389,8 @@ impl HostToolBridge for TauriHostToolBridge {
             }
 
             // --- Background commands & tasks ---
-            "command_output" => {
-                if let Some(id) = args.get("id").and_then(Value::as_str) {
-                    let bytes = args.get("bytes").and_then(Value::as_u64);
-                    Some(match self.code_bg.tail(id, bytes) {
-                        Ok(out) => ToolOutput::ok(out),
-                        Err(e) => ToolOutput::err(e),
-                    })
-                } else {
-                    let list = self.code_bg.status(None);
-                    Some(ToolOutput::ok(
-                        serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into()),
-                    ))
-                }
-            }
-            "command_stop" => {
-                let Some(id) = args.get("id").and_then(Value::as_str) else {
-                    return Some(ToolOutput::err("Error: missing required argument 'id'"));
-                };
-                Some(match self.code_bg.stop(id).await {
-                    Ok(()) => ToolOutput::ok(format!("Stopped background command '{id}'.")),
-                    Err(e) => ToolOutput::err(e),
-                })
-            }
+            "command_output" => Some(bg_commands::command_output(&self.code_bg, &args, ctx)),
+            "command_stop" => Some(bg_commands::command_stop(&self.code_bg, &args, ctx).await),
             "task_status" => {
                 if let Some(id) = args.get("id").and_then(Value::as_str) {
                     Some(match self.tasks.get(id) {
