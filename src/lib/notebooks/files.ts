@@ -5,6 +5,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
+import { downloadBytes, downloadUrl, hasSaveDialog } from '#lib/utils/download.ts';
 import type { NotebookBackend } from '#lib/notebooks/backend.svelte.ts';
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard, NotebookFile, NotebookSource } from '#lib/notebooks/api.ts';
@@ -83,6 +84,18 @@ export async function pickFilesAsCards(kind: 'image' | 'attachment', after: stri
 
 /** "Save a copy…" for a kept file (another computer's: its bytes, up to 25 MB). */
 export async function saveFileCopy(file: FileMeta, be?: NotebookBackend): Promise<void> {
+	if (!hasSaveDialog()) {
+		try {
+			if (be && be.kind !== 'local') {
+				downloadBytes(await be.fileBytes(file.hash), file.name, file.mime);
+			} else {
+				downloadUrl(api.fileUrl(file.hash), file.name);
+			}
+		} catch (e) {
+			showToast(errMessage(e), { kind: 'error' });
+		}
+		return;
+	}
 	const path = await save({ defaultPath: file.name });
 	if (!path) return;
 	try {

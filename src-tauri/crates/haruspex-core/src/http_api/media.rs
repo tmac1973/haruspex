@@ -13,7 +13,7 @@ use crate::http_api::routes::HttpApiState;
 /// for cached images, audio, video, and artifacts.
 pub trait MediaResolver: Send + Sync {
     /// Load `(bytes, content_type)` for `(kind, id)` where `kind` is one of
-    /// `"images"`, `"audio"`, `"video"`, or `"artifacts"`.
+    /// `"images"`, `"audio"`, `"video"`, `"artifacts"` or `"notebook-files"`.
     fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)>;
 
     /// Return true if a Guest scoped to `conversation_id` is permitted to read
@@ -45,8 +45,10 @@ pub async fn get_media(
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
     };
-    if !matches!(kind.as_str(), "images" | "audio" | "video" | "artifacts")
-        || id.is_empty()
+    if !matches!(
+        kind.as_str(),
+        "images" | "audio" | "video" | "artifacts" | "notebook-files"
+    ) || id.is_empty()
         || id.contains('/')
         || id.contains('\\')
         || id.contains("..")

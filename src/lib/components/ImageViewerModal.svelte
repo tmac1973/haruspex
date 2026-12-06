@@ -48,6 +48,7 @@
 		try {
 			const result = await saveImageAs(hash, alt);
 			if (result.kind === 'saved') note = `Saved to ${result.path}`;
+			else if (result.kind === 'downloaded') note = `Downloaded ${result.name}`;
 		} catch (err) {
 			note = `Could not save: ${errMessage(err)}`;
 		}

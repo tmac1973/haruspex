@@ -277,11 +277,10 @@ export function saveFileAs(hash: string, path: string): Promise<void> {
 }
 
 /**
- * Notebook files by hash. The web client reads them from the owner server's
- * `/api/v1/image/` route, which falls back to notebook files (Settings → Remote
- * control).
+ * Notebook files by hash. A browser (Settings → Remote control) reads them
+ * from core's `/api/v1/media/notebook-files/` route.
  */
-const fileUrls = mediaUrls('haruspex-notebook-file', '/api/v1/image/');
+const fileUrls = mediaUrls('haruspex-notebook-file', '/api/v1/media/notebook-files/');
 
 /** The URL a notebook file is shown from, or '' for a malformed hash. */
 export function fileUrl(hash: string): string {

@@ -121,6 +121,9 @@ impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
         match (kind, id) {
             ("images", "owner-img") => Some((b"OWNER-PNG".to_vec(), "image/png".into())),
             ("images", "guest-img") => Some((b"GUEST-PNG".to_vec(), "image/png".into())),
+            ("notebook-files", "nb-file") => {
+                Some((b"NOTEBOOK-PDF".to_vec(), "application/pdf".into()))
+            }
             _ => None,
         }
     }
@@ -393,6 +396,15 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         Some("nosniff")
     );
     assert_eq!(owner_img.bytes().await.unwrap().as_ref(), b"OWNER-PNG");
+    // A notebook's files, which a browser's notebook pictures and Save a copy read.
+    let nb_file = client
+        .get(format!("{api_url}/api/v1/media/notebook-files/nb-file"))
+        .header(reqwest::header::COOKIE, "haruspex_session=owner-tok-123")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(nb_file.status(), StatusCode::OK);
+    assert_eq!(nb_file.bytes().await.unwrap().as_ref(), b"NOTEBOOK-PDF");
 
     // 3. Guest cookie can read own conversation + own image, but gets 403 on owner RPCs & owner image.
     let guest_conv = client
@@ -440,6 +452,13 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         .await
         .unwrap();
     assert_eq!(guest_owner_img.status(), StatusCode::FORBIDDEN);
+    let guest_nb_file = client
+        .get(format!("{api_url}/api/v1/media/notebook-files/nb-file"))
+        .header(reqwest::header::COOKIE, "haruspex_session=guest-tok-456")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest_nb_file.status(), StatusCode::FORBIDDEN);
 
     // 4. Unified SvelteKit SPA static serving + CSP frame-ancestors 'none' + client-route fallback + /api/ 404.
     let index_resp = client.get(format!("{api_url}/")).send().await.unwrap();
