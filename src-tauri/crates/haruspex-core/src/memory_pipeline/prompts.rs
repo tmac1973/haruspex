@@ -21,8 +21,7 @@ use crate::tools::ToolDefinition;
 pub const SUBMIT_MEMORIES_TOOL: &str = "submit_memories";
 pub const RESOLVE_MEMORIES_TOOL: &str = "resolve_memories";
 
-/// The four kinds of fact worth keeping between conversations.
-pub const MEMORY_CATEGORIES: [&str; 4] = ["preference", "fact", "project", "correction"];
+pub use crate::memory_embedder::MEMORY_CATEGORIES;
 
 pub fn extraction_system_prompt() -> String {
     [

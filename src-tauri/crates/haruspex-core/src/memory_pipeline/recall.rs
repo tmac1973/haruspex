@@ -15,7 +15,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use crate::db::Database;
-use crate::memory_pipeline::embedder::{embed_one, MemoryEmbedder};
+use crate::memory_embedder::{embed_one, MemoryEmbedder};
 use crate::time_util::now_ms;
 
 /// Cosine floor for a memory to be considered at all, applied before the

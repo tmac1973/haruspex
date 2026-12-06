@@ -286,7 +286,7 @@ impl HaruspexCore {
     }
 
     /// The host's text embedder. Without one, memory is off.
-    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_pipeline::MemoryEmbedder>) {
+    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_embedder::MemoryEmbedder>) {
         self.tools.set_memory_embedder(embedder);
     }
 
@@ -294,8 +294,8 @@ impl HaruspexCore {
     /// Memory is on, the host set an embedder, and its model is on disk.
     pub fn active_memory_embedder(
         &self,
-    ) -> Option<Arc<dyn crate::memory_pipeline::MemoryEmbedder>> {
-        crate::memory_pipeline::active_embedder(&self.db, &self.tools.memory_embedder_slot())
+    ) -> Option<Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
+        crate::memory_embedder::active_embedder(&self.db, &self.tools.memory_embedder_slot())
     }
 
     /// The host's judge of 3D models, for the models job.

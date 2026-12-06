@@ -235,7 +235,7 @@ pub struct ToolRegistry {
     command_host: std::sync::RwLock<Option<Arc<dyn CommandHost>>>,
     host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
     /// The host's text embedder, shared with `remember_this`.
-    memory_embedder: crate::memory_pipeline::MemoryEmbedderSlot,
+    memory_embedder: crate::memory_embedder::MemoryEmbedderSlot,
 }
 
 impl ToolRegistry {
@@ -244,11 +244,11 @@ impl ToolRegistry {
     }
 
     /// Where the host's text embedder goes, for a tool that stores memories.
-    pub fn memory_embedder_slot(&self) -> crate::memory_pipeline::MemoryEmbedderSlot {
+    pub fn memory_embedder_slot(&self) -> crate::memory_embedder::MemoryEmbedderSlot {
         self.memory_embedder.clone()
     }
 
-    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_pipeline::MemoryEmbedder>) {
+    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_embedder::MemoryEmbedder>) {
         if let Ok(mut guard) = self.memory_embedder.write() {
             *guard = Some(embedder);
         }

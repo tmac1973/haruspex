@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
+pub use crate::agent::stored::{
+    decode_stored_message_content, encode_stored_message_content, encode_stored_message_parts,
+    forced_tool_args,
+};
 use crate::agent::{
-    AgentTurnConfig, ChatMessage, HostTurnOptions, ImageUrlPart, MessageContent, MessageContentPart,
+    AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, MessageContentPart,
 };
 use crate::chat::notebook::{
     notebook_chat_settings, notebook_context, notebook_work_dir, NotebookFolder,
@@ -33,7 +37,6 @@ use crate::tools::{
 /// The fewest steps a deep research turn gets when Chat has a limit
 /// (`DEEP_RESEARCH_MIN_ITERATIONS` in the window).
 const DEEP_RESEARCH_MIN_STEPS: u32 = 25;
-const MULTIMODAL_PREFIX: &str = "\u{0000}MM\u{0000}";
 
 /// What a Deep Research turn is told, as `injectMessageHints` in
 /// `src/lib/agent/systemPrompt.ts` tells the TypeScript loop's.
@@ -45,75 +48,6 @@ specific focus describing what you are looking for on that page — for \
 example \"pricing tiers and free plan limits\", \"criticisms or downsides\", \
 or \"verbatim claims about deployment latency\". Each call processes one URL; \
 put the calls for several sources in one response.";
-
-/// Decode a message content string persisted in SQLite (`\x00MM\x00{json}` for
-/// multimodal image+text messages, or plain UTF-8 text).
-pub fn decode_stored_message_content(raw: &str) -> MessageContent {
-    let Some(json_str) = raw.strip_prefix(MULTIMODAL_PREFIX) else {
-        return MessageContent::Text(raw.to_string());
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
-        return MessageContent::Text(raw.to_string());
-    };
-    if let Some(arr) = val.as_array() {
-        let mut parts = Vec::with_capacity(arr.len());
-        for item in arr {
-            match item.get("type").and_then(|v| v.as_str()) {
-                Some("text") => {
-                    if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                        parts.push(MessageContentPart::Text {
-                            text: t.to_string(),
-                        });
-                    }
-                }
-                Some("image_url") => {
-                    if let Some(url) = item
-                        .get("image_url")
-                        .and_then(|o| o.get("url"))
-                        .and_then(|v| v.as_str())
-                    {
-                        parts.push(MessageContentPart::ImageUrl {
-                            image_url: ImageUrlPart {
-                                url: url.to_string(),
-                            },
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !parts.is_empty() {
-            return MessageContent::Parts(parts);
-        }
-    }
-    MessageContent::Text(raw.to_string())
-}
-
-/// Encode text + optional image URLs into the SQLite storage representation
-/// matching the frontend's `\x00MM\x00[...]` multimodal format.
-pub fn encode_stored_message_content(text: &str, images: &[String]) -> String {
-    if images.is_empty() {
-        return text.to_string();
-    }
-    let mut parts = Vec::with_capacity(images.len() + 1);
-    if !text.is_empty() {
-        parts.push(serde_json::json!({ "type": "text", "text": text }));
-    }
-    for url in images {
-        parts.push(serde_json::json!({ "type": "image_url", "image_url": { "url": url } }));
-    }
-    format!(
-        "{MULTIMODAL_PREFIX}{}",
-        serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
-    )
-}
-
-/// A message's content parts (`[{ type: "text" | "image_url", ... }]`) in
-/// the SQLite storage representation, as [`encode_stored_message_content`]
-/// writes it.
-pub fn encode_stored_message_parts(parts: &serde_json::Value) -> String {
-    format!("{MULTIMODAL_PREFIX}{parts}")
-}
 
 /// Settings → Chat → Custom instructions, when there are some.
 fn custom_system_prompt(db: &crate::db::Database) -> Option<String> {
@@ -774,19 +708,6 @@ impl ChatTurnService {
             forced_tool_args,
         })
     }
-}
-
-/// The arguments of the last call to `target` in a turn's messages: what a
-/// turn forced to answer with a tool answered.
-pub fn forced_tool_args(messages: &[ChatMessage], target: &str) -> Option<serde_json::Value> {
-    messages
-        .iter()
-        .rev()
-        .filter_map(|m| m.tool_calls.as_ref())
-        .flatten()
-        .rev()
-        .find(|tc| tc.function.name == target)
-        .and_then(|tc| serde_json::from_str::<serde_json::Value>(&tc.function.arguments).ok())
 }
 
 /// Add `text` to the end of the latest user message, as the window's

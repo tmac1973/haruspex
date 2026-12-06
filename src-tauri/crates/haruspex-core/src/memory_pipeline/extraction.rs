@@ -19,12 +19,12 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use crate::agent::stored::{decode_stored_message_content, forced_tool_args};
 use crate::agent::AgentTurnConfig;
-use crate::chat::turn::{decode_stored_message_content, forced_tool_args};
 use crate::core::HaruspexCore;
 use crate::db::{DbMessage, MemoryHit};
 use crate::inference::BackendDescriptor;
-use crate::memory_pipeline::embedder::{embed_one, MemoryEmbedder};
+use crate::memory_embedder::{embed_one, MemoryEmbedder};
 use crate::memory_pipeline::prompts::{
     extraction_system_prompt, extraction_user_message, resolve_memories_tool, review_system_prompt,
     submit_memories_tool, MEMORY_CATEGORIES, RESOLVE_MEMORIES_TOOL,
@@ -39,9 +39,7 @@ pub const MIN_NEW_MESSAGES: usize = 4;
 /// Transcript ceiling, in characters: roughly 6k tokens, so a long
 /// unextracted backlog cannot build a prompt that overflows.
 pub const MAX_TRANSCRIPT_CHARS: usize = 24_000;
-/// Cosine at or above which a candidate is the same fact as one stored. 0.90
-/// on normalized BGE embeddings is "a paraphrase", not "related".
-pub const DEDUPE_THRESHOLD: f32 = 0.9;
+pub use crate::memory_embedder::DEDUPE_THRESHOLD;
 /// Stored memories at least this alike are shown to the model to judge.
 pub const REVIEW_SIMILARITY: f32 = 0.7;
 /// At most this many stored memories beside each new fact.

@@ -2,13 +2,14 @@
 //! duplicate review, and when that pass runs. Everything embeds through the
 //! host's [`MemoryEmbedder`]; with none, memory is off.
 
-pub mod embedder;
 pub mod extraction;
 pub mod prompts;
 pub mod recall;
 pub mod scheduler;
 
-pub use embedder::{active_embedder, memory_enabled_setting, MemoryEmbedder, MemoryEmbedderSlot};
+pub use crate::memory_embedder::{
+    active_embedder, memory_enabled_setting, MemoryEmbedder, MemoryEmbedderSlot,
+};
 pub use extraction::{extract_memories, ExtractionResult, ExtractionSkip};
 pub use recall::{recall_for_turn, render_memory_section, RecalledMemory};
 pub use scheduler::MemoryExtractionScheduler;

@@ -13,10 +13,10 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::memory_pipeline::embedder::{embed_one, embedder_in, memory_enabled_setting};
-use crate::memory_pipeline::extraction::DEDUPE_THRESHOLD;
-use crate::memory_pipeline::prompts::MEMORY_CATEGORIES;
-use crate::memory_pipeline::MemoryEmbedderSlot;
+use crate::memory_embedder::{
+    embed_one, embedder_in, memory_enabled_setting, MemoryEmbedderSlot, DEDUPE_THRESHOLD,
+    MEMORY_CATEGORIES,
+};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};

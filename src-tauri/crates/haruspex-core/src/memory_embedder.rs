@@ -1,5 +1,9 @@
 //! The host's text embedder, which memory needs for everything it does.
 //!
+//! A leaf module, apart from `memory_pipeline`, so the `remember_this` tool
+//! and `HaruspexCore` can reach the embedder without depending on the pass
+//! that depends on them.
+//!
 //! Core has no embedding model of its own: the app runs one on the CPU
 //! (`src-tauri/src/memory/embedder.rs`) and hands it to core at start-up
 //! (`HaruspexCore::set_memory_embedder`). A core with none, or whose model is
@@ -73,3 +77,10 @@ pub async fn embed_one(
     }
     Ok(vectors.remove(0))
 }
+
+/// The four kinds of fact worth keeping between conversations.
+pub const MEMORY_CATEGORIES: [&str; 4] = ["preference", "fact", "project", "correction"];
+
+/// Cosine at or above which a candidate is the same fact as one stored. 0.90
+/// on normalized BGE embeddings is "a paraphrase", not "related".
+pub const DEDUPE_THRESHOLD: f32 = 0.9;
