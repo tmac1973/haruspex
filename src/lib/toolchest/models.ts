@@ -9,6 +9,8 @@
 
 import { getApiKeyValue } from '#lib/stores/settings.ts';
 import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { apiKeyRef } from '#lib/utils/apiKeyRef.ts';
 import { BACKEND_TIMEOUT_MS } from '#lib/utils/backendCall.ts';
 
 export type GenerationKind = 'image' | 'music' | 'video';
@@ -217,9 +219,14 @@ export function parseGenerationModels(json: unknown, kind: ListedKind): Toolches
 		.filter((i) => i.id !== '');
 }
 
-/** A saved key's value, read from the key store; empty for none. */
+/**
+ * A saved key's value, read from the key store; empty for none. In a browser,
+ * a reference the computer Haruspex runs on swaps for the value
+ * (`#lib/utils/apiKeyRef.ts`).
+ */
 export async function toolchestKeyFor(apiKeyId: string | null): Promise<string> {
 	if (!apiKeyId) return '';
+	if (!isTauriRuntime()) return apiKeyRef(apiKeyId);
 	await apiKeysReady();
 	return getApiKeyValue(apiKeyId) ?? '';
 }

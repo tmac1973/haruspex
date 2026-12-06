@@ -18,7 +18,7 @@
  * pass that failed does on the bundled engine.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { isFullyOpaque } from '#lib/image/bytes.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { legacyBackend, registerImageBackendKind } from '#lib/image/registry.ts';
@@ -66,7 +66,7 @@ let catalogue: LemonadeModel[] | null = null;
 
 /** The catalogue, as Lemonade registers it. Asked once: it is compiled in. */
 export async function lemonadeCatalogue(): Promise<LemonadeModel[]> {
-	catalogue ??= await invoke<LemonadeModel[]>('lemonade_catalogue');
+	catalogue ??= await callRpc<LemonadeModel[]>('lemonade_catalogue');
 	return catalogue;
 }
 

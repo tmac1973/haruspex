@@ -45,4 +45,5 @@ Keys go in your system keychain (GNOME Keyring or KWallet on Linux, Keychain on 
 
 - Keys never leave this computer, except in the requests sent to the server that uses them. A Code session on another computer refers to a key by id and uses that computer's own keys.
 - Keys are not synced between computers, and the Remote control API lists them by name only: it can't read or set a value.
+- From a browser (see `remote-control`), a **Probe** or a model list sends a key only to the server Settings already pairs it with. OpenRouter's **Test key** works only on this computer.
 - Some servers keep their own key instead: ComfyUI and Lemonade servers in Settings → Image generation, the Brave Search key in Settings → Search, and MCP server tokens in Settings → MCP servers.

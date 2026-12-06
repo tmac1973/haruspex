@@ -22,6 +22,7 @@
  * `stores/openrouterCatalog.svelte.ts` with a 24 h TTL, apart from settings.
  */
 
+import { ownKey } from '#lib/utils/apiKeyRef.ts';
 import { readErrorText } from '#lib/utils/http.ts';
 
 /**
@@ -265,7 +266,7 @@ export async function fetchOpenRouterKeyStatus(
 ): Promise<OpenRouterKeyStatus> {
 	const res = await fetch(`${OPENROUTER_BASE_URL}/v1/key`, {
 		headers: {
-			Authorization: `Bearer ${apiKey.trim()}`,
+			Authorization: `Bearer ${ownKey(apiKey)}`,
 			...OPENROUTER_ATTRIBUTION_HEADERS
 		},
 		signal

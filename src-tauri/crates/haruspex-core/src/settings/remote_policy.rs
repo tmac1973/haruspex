@@ -230,7 +230,7 @@ fn first_text<'a>(fields: &'a serde_json::Map<String, Value>, names: &[&str]) ->
 }
 
 /// One key-and-server pairing, in the form two of them are compared in.
-fn binding(key_id: &str, url: &str) -> String {
+pub fn binding(key_id: &str, url: &str) -> String {
     format!("{key_id}\n{}", url.trim().trim_end_matches('/'))
 }
 

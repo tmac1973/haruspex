@@ -13,6 +13,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import {
 	forgetLegacyImageFields,
 	getApiKeyValue,
@@ -94,6 +95,9 @@ let done: Promise<void> | null = null;
  * Lemonade server, so none goes out without the key it had before.
  */
 export function imageKeysReady(): Promise<void> {
+	// The window on the computer Haruspex runs on moves them; a browser can't
+	// read the old keys.
+	if (!isTauriRuntime()) return Promise.resolve();
 	done ??= migrate().catch((e) => {
 		console.warn(`Could not move the image servers' keys to named keys: ${errMessage(e)}`);
 	});

@@ -7,6 +7,7 @@
  */
 
 import { invoke, type InvokeArgs } from '@tauri-apps/api/core';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import type { ComfyError } from '#lib/ipc/gen/ComfyError.ts';
 import type { IpcCommand } from '#lib/ipc/commands.ts';
@@ -58,6 +59,30 @@ export function fromBackendError<E extends Error>(
 let nextId = 0;
 
 /**
+ * `command` from the window, or from a browser (Remote control) through the
+ * computer Haruspex runs on (`owner/host_rpc.rs`), which sends a backend's
+ * failure back as the `ComfyError`'s JSON.
+ */
+async function call<T>(command: IpcCommand, args?: InvokeArgs): Promise<T> {
+	if (isTauriRuntime()) return invoke<T>(command, args);
+	try {
+		return await callRpc<T>(command, args as Record<string, unknown> | undefined);
+	} catch (e) {
+		throw comfyErrorFrom(e);
+	}
+}
+
+function comfyErrorFrom(e: unknown): unknown {
+	try {
+		const parsed: unknown = JSON.parse(errMessage(e));
+		if (parsed !== null && typeof parsed === 'object' && 'kind' in parsed) return parsed;
+	} catch {
+		// not a backend's failure: an HTTP or a transport one
+	}
+	return e;
+}
+
+/**
  * `invoke(command, args(id))`, stopped through `comfy_cancel` when `signal`
  * aborts. `path` names the call in an error.
  */
@@ -70,10 +95,10 @@ export async function invokeBackend<T, E extends Error>(
 ): Promise<T> {
 	if (signal?.aborted) throw backend.cancelled();
 	const id = `${backend.prefix}-${++nextId}`;
-	const onAbort = () => void invoke('comfy_cancel', { id }).catch(() => {});
+	const onAbort = () => void call('comfy_cancel', { id }).catch(() => {});
 	signal?.addEventListener('abort', onAbort, { once: true });
 	try {
-		return await invoke<T>(command, args(id));
+		return await call<T>(command, args(id));
 	} catch (e) {
 		throw fromBackendError(backend, e, path, signal);
 	} finally {

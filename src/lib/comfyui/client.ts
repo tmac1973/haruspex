@@ -17,6 +17,7 @@
  * `rejected` and is not.
  */
 
+import { ownKey } from '#lib/utils/apiKeyRef.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { invokeBackend, type Backend } from '#lib/utils/backendCall.ts';
@@ -138,7 +139,9 @@ function viaRust<T>(
 export function authHeaders(cfg: ClientConfig): Record<string, string> {
 	// Absent rather than empty: a bare local ComfyUI has no auth, and an empty
 	// Authorization header is worse than none at all.
-	return cfg.apiKey.trim() ? { Authorization: `Bearer ${cfg.apiKey.trim()}` } : {};
+	// A browser's key reference is for calls made on this computer, not here.
+	const key = ownKey(cfg.apiKey);
+	return key ? { Authorization: `Bearer ${key}` } : {};
 }
 
 async function viaFetch(cfg: ClientConfig, call: Call, signal?: AbortSignal): Promise<Response> {

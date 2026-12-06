@@ -5,7 +5,7 @@
 	 * server's `/tts` (directly or through llama-toolchest), which can speak in
 	 * a saved voice. Reading answers aloud stays on Kokoro either way.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { getSettings, updateSettings, type GenerationServer } from '#lib/stores/settings.ts';
 	import ApiKeyPicker from '#lib/components/settings/ApiKeyPicker.svelte';
@@ -47,7 +47,7 @@
 		probing = true;
 		detail = null;
 		try {
-			models = await invoke<string[]>('speech_server_models', {
+			models = await callRpc<string[]>('speech_server_models', {
 				baseUrl: baseUrl.trim(),
 				apiKey: (await toolchestKeyFor(apiKeyId)) || null
 			});
