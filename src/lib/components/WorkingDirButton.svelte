@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { invoke } from '@tauri-apps/api/core';
-	import { open } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { getWorkingDir, setWorkingDir } from '#lib/stores/chat.svelte.ts';
 
 	interface Props {
@@ -32,10 +33,9 @@
 
 	async function pickDirectory() {
 		try {
-			const selected = await open({
-				directory: true,
-				multiple: false,
-				title: 'Select working directory'
+			const selected = await pickFolder({
+				title: 'Select working directory',
+				defaultPath: workingDir || undefined
 			});
 			if (typeof selected === 'string') {
 				if (onPick) onPick(selected);
@@ -128,9 +128,11 @@
 	</button>
 	{#if menu}
 		<div class="context-menu" style="left: {menu.x}px; top: {menu.y}px" role="menu">
-			<button role="menuitem" onclick={openInFileManager} disabled={!workingDir}>
-				Open in file manager
-			</button>
+			{#if isTauriRuntime()}
+				<button role="menuitem" onclick={openInFileManager} disabled={!workingDir}>
+					Open in file manager
+				</button>
+			{/if}
 			<button role="menuitem" onclick={() => onMenuPick(pickDirectory)}>
 				{workingDir ? 'Change folder…' : 'Choose folder…'}
 			</button>

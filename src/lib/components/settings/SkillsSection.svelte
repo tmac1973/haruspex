@@ -13,7 +13,7 @@
 	 */
 	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
-	import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { ShippedSkill } from '#lib/ipc/gen/ShippedSkill.ts';
@@ -154,7 +154,7 @@
 	}
 
 	async function addFolder(path?: string) {
-		const chosen = path ?? (await openFolderDialog({ directory: true, multiple: false }));
+		const chosen = path ?? (await pickFolder({ title: 'Add a skills folder' }));
 		if (typeof chosen !== 'string' || config.extraDirs.includes(chosen)) return;
 		save({ extraDirs: [...config.extraDirs, chosen] });
 		await refresh();

@@ -675,6 +675,31 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .unwrap();
     assert_eq!(drive_settings_denied.status(), StatusCode::FORBIDDEN);
 
+    // The browser's folder picker: a device that may drive lists a folder's
+    // subfolders; a read-only one may not.
+    let pick_root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(pick_root.path().join("project")).unwrap();
+    std::fs::write(pick_root.path().join("notes.txt"), "x").unwrap();
+    let list_args = json!({ "path": pick_root.path().to_string_lossy() });
+    let list_denied = client
+        .post(format!("{api_url}/api/v1/rpc/host_folder_list"))
+        .bearer_auth("read-only-tok")
+        .json(&list_args)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_denied.status(), StatusCode::FORBIDDEN);
+    let listed = client
+        .post(format!("{api_url}/api/v1/rpc/host_folder_list"))
+        .bearer_auth("drive-no-settings-tok")
+        .json(&list_args)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listing: serde_json::Value = listed.json().await.unwrap();
+    assert_eq!(listing["folders"], json!(["project"]));
+
     // Redacted settings round-trip preserves inline secrets instead of overwriting with [REDACTED].
     core.redactor.register("super-secret-proxy-pass");
     haruspex_core::settings::put_section_value(

@@ -21,6 +21,7 @@
 	import CameraApprovalModal from '#lib/components/CameraApprovalModal.svelte';
 	import CameraIndicator from '#lib/components/CameraIndicator.svelte';
 	import EmailReviewModal from '#lib/components/EmailReviewModal.svelte';
+	import HostFolderPickerModal from '#lib/components/HostFolderPickerModal.svelte';
 	import GitHubIssueModal from '#lib/components/GitHubIssueModal.svelte';
 	import UserQuestionModal from '#lib/components/UserQuestionModal.svelte';
 	import ImageViewerHost from '#lib/components/ImageViewerHost.svelte';
@@ -1059,6 +1060,7 @@
 
 	{@render agentModals()}
 	<EmailReviewModal />
+	<HostFolderPickerModal />
 	<GitHubIssueModal />
 	<FileEditorModal />
 {/if}

@@ -10,7 +10,8 @@
 	 * In a git repository the session can work in a new worktree instead, as
 	 * a worktree fork does; the choice is remembered (`codeNewWorktree`).
 	 */
-	import { open as openDialog } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import WorkingDirButton from '#lib/components/WorkingDirButton.svelte';
 	import { resolveCodeFolder, wslDistros } from '#lib/code/db.ts';
@@ -130,14 +131,15 @@
 	async function browse(): Promise<void> {
 		error = null;
 		try {
-			const dir = await openDialog({
-				directory: true,
-				multiple: false,
+			const dir = await pickFolder({
 				title: distro ? 'Choose a folder in WSL' : 'Choose a folder',
 				defaultPath: distro ? wslShare(distro, '/home') : undefined
 			});
 			if (typeof dir !== 'string') return;
-			const loc = await resolveCodeFolder(dir, null);
+			// The browser's picker gives a canonical host path; core checks it again.
+			const loc = isTauriRuntime()
+				? await resolveCodeFolder(dir, null)
+				: { root: dir, wslDistro: null };
 			distro = loc.wslDistro ?? '';
 			root = loc.root;
 		} catch (e) {

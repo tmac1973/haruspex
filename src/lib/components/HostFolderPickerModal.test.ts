@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/svelte';
+import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
+
+const rpcMock = vi.hoisted(() => ({ host_folder_list: vi.fn() }));
+vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: rpcMock }));
+
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
+import { finishHostPicker, pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
+import HostFolderPickerModal from './HostFolderPickerModal.svelte';
+
+const TREE: Record<string, string[]> = {
+	'/home/me': ['code', 'notes'],
+	'/home/me/code': ['app'],
+	'/home': ['me']
+};
+
+function listing(path: string): HostFolderListing {
+	const parent = path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/';
+	return { path, parent, folders: TREE[path] ?? [], truncated: false, roots: ['/home/me', '/'] };
+}
+
+rpcMock.host_folder_list.mockImplementation(async ({ path }: { path?: string }) => {
+	const p = path ?? '/home/me';
+	if (!(p in TREE)) throw new Error(`Can't open '${p}'`);
+	return listing(p);
+});
+
+afterEach(() => {
+	finishHostPicker(null);
+	__setTransportRuntimeForTest(null);
+	rpcMock.host_folder_list.mockClear();
+});
+
+function openPicker(opts: Parameters<typeof pickFolder>[0] = {}) {
+	__setTransportRuntimeForTest('browser');
+	render(HostFolderPickerModal);
+	return pickFolder(opts);
+}
+
+describe('HostFolderPickerModal', () => {
+	it('renders nothing until a folder is asked for', () => {
+		render(HostFolderPickerModal);
+		expect(screen.queryByRole('dialog')).toBeNull();
+	});
+
+	it('starts at home, walks into a folder and chooses it', async () => {
+		const picked = openPicker({ title: 'Choose a project' });
+		expect(await screen.findByRole('heading', { name: 'Choose a project' })).toBeTruthy();
+		await fireEvent.click(await screen.findByRole('button', { name: 'code' }));
+		expect(await screen.findByRole('button', { name: 'app' })).toBeTruthy();
+		expect(rpcMock.host_folder_list).toHaveBeenLastCalledWith({
+			path: '/home/me/code',
+			showHidden: false
+		});
+		await fireEvent.click(screen.getByRole('button', { name: /Choose this folder/ }));
+		await expect(picked).resolves.toBe('/home/me/code');
+	});
+
+	it('goes up a folder and to a typed path', async () => {
+		const picked = openPicker({ defaultPath: '/home/me/code' });
+		await screen.findByRole('button', { name: 'app' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Up one folder' }));
+		await screen.findByRole('button', { name: 'notes' });
+		const input = screen.getByRole('textbox', { name: 'Folder path' });
+		await fireEvent.input(input, { target: { value: '/home' } });
+		await fireEvent.submit(input.closest('form')!);
+		await screen.findByRole('button', { name: 'me' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await expect(picked).resolves.toBeNull();
+	});
+
+	it('falls back to home when the start folder is gone, and shows a bad typed path', async () => {
+		void openPicker({ defaultPath: '/gone' });
+		await screen.findByRole('button', { name: 'code' });
+		const input = screen.getByRole('textbox', { name: 'Folder path' });
+		await fireEvent.input(input, { target: { value: '/nope' } });
+		await fireEvent.submit(input.closest('form')!);
+		expect((await screen.findByRole('alert')).textContent).toContain("Can't open '/nope'");
+	});
+});
