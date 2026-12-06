@@ -1,11 +1,14 @@
-//! Memory recall, post-turn background extraction, duplicate grouping, and scheduling.
+//! Agentic memory: per-turn recall, the post-turn extraction pass with its
+//! duplicate review, and when that pass runs. Everything embeds through the
+//! host's [`MemoryEmbedder`]; with none, memory is off.
 
-pub mod dedupe;
+pub mod embedder;
 pub mod extraction;
+pub mod prompts;
 pub mod recall;
 pub mod scheduler;
 
-pub use dedupe::{find_exact_duplicate_groups, is_duplicate_fact, normalize_fact};
-pub use extraction::{extract_and_store_memories, parse_extracted_facts};
-pub use recall::{recall_budget_for_context, recall_memories_for_turn};
+pub use embedder::{active_embedder, memory_enabled_setting, MemoryEmbedder, MemoryEmbedderSlot};
+pub use extraction::{extract_memories, ExtractionResult, ExtractionSkip};
+pub use recall::{recall_for_turn, render_memory_section, RecalledMemory};
 pub use scheduler::MemoryExtractionScheduler;

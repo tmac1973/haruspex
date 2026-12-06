@@ -7,7 +7,6 @@ pub struct ChatPromptContext {
     pub tier: ModelCapabilityTier,
     pub workdir: Option<String>,
     pub deferred_families: Vec<String>,
-    pub memories: Vec<String>,
     pub skills_section: Option<String>,
     pub custom_instructions: Option<String>,
 }
@@ -75,14 +74,6 @@ fn push_turn_context(sections: &mut Vec<String>, ctx: &ChatPromptContext) {
         sections.push(format!(
             "Additional tool families available via `load_tools`: {}. Call `load_tools` to load their schemas and invoke them with `use_tool`.",
             ctx.deferred_families.join(", ")
-        ));
-    }
-
-    if !ctx.memories.is_empty() {
-        let mem_lines: Vec<String> = ctx.memories.iter().map(|m| format!("- {m}")).collect();
-        sections.push(format!(
-            "Remembered user context:\n{}",
-            mem_lines.join("\n")
         ));
     }
 

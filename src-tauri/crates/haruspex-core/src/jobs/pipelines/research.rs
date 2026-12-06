@@ -31,7 +31,6 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         tier: ctx.descriptor.capability_tier,
         workdir: ctx.workdir.as_ref().map(|p| p.display().to_string()),
         deferred_families: ctx.core.tools.deferred_families().keys().cloned().collect(),
-        memories: Vec::new(),
         skills_section: None,
         custom_instructions: None,
     });

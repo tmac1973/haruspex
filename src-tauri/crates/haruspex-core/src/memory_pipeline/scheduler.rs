@@ -1,50 +1,192 @@
-//! Idle post-turn memory extraction scheduler coalescing work per conversation.
+//! When extraction runs: two minutes after a chat's last turn, or at once
+//! when the user leaves that chat in the window (`memory_extract_now`).
+//!
+//! Single-flight: one pass at a time, with the rest queued. Extraction holds
+//! an inference slot, and several at once on a one-slot local server would be
+//! felt as the app going quiet. A conversation is queued once however often
+//! it is asked for: the pass reads whatever is unextracted when it runs.
+//!
+//! Nothing here is urgent. Every failure resolves to "the turns stay
+//! unextracted and the next trigger picks them up", which the watermark makes
+//! safe.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
-use crate::memory_pipeline::extraction::extract_and_store_memories;
+use crate::memory_pipeline::extraction::extract_memories;
 use crate::sync_util::LockExt;
 
-#[derive(Clone, Default)]
+/// How long a chat stays quiet after a turn before it is distilled.
+pub const QUIET_DELAY: Duration = Duration::from_secs(120);
+
+/// Resolves the model a pass runs on, when it runs.
+pub type DescriptorFn = Arc<dyn Fn() -> BackendDescriptor + Send + Sync>;
+
+#[derive(Default)]
+struct State {
+    /// Each conversation's pending quiet timer, with the number that tells a
+    /// timer it has been replaced.
+    timers: HashMap<String, (u64, CancellationToken)>,
+    next_timer: u64,
+    queued: VecDeque<String>,
+    running: bool,
+    /// Cancels the pass that is running, when memory is switched off.
+    current: Option<CancellationToken>,
+}
+
+struct Inner {
+    core: Arc<HaruspexCore>,
+    descriptor: DescriptorFn,
+    quiet: Mutex<Duration>,
+    state: Mutex<State>,
+}
+
+#[derive(Clone)]
 pub struct MemoryExtractionScheduler {
-    in_flight: Arc<Mutex<HashSet<String>>>,
+    inner: Arc<Inner>,
 }
 
 impl MemoryExtractionScheduler {
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(core: Arc<HaruspexCore>, descriptor: DescriptorFn) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                core,
+                descriptor,
+                quiet: Mutex::new(QUIET_DELAY),
+                state: Mutex::new(State::default()),
+            }),
+        }
     }
 
-    /// Schedule background extraction for `conversation_id` if one is not already running.
-    pub fn schedule(
-        &self,
-        core: Arc<HaruspexCore>,
-        conversation_id: String,
-        transcript: String,
-        descriptor: BackendDescriptor,
-    ) {
+    /// Change the quiet delay (tests).
+    pub fn set_quiet_delay(&self, delay: Duration) {
+        *self.inner.quiet.lock_or_recover() = delay;
+    }
+
+    /// A turn ended in `conversation_id`: (re)start its quiet timer.
+    pub fn note_turn_finished(&self, conversation_id: &str) {
+        if self.inner.core.active_memory_embedder().is_none() {
+            return;
+        }
+        let delay = *self.inner.quiet.lock_or_recover();
+        let token = CancellationToken::new();
+        let id = {
+            let mut state = self.inner.state.lock_or_recover();
+            state.next_timer += 1;
+            let id = state.next_timer;
+            if let Some((_, old)) = state
+                .timers
+                .insert(conversation_id.to_string(), (id, token.clone()))
+            {
+                old.cancel();
+            }
+            id
+        };
+        let this = self.clone();
+        let conversation_id = conversation_id.to_string();
+        tokio::spawn(async move {
+            tokio::select! {
+                _ = token.cancelled() => {}
+                _ = tokio::time::sleep(delay) => {
+                    let mine = {
+                        let mut state = this.inner.state.lock_or_recover();
+                        let mine = state
+                            .timers
+                            .get(&conversation_id)
+                            .is_some_and(|(t, _)| *t == id);
+                        if mine {
+                            state.timers.remove(&conversation_id);
+                        }
+                        mine
+                    };
+                    if mine {
+                        this.enqueue(conversation_id);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The user left `conversation_id`: distil it now rather than after the
+    /// quiet delay.
+    pub fn extract_now(&self, conversation_id: &str) {
+        if self.inner.core.active_memory_embedder().is_none() {
+            return;
+        }
+        if let Some((_, timer)) = self
+            .inner
+            .state
+            .lock_or_recover()
+            .timers
+            .remove(conversation_id)
         {
-            let mut guard = self.in_flight.lock_or_recover();
-            if !guard.insert(conversation_id.clone()) {
-                return;
+            timer.cancel();
+        }
+        self.enqueue(conversation_id.to_string());
+    }
+
+    /// Stop everything pending, and the pass that is running. Called when
+    /// memory is switched off, so nothing runs afterwards and records from a
+    /// chat the user has since decided should not be remembered.
+    pub fn cancel_all(&self) {
+        let mut state = self.inner.state.lock_or_recover();
+        for (_, (_, timer)) in state.timers.drain() {
+            timer.cancel();
+        }
+        state.queued.clear();
+        if let Some(current) = state.current.take() {
+            current.cancel();
+        }
+    }
+
+    /// No pass is running, queued or waiting on a timer.
+    pub fn is_idle(&self) -> bool {
+        let state = self.inner.state.lock_or_recover();
+        !state.running && state.queued.is_empty() && state.timers.is_empty()
+    }
+
+    fn enqueue(&self, conversation_id: String) {
+        let start = {
+            let mut state = self.inner.state.lock_or_recover();
+            if !state.queued.contains(&conversation_id) {
+                state.queued.push_back(conversation_id);
+            }
+            !std::mem::replace(&mut state.running, true)
+        };
+        if start {
+            let this = self.clone();
+            tokio::spawn(async move { this.drain().await });
+        }
+    }
+
+    async fn drain(self) {
+        loop {
+            let (next, cancel) = {
+                let mut state = self.inner.state.lock_or_recover();
+                // Re-checked every time: memory can be switched off midway
+                // through a backlog, and the rest of it must not run.
+                if self.inner.core.active_memory_embedder().is_none() {
+                    state.queued.clear();
+                }
+                let Some(next) = state.queued.pop_front() else {
+                    state.running = false;
+                    state.current = None;
+                    return;
+                };
+                let cancel = CancellationToken::new();
+                state.current = Some(cancel.clone());
+                (next, cancel)
+            };
+            let descriptor = (self.inner.descriptor)();
+            let result = extract_memories(&self.inner.core, descriptor, &next, cancel).await;
+            if let Some(why) = result.skipped {
+                log::debug!("memory extraction skipped: {why:?}");
             }
         }
-        let in_flight = self.in_flight.clone();
-        tokio::spawn(async move {
-            let _ = extract_and_store_memories(
-                &core,
-                &conversation_id,
-                &transcript,
-                descriptor,
-                CancellationToken::new(),
-            )
-            .await;
-            in_flight.lock_or_recover().remove(&conversation_id);
-        });
     }
 }

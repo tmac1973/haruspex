@@ -285,6 +285,19 @@ impl HaruspexCore {
         self.job_media.read().ok().and_then(|g| g.clone())
     }
 
+    /// The host's text embedder. Without one, memory is off.
+    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_pipeline::MemoryEmbedder>) {
+        self.tools.set_memory_embedder(embedder);
+    }
+
+    /// The embedder, when memory should do anything right now: Settings →
+    /// Memory is on, the host set an embedder, and its model is on disk.
+    pub fn active_memory_embedder(
+        &self,
+    ) -> Option<Arc<dyn crate::memory_pipeline::MemoryEmbedder>> {
+        crate::memory_pipeline::active_embedder(&self.db, &self.tools.memory_embedder_slot())
+    }
+
     /// The host's judge of 3D models, for the models job.
     pub fn set_model_judges(&self, host: Arc<dyn crate::model_judge::ModelJudgeHost>) {
         if let Ok(mut guard) = self.model_judges.write() {
@@ -376,6 +389,11 @@ impl HaruspexCore {
                 .into_iter()
                 .map(String::from),
         );
+        // `remember_this` is offered only while memory works, as in the
+        // window (`memoryWritable`).
+        if self.active_memory_embedder().is_none() {
+            off.insert("remember_this".to_string());
+        }
         config.switched_off_tools = off;
         config
     }

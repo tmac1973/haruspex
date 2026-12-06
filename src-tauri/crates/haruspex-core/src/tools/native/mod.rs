@@ -102,7 +102,8 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(interaction::AskUserQuestionTool));
     reg.register_native(Arc::new(interaction::CaptureScreenTool));
     reg.register_native(Arc::new(interaction::ShellRunCommandTool));
-    reg.register_native(Arc::new(memory::RememberThisTool));
+    let memory_embedder = reg.memory_embedder_slot();
+    reg.register_native(Arc::new(memory::RememberThisTool::new(memory_embedder)));
     reg.register_native(Arc::new(skills::LoadSkillTool::new(data_dir.clone())));
     reg.register_native(Arc::new(skills::ReadSkillFileTool::new(data_dir.clone())));
     reg.register_native(Arc::new(skills::CreateSkillTool::new(data_dir.clone())));

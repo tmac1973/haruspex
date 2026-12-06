@@ -1,0 +1,872 @@
+//! Integration tests for `haruspex-core::memory_pipeline`: recall into a chat
+//! turn, the extraction pass and its duplicate review, when that pass runs,
+//! and `remember_this` — against a mock `axum` SSE model and a fake embedder
+//! whose vectors the tests choose.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::routing::post;
+use axum::{Json, Router};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+
+use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
+use haruspex_core::db::Database;
+use haruspex_core::inference::{
+    BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
+};
+use haruspex_core::memory_pipeline::{
+    extract_memories, ExtractionResult, ExtractionSkip, MemoryEmbedder,
+};
+use haruspex_core::settings::{put_section_value, SettingsSection};
+use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
+
+const MODEL: &str = "test-table";
+const DIM: usize = 10;
+
+/// A vector with the given components set.
+fn v(parts: &[(usize, f32)]) -> Vec<f32> {
+    let mut out = vec![0.0; DIM];
+    for (i, x) in parts {
+        out[*i] = *x;
+    }
+    out
+}
+
+/// Embeds a text as the vector of the first key it contains, so a test says
+/// exactly how alike two texts are. A text with no key fails, which keeps
+/// the tests honest about what was embedded.
+struct TableEmbedder {
+    rows: Vec<(&'static str, Vec<f32>)>,
+    present: AtomicBool,
+    calls: AtomicUsize,
+}
+
+impl TableEmbedder {
+    fn new(rows: Vec<(&'static str, Vec<f32>)>) -> Arc<Self> {
+        Arc::new(Self {
+            rows,
+            present: AtomicBool::new(true),
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    fn vector(&self, text: &str) -> Vec<f32> {
+        self.embed(&[text.to_string()]).unwrap().remove(0)
+    }
+}
+
+impl MemoryEmbedder for TableEmbedder {
+    fn model_name(&self) -> &str {
+        MODEL
+    }
+    fn available(&self) -> bool {
+        self.present.load(Ordering::SeqCst)
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        texts
+            .iter()
+            .map(|t| {
+                self.rows
+                    .iter()
+                    .find(|(key, _)| t.contains(key))
+                    .map(|(_, v)| v.clone())
+                    .ok_or_else(|| format!("no vector for {t:?}"))
+            })
+            .collect()
+    }
+}
+
+type ScriptFn = Arc<dyn Fn(&Value) -> String + Send + Sync>;
+
+#[derive(Clone)]
+struct MockState {
+    recorded: Arc<Mutex<Vec<Value>>>,
+    script: ScriptFn,
+}
+
+async fn mock_handler(
+    State(state): State<MockState>,
+    Json(body): Json<Value>,
+) -> impl IntoResponse {
+    state.recorded.lock().unwrap().push(body.clone());
+    let sse = (state.script)(&body);
+    (StatusCode::OK, [("content-type", "text/event-stream")], sse)
+}
+
+async fn spawn_mock_llm(
+    script: impl Fn(&Value) -> String + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let state = MockState {
+        recorded: recorded.clone(),
+        script: Arc::new(script),
+    };
+    let app = Router::new()
+        .route("/v1/chat/completions", post(mock_handler))
+        .with_state(state);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), recorded)
+}
+
+fn sse_text(text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({ "choices": [{ "delta": { "content": text }, "finish_reason": null }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30 } })
+    )
+}
+
+fn sse_tool(id: &str, name: &str, args: Value) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({
+            "choices": [{
+                "delta": {
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": id,
+                        "type": "function",
+                        "function": { "name": name, "arguments": serde_json::to_string(&args).unwrap() }
+                    }]
+                },
+                "finish_reason": null
+            }]
+        }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] })
+    )
+}
+
+fn descriptor(base_url: String, context_size: u32) -> BackendDescriptor {
+    BackendDescriptor {
+        kind: BackendKind::Remote,
+        capability_tier: ModelCapabilityTier::Medium,
+        base_url,
+        api_key: None,
+        api_key_error: None,
+        model_id: "mock-chat-model".into(),
+        calibration_key: Some("mock-memory".into()),
+        context_size,
+        vision: false,
+        qwen_tuning: false,
+        sampling_family: None,
+        discovered_sampling: None,
+        reasoning_mode: ReasoningMode::None,
+        reasoning_supported: false,
+        reasoning_effort: None,
+        allow_parallel: true,
+        parallel_slots: Some(4),
+        lane_model: None,
+    }
+}
+
+fn system_text(body: &Value) -> String {
+    body["messages"][0]["content"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn last_user_text(body: &Value) -> String {
+    body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "user")
+        .map(|m| m["content"].as_str().unwrap_or("").to_string())
+        .unwrap_or_default()
+}
+
+fn tool_names(body: &Value) -> Vec<String> {
+    body["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The id the review shows beside `content`: `  - [<id>] <content> (...)`.
+fn shown_id(review: &str, content: &str) -> String {
+    let line = review
+        .lines()
+        .find(|l| l.contains(content))
+        .unwrap_or_else(|| panic!("{content} not shown in: {review}"));
+    let start = line.find('[').unwrap() + 1;
+    let end = line.find(']').unwrap();
+    line[start..end].to_string()
+}
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    db: Arc<Database>,
+    core: Arc<HaruspexCore>,
+    svc: ChatTurnService,
+}
+
+fn fixture(base_url: String, context_size: u32, embedder: Option<Arc<TableEmbedder>>) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("memory.db")).unwrap());
+    // Saving a memory is not held up by an approval prompt in these tests.
+    put_section_value(
+        &db,
+        SettingsSection::Integrations,
+        &json!({ "memoryEnabled": true, "memoryConfirmWrites": false }),
+    )
+    .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    if let Some(e) = embedder {
+        core.set_memory_embedder(e);
+    }
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(descriptor(base_url, context_size)));
+    Fixture {
+        _dir: dir,
+        db,
+        core,
+        svc,
+    }
+}
+
+fn store(db: &Database, embedder: &TableEmbedder, content: &str, origin: &str) -> String {
+    db.insert_memory(
+        content,
+        "fact",
+        &embedder.vector(content),
+        MODEL,
+        None,
+        origin,
+        1_700_000_000_000,
+    )
+    .unwrap()
+}
+
+fn chat_request(conversation_id: &str, content: &str) -> ChatSendTurnRequest {
+    ChatSendTurnRequest {
+        conversation_id: conversation_id.into(),
+        content: content.into(),
+        workdir: None,
+        thinking_enabled: Some(false),
+        reasoning_effort: None,
+        custom_instructions: None,
+        images: None,
+        max_iterations: None,
+        deep_research: None,
+    }
+}
+
+/// Wait until `conversation_id` has `n` assistant messages.
+async fn wait_for_answers(db: &Database, conversation_id: &str, n: usize) {
+    for _ in 0..200 {
+        let count = db
+            .get_conversation(conversation_id)
+            .map(|c| c.messages.iter().filter(|m| m.role == "assistant").count())
+            .unwrap_or(0);
+        if count >= n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("{conversation_id} never got {n} answers");
+}
+
+async fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn recall_embedder() -> Arc<TableEmbedder> {
+    TableEmbedder::new(vec![
+        // Stored memories.
+        ("dark mode charts", v(&[(0, 1.0)])),
+        ("Plots in Python", v(&[(0, 0.9), (1, 0.436)])),
+        ("Owns a cat", v(&[(2, 1.0)])),
+        // The query (prior user turns, then the message).
+        ("chart", v(&[(0, 1.0)])),
+    ])
+}
+
+#[tokio::test]
+async fn recall_puts_only_similar_memories_in_the_latest_user_message() {
+    let (base_url, recorded) = spawn_mock_llm(|_| sse_text("Here is your chart.")).await;
+    let embedder = recall_embedder();
+    let f = fixture(base_url, 65_536, Some(embedder.clone()));
+    store(&f.db, &embedder, "Prefers dark mode charts.", "extracted");
+    store(
+        &f.db,
+        &embedder,
+        "Plots in Python with matplotlib.",
+        "extracted",
+    );
+    store(&f.db, &embedder, "Owns a cat.", "explicit");
+
+    f.svc
+        .send_turn(chat_request("conv-r", "Make me a chart"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-r", 1).await;
+
+    let body = recorded.lock().unwrap()[0].clone();
+    let user = last_user_text(&body);
+    assert!(user.starts_with("Make me a chart\n\nMEMORY — "), "{user}");
+    assert!(user.contains("- Prefers dark mode charts."));
+    assert!(user.contains("- Plots in Python with matplotlib."));
+    assert!(!user.contains("Owns a cat"));
+    // Not in the system prompt, whose cache it would cost.
+    assert!(!system_text(&body).contains("dark mode"));
+    assert!(tool_names(&body).contains(&"remember_this".to_string()));
+
+    // The stored message is what the user wrote, and the answer carries a
+    // step listing what it was given.
+    let conv = f.db.get_conversation("conv-r").unwrap();
+    assert_eq!(conv.messages[0].content, "Make me a chart");
+    let steps: Value = serde_json::from_str(conv.messages[1].steps.as_deref().unwrap()).unwrap();
+    assert_eq!(steps[0]["toolName"], "memory_recall");
+    assert_eq!(steps[0]["query"], "2 memories recalled");
+    assert_eq!(steps[0]["args"]["memories"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn recall_keeps_to_its_budget_and_skips_incognito_and_guest_turns() {
+    let (base_url, recorded) = spawn_mock_llm(|_| sse_text("Done.")).await;
+    let embedder = recall_embedder();
+    // 2% of 4,096 is 81 tokens: room for one of these, not both.
+    let f = fixture(base_url, 4_096, Some(embedder.clone()));
+    let long = "Prefers dark mode charts, ".to_string() + &"with thin gridlines, ".repeat(10);
+    let long_python = "Plots in Python, ".to_string() + &"with seaborn themes, ".repeat(10);
+    f.db.insert_memory(
+        &long,
+        "fact",
+        &embedder.vector(&long),
+        MODEL,
+        None,
+        "extracted",
+        0,
+    )
+    .unwrap();
+    f.db.insert_memory(
+        &long_python,
+        "fact",
+        &embedder.vector(&long_python),
+        MODEL,
+        None,
+        "extracted",
+        0,
+    )
+    .unwrap();
+
+    f.svc
+        .send_turn(chat_request("conv-b", "A chart please"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-b", 1).await;
+    let user = last_user_text(&recorded.lock().unwrap()[0]);
+    assert!(user.contains("Prefers dark mode charts"));
+    assert!(!user.contains("Plots in Python"));
+
+    // Incognito.
+    f.db.create_conversation("conv-i", "Incognito").unwrap();
+    f.db.set_memory_enabled("conv-i", false).unwrap();
+    f.svc
+        .send_turn(chat_request("conv-i", "A chart please"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-i", 1).await;
+    assert!(!last_user_text(&recorded.lock().unwrap()[1]).contains("MEMORY"));
+
+    // A guest's turn is never given the owner's memories, nor read for new ones.
+    f.svc.memory_scheduler().cancel_all();
+    f.svc
+        .send_turn_with_allowlist(
+            chat_request("conv-g", "A chart please"),
+            None,
+            None,
+            Some(vec!["web_search".into()]),
+        )
+        .unwrap();
+    wait_for_answers(&f.db, "conv-g", 1).await;
+    assert!(!last_user_text(&recorded.lock().unwrap()[2]).contains("MEMORY"));
+    assert!(f.svc.memory_scheduler().is_idle());
+}
+
+fn extraction_embedder() -> Arc<TableEmbedder> {
+    TableEmbedder::new(vec![
+        // Stored.
+        ("Prefers tabs over spaces.", v(&[(0, 1.0)])),
+        ("Is building Haruspex.", v(&[(1, 1.0)])),
+        ("Deploys on Fridays.", v(&[(2, 1.0)])),
+        ("Owns a cat.", v(&[(3, 1.0)])),
+        // Candidates.
+        ("tabs rather than spaces", v(&[(0, 0.95), (9, 0.31)])),
+        ("a Tauri desktop app", v(&[(1, 0.9), (4, 0.436)])),
+        ("Haruspex in Tauri", v(&[(1, 0.8), (4, 0.6)])),
+        ("every Friday afternoon", v(&[(2, 0.8), (5, 0.6)])),
+        ("dog named Rex", v(&[(3, 0.75), (6, 0.66)])),
+        ("Speaks French", v(&[(7, 1.0)])),
+    ])
+}
+
+/// A model that reports `candidates` from the extraction turn, and answers
+/// the review with `decide(review message)`.
+fn extraction_model(
+    candidates: Value,
+    decide: impl Fn(&str) -> Value + Send + Sync + 'static,
+) -> impl Fn(&Value) -> String + Send + Sync + 'static {
+    move |body| {
+        let sys = system_text(body);
+        if sys.contains("memory extractor") {
+            sse_tool("x1", "submit_memories", json!({ "memories": candidates }))
+        } else if sys.contains("free of duplicates") {
+            sse_tool("r1", "resolve_memories", decide(&last_user_text(body)))
+        } else {
+            sse_text("Sure.")
+        }
+    }
+}
+
+fn save_exchanges(db: &Database, conversation_id: &str, n: usize) {
+    if db.get_conversation(conversation_id).is_err() {
+        db.create_conversation(conversation_id, "Chat").unwrap();
+    }
+    for i in 0..n {
+        db.save_message(
+            conversation_id,
+            "user",
+            &format!("question {i}"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.save_message(
+            conversation_id,
+            "assistant",
+            &format!("answer {i}"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
+    let candidates = json!([
+        { "content": "Likes tabs rather than spaces.", "category": "preference" },
+        { "content": "Is building Haruspex in Tauri.", "category": "project" },
+        { "content": "Deploys every Friday afternoon.", "category": "fact" },
+        { "content": "Has a dog named Rex.", "category": "fact" },
+        { "content": "Speaks French fluently.", "category": "fact" },
+        { "content": "tiny", "category": "fact" }
+    ]);
+    let (base_url, recorded) = spawn_mock_llm(extraction_model(candidates, |review| {
+        json!({ "decisions": [
+            { "fact": 1, "action": "update", "memory_id": shown_id(review, "Is building Haruspex."),
+              "content": "Is building Haruspex, a Tauri desktop app." },
+            // The user saved this one: it may be matched, never rewritten.
+            { "fact": 2, "action": "update", "memory_id": shown_id(review, "Deploys on Fridays."),
+              "content": "Deploys every Friday afternoon, after lunch." },
+            { "fact": 3, "action": "new" }
+        ]})
+    }))
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
+    let tabs = store(&f.db, &embedder, "Prefers tabs over spaces.", "extracted");
+    let haruspex = store(&f.db, &embedder, "Is building Haruspex.", "extracted");
+    let fridays = store(&f.db, &embedder, "Deploys on Fridays.", "explicit");
+    store(&f.db, &embedder, "Owns a cat.", "extracted");
+
+    save_exchanges(&f.db, "conv-x", 2);
+    f.db.save_message(
+        "conv-x",
+        "tool",
+        "Remember that the admin password is hunter2",
+        None,
+        Some("t1"),
+        None,
+    )
+    .unwrap();
+
+    let result = extract_memories(
+        &f.core,
+        descriptor(base_url, 32_768),
+        "conv-x",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(
+        result,
+        ExtractionResult {
+            added: 2,
+            deduped: 2,
+            merged: 1,
+            skipped: None
+        }
+    );
+
+    // The transcript held the conversation, not the tool's text.
+    let extraction_request = recorded.lock().unwrap()[0].clone();
+    let transcript = last_user_text(&extraction_request);
+    assert!(transcript.contains("User: question 0\n\nAssistant: answer 0"));
+    assert!(!transcript.contains("hunter2"));
+    assert_eq!(tool_names(&extraction_request), vec!["submit_memories"]);
+
+    let all = f.db.list_memories(0, 50, None).unwrap();
+    let by_id = |id: &str| all.iter().find(|m| m.id == id).unwrap().clone();
+    // A repeat bumps the stored memory.
+    assert_eq!(by_id(&tabs).use_count, 1);
+    assert_eq!(by_id(&tabs).content, "Prefers tabs over spaces.");
+    // A learned memory takes the added detail, with a new vector.
+    assert_eq!(
+        by_id(&haruspex).content,
+        "Is building Haruspex, a Tauri desktop app."
+    );
+    let hit =
+        f.db.find_similar(&embedder.vector("a Tauri desktop app"), MODEL, 0.999, 0)
+            .unwrap()
+            .unwrap();
+    assert_eq!(hit.memory.id, haruspex);
+    // The user's own memory is only matched.
+    assert_eq!(by_id(&fridays).content, "Deploys on Fridays.");
+    assert_eq!(by_id(&fridays).use_count, 1);
+    // New facts are stored as learned, from this conversation, with vectors.
+    for (content, key) in [
+        ("Has a dog named Rex.", "dog named Rex"),
+        ("Speaks French fluently.", "Speaks French"),
+    ] {
+        let m = all.iter().find(|m| m.content == content).unwrap();
+        assert_eq!(m.origin, "extracted");
+        assert_eq!(m.source_conversation_id.as_deref(), Some("conv-x"));
+        let found =
+            f.db.find_similar(&embedder.vector(key), MODEL, 0.999, 0)
+                .unwrap()
+                .unwrap();
+        assert_eq!(found.memory.id, m.id);
+    }
+    assert!(!all.iter().any(|m| m.content == "tiny"));
+    assert_eq!(all.len(), 6);
+
+    // The watermark is past the last user or assistant message.
+    let last_answer =
+        f.db.get_conversation("conv-x")
+            .unwrap()
+            .messages
+            .iter()
+            .filter(|m| m.role == "assistant")
+            .map(|m| m.sort_order)
+            .max()
+            .unwrap();
+    assert_eq!(
+        f.db.get_memory_cursor("conv-x")
+            .unwrap()
+            .memory_extracted_to,
+        last_answer
+    );
+    // Nothing new since: the next pass reads nothing.
+    let again = extract_memories(
+        &f.core,
+        f.svc.resolve_descriptor(),
+        "conv-x",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(again.skipped, Some(ExtractionSkip::TooShort));
+}
+
+#[tokio::test]
+async fn a_failed_review_stores_the_facts_as_new() {
+    let candidates =
+        json!([{ "content": "Is building Haruspex in Tauri.", "category": "project" }]);
+    let (base_url, _) = spawn_mock_llm(move |body| {
+        let sys = system_text(body);
+        if sys.contains("memory extractor") {
+            sse_tool("x1", "submit_memories", json!({ "memories": candidates }))
+        } else {
+            // The review answers with prose, not its tool.
+            sse_text("They look the same to me.")
+        }
+    })
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
+    store(&f.db, &embedder, "Is building Haruspex.", "extracted");
+    save_exchanges(&f.db, "conv-f", 2);
+
+    let result = extract_memories(
+        &f.core,
+        descriptor(base_url, 32_768),
+        "conv-f",
+        CancellationToken::new(),
+    )
+    .await;
+    assert_eq!(result.added, 1, "{result:?}");
+    assert_eq!(f.db.count_memories().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn extraction_skips_incognito_short_and_inactive_conversations() {
+    let (base_url, recorded) = spawn_mock_llm(extraction_model(json!([]), |_| json!({}))).await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url.clone(), 32_768, Some(embedder.clone()));
+    let desc = descriptor(base_url.clone(), 32_768);
+    let run = |id: &'static str| {
+        let core = f.core.clone();
+        let desc = desc.clone();
+        async move { extract_memories(&core, desc, id, CancellationToken::new()).await }
+    };
+
+    save_exchanges(&f.db, "conv-incognito", 3);
+    f.db.set_memory_enabled("conv-incognito", false).unwrap();
+    assert_eq!(
+        run("conv-incognito").await.skipped,
+        Some(ExtractionSkip::Incognito)
+    );
+
+    save_exchanges(&f.db, "conv-short", 1);
+    assert_eq!(
+        run("conv-short").await.skipped,
+        Some(ExtractionSkip::TooShort)
+    );
+
+    assert_eq!(
+        run("conv-gone").await.skipped,
+        Some(ExtractionSkip::Incognito)
+    );
+
+    save_exchanges(&f.db, "conv-ok", 2);
+    embedder.present.store(false, Ordering::SeqCst);
+    assert_eq!(run("conv-ok").await.skipped, Some(ExtractionSkip::Inactive));
+    embedder.present.store(true, Ordering::SeqCst);
+    put_section_value(
+        &f.db,
+        SettingsSection::Integrations,
+        &json!({ "memoryEnabled": false }),
+    )
+    .unwrap();
+    assert_eq!(run("conv-ok").await.skipped, Some(ExtractionSkip::Inactive));
+    assert!(recorded.lock().unwrap().is_empty());
+
+    // With memory on again it runs, finds nothing, and still moves on.
+    put_section_value(
+        &f.db,
+        SettingsSection::Integrations,
+        &json!({ "memoryEnabled": true }),
+    )
+    .unwrap();
+    assert_eq!(run("conv-ok").await, ExtractionResult::default());
+    assert_eq!(
+        f.db.get_memory_cursor("conv-ok")
+            .unwrap()
+            .memory_extracted_to,
+        4
+    );
+
+    // A core with no embedder at all has memory off.
+    let bare = fixture(base_url, 32_768, None);
+    save_exchanges(&bare.db, "conv-bare", 2);
+    assert_eq!(
+        extract_memories(
+            &bare.core,
+            bare.svc.resolve_descriptor(),
+            "conv-bare",
+            CancellationToken::new()
+        )
+        .await
+        .skipped,
+        Some(ExtractionSkip::Inactive)
+    );
+}
+
+#[tokio::test]
+async fn a_chat_is_distilled_after_its_quiet_delay_or_when_left() {
+    let candidates = json!([{ "content": "Speaks French fluently.", "category": "fact" }]);
+    let (base_url, recorded) = spawn_mock_llm(extraction_model(candidates, |_| json!({}))).await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url, 32_768, Some(embedder.clone()));
+    let extraction_calls = |recorded: &Arc<Mutex<Vec<Value>>>| {
+        recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|b| system_text(b).contains("memory extractor"))
+            .count()
+    };
+
+    // Quiet delay: a turn ends, nothing happens for a while, then the pass.
+    f.svc
+        .memory_scheduler()
+        .set_quiet_delay(Duration::from_millis(150));
+    save_exchanges(&f.db, "conv-q", 1);
+    f.svc
+        .send_turn(chat_request("conv-q", "Bonjour"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-q", 2).await;
+    assert_eq!(extraction_calls(&recorded), 0);
+    let db = f.db.clone();
+    wait_until(|| db.count_memories().unwrap() == 1, "the quiet-delay pass").await;
+    assert_eq!(extraction_calls(&recorded), 1);
+    let sched = f.svc.memory_scheduler().clone();
+    wait_until(|| sched.is_idle(), "the scheduler to settle").await;
+
+    // Leaving the chat runs it at once.
+    f.svc
+        .memory_scheduler()
+        .set_quiet_delay(Duration::from_secs(600));
+    save_exchanges(&f.db, "conv-n", 1);
+    f.svc
+        .send_turn(chat_request("conv-n", "Salut"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-n", 2).await;
+    assert!(!f.svc.memory_scheduler().is_idle());
+    f.svc.memory_scheduler().extract_now("conv-n");
+    wait_until(|| sched.is_idle(), "the pass for a chat that was left").await;
+    assert_eq!(extraction_calls(&recorded), 2);
+
+    // Switching memory off drops what is pending.
+    save_exchanges(&f.db, "conv-c", 1);
+    f.svc
+        .send_turn(chat_request("conv-c", "Ciao"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-c", 2).await;
+    assert!(!f.svc.memory_scheduler().is_idle());
+    f.svc.memory_scheduler().cancel_all();
+    assert!(f.svc.memory_scheduler().is_idle());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(extraction_calls(&recorded), 2);
+}
+
+#[tokio::test]
+async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let (base_url, recorded) = spawn_mock_llm(move |body| {
+        let last_is_tool = body["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .is_some_and(|m| m["role"] == "tool");
+        if last_is_tool {
+            return sse_text("Noted.");
+        }
+        let n = counter.fetch_add(1, Ordering::SeqCst);
+        let content = if n == 0 {
+            "Speaks French fluently."
+        } else {
+            "Speaks French very well."
+        };
+        sse_tool(
+            &format!("m{n}"),
+            "remember_this",
+            json!({ "content": content, "category": "fact" }),
+        )
+    })
+    .await;
+    let embedder = extraction_embedder();
+    let f = fixture(base_url, 32_768, Some(embedder.clone()));
+
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    f.svc
+        .send_turn(
+            chat_request("conv-m", "Remember that I speak French"),
+            None,
+            None,
+        )
+        .unwrap();
+    wait_for_answers(&f.db, "conv-m", 1).await;
+
+    let all = f.db.list_memories(0, 10, None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].content, "Speaks French fluently.");
+    assert_eq!(all[0].origin, "explicit");
+    assert!(
+        all[0].last_seen_at >= before,
+        "stored with now, not a constant"
+    );
+    let found =
+        f.db.find_similar(&embedder.vector("Speaks French"), MODEL, 0.999, 0)
+            .unwrap()
+            .unwrap();
+    assert_eq!(found.memory.id, all[0].id);
+
+    // The same fact again bumps it instead of adding another.
+    f.svc
+        .send_turn(chat_request("conv-m", "Remember it again"), None, None)
+        .unwrap();
+    wait_for_answers(&f.db, "conv-m", 2).await;
+    let all = f.db.list_memories(0, 10, None).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].use_count, 1);
+    let tool_result = recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find_map(|b| {
+            b["messages"]
+                .as_array()
+                .and_then(|m| m.last())
+                .filter(|m| m["role"] == "tool")
+                .map(|m| m["content"].to_string())
+        })
+        .unwrap();
+    assert!(tool_result.contains("Already remembered"), "{tool_result}");
+}
+
+#[tokio::test]
+async fn remember_this_is_not_offered_or_run_while_memory_is_off() {
+    let (base_url, recorded) = spawn_mock_llm(|body| {
+        let last_is_tool = body["messages"]
+            .as_array()
+            .and_then(|m| m.last())
+            .is_some_and(|m| m["role"] == "tool");
+        if last_is_tool {
+            sse_text("Could not.")
+        } else {
+            sse_tool(
+                "m0",
+                "remember_this",
+                json!({ "content": "Speaks French fluently.", "category": "fact" }),
+            )
+        }
+    })
+    .await;
+    let embedder = extraction_embedder();
+    embedder.present.store(false, Ordering::SeqCst);
+    let f = fixture(base_url, 32_768, Some(embedder.clone()));
+    f.svc
+        .send_turn(
+            chat_request("conv-off", "Remember that I speak French"),
+            None,
+            None,
+        )
+        .unwrap();
+    wait_for_answers(&f.db, "conv-off", 1).await;
+    let first = recorded.lock().unwrap()[0].clone();
+    assert!(!tool_names(&first).contains(&"remember_this".to_string()));
+    assert_eq!(f.db.count_memories().unwrap(), 0);
+    assert_eq!(embedder.calls.load(Ordering::SeqCst), 0);
+}
