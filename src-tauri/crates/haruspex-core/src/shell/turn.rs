@@ -216,7 +216,7 @@ impl ShellTurnService {
             system_prompt.push_str(instructions);
         }
         system_prompt.push_str("\n\n");
-        system_prompt.push_str(shell_syntax_hint(&req.shell_kind));
+        system_prompt.push_str(&shell_syntax_hint(&req.shell_kind));
         if !req.full_access {
             system_prompt.push_str(
                 "\n\nMode: Read-only troubleshooting. Do not mutate files or run commands.",

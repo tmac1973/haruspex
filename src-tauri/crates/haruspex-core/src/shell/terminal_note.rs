@@ -56,17 +56,20 @@ pub fn detect_nested_session(state: &ShellTerminalState) -> Option<&'static str>
 }
 
 /// Shell-specific syntax guidance appended to the Shell system prompt.
-pub fn shell_syntax_hint(shell_kind: &str) -> &'static str {
+pub fn shell_syntax_hint(shell_kind: &str) -> String {
+    if let Some(ps) = crate::prompts::powershell::PowerShell::from_shell_name(shell_kind) {
+        return crate::prompts::powershell::powershell_rules(ps);
+    }
     let base = shell_kind
         .rsplit(['/', '\\'])
         .next()
         .unwrap_or(shell_kind)
         .to_ascii_lowercase();
-    match base.as_str() {
+    let hint = match base.as_str() {
         "fish" => "Active shell is `fish` (NOT POSIX/bash): use `$status` instead of `$?`, `set VAR val` instead of `VAR=val`, `for x in ...; ...; end` instead of `do ... done`, and avoid bash heredocs (`<<EOF`). For complex POSIX scripts, run `bash -c '...'`.",
-        "powershell" | "pwsh" => "Active shell is PowerShell: use `$env:VAR = 'val'`, `;` or `&&` (PS7+), and PowerShell cmdlets/quoting.",
         _ => "Active shell is POSIX (`bash`/`zsh`/`sh`): standard POSIX pipelines, quoting, and `&&` chaining apply.",
-    }
+    };
+    hint.to_string()
 }
 
 /// Format the live terminal state note prepended to the newest user message
@@ -136,6 +139,10 @@ mod tests {
         assert!(note.contains("nested_session: ssh"));
         assert!(shell_syntax_hint("fish").contains("set VAR val"));
         assert!(shell_syntax_hint("powershell").contains("$env:VAR"));
+        // `powershell` is Windows PowerShell 5.1, which has no `&&`; `pwsh` is 7.
+        assert!(shell_syntax_hint("powershell").contains("no && or ||"));
+        assert!(!shell_syntax_hint("pwsh").contains("no && or ||"));
+        assert!(shell_syntax_hint("pwsh.exe").contains("PowerShell 7"));
         assert!(shell_syntax_hint("bash").contains("POSIX"));
     }
 }

@@ -11,6 +11,8 @@ pub struct CodePromptContext {
     pub wsl_distro: Option<String>,
     /// The session works in a git worktree made for it (a worktree fork).
     pub worktree: Option<WorktreeNote>,
+    /// The PowerShell its commands run in (a folder on Windows).
+    pub powershell: Option<crate::prompts::powershell::PowerShell>,
 }
 
 /// What a worktree fork's turns are told about the folder they work in.
@@ -37,6 +39,12 @@ pub fn build_code_system_prompt(ctx: &CodePromptContext) -> String {
     });
     if let Some(distro) = &ctx.wsl_distro {
         parts.push(wsl_note(distro));
+    }
+    if let Some(ps) = ctx.powershell {
+        parts.push(format!(
+            "The project is a Windows folder, and paths are Windows paths. {} Use PowerShell (Get-ChildItem, Select-String, $env:NAME) or native programs (git, npm, python).",
+            crate::prompts::powershell::powershell_rules(ps)
+        ));
     }
     if let Some(worktree) = &ctx.worktree {
         parts.push(worktree_note(worktree));
@@ -87,7 +95,9 @@ fn wsl_note(distro: &str) -> String {
     format!(
         "The project is inside the WSL distro {distro}: commands run there, in Linux with bash, \
 and paths are Linux paths. Windows programs on its PATH (*.exe) run on Windows, not in the \
-distro — use the Linux tools. localhost in the distro may not reach servers on the Windows side."
+distro — use the Linux tools. localhost in the distro may not reach servers on the Windows side. \
+If you must call powershell.exe, put its script in single quotes: in powershell.exe -Command \"...\" bash expands \
+$x first, so $x.prop arrives as .prop."
     )
 }
 
@@ -125,6 +135,35 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_folder_is_told_its_powershell_and_its_traps() {
+        use crate::prompts::powershell::PowerShell;
+        let five = build_code_system_prompt(&CodePromptContext {
+            repo_root: r"C:\\proj".into(),
+            powershell: Some(PowerShell::V5),
+            ..Default::default()
+        });
+        assert!(five.contains("Windows folder"));
+        assert!(five.contains("Windows PowerShell 5.1"));
+        assert!(five.contains("no && or ||"));
+        assert!(!five.contains("chain with &&"));
+        let seven = build_code_system_prompt(&CodePromptContext {
+            repo_root: r"C:\\proj".into(),
+            powershell: Some(PowerShell::V7),
+            ..Default::default()
+        });
+        assert!(!seven.contains("no && or ||"));
+        for trap in ["<<'EOF'", "powershell -Command", "curl.exe", "-is, not is"] {
+            assert!(seven.contains(trap), "{trap}");
+        }
+        let bash = build_code_system_prompt(&CodePromptContext {
+            repo_root: "/proj".into(),
+            ..Default::default()
+        });
+        assert!(!bash.contains("PowerShell"));
+        assert!(!bash.contains("<<'EOF'"));
+    }
+
+    #[test]
     fn a_wsl_session_is_told_it_works_in_linux() {
         let ctx = CodePromptContext {
             repo_root: "/home/tim/proj".into(),
@@ -134,6 +173,8 @@ mod tests {
         let prompt = build_code_system_prompt(&ctx);
         assert!(prompt.contains("`/home/tim/proj`"));
         assert!(prompt.contains("inside the WSL distro Ubuntu-24.04: commands run there"));
+        assert!(prompt.contains("powershell.exe -Command"));
+        assert!(prompt.contains("single quotes"));
         let host = build_code_system_prompt(&CodePromptContext {
             wsl_distro: None,
             ..ctx
