@@ -10,15 +10,29 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
-import type { AgentStopReason, SearchStep } from '#lib/agent/turnTypes.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
-import { CoreTurnStream, type CoreRoundText } from '#lib/stores/chat/coreStream.ts';
 import { takeExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
 import {
 	registerCoreEventListener,
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
+import {
+	awaitCoreTurn,
+	CoreTurnLostError,
+	type CoreToolStepUpdate,
+	type CoreUsageUpdate
+} from '#lib/stores/chat/coreTurnAwait.ts';
+
+export {
+	agentStopReason,
+	awaitCoreTurn,
+	CoreTurnLostError,
+	type AwaitCoreTurnOptions,
+	type CoreToolStepUpdate,
+	type CoreUsageUpdate
+} from '#lib/stores/chat/coreTurnAwait.ts';
 
 export interface CoreTurnState {
 	busy: boolean;
@@ -204,17 +218,6 @@ export class CoreChatDriver {
 	}
 }
 
-export interface CoreToolStepUpdate {
-	stepId: string;
-	toolName: string;
-	status: string;
-	label: string | null;
-	detail: string | null;
-	images?: string[] | null;
-	/** What the step shows beyond its label (a recall step's memories). */
-	args?: Record<string, unknown> | null;
-}
-
 function mimeFromDataUrl(dataUrl: string): string {
 	const match = /^data:([^;,]+)[;,]/.exec(dataUrl);
 	return match?.[1] ?? 'image/png';
@@ -256,151 +259,6 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 		...(artifacts ? { artifacts } : {})
 	};
 	return idx >= 0 ? steps.map((x, i) => (i === idx ? { ...x, ...next } : x)) : [...steps, next];
-}
-
-export interface CoreUsageUpdate {
-	promptTokens: number;
-	completionTokens: number;
-	totalTokens: number;
-}
-
-export interface AwaitCoreTurnOptions {
-	sessionId: string;
-	signal: AbortSignal;
-	startTurn: () => Promise<string>;
-	cancelTurn: () => Promise<boolean>;
-	onDelta: (fullText: string) => void;
-	/**
-	 * The model call in flight, apart from the calls before it: each new tool
-	 * round starts it again. For a view that places a round's text with the
-	 * steps it led to, where `onDelta` runs every round together.
-	 */
-	onRound?: (round: CoreRoundText) => void;
-	onReasoningDelta?: (delta: string) => void;
-	onUsage?: (usage: CoreUsageUpdate) => void;
-	onStep?: (label: string | null) => void;
-	onToolStep?: (step: CoreToolStepUpdate) => void;
-	onContextNotice?: (detail: string) => void;
-	/**
-	 * The turn ended: why core stopped it (`agentStopReason` reads it), or
-	 * null when the model finished on its own.
-	 */
-	onComplete?: (stopReason: string | null) => void;
-}
-
-/**
- * What a core turn's stop reason means to a view: the step limit, an early
- * stop (stuck, or a tool call the server kept refusing), or null when the
- * model finished on its own.
- */
-export function agentStopReason(core: string | null | undefined): AgentStopReason | null {
-	if (!core) return null;
-	if (core === 'max_iterations') return 'max_iterations';
-	if (core.startsWith('stuck') || core.startsWith('tool_call_rejected')) return 'forced_stop';
-	return null;
-}
-
-function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): CoreToolStepUpdate {
-	return {
-		stepId: event.step_id,
-		toolName: event.tool_name,
-		status: event.status,
-		label: event.label ?? null,
-		detail: event.detail ?? null,
-		images: event.images ?? null,
-		args: (event.args as Record<string, unknown> | null | undefined) ?? null
-	};
-}
-
-/** The streamed text of an event, kept in `acc`. False for any other event. */
-function applyTextEvent(
-	event: CoreEvent,
-	opts: AwaitCoreTurnOptions,
-	acc: CoreTurnStream
-): boolean {
-	if (event.type === 'tokenDelta') acc.text(event.delta);
-	else if (event.type === 'reasoningDelta') {
-		opts.onReasoningDelta?.(event.delta);
-		acc.reasoning(event.delta);
-	} else if (event.type === 'toolRoundStart') {
-		acc.newRound();
-		opts.onRound?.(acc.round);
-		return true;
-	} else return false;
-	opts.onDelta(acc.display);
-	opts.onRound?.(acc.round);
-	return true;
-}
-
-function applyStreamEvent(
-	event: CoreEvent,
-	opts: AwaitCoreTurnOptions,
-	acc: CoreTurnStream
-): 'done' | string | null {
-	if (applyTextEvent(event, opts, acc)) return null;
-	if (event.type === 'usageUpdate') {
-		opts.onUsage?.({
-			promptTokens: event.prompt_tokens,
-			completionTokens: event.completion_tokens,
-			totalTokens: event.total_tokens
-		});
-		return null;
-	}
-	if (event.type === 'toolStep') {
-		opts.onStep?.(event.label ?? event.tool_name);
-		opts.onToolStep?.(toCoreToolStepUpdate(event));
-		return null;
-	}
-	if (event.type === 'contextManaged') {
-		opts.onContextNotice?.(event.detail);
-		return null;
-	}
-	if (event.type === 'turnComplete') {
-		opts.onComplete?.(event.stop_reason ?? null);
-		return 'done';
-	}
-	if (event.type === 'turnError') return event.message;
-	return null;
-}
-
-/**
- * Execute a single Rust-core turn and resolve when `turnComplete` or
- * `turnError` arrives on `coreEventBridge` (forwarding `signal` aborts).
- */
-export async function awaitCoreTurn(opts: AwaitCoreTurnOptions): Promise<string> {
-	const acc = new CoreTurnStream();
-	const onAbort = () => {
-		void opts.cancelTurn().catch(() => {});
-	};
-	opts.signal.addEventListener('abort', onAbort, { once: true });
-
-	return new Promise<string>((resolve, reject) => {
-		let settled = false;
-		const cleanup = () => {
-			unsub();
-			opts.signal.removeEventListener('abort', onAbort);
-		};
-		const unsub = registerCoreEventListener((event) => {
-			if (settled || !('session_id' in event) || event.session_id !== opts.sessionId) return;
-			const outcome = applyStreamEvent(event, opts, acc);
-			if (outcome === 'done') {
-				settled = true;
-				cleanup();
-				resolve(acc.fullText);
-			} else if (outcome !== null) {
-				settled = true;
-				cleanup();
-				reject(new Error(outcome));
-			}
-		});
-		void opts.startTurn().catch((err) => {
-			if (!settled) {
-				settled = true;
-				cleanup();
-				reject(err);
-			}
-		});
-	});
 }
 
 export async function runLiveCoreChatTurn(args: {
@@ -450,14 +308,21 @@ export async function runLiveCoreChatTurn(args: {
 			return ack.turnId;
 		},
 		cancelTurn: () => rpc.chat_cancel_turn({ conversationId: args.conversationId }),
+		isRunning: (turnId) => rpc.chat_turn_running({ conversationId: args.conversationId, turnId }),
 		onDelta: () => {},
 		onRound: (round) => args.onDelta(round.display),
 		onUsage: args.onUsage,
 		onToolStep: args.onToolStep,
 		onContextNotice: args.onContextNotice,
 		onComplete: args.onComplete
+	}).catch((e: unknown) => {
+		if (e instanceof CoreTurnLostError) return null;
+		throw e;
 	});
 	const reloaded = await rpc.db_get_conversation({ id: args.conversationId }).catch(() => null);
 	const lastMsg = reloaded?.messages.at(-1);
-	return lastMsg?.role === 'assistant' ? lastMsg.content : fullText;
+	if (lastMsg?.role === 'assistant') return lastMsg.content;
+	// A lost turn that saved no answer failed, or gave none.
+	if (fullText === null) throw new Error('The turn ended without a saved answer.');
+	return fullText;
 }

@@ -231,6 +231,13 @@ impl ChatTurnService {
         self.active.cancel(conversation_id)
     }
 
+    /// Whether `turn_id` is still running in the conversation. False once its
+    /// answer is saved, so a window that missed the turn's end on the event
+    /// bus can read the answer back.
+    pub fn turn_running(&self, conversation_id: &str, turn_id: &str) -> bool {
+        self.active.is_running(conversation_id, turn_id)
+    }
+
     pub fn resolve_descriptor(&self) -> BackendDescriptor {
         self.descriptor_for(&HostTurnOptions::default())
     }
@@ -508,7 +515,6 @@ impl ChatTurnService {
             let result = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
-            active.finish(&conv_id_clone, &turn_id_clone);
 
             let outcome: TurnOutcome = match &result {
                 Ok(turn_res) => Ok(turn_res.final_answer.clone()),
@@ -538,7 +544,9 @@ impl ChatTurnService {
                     }
                 }
             }
-            // After the save, so whoever is told can read the answer back.
+            // After the save, so whoever is told, or asks `turn_running`, can
+            // read the answer back.
+            active.finish(&conv_id_clone, &turn_id_clone);
             if let Some(done) = done {
                 let _ = done.send(outcome);
             }

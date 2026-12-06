@@ -30,6 +30,13 @@ struct ConvIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct TurnRunningArgs {
+    conversation_id: String,
+    turn_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct EphemeralCancelArgs {
     request_id: String,
 }
@@ -339,6 +346,19 @@ pub async fn handle_rpc(
             }
             let cancelled = state.chat.cancel_turn(&parsed.conversation_id);
             (StatusCode::OK, Json(json!(cancelled))).into_response()
+        }
+        "chat_turn_running" => {
+            let parsed: TurnRunningArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            if !role.can_drive_conversation(&parsed.conversation_id) {
+                return forbidden();
+            }
+            let running = state
+                .chat
+                .turn_running(&parsed.conversation_id, &parsed.turn_id);
+            (StatusCode::OK, Json(json!(running))).into_response()
         }
         "chat_steer_turn" => {
             let parsed: ChatSteerArgs = match serde_json::from_value(args) {

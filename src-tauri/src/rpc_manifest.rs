@@ -547,6 +547,14 @@ pub struct ChatConversationIdArgs {
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct ChatTurnRunningArgs {
+    pub conversation_id: String,
+    pub turn_id: String,
+}
+
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct NotebookChatSendArgs {
     pub notebook_id: String,
     pub content: String,
@@ -713,6 +721,7 @@ typed_commands! {
     chat_send_turn(ChatSendTurnArgs) -> ChatTurnAck;
     chat_steer_turn(ChatSteerTurnArgs) -> bool;
     chat_cancel_turn(ChatConversationIdArgs) -> bool;
+    chat_turn_running(ChatTurnRunningArgs) -> bool;
     chat_compact(ChatConversationIdArgs) -> String;
     core_ephemeral_turn(CoreEphemeralTurnArgs) -> haruspex_core::chat::CoreEphemeralTurnResponse;
     core_ephemeral_cancel(CoreEphemeralCancelArgs) -> bool;

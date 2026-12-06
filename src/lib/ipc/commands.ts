@@ -82,6 +82,7 @@ export const IPC = {
 	chat_compact: 'chat_compact',
 	chat_send_turn: 'chat_send_turn',
 	chat_steer_turn: 'chat_steer_turn',
+	chat_turn_running: 'chat_turn_running',
 	clear_app_logs: 'clear_app_logs',
 	clear_llama_crash_log: 'clear_llama_crash_log',
 	clear_server_logs: 'clear_server_logs',
