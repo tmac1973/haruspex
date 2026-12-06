@@ -441,6 +441,7 @@ impl PipelineContext {
             allowlist: allow.map(|names| names.iter().map(|s| (*s).to_string()).collect()),
             loaded_families: HashSet::new(),
             external_available: self.core.external_delegate().is_some(),
+            defer: None,
         };
         self.core.tools.offered_definitions(&policy)
     }

@@ -555,8 +555,25 @@ impl CodeTurnService {
             );
         }
 
+        // Settings → General → Load tools when needed: the families it holds
+        // back are named here, for `load_tools`.
+        let defer_tools = crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);
+        if defer_tools {
+            let families = crate::agent::deferred::held_back_families(
+                &self.core.db,
+                &self.core.tools,
+                descriptor.capability_tier,
+                Some(true),
+            );
+            if let Some(line) = crate::prompts::deferred_families_line(&families) {
+                system_prompt.push_str("\n\n");
+                system_prompt.push_str(&line);
+            }
+        }
+
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
+        cfg.defer_tools = Some(defer_tools);
         cfg.read_only = req.read_only;
         cfg.workdir = Some(repo_path.clone());
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);

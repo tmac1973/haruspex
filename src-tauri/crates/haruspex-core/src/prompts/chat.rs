@@ -9,6 +9,9 @@ pub struct ChatPromptContext {
     pub deferred_families: Vec<String>,
     pub skills_section: Option<String>,
     pub custom_instructions: Option<String>,
+    /// Whether the turn defers its tool families (lists them by name).
+    /// `None`: the small-lean tier does.
+    pub defer: Option<bool>,
 }
 
 pub fn build_chat_system_prompt(ctx: &ChatPromptContext) -> String {
@@ -70,11 +73,13 @@ fn push_turn_context(sections: &mut Vec<String>, ctx: &ChatPromptContext) {
         sections.push(format!("Workspace directory: {wd}"));
     }
 
-    if ctx.tier == ModelCapabilityTier::SmallLean && !ctx.deferred_families.is_empty() {
-        sections.push(format!(
-            "Additional tool families available via `load_tools`: {}. Call `load_tools` to load their schemas and invoke them with `use_tool`.",
-            ctx.deferred_families.join(", ")
-        ));
+    if ctx
+        .defer
+        .unwrap_or(ctx.tier == ModelCapabilityTier::SmallLean)
+    {
+        if let Some(line) = crate::prompts::deferred_families_line(&ctx.deferred_families) {
+            sections.push(line);
+        }
     }
 
     if let Some(skills) = &ctx.skills_section {

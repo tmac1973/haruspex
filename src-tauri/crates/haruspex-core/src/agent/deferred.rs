@@ -1,4 +1,6 @@
-//! Deferred tool loading (`load_tools`, `use_tool`, `recall_result`) for small-lean tiers.
+//! Deferred tool loading (`load_tools`, `use_tool`, `recall_result`): a
+//! turn that defers sends its core tools and lists the rest by family, which
+//! the model loads when a request needs them.
 
 use std::collections::{HashMap, HashSet};
 
@@ -6,6 +8,57 @@ use serde_json::{json, Value};
 
 use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
 use crate::tools::{ToolDefinition, ToolRegistry};
+
+/// Auto defers for models above this many billion parameters (and for one
+/// whose name gives no size); smaller ones pick the right family less often.
+const AUTO_MIN_PARAMS_B: f64 = 12.0;
+
+/// Whether a Chat or Code turn defers its tool families: Settings → General
+/// → Load tools when needed (`deferTools`). Lean mode always does: its short
+/// tool list is the deferred one. Off sends every tool; On defers whatever
+/// the model; Auto defers for models above 12B and for one whose size its
+/// name doesn't give.
+pub fn turn_defers_tools(
+    db: &crate::db::Database,
+    descriptor: &crate::inference::BackendDescriptor,
+) -> bool {
+    let ui = crate::settings::get_section_value(db, crate::settings::SettingsSection::Ui)
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    if ui.get("leanMode").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    match ui.get("deferTools").and_then(Value::as_str) {
+        Some("off") => false,
+        Some("on") => true,
+        _ => crate::inference::parse_params_b(&descriptor.model_id)
+            .is_none_or(|b| b > AUTO_MIN_PARAMS_B),
+    }
+}
+
+/// The families a turn on `tier` holds back when it defers (`defer`), by
+/// name: what its prompt lists for `load_tools`. A family a setting has
+/// switched off (screen capture, video editing) isn't offered at all, so it
+/// isn't listed.
+pub fn held_back_families(
+    db: &crate::db::Database,
+    registry: &ToolRegistry,
+    tier: crate::inference::ModelCapabilityTier,
+    defer: Option<bool>,
+) -> Vec<String> {
+    let off = crate::tools::settings_gates::families_switched_off(db);
+    let policy = crate::tools::ToolPolicy {
+        tier,
+        defer,
+        ..Default::default()
+    };
+    registry
+        .deferred_families()
+        .into_keys()
+        .filter(|family| policy.holds_back(family) && !off.contains(&family.as_str()))
+        .collect()
+}
 
 pub const LOAD_TOOLS_NAME: &str = "load_tools";
 pub const USE_TOOL_NAME: &str = "use_tool";
@@ -120,5 +173,90 @@ pub fn execute_recall_result(args: &Value, archive: &RecallArchive) -> String {
     match archive.get(id) {
         Some((label, text)) => format!("[Recalled result {id} ({label})]\n{text}"),
         None => format!("Error: no archived result found with id '{id}'"),
+    }
+}
+
+#[cfg(test)]
+mod defer_rule_tests {
+    use super::*;
+    use crate::inference::{BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode};
+    use crate::tools::ToolPolicy;
+
+    fn descriptor(model_id: &str) -> BackendDescriptor {
+        BackendDescriptor {
+            kind: BackendKind::Remote,
+            capability_tier: ModelCapabilityTier::Medium,
+            base_url: "http://x".into(),
+            api_key: None,
+            api_key_error: None,
+            model_id: model_id.into(),
+            calibration_key: None,
+            context_size: 32_768,
+            vision: false,
+            qwen_tuning: false,
+            sampling_family: None,
+            discovered_sampling: None,
+            reasoning_mode: ReasoningMode::None,
+            reasoning_supported: false,
+            reasoning_effort: None,
+            allow_parallel: false,
+            parallel_slots: None,
+            lane_model: None,
+        }
+    }
+
+    fn defers(ui: Value, model: &str) -> bool {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        crate::settings::put_section_value(&db, crate::settings::SettingsSection::Ui, &ui).unwrap();
+        turn_defers_tools(&db, &descriptor(model))
+    }
+
+    #[test]
+    fn auto_defers_for_large_and_unsized_models_only() {
+        assert!(!defers(json!({}), "qwen3.5-9b"));
+        assert!(!defers(json!({ "deferTools": "auto" }), "Qwen3-12B"));
+        assert!(defers(json!({}), "Qwen3.8-35B-A3B"));
+        assert!(
+            defers(json!({}), "some-model"),
+            "a size the name doesn't give"
+        );
+    }
+
+    #[test]
+    fn on_and_off_hold_whatever_the_model_and_lean_mode_always_defers() {
+        assert!(defers(json!({ "deferTools": "on" }), "qwen3.5-9b"));
+        assert!(!defers(json!({ "deferTools": "off" }), "Qwen3.8-35B-A3B"));
+        assert!(defers(
+            json!({ "deferTools": "off", "leanMode": true }),
+            "qwen3.5-9b"
+        ));
+    }
+
+    #[test]
+    fn the_setting_holds_back_the_guides_groups_and_lean_holds_back_all() {
+        let medium = |defer| ToolPolicy {
+            tier: ModelCapabilityTier::Medium,
+            defer,
+            ..Default::default()
+        };
+        assert!(medium(Some(true)).holds_back("email"));
+        assert!(!medium(Some(true)).holds_back("memory"));
+        assert!(!medium(Some(true)).holds_back("docs"));
+        assert!(!medium(Some(false)).holds_back("email"));
+        assert!(
+            !medium(None).holds_back("email"),
+            "a job on a capable model"
+        );
+        let lean = ToolPolicy {
+            tier: ModelCapabilityTier::SmallLean,
+            ..Default::default()
+        };
+        assert!(lean.holds_back("memory") && lean.holds_back("email"));
+        let small_without_lean = ToolPolicy {
+            defer: Some(false),
+            ..lean
+        };
+        assert!(!small_without_lean.holds_back("email"));
     }
 }

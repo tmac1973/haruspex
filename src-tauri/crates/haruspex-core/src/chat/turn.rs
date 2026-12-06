@@ -383,13 +383,6 @@ impl ChatTurnService {
             .filter(|s| !s.trim().is_empty())
             .or_else(|| custom_system_prompt(&self.core.db));
 
-        let deferred_families: Vec<String> = self
-            .core
-            .tools
-            .deferred_families()
-            .keys()
-            .cloned()
-            .collect();
         let workdir_path = req.workdir.as_deref().map(PathBuf::from);
         // A turn that cannot load a skill is not told which ones there are:
         // a guest has no use for the owner's list.
@@ -409,12 +402,23 @@ impl ChatTurnService {
             });
 
         let deep_research = req.deep_research.unwrap_or(false);
+        // Settings → General → Load tools when needed. A guest's turn, held
+        // to its allowlist, gets its whole list.
+        let defer_tools = tool_allowlist.is_none()
+            && crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);
+        let deferred_families = crate::agent::deferred::held_back_families(
+            &self.core.db,
+            &self.core.tools,
+            descriptor.capability_tier,
+            Some(defer_tools),
+        );
         let prompt_context = ChatPromptContext {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
             skills_section,
             custom_instructions,
+            defer: Some(defer_tools),
         };
         let mut system_prompt = match &tool_allowlist {
             Some(tools) => build_limited_chat_system_prompt(&prompt_context, tools),
@@ -455,6 +459,7 @@ impl ChatTurnService {
 
         let mut cfg = AgentTurnConfig::new(conv_id.clone(), turn_id.clone(), descriptor.clone());
         cfg.profile = ToolModeProfile::Chat;
+        cfg.defer_tools = Some(defer_tools);
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         if let Some(eff) = req.reasoning_effort {

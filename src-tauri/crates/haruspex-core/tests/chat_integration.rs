@@ -648,3 +648,105 @@ async fn a_notebook_turn_works_in_the_folder_picked_for_it() {
         "no scratch folder when one was picked"
     );
 }
+
+/// The tool names and system prompt of one Chat turn's first request, with
+/// Settings → General → Load tools when needed set to `defer`.
+async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("defer.db")).unwrap());
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Ui,
+        &json!({ "deferTools": defer }),
+    )
+    .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    svc.send_turn(
+        ChatSendTurnRequest {
+            conversation_id: format!("conv-defer-{defer}"),
+            content: "Hello".into(),
+            workdir: Some(dir.path().to_string_lossy().into_owned()),
+            thinking_enabled: Some(false),
+            reasoning_effort: None,
+            custom_instructions: None,
+            images: None,
+            max_iterations: None,
+            deep_research: None,
+        },
+        None,
+        None,
+    )
+    .unwrap();
+    for _ in 0..100 {
+        if std::iter::from_fn(|| rx.try_recv())
+            .any(|ev| matches!(ev.event, CoreEvent::TurnComplete { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let body = recorded.lock().unwrap()[0].clone();
+    let names = body["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|t| t["function"]["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let system = body["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    (names, system)
+}
+
+#[tokio::test]
+async fn load_tools_when_needed_holds_back_the_guides_groups_and_nothing_else() {
+    let (all, all_prompt) = chat_tools_with("off").await;
+    let (held, held_prompt) = chat_tools_with("on").await;
+
+    assert!(!all.contains(&"load_tools".to_string()));
+    assert!(!all_prompt.contains("available via `load_tools`"));
+    assert!(held.contains(&"load_tools".to_string()), "{held:?}");
+    assert!(
+        held_prompt.contains("available via `load_tools`"),
+        "{held_prompt}"
+    );
+
+    // Off sends a group's tools; On holds them back and names the group.
+    let group_tools = ["email_list_recent", "fs_delete", "capture_screen"];
+    let sent: Vec<&str> = group_tools
+        .iter()
+        .copied()
+        .filter(|t| all.contains(&t.to_string()))
+        .collect();
+    assert!(!sent.is_empty(), "{all:?}");
+    for tool in &sent {
+        assert!(!held.contains(&tool.to_string()), "{tool} held back");
+    }
+    // What the guide says is always sent stays: the guide itself, web, Python.
+    for tool in ["haruspex_docs", "web_search", "fetch_url_images"] {
+        assert_eq!(
+            all.contains(&tool.to_string()),
+            held.contains(&tool.to_string()),
+            "{tool}"
+        );
+    }
+    let line = held_prompt
+        .lines()
+        .find(|l| l.contains("available via `load_tools`"))
+        .unwrap();
+    assert!(
+        !line.contains("docs") && !line.contains("memory") && !line.contains("skills"),
+        "{line}"
+    );
+}

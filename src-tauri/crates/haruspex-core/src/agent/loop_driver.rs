@@ -26,7 +26,7 @@ use crate::agent::stuckness::StucknessState;
 use crate::agent::types::{AgentTurnConfig, AgentTurnResult, ChatMessage};
 use crate::db::Database;
 use crate::events::{CoreEvent, EventBus};
-use crate::inference::{InferenceClient, InferenceError, ModelCapabilityTier};
+use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
 use crate::secrets::SecretRedactor;
 use crate::tools::{
@@ -138,6 +138,7 @@ fn build_offered_tools(
         allowlist: config.tool_allowlist.clone(),
         loaded_families: loaded_families.clone(),
         external_available: external.is_some() && config.tool_allowlist.is_none(),
+        defer: config.defer_tools,
     };
     let defs: Vec<ToolDefinition> = registry
         .offered_definitions(&policy)
@@ -146,7 +147,7 @@ fn build_offered_tools(
         .collect();
     let mut defs = with_hosted_tools(defs, hosted);
     if config.tool_allowlist.is_none()
-        && config.descriptor.capability_tier == ModelCapabilityTier::SmallLean
+        && policy.defers()
         && !registry.deferred_families().is_empty()
     {
         defs.push(load_tools_definition());
