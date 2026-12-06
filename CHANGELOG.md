@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.29](https://github.com/tmac1973/haruspex/compare/v0.2.28...v0.2.29) (2026-12-05)
+
+A maintenance release from `release/0.2.x`: the fixes merged after 0.2.28 and before the 0.3 refactor.
+
+
+### Features
+
+* 2026-12-02 architecture review bugs (B1-B7) and improvements (I1-I6) ([#1520](https://github.com/tmac1973/haruspex/issues/1520)) ([e98aba7](https://github.com/tmac1973/haruspex/commit/e98aba780f2ea475720465307d0dd64a7ce2dde4))
+
+
+### Bug Fixes
+
+* **chat:** allow fetched hero images in phantom-image check and label nudge retries ([#1521](https://github.com/tmac1973/haruspex/issues/1521)) ([03b097c](https://github.com/tmac1973/haruspex/commit/03b097cdaea0ac8429e87abf353ea34e741de7e5))
+* **code:** keep the agent to what the user asked ([#1519](https://github.com/tmac1973/haruspex/issues/1519)) ([b72d18e](https://github.com/tmac1973/haruspex/commit/b72d18e17fe9c456dd57771e22378f7181d8ef27))
+
 ## [0.2.28](https://github.com/tmac1973/haruspex/compare/v0.2.27...v0.2.28) (2026-12-02)
 
 
