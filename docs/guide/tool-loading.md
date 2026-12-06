@@ -21,18 +21,16 @@ The choice can't be changed while lean mode is on: lean mode already sends a sho
 
 ## The groups
 
-Documents (PDF, Word, OpenDocument, spreadsheets, slides), deleting or moving files it made, email, calendar, contacts, pictures, music, speech, video generation, video editing, screen capture, writing skills, and game assets in the Code tab. Each MCP server is a group of its own. A group is listed only when its tools are available: email appears once an account is connected, video editing once it is turned on and a working folder is set.
+Documents (reading PDF, Word and spreadsheets, writing slides and spreadsheets, downloading files), deleting or moving files and viewing pictures in the folder, email, calendar, contacts, screen capture, cameras, and video editing. A group that a setting has turned off, such as video editing or screen capture, isn't listed. Other tools (pictures, music, speech, video generation, MCP servers) are always sent.
 
 ## What you see
 
-The first time a request needs a group, the steps under the answer usually show **Loaded video tools** (or the group's name) before the tool itself. That is one extra step. The tools then show as usual, for example **Looking at clips in ep012**. When the model calls a tool of the group straight away with the right details, the tool runs and the group loads with it, without the extra step.
+The first time a request needs a group, the steps under the answer usually show a **load_tools** step before the tool itself. That is one extra step. The tools then show as usual, for example **Looking at clips in ep012**. When the model calls a tool of the group straight away with the right details, the tool runs without the extra step.
 
-- A request for a file (a PDF, a spreadsheet, slides) starts with the documents tools already loaded.
-- In Chat, a group stays loaded for the rest of the turn. A later message loads it again when it needs it, unless Settings → Chat → Keep tool results from the previous turn in context keeps the last turn's tools in view.
-- In the Code tab, a group stays loaded until the session is summarised.
+A group stays loaded for the rest of the turn. A later message loads it again when it needs it.
 
 ## What it doesn't do
 
 - It never adds a tool you have turned off, and never removes one you have on: it changes when the model sees a tool, not which tools it has.
-- The Shell assistant, jobs, guests on Guest chat and subtasks always get their full tool list.
+- The Shell assistant, jobs, guests on Guest chat and subtasks get their full tool list (lean mode aside, which shortens it everywhere).
 - A model that doesn't load a group it needs answers without those tools. If a request about video, email or another group gets a vague answer, name the group ("use the video tools to…") or set this to Off.

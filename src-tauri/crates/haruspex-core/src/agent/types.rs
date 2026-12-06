@@ -295,6 +295,10 @@ pub struct AgentTurnConfig {
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
     pub denied_tools: std::collections::HashSet<String>,
+    /// Whether the turn holds its deferred tool families back until the
+    /// model loads them (`agent::deferred::turn_defers_tools`). `None`: the
+    /// small-lean tier does.
+    pub defer_tools: Option<bool>,
     /// The registry's tools the user has switched off in Settings
     /// (`tools::settings_gates`). A tool the turn's window hosts under one of
     /// these names is not covered: that window applied the same settings when
@@ -376,6 +380,7 @@ impl AgentTurnConfig {
             record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
+            defer_tools: None,
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
             steering: SteeringQueue::new(),

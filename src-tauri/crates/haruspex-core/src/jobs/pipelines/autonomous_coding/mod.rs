@@ -403,6 +403,7 @@ impl Run<'_> {
             allowlist: Some(names.iter().cloned().collect::<HashSet<String>>()),
             loaded_families: HashSet::new(),
             external_available: self.ctx.core.external_delegate().is_some(),
+            defer: None,
         };
         let mut defs = self.ctx.core.tools.offered_definitions(&policy);
         defs.retain(|def| names.contains(&def.function.name));

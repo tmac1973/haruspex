@@ -244,6 +244,39 @@ pub struct ToolPolicy {
     pub loaded_families: HashSet<String>,
     /// True when an `ExternalToolDelegate` is connected (enables `run_python`, etc.).
     pub external_available: bool,
+    /// Whether deferred families are held back until loaded. `None`: the
+    /// small-lean tier defers (lean mode, a small or unknown local model).
+    pub defer: Option<bool>,
+}
+
+/// The families Settings → General → Load tools when needed holds back on a
+/// turn that isn't on the small-lean tier: the groups the `tool-loading`
+/// guide page names. The small-lean tier (lean mode) holds back every
+/// `deferred_on_lean` family, which is its short list.
+pub const ON_DEMAND_FAMILIES: &[&str] = &[
+    "documents",
+    "files",
+    "email",
+    "calendar",
+    "contacts",
+    "screen",
+    "camera",
+    "video",
+];
+
+impl ToolPolicy {
+    /// Whether this turn holds deferred families back until loaded.
+    pub fn defers(&self) -> bool {
+        self.defer
+            .unwrap_or(self.tier == ModelCapabilityTier::SmallLean)
+    }
+
+    /// Whether this turn holds `family` (a `deferred_on_lean` one) back
+    /// until the model loads it.
+    pub fn holds_back(&self, family: &str) -> bool {
+        self.defers()
+            && (self.tier == ModelCapabilityTier::SmallLean || ON_DEMAND_FAMILIES.contains(&family))
+    }
 }
 
 impl Default for ToolPolicy {
@@ -254,6 +287,7 @@ impl Default for ToolPolicy {
             allowlist: None,
             loaded_families: HashSet::new(),
             external_available: false,
+            defer: None,
         }
     }
 }
@@ -592,8 +626,8 @@ impl ToolRegistry {
         {
             return false;
         }
-        if policy.tier == ModelCapabilityTier::SmallLean
-            && meta.deferred_on_lean
+        if meta.deferred_on_lean
+            && policy.holds_back(&meta.family)
             && !policy.loaded_families.contains(&meta.family)
         {
             return false;
