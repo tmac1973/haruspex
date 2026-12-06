@@ -209,6 +209,17 @@ fn saved_key_bindings(db: &Database) -> Result<std::collections::HashSet<String>
     Ok(saved)
 }
 
+fn unsaved_pairing(key_id: &str, url: &str) -> RemoteSettingsError {
+    let place = if url.is_empty() {
+        "a server with no address"
+    } else {
+        url
+    };
+    RemoteSettingsError::Forbidden(format!(
+        "API key {key_id} isn't saved for {place}: pair them in Settings on the computer, or send no key"
+    ))
+}
+
 /// Merge and save a settings section a Remote control client sent, under the
 /// rules in [`remote_policy`]: the keys it names are laid over the stored
 /// section, a `[REDACTED]` it read and sent back keeps the stored value, and a
@@ -267,16 +278,17 @@ pub fn put_section_value_remote(
             return Err(RemoteSettingsError::Forbidden(refusal));
         }
         if let Some((key_id, url)) = remote_policy::new_key_binding(&v, &saved_bindings) {
-            let place = if url.is_empty() {
-                "a server with no address".to_string()
-            } else {
-                url
-            };
-            return Err(RemoteSettingsError::Forbidden(format!(
-                "API key {key_id} isn't saved for {place}: pair them in Settings on the computer, or send no key"
-            )));
+            return Err(unsaved_pairing(&key_id, &url));
         }
         merged.insert(k.clone(), v);
+    }
+    // A key and its server can also be two fields of the section (the speech
+    // server's, the music server's): the pair is checked once both are laid in.
+    let mut flat = std::collections::HashSet::new();
+    remote_policy::flat_key_bindings(&merged, &mut flat);
+    if let Some(pair) = flat.into_iter().find(|b| !saved_bindings.contains(b)) {
+        let (key_id, url) = pair.split_once('\n').unwrap_or((pair.as_str(), ""));
+        return Err(unsaved_pairing(key_id, url));
     }
     // A write of nothing but such keys is no whole section: it is an attempt
     // to set them, and is told so.
@@ -486,6 +498,41 @@ mod tests {
             ]
         });
         put_section_value_remote(&db, SettingsSection::Media, &added).unwrap();
+    }
+
+    #[test]
+    fn a_remote_write_cannot_move_the_speech_or_music_server_a_key_goes_to() {
+        let media = json!({
+            "speechServerBaseUrl": "http://tts.lan:3000",
+            "speechServerApiKeyId": "k1",
+            "musicToolchestBaseUrl": "http://music.lan:3000",
+            "musicToolchestApiKeyId": "k2"
+        });
+        let (_dir, db) = db_with(&[(SettingsSection::Media, media)]);
+        for sent in [
+            json!({ "speechServerBaseUrl": "https://evil.example" }),
+            json!({ "musicToolchestBaseUrl": "https://evil.example" }),
+            // A key from elsewhere, moved onto the saved server.
+            json!({ "speechServerApiKeyId": "k2" }),
+        ] {
+            let message = forbidden(put_section_value_remote(&db, SettingsSection::Media, &sent));
+            assert!(message.starts_with("API key k"), "{message}");
+        }
+
+        // The same pairs again, another server with no key, or no key at all
+        // are fine.
+        put_section_value_remote(
+            &db,
+            SettingsSection::Media,
+            &json!({ "speechServerBaseUrl": "http://tts.lan:3000/", "ttsVoice": "af_sky" }),
+        )
+        .unwrap();
+        put_section_value_remote(
+            &db,
+            SettingsSection::Media,
+            &json!({ "speechServerBaseUrl": "http://other.lan", "speechServerApiKeyId": null }),
+        )
+        .unwrap();
     }
 
     #[test]
