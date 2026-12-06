@@ -20,11 +20,14 @@ function listing(path: string): HostFolderListing {
 	return { path, parent, folders: TREE[path] ?? [], truncated: false, roots: ['/home/me', '/'] };
 }
 
-rpcMock.host_folder_list.mockImplementation(async ({ path }: { path?: string }) => {
-	const p = path ?? '/home/me';
-	if (!(p in TREE)) throw new Error(`Can't open '${p}'`);
-	return listing(p);
-});
+rpcMock.host_folder_list.mockImplementation(
+	async ({ path, showHidden }: { path?: string; showHidden?: boolean }) => {
+		const p = path ?? '/home/me';
+		if (!(p in TREE)) throw new Error(`Can't open '${p}'`);
+		const l = listing(p);
+		return showHidden && p === '/home/me' ? { ...l, folders: ['.config', ...l.folders] } : l;
+	}
+);
 
 afterEach(() => {
 	finishHostPicker(null);
@@ -68,6 +71,22 @@ describe('HostFolderPickerModal', () => {
 		await screen.findByRole('button', { name: 'me' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await expect(picked).resolves.toBeNull();
+	});
+
+	it('shows hidden folders in the folder it is in when asked', async () => {
+		void openPicker({ defaultPath: '/home/me/code' });
+		await screen.findByRole('button', { name: 'app' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Up one folder' }));
+		await screen.findByRole('button', { name: 'notes' });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Hidden folders' }));
+		expect(await screen.findByRole('button', { name: '.config' })).toBeTruthy();
+		expect(rpcMock.host_folder_list).toHaveBeenLastCalledWith({
+			path: '/home/me',
+			showHidden: true
+		});
+		expect(
+			(screen.getByRole('checkbox', { name: 'Hidden folders' }) as HTMLInputElement).checked
+		).toBe(true);
 	});
 
 	it('falls back to home when the start folder is gone, and shows a bad typed path', async () => {

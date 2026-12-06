@@ -4,6 +4,7 @@
 	 * dialog: it walks the folders of the computer Haruspex runs on, one
 	 * level at a time. Opened through `pickFolder()`.
 	 */
+	import { untrack } from 'svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import ModalButton from '#lib/components/ModalButton.svelte';
 	import { rpc } from '#lib/ipc/rpc.ts';
@@ -39,14 +40,18 @@
 		}
 	}
 
-	// Each opening starts where the caller asks, or at the home folder.
+	// Each opening starts where the caller asks, or at the home folder. Only
+	// `req` opens it: `load` reads `showHidden`, and tracking that here would
+	// reset the toggle and jump back to the start on every click.
 	$effect(() => {
 		if (!req) return;
-		listing = null;
-		showHidden = false;
 		const start = req.defaultPath?.trim() || undefined;
-		void load(start).then((ok) => {
-			if (!ok && start) void load(undefined);
+		untrack(() => {
+			listing = null;
+			showHidden = false;
+			void load(start).then((ok) => {
+				if (!ok && start) void load(undefined);
+			});
 		});
 	});
 
