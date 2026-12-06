@@ -118,6 +118,8 @@ export interface CodeSessionHost {
 	pauseCheckpoint: CheckpointEvent | null;
 	readonly checkpointGate: CheckpointGate;
 	steering: SteeringMessage[];
+	/** Core has admitted the session's turn and takes steering into it. */
+	coreTurnLive: boolean;
 	steeringDelivered: DeliveredSteering[];
 	returnedSteering: string[];
 	returnedImages: string[];

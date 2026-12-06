@@ -145,11 +145,10 @@ describe('offering a helper’s tools', () => {
 		expect(offered({ ...codeTab, codeHelpers: null })).toBe(true);
 	});
 
-	it('never offers them in Shell Code mode, Chat, a subtask or a read-only session', () => {
+	it('never offers them in Shell Code mode, Chat or a read-only session', () => {
 		setCodeHelper(def.id, true);
 		expect(offered({ ...codeTab, shellMode: true })).toBe(false);
 		expect(offered({ hasWorkingDir: true, interactive: true })).toBe(false);
-		expect(offered({ ...codeTab, subtask: true })).toBe(false);
 		expect(offered({ ...codeTab, codeReadOnly: true })).toBe(false);
 	});
 });

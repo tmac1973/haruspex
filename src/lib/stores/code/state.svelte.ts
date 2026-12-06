@@ -104,6 +104,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	readonly checkpointGate = new CheckpointGate((e) => {
 		this.pauseCheckpoint = e;
 	});
+	coreTurnLive = false;
 	steering = $state<SteeringMessage[]>([]);
 	steeringDelivered = $state<DeliveredSteering[]>([]);
 	returnedSteering = $state<string[]>([]);

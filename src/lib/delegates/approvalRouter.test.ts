@@ -94,6 +94,23 @@ describe('routeCoreApproval, for a command', () => {
 		expect(await answer(reading, 'deny')).toEqual({ denied: { reason: 'User denied' } });
 	});
 
+	it('tells the turn this window started that it waits on the user, then that it no longer does', async () => {
+		const waits: boolean[] = [];
+		const end = beginHostedTurn('s2', {
+			onApprovalWait: (waiting: boolean) => void waits.push(waiting)
+		} as HostedTurnContext);
+		try {
+			const reply = routeCoreApproval(risky('s2'));
+			await vi.waitFor(() => expect(getPendingCommandApproval()).not.toBeNull());
+			expect(waits).toEqual([true]);
+			resolveCommandApproval('allow_once');
+			expect(await reply).toBe('approved');
+			expect(waits).toEqual([true, false]);
+		} finally {
+			end();
+		}
+	});
+
 	it('names the Code session that asks, when this window started its turn', async () => {
 		const end = beginHostedTurn('s2', {
 			requester: () => 'Fix the login bug'

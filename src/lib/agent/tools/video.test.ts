@@ -84,9 +84,6 @@ describe('video_probe is offered', () => {
 		expect(
 			names({ hasWorkingDir: true, interactive: true, codeMode: true, shellMode: true })
 		).not.toContain('video_probe');
-		expect(
-			names({ hasWorkingDir: true, interactive: true, codeMode: true, subtask: true })
-		).not.toContain('video_probe');
 		_setVideoBinariesForTests({ ...ALL, melt: null });
 		expect(names({ hasWorkingDir: true, interactive: true })).not.toContain('video_probe');
 	});

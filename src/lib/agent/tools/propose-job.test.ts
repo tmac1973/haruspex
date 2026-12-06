@@ -44,7 +44,6 @@ describe('propose_job', () => {
 		expect(
 			offered({ hasWorkingDir: true, interactive: true, codeMode: true, codeRemote: true })
 		).toBe(false);
-		expect(offered({ hasWorkingDir: true, interactive: true, subtask: true })).toBe(false);
 		expect(
 			offered({ hasWorkingDir: true, interactive: true, toolAllowlist: ['propose_job'] })
 		).toBe(true);

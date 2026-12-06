@@ -179,7 +179,10 @@ export async function routeCoreApproval(
 	if (kind === 'screen') {
 		const inner = record(payload.payload);
 		const target = str(inner, 'target') === 'window' ? 'window' : 'screen';
-		const choice = await askScreenCapture({ target, chatId: sessionId, sessionId }, signal);
+		const choice = await waitingOnUser(
+			sessionId,
+			askScreenCapture({ target, chatId: sessionId, sessionId }, signal)
+		);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied screen capture' } };
 	}
 	if (kind === 'camera') {
@@ -188,7 +191,10 @@ export async function routeCoreApproval(
 			? inner.cameras.filter((c): c is string => typeof c === 'string')
 			: [str(inner, 'camera', 'Camera')];
 		const action = (str(inner, 'action', 'snapshot') as CameraAction) || 'snapshot';
-		const choice = await askCameraUse({ cameras, action, chatId: sessionId, sessionId }, signal);
+		const choice = await waitingOnUser(
+			sessionId,
+			askCameraUse({ cameras, action, chatId: sessionId, sessionId }, signal)
+		);
 		return choice === 'allow' ? 'approved' : { denied: { reason: 'User denied camera access' } };
 	}
 	return routeCommandApproval(payload, kind, sessionId, signal);
@@ -214,19 +220,36 @@ async function routeCommandApproval(
 		reasons.some((r) => r.label === OUTSIDE_THE_PROJECT);
 	const key = kind === 'command' && sessionId ? codeApprovalKey(sessionId) : SHELL_APPROVAL_KEY;
 	if (!alwaysAsk && isSessionApproved(key)) return 'approved';
-	const choice = await askCommandApproval({
-		command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
-		reasons,
-		requester: requesterOf(sessionId),
+	const choice = await waitingOnUser(
 		sessionId,
-		signal
-	});
+		askCommandApproval({
+			command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
+			reasons,
+			requester: requesterOf(sessionId),
+			sessionId,
+			signal
+		})
+	);
 	if (choice === 'deny') return { denied: { reason: 'User denied' } };
 	if (choice === 'allow_session' && !alwaysAsk) approveSession(key);
 	return 'approved';
 }
 
 const OUTSIDE_THE_PROJECT = 'outside the project';
+
+/**
+ * `asking`, while the turn this window started for `sessionId` hears that it
+ * waits on the user (`ToolContext.onApprovalWait`): Auto-fix says so once.
+ */
+async function waitingOnUser<T>(sessionId: string | null, asking: Promise<T>): Promise<T> {
+	const ctx = sessionId ? hostedTurnContext(sessionId) : undefined;
+	ctx?.onApprovalWait?.(true);
+	try {
+		return await asking;
+	} finally {
+		ctx?.onApprovalWait?.(false);
+	}
+}
 
 /**
  * Who is asking, as the dialog names them: the Code session or Shell tab

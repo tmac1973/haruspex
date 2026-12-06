@@ -65,7 +65,8 @@ function hostCodeTurn(
 	thread: ChatMessage[],
 	backend: BackendOverride | null,
 	vision: boolean,
-	images: string[]
+	images: string[],
+	onApprovalWait?: (waiting: boolean) => void
 ): HostedTurn {
 	const helperConfig = host.helperConfig
 		? (host.snapshotPlain(host.helperConfig) as SessionHelperConfig)
@@ -107,7 +108,8 @@ function hostCodeTurn(
 			backend,
 			deepResearch: false,
 			filesWrittenThisTurn: new Set(),
-			filesRewritableThisTurn: new Set()
+			filesRewritableThisTurn: new Set(),
+			onApprovalWait
 		}
 	);
 }
@@ -115,6 +117,8 @@ function hostCodeTurn(
 /** What the session does with a core turn as it runs (`buildTurnCallbacks`). */
 export interface CoreCodeTurnHooks extends CompactionHooks {
 	onAdmitted: () => void;
+	/** A prompt for this turn waits on the user (true), or was answered (false). */
+	onApprovalWait?: (waiting: boolean) => void;
 	onCheckpoint: (added: ChatMessage[]) => void;
 	onUsage: (usage: Usage, contextSize: number) => void;
 	onCallStats: (stats: { durationMs: number; completionTokens: number }) => void;
@@ -265,7 +269,14 @@ export async function runLiveCoreCodeTurn(
 	if (!compaction) return turnResultFromOutcome(null, '', { how: 'aborted' });
 	const earlier = modelThread({ messages: thread, compaction: compaction.c }).slice(0, -1);
 	const images = opening ? imagesOf(opening) : [];
-	const hosted = hostCodeTurn(host, thread, backend, descriptor.vision, images);
+	const hosted = hostCodeTurn(
+		host,
+		thread,
+		backend,
+		descriptor.vision,
+		images,
+		hooks.onApprovalWait
+	);
 	const instructions = [s.codeCustomSystemPrompt?.trim(), hostedHelperLines(host, hosted)]
 		.filter(Boolean)
 		.join('\n\n');

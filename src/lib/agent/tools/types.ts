@@ -289,12 +289,6 @@ export interface ToolContext {
 	codeWriteGuard?: CodeWriteGuard;
 	/** The Code session's reasoning effort, for the subtasks it starts. Null follows Settings. */
 	codeEffort?: string | null;
-	/**
-	 * Set on the tools of a subtask (`delegate`'s child agent): it may not
-	 * start subtasks of its own, ask the user anything, or leave anything
-	 * running.
-	 */
-	subtask?: { depth: 1 };
 	/** The Code session's own helper settings (`delegate_3d`'s model); null: Settings. */
 	codeHelperConfig?: SessionHelperConfig | null;
 	/** The Code session's MCP server allowlist; null: Code defaults in Settings → MCP servers. */
@@ -393,8 +387,6 @@ export interface ToolRegistration {
 		/** Runs ffmpeg and melt on the working folder (Settings → Video editing). Chat and
 		 *  the Code tab, interactive only. */
 		| 'video'
-		/** `load_tools` and `use_tool`: offered only by `splitTurnTools`, never by the filters. */
-		| 'tools-load'
 		/** Loading skills. Only for a turn that carries `ToolContext.skills`. */
 		| 'skills'
 		/** Writing skills, each one approved by the user. Interactive Chat and

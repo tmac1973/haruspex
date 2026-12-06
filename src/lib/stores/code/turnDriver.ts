@@ -96,6 +96,22 @@ function trySteerRunningCode(host: CodeSessionHost, text: string, images: string
 		return true;
 	}
 	if (!host.busy) return false;
+	steerOrQueue(host, { text, images });
+	return true;
+}
+
+/**
+ * Hand `message` to the turn core runs, or, while core has none (a turn not
+ * yet admitted, `/compact`, a rewind), keep it: an admitted turn gets the
+ * queue then, and a turn that ends, or never starts, hands it back.
+ */
+function steerOrQueue(host: CodeSessionHost, message: SteeringMessage): void {
+	if (host.coreTurnLive) steerCore(host, message);
+	else host.steering = [...host.steering, message];
+}
+
+/** Send `message` into core's running turn; one core refuses goes back to the input. */
+function steerCore(host: CodeSessionHost, { text, images = [] }: SteeringMessage): void {
 	void rpc
 		.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
 		.then((taken) => {
@@ -106,7 +122,14 @@ function trySteerRunningCode(host: CodeSessionHost, text: string, images: string
 			logDebug('code', 'steering was not delivered', { id: host.id, error: errMessage(e) });
 			giveBack(host, text, images);
 		});
-	return true;
+}
+
+/** Core has taken the turn: from now on steering goes to it, the queue first. */
+function coreTurnAdmitted(host: CodeSessionHost): void {
+	host.coreTurnLive = true;
+	const queued = host.steering;
+	host.steering = [];
+	for (const message of queued) steerCore(host, message);
 }
 
 /** Send a message or queue it as steering while a turn runs. */
@@ -164,7 +187,7 @@ async function flushTaskNoticesOn(host: CodeSessionHost): Promise<boolean> {
 		host.flushing = false;
 	}
 	if (!notice.text) return false;
-	if (host.busy) host.steering = [...host.steering, notice];
+	if (host.busy) steerOrQueue(host, notice);
 	else await runSessionTurn(host, userMessage(notice.text, notice.images));
 	return true;
 }
@@ -185,20 +208,25 @@ export async function flushPrEventsOn(host: CodeSessionHost): Promise<void> {
 		host.flushing = false;
 	}
 	if (!content) return;
-	if (host.busy) host.steering = [...host.steering, { text: content, images: [] }];
-	else await runSessionTurn(host, { role: 'user', content });
+	if (host.busy) steerOrQueue(host, { text: content, images: [] });
+	else await runSessionTurn(host, { role: 'user', content }, { autoFix: true });
 }
 
 /** Run a turn opening with `opening`. Resolves to whether the turn ran. */
 export function runSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	opts: { typed?: boolean } = {}
+	opts: { typed?: boolean; autoFix?: boolean } = {}
 ): Promise<boolean> {
 	if (host.busy || host.closed) return Promise.resolve(false);
 	if (opts.typed) host.noticesHeld = false;
 	host.status = 'running';
-	const done = executeSessionTurn(host, opening, opts.typed ?? false).finally(() => {
+	const done = executeSessionTurn(
+		host,
+		opening,
+		opts.typed ?? false,
+		opts.autoFix ?? false
+	).finally(() => {
 		host.status = 'idle';
 		host.shellWait = null;
 		host.turnDone = null;
@@ -249,7 +277,8 @@ async function cleanupAfterTurn(
 async function executeSessionTurn(
 	host: CodeSessionHost,
 	opening: ChatMessage,
-	typed: boolean
+	typed: boolean,
+	autoFix: boolean
 ): Promise<boolean> {
 	host.lastError = null;
 	host.contextNotice = null;
@@ -279,6 +308,7 @@ async function executeSessionTurn(
 	const tracking: TurnTracking = {
 		admitted: false,
 		pushed: false,
+		toldWaiting: false,
 		lastCallStats: null
 	};
 	let started = true;
@@ -290,14 +320,17 @@ async function executeSessionTurn(
 			return false;
 		}
 		const notice = await takeSessionNotice(host);
-		const callbacks = buildTurnCallbacks(host, tracking);
+		const callbacks = buildTurnCallbacks(host, tracking, () => coreTurnAdmitted(host), autoFix);
 		const result = await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking);
+		// What is sent from here on is kept, and handed back below.
+		host.coreTurnLive = false;
 		if (typed && result.outcome === 'aborted' && !tracking.admitted) started = false;
 		else commitTurnResult(host, result, tracking.lastCallStats, startedAt);
 	} catch (e) {
 		host.lastError = errMessage(e);
 		logDebug('code', 'turn threw', { id: host.id, error: host.lastError });
 	} finally {
+		host.coreTurnLive = false;
 		await cleanupAfterTurn(host, guard, started, tracking.pushed, opening, typed, told);
 	}
 	return started;

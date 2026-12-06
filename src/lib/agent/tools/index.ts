@@ -54,7 +54,6 @@ import '#lib/agent/tools/create-skill.ts';
 import '#lib/agent/tools/propose-job.ts';
 import '#lib/agent/tools/guide.ts';
 import '#lib/agent/tools/recall-result.ts';
-import '#lib/agent/tools/load-tools.ts';
 import '#lib/agent/tools/haruspex-feedback.ts';
 
 // Re-export registry API
