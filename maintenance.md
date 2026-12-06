@@ -132,16 +132,22 @@ editor, camera, video) are hosted for core turns by
 
 ## 4. Tool system
 
-Each LLM tool registers itself at module load. `tools/index.ts` triggers
-the side-effect imports; from there `getToolSchemas()` filters and
+Most tools are native to core (`tools/native/`, see section 3). This
+section covers the window's own tools in `src/lib/agent/tools/`: the ones
+core hands to the window to run (`hostedTools.ts`), and the schemas the
+window offers.
+
+Each of these tools registers itself at module load. `tools/index.ts`
+triggers the side-effect imports; from there `getToolSchemas()` filters and
 `executeTool()` dispatches.
 
 ### Anatomy of a tool registration
 
 ```ts
-import { labelArg, toolInvokeError } from './_helpers';
-import { registerTool } from './registry';
-import { toolResult } from './types';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { labelArg, toolInvokeError } from '#lib/agent/tools/_helpers.ts';
+import { registerTool } from '#lib/agent/tools/registry.ts';
+import { toolResult } from '#lib/agent/tools/types.ts';
 
 registerTool({
   category: 'fs',                  // 'fs' | 'web' | 'email' | 'sandbox' | 'other'
@@ -157,7 +163,7 @@ registerTool({
   displayLabel: labelArg('path'),  // see _helpers.ts
   async execute(args, ctx) {
     try {
-      const result = await invoke<string>('my_tool', { /* ... */ });
+      const result = await rpc.my_tool({ /* ... */ }); // typed, from rpc_manifest.rs
       return toolResult(result);
     } catch (e) {
       return toolResult(toolInvokeError('my_tool', e));
@@ -263,6 +269,19 @@ caught us in phase 02:
 
 **Rule**: always use the full module path inside `generate_handler!`. Don't
 re-export commands.
+
+### Calling a command from the window
+
+Add the command to `typed_commands!` in `src-tauri/src/rpc_manifest.rs`,
+with `#[ts(export)]` types for its arguments and result, and run
+`./scripts/export-ipc-types.sh`. That writes a typed `rpc.<command>()`
+wrapper into `src/lib/ipc/rpc.ts`. The wrapper calls `invoke` in the desktop
+window and `POST /api/v1/rpc/<command>` in a browser; the browser call works
+only when core's `http_api/rpc_dispatch.rs` handles the command.
+
+Raw `invoke()` is legacy. `scripts/check-ipc.mjs` counts the raw calls and
+fails CI when the count is above `RAW_INVOKE_LIMIT`, or below it: a change
+that removes raw calls lowers the limit to the new count.
 
 ---
 
@@ -830,8 +849,8 @@ Run these before every commit; CI runs the same matrix.
 ```bash
 npm run format        # Run first — pre-commit hook checks this
 npm run check         # svelte-check + tsc
-npm run lint          # ESLint (30 known warnings, 0 errors expected)
-npm run test          # Vitest (currently 181 tests)
+npm run lint          # ESLint (0 errors expected)
+npm run test          # Vitest
 npm run build         # Production frontend build
 
 # Rust (from repo root via manifest path, or cd src-tauri/)

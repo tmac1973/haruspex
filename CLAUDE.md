@@ -175,10 +175,17 @@ cargo fmt -- --check # Rust format check
   settings blob throws and wedges the panel.
 - Changing a Tauri command or a `#[ts(export)]` struct means running
   `./scripts/export-ipc-types.sh`, or CI fails on drift.
-- `invoke('command_name')` with a literal when the command is fixed (CI checks
-  it against Rust); `IPC.command_name` only when it's chosen at runtime. New
-  commands are named domain-first (`image_engine_stop`, not `stop_image_engine`);
-  some older ones (`get_*`, `clear_*`) predate that and stay.
+- Call Rust through the typed `rpc.*` wrappers in `src/lib/ipc/rpc.ts`: add a
+  new command to `typed_commands!` in `src-tauri/src/rpc_manifest.rs` and run
+  `./scripts/export-ipc-types.sh`. Raw `invoke()` is legacy. `check-ipc.mjs`
+  holds the count to `RAW_INVOKE_LIMIT`, which may only fall; lower it when
+  you remove calls. Existing raw calls use a literal when the command is
+  fixed and `IPC.command_name` when it's chosen at runtime. A typed wrapper
+  works in a browser only for a command core's `http_api/rpc_dispatch.rs`
+  handles.
+- New commands are named domain-first (`image_engine_stop`, not
+  `stop_image_engine`); some older ones (`get_*`, `clear_*`) predate that and
+  stay.
 
 ## Outstanding work
 
