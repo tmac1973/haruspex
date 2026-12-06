@@ -1,0 +1,167 @@
+//! The folders on the host, one level at a time, for a folder picker that
+//! runs in a browser and so has no native dialog (`host_folder_list`).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// More subfolders than this and the listing stops; the picker says so.
+const MAX_FOLDERS: usize = 2000;
+
+#[derive(Clone, Debug, Default, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFolderListArgs {
+    /// The folder to list. `None` or empty lists the home folder.
+    #[ts(optional)]
+    pub path: Option<String>,
+    /// List folders whose names start with a dot.
+    #[ts(optional)]
+    pub show_hidden: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct HostFolderListing {
+    /// The listed folder, canonical.
+    pub path: String,
+    /// The folder above it; `None` at a root.
+    pub parent: Option<String>,
+    /// The names of its subfolders, sorted without regard to case.
+    pub folders: Vec<String>,
+    /// More than the listing holds.
+    pub truncated: bool,
+    /// Where a picker can jump to: the home folder, then `/` or each drive.
+    pub roots: Vec<String>,
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
+fn roots() -> Vec<String> {
+    let mut out: Vec<String> = home_dir()
+        .map(|h| display(&std::fs::canonicalize(&h).unwrap_or(h)))
+        .into_iter()
+        .collect();
+    if cfg!(windows) {
+        out.extend(
+            (b'A'..=b'Z')
+                .map(|d| format!("{}:\\", d as char))
+                .filter(|d| Path::new(d).is_dir()),
+        );
+    } else {
+        out.push("/".to_string());
+    }
+    out
+}
+
+/// A path as the user would type it: no `\\?\` prefix on Windows.
+fn display(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    match s.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => s.strip_prefix(r"\\?\").unwrap_or(&s).to_string(),
+    }
+}
+
+/// List the subfolders of `args.path` (the home folder when it's empty).
+pub fn list_host_folders(args: &HostFolderListArgs) -> Result<HostFolderListing, String> {
+    let raw = args.path.as_deref().map(str::trim).unwrap_or("");
+    let start = if raw.is_empty() {
+        home_dir().ok_or("There is no home folder to start from.")?
+    } else {
+        PathBuf::from(raw)
+    };
+    let dir = std::fs::canonicalize(&start)
+        .map_err(|e| format!("Can't open '{}': {e}", start.display()))?;
+    if !dir.is_dir() {
+        return Err(format!("'{}' is not a folder.", display(&dir)));
+    }
+    let show_hidden = args.show_hidden.unwrap_or(false);
+    let entries =
+        std::fs::read_dir(&dir).map_err(|e| format!("Can't read '{}': {e}", display(&dir)))?;
+    let mut folders: Vec<String> = entries
+        .filter_map(Result::ok)
+        // `Path::is_dir` follows links, so a linked folder is listed too.
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| show_hidden || !name.starts_with('.'))
+        .collect();
+    folders.sort_by_key(|a| a.to_lowercase());
+    let truncated = folders.len() > MAX_FOLDERS;
+    folders.truncate(MAX_FOLDERS);
+    Ok(HostFolderListing {
+        path: display(&dir),
+        parent: dir.parent().map(display),
+        folders,
+        truncated,
+        roots: roots(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(path: &Path, show_hidden: bool) -> HostFolderListArgs {
+        HostFolderListArgs {
+            path: Some(path.to_string_lossy().into_owned()),
+            show_hidden: Some(show_hidden),
+        }
+    }
+
+    #[test]
+    fn lists_subfolders_sorted_and_skips_files_and_hidden_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        for d in ["beta", "Alpha", ".git", "gamma"] {
+            std::fs::create_dir(tmp.path().join(d)).unwrap();
+        }
+        std::fs::write(tmp.path().join("notes.txt"), "x").unwrap();
+        let out = list_host_folders(&args(tmp.path(), false)).unwrap();
+        assert_eq!(out.folders, ["Alpha", "beta", "gamma"]);
+        assert!(!out.truncated);
+        let canon = std::fs::canonicalize(tmp.path()).unwrap();
+        assert_eq!(out.path, display(&canon));
+        assert_eq!(out.parent, canon.parent().map(display));
+
+        let hidden = list_host_folders(&args(tmp.path(), true)).unwrap();
+        assert_eq!(hidden.folders, [".git", "Alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn refuses_a_file_and_a_missing_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("notes.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert!(list_host_folders(&args(&file, false))
+            .unwrap_err()
+            .contains("not a folder"));
+        assert!(list_host_folders(&args(&tmp.path().join("gone"), false))
+            .unwrap_err()
+            .starts_with("Can't open"));
+    }
+
+    #[test]
+    fn a_relative_path_resolves_to_a_canonical_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("a")).unwrap();
+        let out = list_host_folders(&args(&tmp.path().join("a").join(".."), false)).unwrap();
+        assert_eq!(
+            out.path,
+            display(&std::fs::canonicalize(tmp.path()).unwrap())
+        );
+    }
+
+    #[test]
+    fn strips_the_verbatim_prefix() {
+        assert_eq!(display(Path::new(r"\\?\C:\Users")), r"C:\Users");
+        assert_eq!(display(Path::new(r"\\?\UNC\srv\share")), r"\\srv\share");
+        assert_eq!(display(Path::new("/home/x")), "/home/x");
+    }
+}

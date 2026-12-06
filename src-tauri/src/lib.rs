@@ -768,6 +768,7 @@ pub fn run() {
             chat_commands::core_run_python,
             chat_commands::core_reset_python,
             chat_commands::home_snapshot,
+            chat_commands::host_folder_list,
             shell_commands::shell_send_turn,
             shell_commands::shell_steer_turn,
             shell_commands::shell_cancel_turn,

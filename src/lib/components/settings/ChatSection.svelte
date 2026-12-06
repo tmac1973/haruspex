@@ -11,7 +11,7 @@
 		MAX_MAX_ITERATIONS,
 		type SandboxNetAccess
 	} from '#lib/stores/settings.ts';
-	import { open as openFolderDialog } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import { clampInt } from '#lib/utils/clampInt.ts';
 	import { setDefaultWorkingDir } from '#lib/stores/chat.svelte.ts';
 
@@ -28,10 +28,9 @@
 
 	async function pickDefaultWorkingDir() {
 		try {
-			const chosen = await openFolderDialog({
-				directory: true,
-				multiple: false,
-				title: 'Default working directory'
+			const chosen = await pickFolder({
+				title: 'Default working directory',
+				defaultPath: defaultWorkingDir || undefined
 			});
 			if (typeof chosen !== 'string') return;
 			defaultWorkingDir = chosen;

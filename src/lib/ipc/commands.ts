@@ -337,6 +337,7 @@ export const IPC = {
 	hardware_detect: 'hardware_detect',
 	has_any_model: 'has_any_model',
 	home_snapshot: 'home_snapshot',
+	host_folder_list: 'host_folder_list',
 	image_check: 'image_check',
 	image_clear_canvas: 'image_clear_canvas',
 	image_contact_sheet: 'image_contact_sheet',

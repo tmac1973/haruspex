@@ -23,7 +23,7 @@ The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns
 
 ## Who can connect
 
-- **Devices with a token**: only devices you add. Click **Add a device…**, give it a name (just a label for the list), choose what it may do, and click **Create link**. Open the link it shows on that computer, or scan the QR code: it works once, within 10 minutes, and the browser stays signed in. For a script, open **Token for a script** instead. Neither is shown again.
+- **Devices with a token**: only devices you add. Click **Add a device…**, give it a name, choose what it may do, and click **Create link**. Open the link it shows on that computer, or scan the QR code: it works once, within 10 minutes, and the browser stays signed in. For a script, open **Token for a script** instead. Neither is shown again.
 - **These computers**: the computers you list, by name or IP address, connect without a token. Names are looked up on your network, so a computer whose address changes keeps working; the list shows where each name points, or "not found".
 - **My whole network**: any computer on your local network connects without a token. Only for a network you trust.
 
@@ -58,7 +58,7 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 
 - Change who connects or what this computer runs: Remote control, API keys, accounts, MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
-- Open file or folder pickers.
+- Open file pickers. A folder picker lists this computer's folders instead.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
 
 ## Security notes

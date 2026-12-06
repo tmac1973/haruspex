@@ -528,6 +528,16 @@
       ]
     },
     {
+      "name": "host_folder_list",
+      "args": "HostFolderListArgs",
+      "channel": null,
+      "ret": "HostFolderListing",
+      "imports": [
+        "HostFolderListArgs",
+        "HostFolderListing"
+      ]
+    },
+    {
       "name": "shell_send_turn",
       "args": "ShellSendTurnArgs",
       "channel": null,

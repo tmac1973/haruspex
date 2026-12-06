@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { open } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import JobModelFields from '#lib/components/jobs/JobModelFields.svelte';
 	import {
 		emptyModelForm,
@@ -258,10 +258,9 @@
 
 	async function pickWorkingDir() {
 		try {
-			const selected = await open({
-				directory: true,
-				multiple: false,
-				title: 'Select working directory for this job'
+			const selected = await pickFolder({
+				title: 'Select working directory for this job',
+				defaultPath: workingDir.trim() || undefined
 			});
 			if (typeof selected === 'string') {
 				workingDir = selected;

@@ -173,3 +173,16 @@ pub fn home_snapshot(
 ) -> Result<haruspex_core::services::home::HomeDashboardSnapshot, String> {
     haruspex_core::services::home::build_home_snapshot(&core.db)
 }
+
+/// The subfolders of a host folder, for the folder picker a browser uses in
+/// place of the native dialog. Registered here too so it has a typed wrapper.
+#[tauri::command]
+pub async fn host_folder_list(
+    path: Option<String>,
+    show_hidden: Option<bool>,
+) -> Result<haruspex_core::services::HostFolderListing, String> {
+    let args = haruspex_core::services::HostFolderListArgs { path, show_hidden };
+    tauri::async_runtime::spawn_blocking(move || haruspex_core::services::list_host_folders(&args))
+        .await
+        .map_err(|e| e.to_string())?
+}

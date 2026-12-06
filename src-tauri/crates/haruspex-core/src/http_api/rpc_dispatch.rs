@@ -833,6 +833,21 @@ pub async fn handle_rpc(
                 }
             }
         }
+        // A browser has no folder dialog: its picker walks the host's folders
+        // through this. Names only, and only for an owner's device that may drive.
+        "host_folder_list" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let parsed: crate::services::HostFolderListArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            match crate::services::list_host_folders(&parsed) {
+                Ok(listing) => (StatusCode::OK, Json(json!(listing))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
+            }
+        }
         _ => {
             if is_read_only_owner_rpc(cmd.as_str()) {
                 if let Err(resp) = require_owner_read(&role) {

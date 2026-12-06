@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { open } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import { getJob, getJobs } from '#lib/stores/jobs.svelte.ts';
 	import { parseGuidedPlanningConfig } from '#lib/agent/jobs/types/guided-planning/config.ts';
@@ -51,9 +51,7 @@
 			planDirError = 'Set the job’s working directory first.';
 			return;
 		}
-		const selected = await open({
-			directory: true,
-			multiple: false,
+		const selected = await pickFolder({
 			defaultPath: workingDir.trim(),
 			title: 'Select the plan directory'
 		});

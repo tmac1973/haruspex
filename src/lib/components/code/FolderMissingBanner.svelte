@@ -5,7 +5,7 @@
 	 * or pointed at another folder. Never offers to make the folder again: an
 	 * empty folder at the old path would only hide what happened.
 	 */
-	import { open as openDialog } from '@tauri-apps/plugin-dialog';
+	import { pickFolder } from '#lib/ipc/pickFolder.svelte.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { locationLabel } from '#lib/code/sessionList.ts';
 	import { deleteSession } from '#lib/stores/code.svelte.ts';
@@ -30,9 +30,7 @@
 		try {
 			// A WSL session's Explorer pick (`\\wsl.localhost\<distro>\…`) names its distro.
 			const distro = session.wslDistro;
-			const dir = await openDialog({
-				directory: true,
-				multiple: false,
+			const dir = await pickFolder({
 				title: 'Choose folder',
 				defaultPath: distro ? wslShare(distro, '') : undefined
 			});
