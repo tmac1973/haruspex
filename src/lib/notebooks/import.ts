@@ -5,6 +5,8 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { pickBrowserFiles, uploadFile } from '#lib/ipc/upload.ts';
 import { Marked, type Token, type Tokens } from 'marked';
 import * as api from '#lib/notebooks/api.ts';
 import type { NewCard, NotebookSource } from '#lib/notebooks/api.ts';
@@ -119,16 +121,46 @@ export function baseName(path: string): string {
 	return name.replace(/\.[^.]+$/, '') || name;
 }
 
+type Sheet = { name: string; rows: string[][] };
+
+/** How to read a file to import: from a path here, or from a browser's pick. */
+interface ImportSource {
+	/** Its name, for the title and the type. */
+	name: string;
+	text(): Promise<string>;
+	sheets(): Promise<Sheet[]>;
+}
+
+function pathSource(path: string): ImportSource {
+	return {
+		name: path,
+		text: () => invoke<string>('notebook_import_text', { path }),
+		sheets: () => invoke<Sheet[]>('notebook_import_xlsx', { path })
+	};
+}
+
+/** A browser reads text itself; the desktop app reads a spreadsheet's sheets. */
+function browserSource(file: File): ImportSource {
+	return {
+		name: file.name,
+		text: () => file.text(),
+		sheets: () => uploadFile<Sheet[]>('notebook-sheets', file)
+	};
+}
+
 /** The cards a file becomes, and the notebook title it suggests. */
-export async function cardsFromFile(path: string): Promise<{ title: string; cards: NewCard[] }> {
-	const ext = path.toLowerCase().split('.').pop() ?? '';
-	const name = baseName(path);
+export function cardsFromFile(path: string): Promise<{ title: string; cards: NewCard[] }> {
+	return cardsFrom(pathSource(path));
+}
+
+async function cardsFrom(src: ImportSource): Promise<{ title: string; cards: NewCard[] }> {
+	const ext = src.name.toLowerCase().split('.').pop() ?? '';
+	const name = baseName(src.name);
 	if (ext === 'md' || ext === 'markdown' || ext === 'txt') {
-		const text = await invoke<string>('notebook_import_text', { path });
-		return cardsFromMarkdown(text, name);
+		return cardsFromMarkdown(await src.text(), name);
 	}
 	if (ext === 'csv' || ext === 'tsv') {
-		let text = await invoke<string>('notebook_import_text', { path });
+		let text = await src.text();
 		if (ext === 'tsv')
 			text = writeCsv(
 				text
@@ -151,9 +183,7 @@ export async function cardsFromFile(path: string): Promise<{ title: string; card
 		};
 	}
 	if (ext === 'xlsx' || ext === 'xls' || ext === 'ods') {
-		const sheets = await invoke<{ name: string; rows: string[][] }[]>('notebook_import_xlsx', {
-			path
-		});
+		const sheets = await src.sheets();
 		return { title: name, cards: sheets.map((s) => tableCard(s.name, s.rows)) };
 	}
 	throw new Error(`${name}.${ext} isn't a file notebooks can import.`);
@@ -171,14 +201,21 @@ const FILTERS = [
  * new notebook. Returns the notebook last imported into, or null.
  */
 export async function importFiles(notebookId: string | null): Promise<string | null> {
-	const picked = await open({ multiple: true, filters: FILTERS });
-	if (!picked) return null;
-	const paths = Array.isArray(picked) ? picked : [picked];
+	let sources: ImportSource[];
+	if (isTauriRuntime()) {
+		const picked = await open({ multiple: true, filters: FILTERS });
+		if (!picked) return null;
+		sources = (Array.isArray(picked) ? picked : [picked]).map(pathSource);
+	} else {
+		const accept = FILTERS[0].extensions.map((e) => `.${e}`).join(',');
+		sources = (await pickBrowserFiles({ multiple: true, accept })).map(browserSource);
+		if (sources.length === 0) return null;
+	}
 	let last: string | null = null;
-	for (const path of paths) {
+	for (const src of sources) {
 		try {
-			const { title, cards } = await cardsFromFile(path);
-			const source: NotebookSource = { kind: 'import', label: path.split(/[\\/]/).pop() };
+			const { title, cards } = await cardsFrom(src);
+			const source: NotebookSource = { kind: 'import', label: src.name.split(/[\\/]/).pop() };
 			const target = notebookId ?? (await api.createNotebook(title)).id;
 			for (const card of cards) await api.addCard(target, card, source);
 			last = target;

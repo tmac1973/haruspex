@@ -6,7 +6,15 @@
 	 */
 	import { open } from '@tauri-apps/plugin-dialog';
 	import * as api from '#lib/notebooks/api.ts';
-	import { fileMeta, formatSize, openFileCard, saveFileCopy } from '#lib/notebooks/files.ts';
+	import {
+		fileMeta,
+		formatSize,
+		keepFile,
+		openFileCard,
+		saveFileCopy
+	} from '#lib/notebooks/files.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { pickBrowserFiles } from '#lib/ipc/upload.ts';
 	import { getOpenBackend, saveCard } from '#lib/stores/notebooks.svelte.ts';
 	import { showToast } from '#lib/stores/toasts.svelte.ts';
 	import { errMessage } from '#lib/utils/error.ts';
@@ -52,10 +60,16 @@
 	}
 
 	async function replace() {
-		const picked = await open({ multiple: false });
-		if (!picked || Array.isArray(picked)) return;
+		let picked: string | File | null;
+		if (isTauriRuntime()) {
+			const p = await open({ multiple: false });
+			picked = typeof p === 'string' ? p : null;
+		} else {
+			picked = (await pickBrowserFiles())[0] ?? null;
+		}
+		if (!picked) return;
 		try {
-			const next = await api.storeFilePath(picked);
+			const next = await keepFile(picked);
 			await saveCard(card, { meta: JSON.stringify(next) });
 			preview = null;
 		} catch (e) {
@@ -72,7 +86,7 @@
 			<span class="size">{formatSize(file.size)}</span>
 		</div>
 		<div class="actions">
-			{#if local}
+			{#if local && isTauriRuntime()}
 				<button
 					onclick={() => void openFileCard(file)}
 					title="Open it in the app your computer uses for this type"
