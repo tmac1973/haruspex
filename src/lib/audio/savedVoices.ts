@@ -3,7 +3,7 @@
  * `generate_speech` checks a voice against them, without waiting on Rust.
  * Listed again whenever Settings → Audio or a voice tool changes them.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { SavedVoice } from '#lib/ipc/gen/SavedVoice.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 
@@ -12,7 +12,7 @@ let known: SavedVoice[] = [];
 /** List the voices again, keep the list, and return it. */
 export async function refreshSavedVoices(): Promise<SavedVoice[]> {
 	try {
-		known = await invoke<SavedVoice[]>('voices_list');
+		known = await callRpc<SavedVoice[]>('voices_list');
 	} catch (e) {
 		console.warn('Could not list the saved voices:', e);
 	}

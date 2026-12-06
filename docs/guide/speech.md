@@ -33,7 +33,7 @@ Each request makes a new take: ask again, or with another seed, for a different 
 
 Only use your own voice, or a voice you have clear permission to use. Copying someone's voice without their consent is not allowed, can be illegal, and has led to lawsuits.
 
-- **From a file:** Settings → Audio → Saved voices → **Add from file…**, name it, tick the box, and press **Add**. **Add** stays off until the box is ticked.
+- **From a file:** Settings → Audio → Saved voices → **Add from file…**, name it, tick the box, and press **Add**. **Add** stays off until the box is ticked. From a browser (see `remote-control`), the file uploads from that computer.
 - **From your footage:** ask "save my voice from ep012/raw/cam.mp4", or run `/save-my-voice`. The assistant picks 10–20 s of you speaking with no music, from the transcript's word times, and asks you to confirm it is your voice first.
 
 A clean 5–10 s of one person speaking is enough; clips under 5 s or over 30 s are refused. Haruspex transcribes what the clip says, and Settings → Audio shows the words: correcting them copies the voice more closely. Then ask "say 'this is a test' in my voice". Saved voices stay on this computer in the app's data folder; **Delete** removes one.

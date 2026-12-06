@@ -4,9 +4,11 @@
 
 pub mod clients;
 pub mod commands;
+pub mod host_rpc;
 pub mod identity;
 pub mod pairing;
 pub mod server;
+pub mod staging;
 pub mod tls;
 pub mod tls_listen;
 pub mod trust;
@@ -160,7 +162,8 @@ pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
     web_root(app)
 }
 
-/// Real media resolver backing `/api/v1/media/{images,audio,notebook-files}/{id}` on `haruspex-core::http_api`.
+/// Real media resolver backing `/api/v1/media/{images,audio,notebook-files,voices,staged}/{id}`
+/// on `haruspex-core::http_api`.
 pub struct AppCoreMedia(pub AppHandle);
 
 impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
@@ -175,6 +178,16 @@ impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
             "notebook-files" => crate::notebook_files::protocol::load(&self.0, id)
                 .ok()
                 .map(|(mime, bytes)| (bytes, mime)),
+            "voices" => crate::voices::voices_dir(&self.0)
+                .and_then(|root| crate::voices::reference_path(&root, id))
+                .ok()
+                .and_then(|path| std::fs::read(path).ok())
+                .map(|bytes| (bytes, "audio/wav".to_string())),
+            "staged" => staging::dir(&self.0)
+                .and_then(|dir| staging::path_in(&dir, id))
+                .ok()
+                .and_then(|path| std::fs::read(path).ok())
+                .map(|bytes| (bytes, staging::mime_for(id).to_string())),
             _ => None,
         }
     }
@@ -182,7 +195,8 @@ impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
 
 /// Files a browser uploads to `/api/v1/upload/{kind}` on `haruspex-core::http_api`:
 /// `notebook-file` keeps one for a picture or file card; `notebook-sheets`
-/// reads a spreadsheet's sheets for an import.
+/// reads a spreadsheet's sheets for an import; `staged` keeps one for a
+/// host command to read next (`host_rpc.rs`).
 pub struct AppUploads(pub AppHandle);
 
 impl haruspex_core::http_api::UploadResolver for AppUploads {
@@ -197,6 +211,11 @@ impl haruspex_core::http_api::UploadResolver for AppUploads {
             "notebook-file" => Some(to_json(keep_notebook_file(&self.0, name, mime, &bytes))),
             "notebook-sheets" => Some(to_json(
                 crate::notebook_files::transfer::read_sheets_from_bytes(bytes),
+            )),
+            "staged" => Some(to_json(
+                staging::dir(&self.0)
+                    .and_then(|dir| staging::put_in(&dir, name, &bytes))
+                    .map(|id| serde_json::json!({ "id": id })),
             )),
             _ => None,
         }

@@ -38,6 +38,7 @@ pub struct HttpApiState {
     pub web_interaction: WebInteractionDelegate,
     pub media: Arc<dyn MediaResolver>,
     pub uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
+    pub host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>,
     pub secure_cookies: bool,
     pub spa_dir: Option<std::path::PathBuf>,
 }
@@ -61,6 +62,7 @@ impl HttpApiState {
             web_interaction,
             media: Arc::new(EmptyMediaResolver),
             uploads: Arc::new(crate::http_api::upload::NoUploads),
+            host_rpc: Arc::new(crate::http_api::host_rpc::NoHostRpc),
             secure_cookies: false,
             spa_dir: None,
         }
@@ -91,6 +93,11 @@ impl HttpApiState {
         uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
     ) -> Self {
         self.uploads = uploads;
+        self
+    }
+
+    pub fn with_host_rpc(mut self, host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>) -> Self {
+        self.host_rpc = host_rpc;
         self
     }
 

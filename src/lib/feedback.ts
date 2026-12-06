@@ -20,6 +20,9 @@
 
 import { invoke } from '@tauri-apps/api/core';
 import { save } from '@tauri-apps/plugin-dialog';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { downloadBytes, hasSaveDialog } from '#lib/utils/download.ts';
+import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 import { getSettings, hasBraveApiKey, startableMcpServers } from '#lib/stores/settings.ts';
 import { modelFacts, serverKeyId } from '#lib/stores/savedServers.ts';
 import { getDebugLogs } from '#lib/debugLog.ts';
@@ -130,7 +133,7 @@ async function gatherMcpLogs(): Promise<McpServerLog[]> {
 	const logs = await Promise.all(
 		startableMcpServers().map(async (s) => {
 			try {
-				const raw = await invoke<string[]>('mcp_server_logs', { id: s.id });
+				const raw = await callRpc<string[]>('mcp_server_logs', { id: s.id });
 				const lines = await redactForReport(raw);
 				return { label: s.label, lines };
 			} catch {
@@ -148,7 +151,7 @@ async function gatherMcpLogs(): Promise<McpServerLog[]> {
  */
 export async function gatherDiagnostics(): Promise<Diagnostics> {
 	const [rust, debug_log, mcp_logs] = await Promise.all([
-		invoke<RustDiagnostics>('get_diagnostics'),
+		callRpc<RustDiagnostics>('get_diagnostics'),
 		redactForReport(getDebugLogs()),
 		gatherMcpLogs()
 	]);
@@ -412,9 +415,9 @@ export function buildFeedbackUrl(
  * it in the user's browser.
  */
 export async function openFeedbackIssue(): Promise<void> {
-	const diag = await gatherDiagnostics();
-	const url = buildFeedbackUrl(diag);
-	await invoke('open_url', { url });
+	const url = buildFeedbackUrl(await gatherDiagnostics());
+	if (isTauriRuntime()) await invoke('open_url', { url });
+	else await openInBrowser(url);
 }
 
 /**
@@ -469,23 +472,27 @@ function logSection(title: string, lines: string[]): string {
 /**
  * Result of an attempt to save the diagnostics bundle.
  *   - `saved`: written successfully; `path` is the destination.
+ *   - `downloaded`: in a browser, sent to its downloads as `name`.
  *   - `cancelled`: user dismissed the save dialog.
  */
-export type SaveResult = { kind: 'saved'; path: string } | { kind: 'cancelled' };
+export type SaveResult =
+	{ kind: 'saved'; path: string } | { kind: 'downloaded'; name: string } | { kind: 'cancelled' };
 
 export async function saveFullDiagnostics(): Promise<SaveResult> {
 	const diag = await gatherDiagnostics();
 	const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 	const defaultName = `haruspex-diagnostics-${stamp}.md`;
-
+	const bundle = buildFullBundle(diag);
+	if (!hasSaveDialog()) {
+		downloadBytes(bundle, defaultName, 'text/markdown');
+		return { kind: 'downloaded', name: defaultName };
+	}
 	const chosen = await save({
 		title: 'Save Haruspex diagnostics',
 		defaultPath: defaultName,
 		filters: [{ name: 'Markdown', extensions: ['md'] }]
 	});
 	if (!chosen) return { kind: 'cancelled' };
-
-	const bundle = buildFullBundle(diag);
 	await invoke('save_export_file', { path: chosen, contents: bundle });
 	return { kind: 'saved', path: chosen };
 }

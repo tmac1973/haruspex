@@ -135,6 +135,31 @@ impl haruspex_core::http_api::UploadResolver for StubUploads {
     }
 }
 
+/// Answers `host_echo` (reads) and `host_poke` (changes), as the desktop
+/// answers its own commands.
+struct StubHostRpc;
+
+impl haruspex_core::http_api::HostRpc for StubHostRpc {
+    fn access(&self, cmd: &str) -> Option<haruspex_core::http_api::HostRpcAccess> {
+        use haruspex_core::http_api::HostRpcAccess;
+        match cmd {
+            "host_echo" => Some(HostRpcAccess::Read),
+            "host_poke" => Some(HostRpcAccess::Drive),
+            _ => None,
+        }
+    }
+
+    fn call(&self, cmd: &str, args: Value) -> haruspex_core::http_api::HostRpcFuture {
+        let cmd = cmd.to_string();
+        Box::pin(async move {
+            if args.get("fail").is_some() {
+                return Err("The host said no.".to_string());
+            }
+            Ok(json!({ "cmd": cmd, "args": args }))
+        })
+    }
+}
+
 struct StubMediaResolver;
 
 impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
@@ -190,6 +215,7 @@ async fn spawn_api_node(
     let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone())
         .with_media(Arc::new(StubMediaResolver))
         .with_uploads(Arc::new(StubUploads))
+        .with_host_rpc(Arc::new(StubHostRpc))
         .with_spa_dir(spa_dir);
     let router = build_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -761,6 +787,46 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .await
         .unwrap();
     assert_eq!(up_pathy.status(), StatusCode::BAD_REQUEST);
+
+    // The host's own commands: core checks the role the host asks for, then
+    // passes the call and its arguments on.
+    let host = |tok: &'static str, cmd: &'static str, args: Value| {
+        client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .bearer_auth(tok)
+            .json(&args)
+            .send()
+    };
+    let read = host("read-only-tok", "host_echo", json!({ "id": "v1" }))
+        .await
+        .unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(
+        read.json::<Value>().await.unwrap(),
+        json!({ "cmd": "host_echo", "args": { "id": "v1" } })
+    );
+    let poke_denied = host("read-only-tok", "host_poke", json!({})).await.unwrap();
+    assert_eq!(poke_denied.status(), StatusCode::FORBIDDEN);
+    let poke_ok = host("drive-no-settings-tok", "host_poke", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(poke_ok.status(), StatusCode::OK);
+    let poke_err = host(
+        "drive-no-settings-tok",
+        "host_poke",
+        json!({ "fail": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(poke_err.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        poke_err.json::<Value>().await.unwrap()["error"],
+        "The host said no."
+    );
+    let not_host = host("drive-no-settings-tok", "host_nope", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(not_host.status(), StatusCode::NOT_FOUND);
 
     // The browser's folder picker: a device that may drive lists a folder's
     // subfolders; a read-only one may not.

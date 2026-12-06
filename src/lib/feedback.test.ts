@@ -4,16 +4,24 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
 vi.mock('@tauri-apps/plugin-dialog', () => ({ save: vi.fn() }));
+const dl = vi.hoisted(() => ({ downloadBytes: vi.fn() }));
+vi.mock('#lib/utils/download.ts', async (orig) => ({
+	...(await orig<typeof import('#lib/utils/download.ts')>()),
+	...dl
+}));
 
 import {
 	buildFeedbackUrl,
 	buildFullBundle,
 	gatherDiagnostics,
+	saveFullDiagnostics,
 	urlForReport,
 	type Diagnostics
 } from './feedback';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
+import { save } from '@tauri-apps/plugin-dialog';
 import { beginTurn, logDebug } from '#lib/debugLog.ts';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 
@@ -207,5 +215,38 @@ describe('gatherDiagnostics', () => {
 		);
 		const d = await gatherDiagnostics();
 		expect(d.mcp_logs).toEqual([{ label: 'Blender', lines: ['key=[redacted] started'] }]);
+	});
+});
+
+describe('saveFullDiagnostics in a browser', () => {
+	it('gathers through core and downloads the bundle instead of asking where', async () => {
+		__setTransportRuntimeForTest('browser');
+		const asked: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init: RequestInit) => {
+				const cmd = url.split('/').pop() ?? '';
+				asked.push(cmd);
+				const replies: Record<string, unknown> = {
+					get_diagnostics: diagnostics(),
+					mcp_server_logs: ['mcp line']
+				};
+				const body = replies[cmd] ?? JSON.parse(String(init.body)).lines;
+				return new Response(JSON.stringify(body), { status: 200 });
+			})
+		);
+		try {
+			const result = await saveFullDiagnostics();
+			expect(result.kind).toBe('downloaded');
+			expect(save).not.toHaveBeenCalled();
+			expect(asked).toContain('get_diagnostics');
+			expect(asked).toContain('feedback_redact');
+			const [text, name] = dl.downloadBytes.mock.calls[0] as [string, string];
+			expect(name).toMatch(/^haruspex-diagnostics-.*\.md$/);
+			expect(text).toContain('Haruspex 9.9.9');
+		} finally {
+			__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
 	});
 });

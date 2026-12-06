@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { inlineSecrets } from '#lib/engine/settings.ts';
 
 /**
@@ -7,5 +7,5 @@ import { inlineSecrets } from '#lib/engine/settings.ts';
  * never sees those otherwise.
  */
 export function redactForReport(lines: string[]): Promise<string[]> {
-	return invoke<string[]>('feedback_redact', { lines, inline: inlineSecrets() });
+	return callRpc<string[]>('feedback_redact', { lines, inline: inlineSecrets() });
 }

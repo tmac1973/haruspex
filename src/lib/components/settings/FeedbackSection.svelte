@@ -56,7 +56,11 @@
 				status = { kind: 'idle' };
 				return;
 			}
-			status = { kind: 'success', message: `Saved to ${result.path}` };
+			status = {
+				kind: 'success',
+				message:
+					result.kind === 'downloaded' ? `Downloaded ${result.name}` : `Saved to ${result.path}`
+			};
 		} catch (err) {
 			status = {
 				kind: 'error',
@@ -77,18 +81,14 @@
 		<button class="btn btn-primary" onclick={onSendFeedback} disabled={status.kind === 'busy'}>
 			Open feedback issue…
 		</button>
-		{#if isTauriRuntime()}
-			<button class="btn" onclick={onSaveDiagnostics} disabled={status.kind === 'busy'}>
-				Save Full Diagnostics…
-			</button>
-		{/if}
+		<button class="btn" onclick={onSaveDiagnostics} disabled={status.kind === 'busy'}>
+			Save Full Diagnostics…
+		</button>
 	</div>
-	{#if isTauriRuntime()}
-		<p class="hint">
-			If logs would help diagnose your issue, use <em>Save Full Diagnostics</em> to export the full bundle
-			(logs + lifetime search stats), then drag the file onto the GitHub issue as an attachment.
-		</p>
-	{/if}
+	<p class="hint">
+		If logs would help diagnose your issue, use <em>Save Full Diagnostics</em> to export the full bundle
+		(logs + lifetime search stats), then drag the file onto the GitHub issue as an attachment.
+	</p>
 	{#if status.kind !== 'idle'}
 		<p class="status" class:error={status.kind === 'error'}>{status.message}</p>
 	{/if}

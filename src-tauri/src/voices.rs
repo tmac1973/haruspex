@@ -39,7 +39,7 @@ pub struct SavedVoice {
     pub consented_at: i64,
 }
 
-fn voices_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn voices_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
     app.path()
         .app_data_dir()

@@ -1,0 +1,44 @@
+//! Commands the host answers for `/api/v1/rpc/{cmd}` that core doesn't own:
+//! the desktop's saved voices, notebook backups and diagnostics, which still
+//! live in the Tauri crate. The host names which commands it takes and
+//! whether each one reads or changes something; core checks the caller's
+//! role before it passes the call on.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use serde_json::Value;
+
+/// What a host command needs of the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostRpcAccess {
+    /// Reads only: an owner session with read scope.
+    Read,
+    /// Changes something: an owner session with Drive scope.
+    Drive,
+}
+
+pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
+
+/// The host's own RPC commands.
+pub trait HostRpc: Send + Sync {
+    /// `None` when the host has no command `cmd`.
+    fn access(&self, cmd: &str) -> Option<HostRpcAccess>;
+
+    /// Run `cmd`, which [`HostRpc::access`] named, with its JSON arguments.
+    fn call(&self, cmd: &str, args: Value) -> HostRpcFuture;
+}
+
+/// The default when the host answers no commands of its own.
+pub struct NoHostRpc;
+
+impl HostRpc for NoHostRpc {
+    fn access(&self, _: &str) -> Option<HostRpcAccess> {
+        None
+    }
+
+    fn call(&self, cmd: &str, _: Value) -> HostRpcFuture {
+        let msg = format!("Unknown RPC command: {cmd}");
+        Box::pin(async move { Err(msg) })
+    }
+}

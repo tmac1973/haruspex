@@ -92,7 +92,7 @@ See the `remote-control` page.
 ## Feedback
 
 - **Open feedback issue…**: a filled-in GitHub issue, API keys removed; check it first.
-- **Save Full Diagnostics…**: saves logs to attach to the issue.
+- **Save Full Diagnostics…**: saves logs to attach to the issue. From a browser, it downloads them.
 - **Let the model report problems with Haruspex's tools**: off. See the `model-feedback` page.
 
 See the `troubleshooting` page.

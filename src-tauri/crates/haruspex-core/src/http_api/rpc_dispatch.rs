@@ -849,6 +849,21 @@ pub async fn handle_rpc(
             }
         }
         _ => {
+            if let Some(access) = state.host_rpc.access(cmd.as_str()) {
+                let allowed = match access {
+                    crate::http_api::HostRpcAccess::Read => require_owner_read(&role),
+                    crate::http_api::HostRpcAccess::Drive => require_owner_drive(&role),
+                };
+                if let Err(resp) = allowed {
+                    return resp;
+                }
+                return match state.host_rpc.call(cmd.as_str(), args).await {
+                    Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+                    Err(e) => {
+                        redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response()
+                    }
+                };
+            }
             if is_read_only_owner_rpc(cmd.as_str()) {
                 if let Err(resp) = require_owner_read(&role) {
                     return resp;
