@@ -13,7 +13,9 @@
 use crate::db::*;
 use crate::db_commands::on_pool;
 use crate::memory::embedder;
+use haruspex_core::chat::ChatTurnService;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 /// Where this install caches the ONNX weights.
@@ -100,32 +102,6 @@ pub async fn memory_add(
     .await
 }
 
-/// Embed `query` and return the top-k most relevant memories.
-///
-/// One IPC round trip for embed + scan + rerank: splitting it would mean
-/// shipping a 384-float vector to the frontend and back for no purpose.
-#[tauri::command]
-pub async fn memory_search(
-    app: AppHandle,
-    state: tauri::State<'_, Database>,
-    query: String,
-    k: usize,
-    min_similarity: f32,
-) -> Result<Vec<MemoryHit>, String> {
-    let db = state.inner().clone();
-    on_pool_with_model(&app, db, move |db, dir| {
-        let vector = embed_one(&dir, &query)?;
-        db.search_memories(
-            &vector,
-            embedder::EMBEDDING_MODEL_NAME,
-            k,
-            min_similarity,
-            now_ms(),
-        )
-    })
-    .await
-}
-
 /// The closest stored memory to `content`, if any is at least `threshold`
 /// similar. The dedupe check extraction runs per candidate fact.
 #[tauri::command]
@@ -139,31 +115,6 @@ pub async fn memory_find_similar(
     on_pool_with_model(&app, db, move |db, dir| {
         let vector = embed_one(&dir, &content)?;
         db.find_similar(&vector, embedder::EMBEDDING_MODEL_NAME, threshold, now_ms())
-    })
-    .await
-}
-
-/// The `k` stored memories most like `content`, at least `min_similarity`
-/// alike: what the extraction pass's duplicate review shows the model beside
-/// a new fact. Doesn't count as the memories being used.
-#[tauri::command]
-pub async fn memory_neighbors(
-    app: AppHandle,
-    state: tauri::State<'_, Database>,
-    content: String,
-    k: usize,
-    min_similarity: f32,
-) -> Result<Vec<MemoryHit>, String> {
-    let db = state.inner().clone();
-    on_pool_with_model(&app, db, move |db, dir| {
-        let vector = embed_one(&dir, &content)?;
-        db.neighbors(
-            &vector,
-            embedder::EMBEDDING_MODEL_NAME,
-            k,
-            min_similarity,
-            now_ms(),
-        )
     })
     .await
 }
@@ -208,6 +159,27 @@ pub async fn memory_merge(
         )
     })
     .await
+}
+
+/// The user left a chat in the window: distil its new turns now rather than
+/// after core's quiet delay. Async so the pass is spawned on the runtime.
+#[tauri::command]
+pub async fn memory_extract_now(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+    conversation_id: String,
+) -> Result<(), String> {
+    service.memory_scheduler().extract_now(&conversation_id);
+    Ok(())
+}
+
+/// Memory was switched off: drop every pending extraction pass, and stop the
+/// one that is running.
+#[tauri::command]
+pub async fn memory_extract_cancel(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+) -> Result<(), String> {
+    service.memory_scheduler().cancel_all();
+    Ok(())
 }
 
 /// Record that a memory was seen again — bumps recency and use count.
@@ -285,19 +257,6 @@ pub async fn conversation_set_memory_enabled(
     let db = state.inner().clone();
     on_pool(db, move |db| {
         db.set_memory_enabled(&conversation_id, enabled)
-    })
-    .await
-}
-
-#[tauri::command]
-pub async fn conversation_set_memory_extracted_to(
-    state: tauri::State<'_, Database>,
-    conversation_id: String,
-    sort_order: i64,
-) -> Result<(), String> {
-    let db = state.inner().clone();
-    on_pool(db, move |db| {
-        db.set_memory_extracted_to(&conversation_id, sort_order)
     })
     .await
 }

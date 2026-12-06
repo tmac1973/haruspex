@@ -9,6 +9,7 @@
 
 pub mod commands;
 pub mod embedder;
+pub mod host;
 
 /// Dimensionality of BGE-small-en-v1.5, the model `embedder` loads.
 ///

@@ -36,7 +36,7 @@ To skip the question, turn off Settings → Memory → **Ask before saving somet
 
 ## Keep a chat out of memory
 
-Click the eye button in the chat box to make that chat incognito. It will not be read for memories, and nothing remembered is brought into it. A banner in the chat says "Incognito — this chat won't be remembered". Click again to undo. Chats from other devices through remote access are never remembered.
+Click the eye button in the chat box to make that chat incognito. It will not be read for memories, and nothing remembered is brought into it. A banner in the chat says "Incognito — this chat won't be remembered". Click again to undo. A guest's chats are never remembered, and guests are never given your memories (see the `guest-chat` page).
 
 ## Review, edit or delete memories
 
