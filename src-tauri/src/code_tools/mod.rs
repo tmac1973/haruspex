@@ -169,16 +169,22 @@ const POWERSHELL_EXIT: &str =
     "if (-not $global:__hx_ok) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; exit 0";
 
 /// One command in PowerShell (`exe`: pwsh or Windows PowerShell): no
-/// profile and no prompts, scripts allowed (5.1 refuses `.\build.ps1` by
-/// default), and the script passed encoded so no quote in it is mangled on
-/// its way through the Windows command line.
+/// profile and no prompts, and scripts allowed (5.1 refuses `.\build.ps1` by
+/// default).
+///
+/// The script goes in a file of its own, run with `-File`, so no quote in it
+/// is mangled on its way through the Windows command line. Not
+/// `-EncodedCommand`: Microsoft Defender reads a base64 script on a
+/// command line as malware, and once that script fetched a page and deleted
+/// a file it blocked the command and then removed the app (#1610). The file
+/// deletes itself as it starts; `-EncodedCommand` is the fallback when it
+/// can't be written.
 ///
 /// The command's output goes through `Out-Default` before the exit line.
 /// Left to the implicit one, objects (`Select-Object`, `Get-Process`) are
 /// lost: the table formatter holds the first few back to size its columns,
 /// and `exit` ends the process before it prints them.
 fn powershell_command(exe: &str, command: &str) -> tokio::process::Command {
-    use base64::Engine as _;
     let script = format!(
         "{POWERSHELL_PRELUDE}
 $global:__hx_ok = $true
@@ -188,7 +194,6 @@ $global:__hx_ok = $?
 }} | Out-Default
 {POWERSHELL_EXIT}"
     );
-    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let mut c = tokio::process::Command::new(exe);
     c.args([
         "-NoLogo",
@@ -198,11 +203,62 @@ $global:__hx_ok = $?
         "Bypass",
         "-OutputFormat",
         "Text",
-        "-EncodedCommand",
-    ])
-    .arg(base64::engine::general_purpose::STANDARD.encode(utf16));
+    ]);
+    match write_powershell_script(&script) {
+        Ok(path) => {
+            c.arg("-File").arg(path);
+        }
+        Err(e) => {
+            log::warn!(
+                "[run_command] couldn't write the PowerShell script, so it is passed encoded: {e}"
+            );
+            use base64::Engine as _;
+            let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            c.arg("-EncodedCommand")
+                .arg(base64::engine::general_purpose::STANDARD.encode(utf16));
+        }
+    }
     with_media_shims(&mut c);
     c
+}
+
+/// Where the scripts `powershell_command` runs are written.
+fn powershell_script_dir() -> PathBuf {
+    std::env::temp_dir().join("haruspex-ps")
+}
+
+/// How old a script left behind (its command never started) is swept.
+const STALE_SCRIPT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Write `script` to a `.ps1` file of its own, which removes itself as it
+/// starts (PowerShell has read it whole by then), and return its path. UTF-8
+/// with a byte-order mark: Windows PowerShell 5.1 reads a file without one
+/// as the system's ANSI code page. Scripts an earlier command left (one that
+/// never started) are swept here.
+fn write_powershell_script(script: &str) -> std::io::Result<PathBuf> {
+    let dir = powershell_script_dir();
+    std::fs::create_dir_all(&dir)?;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let stale = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > STALE_SCRIPT);
+            if stale {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let path = dir.join(format!("{}.ps1", uuid::Uuid::new_v4()));
+    let text = format!(
+        "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\n{script}"
+    );
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(text.as_bytes());
+    std::fs::write(&path, bytes)?;
+    Ok(path)
 }
 
 /// Build the one-shot command. A `shell` (Windows: the Code session's distro,
@@ -447,7 +503,7 @@ pub async fn code_powershell(use_store: bool) -> Option<crate::shell::catalog::A
 }
 
 /// A command's stderr as text. Windows PowerShell 5.1, started with
-/// `-EncodedCommand` and a redirected stderr, writes its errors there as
+/// `-EncodedCommand` (the fallback) and a redirected stderr, writes its errors there as
 /// CLIXML (`#< CLIXML` then `<Objs>…<S S="Error">line_x000D__x000A_</S>…`)
 /// whatever `-OutputFormat` says; that block becomes its text. Anything a
 /// native program wrote around it is kept.
@@ -856,6 +912,31 @@ Linux
         }
     }
 
+    #[test]
+    fn a_powershell_command_runs_its_script_from_a_file_not_the_command_line() {
+        let c = powershell_command("pwsh", "Write-Output 'ok ✓'");
+        let args: Vec<String> = c
+            .as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|a| a == "-EncodedCommand"), "{args:?}");
+        let at = args.iter().position(|a| a == "-File").expect("-File");
+        let path = PathBuf::from(&args[at + 1]);
+        assert!(path.starts_with(powershell_script_dir()));
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(
+            &bytes[..3],
+            &[0xEF, 0xBB, 0xBF],
+            "UTF-8 with a BOM, for 5.1"
+        );
+        let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
+        assert!(text.starts_with("Remove-Item -LiteralPath $PSCommandPath"));
+        assert!(text.contains("Write-Output 'ok ✓'"));
+        assert!(text.contains("$global:__hx_ok = $?"));
+        let _ = std::fs::remove_file(path);
+    }
+
     /// Commands in a Windows folder: PowerShell in a Job object.
     #[cfg(windows)]
     mod powershell_runs {
@@ -921,6 +1002,20 @@ Linux
             let res = run("Write-Error 'it broke'", 30, "p-error-text", None).await;
             assert!(res.stderr.contains("it broke"), "{res:?}");
             assert!(!res.stderr.contains("CLIXML"), "{res:?}");
+        }
+
+        #[tokio::test]
+        async fn the_script_file_is_gone_once_the_command_has_run() {
+            let mut c = powershell_command("powershell.exe", "Write-Output done");
+            let path = {
+                let args: Vec<_> = c.as_std().get_args().collect();
+                let at = args.iter().position(|a| *a == "-File").expect("-File");
+                PathBuf::from(args[at + 1])
+            };
+            assert!(path.exists());
+            let out = c.output().await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "done");
+            assert!(!path.exists(), "{} was left behind", path.display());
         }
 
         #[tokio::test]
