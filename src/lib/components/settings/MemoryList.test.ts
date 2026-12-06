@@ -6,7 +6,10 @@ import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
 vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
-vi.mock('#lib/stores/memory.svelte.ts', () => ({ refreshMemoryCount: vi.fn() }));
+vi.mock('#lib/stores/memory.svelte.ts', () => ({
+	refreshMemoryCount: vi.fn(),
+	getMemoryRevision: () => 0
+}));
 
 import MemoryList from './MemoryList.svelte';
 

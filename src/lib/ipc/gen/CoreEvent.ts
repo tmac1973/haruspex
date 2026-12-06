@@ -4,7 +4,12 @@ import type { ChecklistEntry } from "./ChecklistEntry";
 /**
  * Every event published onto [`super::EventBus`], serialized with a `"type"` tag.
  */
-export type CoreEvent = { "type": "tokenDelta", session_id: string, turn_id: string, delta: string, provisional: boolean, } | { "type": "reasoningDelta", session_id: string, turn_id: string, delta: string, } | { "type": "toolRoundStart", session_id: string, turn_id: string, round: number, } | { "type": "toolStep", session_id: string, turn_id: string, step_id: string, tool_name: string, status: string, label?: string | null, detail?: string | null, images?: Array<string> | null, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "turnError", session_id: string, turn_id: string, message: string, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, } | { "type": "contextManaged", session_id: string, kind: string, detail: string, } | { "type": "jobProgress", job_id: number, run_id: number, status: string, detail?: string | null, 
+export type CoreEvent = { "type": "tokenDelta", session_id: string, turn_id: string, delta: string, provisional: boolean, } | { "type": "reasoningDelta", session_id: string, turn_id: string, delta: string, } | { "type": "toolRoundStart", session_id: string, turn_id: string, round: number, } | { "type": "toolStep", session_id: string, turn_id: string, step_id: string, tool_name: string, status: string, label?: string | null, detail?: string | null, images?: Array<string> | null, 
+/**
+ * What the step shows beyond its label: the memories a
+ * `memory_recall` step lists (`{"memories": [...]}`).
+ */
+args?: unknown, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "turnError", session_id: string, turn_id: string, message: string, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, } | { "type": "contextManaged", session_id: string, kind: string, detail: string, } | { "type": "jobProgress", job_id: number, run_id: number, status: string, detail?: string | null, 
 /**
  * The running step's live checklist (the coding loop's items).
  */
@@ -12,4 +17,4 @@ checklist?: Array<ChecklistEntry>, } | { "type": "notebookChanged", notebook_id:
 /**
  * The cards added or changed; empty when that isn't known.
  */
-card_ids: Array<string>, } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };
+card_ids: Array<string>, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };

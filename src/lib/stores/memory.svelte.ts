@@ -32,9 +32,11 @@ interface MemoryState {
 	status: ModelStatus;
 	error: string | null;
 	count: number;
+	/** Bumped each time core says the store changed. */
+	revision: number;
 }
 
-const state = $state<MemoryState>({ status: 'unknown', error: null, count: 0 });
+const state = $state<MemoryState>({ status: 'unknown', error: null, count: 0, revision: 0 });
 
 export function getModelStatus(): ModelStatus {
 	return state.status;
@@ -46,6 +48,24 @@ export function getModelError(): string | null {
 
 export function getMemoryCount(): number {
 	return state.count;
+}
+
+/**
+ * Changes each time core saves, rewrites or removes memories on its own (an
+ * extraction pass, `remember_this`). A view that lists them reads it to know
+ * when to load again.
+ */
+export function getMemoryRevision(): number {
+	return state.revision;
+}
+
+/**
+ * Core saved, rewrote or removed memories (its `memoryChanged` event,
+ * followed in `memoryWatch.ts`): the count reads the store again.
+ */
+export function noteMemoryChanged(): void {
+	state.revision += 1;
+	void refreshMemoryCount();
 }
 
 /**
@@ -179,4 +199,5 @@ export function __resetMemoryStateForTests(): void {
 	state.status = 'unknown';
 	state.error = null;
 	state.count = 0;
+	state.revision = 0;
 }

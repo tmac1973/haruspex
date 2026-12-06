@@ -258,6 +258,7 @@ pub async fn execute_tool_batch(
                     label: Some(label),
                     detail: None,
                     images: None,
+                    args: None,
                 });
                 match gate_call(config, registry, exec_ctx, &tool_name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
@@ -282,6 +283,7 @@ pub async fn execute_tool_batch(
                 label: Some(label),
                 detail: None,
                 images: None,
+                args: None,
             });
             let args = Value::Object(call.arguments.clone());
             let out = if call.name == LOAD_TOOLS_NAME {
@@ -383,6 +385,7 @@ pub async fn execute_tool_batch(
             label: Some(label.clone()),
             detail: Some(detail_redacted.clone()),
             images: step_images,
+            args: None,
         });
         state.tool_steps.push(PersistedToolStep {
             id: call.id.clone(),

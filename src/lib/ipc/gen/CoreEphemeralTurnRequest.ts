@@ -4,4 +4,8 @@
  * Request for a one-shot non-persisted core LLM turn (draft replies, memory
  * dedupe/tidy, Code session title generation).
  */
-export type CoreEphemeralTurnRequest = { systemPrompt: string, userMessage: string, maxTokens?: number | null, thinkingEnabled?: boolean | null, maxIterations?: number | null, forceFinalTool?: string | null, overrideTools?: Array<Record<string, unknown>> | null, };
+export type CoreEphemeralTurnRequest = { systemPrompt: string, userMessage: string, maxTokens?: number | null, thinkingEnabled?: boolean | null, maxIterations?: number | null, forceFinalTool?: string | null, overrideTools?: Array<Record<string, unknown>> | null, 
+/**
+ * A name the caller picks, so `cancel_ephemeral` can stop this turn.
+ */
+requestId?: string | null, };

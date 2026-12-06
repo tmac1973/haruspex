@@ -3,6 +3,7 @@
  * one message, streamed into an editable box, and the user sends it only
  * through the Review email dialog. Nothing here sends.
  */
+import type { CoreEphemeralTurnRequest } from '#lib/ipc/gen/CoreEphemeralTurnRequest.ts';
 import type { ReplyContext } from '#lib/ipc/gen/ReplyContext.ts';
 import type { EmailAccount } from '#lib/stores/settings.ts';
 import type { EmailDraft } from '#lib/stores/emailReview.svelte.ts';
@@ -49,18 +50,15 @@ async function writeDraft(opts: DraftReplyOptions): Promise<EmailDraft> {
 		{ account: opts.account, messageId: opts.messageId },
 		opts.signal
 	);
-	const finalText = await rpc
-		.core_ephemeral_turn({
-			req: {
-				systemPrompt: SYSTEM_PROMPT,
-				userMessage: draftPrompt(reply, opts.instruction),
-				thinkingEnabled: false
-			}
-		})
-		.then((r) => {
-			opts.onDelta(r.finalText);
-			return r.finalText;
-		});
+	const finalText = await runCancellable(
+		{
+			systemPrompt: SYSTEM_PROMPT,
+			userMessage: draftPrompt(reply, opts.instruction),
+			thinkingEnabled: false
+		},
+		opts.signal
+	);
+	opts.onDelta(finalText);
 	return {
 		accountId: opts.account.id,
 		to: reply.to,
@@ -71,4 +69,33 @@ async function writeDraft(opts: DraftReplyOptions): Promise<EmailDraft> {
 		inReplyTo: reply.inReplyTo || undefined,
 		references: reply.references
 	};
+}
+
+/**
+ * Run the one-shot turn under an id, so Stop can end it in core. Rejects at
+ * once on Stop, without waiting for core to wind the turn down.
+ */
+async function runCancellable(
+	req: Omit<CoreEphemeralTurnRequest, 'requestId'>,
+	signal: AbortSignal
+): Promise<string> {
+	signal.throwIfAborted();
+	const requestId = `draft-reply-${crypto.randomUUID()}`;
+	let onAbort = () => {};
+	const stopped = new Promise<never>((_, reject) => {
+		onAbort = () => {
+			void rpc.core_ephemeral_cancel({ requestId }).catch(() => false);
+			reject(signal.reason);
+		};
+	});
+	signal.addEventListener('abort', onAbort, { once: true });
+	const turn = rpc.core_ephemeral_turn({ req: { ...req, requestId } });
+	// After a Stop, core's "Cancelled" has no one waiting for it.
+	void turn.catch(() => {});
+	try {
+		const res = await Promise.race([turn, stopped]);
+		return res.finalText;
+	} finally {
+		signal.removeEventListener('abort', onAbort);
+	}
 }

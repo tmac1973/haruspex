@@ -44,6 +44,7 @@
 	} from '#lib/stores/logViewer.svelte.ts';
 	import { initChatStore } from '#lib/stores/chat.svelte.ts';
 	import { initMemory } from '#lib/stores/memory.svelte.ts';
+	import { watchCoreMemoryChanges } from '#lib/stores/memoryWatch.ts';
 	import { migrateEmailSecrets } from '#lib/stores/emailSecrets.ts';
 	import { migrateDavSecrets } from '#lib/stores/davSecrets.ts';
 	import { migrateBraveApiKey } from '#lib/stores/searchSecrets.ts';
@@ -228,6 +229,8 @@
 	});
 	// Memory does nothing until it knows the embedding model is on disk.
 	onMount(() => void initMemory());
+	// A count shown anywhere follows the memories core saves on its own.
+	onMount(() => watchCoreMemoryChanges());
 	// Background tasks report progress and their end as events; every window
 	// listens, and the one holding the conversation or session that started a
 	// task tells it.

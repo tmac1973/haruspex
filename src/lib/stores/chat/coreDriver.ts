@@ -14,32 +14,11 @@ import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
 import { CoreTurnStream, type CoreRoundText } from '#lib/stores/chat/coreStream.ts';
+import { takeExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
 import {
 	registerCoreEventListener,
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
-
-type StepArtifacts = NonNullable<SearchStep['artifacts']>;
-const pendingExternalArtifacts = new Map<string, StepArtifacts[]>();
-
-/**
- * Stash rich artifacts (e.g. background TaskCard progress meters from
- * `generate_video` / `generate_image` / `generate_music`) produced by Desktop
- * WebView external tools so `applyCoreToolStep` renders them inline.
- */
-export function recordExternalStepArtifacts(toolName: string, artifacts: StepArtifacts): void {
-	const queue = pendingExternalArtifacts.get(toolName) ?? [];
-	queue.push(artifacts);
-	pendingExternalArtifacts.set(toolName, queue);
-}
-
-function takeExternalStepArtifacts(toolName: string): StepArtifacts | undefined {
-	const queue = pendingExternalArtifacts.get(toolName);
-	if (!queue || queue.length === 0) return undefined;
-	const next = queue.shift();
-	if (queue.length === 0) pendingExternalArtifacts.delete(toolName);
-	return next;
-}
 
 export interface CoreTurnState {
 	busy: boolean;
@@ -232,6 +211,8 @@ export interface CoreToolStepUpdate {
 	label: string | null;
 	detail: string | null;
 	images?: string[] | null;
+	/** What the step shows beyond its label (a recall step's memories). */
+	args?: Record<string, unknown> | null;
 }
 
 function mimeFromDataUrl(dataUrl: string): string {
@@ -271,6 +252,7 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 		query: coreStepLabel(step),
 		status: isRunning ? 'running' : 'done',
 		...(isRunning || !step.detail ? {} : { result: step.detail }),
+		...(step.args ? { args: step.args } : {}),
 		...(artifacts ? { artifacts } : {})
 	};
 	return idx >= 0 ? steps.map((x, i) => (i === idx ? { ...x, ...next } : x)) : [...steps, next];
@@ -325,7 +307,8 @@ function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): 
 		status: event.status,
 		label: event.label ?? null,
 		detail: event.detail ?? null,
-		images: event.images ?? null
+		images: event.images ?? null,
+		args: (event.args as Record<string, unknown> | null | undefined) ?? null
 	};
 }
 

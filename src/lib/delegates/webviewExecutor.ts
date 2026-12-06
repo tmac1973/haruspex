@@ -21,7 +21,7 @@ import { hostedTurnContext, type HostedTurnContext } from '#lib/delegates/hosted
 import { getWorkingDirFor } from '#lib/stores/session.svelte.ts';
 import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
-import { recordExternalStepArtifacts } from '#lib/stores/chat/coreDriver.ts';
+import { recordExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**

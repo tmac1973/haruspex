@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnService};
 use haruspex_core::db::Database;
+use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
@@ -298,6 +299,17 @@ async fn wait_until(mut done: impl FnMut() -> bool, what: &str) {
     panic!("timed out waiting for {what}");
 }
 
+/// How many `memoryChanged` events are waiting on `rx`, draining it.
+fn memory_changes(rx: &mut haruspex_core::events::EventReceiver) -> usize {
+    let mut n = 0;
+    while let Some(ev) = rx.try_recv() {
+        if matches!(ev.event, CoreEvent::MemoryChanged {}) {
+            n += 1;
+        }
+    }
+    n
+}
+
 fn recall_embedder() -> Arc<TableEmbedder> {
     TableEmbedder::new(vec![
         // Stored memories.
@@ -322,11 +334,38 @@ async fn recall_puts_only_similar_memories_in_the_latest_user_message() {
         "extracted",
     );
     store(&f.db, &embedder, "Owns a cat.", "explicit");
+    let mut rx = f.core.events.subscribe();
 
     f.svc
         .send_turn(chat_request("conv-r", "Make me a chart"), None, None)
         .unwrap();
     wait_for_answers(&f.db, "conv-r", 1).await;
+
+    // The step is sent while the answer streams, before its first token.
+    let mut live_step = None;
+    let mut tokens_before = 0;
+    while let Some(ev) = rx.try_recv() {
+        match ev.event {
+            CoreEvent::ToolStep {
+                session_id,
+                tool_name,
+                status,
+                label,
+                args,
+                ..
+            } if tool_name == "memory_recall" => {
+                assert_eq!(session_id, "conv-r");
+                live_step = Some((status, label, args));
+            }
+            CoreEvent::TokenDelta { .. } if live_step.is_none() => tokens_before += 1,
+            _ => {}
+        }
+    }
+    let (status, label, args) = live_step.expect("a live memory_recall step");
+    assert_eq!(tokens_before, 0);
+    assert_eq!(status, "done");
+    assert_eq!(label.as_deref(), Some("2 memories recalled"));
+    assert_eq!(args.unwrap()["memories"].as_array().unwrap().len(), 2);
 
     let body = recorded.lock().unwrap()[0].clone();
     let user = last_user_text(&body);
@@ -509,6 +548,7 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
     )
     .unwrap();
 
+    let mut rx = f.core.events.subscribe();
     let result = extract_memories(
         &f.core,
         descriptor(base_url, 32_768),
@@ -525,6 +565,8 @@ async fn extraction_stores_new_facts_touches_repeats_and_applies_the_review() {
             skipped: None
         }
     );
+    // One event for the pass, so a shown count reads the store again.
+    assert_eq!(memory_changes(&mut rx), 1);
 
     // The transcript held the conversation, not the tool's text.
     let extraction_request = recorded.lock().unwrap()[0].clone();
@@ -675,7 +717,9 @@ async fn extraction_skips_incognito_short_and_inactive_conversations() {
         &json!({ "memoryEnabled": true }),
     )
     .unwrap();
+    let mut rx = f.core.events.subscribe();
     assert_eq!(run("conv-ok").await, ExtractionResult::default());
+    assert_eq!(memory_changes(&mut rx), 0, "nothing stored, nothing to say");
     assert_eq!(
         f.db.get_memory_cursor("conv-ok")
             .unwrap()
@@ -784,6 +828,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
     .await;
     let embedder = extraction_embedder();
     let f = fixture(base_url, 32_768, Some(embedder.clone()));
+    let mut rx = f.core.events.subscribe();
 
     let before = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -811,6 +856,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
             .unwrap()
             .unwrap();
     assert_eq!(found.memory.id, all[0].id);
+    assert_eq!(memory_changes(&mut rx), 1);
 
     // The same fact again bumps it instead of adding another.
     f.svc
@@ -834,6 +880,7 @@ async fn remember_this_stores_a_vector_and_does_not_repeat_itself() {
         })
         .unwrap();
     assert!(tool_result.contains("Already remembered"), "{tool_result}");
+    assert_eq!(memory_changes(&mut rx), 0, "a repeat adds nothing");
 }
 
 #[tokio::test]

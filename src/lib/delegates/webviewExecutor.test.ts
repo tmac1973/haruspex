@@ -34,7 +34,7 @@ vi.mock('#lib/delegates/approvalRouter.ts', () => ({
 	routeCoreFileConflict: vi.fn(),
 	routeCoreReviewEditor: vi.fn()
 }));
-vi.mock('#lib/stores/chat/coreDriver.ts', () => ({ recordExternalStepArtifacts: vi.fn() }));
+vi.mock('#lib/stores/chat/coreStepArtifacts.ts', () => ({ recordExternalStepArtifacts: vi.fn() }));
 vi.mock('#lib/stores/session.svelte.ts', () => ({ getWorkingDirFor: () => '/chat-folder' }));
 vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
 	askUserQuestion: mocks.askUserQuestion

@@ -29,10 +29,12 @@ import {
 	enableMemory,
 	fetchModelForDefault,
 	getMemoryCount,
+	getMemoryRevision,
 	getModelError,
 	getModelStatus,
 	initMemory,
 	memoryActive,
+	noteMemoryChanged,
 	refreshMemoryCount,
 	refreshModelStatus
 } from './memory.svelte';
@@ -91,6 +93,16 @@ describe('startup', () => {
 		expect(getModelStatus()).toBe('absent');
 		expect(invoke).toHaveBeenCalledTimes(1);
 		expect(invoke).toHaveBeenCalledWith('memory_model_present');
+	});
+});
+
+describe('memories core saves on its own', () => {
+	it('reads the count again and bumps the revision', async () => {
+		vi.mocked(invoke).mockResolvedValueOnce(7);
+		noteMemoryChanged();
+		await vi.waitFor(() => expect(getMemoryCount()).toBe(7));
+		expect(invoke).toHaveBeenCalledWith('memory_count');
+		expect(getMemoryRevision()).toBe(1);
 	});
 });
 
