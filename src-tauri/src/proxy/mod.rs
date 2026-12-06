@@ -254,10 +254,16 @@ pub async fn proxy_search(
 /// not launch anything — the browser starts on the first browser-mode search
 /// and quits after an idle period.
 pub fn browser_session() -> BrowserSessionHandle {
-    // Collect profiles a previous run's crash left behind. Nothing else ever
-    // will, and each is hundreds of megabytes.
-    browser::process::sweep_stale_profiles();
-    std::sync::Arc::new(browser::search::BrowserSession::new())
+    // Collect browsers and profiles a previous run left behind. Nothing else
+    // ever will, and each is hundreds of megabytes. Off the startup path: it
+    // reads every process's command line.
+    std::thread::spawn(|| {
+        browser::process::sweep_orphaned_browsers();
+        browser::process::sweep_stale_profiles();
+    });
+    let session = std::sync::Arc::new(browser::search::BrowserSession::new());
+    browser::search::close_when_idle(&session);
+    session
 }
 
 /// Shared browser handle. Re-exported so the app's exit handler can stop the

@@ -476,6 +476,16 @@ impl InferenceQueue {
         removed || had_reservation
     }
 
+    /// A guard that releases `req_id` when it drops, so a caller that panics
+    /// or whose task is aborted still frees its slot. Take it right after
+    /// `enqueue_with`: it covers the wait for the slot too.
+    pub fn hold(&self, req_id: String) -> SlotGuard<'_> {
+        SlotGuard {
+            queue: self,
+            req_id,
+        }
+    }
+
     /// Shared removal core for `cancel` / `release`: drop the first ticket
     /// matching `pred` (ids are unique, so there is at most one), drop its
     /// sender (if it was still waiting, its receiver errors → "cancelled"),
@@ -573,6 +583,20 @@ impl InferenceQueue {
     }
 }
 
+/// Releases its ticket on drop (see [`InferenceQueue::hold`]). Core has no
+/// lease sweeper, so without it a panicked or aborted model call held its
+/// slot until the app restarted.
+pub struct SlotGuard<'a> {
+    queue: &'a InferenceQueue,
+    req_id: String,
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        self.queue.release_with(&self.req_id, false);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -616,6 +640,34 @@ mod tests {
         assert!(admitted(&mut rx));
         assert_eq!(q.snapshot().len(), 1);
         assert_eq!(q.snapshot()[0].state, "running");
+    }
+
+    #[test]
+    fn a_held_slot_is_freed_when_its_holder_panics() {
+        let q = InferenceQueue::new();
+        let mut a = enqueue_local(&q, "a", json!("chat"));
+        let mut b = enqueue_local(&q, "b", json!("chat"));
+        assert!(admitted(&mut a));
+        let held = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _slot = q.hold("a".into());
+            panic!("model call panicked");
+        }));
+        assert!(held.is_err());
+        assert!(admitted(&mut b));
+        assert_eq!(q.snapshot().len(), 1);
+    }
+
+    #[test]
+    fn a_waiting_ticket_is_withdrawn_when_its_guard_drops() {
+        let q = InferenceQueue::new();
+        let mut a = enqueue_local(&q, "a", json!("chat"));
+        let mut b = enqueue_local(&q, "b", json!("chat"));
+        assert!(admitted(&mut a));
+        drop(q.hold("b".into()));
+        assert!(cancelled(&mut b));
+        assert_eq!(q.snapshot().len(), 1);
+        drop(q.hold("a".into()));
+        assert!(q.snapshot().is_empty());
     }
 
     #[test]

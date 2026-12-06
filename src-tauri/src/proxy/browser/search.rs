@@ -292,6 +292,26 @@ impl BrowserSession {
         (outcome, started.elapsed())
     }
 
+    /// Close the browser if it has sat idle past [`IDLE_SHUTDOWN`]. Returns
+    /// whether it did.
+    async fn close_if_idle(&self, idle_for: Duration) -> bool {
+        let to_close = {
+            let mut slots = self.slots.lock().await;
+            if !slots
+                .current
+                .as_ref()
+                .is_some_and(|w| w.in_flight == 0 && w.last_used.elapsed() > idle_for)
+            {
+                return false;
+            }
+            info!("browser search: closing the idle browser");
+            slots.retire_current();
+            slots.take_closable()
+        };
+        close_all(to_close).await;
+        true
+    }
+
     /// Release the browser (app shutdown, or the user turning the mode off).
     pub(crate) async fn shutdown(&self) {
         let all = {
@@ -458,6 +478,24 @@ pub(crate) async fn search_via_browser(
 /// Shared handle so the Tauri layer can own one session for the app's life.
 pub(crate) type BrowserSessionHandle = Arc<BrowserSession>;
 
+/// Close the session's browser once it has been idle for [`IDLE_SHUTDOWN`].
+/// Without this the idle check ran only when the next search came, so a
+/// browser used once stayed up, holding about a gigabyte, until then. Ends
+/// when the session is dropped.
+pub(crate) fn close_when_idle(session: &BrowserSessionHandle) {
+    let session = Arc::downgrade(session);
+    tauri::async_runtime::spawn(async move {
+        let mut tick = tokio::time::interval(IDLE_SHUTDOWN / 4);
+        loop {
+            tick.tick().await;
+            let Some(session) = session.upgrade() else {
+                return;
+            };
+            session.close_if_idle(IDLE_SHUTDOWN).await;
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,6 +660,24 @@ mod integration {
         }
     }
 
+    /// The idle timer closes a browser nothing is using, and leaves a fresh
+    /// one alone.
+    #[tokio::test]
+    #[ignore]
+    async fn an_idle_browser_is_closed_without_waiting_for_a_search() {
+        let browser = detect::detect(None).expect("a browser must be installed");
+        let session = BrowserSession::new();
+        assert!(!session.close_if_idle(Duration::ZERO).await, "none running");
+        let (outcome, _) = session
+            .render(&browser, &[], "data:text/html,<p>hi</p>", &|_: &str| true)
+            .await;
+        outcome.expect("render");
+        assert!(!session.close_if_idle(Duration::from_secs(600)).await);
+        assert!(session.close_if_idle(Duration::ZERO).await);
+        let slots = session.slots.lock().await;
+        assert!(slots.current.is_none() && slots.retired.is_empty());
+    }
+
     /// A page that loads and never shows results counts as empty after
     /// the settle grace, not after the whole render timeout.
     #[tokio::test]
@@ -752,9 +808,14 @@ mod integration {
             .expect("temp dir readable")
             .flatten()
             .filter(|e| {
-                e.file_name()
-                    .to_str()
-                    .is_some_and(|n| n.starts_with(super::super::process::PROFILE_PREFIX))
+                // Only this test's: another running app, or an orphan, has
+                // its own.
+                let mine = format!(
+                    "{}{}-",
+                    super::super::process::PROFILE_PREFIX,
+                    std::process::id()
+                );
+                e.file_name().to_str().is_some_and(|n| n.starts_with(&mine))
             })
             .collect();
         assert!(

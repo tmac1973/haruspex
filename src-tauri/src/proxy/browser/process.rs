@@ -6,6 +6,7 @@
 //! like a site that returned nothing.
 
 use super::detect::DetectedBrowser;
+use crate::orphans::Owner;
 use crate::proxy::bypass::{parse_bypass_list, BypassEntry};
 use crate::proxy::ProxyConfig;
 use log::{info, warn};
@@ -168,12 +169,9 @@ impl BrowserProcess {
     }
 
     fn spawn(browser: &DetectedBrowser, args: &[String]) -> Result<Self, String> {
-        let profile_dir = std::env::temp_dir().join(format!(
-            "{PROFILE_PREFIX}{}",
-            std::process::id()
-                .wrapping_mul(2_654_435_761)
-                .wrapping_add(Instant::now().elapsed().subsec_nanos())
-                .wrapping_add(PROFILE_COUNTER.fetch_add(1, Ordering::Relaxed))
+        let profile_dir = std::env::temp_dir().join(profile_name(
+            crate::orphans::this_app(),
+            PROFILE_COUNTER.fetch_add(1, Ordering::Relaxed),
         ));
         std::fs::create_dir_all(&profile_dir)
             .map_err(|e| format!("could not create browser profile dir: {e}"))?;
@@ -348,6 +346,139 @@ fn remove_profile_with_retry(dir: &std::path::Path) {
     }
 }
 
+/// The profile folder's name: the app that owns the browser (its pid and
+/// start time), then a counter. The owner is how a later start tells an
+/// orphan from another running app's browser; see [`sweep_orphaned_browsers`].
+fn profile_name(owner: Option<Owner>, n: u32) -> String {
+    let Owner { pid, started } = owner.unwrap_or(Owner {
+        pid: std::process::id(),
+        started: 0,
+    });
+    format!("{PROFILE_PREFIX}{pid}-{started}-{n}")
+}
+
+/// The app that owns a profile, read back from [`profile_name`]. `None` for
+/// a name in the older form, which carried no owner, or one whose owner's
+/// start time was unknown.
+fn profile_owner(name: &str) -> Option<Owner> {
+    let mut parts = name.strip_prefix(PROFILE_PREFIX)?.split('-');
+    let pid = parts.next()?.parse().ok()?;
+    let started = parts.next()?.parse().ok().filter(|&s| s != 0)?;
+    parts.next()?.parse::<u32>().ok()?;
+    parts.next().is_none().then_some(Owner { pid, started })
+}
+
+/// The search profile a browser process runs on, from its command line.
+///
+/// Searched for inside each argument, not matched as one: Chromium rewrites
+/// its process title on Linux, so `/proc` shows the whole command line as a
+/// single argument with spaces between the parts. The value runs to the next
+/// ` --`, so a temp folder with a space in it (Windows) still reads whole.
+fn profile_of(cmd: &[String]) -> Option<String> {
+    const FLAG: &str = "--user-data-dir=";
+    cmd.iter().find_map(|arg| {
+        arg.match_indices(FLAG).find_map(|(at, _)| {
+            let value = arg[at + FLAG.len()..].split(" --").next()?;
+            let value = value.trim().trim_matches('"');
+            // Either separator: a Windows path read on any platform.
+            let name = value.rsplit(['/', '\\']).next()?;
+            name.starts_with(PROFILE_PREFIX).then(|| name.to_string())
+        })
+    })
+}
+
+/// Whether a search browser on `profile` was left behind by an app that has
+/// gone. A profile that names its owner is an orphan when that app is not
+/// running. One in the older form names none, so its processes' parents
+/// decide: a browser with a Haruspex parent is a live app's, one whose
+/// browser process was left to init or a user subreaper is an orphan.
+fn is_orphan(
+    profile: &str,
+    owner_alive: impl Fn(&Owner) -> bool,
+    parent_is_haruspex: bool,
+) -> bool {
+    match profile_owner(profile) {
+        Some(owner) => Some(owner) != crate::orphans::this_app() && !owner_alive(&owner),
+        None => !parent_is_haruspex,
+    }
+}
+
+/// Kill search browsers that an app which has since gone left running, and
+/// remove their profiles. Ctrl-C on `tauri dev`, a crash or a SIGKILL never
+/// runs [`BrowserProcess::close`], and each one left behind holds hundreds of
+/// MB until the machine reboots. Run once at startup, before this app
+/// launches a browser of its own.
+///
+/// Matches on the profile folder in the command line, never on the program:
+/// the user's own Chrome is never a candidate.
+pub(crate) fn sweep_orphaned_browsers() {
+    let Ok(mut sys) = sysinfo::System::new() else {
+        return;
+    };
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+    );
+    let orphans = orphaned_browsers(&sys);
+    let mut killed = 0;
+    for (_, pids) in &orphans {
+        killed += pids
+            .iter()
+            .filter(|pid| sys.process(**pid).is_some_and(|p| p.kill()))
+            .count();
+    }
+    if killed > 0 {
+        info!(
+            "browser search: killed {killed} process(es) of {} orphaned browser(s)",
+            orphans.len()
+        );
+    }
+    let profiles = orphans.into_iter().map(|(profile, _)| profile);
+    for profile in profiles {
+        remove_profile_with_retry(&std::env::temp_dir().join(profile));
+    }
+}
+
+/// The search browsers an app that has gone left running: each profile and
+/// its processes.
+fn orphaned_browsers(sys: &sysinfo::System) -> Vec<(String, Vec<sysinfo::Pid>)> {
+    // Grouped by profile: a browser's zygotes and renderers carry its
+    // profile too, and their parent is the browser, not the app. A profile is
+    // live when any of its processes has a Haruspex parent.
+    let mut by_profile: std::collections::BTreeMap<String, (Vec<sysinfo::Pid>, bool)> =
+        Default::default();
+    for (pid, process) in sys.processes() {
+        // sysinfo lists each thread on Linux too; killing the process is
+        // enough.
+        if process.thread_kind().is_some() {
+            continue;
+        }
+        let cmd: Vec<String> = process
+            .cmd()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let Some(profile) = profile_of(&cmd) else {
+            continue;
+        };
+        let parent_is_haruspex = process
+            .parent()
+            .and_then(|parent| sys.process(parent))
+            .is_some_and(|p| p.name().to_string_lossy().contains("haruspex"));
+        let entry = by_profile.entry(profile).or_default();
+        entry.0.push(*pid);
+        entry.1 |= parent_is_haruspex;
+    }
+    by_profile
+        .into_iter()
+        .filter(|(profile, (_, live_parent))| {
+            is_orphan(profile, crate::orphans::owner_alive, *live_parent)
+        })
+        .map(|(profile, (pids, _))| (profile, pids))
+        .collect()
+}
+
 /// Remove profile directories left by a previous run that crashed before it
 /// could clean up. Each is hundreds of MB, and nothing else will ever collect
 /// them.
@@ -364,18 +495,22 @@ pub(crate) fn sweep_stale_profiles() {
         if !name.starts_with(PROFILE_PREFIX) {
             continue;
         }
-        // A profile in use has a live DevToolsActivePort; one from a dead run
-        // does not, but we cannot tell cheaply and reliably here — age is the
-        // safe proxy, and an hour is far longer than any search burst.
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .map(|t| {
-                t.elapsed()
-                    .map(|d| d > Duration::from_secs(3600))
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false);
+        // A profile that names its owner is stale once that app has gone.
+        // The older form names none: age is the safe proxy there, and an hour
+        // is far longer than any search burst.
+        let owner_gone = profile_owner(name).is_some_and(|o| {
+            Some(o) != crate::orphans::this_app() && !crate::orphans::owner_alive(&o)
+        });
+        let stale = owner_gone
+            || entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .map(|t| {
+                    t.elapsed()
+                        .map(|d| d > Duration::from_secs(3600))
+                        .unwrap_or(false)
+                })
+                .unwrap_or(false);
         if stale {
             if let Err(e) = std::fs::remove_dir_all(entry.path()) {
                 warn!("browser search: stale profile cleanup failed: {e}");
@@ -392,6 +527,77 @@ pub(crate) fn sweep_stale_profiles() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_names_its_owner() {
+        let owner = Owner {
+            pid: 4242,
+            started: 1_790_000_000,
+        };
+        let name = profile_name(Some(owner), 7);
+        assert_eq!(name, "haruspex-browser-4242-1790000000-7");
+        assert_eq!(profile_owner(&name), Some(owner));
+        // The older form, and an owner whose start time was unknown.
+        assert_eq!(profile_owner("haruspex-browser-1206478077"), None);
+        assert_eq!(profile_owner(&profile_name(None, 1)), None);
+    }
+
+    #[test]
+    fn a_browser_is_found_by_its_profile_folder_only() {
+        let cmd = |a: &str| vec!["/usr/lib/chromium/chromium".to_string(), a.to_string()];
+        let found = |c: Vec<String>| profile_of(&c);
+        assert_eq!(
+            found(cmd("--user-data-dir=/tmp/haruspex-browser-1-2-3")).as_deref(),
+            Some("haruspex-browser-1-2-3")
+        );
+        assert_eq!(
+            found(cmd("--user-data-dir=/home/me/.config/chromium")),
+            None
+        );
+        assert_eq!(found(cmd("--headless=new")), None);
+        // Chromium's rewritten title on Linux: one argument.
+        let title = "/usr/lib/chromium/chromium --headless=new \
+                     --user-data-dir=/tmp/haruspex-browser-1515156281 --remote-debugging-port=0";
+        assert_eq!(
+            found(vec![title.to_string()]).as_deref(),
+            Some("haruspex-browser-1515156281")
+        );
+        let windows = r#"chrome.exe --user-data-dir="C:\Users\A B\AppData\Local\Temp\haruspex-browser-9-8-7" --no-first-run"#;
+        assert_eq!(
+            found(vec![windows.to_string()]).as_deref(),
+            Some("haruspex-browser-9-8-7")
+        );
+    }
+
+    /// Lists what the startup sweep would kill on this machine, and kills
+    /// nothing. `cargo test -- --ignored --nocapture orphan_dry_run`.
+    #[test]
+    #[ignore]
+    fn orphan_dry_run() {
+        let mut sys = sysinfo::System::new().unwrap();
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+        );
+        for (profile, pids) in orphaned_browsers(&sys) {
+            eprintln!("orphan {profile}: {} process(es)", pids.len());
+        }
+    }
+
+    #[test]
+    fn a_browser_is_an_orphan_only_when_its_app_is_gone() {
+        let named = "haruspex-browser-4242-1790000000-1";
+        assert!(is_orphan(named, |_| false, true), "its owner is gone");
+        assert!(
+            !is_orphan(named, |_| true, false),
+            "another app still runs it"
+        );
+
+        let older = "haruspex-browser-1206478077";
+        assert!(is_orphan(older, |_| true, false), "left to init");
+        assert!(!is_orphan(older, |_| false, true), "a running app's child");
+    }
 
     fn manual(url: &str, bypass: &str) -> ProxyConfig {
         ProxyConfig {
