@@ -79,4 +79,35 @@ describe('draftReply', () => {
 		expect(seen).toEqual([true]);
 		expect(anyDraftInFlight()).toBe(false);
 	});
+
+	it('Stop cancels the core turn by its id and ends the draft at once', async () => {
+		vi.mocked(invoke).mockImplementation(
+			invokeRouter({
+				email_reply_context: REPLY,
+				email_cancel: null,
+				// The model never answers.
+				core_ephemeral_turn: () => new Promise(() => {}),
+				core_ephemeral_cancel: true
+			})
+		);
+		const stop = new AbortController();
+		const draft = draftReply({
+			account,
+			messageId: '7:1',
+			instruction: '',
+			onDelta: () => {},
+			signal: stop.signal
+		});
+		await vi.waitFor(() =>
+			expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'core_ephemeral_turn')).toBe(true)
+		);
+		stop.abort();
+		await expect(draft).rejects.toBeDefined();
+
+		const { req } = invokeArgs<CoreEphemeralTurnArgs>(vi.mocked(invoke), 'core_ephemeral_turn');
+		expect(req.requestId).toMatch(/^draft-reply-/);
+		const cancel = invokeArgs<{ requestId: string }>(vi.mocked(invoke), 'core_ephemeral_cancel');
+		expect(cancel.requestId).toBe(req.requestId);
+		expect(anyDraftInFlight()).toBe(false);
+	});
 });

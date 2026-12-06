@@ -1,5 +1,6 @@
 //! Chat & Notebook turn orchestrator on [`HaruspexCore`].
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -127,6 +128,10 @@ pub struct CoreEphemeralTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable, type = "Array<Record<string, unknown>> | null")]
     pub override_tools: Option<Vec<serde_json::Value>>,
+    /// A name the caller picks, so `cancel_ephemeral` can stop this turn.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub request_id: Option<String>,
 }
 
 /// Result of a one-shot core ephemeral turn.
@@ -154,7 +159,23 @@ pub struct ChatTurnService {
     core: Arc<HaruspexCore>,
     active: ActiveChatTurns,
     memory_scheduler: MemoryExtractionScheduler,
+    /// One-shot turns that named a `request_id`, by that id.
+    ephemeral: Arc<Mutex<HashMap<String, CancellationToken>>>,
     test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>>,
+}
+
+/// Drops an ephemeral turn's cancel entry when its run ends, however it ends.
+struct EphemeralEntry {
+    map: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    id: Option<String>,
+}
+
+impl Drop for EphemeralEntry {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.map.lock_or_recover().remove(id);
+        }
+    }
 }
 
 impl ChatTurnService {
@@ -176,6 +197,7 @@ impl ChatTurnService {
             memory_scheduler: MemoryExtractionScheduler::new(core.clone(), descriptor),
             core,
             active: ActiveChatTurns::new(),
+            ephemeral: Arc::new(Mutex::new(HashMap::new())),
             test_descriptor_override,
         }
     }
@@ -478,6 +500,12 @@ impl ChatTurnService {
                 None => Vec::new(),
             };
             append_to_latest_user_message(&mut messages, &render_memory_section(&recalled));
+            if !recalled.is_empty() {
+                // Shown while the answer streams; the saved answer carries
+                // the same step.
+                core.events
+                    .publish(recall_step_event(&conv_id_clone, &turn_id_clone, &recalled));
+            }
             let result = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
@@ -660,6 +688,18 @@ impl ChatTurnService {
     /// Execute a one-shot non-persisted turn via `HaruspexCore` (replaces TS
     /// `runEphemeralTurn` for Home draft reply, memory tidy/dedupe, and Code
     /// session title generation).
+    /// Stop the one-shot turn started with `request_id`. False when none is
+    /// running under that id.
+    pub fn cancel_ephemeral(&self, request_id: &str) -> bool {
+        match self.ephemeral.lock_or_recover().remove(request_id) {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
     pub async fn run_ephemeral(
         &self,
         req: CoreEphemeralTurnRequest,
@@ -685,6 +725,16 @@ impl ChatTurnService {
         );
         cfg.record_only_tools = true;
 
+        let cancel = CancellationToken::new();
+        if let Some(id) = &req.request_id {
+            self.ephemeral
+                .lock_or_recover()
+                .insert(id.clone(), cancel.clone());
+        }
+        let _entry = EphemeralEntry {
+            map: self.ephemeral.clone(),
+            id: req.request_id.clone(),
+        };
         let res = self
             .core
             .run_ephemeral(
@@ -693,10 +743,13 @@ impl ChatTurnService {
                 req.user_message,
                 Arc::new(HeadlessInteractionDelegate),
                 None,
-                CancellationToken::new(),
+                cancel.clone(),
             )
             .await
             .map_err(|e| e.to_string())?;
+        if cancel.is_cancelled() {
+            return Err("Cancelled".into());
+        }
 
         let forced_tool_args = req
             .force_final_tool
@@ -734,6 +787,27 @@ fn append_to_latest_user_message(messages: &mut [ChatMessage], text: &str) {
                 }),
             }
         }
+    }
+}
+
+/// The recall step as a live step event, so it shows before the answer is
+/// saved. The same id, label and memories as [`recall_step`].
+fn recall_step_event(
+    session_id: &str,
+    turn_id: &str,
+    recalled: &[crate::memory_pipeline::RecalledMemory],
+) -> crate::events::CoreEvent {
+    let step = recall_step(turn_id, recalled);
+    crate::events::CoreEvent::ToolStep {
+        session_id: session_id.to_string(),
+        turn_id: turn_id.to_string(),
+        step_id: step.id,
+        tool_name: step.tool_name,
+        status: step.status,
+        label: Some(step.query),
+        detail: None,
+        images: None,
+        args: step.args,
     }
 }
 

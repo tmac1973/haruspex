@@ -61,6 +61,15 @@ pub async fn core_ephemeral_turn(
     service.run_ephemeral(req).await
 }
 
+/// Stop the one-shot turn started with `request_id` (a draft reply's Stop).
+#[tauri::command]
+pub fn core_ephemeral_cancel(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+    request_id: String,
+) -> Result<bool, String> {
+    Ok(service.cancel_ephemeral(&request_id))
+}
+
 #[tauri::command]
 pub async fn notebook_chat_send(
     window: tauri::WebviewWindow,

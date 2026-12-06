@@ -430,6 +430,10 @@ pub async fn extract_memories(
         result.deduped,
         result.merged
     );
+    if result.added + result.merged > 0 {
+        core.events
+            .publish(crate::events::CoreEvent::MemoryChanged {});
+    }
     result
 }
 

@@ -15,7 +15,7 @@
 	import { invoke } from '@tauri-apps/api/core';
 	import { errMessage } from '#lib/utils/error.ts';
 	import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
-	import { refreshMemoryCount } from '#lib/stores/memory.svelte.ts';
+	import { getMemoryRevision, refreshMemoryCount } from '#lib/stores/memory.svelte.ts';
 	import MemoryRow from '#lib/components/settings/MemoryRow.svelte';
 
 	const PAGE_SIZE = 25;
@@ -83,7 +83,9 @@
 		await reload();
 	}
 
+	// Again whenever core saves memories on its own.
 	$effect(() => {
+		getMemoryRevision();
 		void reload();
 	});
 </script>

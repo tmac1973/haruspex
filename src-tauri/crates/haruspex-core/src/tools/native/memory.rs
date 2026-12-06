@@ -170,10 +170,13 @@ carry on with the conversation.",
             "explicit",
             now,
         ) {
-            Ok(_) => ToolOutput::ok(format!(
-                "Saved to long-term memory: \"{content}\" ({category}). The user can review, \
+            Ok(_) => {
+                ctx.bus.publish(crate::events::CoreEvent::MemoryChanged {});
+                ToolOutput::ok(format!(
+                    "Saved to long-term memory: \"{content}\" ({category}). The user can review, \
 edit or delete it in Settings."
-            )),
+                ))
+            }
             Err(e) => ToolOutput::err(format!("Error: could not save that memory: {e}")),
         }
     }

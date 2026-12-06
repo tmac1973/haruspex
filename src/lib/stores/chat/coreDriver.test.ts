@@ -26,6 +26,7 @@ import {
 	CoreChatDriver,
 	runLiveCoreChatTurn
 } from '#lib/stores/chat/coreDriver.ts';
+import type { CoreToolStepUpdate } from '#lib/stores/chat/coreDriver.ts';
 import { __emitCoreEventForTest } from '#lib/stores/coreEventBridge.svelte.ts';
 
 describe('CoreChatDriver', () => {
@@ -137,6 +138,40 @@ describe('applyCoreToolStep', () => {
 		} finally {
 			unregisterTool(name);
 		}
+	});
+});
+
+describe('a recall step while the answer streams', () => {
+	it('reaches the step list with its memories', async () => {
+		const memories = [{ id: 'm1', content: 'Is vegetarian.', category: 'fact', score: 0.7 }];
+		const seen: CoreToolStepUpdate[] = [];
+		const turn = awaitCoreTurn({
+			sessionId: 'c-r',
+			signal: new AbortController().signal,
+			startTurn: async () => 't-r',
+			cancelTurn: async () => true,
+			onDelta: () => {},
+			onToolStep: (step) => seen.push(step)
+		});
+		await Promise.resolve();
+		const ids = { session_id: 'c-r', turn_id: 't-r' };
+		__emitCoreEventForTest({
+			type: 'toolStep',
+			...ids,
+			step_id: 'memory-recall-t-r',
+			tool_name: 'memory_recall',
+			status: 'done',
+			label: '1 memory recalled',
+			args: { memories }
+		} as never);
+		__emitCoreEventForTest({ type: 'turnComplete', ...ids, stop_reason: null } as never);
+		await turn;
+
+		const { applyCoreToolStep } = await import('#lib/stores/chat/coreDriver.ts');
+		const [step] = applyCoreToolStep([], seen[0]);
+		expect(step.toolName).toBe('memory_recall');
+		expect(step.status).toBe('done');
+		expect(step.args).toEqual({ memories });
 	});
 });
 

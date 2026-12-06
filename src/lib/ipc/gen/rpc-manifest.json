@@ -454,6 +454,15 @@
       ]
     },
     {
+      "name": "core_ephemeral_cancel",
+      "args": "CoreEphemeralCancelArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CoreEphemeralCancelArgs"
+      ]
+    },
+    {
       "name": "notebook_chat_send",
       "args": "NotebookChatSendArgs",
       "channel": null,

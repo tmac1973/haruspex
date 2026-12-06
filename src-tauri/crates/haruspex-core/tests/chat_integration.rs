@@ -256,6 +256,61 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
 }
 
 #[tokio::test]
+async fn an_ephemeral_turn_stops_when_cancelled_by_its_request_id() {
+    // A model that takes the request and never answers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = listener.accept().await {
+            held.push(sock);
+        }
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("eph.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let svc = Arc::new(ChatTurnService::new(core));
+    svc.set_test_descriptor(Some(mock_descriptor(format!("http://{addr}"))));
+    assert!(!svc.cancel_ephemeral("draft-1"), "nothing runs yet");
+
+    let run = {
+        let svc = svc.clone();
+        tokio::spawn(async move {
+            svc.run_ephemeral(haruspex_core::chat::CoreEphemeralTurnRequest {
+                system_prompt: "Write a reply.".into(),
+                user_message: "Hi".into(),
+                max_tokens: None,
+                thinking_enabled: Some(false),
+                max_iterations: Some(1),
+                force_final_tool: None,
+                override_tools: None,
+                request_id: Some("draft-1".into()),
+            })
+            .await
+        })
+    };
+    let mut cancelled = false;
+    for _ in 0..100 {
+        if svc.cancel_ephemeral("draft-1") {
+            cancelled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(cancelled, "the running turn was found by its id");
+    let res = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the turn ends once cancelled")
+        .unwrap();
+    assert!(res.is_err(), "a cancelled turn gives no reply");
+    assert!(!svc.cancel_ephemeral("draft-1"), "its entry is gone");
+}
+
+#[tokio::test]
 async fn compaction_persists_to_sqlite() {
     let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Summary of earlier turns.")).await;
 
@@ -391,6 +446,7 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
             max_iterations: Some(1),
             force_final_tool: None,
             override_tools: None,
+            request_id: None,
         })
         .await
         .unwrap();

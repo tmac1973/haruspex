@@ -41,6 +41,11 @@ pub enum CoreEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable)]
         images: Option<Vec<String>>,
+        /// What the step shows beyond its label: the memories a
+        /// `memory_recall` step lists (`{"memories": [...]}`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable, type = "unknown")]
+        args: Option<Value>,
     },
     /// Loop recovery / self-check nudge notice.
     Nudge {
@@ -108,6 +113,9 @@ pub enum CoreEvent {
         /// The cards added or changed; empty when that isn't known.
         card_ids: Vec<String>,
     },
+    /// Core saved, rewrote or removed long-term memories (an extraction
+    /// pass, or `remember_this`), so a shown count reads them again.
+    MemoryChanged {},
     /// Local model download progress (replaces direct `AppHandle::emit("download-progress")`).
     DownloadProgress {
         id: String,

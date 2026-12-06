@@ -30,6 +30,12 @@ struct ConvIdArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct EphemeralCancelArgs {
+    request_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChatSendArgs {
     conversation_id: String,
     content: String,
@@ -392,6 +398,17 @@ pub async fn handle_rpc(
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
             }
+        }
+        "core_ephemeral_cancel" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let parsed: EphemeralCancelArgs = match serde_json::from_value(args) {
+                Ok(v) => v,
+                Err(e) => return bad_args(e),
+            };
+            let cancelled = state.chat.cancel_ephemeral(&parsed.request_id);
+            (StatusCode::OK, Json(json!(cancelled))).into_response()
         }
         "home_snapshot" => {
             if let Err(resp) = require_owner_read(&role) {

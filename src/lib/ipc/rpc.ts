@@ -32,6 +32,7 @@ import type { CodeTurnAck } from '#lib/ipc/gen/CodeTurnAck.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { ConversationSummary } from '#lib/ipc/gen/ConversationSummary.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
+import type { CoreEphemeralCancelArgs } from '#lib/ipc/gen/CoreEphemeralCancelArgs.ts';
 import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
 import type { CoreEphemeralTurnResponse } from '#lib/ipc/gen/CoreEphemeralTurnResponse.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
@@ -145,6 +146,9 @@ export const rpc = {
 	},
 	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
 		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
+	},
+	core_ephemeral_cancel(args: CoreEphemeralCancelArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.core_ephemeral_cancel, { ...args });
 	},
 	core_ephemeral_turn(args: CoreEphemeralTurnArgs): Promise<CoreEphemeralTurnResponse> {
 		return callRpc<CoreEphemeralTurnResponse>(IPC.core_ephemeral_turn, { ...args });
