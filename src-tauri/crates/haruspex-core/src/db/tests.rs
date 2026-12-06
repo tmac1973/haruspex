@@ -3150,6 +3150,32 @@ fn replace_messages_swaps_the_whole_list_in_order() {
 }
 
 #[test]
+fn replace_messages_moves_the_memory_watermark_to_the_new_numbers() {
+    let db = test_db();
+    db.create_conversation("c1", "Chat").unwrap();
+    for text in ["q1", "a1", "q2", "a2", "q3", "a3"] {
+        db.save_message("c1", "user", text, None, None, None)
+            .unwrap();
+    }
+    let input = |text: &str| message("user", text);
+
+    // Fully extracted: compacted to three messages, still fully extracted,
+    // and the next message (sort_order 4) is read.
+    db.set_memory_extracted_to("c1", 6).unwrap();
+    db.replace_messages("c1", &[input("summary"), input("q3"), input("a3")])
+        .unwrap();
+    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, 3);
+    db.save_message("c1", "user", "q4", None, None, None)
+        .unwrap();
+    assert_eq!(db.get_conversation("c1").unwrap().messages[3].sort_order, 4);
+
+    // Partly extracted: every kept message is offered again.
+    db.replace_messages("c1", &[input("summary"), input("q4")])
+        .unwrap();
+    assert_eq!(db.get_memory_cursor("c1").unwrap().memory_extracted_to, -1);
+}
+
+#[test]
 fn truncate_messages_keeps_the_first_n_and_lowers_the_memory_watermark() {
     let db = test_db();
     db.create_conversation("c1", "Chat").unwrap();

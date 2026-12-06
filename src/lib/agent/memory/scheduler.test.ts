@@ -1,130 +1,50 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
 
-const mocks = vi.hoisted(() => ({
-	extractMemories: vi.fn(async () => ({ added: 0, deduped: 0 })),
-	memoryActive: vi.fn(() => true)
-}));
+const mocks = vi.hoisted(() => ({ memoryEnabled: true }));
 
-vi.mock('./extraction', () => ({ extractMemories: mocks.extractMemories }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
-vi.mock('#lib/stores/memory.svelte.ts', () => ({ memoryActive: mocks.memoryActive }));
+vi.mock('#lib/stores/settings.ts', () => ({
+	getSettings: () => ({ memoryEnabled: mocks.memoryEnabled })
+}));
 
-import { __resetSchedulerForTests, cancelAllExtraction, noteConversationLeft } from './scheduler';
-
-/**
- * Let the single-flight queue drain. Under fake timers a bare `setTimeout(0)`
- * never fires, so advance-by-zero is what flushes both the timer queue and the
- * pending microtasks.
- */
-const settle = () => vi.advanceTimersByTimeAsync(0);
+import { cancelAllExtraction, noteConversationLeft } from './scheduler';
 
 beforeEach(() => {
-	vi.useFakeTimers();
 	vi.clearAllMocks();
-	mocks.memoryActive.mockReturnValue(true);
-	__resetSchedulerForTests();
+	mocks.memoryEnabled = true;
 });
 
-afterEach(() => {
-	vi.useRealTimers();
-});
-
-describe('chat-switch trigger', () => {
-	it('extracts the conversation just left, immediately', async () => {
+describe('noteConversationLeft', () => {
+	it('asks core to distil the conversation just left', () => {
 		noteConversationLeft('conv-1');
-		await settle();
-		expect(mocks.extractMemories).toHaveBeenCalledWith('conv-1');
+		expect(invoke).toHaveBeenCalledWith('memory_extract_now', { conversationId: 'conv-1' });
 	});
 
-	it('ignores a null conversation', async () => {
+	it('ignores a null conversation', () => {
 		noteConversationLeft(null);
-		await settle();
-		expect(mocks.extractMemories).not.toHaveBeenCalled();
-	});
-});
-
-describe('single-flight queue', () => {
-	it('runs one pass at a time', async () => {
-		// Extraction holds an inference slot; several at once on a one-slot
-		// local server is the app going quiet.
-		let release: (() => void) | undefined;
-		mocks.extractMemories.mockImplementationOnce(
-			() => new Promise((r) => (release = () => r({ added: 0, deduped: 0 })))
-		);
-
-		noteConversationLeft('conv-1');
-		noteConversationLeft('conv-2');
-		await settle();
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
-
-		release?.();
-		await settle();
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(2);
+		expect(invoke).not.toHaveBeenCalled();
 	});
 
-	it('does not queue the same conversation twice', async () => {
-		// A pass reads whatever is unextracted when it runs, so a second entry
-		// would be one real pass and one no-op.
-		let release: (() => void) | undefined;
-		mocks.extractMemories.mockImplementationOnce(
-			() => new Promise((r) => (release = () => r({ added: 0, deduped: 0 })))
-		);
-
+	it('does nothing while memory is off', () => {
+		mocks.memoryEnabled = false;
 		noteConversationLeft('conv-1');
-		noteConversationLeft('conv-2');
-		noteConversationLeft('conv-2');
-		await settle();
-		release?.();
-		await settle();
-
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(2);
+		expect(invoke).not.toHaveBeenCalled();
 	});
 
-	it('keeps draining after a pass throws', async () => {
-		mocks.extractMemories.mockRejectedValueOnce(new Error('boom'));
-		noteConversationLeft('conv-1');
-		noteConversationLeft('conv-2');
-		await settle();
-		await settle();
-		expect(mocks.extractMemories).toHaveBeenCalledWith('conv-2');
-	});
-
-	it('abandons the backlog when memory is switched off mid-drain', async () => {
-		let release: (() => void) | undefined;
-		mocks.extractMemories.mockImplementationOnce(
-			() => new Promise((r) => (release = () => r({ added: 0, deduped: 0 })))
-		);
-
-		noteConversationLeft('conv-1');
-		noteConversationLeft('conv-2');
-		await settle();
-		mocks.memoryActive.mockReturnValue(false);
-		release?.();
-		await settle();
-
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
+	it('swallows a failure: the next trigger picks the turns up', async () => {
+		vi.mocked(invoke).mockRejectedValueOnce(new Error('no core'));
+		expect(() => noteConversationLeft('conv-1')).not.toThrow();
+		await Promise.resolve();
 	});
 });
 
 describe('cancelAllExtraction', () => {
-	/**
-	 * Switching memory off must not leave a pass queued from when it was on:
-	 * that would record from a chat the user has since decided should not be
-	 * remembered.
-	 */
-	it('drops the passes still queued', async () => {
-		let release: (() => void) | undefined;
-		mocks.extractMemories.mockImplementationOnce(
-			() => new Promise((r) => (release = () => r({ added: 0, deduped: 0 })))
-		);
-		noteConversationLeft('conv-1');
-		noteConversationLeft('conv-2');
-		await settle();
+	it('asks core to drop every pending pass', () => {
 		cancelAllExtraction();
-		release?.();
-		await settle();
-		expect(mocks.extractMemories).toHaveBeenCalledTimes(1);
+		expect(invoke).toHaveBeenCalledWith('memory_extract_cancel');
 	});
 });

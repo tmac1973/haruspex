@@ -1,5 +1,5 @@
-//! Integration tests for `haruspex-core::chat` and `haruspex-core::memory_pipeline`
-//! against a local mock `axum` SSE server.
+//! Integration tests for `haruspex-core::chat` against a local mock `axum`
+//! SSE server. Memory has its own: `memory_integration.rs`.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,7 +21,6 @@ use haruspex_core::events::CoreEvent;
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
-use haruspex_core::memory_pipeline::extract_and_store_memories;
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
     FileConflictRequest, InteractionDelegate, ReviewEditorRequest, ReviewEditorResponse,
@@ -176,17 +175,11 @@ impl InteractionDelegate for TestInteractionDelegate {
 }
 
 #[tokio::test]
-async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
-    let (base_url, recorded) = spawn_mock_llm(|idx, body| {
-        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
-        if sys.contains("Extract durable personal facts") {
-            return sse_text(r#"[{"content":"User builds Rust desktop apps","category":"fact"}]"#);
-        }
-        match idx {
-            0 => sse_tool("c1", "run_python", json!({ "code": "print('chart')" })),
-            1 => sse_tool("c2", "ask_user_question", json!({ "question": "Color?" })),
-            _ => sse_text("All done with your chart!"),
-        }
+async fn chat_turn_streams_persists_and_invokes_delegates() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool("c1", "run_python", json!({ "code": "print('chart')" })),
+        1 => sse_tool("c2", "ask_user_question", json!({ "question": "Color?" })),
+        _ => sse_text("All done with your chart!"),
     })
     .await;
 
@@ -246,12 +239,10 @@ async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
     assert_eq!(conv.messages.len(), 2);
     assert_eq!(conv.messages[1].content, "All done with your chart!");
 
-    // Verify recalled memory was injected into system prompt on first call.
-    let first_sys = recorded.lock().unwrap()[0]["messages"][0]["content"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    assert!(first_sys.contains("User prefers dark mode charts"));
+    // A core with no embedder recalls nothing: memory is off.
+    let first = recorded.lock().unwrap()[0].to_string();
+    assert!(!first.contains("User prefers dark mode charts"));
+    assert!(!first.contains("\"remember_this\""));
 
     // Verify TurnComplete event fired.
     let mut saw_complete = false;
@@ -265,16 +256,8 @@ async fn chat_turn_streams_persists_recalls_memory_and_invokes_delegates() {
 }
 
 #[tokio::test]
-async fn compaction_and_memory_extraction_persist_to_sqlite() {
-    let (base_url, _) = spawn_mock_llm(|_, body| {
-        let sys = body["messages"][0]["content"].as_str().unwrap_or("");
-        if sys.contains("Extract durable personal facts") {
-            sse_text(r#"[{"content":"Uses Arch Linux","category":"fact"}]"#)
-        } else {
-            sse_text("Summary of earlier turns.")
-        }
-    })
-    .await;
+async fn compaction_persists_to_sqlite() {
+    let (base_url, _) = spawn_mock_llm(|_, _| sse_text("Summary of earlier turns.")).await;
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("compact.db")).unwrap());
@@ -313,19 +296,6 @@ async fn compaction_and_memory_extraction_persist_to_sqlite() {
     let conv = db.get_conversation("conv-c").unwrap();
     assert_eq!(conv.messages[0].role, "system");
     assert!(conv.messages.len() < 20);
-
-    let inserted = extract_and_store_memories(
-        &core,
-        "conv-c",
-        "User: I run Arch Linux on my workstation.",
-        desc,
-        CancellationToken::new(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(inserted, 1);
-    let mems = db.list_memories(0, 20, None).unwrap();
-    assert!(mems.iter().any(|m| m.content == "Uses Arch Linux"));
 }
 
 #[tokio::test]

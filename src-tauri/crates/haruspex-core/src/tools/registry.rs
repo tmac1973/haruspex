@@ -234,11 +234,24 @@ pub struct ToolRegistry {
     shell_pty: std::sync::RwLock<Option<Arc<dyn ShellPtyExecutor>>>,
     command_host: std::sync::RwLock<Option<Arc<dyn CommandHost>>>,
     host_tools: std::sync::RwLock<Option<Arc<dyn HostToolBridge>>>,
+    /// The host's text embedder, shared with `remember_this`.
+    memory_embedder: crate::memory_embedder::MemoryEmbedderSlot,
 }
 
 impl ToolRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Where the host's text embedder goes, for a tool that stores memories.
+    pub fn memory_embedder_slot(&self) -> crate::memory_embedder::MemoryEmbedderSlot {
+        self.memory_embedder.clone()
+    }
+
+    pub fn set_memory_embedder(&self, embedder: Arc<dyn crate::memory_embedder::MemoryEmbedder>) {
+        if let Ok(mut guard) = self.memory_embedder.write() {
+            *guard = Some(embedder);
+        }
     }
 
     pub fn set_host_bridge(&self, bridge: Arc<dyn HostToolBridge>) {

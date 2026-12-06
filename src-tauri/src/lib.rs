@@ -520,6 +520,12 @@ pub fn run() {
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
+                match app.path().app_data_dir() {
+                    Ok(data_dir) => core_arc.set_memory_embedder(std::sync::Arc::new(
+                        memory::host::AppMemoryEmbedder::new(&data_dir),
+                    )),
+                    Err(e) => log::warn!("memory is off: no app data dir: {}", e),
+                }
                 match notebook_files::work::root(app.handle()) {
                     Ok(root) => core_arc.set_notebook_work_root(root),
                     Err(e) => log::warn!("notebook work folder unavailable: {}", e),
@@ -1037,12 +1043,12 @@ pub fn run() {
             db_commands::db_create_job_run,
             db_commands::db_mark_run_started,
             memory::commands::memory_add,
-            memory::commands::memory_search,
             memory::commands::memory_find_similar,
-            memory::commands::memory_neighbors,
             memory::commands::memory_similar_pairs,
             memory::commands::memory_merge,
             memory::commands::memory_touch,
+            memory::commands::memory_extract_now,
+            memory::commands::memory_extract_cancel,
             memory::commands::memory_list,
             memory::commands::memory_count,
             memory::commands::memory_update,
@@ -1053,7 +1059,6 @@ pub fn run() {
             memory::commands::memory_unload_model,
             memory::commands::conversation_memory_cursor,
             memory::commands::conversation_set_memory_enabled,
-            memory::commands::conversation_set_memory_extracted_to,
             db_commands::db_set_run_environment,
             db_commands::db_mark_run_finished,
             db_commands::db_mark_run_step_started,

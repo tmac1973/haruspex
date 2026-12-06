@@ -7,8 +7,12 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::compaction::{chat_model_view, select_compactable_turns, SUMMARY_PREFIX};
+pub use crate::agent::stored::{
+    decode_stored_message_content, encode_stored_message_content, encode_stored_message_parts,
+    forced_tool_args,
+};
 use crate::agent::{
-    AgentTurnConfig, ChatMessage, HostTurnOptions, ImageUrlPart, MessageContent, MessageContentPart,
+    AgentTurnConfig, ChatMessage, HostTurnOptions, MessageContent, MessageContentPart,
 };
 use crate::chat::notebook::{
     notebook_chat_settings, notebook_context, notebook_work_dir, NotebookFolder,
@@ -17,7 +21,9 @@ use crate::chat::steering::ActiveChatTurns;
 use crate::core::HaruspexCore;
 use crate::db::MessageInput;
 use crate::inference::BackendDescriptor;
-use crate::memory_pipeline::{recall_memories_for_turn, MemoryExtractionScheduler};
+use crate::memory_pipeline::extraction::typed_text;
+use crate::memory_pipeline::recall::{build_recall_query, MEMORY_RECALL_STEP};
+use crate::memory_pipeline::{recall_for_turn, render_memory_section, MemoryExtractionScheduler};
 use crate::prompts::{
     build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
 };
@@ -31,7 +37,6 @@ use crate::tools::{
 /// The fewest steps a deep research turn gets when Chat has a limit
 /// (`DEEP_RESEARCH_MIN_ITERATIONS` in the window).
 const DEEP_RESEARCH_MIN_STEPS: u32 = 25;
-const MULTIMODAL_PREFIX: &str = "\u{0000}MM\u{0000}";
 
 /// What a Deep Research turn is told, as `injectMessageHints` in
 /// `src/lib/agent/systemPrompt.ts` tells the TypeScript loop's.
@@ -43,75 +48,6 @@ specific focus describing what you are looking for on that page — for \
 example \"pricing tiers and free plan limits\", \"criticisms or downsides\", \
 or \"verbatim claims about deployment latency\". Each call processes one URL; \
 put the calls for several sources in one response.";
-
-/// Decode a message content string persisted in SQLite (`\x00MM\x00{json}` for
-/// multimodal image+text messages, or plain UTF-8 text).
-pub fn decode_stored_message_content(raw: &str) -> MessageContent {
-    let Some(json_str) = raw.strip_prefix(MULTIMODAL_PREFIX) else {
-        return MessageContent::Text(raw.to_string());
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) else {
-        return MessageContent::Text(raw.to_string());
-    };
-    if let Some(arr) = val.as_array() {
-        let mut parts = Vec::with_capacity(arr.len());
-        for item in arr {
-            match item.get("type").and_then(|v| v.as_str()) {
-                Some("text") => {
-                    if let Some(t) = item.get("text").and_then(|v| v.as_str()) {
-                        parts.push(MessageContentPart::Text {
-                            text: t.to_string(),
-                        });
-                    }
-                }
-                Some("image_url") => {
-                    if let Some(url) = item
-                        .get("image_url")
-                        .and_then(|o| o.get("url"))
-                        .and_then(|v| v.as_str())
-                    {
-                        parts.push(MessageContentPart::ImageUrl {
-                            image_url: ImageUrlPart {
-                                url: url.to_string(),
-                            },
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !parts.is_empty() {
-            return MessageContent::Parts(parts);
-        }
-    }
-    MessageContent::Text(raw.to_string())
-}
-
-/// Encode text + optional image URLs into the SQLite storage representation
-/// matching the frontend's `\x00MM\x00[...]` multimodal format.
-pub fn encode_stored_message_content(text: &str, images: &[String]) -> String {
-    if images.is_empty() {
-        return text.to_string();
-    }
-    let mut parts = Vec::with_capacity(images.len() + 1);
-    if !text.is_empty() {
-        parts.push(serde_json::json!({ "type": "text", "text": text }));
-    }
-    for url in images {
-        parts.push(serde_json::json!({ "type": "image_url", "image_url": { "url": url } }));
-    }
-    format!(
-        "{MULTIMODAL_PREFIX}{}",
-        serde_json::to_string(&parts).unwrap_or_else(|_| "[]".into())
-    )
-}
-
-/// A message's content parts (`[{ type: "text" | "image_url", ... }]`) in
-/// the SQLite storage representation, as [`encode_stored_message_content`]
-/// writes it.
-pub fn encode_stored_message_parts(parts: &serde_json::Value) -> String {
-    format!("{MULTIMODAL_PREFIX}{parts}")
-}
 
 /// Settings → Chat → Custom instructions, when there are some.
 fn custom_system_prompt(db: &crate::db::Database) -> Option<String> {
@@ -223,12 +159,30 @@ pub struct ChatTurnService {
 
 impl ChatTurnService {
     pub fn new(core: Arc<HaruspexCore>) -> Self {
+        let test_descriptor_override: Arc<Mutex<Option<BackendDescriptor>>> =
+            Arc::new(Mutex::new(None));
+        // A pass runs on the model Chat would use when it runs, not the one
+        // the turn that scheduled it used.
+        let descriptor = {
+            let core = core.clone();
+            let test_override = test_descriptor_override.clone();
+            Arc::new(move || {
+                test_override.lock_or_recover().clone().unwrap_or_else(|| {
+                    HostTurnOptions::default().descriptor(&core.db, core.secrets.as_ref())
+                })
+            })
+        };
         Self {
+            memory_scheduler: MemoryExtractionScheduler::new(core.clone(), descriptor),
             core,
             active: ActiveChatTurns::new(),
-            memory_scheduler: MemoryExtractionScheduler::new(),
-            test_descriptor_override: Arc::new(Mutex::new(None)),
+            test_descriptor_override,
         }
+    }
+
+    /// When the memory extraction pass runs for Chat conversations.
+    pub fn memory_scheduler(&self) -> &MemoryExtractionScheduler {
+        &self.memory_scheduler
     }
 
     pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
@@ -380,24 +334,20 @@ impl ChatTurnService {
         let (cancel, steering) = self.active.register(&conv_id, turn_id.clone());
 
         let descriptor = self.descriptor_for(&host);
-        let global_mem_enabled = get_section_value(&self.core.db, SettingsSection::Integrations)
-            .ok()
-            .flatten()
-            .and_then(|v| v.get("memoryEnabled").and_then(|b| b.as_bool()))
-            .unwrap_or(true);
+        // Memory is the owner's: a guest's turn (one held to a tool
+        // allowlist) is neither given the owner's memories nor read for new
+        // ones, since what a guest says is not a fact about the owner. A
+        // notebook's chat is created incognito, so it is skipped here too.
         let conv_mem_enabled = self
             .core
             .db
             .get_memory_cursor(&conv_id)
             .map(|c| c.memory_enabled)
-            .unwrap_or(true);
-        let mem_enabled = global_mem_enabled && conv_mem_enabled;
-
-        let memories = if mem_enabled {
-            recall_memories_for_turn(&self.core.db, &req.content, descriptor.context_size)
-        } else {
-            Vec::new()
-        };
+            .unwrap_or(false);
+        let mem_embedder = (tool_allowlist.is_none() && conv_mem_enabled)
+            .then(|| self.core.active_memory_embedder())
+            .flatten();
+        let mem_enabled = mem_embedder.is_some();
 
         let custom_instructions = req
             .custom_instructions
@@ -435,7 +385,6 @@ impl ChatTurnService {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
             deferred_families,
-            memories,
             skills_section,
             custom_instructions,
         };
@@ -449,6 +398,16 @@ impl ChatTurnService {
         }
 
         let conv = self.core.db.get_conversation(&conv_id)?;
+        let recall_query = {
+            let mut user_texts: Vec<String> = conv
+                .messages
+                .iter()
+                .filter(|m| m.role == "user")
+                .map(|m| typed_text(&decode_stored_message_content(&m.content).text()).to_string())
+                .collect();
+            let latest = user_texts.pop().unwrap_or_default();
+            build_recall_query(&latest, &user_texts)
+        };
         let history_msgs: Vec<ChatMessage> = conv
             .messages
             .iter()
@@ -504,16 +463,21 @@ impl ChatTurnService {
             .unwrap_or_else(|| Arc::new(HeadlessInteractionDelegate));
         let core = self.core.clone();
         let active = self.active.clone();
-        let mem_sched_core = self.core.clone();
         let turn_id_clone = turn_id.clone();
         let conv_id_clone = conv_id.clone();
-        let user_text = req.content.clone();
-        let desc_for_mem = descriptor;
-
-        // Share the service-wide scheduler so concurrent turns coalesce extraction per conversation.
+        let context_size = descriptor.context_size;
         let mem_scheduler = self.memory_scheduler.clone();
 
         tokio::spawn(async move {
+            let mut messages = messages;
+            // Recall runs here, off the caller: it embeds the query.
+            let recalled = match mem_embedder {
+                Some(embedder) => {
+                    recall_for_turn(&core.db, embedder, recall_query, context_size).await
+                }
+                None => Vec::new(),
+            };
+            append_to_latest_user_message(&mut messages, &render_memory_section(&recalled));
             let result = core
                 .run_agent_turn(cfg, messages, delegate, external, cancel)
                 .await;
@@ -525,10 +489,14 @@ impl ChatTurnService {
             };
             if let Ok(turn_res) = result {
                 if !turn_res.final_answer.is_empty() {
-                    let steps_json = if turn_res.tool_steps.is_empty() {
+                    let mut steps = turn_res.tool_steps;
+                    if !recalled.is_empty() {
+                        steps.insert(0, recall_step(&turn_id_clone, &recalled));
+                    }
+                    let steps_json = if steps.is_empty() {
                         None
                     } else {
-                        serde_json::to_string(&turn_res.tool_steps).ok()
+                        serde_json::to_string(&steps).ok()
                     };
                     let _ = core.db.save_message(
                         &conv_id_clone,
@@ -539,14 +507,7 @@ impl ChatTurnService {
                         steps_json.as_deref(),
                     );
                     if mem_enabled {
-                        let transcript =
-                            format!("User: {user_text}\nAssistant: {}", turn_res.final_answer);
-                        mem_scheduler.schedule(
-                            mem_sched_core,
-                            conv_id_clone,
-                            transcript,
-                            desc_for_mem,
-                        );
+                        mem_scheduler.note_turn_finished(&conv_id_clone);
                     }
                 }
             }
@@ -737,22 +698,62 @@ impl ChatTurnService {
             .await
             .map_err(|e| e.to_string())?;
 
-        let forced_tool_args = req.force_final_tool.as_deref().and_then(|target| {
-            res.messages
-                .iter()
-                .rev()
-                .filter_map(|m| m.tool_calls.as_ref())
-                .flatten()
-                .rev()
-                .find(|tc| tc.function.name == target)
-                .and_then(|tc| {
-                    serde_json::from_str::<serde_json::Value>(&tc.function.arguments).ok()
-                })
-        });
+        let forced_tool_args = req
+            .force_final_tool
+            .as_deref()
+            .and_then(|target| forced_tool_args(&res.messages, target));
 
         Ok(CoreEphemeralTurnResponse {
             final_text: res.final_answer,
             forced_tool_args,
         })
+    }
+}
+
+/// Add `text` to the end of the latest user message, as the window's
+/// `injectMessageHints` did. Only the copy sent to the model: the stored
+/// message stays what the user wrote.
+fn append_to_latest_user_message(messages: &mut [ChatMessage], text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let Some(msg) = messages.iter_mut().rev().find(|m| m.role == "user") else {
+        return;
+    };
+    match &mut msg.content {
+        MessageContent::Text(s) => s.push_str(text),
+        MessageContent::Parts(parts) => {
+            let last_text = parts.iter_mut().rev().find_map(|p| match p {
+                MessageContentPart::Text { text } => Some(text),
+                MessageContentPart::ImageUrl { .. } => None,
+            });
+            match last_text {
+                Some(t) => t.push_str(text),
+                None => parts.push(MessageContentPart::Text {
+                    text: text.trim_start().to_string(),
+                }),
+            }
+        }
+    }
+}
+
+/// The step that shows which memories a turn was given
+/// (`MemoryRecallStep.svelte`), saved first among the answer's steps.
+fn recall_step(
+    turn_id: &str,
+    recalled: &[crate::memory_pipeline::RecalledMemory],
+) -> crate::agent::types::PersistedToolStep {
+    let n = recalled.len();
+    crate::agent::types::PersistedToolStep {
+        id: format!("memory-recall-{turn_id}"),
+        tool_name: MEMORY_RECALL_STEP.to_string(),
+        query: format!(
+            "{n} {} recalled",
+            if n == 1 { "memory" } else { "memories" }
+        ),
+        status: "done".to_string(),
+        result: None,
+        args: Some(serde_json::json!({ "memories": recalled })),
+        artifacts: None,
     }
 }

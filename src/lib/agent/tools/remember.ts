@@ -9,10 +9,9 @@
  * "remember that I deploy on Fridays" — which shouldn't require padding the
  * conversation to four messages and then waiting.
  *
- * Distinct from `submit_memories` in tools/memory.ts, which is a
+ * Distinct from `submit_memories` in `haruspex-core`, which is a
  * structured-output tool for the extraction turn: it reports a batch at the end
- * and its executor deliberately writes nothing (the pipeline reads the
- * arguments off `onToolStart`). This one writes.
+ * and writes nothing itself. This one writes.
  *
  * Category `'memory-write'` rather than `'memory'`: the latter is
  * blanket-excluded from every toolset, which is right for the extraction tool
@@ -48,7 +47,7 @@ export const REMEMBER_TOOL = 'remember_this';
  *  fact reaching the store by either route behaves the same. */
 const DEDUPE_THRESHOLD = 0.9;
 
-/** Matches parseSubmittedMemories: two words is not a memory, and a paragraph
+/** Matches the extraction pass: two words is not a memory, and a paragraph
  *  is a summary. Both make poor prompt material. */
 const MIN_CONTENT = 8;
 const MAX_CONTENT = 400;

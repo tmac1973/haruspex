@@ -29,6 +29,7 @@ pub mod job_video;
 pub mod job_worktree;
 pub mod jobs;
 pub mod keep_awake;
+pub mod memory_embedder;
 pub mod memory_pipeline;
 pub mod model_fit;
 pub mod model_judge;

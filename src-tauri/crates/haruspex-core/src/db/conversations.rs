@@ -240,6 +240,13 @@ impl Database {
         Ok(())
     }
 
+    /// Replace a conversation's messages (compaction), numbering them from 1.
+    ///
+    /// The memory watermark follows: the new numbers start again, so a mark
+    /// left at the old ones would make extraction skip every turn after the
+    /// rewrite until the count caught up. A fully extracted conversation stays
+    /// fully extracted; otherwise every kept message is offered again, which
+    /// the extraction's repeat check absorbs.
     pub fn replace_messages(
         &self,
         conversation_id: &str,
@@ -254,6 +261,20 @@ impl Database {
         let tx = conn
             .transaction()
             .map_err(|e| format!("Transaction failed: {}", e))?;
+
+        let (old_last, mark): (i64, i64) = tx
+            .query_row(
+                "SELECT COALESCE((SELECT MAX(sort_order) FROM messages WHERE conversation_id = ?1), 0),
+                        COALESCE((SELECT memory_extracted_to FROM conversations WHERE id = ?1), -1)",
+                params![conversation_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| format!("Query failed: {}", e))?;
+        let new_mark = if mark >= old_last {
+            messages.len() as i64
+        } else {
+            -1
+        };
 
         tx.execute(
             "DELETE FROM messages WHERE conversation_id = ?1",
@@ -280,8 +301,8 @@ impl Database {
         }
 
         tx.execute(
-            "UPDATE conversations SET updated_at = ?1 WHERE id = ?2",
-            params![now, conversation_id],
+            "UPDATE conversations SET updated_at = ?1, memory_extracted_to = ?2 WHERE id = ?3",
+            params![now, new_mark, conversation_id],
         )
         .map_err(|e| format!("Update failed: {}", e))?;
 

@@ -1,151 +1,34 @@
 /**
- * Catching memories that say what another already says.
+ * Settings → Memory's tidy-up: stored memories that say what another already
+ * says.
  *
- * Similarity alone can't do it. Paraphrases of one fact score 0.87–0.89, just
- * under the 0.90 the extraction pass drops repeats at, and a fact that adds a
- * detail ("is building Haruspex, and adding 3D model generation") scores
- * about 0.77 against the plain one, the same as two unrelated facts about the
- * same person. So anything within REVIEW_SIMILARITY goes to the model, which
- * reads both and says whether they are the same.
+ * Similarity alone can't find them. Paraphrases of one fact score 0.87–0.89,
+ * and a fact that adds a detail ("is building Haruspex, and adding 3D model
+ * generation") scores about 0.77 against the plain one, the same as two
+ * unrelated facts about the same person. So pairs within REVIEW_SIMILARITY go
+ * to the model, which groups the real duplicates, each group with a merged
+ * sentence the user approves, edits or skips.
  *
- * Two places use it:
- * - extraction (`reviewCandidates`): each new fact with close stored
- *   memories is judged same, update or new before anything is written;
- * - Settings → Memory's tidy-up (`findDuplicateGroups`): stored memories
- *   that read alike are grouped, each group with a merged sentence the user
- *   approves, edits or skips.
- *
- * A memory the user saved themselves (`origin: explicit`) is never rewritten
- * by extraction: a new fact can only be the same as it, or new.
+ * The extraction pass runs the same kind of review on each new fact in
+ * `haruspex-core` (`memory_pipeline::extraction`).
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import type { MemoryHit } from '#lib/ipc/gen/MemoryHit.ts';
 import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
 import type { MemoryPair } from '#lib/ipc/gen/MemoryPair.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { getToolSchemas } from '#lib/agent/tools/index.ts';
-import {
-	GROUP_MEMORIES_TOOL,
-	RESOLVE_MEMORIES_TOOL,
-	type SubmittedMemory
-} from '#lib/agent/tools/memory.ts';
+import { GROUP_MEMORIES_TOOL } from '#lib/agent/tools/memory.ts';
 
 /** Stored memories at least this alike are shown to the model to judge. */
 export const REVIEW_SIMILARITY = 0.7;
-/** At most this many stored memories beside each new fact. */
-const NEIGHBORS = 3;
 /** At most this many candidate pairs in one tidy-up. */
 const MAX_PAIRS = 40;
 
-export interface ReviewItem {
-	candidate: SubmittedMemory;
-	neighbors: MemoryHit[];
-}
-
-export type Decision =
-	| { action: 'new' }
-	| { action: 'same'; id: string }
-	| { action: 'update'; id: string; content: string };
-
-/** The stored memories close to `content`, for the review. */
-export function closeMemories(content: string): Promise<MemoryHit[]> {
-	return invoke<MemoryHit[]>('memory_neighbors', {
-		content,
-		k: NEIGHBORS,
-		minSimilarity: REVIEW_SIMILARITY
-	});
-}
-
 const asString = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
-/** A sentence fit to store, by the same limits as `parseSubmittedMemories`. */
+/** A sentence fit to store: two words is not a memory, and a paragraph is a summary. */
 const storable = (s: string) => s.length >= 8 && s.length <= 400;
-
-/**
- * The model's decisions, one per item, checked: an id must be one of that
- * fact's own neighbours, an update needs a storable sentence, and a memory the
- * user saved themselves can only be matched, never rewritten. Anything else,
- * or a fact the model skipped, is new.
- */
-export function parseDecisions(args: unknown, items: ReviewItem[]): Decision[] {
-	const out: Decision[] = items.map(() => ({ action: 'new' }));
-	const raw = (args as { decisions?: unknown } | undefined)?.decisions;
-	if (!Array.isArray(raw)) return out;
-	for (const d of raw) {
-		if (!d || typeof d !== 'object') continue;
-		const r = d as Record<string, unknown>;
-		const i = Number(r.fact) - 1;
-		if (!Number.isInteger(i) || i < 0 || i >= items.length) continue;
-		const target = items[i].neighbors.find((n) => n.id === asString(r.memory_id));
-		if (r.action === 'same' && target) {
-			out[i] = { action: 'same', id: target.id };
-		} else if (r.action === 'update' && target) {
-			const content = asString(r.content);
-			out[i] =
-				target.origin === 'explicit' || !storable(content)
-					? { action: 'same', id: target.id }
-					: { action: 'update', id: target.id, content };
-		}
-	}
-	return out;
-}
-
-function reviewSystemPrompt(): string {
-	return [
-		"You keep a personal assistant's long-term memory free of duplicates.",
-		'Each NEW FACT below was just learned about the user, and is shown with the stored',
-		'memories that read most like it. For each new fact, decide:',
-		'- same: a stored memory already says this, even in other words. Nothing is added.',
-		'- update: it is about the same thing as a stored memory and adds a detail worth',
-		'  keeping. Give that memory rewritten as ONE sentence holding everything true from',
-		'  both, third person about the user. Only for memories marked (learned).',
-		'- new: it is about something else, or the stored memories are only related.',
-		'Two facts about the same project, tool or piece of hardware are the same thing.',
-		'If they disagree, prefer the stored memory unless the new fact is clearly a',
-		'correction. When unsure between same and new, choose new.',
-		`Report by calling \`${RESOLVE_MEMORIES_TOOL}\` once, with a decision for every fact.`
-	].join('\n');
-}
-
-function reviewMessage(items: ReviewItem[]): string {
-	return items
-		.map((item, i) => {
-			const stored = item.neighbors
-				.map(
-					(n) =>
-						`  - [${n.id}] ${n.content} (${n.origin === 'explicit' ? 'saved by the user' : 'learned'})`
-				)
-				.join('\n');
-			return `NEW FACT ${i + 1}: ${item.candidate.content}\nStored memories like it:\n${stored}`;
-		})
-		.join('\n\n');
-}
-
-/**
- * Ask the model about the new facts that read like stored memories. Throws
- * when the turn fails; the caller then stores them as new, which is what
- * happened before this review existed.
- */
-export async function reviewCandidates(items: ReviewItem[]): Promise<Decision[]> {
-	const tools = getToolSchemas({
-		hasWorkingDir: false,
-		toolAllowlist: [RESOLVE_MEMORIES_TOOL]
-	}) as unknown as Record<string, unknown>[];
-	const res = await rpc.core_ephemeral_turn({
-		req: {
-			systemPrompt: reviewSystemPrompt(),
-			userMessage: reviewMessage(items),
-			thinkingEnabled: false,
-			maxIterations: 2,
-			forceFinalTool: RESOLVE_MEMORIES_TOOL,
-			overrideTools: tools
-		}
-	});
-	const args: unknown = res.forcedToolArgs;
-
-	return parseDecisions(args, items);
-}
 
 /** Stored memories the tidy-up suggests merging into one. */
 export interface DuplicateGroup {
