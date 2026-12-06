@@ -495,7 +495,9 @@
 	}
 
 	.thread {
-		flex: 1 1 auto;
+		/* A zero basis: with `auto`, every keystroke in the input box below lays out
+		   the whole thread again to measure it, and a long one makes typing lag. */
+		flex: 1 1 0;
 		min-height: 0;
 		overflow-y: auto;
 		padding: 10px 16px 16px;
