@@ -351,6 +351,9 @@ pub async fn call_model_with_overflow_retry(
                 Admission::default(),
             )
             .map_err(|e| InferenceError::Cancelled { message: e })?;
+        // Frees the slot however this call ends, a panic or an aborted
+        // task included.
+        let slot = deps.queue.hold(req_id.clone());
 
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -372,7 +375,7 @@ pub async fn call_model_with_overflow_retry(
             })
             .await;
 
-        deps.queue.release_with(&req_id, false);
+        drop(slot);
 
         match stream_res {
             Ok(()) => {
