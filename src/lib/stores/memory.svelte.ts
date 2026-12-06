@@ -14,7 +14,7 @@
  * See `plan/archive/agentic-memory/phase-02-settings-and-model-consent.md`.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 import { logDebug } from '#lib/debugLog.ts';
@@ -85,7 +85,7 @@ export async function refreshModelStatus(): Promise<void> {
 	// mid-download would flip the UI back to "absent" under the progress bar.
 	if (state.status === 'downloading') return;
 	try {
-		const present = await invoke<boolean>('memory_model_present');
+		const present = await callRpc<boolean>('memory_model_present');
 		state.status = present ? 'ready' : 'absent';
 		if (present) state.error = null;
 	} catch (e) {
@@ -112,7 +112,7 @@ export async function initMemory(): Promise<void> {
 
 export async function refreshMemoryCount(): Promise<void> {
 	try {
-		state.count = await invoke<number>('memory_count');
+		state.count = await callRpc<number>('memory_count');
 	} catch (e) {
 		logDebug('memory', 'memory count failed', { error: errMessage(e) });
 	}
@@ -129,7 +129,7 @@ export async function downloadModel(): Promise<boolean> {
 	state.status = 'downloading';
 	state.error = null;
 	try {
-		await invoke('memory_download_model');
+		await callRpc('memory_download_model');
 		state.status = 'ready';
 		return true;
 	} catch (e) {
@@ -186,7 +186,7 @@ export async function disableMemory(): Promise<void> {
 	// Notebook semantic search uses the same model; keep it while that's on.
 	if (getSettings().notebooks?.semanticSearch) return;
 	try {
-		await invoke('memory_unload_model');
+		await callRpc('memory_unload_model');
 	} catch (e) {
 		// Not worth surfacing: the setting is already off, so nothing will
 		// embed regardless of whether the session was actually released.

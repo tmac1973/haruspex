@@ -7,6 +7,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
@@ -28,7 +29,7 @@ export function noteConversationLeft(conversationId: string | null): void {
  * is switched off, so a pass cannot record from a chat afterwards.
  */
 export function cancelAllExtraction(): void {
-	void invoke('memory_extract_cancel').catch((e: unknown) =>
+	void callRpc('memory_extract_cancel').catch((e: unknown) =>
 		logDebug('memory', 'cancelling extraction failed', { error: errMessage(e) })
 	);
 }

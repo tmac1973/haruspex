@@ -1,6 +1,12 @@
 //! The desktop's own commands for a browser on `/api/v1/rpc/{cmd}`
-//! (`haruspex_core::http_api::HostRpc`): saved voices, notebook backups and
-//! the diagnostics bundle, which live in this crate rather than in core.
+//! (`haruspex_core::http_api::HostRpc`): saved voices, notebook backups,
+//! diagnostics, Memory, semantic search, model feedback reports, audio
+//! devices, the audio cache and the video tools, which live in this crate
+//! rather than in core.
+//!
+//! A command that runs ffmpeg or melt uses the program paths stored in
+//! Settings → Video editing, never ones the browser sends: core refuses
+//! those settings from a browser, and a path is a program to run.
 //!
 //! A browser can't name a path on this computer, so the commands that read
 //! or write a file take a staged file's id instead (`staging.rs`): the
@@ -16,6 +22,11 @@ use tauri::{AppHandle, Manager};
 use super::staging;
 use crate::db::{Database, RestoreMode};
 use crate::video::binaries::BinaryOverrides;
+
+/// The ffmpeg and melt Settings → Video editing chose, from the stored settings.
+fn stored_overrides(app: &AppHandle) -> BinaryOverrides {
+    crate::host_tools::media::job_media::video_overrides(&app.state::<Database>())
+}
 
 pub struct AppHostRpc(pub AppHandle);
 
@@ -45,8 +56,6 @@ struct VoiceAddUpload {
     upload: String,
     name: String,
     consent: bool,
-    #[serde(default)]
-    overrides: BinaryOverrides,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +79,50 @@ struct Lines {
     lines: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct MemoryPage {
+    offset: i64,
+    limit: i64,
+    filter: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct MemoryEdit {
+    id: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryPairs {
+    min_similarity: f32,
+    limit: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MemoryMerge {
+    keep_id: String,
+    delete_ids: Vec<String>,
+    content: String,
+}
+
+#[derive(Deserialize)]
+struct EmbedPending {
+    limit: i64,
+}
+
+#[derive(Deserialize)]
+struct FeedbackExport {
+    summary: String,
+    reports: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct Shims {
+    enabled: bool,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("voice_set_ref_text", HostRpcAccess::Drive),
@@ -81,6 +134,30 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("get_diagnostics", HostRpcAccess::Read),
     ("mcp_server_logs", HostRpcAccess::Read),
     ("feedback_redact", HostRpcAccess::Read),
+    ("memory_model_present", HostRpcAccess::Read),
+    ("memory_count", HostRpcAccess::Read),
+    ("memory_list", HostRpcAccess::Read),
+    ("memory_similar_pairs", HostRpcAccess::Read),
+    ("memory_download_model", HostRpcAccess::Drive),
+    ("memory_unload_model", HostRpcAccess::Drive),
+    ("memory_extract_cancel", HostRpcAccess::Drive),
+    ("memory_update", HostRpcAccess::Drive),
+    ("memory_delete", HostRpcAccess::Drive),
+    ("memory_delete_all", HostRpcAccess::Drive),
+    ("memory_merge", HostRpcAccess::Drive),
+    ("notebook_semantic_status", HostRpcAccess::Read),
+    ("notebook_embed_pending", HostRpcAccess::Drive),
+    ("agent_feedback_list", HostRpcAccess::Read),
+    ("agent_feedback_clear", HostRpcAccess::Drive),
+    ("agent_feedback_export_stage", HostRpcAccess::Read),
+    ("list_audio_input_devices", HostRpcAccess::Read),
+    ("list_audio_output_devices", HostRpcAccess::Read),
+    ("audio_cache_size", HostRpcAccess::Read),
+    ("audio_cache_clear", HostRpcAccess::Drive),
+    ("whisper_video_model_path", HostRpcAccess::Read),
+    ("video_binaries_status", HostRpcAccess::Read),
+    ("video_encoders_test", HostRpcAccess::Drive),
+    ("media_shims_set", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -109,12 +186,13 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "voice_add_upload" => {
             let a: VoiceAddUpload = parse(args)?;
             let path = staging::path_in(&staging::dir(&app)?, &a.upload)?;
+            let overrides = stored_overrides(&app);
             let voice = crate::voices::voice_add_file(
                 app,
                 path.to_string_lossy().into_owned(),
                 a.name,
                 a.consent,
-                a.overrides,
+                overrides,
             )
             .await?;
             let _ = std::fs::remove_file(&path);
@@ -179,6 +257,124 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
             let a: Lines = parse(args)?;
             to_json(crate::feedback::feedback_redact(a.lines, None))
         }
+        "memory_model_present" => {
+            to_json(crate::memory::commands::memory_model_present(app).await?)
+        }
+        "memory_count" => to_json(crate::memory::commands::memory_count(app.state()).await?),
+        "memory_list" => {
+            let a: MemoryPage = parse(args)?;
+            let page =
+                crate::memory::commands::memory_list(app.state(), a.offset, a.limit, a.filter)
+                    .await?;
+            to_json(page)
+        }
+        "memory_similar_pairs" => {
+            let a: MemoryPairs = parse(args)?;
+            let pairs = crate::memory::commands::memory_similar_pairs(
+                app.state(),
+                a.min_similarity,
+                a.limit,
+            )
+            .await?;
+            to_json(pairs)
+        }
+        "memory_download_model" => {
+            crate::memory::commands::memory_download_model(app).await?;
+            Ok(Value::Null)
+        }
+        "memory_unload_model" => {
+            crate::memory::commands::memory_unload_model().await?;
+            Ok(Value::Null)
+        }
+        "memory_extract_cancel" => {
+            crate::memory::commands::memory_extract_cancel(app.state()).await?;
+            Ok(Value::Null)
+        }
+        "memory_update" => {
+            let a: MemoryEdit = parse(args)?;
+            let changed =
+                crate::memory::commands::memory_update(app.clone(), app.state(), a.id, a.content)
+                    .await?;
+            to_json(changed)
+        }
+        "memory_delete" => {
+            let a: VoiceId = parse(args)?;
+            to_json(crate::memory::commands::memory_delete(app.state(), a.id).await?)
+        }
+        "memory_delete_all" => {
+            to_json(crate::memory::commands::memory_delete_all(app.state()).await?)
+        }
+        "memory_merge" => {
+            let a: MemoryMerge = parse(args)?;
+            crate::memory::commands::memory_merge(
+                app.clone(),
+                app.state(),
+                a.keep_id,
+                a.delete_ids,
+                a.content,
+            )
+            .await?;
+            Ok(Value::Null)
+        }
+        "notebook_semantic_status" => to_json(
+            crate::notebook_files::commands::notebook_semantic_status(app.clone(), app.state())
+                .await?,
+        ),
+        "notebook_embed_pending" => {
+            let a: EmbedPending = parse(args)?;
+            let left = crate::notebook_files::commands::notebook_embed_pending(
+                app.clone(),
+                app.state(),
+                a.limit,
+            )
+            .await?;
+            to_json(left)
+        }
+        "agent_feedback_list" => to_json(crate::agent_feedback::agent_feedback_list(app).await?),
+        "agent_feedback_clear" => {
+            crate::agent_feedback::agent_feedback_clear(app).await?;
+            Ok(Value::Null)
+        }
+        // The redacted zip, written where the browser can download it rather
+        // than into this computer's Downloads.
+        "agent_feedback_export_stage" => {
+            let a: FeedbackExport = parse(args)?;
+            let saved =
+                crate::agent_feedback::agent_feedback_export(app.clone(), a.summary, a.reports)
+                    .await?;
+            let from = std::path::PathBuf::from(&saved.path);
+            let name = from
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "haruspex-model-feedback.zip".to_string());
+            let (id, to) = staging::reserve_in(&staging::dir(&app)?, &name);
+            std::fs::rename(&from, &to)
+                .or_else(|_| std::fs::copy(&from, &to).map(|_| ()))
+                .map_err(|e| format!("Can't stage the reports: {e}"))?;
+            let _ = std::fs::remove_file(&from);
+            Ok(json!({ "id": id, "name": name, "count": saved.count }))
+        }
+        "list_audio_input_devices" => to_json(crate::audio::list_audio_input_devices()?),
+        "list_audio_output_devices" => to_json(crate::audio::list_audio_output_devices()?),
+        "audio_cache_size" => {
+            to_json(crate::audio_cache::commands::audio_cache_size(app.state()).await?)
+        }
+        "audio_cache_clear" => {
+            crate::audio_cache::commands::audio_cache_clear(app.clone(), app.state()).await?;
+            Ok(Value::Null)
+        }
+        "whisper_video_model_path" => to_json(crate::models::whisper_video_model_path(app.state())),
+        "video_binaries_status" => {
+            to_json(crate::video::commands::video_binaries_status(stored_overrides(&app)).await)
+        }
+        "video_encoders_test" => to_json(
+            crate::video::commands::video_encoders_test(app.clone(), stored_overrides(&app))
+                .await?,
+        ),
+        "media_shims_set" => {
+            let a: Shims = parse(args)?;
+            to_json(crate::video::commands::media_shims_set(app, a.enabled).await?)
+        }
         _ => Err(format!("Unknown RPC command: {cmd}")),
     }
 }
@@ -196,5 +392,15 @@ mod tests {
         for (cmd, _) in COMMANDS {
             assert!(body.contains(&format!("\"{cmd}\" =>")), "{cmd}");
         }
+    }
+
+    #[test]
+    fn no_command_takes_program_paths_from_the_browser() {
+        // ffmpeg and melt paths are programs to run, and core refuses those
+        // settings from a browser: every command uses the stored ones.
+        let src = include_str!("host_rpc.rs");
+        let args = src.split("const COMMANDS").next().unwrap();
+        assert!(!args.contains("overrides: BinaryOverrides,"));
+        assert!(!args.contains("Option<BinaryOverrides>"));
     }
 }

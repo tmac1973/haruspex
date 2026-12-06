@@ -12,7 +12,7 @@
 	 * to find a memory you already know exists, having just seen the model act
 	 * on it.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
 	import { getMemoryRevision, refreshMemoryCount } from '#lib/stores/memory.svelte.ts';
@@ -38,7 +38,7 @@
 		loading = true;
 		error = null;
 		try {
-			const page = await invoke<MemoryMeta[]>('memory_list', {
+			const page = await callRpc<MemoryMeta[]>('memory_list', {
 				offset: replace ? 0 : offset,
 				limit: PAGE_SIZE,
 				filter: filter.trim() || null
@@ -65,18 +65,18 @@
 	async function saveMemory(id: string, content: string): Promise<void> {
 		// Rust re-embeds on update — the vector is the other half of the fact,
 		// and leaving it stale would recall this row for the old wording.
-		await invoke('memory_update', { id, content });
+		await callRpc('memory_update', { id, content });
 		memories = memories.map((m) => (m.id === id ? { ...m, content } : m));
 	}
 
 	async function deleteMemory(id: string): Promise<void> {
-		await invoke('memory_delete', { id });
+		await callRpc('memory_delete', { id });
 		memories = memories.filter((m) => m.id !== id);
 		void refreshMemoryCount();
 	}
 
 	async function clearAll(): Promise<void> {
-		await invoke('memory_delete_all');
+		await callRpc('memory_delete_all');
 		confirmingClear = false;
 		clearConfirmText = '';
 		void refreshMemoryCount();

@@ -15,6 +15,9 @@ import { invoke } from '@tauri-apps/api/core';
 import type { FeedbackEntry } from '#lib/harnessFeedback/report.ts';
 import type { AgentFeedbackExport } from '#lib/ipc/gen/AgentFeedbackExport.ts';
 import { redactForReport } from '#lib/reportRedact.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { downloadUrl } from '#lib/utils/download.ts';
+import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 
 /** A report as it is stored: the entry plus what Rust stamped on it. */
 export interface StoredReport extends FeedbackEntry {
@@ -24,11 +27,11 @@ export interface StoredReport extends FeedbackEntry {
 }
 
 export function loadReports(): Promise<StoredReport[]> {
-	return invoke<StoredReport[]>('agent_feedback_list');
+	return callRpc<StoredReport[]>('agent_feedback_list');
 }
 
 export function clearReports(): Promise<void> {
-	return invoke('agent_feedback_clear');
+	return callRpc('agent_feedback_clear');
 }
 
 /** `[value, count]` pairs, most common first. */
@@ -159,6 +162,7 @@ export interface ShareResult {
  * and submits there.
  */
 export async function shareReports(reports: readonly StoredReport[]): Promise<ShareResult> {
+	if (!isTauriRuntime()) return shareFromBrowser(reports);
 	const saved = await invoke<AgentFeedbackExport>('agent_feedback_export', {
 		summary: reportsMarkdown(reports),
 		reports
@@ -169,4 +173,20 @@ export async function shareReports(reports: readonly StoredReport[]): Promise<Sh
 	const body = await redact(issueSummary(reports, zipName));
 	await invoke('open_url', { url: issueUrl(reports, body, reports[0]?.os ?? '') });
 	return saved;
+}
+
+/**
+ * The same from a browser (Remote control): the computer Haruspex runs on
+ * writes the redacted zip, the browser downloads it, and the issue opens in
+ * a new tab.
+ */
+async function shareFromBrowser(reports: readonly StoredReport[]): Promise<ShareResult> {
+	const staged = await callRpc<{ id: string; name: string; count: number }>(
+		'agent_feedback_export_stage',
+		{ summary: reportsMarkdown(reports), reports }
+	);
+	downloadUrl(`/api/v1/media/staged/${encodeURIComponent(staged.id)}`, staged.name);
+	const body = await redact(issueSummary(reports, staged.name));
+	await openInBrowser(issueUrl(reports, body, reports[0]?.os ?? ''));
+	return { path: staged.name, count: staged.count };
 }

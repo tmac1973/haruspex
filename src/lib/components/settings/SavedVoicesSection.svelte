@@ -70,12 +70,8 @@
 		try {
 			if (adding.file) {
 				const upload = await stageFile(adding.file);
-				await callRpc<SavedVoice>('voice_add_upload', {
-					upload,
-					name: adding.name,
-					consent: true,
-					overrides: videoOverrides()
-				});
+				// The computer Haruspex runs on uses its own ffmpeg settings.
+				await callRpc<SavedVoice>('voice_add_upload', { upload, name: adding.name, consent: true });
 			} else {
 				await invoke<SavedVoice>('voice_add_file', {
 					path: adding.path,

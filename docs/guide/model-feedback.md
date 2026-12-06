@@ -46,6 +46,8 @@ Settings → Feedback → **View reports…** lists them, newest first. Pick a t
 2. The zip is saved in your Downloads folder, which opens. It holds a readable summary and the reports, with secrets, URL query strings, email addresses and phone numbers removed, and your home folder written as `~`.
 3. A GitHub issue opens in your browser with a short summary filled in. Drag the zip onto it, read what it says, and submit.
 
+From a browser (see `remote-control`), the zip goes to that browser's downloads instead, and the issue opens in a new tab.
+
 The calls in a report can still hold names, file contents, page text and command output, so look through the summary before you submit.
 
 From a Haruspex checkout, `node scripts/agent-feedback.mjs` prints the same reports in a terminal.

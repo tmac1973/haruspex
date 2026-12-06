@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
@@ -61,7 +62,7 @@
 	const downloading = $derived(isDownloading(TURBO_DOWNLOAD_KEY));
 	const download = $derived(downloading ? (getActiveDownload()?.progress ?? null) : null);
 	onMount(() => void syncDownloads());
-	void invoke<string | null>('whisper_video_model_path')
+	void callRpc<string | null>('whisper_video_model_path')
 		.then((p) => (turbo = p))
 		.catch(() => {});
 
