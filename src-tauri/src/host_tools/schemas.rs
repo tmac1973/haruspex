@@ -295,13 +295,17 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         entry(
             "command_output",
-            "Check status or tail log output of a background command started by the agent.",
+            "Read the latest output of a background command you started with run_command (background or watch), and whether it is still running.",
             json!({
                 "type": "object",
                 "properties": {
-                    "id": { "type": "string" },
-                    "bytes": { "type": "integer" }
-                }
+                    "id": { "type": "string", "description": "The id run_command returned." },
+                    "bytes": {
+                        "type": "integer",
+                        "description": "How much of the end of the output to return (default 8192)."
+                    }
+                },
+                "required": ["id"]
             }),
             "code",
             true,
@@ -309,10 +313,10 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         entry(
             "command_stop",
-            "Stop a running background command by id.",
+            "Stop a background command you started with run_command, and everything it started. Its output is discarded.",
             json!({
                 "type": "object",
-                "properties": { "id": { "type": "string" } },
+                "properties": { "id": { "type": "string", "description": "The id run_command returned." } },
                 "required": ["id"]
             }),
             "code",

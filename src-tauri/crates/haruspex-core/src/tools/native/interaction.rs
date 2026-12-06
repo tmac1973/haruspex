@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput, UserQuestionRequest};
 use crate::tools::registry::{
-    CommandHost, CommandOutcome, NativeTool, ShellPtyExecutor, ToolDefinition, ToolExecContext,
-    ToolMeta, ToolModeProfile,
+    BackgroundStarted, CommandHost, CommandOutcome, NativeTool, ShellPtyExecutor, ToolDefinition,
+    ToolExecContext, ToolMeta, ToolModeProfile,
 };
 
 pub struct AskUserQuestionTool;
@@ -430,6 +430,52 @@ pub(crate) async fn run_without_host(
     }
 }
 
+/// Why this turn can't start a background command, or None when it can.
+fn background_refusal(
+    ctx: &ToolExecContext,
+    in_terminal: bool,
+    has_host: bool,
+) -> Option<&'static str> {
+    if in_terminal {
+        return Some(
+            "background and watch run in a Code session. In the terminal, start it yourself with `&`, or run it normally.",
+        );
+    }
+    if ctx.profile != ToolModeProfile::Code {
+        return Some("background commands run only in a Code session; run it in the foreground.");
+    }
+    if ctx.read_only {
+        return Some(
+            "background commands are not available in a read-only session. Run it in the foreground, or describe what to run.",
+        );
+    }
+    if !has_host {
+        return Some("nothing here can run a background command; run it in the foreground.");
+    }
+    None
+}
+
+/// What the model is told when its background command has started.
+fn background_started(started: &BackgroundStarted, watch: bool) -> String {
+    let named = match &started.process {
+        Some(process) => format!("id {}, {process}", started.id),
+        None => format!("id {}", started.id),
+    };
+    if watch && started.watched {
+        format!(
+            "Started in the background with watch on ({named}). You'll get a notification turn here when it finishes — do NOT poll for it; continue with other work or wrap up. Read its output so far with command_output; stop it with command_stop."
+        )
+    } else if watch {
+        format!(
+            "Started in the background ({named}), but no Haruspex window is open to send a notification turn when it finishes. Check on it with command_output; stop it with command_stop."
+        )
+    } else {
+        format!(
+            "Started in the background ({named}). Read its output with command_output and stop it with command_stop, passing the id."
+        )
+    }
+}
+
 /// `run_command`: in the turn's terminal when it has one, else as a process
 /// of its own in the project folder.
 pub async fn execute_shell_command(
@@ -443,9 +489,29 @@ pub async fn execute_shell_command(
         _ => return ToolOutput::err("Error: missing required argument 'command'"),
     };
     let live_pty = pty_executor.zip(ctx.pty_session);
+    let watch = args.get("watch").and_then(Value::as_bool) == Some(true);
+    let background = watch || args.get("background").and_then(Value::as_bool) == Some(true);
+    if background {
+        if let Some(why) = background_refusal(ctx, live_pty.is_some(), host.is_some()) {
+            return ToolOutput::err(format!("Error: {why}"));
+        }
+    }
 
     if let Err(refusal) = approve_command(&cmd, ctx, live_pty.is_some(), host.as_deref()).await {
         return refusal;
+    }
+
+    if background {
+        let (Some(host), Some(cwd)) = (&host, ctx.workdir.as_deref()) else {
+            return ToolOutput::err("Error: No working directory set.");
+        };
+        return match host
+            .start_background(&cmd, cwd, &ctx.session_id, watch)
+            .await
+        {
+            Ok(started) => ToolOutput::ok(background_started(&started, watch)),
+            Err(e) => ToolOutput::err(format!("Error: run_command failed: {e}")),
+        };
     }
 
     if let Some((exec, pty_id)) = live_pty {
@@ -494,7 +560,7 @@ impl NativeTool for ShellRunCommandTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "run_command",
-            "Run a shell command: in the live terminal in a Shell tab, else as its own process in the project folder. Returns the exit code and the output.",
+            "Run a shell command: in the live terminal in a Shell tab, else as its own process in the project folder. Returns the exit code and the output. For a server, watcher, or any program that does not exit on its own, set background:true (returns at once) — add watch:true to be told when it finishes. Do NOT run such a program in the foreground; it will just time out.",
             json!({
                 "type": "object",
                 "properties": {
@@ -502,6 +568,14 @@ impl NativeTool for ShellRunCommandTool {
                     "timeout_secs": {
                         "type": "integer",
                         "description": "Stop the command after this many seconds. Outside a terminal only; the default is the one in Settings."
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "Run it in the background and return at once with an id. Read its output with command_output and stop it with command_stop."
+                    },
+                    "watch": {
+                        "type": "boolean",
+                        "description": "Like background, but you receive a notification turn when the command finishes (with its exit code + output). Use for a long build/test/job whose result you need but do not want to sit and wait for. Do not poll — continue or wrap up; the notification will come."
                     }
                 },
                 "required": ["command"]
@@ -640,6 +714,9 @@ mod tests {
         #[derive(Default)]
         struct FakeHost {
             ran: Mutex<Vec<(String, u64)>>,
+            started: Mutex<Vec<(String, String, bool)>>,
+            /// Whether a window is there to report a watch.
+            window: bool,
         }
 
         #[async_trait]
@@ -671,6 +748,23 @@ mod tests {
                     exit_code: Some(0),
                     duration_ms: 5,
                     ..CommandOutcome::default()
+                })
+            }
+            async fn start_background(
+                &self,
+                command: &str,
+                _cwd: &std::path::Path,
+                owner: &str,
+                watch: bool,
+            ) -> Result<BackgroundStarted, String> {
+                self.started
+                    .lock()
+                    .unwrap()
+                    .push((command.to_string(), owner.to_string(), watch));
+                Ok(BackgroundStarted {
+                    id: "bg-7".into(),
+                    process: Some("PID 4242".into()),
+                    watched: watch && self.window,
                 })
             }
         }
@@ -721,6 +815,61 @@ mod tests {
 
         fn save(f: &Fixture, key: &str, value: Value) {
             put_section_value(&f.db, section_for_app_key(key), &json!({ key: value })).unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_background_command_starts_for_the_session_and_returns_at_once() {
+            let mut f = fixture(ToolModeProfile::Code, false);
+            let out = run(&f, json!({ "command": "npm run dev", "background": true })).await;
+            assert!(!out.is_error, "{}", out.content);
+            assert!(out
+                .content
+                .starts_with("Started in the background (id bg-7, PID 4242)."));
+            assert!(
+                f.host.ran.lock().unwrap().is_empty(),
+                "never run in the foreground"
+            );
+
+            let out = run(&f, json!({ "command": "cargo build", "watch": true })).await;
+            assert!(
+                out.content.contains("no Haruspex window is open"),
+                "{}",
+                out.content
+            );
+
+            f.host = Arc::new(FakeHost {
+                window: true,
+                ..FakeHost::default()
+            });
+            let out = run(&f, json!({ "command": "cargo build", "watch": true })).await;
+            assert!(
+                out.content.contains("with watch on (id bg-7, PID 4242)"),
+                "{}",
+                out.content
+            );
+            assert_eq!(
+                *f.host.started.lock().unwrap(),
+                [("cargo build".to_string(), "s1".to_string(), true)]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_background_command_is_refused_outside_a_writing_code_session() {
+            let mut read_only = fixture(ToolModeProfile::Code, true);
+            read_only.ctx.read_only = true;
+            let chat = fixture(ToolModeProfile::Chat, true);
+            for (f, why) in [
+                (&read_only, "read-only session"),
+                (&chat, "only in a Code session"),
+            ] {
+                let out = run(f, json!({ "command": "npm run dev", "background": true })).await;
+                assert!(out.is_error && out.content.contains(why), "{}", out.content);
+                assert!(f.host.started.lock().unwrap().is_empty());
+                assert!(
+                    f.approver.asked.lock().unwrap().is_empty(),
+                    "refused before asking"
+                );
+            }
         }
 
         #[tokio::test]

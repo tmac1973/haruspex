@@ -654,6 +654,27 @@ fn group_alive(_pid: u32) -> bool {
     false
 }
 
+/// Settings → Code's log cap for a background command, in bytes; None for
+/// the default.
+pub fn log_cap_bytes(mb: Option<u32>) -> Option<u64> {
+    mb.map(|mb| u64::from(mb.clamp(LOG_CAP_MIN_MB, LOG_CAP_MAX_MB)) * 1024 * 1024)
+}
+
+/// What the `code://bg-watch` event carries: a watched background command a
+/// core turn started, for the window holding its session to follow
+/// (`registerCodeBgWatch`), as it does one its own loop started.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BgWatch {
+    pub owner: String,
+    pub process_id: String,
+    pub command: String,
+    pub log_path: String,
+    pub started_at_ms: u64,
+}
+
+pub const BG_WATCH_EVENT: &str = "code://bg-watch";
+
 #[tauri::command]
 pub async fn code_bg_start(
     state: tauri::State<'_, CodeBgManager>,
@@ -664,9 +685,8 @@ pub async fn code_bg_start(
     memory_limit_percent: Option<u8>,
     log_cap_mb: Option<u32>,
 ) -> Result<BgStarted, String> {
-    match log_cap_mb {
-        Some(mb) => {
-            let cap = u64::from(mb.clamp(LOG_CAP_MIN_MB, LOG_CAP_MAX_MB)) * 1024 * 1024;
+    match log_cap_bytes(log_cap_mb) {
+        Some(cap) => {
             state
                 .start_with_log_cap(owner, cwd, wsl_distro, command, memory_limit_percent, cap)
                 .await

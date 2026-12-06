@@ -216,6 +216,7 @@ const mocks = vi.hoisted(() => ({
 	raised: [] as string[],
 	consumeWatches: vi.fn(),
 	clearCodeWatches: vi.fn(),
+	registerCodeBgWatch: vi.fn(),
 	runSubtaskSpec: vi.fn(),
 	notify: vi.fn(async () => {}),
 	/** Tauri event handlers by name, as `listen` registered them. */
@@ -306,6 +307,7 @@ vi.mock('#lib/shell/backgroundWatch.ts', () => ({
 		mocks.completedWatches = mocks.completedWatches.filter((w) => !ids.includes(w.id));
 	},
 	clearCodeWatches: mocks.clearCodeWatches,
+	registerCodeBgWatch: mocks.registerCodeBgWatch,
 	takeCodeWatches: mocks.takeCodeWatches,
 	adoptCodeWatches: (list: { id: string }[]) => {
 		mocks.adoptCodeWatches(list);
@@ -408,6 +410,7 @@ beforeEach(async () => {
 	mocks.completedWatches = [];
 	mocks.consumeWatches.mockReset();
 	mocks.clearCodeWatches.mockReset();
+	mocks.registerCodeBgWatch.mockReset();
 	mocks.takeCodeWatches.mockReset().mockReturnValue([]);
 	mocks.adoptCodeWatches.mockReset();
 	mocks.raised = [];
@@ -1194,6 +1197,24 @@ describe('Auto-fix', () => {
 		await vi.waitFor(() => expect(opened.status).toBe('idle'));
 		expect(getActiveSession()?.id).toBe(shown.id);
 		expect(String(opened.messages[0].content)).toContain('[Auto-fix]');
+	});
+});
+
+describe('a watched background command a core turn started', () => {
+	it('is followed by the window that holds its session, and no other', async () => {
+		const s = await newSession('/proj');
+		const watched = mocks.events.get('code://bg-watch')!;
+		const event = {
+			owner: s.id,
+			processId: 'bg-1',
+			command: 'cargo build',
+			logPath: '/logs/bg-1.log',
+			startedAtMs: 1
+		};
+		watched({ payload: event });
+		watched({ payload: { ...event, owner: 'held-elsewhere' } });
+		expect(mocks.registerCodeBgWatch).toHaveBeenCalledTimes(1);
+		expect(mocks.registerCodeBgWatch).toHaveBeenCalledWith(event);
 	});
 });
 
