@@ -65,6 +65,14 @@ impl ActiveChatTurns {
         }
     }
 
+    /// Whether `turn_id` is still the conversation's running turn.
+    pub fn is_running(&self, conversation_id: &str, turn_id: &str) -> bool {
+        self.inner
+            .lock_or_recover()
+            .get(conversation_id)
+            .is_some_and(|a| a.turn_id == turn_id)
+    }
+
     pub fn finish(&self, conversation_id: &str, turn_id: &str) {
         let mut guard = self.inner.lock_or_recover();
         if guard
@@ -74,5 +82,27 @@ impl ActiveChatTurns {
         {
             guard.remove(conversation_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_runs_until_it_finishes_or_a_newer_one_replaces_it() {
+        let active = ActiveChatTurns::new();
+        let _ = active.register("c1", "t1".into());
+        assert!(active.is_running("c1", "t1"));
+        assert!(!active.is_running("c1", "t0"));
+        assert!(!active.is_running("c2", "t1"));
+
+        let _ = active.register("c1", "t2".into());
+        assert!(!active.is_running("c1", "t1"));
+        active.finish("c1", "t1");
+        assert!(active.is_running("c1", "t2"));
+
+        active.finish("c1", "t2");
+        assert!(!active.is_running("c1", "t2"));
     }
 }

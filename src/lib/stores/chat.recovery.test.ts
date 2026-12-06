@@ -104,6 +104,19 @@ describe('chat store error recovery', () => {
 		expect(runLiveCoreChatTurn).toHaveBeenCalledTimes(2);
 	});
 
+	/** Core saves nothing for an empty answer; the chat used to just stop. */
+	it('shows an error with Retry when core answers with nothing', async () => {
+		await mockAnswer('');
+		const chat = await importChat();
+		(await serverState()).status = 'ready';
+
+		await chat.sendMessage('Hello');
+
+		expect(chat.getErrorMessage()).toBe('The model ended its turn without an answer.');
+		expect(chat.getLastTurnFailed()).toBe(true);
+		expect(chat.getActiveConversation()!.messages.at(-1)?.role).toBe('user');
+	});
+
 	it('queues a send while the server is starting and dispatches exactly once on ready', async () => {
 		const runLiveCoreChatTurn = await mockAnswer('Hi!');
 		const chat = await importChat();

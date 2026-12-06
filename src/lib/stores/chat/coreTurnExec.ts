@@ -138,6 +138,11 @@ export async function executeCoreChatTurn(
 		hosted.end();
 	}
 	if (reply) commitReply(conversation, reply, turnStats, stop);
+	else if (!signal.aborted) {
+		// Core saves no message for an empty answer; without an error the
+		// chat would just stop, with nothing to say why.
+		throw new Error('The model ended its turn without an answer.');
+	}
 }
 
 /**

@@ -11,6 +11,7 @@ import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs
 import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
 import type { ChatSteerTurnArgs } from '#lib/ipc/gen/ChatSteerTurnArgs.ts';
 import type { ChatTurnAck } from '#lib/ipc/gen/ChatTurnAck.ts';
+import type { ChatTurnRunningArgs } from '#lib/ipc/gen/ChatTurnRunningArgs.ts';
 import type { CodeBgStatusArgs } from '#lib/ipc/gen/CodeBgStatusArgs.ts';
 import type { CodeBgStopArgs } from '#lib/ipc/gen/CodeBgStopArgs.ts';
 import type { CodeBgStopOwnerArgs } from '#lib/ipc/gen/CodeBgStopOwnerArgs.ts';
@@ -86,6 +87,9 @@ export const rpc = {
 	},
 	chat_steer_turn(args: ChatSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.chat_steer_turn, { ...args });
+	},
+	chat_turn_running(args: ChatTurnRunningArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.chat_turn_running, { ...args });
 	},
 	code_bg_status(args: CodeBgStatusArgs): Promise<Array<BgProcess>> {
 		return callRpc<Array<BgProcess>>(IPC.code_bg_status, { ...args });

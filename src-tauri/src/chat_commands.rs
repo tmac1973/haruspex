@@ -46,6 +46,15 @@ pub fn chat_cancel_turn(
 }
 
 #[tauri::command]
+pub fn chat_turn_running(
+    service: tauri::State<'_, Arc<ChatTurnService>>,
+    conversation_id: String,
+    turn_id: String,
+) -> Result<bool, String> {
+    Ok(service.turn_running(&conversation_id, &turn_id))
+}
+
+#[tauri::command]
 pub async fn chat_compact(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     conversation_id: String,

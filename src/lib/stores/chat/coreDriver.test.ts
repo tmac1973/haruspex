@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	chat_steer_turn: vi.fn(),
 	chat_cancel_turn: vi.fn(),
 	chat_compact: vi.fn(),
+	chat_turn_running: vi.fn(),
 	notebook_chat_send: vi.fn(),
 	db_get_conversation: vi.fn()
 }));
@@ -15,6 +16,7 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 		chat_steer_turn: mocks.chat_steer_turn,
 		chat_cancel_turn: mocks.chat_cancel_turn,
 		chat_compact: mocks.chat_compact,
+		chat_turn_running: mocks.chat_turn_running,
 		notebook_chat_send: mocks.notebook_chat_send,
 		db_get_conversation: mocks.db_get_conversation
 	}
@@ -24,6 +26,7 @@ import {
 	agentStopReason,
 	awaitCoreTurn,
 	CoreChatDriver,
+	CoreTurnLostError,
 	runLiveCoreChatTurn
 } from '#lib/stores/chat/coreDriver.ts';
 import type { CoreToolStepUpdate } from '#lib/stores/chat/coreDriver.ts';
@@ -237,6 +240,116 @@ describe('how a core turn ended', () => {
 		} as never);
 		await turn;
 		expect(reason).toBe('max_iterations');
+	});
+
+	/**
+	 * The event bus drops events when a window falls behind. A turn whose end
+	 * was among them used to leave its chat waiting forever.
+	 */
+	it('gives up on a turn that ended while events were dropped', async () => {
+		const isRunning = vi.fn().mockResolvedValue(false);
+		const turn = awaitCoreTurn({
+			sessionId: 'c-lost',
+			signal: new AbortController().signal,
+			startTurn: async () => 't-lost',
+			cancelTurn: async () => true,
+			isRunning,
+			onDelta: () => {}
+		});
+		await Promise.resolve();
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 5 });
+		await expect(turn).rejects.toBeInstanceOf(CoreTurnLostError);
+		expect(isRunning).toHaveBeenCalledWith('t-lost');
+	});
+
+	it('keeps waiting for a turn that is still running after a resync', async () => {
+		const turn = awaitCoreTurn({
+			sessionId: 'c-on',
+			signal: new AbortController().signal,
+			startTurn: async () => 't-on',
+			cancelTurn: async () => true,
+			isRunning: async () => true,
+			onDelta: () => {}
+		});
+		await Promise.resolve();
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 5 });
+		await Promise.resolve();
+		__emitCoreEventForTest({
+			type: 'turnComplete',
+			session_id: 'c-on',
+			turn_id: 't-on',
+			stop_reason: null
+		} as never);
+		await expect(turn).resolves.toBe('');
+	});
+
+	it('asks about a resync that came before core acknowledged the turn', async () => {
+		let ack: (id: string) => void = () => {};
+		const isRunning = vi.fn().mockResolvedValue(false);
+		const turn = awaitCoreTurn({
+			sessionId: 'c-early',
+			signal: new AbortController().signal,
+			startTurn: () => new Promise<string>((r) => (ack = r)),
+			cancelTurn: async () => true,
+			isRunning,
+			onDelta: () => {}
+		});
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 5 });
+		expect(isRunning).not.toHaveBeenCalled();
+		ack('t-early');
+		await expect(turn).rejects.toBeInstanceOf(CoreTurnLostError);
+		expect(isRunning).toHaveBeenCalledWith('t-early');
+	});
+
+	it('reads a lost chat turn’s answer back from what core saved', async () => {
+		mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c8', turnId: 't8' });
+		mocks.chat_turn_running.mockResolvedValue(false);
+		mocks.db_get_conversation.mockResolvedValue({
+			id: 'c8',
+			messages: [
+				{ role: 'user', content: 'q' },
+				{ role: 'assistant', content: 'Saved answer.' }
+			]
+		});
+		const turn = runLiveCoreChatTurn({
+			conversationId: 'c8',
+			content: 'q',
+			workdir: null,
+			thinkingEnabled: null,
+			reasoningEffort: null,
+			customInstructions: null,
+			signal: new AbortController().signal,
+			onDelta: () => {},
+			onContextNotice: () => {}
+		});
+		await vi.waitFor(() => expect(mocks.chat_send_turn).toHaveBeenCalled());
+		await Promise.resolve();
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 5 });
+		expect(await turn).toBe('Saved answer.');
+	});
+
+	it('fails a lost chat turn that saved no answer', async () => {
+		mocks.chat_send_turn.mockResolvedValueOnce({ conversationId: 'c10', turnId: 't10' });
+		mocks.chat_turn_running.mockResolvedValue(false);
+		mocks.db_get_conversation.mockResolvedValue({
+			id: 'c10',
+			messages: [{ role: 'user', content: 'q' }]
+		});
+		const turn = runLiveCoreChatTurn({
+			conversationId: 'c10',
+			content: 'q',
+			workdir: null,
+			thinkingEnabled: null,
+			reasoningEffort: null,
+			customInstructions: null,
+			signal: new AbortController().signal,
+			onDelta: () => {},
+			onContextNotice: () => {}
+		});
+		await vi.waitFor(() => expect(mocks.chat_send_turn).toHaveBeenCalled());
+		await Promise.resolve();
+		__emitCoreEventForTest({ type: 'resyncRequired', last_seq: 5 });
+		await expect(turn).rejects.toThrow('without a saved answer');
 	});
 
 	it('reads core’s reasons as the stop marker does', () => {

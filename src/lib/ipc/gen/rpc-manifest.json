@@ -435,6 +435,15 @@
       ]
     },
     {
+      "name": "chat_turn_running",
+      "args": "ChatTurnRunningArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ChatTurnRunningArgs"
+      ]
+    },
+    {
       "name": "chat_compact",
       "args": "ChatConversationIdArgs",
       "channel": null,
