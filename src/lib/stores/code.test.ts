@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AgentLoopOptions } from '#lib/agent/loop.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 
@@ -26,6 +25,8 @@ const db = vi.hoisted(() => {
 	/** Sessions' PR rows, and what each `code_pr_take_pending` answers. */
 	const prs = new Map<string, unknown>();
 	const takes: unknown[] = [];
+	/** Whether core takes steering (`code_steer_turn`): false once its turn has ended. */
+	const steer = { taken: true };
 	let n = 0;
 	const emptyThread = JSON.stringify({
 		version: 1,
@@ -45,7 +46,9 @@ const db = vi.hoisted(() => {
 		hung,
 		prs,
 		takes,
+		steer,
 		reset() {
+			steer.taken = true;
 			hung.clear();
 			prs.clear();
 			takes.length = 0;
@@ -111,6 +114,8 @@ const db = vi.hoisted(() => {
 					return prs.get(args.sessionId as string) ?? null;
 				case 'code_pr_take_pending':
 					return takes.shift() ?? { kind: 'nothing' };
+				case 'code_steer_turn':
+					return steer.taken;
 				case 'code_pr_failed_logs':
 					return [{ name: 'ci', log: 'error: expected 2, got 3' }];
 				default:
@@ -203,7 +208,6 @@ const db = vi.hoisted(() => {
 
 const mocks = vi.hoisted(() => ({
 	chatCompletion: vi.fn(),
-	runAgentLoop: vi.fn(),
 	withInferenceSlot: vi.fn(),
 	nameSession: vi.fn(),
 	watchHandlers: new Map<string, () => void>(),
@@ -217,7 +221,6 @@ const mocks = vi.hoisted(() => ({
 	consumeWatches: vi.fn(),
 	clearCodeWatches: vi.fn(),
 	registerCodeBgWatch: vi.fn(),
-	runSubtaskSpec: vi.fn(),
 	notify: vi.fn(async () => {}),
 	/** Tauri event handlers by name, as `listen` registered them. */
 	events: new Map<string, (e: { payload: unknown }) => void>()
@@ -249,15 +252,10 @@ vi.mock('#lib/notify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/notify.ts')>()),
 	notify: mocks.notify
 }));
-// These sessions run their turns in this window's own loop, which no session
-// uses any more (`coreRunsCodeSession`) until Phase 07 part three deletes it.
-// A turn core runs goes through `stores/code/coreDriver.ts` and its own tests.
-vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/code/coreDriver.ts')>()),
-	coreRunsCodeSession: () => false
-}));
-vi.mock('#lib/agent/loop.ts', () => ({ runAgentLoop: mocks.runAgentLoop }));
-vi.mock('#lib/agent/loop/turnTools.ts', () => ({ resolveTurnTools: () => ({ tools: [] }) }));
+// Each turn is a scripted stand-in for the one core runs (`testing/coreCode.ts`).
+vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) =>
+	(await import('#lib/testing/coreCode.ts')).mockCoreCodeDriver(importOriginal)
+);
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: mocks.withInferenceSlot
 }));
@@ -269,15 +267,10 @@ vi.mock('#lib/agent/tools/index.ts', () => ({ getDisplayLabel: () => 'tool' }));
 vi.mock('#lib/skills/project.ts', () => ({
 	shellProject: async () => ({ root: null, agentsMd: null })
 }));
-vi.mock('#lib/skills/turn.ts', () => ({
-	prepareTurnSkills: async () => ({ catalog: [], projectRoot: null }),
-	skillsPromptSection: () => ''
-}));
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => ({ contextSize: 8192, reasoningMode: { kind: 'none' } })
 }));
-// The summary call compaction makes; the turn's own calls go through the
-// mocked agent loop.
+// The summary call compaction makes.
 vi.mock('#lib/api.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/api.ts')>()),
 	chatCompletion: mocks.chatCompletion
@@ -314,7 +307,6 @@ vi.mock('#lib/shell/backgroundWatch.ts', () => ({
 		mocks.completedWatches.push(...list);
 	}
 }));
-vi.mock('#lib/code/subtaskRun.ts', () => ({ runSubtaskSpec: mocks.runSubtaskSpec }));
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
@@ -341,8 +333,6 @@ import { invokeCalls, invokeHandler } from '#lib/testing/invoke.ts';
 import { decodeCodeSession } from '#lib/code/session.ts';
 import { STOPPED_STEP_RESULT } from '#lib/code/commandResult.ts';
 import { reportShellWait } from '#lib/code/shellBridge.ts';
-import { finishedSubtask, newSubtaskState, type SubtaskState } from '#lib/code/subtask.ts';
-import type { SubtaskEnv, SubtaskSpec } from '#lib/code/subtaskRun.ts';
 import { openCodeAt } from '#lib/code/bridge.ts';
 import { getActiveTab, setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 import {
@@ -350,40 +340,24 @@ import {
 	codeApprovalKey,
 	isSessionApproved
 } from '#lib/stores/codeCommandApproval.svelte.ts';
+import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import { STOPPED_CALL_RESULT } from '#lib/stores/code/coreOutcome.ts';
+import {
+	answer,
+	answers,
+	call,
+	compactsFirst,
+	heldTurn,
+	scripted,
+	step,
+	toolResult
+} from '#lib/testing/coreCode.ts';
 
-/** Append as the agent loop does: to `messages`, and reported to the caller. */
-function add(o: AgentLoopOptions, ...ms: ChatMessage[]): void {
-	for (const m of ms) {
-		o.messages.push(m);
-		o.onMessageAdded?.(m);
-	}
-}
+const turns = vi.mocked(runLiveCoreCodeTurn);
 
-function chunk(content: string) {
-	return { delta: { content } } as unknown as Parameters<AgentLoopOptions['onStreamChunk']>[0];
-}
-
-/** A turn that answers `text` at once. */
-function answers(text: string) {
-	return async (o: AgentLoopOptions) => {
-		o.onStreamChunk(chunk(text));
-		o.onComplete();
-	};
-}
-
-/** A turn that waits for `release()` before answering. */
-function held() {
-	let release!: () => void;
-	const gate = new Promise<void>((r) => (release = r));
-	let started!: (o: AgentLoopOptions) => void;
-	const running = new Promise<AgentLoopOptions>((r) => (started = r));
-	const impl = async (o: AgentLoopOptions) => {
-		started(o);
-		await gate;
-		o.onStreamChunk(chunk('done'));
-		o.onComplete();
-	};
-	return { impl, release, running };
+/** What the session had to tell the model with its last turn. */
+function lastNotice(): string | null {
+	return turns.mock.calls.at(-1)![2];
 }
 
 /** The arguments of the last `code_notices_take`. */
@@ -399,7 +373,7 @@ beforeEach(async () => {
 	for (const s of [...getOpenSessions()]) await closeSession(s.id);
 	db.reset();
 	vi.mocked(invoke).mockReset();
-	mocks.runAgentLoop.mockReset().mockImplementation(answers('ok'));
+	turns.mockReset().mockImplementation(answers('ok'));
 	mocks.withInferenceSlot
 		.mockReset()
 		.mockImplementation(async (o: { onAdmitted?: () => void }, fn: () => Promise<unknown>) => {
@@ -421,20 +395,15 @@ beforeEach(async () => {
 describe('a Code session', () => {
 	it('runs a turn, saves it, and loads back the same thread by id', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			const c: ChatMessage = {
-				role: 'assistant',
-				content: '',
-				tool_calls: [
-					{ id: 'c1', type: 'function', function: { name: 'code_grep', arguments: '{}' } }
-				]
-			};
-			o.onToolStart({ id: 'c1', name: 'code_grep', arguments: {} });
-			add(o, c, { role: 'tool', tool_call_id: 'c1', content: 'src/a.ts:1: x' });
-			o.onToolEnd({ id: 'c1', name: 'code_grep', arguments: {} }, 'src/a.ts:1: x');
-			o.onStreamChunk(chunk('Found it.'));
-			o.onComplete();
-		});
+		turns.mockImplementationOnce(
+			scripted((turn) => {
+				turn.step({ ...step('c1', 'code_grep'), status: 'running' });
+				turn.step(step('c1', 'code_grep', 'src/a.ts:1: x'));
+				return answer('Found it.', {
+					added: [call('c1', 'code_grep'), toolResult('c1', 'src/a.ts:1: x')]
+				});
+			})
+		);
 		await s.send('where is x defined?');
 
 		expect(s.status).toBe('idle');
@@ -472,7 +441,7 @@ describe('a Code session', () => {
 		await s.send('fix the build');
 		expect(mocks.nameSession).toHaveBeenCalledTimes(1);
 		expect(mocks.nameSession).toHaveBeenCalledWith('fix the build', backend);
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(turns).toHaveBeenCalledTimes(1);
 		expect(s.title).toBe('Find where x lives');
 		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
 		await s.send('something else');
@@ -525,12 +494,12 @@ describe('a Code session', () => {
 
 	it('keeps a rename made while the naming call runs', async () => {
 		const s = await newSession('/proj');
-		let answer!: (t: string) => void;
-		mocks.nameSession.mockReturnValueOnce(new Promise<string>((r) => (answer = r)));
+		let answerName!: (t: string) => void;
+		mocks.nameSession.mockReturnValueOnce(new Promise<string>((r) => (answerName = r)));
 		const sending = s.send('fix the lint');
 		await vi.waitFor(() => expect(mocks.nameSession).toHaveBeenCalled());
 		await s.rename('Mine');
-		answer('Model title');
+		answerName('Model title');
 		await sending;
 		expect(s.title).toBe('Mine');
 		expect(db.rows.get(s.id)!.title).toBe('Mine');
@@ -547,30 +516,45 @@ describe('a Code session', () => {
 		expect(db.rows.get(s.id)!.title).toBe('Find where x lives');
 	});
 
-	it('queues messages sent during a turn as steering for the loop', async () => {
+	it('hands messages sent during a turn to core as steering', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('run the tests');
-		const o = await turn.running;
+		await turn.running;
 		await s.send('only the unit ones');
 		await s.send('', { images: ['data:image/png;base64,AAAA'] });
-		const queued = [
-			{ text: 'only the unit ones', images: [] },
-			{ text: '', images: ['data:image/png;base64,AAAA'] }
-		];
-		expect(s.steering).toEqual(queued);
-		expect(o.takeSteering!()).toEqual(queued);
+		await vi.waitFor(() =>
+			expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([
+				{ sessionId: s.id, message: 'only the unit ones', images: null },
+				{ sessionId: s.id, message: '', images: ['data:image/png;base64,AAAA'] }
+			])
+		);
 		expect(s.steering).toEqual([]);
-		turn.release();
+		turn.finish();
 		await sending;
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(turns).toHaveBeenCalledTimes(1);
+		expect(s.returnedSteering).toEqual([]);
+	});
+
+	it('hands steering back to the input when core’s turn had already ended', async () => {
+		const s = await newSession('/proj');
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
+		const sending = s.send('run the tests');
+		await turn.running;
+		db.steer.taken = false;
+		await s.send('too late', { images: ['data:image/png;base64,AAAA'] });
+		await vi.waitFor(() => expect(s.returnedSteering).toEqual(['too late']));
+		expect(s.takeReturnedImages()).toEqual(['data:image/png;base64,AAAA']);
+		turn.finish();
+		await sending;
 	});
 
 	it('hands back steering the turn never delivered', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) =>
-			o.onComplete({
+		turns.mockImplementationOnce(
+			answers('', {
 				stopReason: 'max_iterations',
 				undeliveredSteering: [
 					{ text: 'and lint' },
@@ -587,30 +571,15 @@ describe('a Code session', () => {
 
 	it('saves the finished part of a stopped turn', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			add(
-				o,
-				{
-					role: 'assistant',
-					content: '',
-					tool_calls: [{ id: 'c1', type: 'function', function: { name: 'x', arguments: '{}' } }]
-				},
-				{ role: 'tool', tool_call_id: 'c1', content: 'r' }
-			);
-			o.onStreamChunk(chunk('Now I will'));
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
-		});
+		const turn = heldTurn({ stoppedWith: [call('c1', 'x'), toolResult('c1', 'r')] });
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('refactor it');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalled());
+		await turn.running;
 		s.stop();
 		await sending;
 		expect(s.lastError).toBe('Stopped.');
 		const saved = storedThread(s.id)!.messages;
-		expect(saved.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'assistant']);
-		expect(saved[3].content).toBe('Now I will');
+		expect(saved.map((m) => m.role)).toEqual(['user', 'assistant', 'tool']);
 	});
 
 	it('goes idle when a call at the end of a turn never answers, and saves later', async () => {
@@ -646,42 +615,23 @@ describe('a Code session', () => {
 
 	it('keeps the steps of a turn stopped mid-command, the running one marked stopped', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			const grep = { id: 'c1', name: 'code_grep', arguments: {} };
-			const cmd = { id: 'c2', name: 'run_command', arguments: { command: 'sleep 60' } };
-			o.onToolStart(grep);
-			add(
-				o,
-				{
-					role: 'assistant',
-					content: '',
-					tool_calls: [
-						{ id: 'c1', type: 'function', function: { name: 'code_grep', arguments: '{}' } }
-					]
-				},
-				{ role: 'tool', tool_call_id: 'c1', content: 'src/a.ts:1: x' }
-			);
-			o.onToolEnd(grep, 'src/a.ts:1: x');
-			add(o, {
-				role: 'assistant',
-				content: '',
-				tool_calls: [
-					{
-						id: 'c2',
-						type: 'function',
-						function: { name: 'run_command', arguments: '{"command":"sleep 60"}' }
-					}
-				]
-			});
-			o.onToolStart(cmd);
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
+		const turn = heldTurn({
+			before: (t) => {
+				t.step({ ...step('c1', 'code_grep'), status: 'running' });
+				t.step(step('c1', 'code_grep', 'src/a.ts:1: x'));
+				t.step({ ...step('c2', 'run_command'), status: 'running' });
+			},
+			stoppedWith: [
+				call('c1', 'code_grep'),
+				toolResult('c1', 'src/a.ts:1: x'),
+				call('c2', 'run_command', { command: 'sleep 60' }),
+				toolResult('c2', STOPPED_CALL_RESULT)
+			]
 		});
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('wait a minute');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalled());
-		await vi.waitFor(() => expect(s.searchSteps).toHaveLength(2));
+		await turn.running;
+		expect(s.searchSteps).toHaveLength(2);
 		s.stop();
 		await sending;
 		expect(s.lastError).toBe('Stopped.');
@@ -702,65 +652,10 @@ describe('a Code session', () => {
 		expect(steps[1].result).toBe(STOPPED_STEP_RESULT);
 	});
 
-	it('shows queued while waiting for an inference slot', async () => {
-		const s = await newSession('/proj');
-		let admit!: () => void;
-		mocks.withInferenceSlot.mockImplementationOnce(
-			async (
-				o: { onTicket?: (t: unknown) => void; onAdmitted?: () => void },
-				fn: () => Promise<unknown>
-			) => {
-				o.onTicket?.({ id: 'main:1', consumer: 'code', state: 'waiting', enqueuedAt: 0 });
-				await new Promise<void>((r) => (admit = r));
-				o.onAdmitted?.();
-				return fn();
-			}
-		);
-		const sending = s.send('hi');
-		await vi.waitFor(() => expect(s.status).toBe('queued'));
-		expect(s.ticket).not.toBeNull();
-		admit();
-		await sending;
-		expect(s.status).toBe('idle');
-		expect(s.ticket).toBeNull();
-	});
-
-	it('shows queued again while a turn takes its slot back after a long tool', async () => {
-		const s = await newSession('/proj');
-		let requeue!: (t: unknown) => void;
-		const slot = { held: true, release: () => {}, reacquire: async () => {} };
-		mocks.withInferenceSlot.mockImplementationOnce(
-			async (
-				o: { onAdmitted?: () => void; onRequeue?: (t: unknown) => void },
-				fn: (slot: unknown) => Promise<unknown>
-			) => {
-				requeue = o.onRequeue!;
-				o.onAdmitted?.();
-				return fn(slot);
-			}
-		);
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
-		const sending = s.send('build it');
-		const o = await turn.running;
-		expect(o.slot).toBe(slot);
-
-		const ticket = { id: 'main:2', consumer: 'code', state: 'waiting', enqueuedAt: 0 };
-		requeue(ticket);
-		expect(s.status).toBe('queued');
-		expect(s.ticket).toEqual(ticket);
-		requeue(null);
-		expect(s.status).toBe('running');
-		expect(s.ticket).toBeNull();
-
-		turn.release();
-		await sending;
-	});
-
 	it('shows waiting-shell while open_in_shell waits, then runs on', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('install it');
 		await turn.running;
 		expect(s.status).toBe('running');
@@ -777,7 +672,7 @@ describe('a Code session', () => {
 		reportShellWait(s.id, null);
 		expect(s.status).toBe('running');
 		expect(s.shellWait).toBeNull();
-		turn.release();
+		turn.finish();
 		await sending;
 		expect(s.status).toBe('idle');
 	});
@@ -785,8 +680,8 @@ describe('a Code session', () => {
 	it('ignores another session’s shell wait', async () => {
 		const a = await newSession('/proj');
 		const b = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = a.send('go');
 		await turn.running;
 		reportShellWait(b.id, {
@@ -797,47 +692,50 @@ describe('a Code session', () => {
 		});
 		expect(a.status).toBe('running');
 		expect(b.status).toBe('idle');
-		turn.release();
+		turn.finish();
 		await sending;
 	});
 
-	it('passes its own backend and effort, and saves changes to them', async () => {
+	it('runs its turns on its own backend and effort, and saves changes to them', async () => {
 		const s = await newSession('/proj');
 		const backend = { baseUrl: 'http://remote', modelId: 'm' };
 		await s.setBackend(backend);
 		await s.setEffort('low');
 		expect(db.rows.get(s.id)!.backend).toBe(JSON.stringify(backend));
 		expect(db.rows.get(s.id)!.reasoning_effort).toBe('low');
+		let seen: unknown = null;
+		turns.mockImplementationOnce(
+			scripted((t) => {
+				seen = { id: t.host.id, backend: t.host.backend, effort: t.host.effort };
+			})
+		);
 		await s.send('hi');
-		const o = mocks.runAgentLoop.mock.calls[0][0] as AgentLoopOptions;
-		expect(o.backend).toEqual(backend);
-		expect(o.reasoningEffort).toBe('low');
-		expect(o.codeSessionId).toBe(s.id);
+		expect(seen).toEqual({ id: s.id, backend, effort: 'low' });
 		await s.setBackend(null);
 		expect(db.rows.get(s.id)!.backend).toBeNull();
 	});
 
-	it('passes its own helpers, and saves changes to them', async () => {
+	it('runs its turns with its own helpers, and saves changes to them', async () => {
 		const s = await newSession('/proj');
 		await s.setSessionHelpers(['three']);
 		expect(db.rows.get(s.id)!.helpers).toBe('["three"]');
+		let seen: string[] | null = null;
+		turns.mockImplementationOnce(scripted((t) => void (seen = t.host.helpers)));
 		await s.send('hi');
-		expect((mocks.runAgentLoop.mock.calls[0][0] as AgentLoopOptions).codeHelpers).toEqual([
-			'three'
-		]);
+		expect(seen).toEqual(['three']);
 		await s.setSessionHelpers(null);
 		expect(db.rows.get(s.id)!.helpers).toBeNull();
 	});
 
-	it('passes its own MCP servers, saves changes, and rolls back on failure', async () => {
+	it('runs its turns with its own MCP servers, saves changes, and rolls back on failure', async () => {
 		const s = await newSession('/proj');
 		await s.setSessionMcpServers(['mcp-godot']);
 		expect(s.mcpServers).toEqual(['mcp-godot']);
 		expect(db.rows.get(s.id)!.mcp_servers).toBe('["mcp-godot"]');
+		let seen: string[] | null = null;
+		turns.mockImplementationOnce(scripted((t) => void (seen = t.host.mcpServers)));
 		await s.send('hi');
-		expect((mocks.runAgentLoop.mock.calls[0][0] as AgentLoopOptions).codeMcpServers).toEqual([
-			'mcp-godot'
-		]);
+		expect(seen).toEqual(['mcp-godot']);
 		await s.setSessionMcpServers(null);
 		expect(s.mcpServers).toBeNull();
 		expect(db.rows.get(s.id)!.mcp_servers).toBeNull();
@@ -849,38 +747,18 @@ describe('a Code session', () => {
 
 	it('saves a turn as it goes, so an app closed mid-turn keeps it', async () => {
 		const s = await newSession('/proj');
-		let release!: () => void;
-		const gate = new Promise<void>((r) => (release = r));
-		let reached!: () => void;
-		const midTurn = new Promise<void>((r) => (reached = r));
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			const grep = { id: 'c1', name: 'code_grep', arguments: {} };
-			o.onToolStart(grep);
-			add(
-				o,
-				{
-					role: 'assistant',
-					content: '',
-					tool_calls: [
-						{ id: 'c1', type: 'function', function: { name: 'code_grep', arguments: '{}' } }
-					]
-				},
-				{ role: 'tool', tool_call_id: 'c1', content: 'src/a.ts:1: x' }
-			);
-			o.onToolEnd(grep, 'src/a.ts:1: x');
-			// The next call is written but not answered.
-			add(o, {
-				role: 'assistant',
-				content: '',
-				tool_calls: [{ id: 'c2', type: 'function', function: { name: 'x', arguments: '{}' } }]
-			});
-			reached();
-			await gate;
-			o.onStreamChunk(chunk('Found it.'));
-			o.onComplete();
+		const grep = [call('c1', 'code_grep'), toolResult('c1', 'src/a.ts:1: x')];
+		const turn = heldTurn({
+			before: (t) => {
+				t.step({ ...step('c1', 'code_grep'), status: 'running' });
+				t.step(step('c1', 'code_grep', 'src/a.ts:1: x'));
+				// What core's step sync saves: whole call/result pairs only.
+				t.hooks.onCheckpoint(grep);
+			}
 		});
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('where is x?');
-		await midTurn;
+		await turn.running;
 		await vi.waitFor(() =>
 			expect(storedThread(s.id)?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'tool'])
 		);
@@ -891,7 +769,7 @@ describe('a Code session', () => {
 		const reopened = decodeCodeSession(db.rows.get(s.id)!.thread as string)!;
 		expect(reopened.messages[2].content).toBe('src/a.ts:1: x');
 
-		release();
+		turn.finish('Found it.', { added: grep });
 		await sending;
 		expect(storedThread(s.id)!.messages.map((m) => m.role)).toEqual([
 			'user',
@@ -901,15 +779,15 @@ describe('a Code session', () => {
 		]);
 	});
 
-	it('saves the opening message once the turn starts, before the model answers', async () => {
+	it('saves the opening message once core takes the turn, before the model answers', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('start on it');
 		await turn.running;
 		await vi.waitFor(() => expect(storedThread(s.id)?.messages).toHaveLength(1));
 		expect(storedThread(s.id)!.messages[0].content).toBe('start on it');
-		turn.release();
+		turn.finish();
 		await sending;
 		expect(storedThread(s.id)!.messages).toHaveLength(2);
 	});
@@ -921,12 +799,13 @@ describe('a Code session', () => {
 			completion_tokens: c,
 			total_tokens: p + c
 		});
-		mocks.runAgentLoop.mockImplementation(async (o: AgentLoopOptions) => {
-			o.onUsageUpdate?.(usage(1000, 50));
-			o.onUsageUpdate?.(usage(1200, 80));
-			o.onStreamChunk(chunk('ok'));
-			o.onComplete();
-		});
+		turns.mockImplementation(
+			scripted((t) => {
+				t.hooks.onUsage(usage(1000, 50), 8192);
+				t.hooks.onUsage(usage(1200, 80), 8192);
+				return answer('ok');
+			})
+		);
 		await s.send('one');
 		await s.send('two');
 		expect(s.totals).toMatchObject({ promptTokens: 4400, completionTokens: 260, calls: 4 });
@@ -951,7 +830,7 @@ describe('background watch completions', () => {
 		const s = await newSession('/proj');
 		mocks.completedWatches = [{ id: 'watch-1' }];
 		mocks.watchHandlers.get(s.id)!();
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 		expect(mocks.consumeWatches).toHaveBeenCalledWith(['watch-1']);
 		expect(String(s.messages[0].content)).toContain('has finished');
@@ -959,62 +838,56 @@ describe('background watch completions', () => {
 
 	it('wait for a running turn to end', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('build it');
 		await turn.running;
 		mocks.completedWatches = [{ id: 'watch-1' }];
 		mocks.watchHandlers.get(s.id)!();
 		await Promise.resolve();
 		expect(mocks.consumeWatches).not.toHaveBeenCalled();
-		turn.release();
+		turn.finish();
 		await sending;
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(2));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 		expect(s.messages.filter((m) => m.role === 'user')).toHaveLength(2);
 	});
 
 	it('wait after a turn that stopped at the limit, until the user carries on', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) =>
-			o.onComplete({ stopReason: 'max_iterations' })
-		);
+		turns.mockImplementationOnce(answers('', { stopReason: 'max_iterations' }));
 		await s.send('go');
 		mocks.completedWatches = [{ id: 'watch-1' }];
 		mocks.watchHandlers.get(s.id)!();
 		await new Promise((r) => setTimeout(r, 0));
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(turns).toHaveBeenCalledTimes(1);
 		expect(mocks.consumeWatches).not.toHaveBeenCalled();
 
 		await s.continueTurn();
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(3));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(3));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 		expect(mocks.consumeWatches).toHaveBeenCalledWith(['watch-1']);
 	});
 
 	it('wait after the user stops a turn', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
-		});
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('build it');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalled());
+		await turn.running;
 		s.stop();
 		await sending;
 		mocks.completedWatches = [{ id: 'watch-1' }];
 		mocks.watchHandlers.get(s.id)!();
 		await new Promise((r) => setTimeout(r, 0));
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1);
+		expect(turns).toHaveBeenCalledTimes(1);
 	});
 
 	it('do nothing when none has finished', async () => {
 		const s = await newSession('/proj');
 		mocks.watchHandlers.get(s.id)!();
 		await Promise.resolve();
-		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+		expect(turns).not.toHaveBeenCalled();
 	});
 });
 
@@ -1088,8 +961,8 @@ describe('Auto-fix', () => {
 
 	it('waits for a running turn, then starts one turn with everything held', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('build it');
 		await turn.running;
 		bindPr(s.id, [failed, comments]);
@@ -1098,9 +971,9 @@ describe('Auto-fix', () => {
 		await new Promise((r) => setTimeout(r, 0));
 		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
 
-		turn.release();
+		turn.finish();
 		await sending;
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(2));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')[0]).toEqual({
 			sessionId: s.id,
@@ -1108,7 +981,7 @@ describe('Auto-fix', () => {
 		});
 		// The next take finds nothing: still the one Auto-fix turn.
 		await new Promise((r) => setTimeout(r, 0));
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2);
+		expect(turns).toHaveBeenCalledTimes(2);
 		const opening = String(s.messages.filter((m) => m.role === 'user')[1].content);
 		expect(opening).toMatch(/^\[Auto-fix\] PR #7 needs attention:/);
 		expect(opening).toContain('- ci');
@@ -1128,14 +1001,12 @@ describe('Auto-fix', () => {
 			'#7 Fix parsing',
 			'Auto-fix gave up on ci after 3 tries.'
 		);
-		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+		expect(turns).not.toHaveBeenCalled();
 	});
 
 	it('waits after a stopped turn until the user carries on', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) =>
-			o.onComplete({ stopReason: 'max_iterations' })
-		);
+		turns.mockImplementationOnce(answers('', { stopReason: 'max_iterations' }));
 		await s.send('go');
 		bindPr(s.id, [failed]);
 		db.takes.push({ kind: 'run', events: [failed], snapshot });
@@ -1144,28 +1015,8 @@ describe('Auto-fix', () => {
 		expect(invokeCalls(vi.mocked(invoke), 'code_pr_take_pending')).toHaveLength(0);
 
 		await s.send('carry on');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(3));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(3));
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
-	});
-
-	it('tells the user once when its turn waits for an approval', async () => {
-		const s = await newSession('/proj');
-		bindPr(s.id, [failed]);
-		db.takes.push({ kind: 'run', events: [failed], snapshot });
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onApprovalWait?.(true);
-			o.onApprovalWait?.(false);
-			o.onApprovalWait?.(true);
-			o.onComplete();
-		});
-		pending(s.id);
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
-		await vi.waitFor(() => expect(s.status).toBe('idle'));
-		expect(mocks.notify).toHaveBeenCalledTimes(1);
-		expect(mocks.notify).toHaveBeenCalledWith(
-			'#7 Fix parsing',
-			'Auto-fix is waiting for your approval.'
-		);
 	});
 
 	it('opens a session in the background without changing the shown one', async () => {
@@ -1192,7 +1043,7 @@ describe('Auto-fix', () => {
 
 		listenForPrPending({ opensClosed: true });
 		pending(closed.id);
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
 		const opened = getOpenSessions().find((s) => s.id === closed.id)!;
 		await vi.waitFor(() => expect(opened.status).toBe('idle'));
 		expect(getActiveSession()?.id).toBe(shown.id);
@@ -1233,170 +1084,12 @@ describe('closing a session', () => {
 
 	it('saves a turn it stops', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
-		});
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		void s.send('long job');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalled());
+		await turn.running;
 		await closeSession(s.id);
 		expect(storedThread(s.id)?.messages).toEqual([{ role: 'user', content: 'long job' }]);
-	});
-});
-
-describe('a streamed tool round', () => {
-	it('shows calls as they are written, until each starts or the turn ends', async () => {
-		const s = await newSession('/proj');
-		const seen: { pending: string[]; round: string }[] = [];
-		const look = () =>
-			seen.push({
-				pending: s.pendingToolCalls.map((c) => `${c.index}:${c.name}:${c.argsSoFar}`),
-				round: s.roundText
-			});
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			expect(o.streamToolRounds).toBe(true);
-			o.onToolRoundStart!();
-			o.onStreamChunk(
-				{ delta: { reasoning_content: 'Write it.' }, finish_reason: null },
-				{
-					provisional: true
-				}
-			);
-			o.onToolCallDelta!(0, { id: 'w', name: 'fs_write_text', argsSoFar: '{"path":"a' });
-			o.onToolCallDelta!(1, { id: 'r', name: 'run_command', argsSoFar: '' });
-			o.onToolCallDelta!(0, { id: 'w', name: 'fs_write_text', argsSoFar: '{"path":"a.ts"}' });
-			look();
-			o.onReasoning!('Write it.');
-			const write = { id: 'w', name: 'fs_write_text', arguments: { path: 'a.ts' } };
-			o.onToolStart(write);
-			look();
-			add(
-				o,
-				{
-					role: 'assistant',
-					content: '',
-					tool_calls: [
-						{ id: 'w', type: 'function', function: { name: 'fs_write_text', arguments: '{}' } }
-					]
-				},
-				{ role: 'tool', tool_call_id: 'w', content: 'ok' }
-			);
-			o.onToolEnd(write, 'ok');
-			// The next round starts; the call it never ran is stale.
-			o.onToolRoundStart!();
-			look();
-			o.onStreamChunk({ delta: { content: 'Done' }, finish_reason: null }, { provisional: true });
-			look();
-			o.onStreamChunk(chunk('Done'));
-			look();
-			o.onComplete();
-		});
-
-		await s.send('write a.ts');
-
-		expect(seen).toEqual([
-			{
-				pending: ['0:fs_write_text:{"path":"a.ts"}', '1:run_command:'],
-				round: '<think>Write it.'
-			},
-			{ pending: ['1:run_command:'], round: '' },
-			{ pending: [], round: '' },
-			{ pending: [], round: 'Done' },
-			{ pending: [], round: '' }
-		]);
-		expect(s.pendingToolCalls).toEqual([]);
-		expect(s.roundText).toBe('');
-		// The round's reasoning sits on the step it led to; the answer is said once.
-		const answer = s.messages.at(-1)!;
-		expect(answer).toEqual({ role: 'assistant', content: 'Done' });
-		expect(s.messageSteps[s.messages.length - 1][0].reasoning).toBe('Write it.');
-	});
-
-	it('saves what the model said with its calls, on the calls and on their step', async () => {
-		const s = await newSession('/proj');
-		const said = 'The import is wrong. Fixing it.';
-		const edit = { id: 'e', name: 'fs_edit_text', arguments: { path: 'a.ts' } };
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onToolRoundStart!();
-			o.onStreamChunk({ delta: { content: said }, finish_reason: null }, { provisional: true });
-			add(o, {
-				role: 'assistant',
-				content: said,
-				tool_calls: [
-					{ id: 'e', type: 'function', function: { name: 'fs_edit_text', arguments: '{}' } }
-				]
-			});
-			o.onToolStart(edit);
-			add(o, { role: 'tool', tool_call_id: 'e', content: 'ok' });
-			o.onToolEnd(edit, 'ok');
-			o.onToolRoundStart!();
-			o.onStreamChunk(chunk('Fixed.'));
-			o.onComplete();
-		});
-
-		await s.send('fix the import');
-
-		const saved = storedThread(s.id)!;
-		expect(saved.messages.map((m) => [m.role, m.content])).toEqual([
-			['user', 'fix the import'],
-			['assistant', said],
-			['tool', 'ok'],
-			['assistant', 'Fixed.']
-		]);
-		const steps = saved.messageSteps[saved.messages.length - 1];
-		expect(steps.map((st) => st.lead)).toEqual([said]);
-	});
-
-	it('shows a call written as text as a pending row, not as text', async () => {
-		const s = await newSession('/proj');
-		const seen: { pending: string[]; round: string }[] = [];
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onToolRoundStart!();
-			for (const part of [
-				'Running it.\n<tool',
-				'_call>\n{"name": "run_command", ',
-				'"arguments": {"command": "python main.py"}}\n</tool_call>'
-			]) {
-				o.onStreamChunk({ delta: { content: part }, finish_reason: null }, { provisional: true });
-				seen.push({
-					pending: s.pendingToolCalls.map((c) => `${c.name}:${c.argsSoFar}`),
-					round: s.roundText
-				});
-			}
-			o.onComplete();
-		});
-
-		await s.send('run it');
-
-		expect(seen).toEqual([
-			{ pending: [], round: 'Running it.\n' },
-			// The name is whole: a row, before the arguments arrive.
-			{ pending: ['run_command:'], round: 'Running it.\n' },
-			{
-				pending: ['run_command:{"command": "python main.py"}}\n'],
-				round: 'Running it.\n'
-			}
-		]);
-	});
-
-	it('clears a call being written when the turn is stopped', async () => {
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onToolRoundStart!();
-			o.onToolCallDelta!(0, { id: 'w', name: 'fs_write_text', argsSoFar: '{' });
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
-		});
-		const sending = s.send('go');
-		await vi.waitFor(() => expect(s.pendingToolCalls).toHaveLength(1));
-		s.stop();
-		await sending;
-		expect(s.pendingToolCalls).toEqual([]);
-		expect(s.roundText).toBe('');
 	});
 });
 
@@ -1500,7 +1193,7 @@ describe('one window per session', () => {
 		mocks.takeCodeWatches.mockReturnValueOnce([done]);
 		await handOffSession(s.id);
 		const again = (await openSession(s.id))!;
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1));
+		await vi.waitFor(() => expect(turns).toHaveBeenCalledTimes(1));
 		await vi.waitFor(() => expect(again.status).toBe('idle'));
 		expect(again.messages[0]).toEqual({
 			role: 'user',
@@ -1510,14 +1203,14 @@ describe('one window per session', () => {
 
 	it('will not hand off a session while a turn runs', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('go');
 		await turn.running;
 		expect(await handOffSession(s.id)).toBe(false);
 		expect(getOpenSessions()).toContain(s);
 		expect(db.owners.get(s.id)).toBe('main');
-		turn.release();
+		turn.finish();
 		await sending;
 	});
 
@@ -1545,17 +1238,17 @@ describe('one window per session', () => {
 	});
 });
 
-describe('fork from a message', () => {
-	async function twoTurns() {
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(answers('first answer'));
-		await s.send('first question');
-		mocks.runAgentLoop.mockImplementationOnce(answers('second answer'));
-		await s.send('second question');
-		// user, assistant, user, assistant
-		return s;
-	}
+/** A session with two answered turns: user, assistant, user, assistant. */
+async function twoTurns() {
+	const s = await newSession('/proj');
+	turns.mockImplementationOnce(answers('first answer'));
+	await s.send('first question');
+	turns.mockImplementationOnce(answers('second answer'));
+	await s.send('second question');
+	return s;
+}
 
+describe('fork from a message', () => {
 	it('keeps everything up to and including a forked answer', async () => {
 		const s = await twoTurns();
 		const fork = (await forkAndOpen(s.id, 1))!;
@@ -1595,12 +1288,12 @@ describe('fork from a message', () => {
 
 	it('will not fork while a turn runs, or from a tool message', async () => {
 		const s = await twoTurns();
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('third');
 		await turn.running;
 		await expect(forkSession(s.id, 1)).rejects.toThrow(/turn/);
-		turn.release();
+		turn.finish();
 		await sending;
 		s.messages = [...s.messages, { role: 'tool', tool_call_id: 'x', content: 'r' }];
 		await expect(forkSession(s.id, s.messages.length - 1)).rejects.toThrow();
@@ -1608,15 +1301,6 @@ describe('fork from a message', () => {
 });
 
 describe('rewind to here', () => {
-	async function twoTurns() {
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(answers('first answer'));
-		await s.send('first question');
-		mocks.runAgentLoop.mockImplementationOnce(answers('second answer'));
-		await s.send('second question');
-		return s;
-	}
-
 	const saved = (id: string) => JSON.parse(db.rows.get(id)!.thread as string);
 
 	it('cuts the thread back to an answer in place, putting the files back', async () => {
@@ -1655,13 +1339,15 @@ describe('rewind to here', () => {
 
 	it("saves each turn's files under where the turn began", async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(answers('one'));
 		await s.send('first');
-		mocks.runAgentLoop.mockImplementationOnce(answers('two'));
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				const guard = t.host.turnGuard!;
+				await guard.beforeWrite!(['a.ts']);
+				await guard.afterWrite!(['a.ts']);
+			})
+		);
 		await s.send('second');
-		const guard = (mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions).codeWriteGuard!;
-		await guard.beforeWrite!(['a.ts']);
-		await guard.afterWrite!(['a.ts']);
 		for (const cmd of ['code_checkpoint_before', 'code_checkpoint_after']) {
 			expect(vi.mocked(invoke)).toHaveBeenCalledWith(cmd, {
 				sessionId: s.id,
@@ -1674,24 +1360,27 @@ describe('rewind to here', () => {
 
 	it('counts as busy while the files go back, so nothing is sent meanwhile', async () => {
 		const s = await twoTurns();
+		// No turn runs in core while the files go back: it takes no steering.
+		db.steer.taken = false;
 		const rewinding = s.rewind(1, { restoreFiles: true });
 		expect(s.busy).toBe(true);
 		await s.send('in between');
-		expect(s.steering.map((m) => m.text)).toEqual(['in between']);
 		await rewinding;
 		expect(s.busy).toBe(false);
 		expect(s.messages).toHaveLength(2);
+		expect(turns).toHaveBeenCalledTimes(2);
+		await vi.waitFor(() => expect(s.takeReturnedSteering()).toEqual(['in between']));
 	});
 
 	it('will not rewind while a turn runs, from a tool message, or in a read-only fork', async () => {
 		const s = await twoTurns();
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('third');
 		await turn.running;
 		await expect(s.rewind(1, { restoreFiles: true })).rejects.toThrow(/turn/);
 		await expect(s.planRewind(1)).rejects.toThrow(/turn/);
-		turn.release();
+		turn.finish();
 		await sending;
 		s.messages = [...s.messages, { role: 'tool', tool_call_id: 'x', content: 'r' }];
 		await expect(s.rewind(s.messages.length - 1, { restoreFiles: true })).rejects.toThrow();
@@ -1704,28 +1393,27 @@ describe('rewind to here', () => {
 describe('sharing a folder', () => {
 	async function answered() {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(answers('first answer'));
+		turns.mockImplementationOnce(answers('first answer'));
 		await s.send('first question');
 		return s;
 	}
 
-	const systemText = (o: AgentLoopOptions) => String(o.messages[0].content);
+	/** The session the last turn ran for, as the turn saw it. */
+	const lastHost = () => turns.mock.calls.at(-1)![0];
 
-	it('a read-only fork runs without the write tools and says so', async () => {
+	it('a read-only fork runs its turns read-only', async () => {
 		const s = await answered();
 		const fork = (await forkAndOpen(s.id, 1, 'readOnly'))!;
 		expect(fork.readOnly).toBe(true);
 		expect(fork.root).toBe('/proj');
 		await fork.send('look around');
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(o.codeReadOnly).toBe(true);
-		expect(systemText(o)).toContain('READ-ONLY');
+		expect(lastHost()).toMatchObject({ id: fork.id, readOnly: true });
 		// The source can still write.
 		await s.send('again');
-		expect((mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions).codeReadOnly).toBe(false);
+		expect(lastHost()).toMatchObject({ id: s.id, readOnly: false });
 	});
 
-	it('a worktree fork is rooted in its worktree and told to set it up', async () => {
+	it('a worktree fork runs its turns in its worktree', async () => {
 		const s = await answered();
 		db.folders.git.set('/wt/s2', {
 			repo_root: '/wt/s2',
@@ -1743,10 +1431,7 @@ describe('sharing a folder', () => {
 		await fork.refreshGit();
 		expect(fork.git?.branch).toBe('first-fork');
 		await fork.send('build it');
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(o.workingDir).toBe('/wt/s2');
-		expect(systemText(o)).toContain('fresh git worktree on branch first-fork');
-		expect(systemText(o)).toContain('Earlier messages name paths in /proj');
+		expect(lastHost()).toMatchObject({ id: fork.id, root: '/wt/s2' });
 	});
 
 	it('tells the model when the branch changed between its turns', async () => {
@@ -1761,23 +1446,19 @@ describe('sharing a folder', () => {
 				linked_worktree: false,
 				default_branch: 'main'
 			});
-		const opening = () =>
-			String(
-				(mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions).messages.at(-1)!.content
-			);
 		// The answered turn ran outside git; the repo appearing is news.
 		at('bob');
 		await s.send('first');
-		expect(opening()).toContain("The checked-out git branch is now 'bob'.");
+		expect(lastNotice()).toContain("The checked-out git branch is now 'bob'.");
 		await s.send('second');
-		expect(opening()).toBe('second');
+		expect(lastNotice()).toBeNull();
 		// Switched from the branch menu between turns.
 		at('sally');
 		await s.send('which branch?');
-		expect(opening()).toContain("now 'sally' (it was 'bob')");
+		expect(lastNotice()).toContain("now 'sally' (it was 'bob')");
 		expect(s.fileNotes.at(-1)?.text).toContain("now 'sally'");
 		await s.send('again');
-		expect(opening()).toBe('again');
+		expect(lastNotice()).toBeNull();
 	});
 
 	it('tells the model at the start of a turn what another session changed, once', async () => {
@@ -1786,12 +1467,9 @@ describe('sharing a folder', () => {
 			{ session_id: 'other', title: 'Other', files: ['/proj/src/a.ts', '/proj/b.ts'], at: 5 }
 		];
 		await s.send('carry on');
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		const opening = o.messages.at(-1)!;
-		expect(String(opening.content)).toMatch(
-			/^\[Note from Haruspex\] Since your last turn, session 'Other' changed: src\/a\.ts, b\.ts/
+		expect(lastNotice()).toMatch(
+			/^Since your last turn, session 'Other' changed: src\/a\.ts, b\.ts/
 		);
-		expect(String(opening.content)).toContain('carry on');
 		// Shown above the message it came with, and not saved into it.
 		expect(s.fileNotes).toEqual([{ text: expect.stringContaining('src/a.ts'), at: 2 }]);
 		expect(storedThread(s.id)?.messages[2].content).toBe('carry on');
@@ -1803,8 +1481,7 @@ describe('sharing a folder', () => {
 		});
 		// Delivered: the next turn opens without it, from the time Rust gave.
 		await s.send('more');
-		const next = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(String(next.messages.at(-1)!.content)).toBe('more');
+		expect(lastNotice()).toBeNull();
 		expect(vi.mocked(invoke)).toHaveBeenCalledWith(
 			'code_notices_take',
 			expect.objectContaining({ since: 99 })
@@ -1813,13 +1490,15 @@ describe('sharing a folder', () => {
 
 	it('takes the folder on its first write, records what it changed, and gives it back', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			expect(await o.codeWriteGuard!.acquire()).toBeNull();
-			expect(await o.codeWriteGuard!.acquire()).toBeNull();
-			o.codeWriteGuard!.changed(['src/a.ts', '/proj/b.ts']);
-			o.onStreamChunk(chunk('done'));
-			o.onComplete();
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				const guard = t.host.turnGuard!;
+				expect(await guard.acquire()).toBeNull();
+				expect(await guard.acquire()).toBeNull();
+				guard.changed(['src/a.ts', '/proj/b.ts']);
+				return answer('done');
+			})
+		);
 		await s.send('edit');
 		const leaseCalls = invokeCalls(vi.mocked(invoke), 'code_lease_take');
 		expect(leaseCalls).toHaveLength(1);
@@ -1843,10 +1522,11 @@ describe('sharing a folder', () => {
 		const s = await newSession('/proj');
 		db.folders.holder = 'Fix login';
 		let refusal: string | null = null;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			refusal = await o.codeWriteGuard!.acquire();
-			o.onComplete();
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				refusal = await t.host.turnGuard!.acquire();
+			})
+		);
 		await s.send('edit');
 		expect(refusal).toBe(
 			'Another session (Fix login) is editing this folder right now; wait for it to finish, or work in a worktree.'
@@ -1901,7 +1581,7 @@ describe('a session whose folder is gone', () => {
 		const again = (await openSession(s.id))!;
 		await vi.waitFor(() => expect(again.folderMissing).toBe(true));
 		await again.send('hello', { images: ['data:image/png;base64,x'] });
-		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+		expect(turns).not.toHaveBeenCalled();
 		expect(again.messages).toEqual([]);
 		expect(again.takeReturnedSteering()).toEqual(['hello']);
 		expect(again.takeReturnedImages()).toEqual(['data:image/png;base64,x']);
@@ -1912,7 +1592,7 @@ describe('a session whose folder is gone', () => {
 		db.folders.missing.add('/proj');
 		await s.send('hello');
 		expect(s.folderMissing).toBe(true);
-		expect(mocks.runAgentLoop).not.toHaveBeenCalled();
+		expect(turns).not.toHaveBeenCalled();
 		expect(s.messages).toEqual([]);
 		expect(s.takeReturnedSteering()).toEqual(['hello']);
 		expect(vi.mocked(invoke)).not.toHaveBeenCalledWith('code_session_save', expect.anything());
@@ -1920,14 +1600,14 @@ describe('a session whose folder is gone', () => {
 
 	it('is marked once a turn that lost its folder ends, not during it', async () => {
 		const s = await newSession('/proj');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('go');
 		await turn.running;
 		db.folders.missing.add('/proj');
 		await s.checkFolder();
 		expect(s.folderMissing).toBe(false);
-		turn.release();
+		turn.finish();
 		await sending;
 		await vi.waitFor(() => expect(s.folderMissing).toBe(true));
 		// The turn itself was saved as usual.
@@ -1971,78 +1651,55 @@ describe('a session whose folder is gone', () => {
 		});
 		expect(s.root).toBe('/found');
 		expect(s.folderMissing).toBe(false);
+		let ranIn: string | null = null;
+		turns.mockImplementationOnce(scripted((t) => void (ranIn = t.host.root)));
 		await s.send('hi');
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(o.workingDir).toBe('/found');
+		expect(ranIn).toBe('/found');
 		// A folder that isn't there either is refused.
 		await expect(s.moveTo('/gone')).rejects.toThrow('No such folder');
 		expect(s.root).toBe('/found');
 	});
 });
 
-describe('stopping a queued session', () => {
-	/** A slot that waits until admitted, or until the turn is stopped. */
-	function queuedSlot() {
-		let admit!: () => void;
-		mocks.withInferenceSlot.mockImplementationOnce(
-			async (
-				o: {
-					signal?: AbortSignal;
-					onTicket?: (t: unknown) => void;
-					onAdmitted?: () => void;
-				},
-				fn: () => Promise<unknown>
-			) => {
-				o.onTicket?.({ id: 'main:1', consumer: 'code', state: 'waiting', enqueuedAt: 0 });
-				await new Promise<void>((resolve, reject) => {
-					admit = resolve;
-					o.signal?.addEventListener('abort', () =>
-						reject(new DOMException('Aborted', 'AbortError'))
-					);
-				});
-				o.onAdmitted?.();
-				return fn();
-			}
-		);
-		return { admit: () => admit() };
-	}
-
-	it('leaves the queue and goes idle without starting its turn', async () => {
+describe('a turn stopped before core takes it', () => {
+	it('goes idle without keeping or saving anything of it', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(answers('ok'));
 		await s.send('hello');
 		const saves = () =>
 			vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'code_session_save').length;
 		const savedBefore = saves();
 		db.folders.notices = [{ session_id: 'o', title: 'Other', files: ['/proj/a.ts'], at: 5 }];
 		db.folders.now = 150;
-		queuedSlot();
+		const turn = heldTurn({ admitted: false });
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('next thing', { images: ['data:image/png;base64,y'] });
-		await vi.waitFor(() => expect(s.status).toBe('queued'));
+		await turn.running;
+		// Core has no turn to give it to yet.
+		db.steer.taken = false;
 		await s.send('and this');
+		await vi.waitFor(() => expect(s.returnedSteering).toEqual(['and this']));
 		s.stop();
 		await sending;
 		expect(s.status).toBe('idle');
-		expect(s.ticket).toBeNull();
 		expect(s.lastError).toBeNull();
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(1);
 		// Nothing of it stays or is saved; what was typed goes back to the box.
 		expect(s.messages.map((m) => m.content)).toEqual(['hello', 'ok']);
 		expect(s.fileNotes).toEqual([]);
 		expect(saves()).toBe(savedBefore);
-		expect(s.takeReturnedSteering()).toEqual(['next thing\n\nand this']);
+		expect(s.takeReturnedSteering()).toEqual(['and this', 'next thing']);
 		expect(s.takeReturnedImages()).toEqual(['data:image/png;base64,y']);
 		// The note it would have opened with is still news to the next turn.
 		await s.send('again');
 		expect(lastTake()).toMatchObject({ since: 99 });
 	});
 
-	it('runs normally when admitted', async () => {
+	it('runs normally once core takes it', async () => {
 		const s = await newSession('/proj');
-		const slot = queuedSlot();
+		const turn = heldTurn({ admitted: false });
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('hi');
-		await vi.waitFor(() => expect(s.status).toBe('queued'));
-		slot.admit();
+		(await turn.running).admit();
+		turn.finish('ok');
 		await sending;
 		expect(s.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
 	});
@@ -2070,8 +1727,7 @@ describe('notices across a restart', () => {
 		const again = (await openSession(s.id))!;
 		await again.send('which branch?');
 		expect(lastTake()).toMatchObject({ since: 99 });
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(String(o.messages.at(-1)!.content)).toContain("now 'sally' (it was 'bob')");
+		expect(lastNotice()).toContain("now 'sally' (it was 'bob')");
 	});
 
 	it('tells a loaded session nothing new when its branch is as it was', async () => {
@@ -2088,8 +1744,7 @@ describe('notices across a restart', () => {
 		});
 		const again = (await openSession(s.id))!;
 		await again.send('go');
-		const o = mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions;
-		expect(o.messages.at(-1)!.content).toBe('go');
+		expect(lastNotice()).toBeNull();
 	});
 });
 
@@ -2123,7 +1778,7 @@ describe('moving windows with unsent input', () => {
 });
 
 describe('a long Code session', () => {
-	it('summarises older turns, keeps the transcript, and saves the summary', async () => {
+	it('summarises older turns before a turn, keeps the transcript, and saves the summary', async () => {
 		const s = await newSession('/proj');
 		let compactingSeen = false;
 		mocks.chatCompletion.mockReset().mockImplementation(async () => {
@@ -2131,7 +1786,7 @@ describe('a long Code session', () => {
 			return { content: 'Earlier: read the parser.' };
 		});
 		// Each answer is about a third of the 8K window.
-		mocks.runAgentLoop.mockImplementation(answers('x'.repeat(6000)));
+		turns.mockImplementation(compactsFirst(answers('x'.repeat(6000))));
 		for (let i = 0; i < 4; i++) await s.send(`step ${i}`);
 
 		expect(mocks.chatCompletion).toHaveBeenCalled();
@@ -2141,10 +1796,6 @@ describe('a long Code session', () => {
 		const c = s.compaction!;
 		expect(c.summary).toBe('Earlier: read the parser.');
 		expect(s.messages[c.at].role).toBe('user');
-		// The last turn was sent the summary and the turns after the cut.
-		const sent = (mocks.runAgentLoop.mock.calls.at(-1)![0] as AgentLoopOptions).messages;
-		expect(String(sent[0].content)).toContain('Earlier: read the parser.');
-		expect(sent.slice(1)).toEqual(s.messages.slice(c.at, -1));
 
 		expect(storedThread(s.id)?.compaction).toEqual(c);
 		await closeSession(s.id);
@@ -2156,12 +1807,11 @@ describe('a long Code session', () => {
 	it('/compact summarises now, with what to keep, and says when there is nothing', async () => {
 		const s = await newSession('/proj');
 		mocks.chatCompletion.mockReset().mockResolvedValue({ content: 'Short so far.' });
-		mocks.runAgentLoop.mockImplementation(answers('ok'));
 		expect(await s.compactNow()).toBe('nothing');
 		expect(mocks.chatCompletion).not.toHaveBeenCalled();
 
 		// Two big turns: the window has room, but /compact needs none of it.
-		mocks.runAgentLoop.mockImplementation(answers('x'.repeat(3000)));
+		turns.mockImplementation(answers('x'.repeat(3000)));
 		await s.send('one');
 		await s.send('two');
 		mocks.chatCompletion.mockClear();
@@ -2175,9 +1825,11 @@ describe('a long Code session', () => {
 
 	it('/compact reports a failure and hands back what was typed meanwhile', async () => {
 		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementation(answers('x'.repeat(3000)));
+		turns.mockImplementation(answers('x'.repeat(3000)));
 		await s.send('one');
 		await s.send('two');
+		// No turn runs in core while the window summarises: it takes no steering.
+		db.steer.taken = false;
 		mocks.chatCompletion.mockReset().mockImplementation(async () => {
 			await s.send('typed while summarising');
 			throw new Error('500');
@@ -2186,151 +1838,36 @@ describe('a long Code session', () => {
 		expect(s.lastError).toContain("Couldn't summarise");
 		expect(s.compaction).toBeNull();
 		expect(s.status).toBe('idle');
-		expect(s.takeReturnedSteering()).toEqual(['typed while summarising']);
+		await vi.waitFor(() => expect(s.takeReturnedSteering()).toEqual(['typed while summarising']));
 	});
 
 	it('runs the turn as before when the summary fails', async () => {
 		const s = await newSession('/proj');
 		mocks.chatCompletion.mockReset().mockRejectedValue(new Error('500'));
-		mocks.runAgentLoop.mockImplementation(answers('x'.repeat(6000)));
+		turns.mockImplementation(compactsFirst(answers('x'.repeat(6000))));
 		for (let i = 0; i < 4; i++) await s.send(`step ${i}`);
+		expect(mocks.chatCompletion).toHaveBeenCalled();
 		expect(s.compaction).toBeNull();
 		expect(s.lastError).toBeNull();
 		expect(s.messages).toHaveLength(8);
 	});
 });
 
-describe('background subtasks', () => {
-	/** Background runs that end when `finish(id)` is called, or when stopped. */
-	function backgroundRuns() {
-		const finishers = new Map<string, () => void>();
-		mocks.runSubtaskSpec.mockImplementation(
-			(spec: SubtaskSpec, env: SubtaskEnv, initial: SubtaskState) =>
-				new Promise((resolve) => {
-					const end = (status: 'done' | 'stopped', text: string) => {
-						env.onState(finishedSubtask(initial, { status, report: text, steps: [] }));
-						resolve({ text, failed: false, state: initial });
-					};
-					finishers.set(spec.id, () => end('done', `Subtask "${spec.label}" (done): report`));
-					env.signal.addEventListener('abort', () => end('stopped', 'stopped'));
-				})
-		);
-		return { finish: (id: string) => finishers.get(id)?.() };
-	}
-
-	/** A turn that starts background subtasks `ids` and answers. */
-	function startsInBackground(...ids: string[]) {
-		return async (o: AgentLoopOptions) => {
-			for (const id of ids) {
-				const call = { id, name: 'delegate', arguments: {} };
-				const initial = newSubtaskState(id, id, `do ${id}`, 'read', true);
-				o.onToolStart(call);
-				o.onSubtaskUpdate?.(call, initial);
-				o.startBackgroundSubtask?.(
-					{ id, label: id, task: `do ${id}`, mode: 'read', wt: null },
-					initial
-				);
-				o.onToolEnd(call, 'started');
-			}
-			o.onStreamChunk(chunk('started them'));
-			o.onComplete();
-		};
-	}
-
-	const tick = () => new Promise((r) => setTimeout(r, 0));
-
-	it('reports one that finishes once the session is idle in a turn of its own, and saves its card', async () => {
-		const runs = backgroundRuns();
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(startsInBackground('d1'));
-		await s.send('look into it in the background');
-		expect(s.backgroundSubtaskCount).toBe(1);
-		mocks.runAgentLoop.mockImplementationOnce(answers('noted'));
-		runs.finish('d1');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2));
-		await vi.waitFor(() => expect(s.busy).toBe(false));
-		const notice = s.messages.find(
-			(m) => m.role === 'user' && String(m.content).startsWith('A subtask you started')
-		);
-		expect(String(notice?.content)).toContain('Subtask "d1" (done): report');
-		const saved = Object.values(s.messageSteps)
-			.flat()
-			.find((st) => st.subtask?.id === 'd1');
-		expect(saved?.subtask?.status).toBe('done');
-		expect(s.backgroundSubtaskCount).toBe(0);
-	});
-
-	it('counts their model calls in the session’s tokens, and so do a turn’s own', async () => {
-		const usage = { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 };
-		mocks.runSubtaskSpec.mockImplementation(
-			async (spec: SubtaskSpec, env: SubtaskEnv, initial: SubtaskState) => {
-				env.onUsage?.(usage);
-				env.onState(finishedSubtask(initial, { status: 'done', report: 'r', steps: [] }));
-				return { text: 'r', failed: false, state: initial };
-			}
-		);
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			// A blocking `delegate` reports through the turn.
-			o.onSubtaskUsage?.(usage);
-			await startsInBackground('d1')(o);
-		});
-		await s.send('look into it in the background');
-		await vi.waitFor(() => expect(s.totals.subagentCalls).toBe(2));
-		expect(s.totals.subagentTokens).toBe(220);
-		await vi.waitFor(() => expect(s.busy).toBe(false));
-	});
-
-	it('holds reports back while a turn runs, then delivers them together', async () => {
-		const runs = backgroundRuns();
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(startsInBackground('a', 'b'));
-		await s.send('two in the background');
-		const turn = held();
-		mocks.runAgentLoop.mockImplementationOnce(turn.impl);
-		const sending = s.send('meanwhile');
-		await turn.running;
-		runs.finish('a');
-		runs.finish('b');
-		await tick();
-		expect(mocks.runAgentLoop).toHaveBeenCalledTimes(2);
-		mocks.runAgentLoop.mockImplementationOnce(answers('both noted'));
-		turn.release();
-		await sending;
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalledTimes(3));
-		const opening = (mocks.runAgentLoop.mock.calls[2][0] as AgentLoopOptions).messages.at(-1);
-		expect(String(opening?.content)).toMatch(/^2 subtasks you started in the background/);
-	});
-
-	it('keeps running through the turn’s Stop, blocks moving windows, and ends with the session', async () => {
-		backgroundRuns();
-		const s = await newSession('/proj');
-		mocks.runAgentLoop.mockImplementationOnce(startsInBackground('d1'));
-		await s.send('in the background');
-		s.stop();
-		await tick();
-		expect(s.backgroundSubtaskCount).toBe(1);
-		expect(await handOffSession(s.id)).toBe(false);
-		await closeSession(s.id);
-		expect(s.backgroundSubtaskCount).toBe(0);
-	});
-});
-
 describe('CodeSession mid-turn checkpoints', () => {
-	it('pauses on onCheckpoint, ignores empty send, resumes via composer steering, and cleans up on wrap_up/stop', async () => {
+	it('pauses at a checkpoint core asks, ignores empty send, and resumes with what the user sends', async () => {
 		const s = await newSession('/proj');
 		let resolved: unknown = null;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			expect(o.onCheckpoint).toBeTypeOf('function');
-			resolved = await o.onCheckpoint!({
-				kind: 'step_limit',
-				stepsTaken: 10,
-				stepBudget: 10,
-				stepIncrement: 10
-			});
-			o.onStreamChunk(chunk('done after steer'));
-			o.onComplete({ stopReason: 'complete' });
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				resolved = await t.askCheckpoint({
+					kind: 'step_limit',
+					stepsTaken: 10,
+					stepBudget: 10,
+					stepIncrement: 10
+				});
+				return answer('done after steer');
+			})
+		);
 
 		const turn = s.send('refactor module');
 		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('step_limit'));
@@ -2339,7 +1876,7 @@ describe('CodeSession mid-turn checkpoints', () => {
 		await s.send('   ');
 		expect(s.pauseCheckpoint?.kind).toBe('step_limit');
 
-		// Non-empty send resolves the checkpoint with steering instead of queueing.
+		// Non-empty send answers the checkpoint with steering instead of steering core.
 		await s.send('focus on src/a.ts');
 		await turn;
 
@@ -2347,6 +1884,7 @@ describe('CodeSession mid-turn checkpoints', () => {
 			action: 'continue',
 			steering: { text: 'focus on src/a.ts', images: [] }
 		});
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([]);
 		expect(s.pauseCheckpoint).toBeNull();
 		expect(s.steering).toEqual([]);
 		expect(Object.keys(s.messageStops)).toHaveLength(0);
@@ -2355,16 +1893,17 @@ describe('CodeSession mid-turn checkpoints', () => {
 	it('resolves via resolveCheckpoint button action and clears cleanly on stop()', async () => {
 		const s = await newSession('/proj');
 		let decision: unknown = null;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			decision = await o.onCheckpoint!({
-				kind: 'step_limit',
-				stepsTaken: 5,
-				stepBudget: 5,
-				stepIncrement: 5
-			});
-			o.onStreamChunk(chunk('wrapped'));
-			o.onComplete({ stopReason: 'complete' });
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				decision = await t.askCheckpoint({
+					kind: 'step_limit',
+					stepsTaken: 5,
+					stepBudget: 5,
+					stepIncrement: 5
+				});
+				return answer('wrapped');
+			})
+		);
 
 		const turn = s.send('check files');
 		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('step_limit'));
@@ -2374,18 +1913,21 @@ describe('CodeSession mid-turn checkpoints', () => {
 		expect(Object.keys(s.messageStops)).toHaveLength(0);
 
 		// Stopping while paused aborts cleanly and clears pauseCheckpoint.
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			await o.onCheckpoint!({
-				kind: 'stuck',
-				reason: 'error_streak',
-				detail: '6 consecutive tool errors',
-				stepsTaken: 6
-			});
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				await t.askCheckpoint({
+					kind: 'stuck',
+					reason: 'error_streak',
+					detail: '6 consecutive tool errors',
+					stepsTaken: 6
+				});
+			})
+		);
 		const turn2 = s.send('try again');
 		await vi.waitFor(() => expect(s.pauseCheckpoint?.kind).toBe('stuck'));
 		s.stop();
 		await turn2;
 		expect(s.pauseCheckpoint).toBeNull();
+		expect(s.lastError).toBe('Stopped.');
 	});
 });

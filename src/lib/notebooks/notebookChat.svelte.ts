@@ -11,11 +11,8 @@ import { callRpc } from '#lib/ipc/transport.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { awaitCoreTurn } from '#lib/stores/chat/coreDriver.ts';
 import type { ChatMessage } from '#lib/api.ts';
-import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/loop.ts';
-import {
-	CheckpointGate,
-	registerSessionCheckpointHandler
-} from '#lib/agent/loop/checkpointGate.ts';
+import type { CheckpointDecision, CheckpointEvent } from '#lib/agent/turnTypes.ts';
+import { CheckpointGate, registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import { dbLoadMessages, dbReplaceMessages, dbSaveMessage } from '#lib/stores/db.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';

@@ -149,9 +149,9 @@ cargo fmt -- --check # Rust format check
 - Svelte 5 runes mode everywhere
 - Imports from `src/lib` use `#lib/...` (package.json `imports`) with the file's
   extension: `#lib/stores/settings.ts`, `#lib/components/Foo.svelte`. Vite resolves
-  an extensionless `#lib/agent/loop` to the `loop/` folder, not `loop.ts`.
+  an extensionless `#lib/stores/chat` to the `chat/` folder, not `chat.svelte.ts`.
   Lint enforces it in `src/lib` (tests may import a sibling as `./foo`).
-- File names: camelCase (`runTurn.ts`). Tool modules in `agent/tools/` are
+- File names: camelCase (`coreDriver.ts`). Tool modules in `agent/tools/` are
   kebab-case after the tools they register (`fs-write.ts` → `fs_write_*`);
   every other module there is `_camelCase` (`_helpers.ts`), bar `index`,
   `registry` and `types`. Lint enforces it.

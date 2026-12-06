@@ -7,7 +7,7 @@
 	 */
 	import { copyText } from '#lib/utils/copyText.ts';
 
-	import type { SearchStep } from '#lib/agent/loop.ts';
+	import type { SearchStep } from '#lib/agent/turnTypes.ts';
 	import { formatCommandDuration, parseCommandResult, tailLines } from '#lib/code/commandResult.ts';
 	import { hasShellCommandOpener, openShellForCommand } from '#lib/code/shellBridge.ts';
 

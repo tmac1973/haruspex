@@ -1,12 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-	describePendingCall,
-	dropPendingCall,
-	formatBytes,
-	partialJsonString,
-	upsertPendingCall,
-	type PendingToolCall
-} from '#lib/code/pendingCall.ts';
+import { describePendingCall, formatBytes, partialJsonString } from '#lib/code/pendingCall.ts';
 
 describe('partialJsonString', () => {
 	it('reads a finished value', () => {
@@ -88,26 +81,5 @@ describe('formatBytes', () => {
 		expect(formatBytes(812)).toBe('812 B');
 		expect(formatBytes(4300)).toBe('4.2 KB');
 		expect(formatBytes(1.3 * 1024 * 1024)).toBe('1.3 MB');
-	});
-});
-
-describe('pending call lists', () => {
-	const a: PendingToolCall = { index: 0, id: 'a', name: 'run_command', argsSoFar: '' };
-
-	it('upsert by index, in index order', () => {
-		let list = upsertPendingCall([], 1, { id: 'b', name: 'x', argsSoFar: '' });
-		list = upsertPendingCall(list, 0, a);
-		list = upsertPendingCall(list, 1, { id: 'b', name: 'x', argsSoFar: '{}' });
-		expect(list.map((c) => [c.index, c.argsSoFar])).toEqual([
-			[0, ''],
-			[1, '{}']
-		]);
-	});
-
-	it('drop the call that started, by id or else by name', () => {
-		const b: PendingToolCall = { index: 1, name: 'fs_read_text', argsSoFar: '' };
-		expect(dropPendingCall([a, b], { id: 'a', name: 'run_command' })).toEqual([b]);
-		expect(dropPendingCall([a, b], { id: 'zz', name: 'fs_read_text' })).toEqual([a]);
-		expect(dropPendingCall([a, b], { id: 'zz', name: 'other' })).toEqual([a, b]);
 	});
 });

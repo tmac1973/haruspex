@@ -9,7 +9,7 @@
 
 import type { ImageRow } from '#lib/ipc/gen/ImageRow.ts';
 import type { ResolvedImages } from '#lib/markdown.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { captionFor } from '#lib/images/caption.ts';
 import { imageUrlsInText, stripCandidates } from '#lib/images/eligible.ts';
 import { getResolvedImages } from '#lib/images/resolve.svelte.ts';

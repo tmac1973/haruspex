@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { CheckpointEvent } from '#lib/agent/loop.ts';
+import type { CheckpointEvent } from '#lib/agent/turnTypes.ts';
 import {
 	CheckpointGate,
 	promptSessionCheckpoint,

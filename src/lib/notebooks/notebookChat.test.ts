@@ -30,7 +30,7 @@ vi.mock('#lib/ipc/rpc.ts', () => ({
 	rpc: { notebook_chat_send: m.send, chat_cancel_turn: vi.fn(async () => true) }
 }));
 
-import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
+import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
 import {
 	anyNotebookChatBusy,
 	clearNotebookChat,

@@ -18,7 +18,7 @@ import { coreRunState } from '#lib/agent/jobs/coreSync.ts';
 import { isSettledStatus } from '#lib/agent/jobs/rustBridge.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getJobs, type JobType } from '#lib/stores/jobs.svelte.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { getLiveSettings, updateSettings } from '#lib/stores/settings.ts';
 import { getJobRun, loadRunsForJob, type StepStats } from '#lib/stores/jobRuns.svelte.ts';
 import { logDebug } from '#lib/debugLog.ts';

@@ -1,5 +1,5 @@
 import type { ChatMessage } from '#lib/api.ts';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { logDebug, privateTextForLog } from '#lib/debugLog.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { getActiveConversationId } from '#lib/stores/session.svelte.ts';

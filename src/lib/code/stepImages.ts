@@ -8,7 +8,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { imageSrc } from '#lib/images/url.ts';
 import { dataUrlBytes } from '#lib/utils/base64.ts';
 

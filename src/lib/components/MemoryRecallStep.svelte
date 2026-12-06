@@ -13,7 +13,7 @@
 	 * for.
 	 */
 	import { invoke } from '@tauri-apps/api/core';
-	import type { SearchStep } from '#lib/agent/loop.ts';
+	import type { SearchStep } from '#lib/agent/turnTypes.ts';
 	import type { RecalledMemory } from '#lib/agent/memory/stepName.ts';
 	import { refreshMemoryCount } from '#lib/stores/memory.svelte.ts';
 

@@ -1,7 +1,7 @@
 import { renderSlashMessage, typedText } from '#lib/skills/content.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import { type ChatMessage, messageText } from '#lib/api.ts';
-import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
+import type { AgentStopReason, SearchStep } from '#lib/agent/turnTypes.ts';
 import { beginTurn } from '#lib/debugLog.ts';
 import { processCitations } from '#lib/markdown.ts';
 import { isFetchFailureResult } from '#lib/agent/tools/_helpers.ts';

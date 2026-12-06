@@ -1,5 +1,5 @@
 import type { BackendOverride, ChatMessage } from '#lib/api.ts';
-import type { SearchStep, SteeringMessage } from '#lib/agent/loop.ts';
+import type { SearchStep, SteeringMessage } from '#lib/agent/turnTypes.ts';
 import { withInferenceSlot } from '#lib/agent/inferenceQueue.svelte.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { compactCodeThread } from '#lib/code/compaction.ts';

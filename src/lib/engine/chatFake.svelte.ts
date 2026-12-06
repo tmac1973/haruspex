@@ -4,7 +4,7 @@
  * state, so the engine's watchers react to it as they do to the real thing,
  * without a model server or a database.
  */
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { ChatMessage } from '#lib/api.ts';
 import type { Conversation } from '#lib/stores/chat.svelte.ts';
 

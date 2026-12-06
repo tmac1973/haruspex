@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { STOPPED_CALL_RESULT } from '#lib/code/runCodeTurn.ts';
+import type { ChatMessage } from '#lib/api.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
 import type { TurnHistoryMessage } from '#lib/ipc/gen/TurnHistoryMessage.ts';
 import {
 	callArguments,
 	checkpointMessages,
+	collectTurnMessages,
 	fileDiffOf,
+	STOPPED_CALL_RESULT,
 	stopReasonOf,
 	turnResultFromOutcome
 } from '#lib/stores/code/coreOutcome.ts';
@@ -203,5 +205,39 @@ describe('callArguments', () => {
 			toolCalls: [{ id: 'c1', type: 'function', function: { name: 'x', arguments: '{oops' } }]
 		};
 		expect(callArguments(outcome([broken]), 'c1')).toBeNull();
+	});
+});
+
+const toolResult = (id: string): ChatMessage => ({ role: 'tool', tool_call_id: id, content: 'ok' });
+
+describe('collectTurnMessages', () => {
+	const both: ChatMessage = {
+		role: 'assistant',
+		content: '',
+		tool_calls: [
+			{ id: 'a', type: 'function', function: { name: 'x', arguments: '{}' } },
+			{ id: 'b', type: 'function', function: { name: 'x', arguments: '{}' } }
+		]
+	};
+
+	it('drops a call whose results are not all in, with its partial results', () => {
+		expect(collectTurnMessages([both, toolResult('a')], new Set(), null)).toEqual([]);
+	});
+
+	it('keeps a stopped call, answering what had not returned as stopped', () => {
+		expect(collectTurnMessages([both, toolResult('a')], new Set(), 'Half', true)).toEqual([
+			both,
+			toolResult('a'),
+			{ role: 'tool', tool_call_id: 'b', content: STOPPED_CALL_RESULT },
+			{ role: 'assistant', content: 'Half' }
+		]);
+	});
+
+	it('drops loop nudges and appends the answer', () => {
+		const nudge: ChatMessage = { role: 'user', content: 'Continue.' };
+		const echo: ChatMessage = { role: 'assistant', content: 'cut off' };
+		expect(collectTurnMessages([echo, nudge], new Set(), 'done')).toEqual([
+			{ role: 'assistant', content: 'done' }
+		]);
 	});
 });

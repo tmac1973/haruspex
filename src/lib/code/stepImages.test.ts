@@ -5,7 +5,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
 
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { imageSrc } from '#lib/images/url.ts';
 import { invokeArgs } from '#lib/testing/invoke.ts';
 import { bytesToBase64 } from '#lib/utils/base64.ts';

@@ -20,7 +20,7 @@
  * simply never resolve, and the renderer shows nothing.
  */
 
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { ImageRequest } from '#lib/ipc/gen/ImageRequest.ts';
 import type { ImageSearchResult } from '#lib/ipc/gen/ImageSearchResult.ts';
 

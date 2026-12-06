@@ -3,8 +3,8 @@
  * from `haruspex-core` to the appropriate Desktop Svelte approval modal.
  */
 
-import type { CheckpointEvent } from '#lib/agent/loop/checkpoint.ts';
-import { promptSessionCheckpoint } from '#lib/agent/loop/checkpointGate.ts';
+import type { CheckpointEvent } from '#lib/agent/turnTypes.ts';
+import { promptSessionCheckpoint } from '#lib/agent/checkpointGate.ts';
 import { askCameraUse, type CameraAction } from '#lib/stores/cameraApproval.svelte.ts';
 import {
 	approveSession,

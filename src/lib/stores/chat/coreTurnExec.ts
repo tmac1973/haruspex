@@ -4,8 +4,8 @@
  * citations, and interactive checkpoint registration).
  */
 
-import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
-import { latestUserAudio } from '#lib/agent/loop/context.ts';
+import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
+import { latestUserAudio } from '#lib/agent/latestUser.ts';
 import { startHostedTurn, type HostedTurn } from '#lib/delegates/hostedTools.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { processCitations } from '#lib/markdown.ts';
@@ -26,7 +26,7 @@ import {
 	markUnreadUnlessOpen,
 	type Conversation
 } from '#lib/stores/chat/state.svelte.ts';
-import type { AgentStopReason } from '#lib/agent/loop.ts';
+import type { AgentStopReason } from '#lib/agent/turnTypes.ts';
 import type { ChatRun } from '#lib/stores/chatRun.svelte.ts';
 import { updateContextUsage } from '#lib/stores/context.svelte.ts';
 import { getActiveConversationId, getWorkingDirFor } from '#lib/stores/session.svelte.ts';

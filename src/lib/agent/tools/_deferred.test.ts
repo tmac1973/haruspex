@@ -60,8 +60,6 @@ vi.mock('#lib/sandbox/availability.ts', async (orig) => ({
 
 import '#lib/agent/tools/index.ts';
 import type { ChatMessage, ToolDefinition } from '#lib/api.ts';
-import type { AgentLoopOptions } from '#lib/agent/loop.ts';
-import { buildLoopContext } from '#lib/agent/loop/context.ts';
 import { getToolSchemas, type ToolSchemaOpts } from './registry';
 import {
 	LOAD_TOOLS,
@@ -208,79 +206,5 @@ describe('loaded families', () => {
 	it('does not count a marker the user typed, or a result that was trimmed', () => {
 		expect(loadedFamilies([{ role: 'user', content: loadedMarker('video') }]).size).toBe(0);
 		expect(loadedFamilies([tool('[Trimmed: load_tools result]')]).size).toBe(0);
-	});
-});
-
-describe('buildLoopContext with deferred loading', () => {
-	const options = (messages: ChatMessage[], over: Partial<AgentLoopOptions> = {}) =>
-		({
-			messages,
-			workingDir: '/work',
-			interactive: true,
-			conversationId: 'x',
-			contextSize: 65536,
-			onStreamChunk: () => {},
-			onComplete: () => {},
-			onError: () => {},
-			...over
-		}) as AgentLoopOptions;
-
-	const loaded = (): ChatMessage[] => {
-		const ctx = buildLoopContext(options([]));
-		const video = ctx.deferredTools!.find((f) => f.id === 'video')!;
-		return [
-			{ role: 'user', content: 'Cut ep012.' },
-			{
-				role: 'assistant',
-				content: '',
-				tool_calls: [
-					{
-						id: 'c1',
-						type: 'function',
-						function: { name: LOAD_TOOLS, arguments: '{"family":"video"}' }
-					}
-				]
-			},
-			{ role: 'tool', tool_call_id: 'c1', content: familyResult(video) }
-		];
-	};
-
-	it('sends the same tools before and after a load', () => {
-		const before = buildLoopContext(options([{ role: 'user', content: 'Cut ep012.' }]));
-		const after = buildLoopContext(options(loaded()));
-		expect(JSON.stringify(after.tools)).toBe(JSON.stringify(before.tools));
-		expect(names(before.tools)).not.toContain('video_probe');
-		expect(names(before.tools)).toContain(USE_TOOL);
-	});
-
-	it('changes nothing with the setting off', () => {
-		flags.defer = 'off';
-		const ctx = buildLoopContext(options([]));
-		expect(ctx.deferredTools).toBeUndefined();
-		expect(JSON.stringify(ctx.tools)).toBe(
-			JSON.stringify(
-				getToolSchemas({
-					hasWorkingDir: true,
-					interactive: true,
-					deepResearch: false,
-					visionSupported: true,
-					shellMode: false,
-					codeMode: false,
-					codeReadOnly: false,
-					codeRemote: false,
-					subtask: false,
-					harnessFeedback: false,
-					hasSkills: false,
-					taskOwner: 'chat:x'
-				})
-			)
-		);
-	});
-
-	it('does not defer a job, which has an allowlist', () => {
-		const ctx = buildLoopContext(
-			options([], { interactive: false, toolAllowlist: ['web_search', 'video_probe'] })
-		);
-		expect(ctx.deferredTools).toBeUndefined();
 	});
 });

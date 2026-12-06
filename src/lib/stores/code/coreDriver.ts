@@ -5,7 +5,7 @@
  */
 
 import { rpc } from '#lib/ipc/rpc.ts';
-import { registerSessionCheckpointHandler } from '#lib/agent/loop/checkpointGate.ts';
+import { registerSessionCheckpointHandler } from '#lib/agent/checkpointGate.ts';
 import {
 	messageText,
 	unansweredNotice,
@@ -17,7 +17,7 @@ import {
 } from '#lib/api.ts';
 import { modelThread } from '#lib/code/compaction.ts';
 import { touchesPr } from '#lib/code/pr.svelte.ts';
-import type { CodeTurnResult } from '#lib/code/runCodeTurn.ts';
+import type { CodeTurnResult } from '#lib/stores/code/coreOutcome.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import type { CodeSendTurnRequest } from '#lib/ipc/gen/CodeSendTurnRequest.ts';
 import type { CodeTurnOutcome } from '#lib/ipc/gen/CodeTurnOutcome.ts';
@@ -47,16 +47,6 @@ import { shellProject } from '#lib/skills/project.ts';
 import { ioRoot } from '#lib/code/paths.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
-
-/**
- * Whether core runs this session's turns: every session's, a WSL one's
- * included (core reaches its folder through the distro's share and runs its
- * commands in the distro). The window's loop stays only until Phase 07 part
- * three deletes it.
- */
-export function coreRunsCodeSession(): boolean {
-	return true;
-}
 
 /** The TOOLS lines of the session's helpers whose tools this turn is offered. */
 function hostedHelperLines(host: CodeSessionHost, hosted: HostedTurn): string {

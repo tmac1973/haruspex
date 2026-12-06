@@ -11,7 +11,7 @@
 
 <script lang="ts">
 	import { cancelSandboxRun, rerunSandboxStep } from '#lib/sandbox/runControls.ts';
-	import type { SearchStep } from '#lib/agent/loop.ts';
+	import type { SearchStep } from '#lib/agent/turnTypes.ts';
 	import AudioPlayer from '#lib/components/AudioPlayer.svelte';
 	import TaskCard from '#lib/components/tasks/TaskCard.svelte';
 	import { stepLabel, stepIcon } from '#lib/components/searchStepLabels.ts';
@@ -28,10 +28,6 @@
 	import { splitGrepLine } from '#lib/code/paths.ts';
 	import { check3dFile } from '#lib/helpers/three/output.ts';
 	import { stepImageSrc } from '#lib/code/stepImages.ts';
-	import SubtaskCard from '#lib/components/code/SubtaskCard.svelte';
-	import type { SubtaskState } from '#lib/code/subtask.ts';
-	// A subtask's card lists the child's steps with this same component.
-	import SearchStepList from '#lib/components/SearchStep.svelte';
 
 	hljs.registerLanguage('python', python);
 
@@ -205,13 +201,6 @@
 				<!-- Not a tool call: a record of what memory put in the prompt.
 				     Rendered here so it sits with the turn it shaped. -->
 				<MemoryRecallStep {step} />
-			{:else if step.subtask}
-				<!-- A subtask's card (delegate, delegate_3d); the Code tab draws its own, in CodeSteps. -->
-				<SubtaskCard subtask={step.subtask}>
-					{#snippet steps(s: SubtaskState)}
-						<SearchStepList steps={s.steps} {pathLinks} {runControls} />
-					{/snippet}
-				</SubtaskCard>
 			{:else}
 				<!-- svelte-ignore a11y_click_events_have_key_events -->
 				<!-- svelte-ignore a11y_no_static_element_interactions -->

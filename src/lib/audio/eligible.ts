@@ -4,7 +4,7 @@
  * `images/eligible.ts` does for pictures.
  */
 
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { LOCAL_AUDIO_URL, audioHashFromUrl } from '#lib/audio/url.ts';
 
 /** The tools whose results carry a player line for the answer. */

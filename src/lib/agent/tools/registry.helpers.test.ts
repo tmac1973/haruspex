@@ -15,8 +15,6 @@ afterEach(() => {
 	setCodeHelperConfig('3d', undefined);
 });
 
-const delegateModel = { baseUrl: 'https://openrouter.ai/api', modelId: 'vendor/big' };
-
 describe('the shipped helpers’ tools', () => {
 	it('gives search_code to the Search helper, which writes nothing', () => {
 		expect(helperForTool('search_code')).toMatchObject({ id: 'search', writes: false });
@@ -58,47 +56,5 @@ describe('a subtask’s helper tools', () => {
 		expect(offered('fs_read_text', listed)).toBe(true);
 		expect(offered('delegate', { ...listed, subtaskHelpers: ['3d'] })).toBe(false);
 		expect(offered('code_grep', { ...listed, subtaskHelpers: ['3d'] })).toBe(false);
-	});
-});
-
-describe('delegate_3d', () => {
-	it('belongs to the 3D helper, which writes', () => {
-		expect(helperForTool('delegate_3d')).toMatchObject({ id: '3d', writes: true });
-	});
-
-	it('is offered only with 3D on and a delegate model set', () => {
-		setCodeHelper('3d', true);
-		expect(offered('delegate_3d', codeTab)).toBe(false);
-		expect(offered('check_3d', codeTab)).toBe(true);
-		setCodeHelperConfig('3d', { backend: delegateModel });
-		expect(offered('delegate_3d', codeTab)).toBe(true);
-		expect(offered('delegate_3d', { ...codeTab, codeReadOnly: true })).toBe(false);
-		setCodeHelper('3d', false);
-		expect(offered('delegate_3d', codeTab)).toBe(false);
-	});
-
-	it('follows the session’s own delegate model over the Settings one', () => {
-		setCodeHelper('3d', true);
-		expect(
-			offered('delegate_3d', { ...codeTab, codeHelperConfig: { '3d': { backend: delegateModel } } })
-		).toBe(true);
-		setCodeHelperConfig('3d', { backend: delegateModel });
-		expect(
-			offered('delegate_3d', { ...codeTab, codeHelperConfig: { '3d': { backend: null } } })
-		).toBe(false);
-	});
-
-	it('is never offered to a subtask, even one with the 3D helper', () => {
-		setCodeHelper('3d', true);
-		setCodeHelperConfig('3d', { backend: delegateModel });
-		const subtask = {
-			...codeTab,
-			interactive: false,
-			subtask: true,
-			codeHelpers: ['3d'],
-			subtaskHelpers: ['3d']
-		};
-		expect(offered('check_3d', subtask)).toBe(true);
-		expect(offered('delegate_3d', subtask)).toBe(false);
 	});
 });

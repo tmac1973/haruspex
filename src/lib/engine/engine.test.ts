@@ -1,6 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import type { AgentLoopOptions } from '#lib/agent/loop.ts';
-import type { ChatMessage } from '#lib/api.ts';
 
 // A small in-memory `code_sessions` table and claim map: enough for a
 // session to be created, run a turn and save it, as `code.test.ts` does.
@@ -69,6 +67,8 @@ const db = vi.hoisted(() => {
 				case 'fs_read_text_full':
 					if (args.relPath === 'big.txt') return 'x'.repeat(1_000_005);
 					return `contents of ${args.relPath} in ${args.workdir}`;
+				case 'code_steer_turn':
+					return true;
 				case 'code_wsl_distros':
 					return ['Ubuntu-24.04'];
 				default:
@@ -79,7 +79,6 @@ const db = vi.hoisted(() => {
 });
 
 const mocks = vi.hoisted(() => ({
-	runAgentLoop: vi.fn(),
 	withInferenceSlot: vi.fn()
 }));
 
@@ -90,14 +89,10 @@ vi.mock('@tauri-apps/api/core', async () =>
 		(cmd: string, args?: Record<string, unknown>) => db.handle(cmd, args)
 	)
 );
-// The session runs its turns in this window's own loop (`coreRunsCodeSession`,
-// which no session uses any more); the events it sends are the same either way.
-vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) => ({
-	...(await importOriginal<typeof import('#lib/stores/code/coreDriver.ts')>()),
-	coreRunsCodeSession: () => false
-}));
-vi.mock('#lib/agent/loop.ts', () => ({ runAgentLoop: mocks.runAgentLoop }));
-vi.mock('#lib/agent/loop/turnTools.ts', () => ({ resolveTurnTools: () => ({ tools: [] }) }));
+// Each turn is a scripted stand-in for the one core runs (`testing/coreCode.ts`).
+vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) =>
+	(await import('#lib/testing/coreCode.ts')).mockCoreCodeDriver(importOriginal)
+);
 vi.mock('#lib/agent/inferenceQueue.svelte.ts', () => ({
 	withInferenceSlot: mocks.withInferenceSlot
 }));
@@ -108,10 +103,6 @@ vi.mock('#lib/code/sessionTitle.ts', async (importOriginal) => ({
 vi.mock('#lib/agent/tools/index.ts', () => ({ getDisplayLabel: () => 'tool' }));
 vi.mock('#lib/skills/project.ts', () => ({
 	shellProject: async () => ({ root: null, agentsMd: null })
-}));
-vi.mock('#lib/skills/turn.ts', () => ({
-	prepareTurnSkills: async () => ({ catalog: [], projectRoot: null }),
-	skillsPromptSection: () => ''
 }));
 vi.mock('#lib/inference/descriptor.ts', () => ({
 	resolveBackendDescriptor: () => ({ contextSize: 8192 })
@@ -151,10 +142,20 @@ import { answerPrompt, currentPrompts, watchPrompts } from './prompts.svelte.ts'
 import { sessionState } from './state.ts';
 import type { PromptEvent, SessionEvent } from './types.ts';
 import { LIVE_MS, watchOpenSessions, watchSession } from './watch.svelte.ts';
+import { invokeCalls } from '#lib/testing/invoke.ts';
+import { runLiveCoreCodeTurn } from '#lib/stores/code/coreDriver.ts';
+import {
+	answer,
+	answers,
+	call,
+	failed,
+	heldTurn,
+	scripted,
+	step,
+	toolResult
+} from '#lib/testing/coreCode.ts';
 
-function chunk(content: string) {
-	return { delta: { content } } as unknown as Parameters<AgentLoopOptions['onStreamChunk']>[0];
-}
+const turns = vi.mocked(runLiveCoreCodeTurn);
 
 /** Stop points a scripted turn waits at, so a test can look mid-turn. */
 function gates() {
@@ -201,6 +202,7 @@ beforeEach(async () => {
 	for (const s of [...getOpenSessions()]) await closeSession(s.id);
 	db.reset();
 	vi.mocked(invoke).mockReset();
+	turns.mockReset().mockImplementation(answers('ok'));
 	mocks.withInferenceSlot
 		.mockReset()
 		.mockImplementation(async (o: { onAdmitted?: () => void }, fn: () => Promise<unknown>) => {
@@ -230,30 +232,21 @@ describe('the events a session sends', () => {
 		const s = await newSession('/proj');
 		stop = watchSession(s, (e) => events.push(e)).stop;
 		const g = gates();
-		const edit = {
-			id: 'e1',
-			name: 'fs_edit_text',
-			arguments: { path: 'stats.js', old_str: 'i <= n', new_str: 'i < n' }
-		};
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onStreamChunk(chunk('Looking at the loop'));
-			await g.pause();
-			o.onToolStart(edit);
-			o.onToolProgress?.(edit, 'editing');
-			await g.pause();
-			const call: ChatMessage = {
-				role: 'assistant',
-				content: '',
-				tool_calls: [
-					{ id: 'e1', type: 'function', function: { name: 'fs_edit_text', arguments: '{}' } }
-				]
-			};
-			o.messages.push(call, { role: 'tool', tool_call_id: 'e1', content: 'Edited stats.js' });
-			o.onToolEnd(edit, 'Edited stats.js');
-			o.takeSteering?.();
-			o.onStreamChunk(chunk('Fixed the off-by-one.'));
-			o.onComplete();
-		});
+		turns.mockImplementationOnce(
+			scripted(async (t) => {
+				t.stream('Looking at the loop');
+				await g.pause();
+				t.step({ ...step('e1', 'fs_edit_text'), status: 'running' });
+				await g.pause();
+				t.step(step('e1', 'fs_edit_text', 'Edited stats.js'));
+				return answer('Fixed the off-by-one.', {
+					added: [
+						call('e1', 'fs_edit_text', { path: 'stats.js' }),
+						toolResult('e1', 'Edited stats.js')
+					]
+				});
+			})
+		);
 
 		const sending = s.send('fix the average');
 		await g.reached();
@@ -261,7 +254,9 @@ describe('the events a session sends', () => {
 		expect(s.streamingContent).toContain('Looking');
 
 		await s.send('also add a test');
-		expect(s.steering).toEqual([{ text: 'also add a test', images: [] }]);
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([
+			{ sessionId: s.id, message: 'also add a test', images: null }
+		]);
 		g.go();
 		await g.reached();
 		await agree(s);
@@ -277,15 +272,10 @@ describe('the events a session sends', () => {
 	it('rebuild a stopped turn', async () => {
 		const s = await newSession('/proj');
 		stop = watchSession(s, (e) => events.push(e)).stop;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onStreamChunk(chunk('Starting'));
-			await new Promise<void>((resolve) =>
-				o.signal!.addEventListener('abort', () => resolve(), { once: true })
-			);
-			throw new DOMException('Aborted', 'AbortError');
-		});
+		const turn = heldTurn({ before: (t) => t.stream('Starting') });
+		turns.mockImplementationOnce(turn.impl);
 		const sending = s.send('refactor it');
-		await vi.waitFor(() => expect(mocks.runAgentLoop).toHaveBeenCalled());
+		await turn.running;
 		s.stop();
 		await sending;
 		await agree(s);
@@ -295,9 +285,7 @@ describe('the events a session sends', () => {
 	it('rebuild a turn that failed', async () => {
 		const s = await newSession('/proj');
 		stop = watchSession(s, (e) => events.push(e)).stop;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onError(new Error('the server went away'));
-		});
+		turns.mockImplementationOnce(scripted(() => failed('the server went away')));
 		await s.send('hello');
 		await agree(s);
 		expect(s.lastError).toContain('the server went away');
@@ -306,10 +294,6 @@ describe('the events a session sends', () => {
 	it('number each session from one, starting with a snapshot', async () => {
 		const s = await newSession('/proj');
 		stop = watchSession(s, (e) => events.push(e)).stop;
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			o.onStreamChunk(chunk('ok'));
-			o.onComplete();
-		});
 		await s.send('hi');
 		await settle();
 		expect(events[0].type).toBe('snapshot');
@@ -576,33 +560,26 @@ describe('prompts', () => {
 describe('operations', () => {
 	it('send to a session, or steer it while it runs', async () => {
 		const s = await newSession('/proj');
-		const g = gates();
-		mocks.runAgentLoop.mockImplementationOnce(async (o: AgentLoopOptions) => {
-			await g.pause();
-			o.takeSteering?.();
-			o.onStreamChunk(chunk('done'));
-			o.onComplete();
-		});
+		const turn = heldTurn();
+		turns.mockImplementationOnce(turn.impl);
 		expect(await dispatch({ type: 'session.send', id: s.id, text: 'go' }, 'main')).toEqual({
 			started: true
 		});
-		await g.reached();
+		await turn.running;
 		expect(await dispatch({ type: 'session.send', id: s.id, text: 'and this' }, 'main')).toEqual({
 			steered: true
 		});
-		g.go();
+		expect(invokeCalls(vi.mocked(invoke), 'code_steer_turn')).toEqual([
+			{ sessionId: s.id, message: 'and this', images: null }
+		]);
+		turn.finish();
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 	});
 
 	it("a turn sent from the page can't hand a command to this computer's Shell", async () => {
 		const s = await newSession('/proj');
-		const seen: (boolean | undefined)[] = [];
-		const finish = async (o: AgentLoopOptions) => {
-			seen.push(o.codeRemote);
-			o.onStreamChunk(chunk('ok'));
-			o.onComplete();
-		};
-		mocks.runAgentLoop.mockImplementationOnce(finish).mockImplementationOnce(finish);
+		const seen: boolean[] = [];
+		turns.mockImplementation(scripted((t) => void seen.push(t.host.remote)));
 		await dispatch({ type: 'session.send', id: s.id, text: 'from the page' }, 'main');
 		await vi.waitFor(() => expect(s.status).toBe('idle'));
 		await s.send('from the desktop');

@@ -7,7 +7,6 @@ import { CODE_TAB_ONLY, isCodeWriteTool } from '#lib/agent/tools/_codeTabProfile
 import { shellPlatformSupported } from '#lib/shell/platformSupport.ts';
 import { getTasks } from '#lib/tasks/store.svelte.ts';
 import { helperForTool, type HelperDef } from '#lib/helpers/registry.ts';
-import { delegate3dConfig } from '#lib/helpers/three/delegateConfig.ts';
 import type { SessionHelperConfig } from '#lib/code/db.ts';
 
 /**
@@ -111,12 +110,7 @@ const SUBTASK_EXCLUDED_CATEGORIES: ReadonlySet<string> = new Set([
 ]);
 
 /** Tool names always excluded from delegated subtasks. */
-const SUBTASK_EXCLUDED_NAMES: ReadonlySet<string> = new Set([
-	'delegate',
-	'delegate_3d',
-	'make_asset',
-	'save_generated'
-]);
+const SUBTASK_EXCLUDED_NAMES: ReadonlySet<string> = new Set(['make_asset', 'save_generated']);
 
 export interface ToolFilterOpts {
 	hasWorkingDir: boolean;
@@ -204,7 +198,6 @@ export function subtaskExcludes(reg: ToolRegistration, subtaskHelpers: Set<strin
 
 /** Whether a helper's tool is offered in the Code tab. */
 export function helperToolOffered(name: string, helper: HelperDef, opts: ToolFilterOpts): boolean {
-	if (name === 'delegate_3d' && !delegate3dConfig(opts.helperConfig).backend) return false;
 	return isCodeTab(opts) && opts.helpers.has(helper.id) && !(helper.writes && opts.codeReadOnly);
 }
 
@@ -295,7 +288,6 @@ function shouldIncludeCrossMode(reg: ToolRegistration, opts: ToolFilterOpts): bo
 		const chat = !opts.codeMode && !opts.shellMode;
 		return opts.interactive && !opts.codeRemote && (chat || isCodeTab(opts));
 	}
-	if (name === 'delegate' && getSettings().codeSubtasks === 'off') return false;
 	if (CODE_TAB_ONLY.has(name)) return shouldIncludeCodeTabOnly(name, opts);
 	return undefined;
 }

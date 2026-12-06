@@ -16,7 +16,7 @@
  */
 import { getToolSchemas } from '#lib/agent/tools/index.ts';
 import type { ToolContext } from '#lib/agent/tools/index.ts';
-import { turnSchemaOpts, type TurnToolsInput } from '#lib/agent/loop/turnTools.ts';
+import { turnSchemaOpts, type TurnToolsInput } from '#lib/delegates/turnTools.ts';
 import { parseMcpToolName } from '#lib/agent/tools/_mcpNames.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
@@ -28,14 +28,11 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  *
  * Not here, and so not offered on a core turn:
  *
- * - `delegate_3d` starts a sub-agent, and the TypeScript loop gives each call
- *   what that takes (`agent/loop/toolCalls.ts`): the call's id, which keys
- *   the sub-agent's card to its step and names its background task; the
- *   turn's count of sub-agents started; and the session's `onSubtask`,
- *   `onSubtaskUsage` and `startBackgroundSubtask`. A hosted call has none of
- *   them. `core://external-tool-request` carries no call id, and the context
- *   a core Code turn registers (`stores/code/coreDriver.ts`) has no sub-agent
- *   callbacks. Hosting it takes both, plus the step the card is drawn on.
+ * - `delegate_3d`, which hands 3D work to a sub-agent on its own model. Its
+ *   TypeScript version ran in the window's own loop, which is gone; it waits
+ *   on a port to `haruspex-core` (#1545), which needs the call's id
+ *   (`core://external-tool-request` carries none), a way to run the
+ *   sub-agent in the background, and a card on its step.
  *
  * Nor is `draw_texture`, a job's tool (category `'job'`) pinned in by the 3D
  * models job's allowlist: core has its own (`tools/native/draw_texture.rs`,

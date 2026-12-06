@@ -4,7 +4,7 @@
  * to, as a turn run in this window places it.
  */
 
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { splitRoundForDisplay, toolRoundText } from '#lib/agent/textToolCalls.ts';
 import { splitThinkChannels } from '#lib/markdown.ts';
 import type { CoreToolStepUpdate } from '#lib/stores/chat/coreDriver.ts';

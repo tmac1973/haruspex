@@ -11,8 +11,8 @@ export function getOpenSessions(): CodeSession[] {
 }
 
 export function getAllBackgroundWork(): BackgroundWork[] {
-	return sessions.flatMap((s): BackgroundWork[] => [
-		...s.background
+	return sessions.flatMap((s): BackgroundWork[] =>
+		s.background
 			.filter((p) => p.running)
 			.map((p) => ({
 				sessionId: s.id,
@@ -20,15 +20,8 @@ export function getAllBackgroundWork(): BackgroundWork[] {
 				id: p.id,
 				label: p.command,
 				stop: () => void s.stopBackground(p.id).catch(() => {})
-			})),
-		...s.runningBackgroundSubtasks().map((st) => ({
-			sessionId: s.id,
-			kind: 'subtask' as const,
-			id: st.id,
-			label: st.label,
-			stop: () => s.stopSubtask(st.id)
-		}))
-	]);
+			}))
+	);
 }
 
 export function getActiveSessionId(): string | null {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { SearchStep } from '#lib/agent/loop.ts';
+import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { audioHashesInText, placeGeneratedAudio } from './eligible';
 
 const A = 'a'.repeat(64);

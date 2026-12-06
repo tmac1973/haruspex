@@ -17,7 +17,7 @@
  */
 
 import type { ChatMessage } from '#lib/api.ts';
-import type { SearchStep, AgentStopReason } from '#lib/agent/loop.ts';
+import type { SearchStep, AgentStopReason } from '#lib/agent/turnTypes.ts';
 import type { MessageStats } from '#lib/stores/chat.svelte.ts';
 import { decodeUsage, type SessionUsage } from '#lib/code/usageTotals.ts';
 

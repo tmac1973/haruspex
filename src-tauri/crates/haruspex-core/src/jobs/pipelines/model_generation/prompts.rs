@@ -1,8 +1,5 @@
-//! Prompts for the 3D models job. Ports
-//! `src/lib/agent/jobs/types/model-generation/prompts.ts`, and the module
-//! rules it shares with the window's 3D delegate
-//! (`src/lib/helpers/three/moduleRules.ts`). Every string is the
-//! TypeScript's, byte for byte.
+//! Prompts for the 3D models job, and the module rules every creation
+//! prompt carries.
 
 use crate::jobs::specs::assets::js_number_string;
 
@@ -14,7 +11,7 @@ use super::write::json_string;
 pub const DRAW_TEXTURE_TOOL: &str = "draw_texture";
 
 // ---------------------------------------------------------------------------
-// The module rules (`moduleRules.ts`).
+// The module rules.
 // ---------------------------------------------------------------------------
 
 /// The rig rule, word for word in every creation prompt: animation depends

@@ -10,7 +10,7 @@
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMessages.ts';
 import type { DesktopTurnOptions } from '#lib/ipc/gen/DesktopTurnOptions.ts';
-import type { AgentStopReason, SearchStep } from '#lib/agent/loop.ts';
+import type { AgentStopReason, SearchStep } from '#lib/agent/turnTypes.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { getTool } from '#lib/agent/tools/registry/store.ts';
 import { CoreTurnStream, type CoreRoundText } from '#lib/stores/chat/coreStream.ts';
