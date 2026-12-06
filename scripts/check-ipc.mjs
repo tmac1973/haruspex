@@ -31,7 +31,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
  * Raw `invoke(` calls allowed in src/ outside rpc.ts, transport.ts, tests and
  * src/lib/testing/. Lower it when you remove calls; never raise it.
  */
-const RAW_INVOKE_LIMIT = 619;
+const RAW_INVOKE_LIMIT = 598;
 const write = process.argv.includes('--write');
 
 // --- 1. Rust command list -------------------------------------------------

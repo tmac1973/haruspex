@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { onMount } from 'svelte';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
 	import { TTS_VOICES } from '#lib/audio/voices.ts';
@@ -28,7 +28,7 @@
 
 	async function refreshOutputDevices() {
 		try {
-			outputDevices = await invoke<string[]>('list_audio_output_devices');
+			outputDevices = await callRpc<string[]>('list_audio_output_devices');
 		} catch {
 			// ignore
 		}
@@ -36,7 +36,7 @@
 
 	async function refreshInputDevices() {
 		try {
-			inputDevices = await invoke<string[]>('list_audio_input_devices');
+			inputDevices = await callRpc<string[]>('list_audio_input_devices');
 		} catch {
 			// ignore
 		}

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { randomSeed } from '#lib/utils/random.ts';
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { loggedFallback } from '#lib/debugLog.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -49,7 +49,7 @@
 
 	let cacheBytes = $state<number | null>(null);
 	async function refreshCache() {
-		cacheBytes = await invoke<number>('audio_cache_size').catch(
+		cacheBytes = await callRpc<number>('audio_cache_size').catch(
 			loggedFallback(null, 'settings', 'could not read the audio cache size')
 		);
 	}
@@ -202,7 +202,7 @@
 
 	async function clearCache() {
 		try {
-			await invoke('audio_cache_clear');
+			await callRpc('audio_cache_clear');
 		} catch (e) {
 			testError = errMessage(e);
 		}

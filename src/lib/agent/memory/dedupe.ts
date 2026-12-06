@@ -13,7 +13,7 @@
  * `haruspex-core` (`memory_pipeline::extraction`).
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { MemoryMeta } from '#lib/ipc/gen/MemoryMeta.ts';
 import type { MemoryPair } from '#lib/ipc/gen/MemoryPair.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -102,7 +102,7 @@ function groupMessage(memories: MemoryMeta[], pairs: MemoryPair[]): string {
  * reads alike.
  */
 export async function findDuplicateGroups(): Promise<DuplicateGroup[]> {
-	const pairs = await invoke<MemoryPair[]>('memory_similar_pairs', {
+	const pairs = await callRpc<MemoryPair[]>('memory_similar_pairs', {
 		minSimilarity: REVIEW_SIMILARITY,
 		limit: MAX_PAIRS
 	});
@@ -133,7 +133,7 @@ export async function findDuplicateGroups(): Promise<DuplicateGroup[]> {
 
 /** Merge a group the user approved: the keeper takes `content`, the rest go. */
 export function mergeGroup(group: DuplicateGroup, content: string): Promise<void> {
-	return invoke('memory_merge', {
+	return callRpc('memory_merge', {
 		keepId: group.keepId,
 		deleteIds: group.memories.map((m) => m.id).filter((id) => id !== group.keepId),
 		content

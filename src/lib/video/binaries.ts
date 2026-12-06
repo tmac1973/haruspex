@@ -6,7 +6,7 @@
  * and refreshed in the background: at startup, whenever Settings → Video editing
  * changes a path, and before a video tool runs.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { BinaryOverrides } from '#lib/ipc/gen/BinaryOverrides.ts';
 import type { VideoBinariesStatus } from '#lib/ipc/gen/VideoBinariesStatus.ts';
@@ -43,7 +43,7 @@ export function videoBinariesStatus(): VideoBinariesStatus | null {
 
 /** Look again and cache the answer, and bring the model's PATH in line. */
 export async function refreshVideoBinaries(): Promise<VideoBinariesStatus> {
-	status = await invoke<VideoBinariesStatus>('video_binaries_status', {
+	status = await callRpc<VideoBinariesStatus>('video_binaries_status', {
 		overrides: videoOverrides()
 	});
 	void syncMediaShims();
@@ -56,7 +56,7 @@ export async function refreshVideoBinaries(): Promise<VideoBinariesStatus> {
  * take them off when it isn't. Resolves to whether they are on; never rejects.
  */
 export function syncMediaShims(): Promise<boolean> {
-	return invoke<boolean>('media_shims_set', {
+	return callRpc<boolean>('media_shims_set', {
 		enabled: getSettings().videoEditingEnabled
 	}).catch((e) => {
 		console.warn('media shims:', e);
@@ -72,7 +72,7 @@ let encoders: Promise<EncoderOption[]> | null = null;
  */
 export function videoEncoders(again = false): Promise<EncoderOption[]> {
 	if (!encoders || again) {
-		encoders = invoke<EncoderOption[]>('video_encoders_test', {
+		encoders = callRpc<EncoderOption[]>('video_encoders_test', {
 			overrides: videoOverrides()
 		}).catch((e) => {
 			encoders = null;
