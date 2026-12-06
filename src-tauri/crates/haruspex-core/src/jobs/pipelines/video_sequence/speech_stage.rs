@@ -1,8 +1,6 @@
 //! The Speech stage's run: the speech engine, the video tools and the
 //! episode's files behind `speech.rs`. It returns the clip plan every later
 //! stage uses, built from the lines as spoken.
-//!
-//! Ports `src/lib/agent/jobs/types/video-sequence/speechStage.ts`.
 
 use async_trait::async_trait;
 

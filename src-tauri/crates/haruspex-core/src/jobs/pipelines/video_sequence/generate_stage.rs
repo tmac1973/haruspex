@@ -2,8 +2,6 @@
 //! image cache and the episode's files behind it, the step's output showing
 //! where it is, and, in Attended runs, a stop after each section's first
 //! clip.
-//!
-//! Ports `src/lib/agent/jobs/types/video-sequence/generateStage.ts`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};

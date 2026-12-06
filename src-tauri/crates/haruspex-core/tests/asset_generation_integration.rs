@@ -1,9 +1,6 @@
 //! The asset job in `haruspex-core`, end to end against a scripted model and
 //! a scripted image backend: the spec it reads or writes, the files it makes,
 //! the report, and the hand-off.
-//!
-//! The cases are those of the TypeScript runner in
-//! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`.
 
 mod common;
 

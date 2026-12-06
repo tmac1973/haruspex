@@ -1,11 +1,9 @@
 //! The Video sequence job's forced tools, and the parsers of their calls.
-//! Ports `src/lib/agent/jobs/types/video-sequence/tools.ts`.
 //!
 //! `submit_sequence_spec`: the spec turn reports the whole spec as one forced
 //! call. `submit_clip_check`: the check turn says whether a clip passes. No
 //! registry tool backs them: a turn offers one and forces it, and the runner
-//! reads the call's arguments. Each schema is the TypeScript's, string for
-//! string.
+//! reads the call's arguments.
 
 use serde_json::{json, Value};
 

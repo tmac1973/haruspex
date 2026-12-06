@@ -1,7 +1,5 @@
 //! The Check stage: the clips whose check failed twice. Attended runs may
 //! make them once more each, with the clips that continue from them.
-//!
-//! Ports `src/lib/agent/jobs/types/video-sequence/checkStage.ts`.
 
 use std::collections::BTreeMap;
 

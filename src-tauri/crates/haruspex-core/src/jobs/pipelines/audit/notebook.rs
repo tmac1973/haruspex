@@ -1,5 +1,4 @@
-//! An audit run's findings as notebook cards (the window's
-//! `notebookCards.ts` and `notebookMerge.ts`): a summary, a table of the
+//! An audit run's findings as notebook cards: a summary, a table of the
 //! verified findings with a Triage column to work through, and a table of
 //! the ones that weren't verified. Built from the run's stored result, never
 //! by the model.

@@ -1,7 +1,6 @@
 //! The rules guided planning applies in code, with no model: what a clean
 //! verdict is, which findings block, when a phase file is malformed, and what
-//! a verification command would need on disk. Each one is the rule of the same
-//! name in `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
+//! a verification command would need on disk.
 
 use std::sync::LazyLock;
 

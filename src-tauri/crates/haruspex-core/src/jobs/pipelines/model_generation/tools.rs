@@ -1,9 +1,8 @@
 //! The 3D models job's own forced tools, and the parser of the spec stage's
-//! call. Ports `src/lib/agent/jobs/types/model-generation/tools.ts`.
+//! call.
 //!
 //! A forced tool's schema is the contract between a prompt and a parser, so
-//! both live in this folder. Each schema is the TypeScript's, string for
-//! string. No registry tool backs them: a turn offers one and forces it, and
+//! both live in this folder. No registry tool backs them: a turn offers one and forces it, and
 //! the loop records the call without running anything. In the window the
 //! tool replies "Spec recorded."; the runner writes the file.
 //!

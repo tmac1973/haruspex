@@ -7,8 +7,7 @@
 //! joined end to end with 2 s crossfades. Each narration line is spoken by
 //! Settings → Audio → Speech engine.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/sound.ts`. What the stage
-//! reaches outside itself for is [`SoundDeps`].
+//! What the stage reaches outside itself for is [`SoundDeps`].
 
 use std::collections::BTreeMap;
 

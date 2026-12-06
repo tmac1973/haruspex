@@ -4,8 +4,6 @@
 //! with the window's slice of the speech as its sound. Pure: the Speech stage
 //! speaks the lines and passes their lengths and pauses in; before then, each
 //! line's length is estimated at 150 words a minute.
-//!
-//! Ports `src/lib/sequence/spec/speaking.ts`.
 
 use std::collections::BTreeMap;
 

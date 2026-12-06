@@ -1,5 +1,4 @@
-//! The animation stage's decisions. Ports the parts of
-//! `src/lib/agent/jobs/types/model-generation/animate.ts` that run no turn.
+//! The animation stage's decisions: the parts of the stage that run no turn.
 //!
 //! The stage writes clips for every built model that needs them, on the
 //! animation model. The animator writes `<id>.anim.js` beside the build

@@ -1,6 +1,5 @@
 //! The review loop of guided planning: how many times the plan is read, and
-//! when it stops. `verifyPlan` in
-//! `src/lib/agent/jobs/types/guided-planning/pipeline.ts` is the same loop.
+//! when it stops.
 
 use async_trait::async_trait;
 

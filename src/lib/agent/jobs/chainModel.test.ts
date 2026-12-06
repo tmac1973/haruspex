@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
-	describeStageModel,
+	modelColumnsOf,
 	parseChainModel,
 	parseModelColumns,
-	stageModelColumns,
 	type ModelColumns
 } from './chainModel';
 
@@ -26,28 +25,11 @@ const fast: ModelColumns = {
 	model_advanced: null
 };
 
-describe('stageModelColumns', () => {
-	it('is the job’s own model when the stage has no override', () => {
-		expect(stageModelColumns(job, null)).toEqual(job);
-	});
-
-	it('is the override whole, never merged with the job', () => {
-		// A model id from one server with another server's URL is a run that
-		// fails at its first call.
-		expect(stageModelColumns(job, fast)).toEqual(fast);
-	});
-
-	it('copies a stored key as its id, never as the key', () => {
-		const out = stageModelColumns(job, fast);
-		expect(out.model_remote_api_key_id).toBe('key-fast');
-		expect(out.model_remote_api_key).toBeNull();
-	});
-
+describe('modelColumnsOf', () => {
 	it('copies only the model columns', () => {
 		const withExtras = { ...job, name: 'Game', type_config: '{}' } as ModelColumns;
-		expect(Object.keys(stageModelColumns(withExtras, null)).sort()).toEqual(
-			Object.keys(job).sort()
-		);
+		expect(modelColumnsOf(withExtras)).toEqual(job);
+		expect(Object.keys(modelColumnsOf(withExtras)).sort()).toEqual(Object.keys(job).sort());
 	});
 });
 
@@ -92,8 +74,6 @@ describe('a stage on the Settings model', () => {
 		});
 		expect(settings).not.toBeNull();
 		expect(settings!.model_remote_base_url).toBeNull();
-		// So a planner on its own server can hand coding to the local model.
-		expect(stageModelColumns(job, settings).model_remote_base_url).toBeNull();
 	});
 
 	it('is not an empty object, nor a model id with no server', () => {
@@ -118,12 +98,5 @@ describe('parseModelColumns', () => {
 		expect(parseModelColumns(undefined)).toBeNull();
 		expect(parseModelColumns('x')).toBeNull();
 		expect(parseModelColumns([])).toBeNull();
-	});
-});
-
-describe('describeStageModel', () => {
-	it('names the model, or the Settings model', () => {
-		expect(describeStageModel(fast)).toBe('fast');
-		expect(describeStageModel({ ...fast, model_remote_model_id: null })).toBe('the Settings model');
 	});
 });

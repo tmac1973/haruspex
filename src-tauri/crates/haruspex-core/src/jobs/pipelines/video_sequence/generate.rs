@@ -12,8 +12,7 @@
 //! carries on from the next clip not made, and follows a job Haruspex closed
 //! on.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/generate.ts`. The stage
-//! reaches outside itself through [`GenerateDeps`].
+//! The stage reaches outside itself through [`GenerateDeps`].
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;

@@ -16,6 +16,9 @@ export type SequenceEditor = '' | 'shotcut' | 'kdenlive';
  */
 export type SectionStart = 'still' | 'prompt';
 
+/** The value of `speaking_model_id` that means no speaking model. */
+export const NO_SPEAKER = 'none';
+
 export interface VideoSequenceConfig {
 	/** The episode folder, relative to the job's working folder; '' is the folder itself. */
 	episode_dir: string;
@@ -29,7 +32,7 @@ export interface VideoSequenceConfig {
 	video_model_id: string;
 	/**
 	 * A video model that makes someone speak (Wan2.2 S2V), for speaking
-	 * sections: its id, '' for Automatic (the first that can), or `none`.
+	 * sections: its id, '' for Automatic (the first that can), or `NO_SPEAKER`.
 	 */
 	speaking_model_id: string;
 	section_start: SectionStart;

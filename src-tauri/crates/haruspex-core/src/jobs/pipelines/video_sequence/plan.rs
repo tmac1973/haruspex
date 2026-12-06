@@ -9,8 +9,8 @@
 //! picture (a re-anchor) can be neither continued nor a continuation, so it
 //! joins by its last frame as before.
 //!
-//! Ports `src/lib/sequence/spec/plan.ts`. A plan item serializes as the TS
-//! object does, since the progress file's keys are hashes of it.
+//! A plan item's JSON must not change, since the progress file's keys are
+//! hashes of it.
 
 use std::collections::HashMap;
 
@@ -714,7 +714,7 @@ mod tests {
         assert_eq!(seeds, [Some(100), Some(101), Some(102)]);
     }
 
-    // plan.continue.test.ts
+    // Continued clips.
 
     fn snow_only(reanchor: u32) -> Vec<GenerateItem> {
         let mut spec = fox_spec();
@@ -808,7 +808,7 @@ mod tests {
         assert!(matches!(join.start, StartRef::LastFrameOf { .. }));
     }
 
-    // plan.speaking.test.ts
+    // Speaking sections.
 
     fn spoken(file: &str, secs: f64, silences: Vec<Silence>) -> LineSpeech {
         LineSpeech {

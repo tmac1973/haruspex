@@ -5,9 +5,6 @@
 //! - Pick: one model turn chooses the items that match the user's interests,
 //!   by id, each with a one-line summary. Ids it made up are dropped, and the
 //!   card's headline, link and source come from the feed, never from the model.
-//!
-//! The Rust side of `src/lib/agent/jobs/types/news-digest/` (`pipeline.ts`
-//! and `feeds.ts`).
 
 use std::collections::{HashMap, HashSet};
 

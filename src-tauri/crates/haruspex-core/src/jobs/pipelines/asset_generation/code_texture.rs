@@ -1,6 +1,4 @@
 //! A texture drawn by code from its recipe, in place of the image model.
-//! Ports `src/lib/agent/jobs/types/asset-generation/codeTexture.ts`, and the
-//! `CodeTextureDeps` of `generate.ts`.
 //!
 //! Kept apart from `generate` like the sheet loop is: the single-image path
 //! and this one share bookkeeping (`Record`), not steps.
@@ -621,7 +619,7 @@ mod tests {
 
     #[test]
     fn the_hints_read_as_the_typescript_wrote_them() {
-        // Copied from what node prints for `codeTexture.ts`'s constants.
+        // The hints word for word, as the judge is given them.
         assert_eq!(
             CODE_TEXTURE_HINT,
             "This tile was drawn by code from simple layers, not painted: judge only whether \

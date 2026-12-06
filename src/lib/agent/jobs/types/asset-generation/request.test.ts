@@ -1,11 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
 	buildEntryRequest,
+	colourWord,
 	entryEdge,
 	entryNegativePrompt,
-	checkProfile,
 	entryPrompt,
-	TEXTURE_SEAM_MAX,
 	textureScaffold,
 	wantsIsolation,
 	ISOLATION_NEGATIVE
@@ -261,12 +260,17 @@ describe('a texture on a DiT backend', () => {
 	});
 });
 
-describe('checkProfile', () => {
-	it('checks the seam only of a texture the backend was asked to tile', () => {
-		const tiled = buildEntryRequest(entry({ kind: 'texture' }), spec(), profile(), FULL, OPTS);
-		expect(checkProfile(profile(), tiled.request).checks.seam_max).toBe(TEXTURE_SEAM_MAX);
-		const caps = { ...FULL, seamlessTiling: false };
-		const plain = buildEntryRequest(entry({ kind: 'texture' }), spec(), profile(), caps, OPTS);
-		expect(checkProfile(profile(), plain.request).checks.seam_max).toBeUndefined();
+describe('colourWord', () => {
+	it('names the key colours a chroma key is actually set to', () => {
+		// Measured against SD1.5: a prompt saying "#ff00ff" produces no magenta
+		// at all, and the request for a flat backdrop is silently lost. The same
+		// prompt saying "magenta" produces a flat field the key removes cleanly.
+		expect(colourWord(0xff00ffff)).toBe('magenta');
+		expect(colourWord(0x00ff00ff)).toBe('bright green');
+		expect(colourWord(0x000000ff)).toBe('black');
+	});
+
+	it('snaps a near-miss to the nearest word rather than inventing one', () => {
+		expect(colourWord(0xfa05f0ff)).toBe('magenta');
 	});
 });

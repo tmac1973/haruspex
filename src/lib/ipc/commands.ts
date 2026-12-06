@@ -522,8 +522,6 @@ export const IPC = {
 	peers_apply: 'peers_apply',
 	peers_found: 'peers_found',
 	peers_status: 'peers_status',
-	power_inhibit_acquire: 'power_inhibit_acquire',
-	power_inhibit_release: 'power_inhibit_release',
 	preview_serve: 'preview_serve',
 	preview_stop: 'preview_stop',
 	print_document: 'print_document',

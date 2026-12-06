@@ -1,9 +1,6 @@
 //! `audit` runs against a scripted model: the samples and what they submit,
 //! the clusters each verification turn is asked about, the report and where
 //! it goes, the stored findings, and how a failed or cancelled run is marked.
-//!
-//! The Rust side of `pipeline.test.ts` and `auditPipeline.test.ts` in
-//! `src/lib/agent/jobs/types/audit/`.
 
 mod common;
 

@@ -1,8 +1,8 @@
 //! The tools each stage of a coding run is offered, and the four result
 //! tools a turn reports through. The model reports by calling one; no
 //! registry tool backs it, so the loop records the call and the pipeline
-//! reads its arguments. Mirrors `tools/coding.ts` and the lists in
-//! `pipeline.ts`, `readTools.ts` and `confine.ts`.
+//! reads its arguments. The result tools mirror
+//! `src/lib/agent/tools/coding.ts`.
 
 use serde_json::json;
 

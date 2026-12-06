@@ -4,9 +4,6 @@
 //! cut-off post isn't posted twice; a run with no GitHub says so; and a fix
 //! is planned, chained to a coding job, checked with the network off,
 //! pushed and opened as a draft pull request.
-//!
-//! The Rust side of `pipeline.test.ts` in
-//! `src/lib/agent/jobs/types/github-requests/`.
 
 mod common;
 

@@ -2,10 +2,9 @@
 //! its writes are held to, commands that never wait on a person who is not
 //! there, and the sandbox a confined run puts every command through.
 //!
-//! The rules are the TypeScript job turn's (`ensureCommandApproved` and
-//! `writeRootError`): a command that reaches outside the project, or looks
-//! destructive, is refused when the turn is unattended and asked about when
-//! a person is there.
+//! A command that reaches outside the project, or looks destructive, is
+//! refused when the turn is unattended and asked about when a person is
+//! there.
 
 use std::sync::{Arc, Mutex, OnceLock};
 

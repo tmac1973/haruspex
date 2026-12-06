@@ -1,6 +1,5 @@
 //! Pure state of the coding loop: the task list, attempt counts, the
 //! done/blocked transitions, and `TODO-coding.md` as markdown both ways.
-//! Mirrors `loopState.ts`.
 //!
 //! The markdown file is the loop's ground truth. A re-run of the job resumes
 //! from it, so `render(parse(x))` keeps status, attempts, titles and

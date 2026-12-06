@@ -3,8 +3,10 @@
 	import { videoEntries } from '#lib/videogen/entries.ts';
 	import { resolveImageBackend } from '#lib/image/backend.ts';
 	import type { JobModelForm } from '#lib/agent/jobs/jobModelForm.ts';
-	import type { VideoSequenceConfig } from '#lib/agent/jobs/types/video-sequence/config.ts';
-	import { NO_SPEAKER } from '#lib/agent/jobs/types/video-sequence/pick.ts';
+	import {
+		NO_SPEAKER,
+		type VideoSequenceConfig
+	} from '#lib/agent/jobs/types/video-sequence/config.ts';
 
 	// The Video sequence section of the job editor (see JobTypeEditorProps).
 	let {

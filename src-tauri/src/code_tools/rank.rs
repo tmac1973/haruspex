@@ -573,7 +573,7 @@ mod tests {
             ),
             (
                 "how are recalled memories ranked, and does their age count?",
-                "src/lib/agent/memory/recall.ts",
+                "src-tauri/crates/haruspex-core/src/memory_pipeline/recall.rs",
             ),
             (
                 "where is a large MCP tool result cut down before the model sees it?",

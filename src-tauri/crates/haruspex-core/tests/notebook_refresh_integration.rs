@@ -1,8 +1,7 @@
-//! `notebook_refresh` in the Rust runner, held to what
-//! `src/lib/agent/jobs/types/notebook-refresh/pipeline.ts` does: one turn
-//! with the notebook and web tools, told the notebook as it is; changes
-//! stamped with the job and the run, so a card's History can undo them; and
-//! a result that names the cards the run changed.
+//! `notebook_refresh` in the Rust runner: one turn with the notebook and web
+//! tools, told the notebook as it is; changes stamped with the job and the
+//! run, so a card's History can undo them; and a result that names the cards
+//! the run changed.
 
 mod common;
 

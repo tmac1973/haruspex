@@ -17,11 +17,16 @@ import {
 } from '#lib/assets/normalize.ts';
 import { buildEntryRequest } from '#lib/agent/jobs/types/asset-generation/request.ts';
 import { sheetRequest } from '#lib/agent/jobs/types/asset-generation/sheets.ts';
-import { FALLBACK_STYLE } from '#lib/agent/jobs/types/asset-generation/derive.ts';
 import { generateForTool } from '#lib/image/forTool.ts';
 import { routedImageBackend } from '#lib/image/route.ts';
 import type { ImageProgress } from '#lib/image/types.ts';
 import { pngSize } from '#lib/utils/png.ts';
+
+/**
+ * The style when none is given. Neutral on purpose: medium and line only, no
+ * colours (a colour scheme tints every asset).
+ */
+const FALLBACK_STYLE = 'pixel art, flat shading, clean dark outlines';
 
 /** What `makeSingleAsset` draws. Textures are drawn by code (`assets/texture.ts`). */
 export type SingleKind = Exclude<AssetKind, 'texture'> | 'image';

@@ -1,7 +1,7 @@
 //! A fix plan's Checks: the build and test commands its `## Checks` section
 //! names, run by Haruspex itself in the `NoNetwork` sandbox after the coding
 //! run and before the push. The model's own word that the tests pass is not
-//! enough to push on. The window's `checks.ts`.
+//! enough to push on.
 
 use std::path::Path;
 

@@ -8,10 +8,10 @@
 //! clip's own sound is kept when the spec asks; otherwise a gain range mutes
 //! it, so the editor still has it to bring back.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/assemble.ts`. Core cannot
-//! see the app's `video::project` types, so [`CutSpec`] and its parts are
-//! serde structs whose JSON is the app's (`CutSpec.ts`, `CutItemSpec.ts`,
-//! `CutAudioSpec.ts`): camelCase keys, every field written, `null` for none.
+//! Core cannot see the app's `video::project` types, so [`CutSpec`] and its
+//! parts are serde structs whose JSON is the app's (`CutSpec.ts`,
+//! `CutItemSpec.ts`, `CutAudioSpec.ts`): camelCase keys, every field written,
+//! `null` for none.
 //! The project format is [`super::spec::project_format`].
 
 use std::collections::BTreeMap;
@@ -824,7 +824,7 @@ mod tests {
         assert!(e.contains("Clip snow-01 was not made"));
     }
 
-    // Speaking sections (`assemble.speaking.test.ts`).
+    // Speaking sections.
 
     fn spoken(n: u32, secs: f64) -> LineSpeech {
         LineSpeech {

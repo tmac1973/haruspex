@@ -10,15 +10,55 @@
 import { joinNegativePrompts } from '#lib/assets/spec/types.ts';
 import type { AssetEntry, AssetSpec, NormalizeProfile } from '#lib/assets/spec/types.ts';
 import type { ImageBackendCapabilities, ImageRequest, LoraRef } from '#lib/image/types.ts';
-import { colourWord } from '#lib/agent/jobs/types/asset-generation/anchor.ts';
 import { fitStyle } from '#lib/agent/jobs/types/asset-generation/promptBudget.ts';
+
+/**
+ * The nearest colour a diffusion model has a word for.
+ *
+ * Measured against SD1.5: a prompt saying "#ff00ff" produces no magenta at
+ * all — the model does not read hex, and the request for a flat backdrop is
+ * silently lost, which is why background auto-detect had to exist. The same
+ * prompt saying "magenta" produces a flat magenta field the chroma key
+ * removes cleanly.
+ *
+ * A short table rather than a full colour-naming library: the background is a
+ * chroma key, so in practice it is one of a handful of saturated colours
+ * chosen precisely because nothing in the art will be that colour.
+ */
+const COLOUR_WORDS: ReadonlyArray<{ rgb: [number, number, number]; name: string }> = [
+	{ rgb: [255, 0, 255], name: 'magenta' },
+	{ rgb: [0, 255, 0], name: 'bright green' },
+	{ rgb: [0, 255, 255], name: 'cyan' },
+	{ rgb: [255, 0, 0], name: 'red' },
+	{ rgb: [0, 0, 255], name: 'blue' },
+	{ rgb: [255, 255, 0], name: 'yellow' },
+	{ rgb: [255, 255, 255], name: 'white' },
+	{ rgb: [0, 0, 0], name: 'black' },
+	{ rgb: [128, 128, 128], name: 'grey' }
+];
+
+export function colourWord(packed: number): string {
+	const r = (packed >>> 24) & 0xff;
+	const g = (packed >>> 16) & 0xff;
+	const b = (packed >>> 8) & 0xff;
+	let best = COLOUR_WORDS[0];
+	let bestD = Number.POSITIVE_INFINITY;
+	for (const c of COLOUR_WORDS) {
+		const d = (r - c.rgb[0]) ** 2 + (g - c.rgb[1]) ** 2 + (b - c.rgb[2]) ** 2;
+		if (d < bestD) {
+			bestD = d;
+			best = c;
+		}
+	}
+	return best.name;
+}
 
 /**
  * The isolation scaffold, and it is a precondition of background removal
  * rather than a nicety.
  *
- * The colour is named in WORDS for the same reason the anchor's is: a prompt
- * saying "#ff00ff" produces no magenta at all, so there is no background to
+ * The colour is named in WORDS (`colourWord`): a prompt saying "#ff00ff"
+ * produces no magenta at all, so there is no background to
  * remove and every sprite comes back fully opaque. The first real run of this
  * pipeline failed all four assets that way.
  *
@@ -105,22 +145,6 @@ export function textureScaffold(subject: string, style: string): string {
 		'One continuous surface filling the whole frame edge to edge: ' +
 		'no perspective, no horizon, no grid lines, no border, no frame.'
 	);
-}
-
-/**
- * Above this seam ratio a tiled texture has a seam you can see.
- *
- * Measured on fifty generated textures at 64 px (phase 23): every one that
- * looked right scored at most 1.8, every one with a visible seam 4.3 or more.
- * Set only on a request that asked the backend to tile; see `CheckThresholds`.
- */
-export const TEXTURE_SEAM_MAX = 3;
-
-/** The profile a texture is checked against: with the seam check if it was made to tile. */
-export function checkProfile(profile: NormalizeProfile, request: ImageRequest): NormalizeProfile {
-	return request.seamless
-		? { ...profile, checks: { ...profile.checks, seam_max: TEXTURE_SEAM_MAX } }
-		: profile;
 }
 
 /**

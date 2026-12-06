@@ -2,13 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseAssetSpec } from './parse';
 import { renderAssetSpec } from './write';
 import { validateAssetSpec } from './validate';
-import {
-	defaultOutPath,
-	defaultTransitionOut,
-	slugify,
-	uniqueId,
-	DEFAULT_ANCHOR_IMAGE
-} from './paths';
+import { slugify, DEFAULT_ANCHOR_IMAGE } from './paths';
 import { joinNegativePrompts, type AssetSpec } from './types';
 import type { NormalizeProfile } from '#lib/ipc/gen/NormalizeProfile.ts';
 
@@ -324,10 +318,6 @@ describe('validate', () => {
 });
 
 describe('paths and ids', () => {
-	it('puts a derived entry under its kind', () => {
-		expect(defaultOutPath('texture', 'cobble')).toBe('assets/generated/texture/cobble.png');
-	});
-
 	it('slugifies a title into a legal id', () => {
 		expect(slugify('Iron Sword (rusty)')).toBe('iron_sword_rusty');
 		expect(slugify('  spaced  out  ')).toBe('spaced_out');
@@ -340,23 +330,6 @@ describe('paths and ids', () => {
 
 	it('truncates to the id limit', () => {
 		expect(slugify('x'.repeat(80))).toHaveLength(48);
-	});
-
-	it('de-duplicates ids that slugify identically', () => {
-		const taken = new Set<string>();
-		const ids = ['Iron Sword', 'iron sword', 'IRON  SWORD'].map((t) => {
-			const id = uniqueId(t, taken);
-			taken.add(id);
-			return id;
-		});
-		expect(ids).toEqual(['iron_sword', 'iron_sword_2', 'iron_sword_3']);
-	});
-
-	it('keeps a de-duplicated id inside the length limit', () => {
-		const taken = new Set([slugify('x'.repeat(80))]);
-		const id = uniqueId('x'.repeat(80), taken);
-		expect(id.length).toBeLessThanOrEqual(48);
-		expect(id).toMatch(/^[a-z][a-z0-9_]{1,47}$/);
 	});
 });
 
@@ -417,9 +390,5 @@ describe('transitions', () => {
 		expect(sided.join('\n')).toMatch(/ledge: a side set is ground against air/);
 		const sameCap = validateAssetSpec(withSets([{ ...side, cap: 'dirt' }]));
 		expect(sameCap.join('\n')).toMatch(/ledge: both materials are "dirt"/);
-	});
-
-	it('puts a derived set under transition/', () => {
-		expect(defaultTransitionOut('grass_dirt')).toBe('assets/generated/transition/grass_dirt.png');
 	});
 });

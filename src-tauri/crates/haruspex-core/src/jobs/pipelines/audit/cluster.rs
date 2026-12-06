@@ -7,8 +7,6 @@
 //! Location first: findings only merge within one file, and merge when their
 //! line ranges overlap or sit next to each other, or when their titles are
 //! alike (for file-level findings, and for runs that got the lines wrong).
-//!
-//! The Rust side of `src/lib/agent/jobs/types/audit/auditCluster.ts`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;

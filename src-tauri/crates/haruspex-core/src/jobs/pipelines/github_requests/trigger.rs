@@ -2,7 +2,7 @@
 //! markers Haruspex puts in its own comments. Every comment Haruspex posts
 //! carries an HTML comment starting `<!-- haruspex`, so a poll can tell its
 //! own claims and results from the owner's triggers, even when one quotes a
-//! trigger back. The window's `trigger.ts`.
+//! trigger back.
 
 use std::sync::OnceLock;
 

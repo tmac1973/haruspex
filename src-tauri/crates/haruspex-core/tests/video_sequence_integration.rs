@@ -1,6 +1,6 @@
-//! The video sequence job's run in the core (`pipeline.ts`), end to end
-//! against a scripted model and fake video and media hosts: the stages
-//! that make the video run over the hosts as the app gives them.
+//! The video sequence job's run in the core, end to end against a scripted
+//! model and fake video and media hosts: the stages that make the video run
+//! over the hosts as the app gives them.
 
 mod common;
 

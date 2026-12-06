@@ -10,7 +10,7 @@
 import type { ModelEntry } from '#lib/models3d/spec/types.ts';
 import { slugify } from '#lib/assets/spec/paths.ts';
 
-export { slugify, uniqueId } from '#lib/assets/spec/paths.ts';
+export { slugify } from '#lib/assets/spec/paths.ts';
 
 export const DEFAULT_MODELS_SPEC_PATH = 'assets/haruspex-models.json';
 

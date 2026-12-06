@@ -3,8 +3,7 @@
 //! folder, and one run in all under One run at a time or lean mode), the
 //! keep-awake hold, cancellation, and `CoreEvent::JobProgress`.
 //!
-//! It runs the types in `RUST_OWNED_JOB_TYPES` and refuses the rest: those
-//! run in the desktop window (see `pipelines`).
+//! It runs the types in `RUST_OWNED_JOB_TYPES` and refuses any other.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +21,6 @@ use crate::events::CoreEvent;
 use crate::inference::{BackendDescriptor, BackendOverride, ModelCapabilityTier};
 use crate::jobs::pipelines::{
     dispatch_pipeline, is_rust_owned_job_type, plan_step_prompts, PipelineContext,
-    UNPORTED_JOB_TYPES,
 };
 use crate::jobs::scheduler::is_paused_by_lean;
 use crate::settings::{get_section_value, SettingsSection};
@@ -75,7 +73,7 @@ fn trigger_priority(trigger: &str) -> u8 {
 }
 
 /// The job types that run in the background of other work (`background: true`
-/// in their TypeScript definition): under Settings → General → Keep the
+/// in their definition in `src/lib/agent/jobs/types/`): under Settings → General → Keep the
 /// computer awake's default, they don't hold the machine awake.
 fn is_background_job_type(job_type: &str) -> bool {
     matches!(
@@ -117,7 +115,6 @@ struct Shared {
     /// HTTP API) can reach the scheduler built on it.
     schedule_changed: Arc<Notify>,
     serialize_all: AtomicBool,
-    allow_unported: AtomicBool,
     write_guard: Arc<crate::code::CodeWriteGuard>,
     /// A descriptor tests point every run at, in place of the job's model.
     test_descriptor: Mutex<Option<BackendDescriptor>>,
@@ -154,7 +151,6 @@ impl JobRunner {
                 queue_changed: Notify::new(),
                 schedule_changed: Arc::new(Notify::new()),
                 serialize_all: AtomicBool::new(false),
-                allow_unported: AtomicBool::new(false),
                 write_guard: Arc::new(crate::code::CodeWriteGuard::new()),
                 test_descriptor: Mutex::new(None),
                 arrivals: Mutex::new(HashMap::new()),
@@ -210,9 +206,6 @@ impl JobRunner {
     /// delays: one does when an arrival came while the job was busy, or a
     /// request still waits for its Sent copy; when neither holds, the
     /// follow-ups end. A newer arrival replaces the ones before it.
-    ///
-    /// The Rust side of `onEmailWatchHit` in
-    /// `src/lib/agent/jobs/types/email-research/watch.svelte.ts`.
     pub fn request_arrived(&self, job_id: i64) {
         let mine = Arc::new(FollowUps::default());
         if let Some(earlier) = self
@@ -281,12 +274,6 @@ impl JobRunner {
         self.shared.serialize_all.load(Ordering::SeqCst)
     }
 
-    /// Let this runner run the unported pipelines too. For tests of the ports
-    /// in progress only: the app never sets it.
-    pub fn set_allow_unported(&self, allowed: bool) {
-        self.shared.allow_unported.store(allowed, Ordering::SeqCst);
-    }
-
     /// Point every run at `descriptor` instead of the job's model, in tests.
     pub fn set_test_descriptor(&self, descriptor: Option<BackendDescriptor>) {
         *self.shared.test_descriptor.lock_or_recover() = descriptor;
@@ -295,8 +282,6 @@ impl JobRunner {
     /// Whether this runner runs jobs of `job_type`.
     pub fn runs_job_type(&self, job_type: &str) -> bool {
         is_rust_owned_job_type(job_type)
-            || (self.shared.allow_unported.load(Ordering::SeqCst)
-                && UNPORTED_JOB_TYPES.contains(&job_type))
     }
 
     /// Whether this runner runs job `job_id`; false for one that is gone.
@@ -354,10 +339,7 @@ impl JobRunner {
         let db = &self.shared.core.db;
         let job = db.get_job(job_id)?;
         if !self.runs_job_type(&job.job_type) {
-            return Err(format!(
-                "{} jobs run in the Haruspex window, not in the background.",
-                job.job_type
-            ));
+            return Err(format!("Haruspex has no {} job type.", job.job_type));
         }
         if is_paused_by_lean(db, &job.job_type) {
             return Err("Lean mode pauses this job type.".into());
@@ -430,8 +412,8 @@ fn resolve_job_descriptor(job: &JobWithSteps, core: &HaruspexCore) -> BackendDes
 }
 
 /// The model a set of model columns names: their server when they name one,
-/// else Settings → Inference. What they leave blank comes from Settings, as
-/// the window's runner (`jobBackend.ts`) resolves it. A job's own columns, or
+/// else Settings → Inference. What they leave blank comes from Settings. A
+/// job's own columns, or
 /// a stage's override (`TurnSpec::model`).
 pub(crate) fn resolve_columns_descriptor(
     cols: &crate::jobs::chain_model::ModelColumns,

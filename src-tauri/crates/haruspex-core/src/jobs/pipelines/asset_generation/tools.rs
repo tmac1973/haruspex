@@ -1,11 +1,9 @@
 //! The asset job's own forced tools, and the parsers of their arguments.
-//! Ports `src/lib/agent/jobs/types/asset-generation/tools.ts`.
 //!
 //! A forced tool's schema is the contract between a prompt and a parser,
-//! which is easier to keep honest when both live in the same folder. Each
-//! schema is the TypeScript's, string for string. No registry tool backs
-//! them: a turn offers one as its only tool and forces it (see
-//! `deps::ForcedTurn`), and the loop records the call without running
+//! which is easier to keep honest when both live in the same folder. No
+//! registry tool backs them: a turn offers one as its only tool and forces it
+//! (see `deps::ForcedTurn`), and the loop records the call without running
 //! anything.
 //!
 //! Guided planning's `submit_plan_asset_spec` lives in `jobs::specs::assets`,

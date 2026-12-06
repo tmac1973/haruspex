@@ -1,6 +1,6 @@
 //! The run's own git: the baseline, `.gitignore`, the commits and the signing
 //! fallback. The runner makes every commit, so the history is the same
-//! whatever the model does. Mirrors the git plumbing of `pipeline.ts`.
+//! whatever the model does.
 
 use std::sync::OnceLock;
 

@@ -5,8 +5,6 @@
 //! - Pick: one model turn chooses the messages that fit the user's rule, by
 //!   id, each with a short reason. Ids it made up are dropped, and the card's
 //!   subject, sender and date come from IMAP, never from the model.
-//!
-//! The Rust side of `src/lib/agent/jobs/types/email-digest/pipeline.ts`.
 
 use std::collections::HashSet;
 

@@ -1,6 +1,5 @@
-//! `asset_generation`: a set of images a project needs, made to match. Ports
-//! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`. The core runs
-//! this job type, with or without the window.
+//! `asset_generation`: a set of images a project needs, made to match. The
+//! core runs this job type, with or without the window.
 //!
 //! Five stages, whose indices never move ([`stages::SPEC`] and on):
 //! 1. Spec: read the spec someone wrote, or derive one from the description
@@ -13,8 +12,7 @@
 //! 5. Handoff: start the job this run was chained ahead of, or the coding
 //!    run.
 //!
-//! The run stores no result, as in the window: the assets and the report are
-//! the files.
+//! The run stores no result: the assets and the report are the files.
 
 pub mod anchor;
 pub mod code_texture;
@@ -203,7 +201,7 @@ async fn derive(
             Some(so_far) => add_step_stats(&so_far, &spent),
             None => spent,
         });
-        // The last call wins, as the window's capture keeps the last.
+        // The last call wins.
         let calls = tool_call_args(&res, SUBMIT_ASSET_SPEC_TOOL);
         match derive_attempt(calls.last(), profile) {
             Ok(spec) => return Ok((spec, stats)),

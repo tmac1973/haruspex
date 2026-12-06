@@ -1,9 +1,6 @@
 //! Guided planning in `haruspex-core`, end to end against a scripted model and
 //! a scripted user: what it asks, what it writes, what it checks, and every
 //! way a run stops.
-//!
-//! The cases are those of the TypeScript runner in
-//! `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
 
 mod common;
 

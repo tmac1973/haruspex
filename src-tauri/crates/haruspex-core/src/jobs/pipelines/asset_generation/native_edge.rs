@@ -1,14 +1,13 @@
 //! The resolution a checkpoint was trained at, and the upscale that follows.
-//! Ports the pure part of `src/lib/agent/jobs/types/asset-generation/nativeEdge.ts`.
 //!
 //! Generation happens at `target_size * upscale`, so `upscale` only means
 //! something next to the model: SD1.5 degrades above 512 and SDXL draws
 //! artefacts below 1024. The catalogue's `native_edge` is what the upscale is
 //! derived from.
 //!
-//! The TypeScript reads the drawing model and the catalogue itself. Here the
-//! caller passes them in: the drawing model from `JobImageHost`, the
-//! llama-toolchest family the host knows, and the catalogue the app owns.
+//! Pure: the caller passes the model and the catalogue in. The drawing model
+//! comes from `JobImageHost`, with the llama-toolchest family the host knows,
+//! and the catalogue is the app's.
 
 use super::config::MAX_GENERATION_EDGE;
 use super::spec::AssetSpec;

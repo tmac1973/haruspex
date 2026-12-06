@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
 	parseModelGenerationConfig,
-	resolveModelsSpecPath,
 	DEFAULT_ROUNDS,
 	DEFAULT_STAGE_TURNS,
 	MAX_ROUNDS,
@@ -9,7 +8,6 @@ import {
 	MIN_ROUNDS,
 	MIN_STAGE_TURNS
 } from './config';
-import { DEFAULT_MODELS_SPEC_PATH } from '#lib/models3d/spec/paths.ts';
 
 const cfg = (json: string | null) => parseModelGenerationConfig(json);
 
@@ -102,10 +100,6 @@ describe('parseModelGenerationConfig', () => {
 		const c = cfg('{"spec_path": "  ", "description": " "}');
 		expect(c.spec_path).toBeNull();
 		expect(c.description).toBeNull();
-		expect(resolveModelsSpecPath(c)).toBe(DEFAULT_MODELS_SPEC_PATH);
-		expect(resolveModelsSpecPath(cfg('{"spec_path": " plan/x/models.json "}'))).toBe(
-			'plan/x/models.json'
-		);
 	});
 });
 

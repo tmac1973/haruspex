@@ -79,13 +79,8 @@ describe('the instructions that produce a style', () => {
 		// The style is written by a model, not by the user — so trimming it
 		// afterwards treats the symptom. Every prompt and tool description
 		// that asks for one has to say why it must be short, or the next run
-		// writes 600 characters again and loses most of them.
-		const { specDerivationPrompt } = await import('./prompts');
-		const derivation = specDerivationPrompt('a roguelike', 'assets/spec.json');
-		expect(derivation).toContain('77 tokens');
-		expect(derivation).toMatch(/SHORT|short/);
-
-		// And the tool schema the model actually fills in.
+		// writes 600 characters again and loses most of them. Here, the tool
+		// schema the model fills in.
 		const { getToolSchemas } = await import('#lib/agent/tools/registry.ts');
 		await import('#lib/agent/tools/coding.ts');
 		const schema = getToolSchemas({

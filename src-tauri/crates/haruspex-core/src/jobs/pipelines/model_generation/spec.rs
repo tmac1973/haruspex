@@ -1,7 +1,7 @@
 //! The models spec: what a 3D run makes. Guided planning writes it, the
 //! models job reads it, and the report and the judge hold each model against
-//! it. Ports `src/lib/models3d/spec/types.ts`, `paths.ts`, `parse.ts` and
-//! `rigs.ts`, and the clip name rules of `src/lib/glb/clipNames.ts` and
+//! it. Ports `src/lib/models3d/spec/types.ts`, `paths.ts` and `parse.ts`, the
+//! rigs, and the clip name rules of `src/lib/glb/clipNames.ts` and
 //! `clipFlags` (`src/lib/glb/motion.ts`).
 //!
 //! Like the 2D asset spec it lives in the user's project, so a re-run starts
@@ -153,7 +153,7 @@ impl ModelEntry {
 }
 
 // ---------------------------------------------------------------------------
-// Rigs (`rigs.ts`).
+// Rigs.
 // ---------------------------------------------------------------------------
 
 /// A two-legged rig, parent before child. `Pelvis` moves as well as turns.

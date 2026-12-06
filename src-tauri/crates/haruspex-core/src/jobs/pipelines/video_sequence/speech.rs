@@ -7,8 +7,7 @@
 //! unchanged, isn't spoken again, so a re-run gets the same lengths and the
 //! same windows. A window's WAV is joined again only when its parts changed.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/speech.ts`. The stage
-//! reaches outside itself through [`SpeechDeps`].
+//! The stage reaches outside itself through [`SpeechDeps`].
 
 use std::collections::BTreeMap;
 

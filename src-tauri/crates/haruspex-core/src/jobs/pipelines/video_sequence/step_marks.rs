@@ -1,8 +1,7 @@
 //! A stage's step bookkeeping: each step's start and finish, a line of
 //! progress on the running step, and the cancel check between steps.
 //!
-//! Ports the parts of `src/lib/agent/jobs/stepMarkers.ts` a stage uses. A
-//! stage that fails leaves its step running; the run marks it failed or
+//! A stage that fails leaves its step running; the run marks it failed or
 //! cancelled (`fail`). The trait lets the stages run under a recording fake
 //! in tests; [`PipelineContext`] is the real one.
 

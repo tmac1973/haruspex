@@ -4,7 +4,7 @@
  * A run's checks and judge pass things a person rejects at a glance — a player
  * sprite with a coin stuck to it. The fix is the mechanism re-runs already
  * have: an asset whose file is missing is generated again, a small sheet is
- * padded with finished members of its group so it matches them (`padding`),
+ * padded with finished members of its group so it matches them,
  * and nothing else is touched. Review only has to make the chosen files
  * missing — without destroying them — and carry the person's note into the
  * prompt, so the next attempt is not the same roll of the dice.
@@ -154,35 +154,4 @@ export async function regenerateMarked(
 		}
 	}
 	return { moved, amended, runId: await deps.run() };
-}
-
-/**
- * The spec after a run: an entry whose best rejected attempt was kept is
- * marked `rejected` with why, and one generated and accepted is unmarked.
- * Entries the run skipped or could not make keep whatever they had. Returns
- * null when nothing changed, so the file is not rewritten for nothing.
- */
-export function markRejections(
-	spec: AssetSpec,
-	outcomes: Array<{ id: string; status: string; kept?: boolean; reason?: string }>
-): AssetSpec | null {
-	const byId = new Map(outcomes.map((o) => [o.id, o]));
-	let changed = false;
-	const entries = spec.entries.map((e): AssetEntry => {
-		const o = byId.get(e.id);
-		if (o?.kept) {
-			const rejected = (o.reason ?? 'rejected by the checks').trim();
-			if (e.rejected === rejected) return e;
-			changed = true;
-			return { ...e, rejected };
-		}
-		if (o?.status === 'done' && e.rejected !== undefined) {
-			changed = true;
-			// eslint-disable-next-line @typescript-eslint/no-unused-vars
-			const { rejected, ...rest } = e;
-			return rest;
-		}
-		return e;
-	});
-	return changed ? { ...spec, entries } : null;
 }

@@ -1,5 +1,4 @@
 //! The end of a chain's asset stage: start the next job, or the coding run.
-//! Ports `src/lib/agent/jobs/chainCoding.ts`.
 //!
 //! A run that has made its art creates and starts the coding job it was
 //! chained ahead of. The 2D asset run and the 3D models run end the same way,

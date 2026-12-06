@@ -1,5 +1,4 @@
-//! A models spec from what a model submitted. Ports
-//! `src/lib/models3d/spec/derive.ts`.
+//! A models spec from what a model submitted.
 //!
 //! Two sources, as for the 2D spec: the models job's own spec stage, which
 //! has no plan and lets the runner make each id from a title

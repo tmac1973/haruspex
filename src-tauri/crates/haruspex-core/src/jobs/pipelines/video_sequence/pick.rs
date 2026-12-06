@@ -9,8 +9,7 @@
 //! - The speaking model on Automatic is the first that makes someone speak,
 //!   or none.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/pick.ts`. The models and
-//! their servers are the host's ([`JobVideoHost`]).
+//! The models and their servers are the host's ([`JobVideoHost`]).
 
 use std::collections::HashSet;
 
