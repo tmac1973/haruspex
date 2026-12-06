@@ -248,9 +248,9 @@ vi.mock('#lib/notify.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/notify.ts')>()),
 	notify: mocks.notify
 }));
-// These sessions run their turns in this window's own loop, as a WSL session
-// does (`coreRunsCodeSession`): core can't run a turn in a distro yet. A turn
-// core runs goes through `stores/code/coreDriver.ts` and its own tests.
+// These sessions run their turns in this window's own loop, which no session
+// uses any more (`coreRunsCodeSession`) until Phase 07 part three deletes it.
+// A turn core runs goes through `stores/code/coreDriver.ts` and its own tests.
 vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/stores/code/coreDriver.ts')>()),
 	coreRunsCodeSession: () => false

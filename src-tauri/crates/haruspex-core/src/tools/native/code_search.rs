@@ -1,6 +1,6 @@
 //! Read-only code search tools (`code_grep` and `code_glob`) using `grep`, `ignore`, and `globset`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use globset::Glob;
@@ -12,6 +12,30 @@ use serde_json::{json, Value};
 
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
+
+/// The folder a search starts from: its `path` inside the working directory,
+/// checked as the file tools check one (a WSL session's through its share),
+/// or the working directory itself.
+fn search_root(args: &Value, ctx: &ToolExecContext) -> Result<PathBuf, String> {
+    let workdir = ctx.workdir.as_deref();
+    match (args.get("path").and_then(|v| v.as_str()), workdir) {
+        (Some(p), Some(_)) => super::fs::resolve_path(p, workdir),
+        (None, Some(_)) => super::fs::resolve_path(".", workdir),
+        (Some(p), None) => Ok(PathBuf::from(p)),
+        (None, None) => Ok(PathBuf::from(".")),
+    }
+}
+
+/// `path` relative to the search's `root`; with `/` on a WSL share, where
+/// the model works in Linux paths.
+fn shown_rel(path: &Path, root: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy();
+    if crate::wsl_path::parse_wsl_unc(&root.to_string_lossy()).is_some() {
+        rel.replace('\\', "/")
+    } else {
+        rel.into_owned()
+    }
+}
 
 pub struct CodeGrepTool;
 
@@ -48,18 +72,9 @@ impl NativeTool for CodeGrepTool {
             Some(p) if !p.is_empty() => p.to_string(),
             _ => return ToolOutput::err("Error: missing required argument 'pattern'"),
         };
-        let root = match args.get("path").and_then(|v| v.as_str()) {
-            Some(p) => {
-                let pb = PathBuf::from(p);
-                if pb.is_absolute() {
-                    pb
-                } else if let Some(wd) = &ctx.workdir {
-                    wd.join(pb)
-                } else {
-                    pb
-                }
-            }
-            None => ctx.workdir.clone().unwrap_or_else(|| PathBuf::from(".")),
+        let root = match search_root(&args, ctx) {
+            Ok(root) => root,
+            Err(e) => return ToolOutput::err(e),
         };
         let max_matches = args
             .get("max_matches")
@@ -78,12 +93,7 @@ impl NativeTool for CodeGrepTool {
                 if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
                     continue;
                 }
-                let rel = entry
-                    .path()
-                    .strip_prefix(&root)
-                    .unwrap_or(entry.path())
-                    .to_string_lossy()
-                    .into_owned();
+                let rel = shown_rel(entry.path(), &root);
                 let _ = searcher.search_path(
                     &matcher,
                     entry.path(),
@@ -146,18 +156,9 @@ impl NativeTool for CodeGlobTool {
             Some(p) if !p.is_empty() => p.to_string(),
             _ => return ToolOutput::err("Error: missing required argument 'pattern'"),
         };
-        let root = match args.get("path").and_then(|v| v.as_str()) {
-            Some(p) => {
-                let pb = PathBuf::from(p);
-                if pb.is_absolute() {
-                    pb
-                } else if let Some(wd) = &ctx.workdir {
-                    wd.join(pb)
-                } else {
-                    pb
-                }
-            }
-            None => ctx.workdir.clone().unwrap_or_else(|| PathBuf::from(".")),
+        let root = match search_root(&args, ctx) {
+            Ok(root) => root,
+            Err(e) => return ToolOutput::err(e),
         };
         let max_results = args
             .get("max_results")
@@ -178,7 +179,7 @@ impl NativeTool for CodeGlobTool {
                 }
                 let rel = entry.path().strip_prefix(&root).unwrap_or(entry.path());
                 if matcher.is_match(rel) || matcher.is_match(entry.path()) {
-                    paths.push(rel.to_string_lossy().into_owned());
+                    paths.push(shown_rel(entry.path(), &root));
                 }
             }
             paths.sort();
@@ -234,18 +235,9 @@ impl NativeTool for SearchCodeTool {
             Some(q) if !q.trim().is_empty() => q.trim().to_string(),
             _ => return ToolOutput::err("Error: missing required argument 'query'"),
         };
-        let root = match args.get("path").and_then(|v| v.as_str()) {
-            Some(p) => {
-                let pb = PathBuf::from(p);
-                if pb.is_absolute() {
-                    pb
-                } else if let Some(wd) = &ctx.workdir {
-                    wd.join(pb)
-                } else {
-                    pb
-                }
-            }
-            None => ctx.workdir.clone().unwrap_or_else(|| PathBuf::from(".")),
+        let root = match search_root(&args, ctx) {
+            Ok(root) => root,
+            Err(e) => return ToolOutput::err(e),
         };
         let limit = args
             .get("limit")
@@ -274,12 +266,7 @@ impl NativeTool for SearchCodeTool {
                 let Ok(text) = std::fs::read_to_string(entry.path()) else {
                     continue;
                 };
-                let rel = entry
-                    .path()
-                    .strip_prefix(&root)
-                    .unwrap_or(entry.path())
-                    .to_string_lossy()
-                    .into_owned();
+                let rel = shown_rel(entry.path(), &root);
                 let rel_lower = rel.to_ascii_lowercase();
                 let mut score: usize = 0;
                 for tok in &tokens {
@@ -324,6 +311,59 @@ impl NativeTool for SearchCodeTool {
         match res {
             Ok(s) => ToolOutput::ok(s),
             Err(e) => ToolOutput::err(format!("Error: search_code failed: {e}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tools::native::fs::tests::ctx_for;
+
+    #[tokio::test]
+    async fn a_search_stays_inside_the_working_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::write(proj.join("src").join("lib.rs"), "fn needle() {}\n").unwrap();
+        std::fs::write(tmp.path().join("secret.txt"), "needle\n").unwrap();
+        let ctx = ctx_for(&proj);
+
+        let found = CodeGrepTool
+            .execute(json!({ "pattern": "needle" }), &ctx)
+            .await;
+        assert!(!found.is_error, "{}", found.content);
+        assert!(found.content.contains("lib.rs:1:fn needle() {}"));
+
+        for outside in [tmp.path().to_string_lossy().into_owned(), "..".into()] {
+            for out in [
+                CodeGrepTool
+                    .execute(json!({ "pattern": "needle", "path": outside }), &ctx)
+                    .await,
+                CodeGlobTool
+                    .execute(json!({ "pattern": "*.txt", "path": outside }), &ctx)
+                    .await,
+                SearchCodeTool
+                    .execute(json!({ "query": "needle", "path": outside }), &ctx)
+                    .await,
+            ] {
+                assert!(out.is_error, "{outside}: {}", out.content);
+                assert!(out.content.contains("outside"), "{}", out.content);
+            }
+        }
+    }
+
+    #[test]
+    fn a_wsl_search_shows_linux_paths() {
+        let root = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        let file = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj\src\lib.rs");
+        let shown = shown_rel(file, root);
+        if cfg!(windows) {
+            assert_eq!(shown, "src/lib.rs");
+        } else {
+            // Off Windows `\` is no separator, so nothing strips; the WSL
+            // case never arises there. What it shows still uses `/`.
+            assert!(!shown.contains('\\'), "{shown}");
         }
     }
 }

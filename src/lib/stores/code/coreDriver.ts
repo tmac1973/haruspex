@@ -44,26 +44,18 @@ import { toTurnHistory } from '#lib/stores/coreHistory.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
 import { shellProject } from '#lib/skills/project.ts';
+import { ioRoot } from '#lib/code/paths.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**
- * Whether core can run this session's turns. A WSL session cannot: core's
- * file tools and commands work on this computer's own paths, and the
- * session's folder is a path inside the distro. What core lacks:
- *
- * - The turn does not know the distro: `CodeSendTurnRequest` has no field
- *   for it, and neither has `ToolExecContext`.
- * - `CommandHost::run(command, cwd, timeout, cancel)` picks no shell, so a
- *   command runs in this computer's own. It has to run in the distro, as the
- *   window's tools do through `code_tools::wsl::wsl_exec`.
- * - The file tools open `working_dir` with `std::fs`, which cannot open a
- *   path inside a distro. Each one that reads, writes, lists or searches,
- *   the project boundary check, and the checkpoints rewind saves all need
- *   the place-aware calls the window's tools use (`code_tools::wsl`).
+ * Whether core runs this session's turns: every session's, a WSL one's
+ * included (core reaches its folder through the distro's share and runs its
+ * commands in the distro). The window's loop stays only until Phase 07 part
+ * three deletes it.
  */
-export function coreRunsCodeSession(host: Pick<CodeSessionHost, 'wslDistro'>): boolean {
-	return !host.wslDistro;
+export function coreRunsCodeSession(): boolean {
+	return true;
 }
 
 /** The TOOLS lines of the session's helpers whose tools this turn is offered. */
@@ -93,7 +85,9 @@ function hostCodeTurn(
 		codeRemote: host.remote,
 		codeSessionId: host.id,
 		codeHelperConfig: helperConfig,
-		codeMcpServers: host.mcpServers ? [...host.mcpServers] : null
+		codeMcpServers: host.mcpServers ? [...host.mcpServers] : null,
+		// A window-hosted tool reaches a WSL session's folder through its distro.
+		wslDistro: host.wslDistro
 	};
 	return startHostedTurn(
 		host.id,
@@ -261,7 +255,8 @@ export async function runLiveCoreCodeTurn(
 	tracking: { pushed: boolean }
 ): Promise<CodeTurnResult> {
 	// Ask the user to trust any repo AGENTS.md / project skills before starting the turn.
-	await shellProject(host.root).catch((e: unknown) => {
+	// A WSL session's repo is read through its distro's share.
+	await shellProject(ioRoot(host.root, host.wslDistro)).catch((e: unknown) => {
 		console.warn('code: could not check whether the project is trusted:', errMessage(e));
 	});
 	if (signal.aborted) return turnResultFromOutcome(null, '', { how: 'aborted' });

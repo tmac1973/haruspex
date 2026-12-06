@@ -5,7 +5,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
-use crate::tools::native::fs::resolve_path;
+use crate::tools::native::fs::{resolve_path, shown};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
 const MAX_IMAGE_READ_BYTES: usize = 16 * 1024 * 1024;
@@ -52,7 +52,10 @@ impl NativeTool for FsDeleteTool {
             Err(e) => return ToolOutput::err(e),
         };
         if !path.exists() {
-            return ToolOutput::err(format!("Error: '{}' does not exist", path.display()));
+            return ToolOutput::err(format!(
+                "Error: '{}' does not exist",
+                shown(&path, ctx.workdir.as_deref())
+            ));
         }
         let decision = ctx
             .interaction
@@ -64,7 +67,7 @@ impl NativeTool for FsDeleteTool {
                     detail: format!(
                         "rm {}{}",
                         if recursive { "-rf " } else { "" },
-                        path.display()
+                        shown(&path, ctx.workdir.as_deref())
                     ),
                     payload: json!({ "path": path.to_string_lossy(), "recursive": recursive }),
                 },
@@ -94,8 +97,11 @@ impl NativeTool for FsDeleteTool {
             std::fs::remove_file(&path)
         };
         match res {
-            Ok(()) => ToolOutput::ok(format!("Deleted {}", path.display())),
-            Err(e) => ToolOutput::err(format!("Error deleting '{}': {e}", path.display())),
+            Ok(()) => ToolOutput::ok(format!("Deleted {}", shown(&path, ctx.workdir.as_deref()))),
+            Err(e) => ToolOutput::err(format!(
+                "Error deleting '{}': {e}",
+                shown(&path, ctx.workdir.as_deref())
+            )),
         }
     }
 }
@@ -158,7 +164,11 @@ impl NativeTool for FsMoveTool {
             }
         }
         match std::fs::rename(&from, &to) {
-            Ok(()) => ToolOutput::ok(format!("Moved {} -> {}", from.display(), to.display())),
+            Ok(()) => ToolOutput::ok(format!(
+                "Moved {} -> {}",
+                shown(&from, ctx.workdir.as_deref()),
+                shown(&to, ctx.workdir.as_deref())
+            )),
             Err(e) => ToolOutput::err(format!("Error moving file: {e}")),
         }
     }
@@ -221,7 +231,7 @@ impl NativeTool for FsReadImageTool {
         ToolOutput::with_picture(
             format!(
                 "Loaded image {} ({} bytes, {mime})",
-                path.display(),
+                shown(&path, ctx.workdir.as_deref()),
                 bytes.len()
             ),
             raw,

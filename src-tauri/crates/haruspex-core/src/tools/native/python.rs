@@ -1063,10 +1063,13 @@ impl NativeTool for RunPythonTool {
         let req = PythonExecutionRequest {
             session_id: ctx.session_id.clone(),
             code: code.to_string(),
+            // A WSL session's folder is inside its distro, where Python on
+            // this computer (and its sandbox) can't work: the scratch folder.
             workdir: ctx
                 .workdir
                 .as_ref()
-                .map(|p| p.to_string_lossy().into_owned()),
+                .map(|p| p.to_string_lossy().into_owned())
+                .filter(|p| crate::wsl_path::parse_wsl_unc(p).is_none()),
             timeout_secs,
             allow_network,
             net_mode: Some(net_mode_str),

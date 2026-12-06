@@ -747,3 +747,68 @@ async fn a_second_session_cannot_write_a_folder_another_is_writing() {
     assert!(!repo.path().join("notes.txt").exists());
     assert!(outcome.file_changes.is_empty());
 }
+
+#[tokio::test]
+async fn a_wsl_session_works_in_its_distro_through_the_share() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool("r1", "fs_read_text", json!({ "path": "README.md" })),
+        1 => sse_tool("r2", "fs_read_text", json!({ "path": "/etc/passwd" })),
+        2 => sse_tool("c1", "run_command", json!({ "command": "ls" })),
+        _ => sse_text("Looked around."),
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let row = db
+        .create_code_session_at(
+            &haruspex_core::db::types::CodeLocation {
+                wsl_distro: Some("Ubuntu-24.04".into()),
+                root: "/home/tim/proj".into(),
+            },
+            None,
+            None,
+        )
+        .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        data.path().join("models"),
+    )));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    // A root that isn't a Linux path can't be in the distro.
+    let mut bad = code_request(&row.id, std::path::Path::new("C:/proj"), "look");
+    bad.checkpoint_at = None;
+    let err = svc.send_turn(bad, None, None).unwrap_err();
+    assert!(
+        err.contains("not a folder in the WSL distro Ubuntu-24.04"),
+        "{err}"
+    );
+
+    let mut req = code_request(&row.id, std::path::Path::new("/home/tim/proj"), "look");
+    req.checkpoint_at = None;
+    svc.send_turn(req, None, None).unwrap();
+    turn_ended(&mut rx, &row.id).await;
+
+    let bodies = recorded.lock().unwrap().clone();
+    let prompt = bodies[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(prompt.contains("working in repository `/home/tim/proj`"));
+    assert!(prompt.contains("inside the WSL distro Ubuntu-24.04: commands run there"));
+    let tool_reply = |n: usize| {
+        let messages = bodies[n]["messages"].as_array().unwrap();
+        messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    // The share isn't there off Windows; what matters is the path it names
+    // is the Linux one, relative to the root.
+    let read = tool_reply(1);
+    assert!(read.contains("Error reading README.md"), "{read}");
+    let outside = tool_reply(2);
+    assert!(outside.contains("is outside '/home/tim/proj'"), "{outside}");
+    // With no app to run it, a WSL command is refused, never run here.
+    let ran = tool_reply(3);
+    assert!(ran.contains("need the app to run them"), "{ran}");
+}

@@ -32,6 +32,7 @@
 
 use crate::db::{Database, StoredNotice};
 use crate::sync_util::LockExt;
+use crate::wsl_path::wsl_key;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
@@ -107,12 +108,6 @@ fn overlaps(a: &str, b: &str) -> bool {
 /// `path` is `dir` or inside it (Linux paths, compared as text by component).
 fn linux_within(path: &str, dir: &str) -> bool {
     dir == "/" || path == dir || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
-}
-
-/// A WSL folder's key: `wsl:<distro>:<linux path>`, without a trailing `/`.
-fn wsl_key(distro: &str, path: &str) -> String {
-    let path = path.trim_end_matches('/');
-    format!("wsl:{distro}:{}", if path.is_empty() { "/" } else { path })
 }
 
 /// The distro and Linux path of a [`wsl_key`]; None for a host folder.
@@ -282,6 +277,10 @@ fn prune(db: &Database, now: i64) -> Result<(), String> {
 pub(super) fn key(folder: &str, wsl_distro: Option<&str>) -> String {
     match wsl_distro {
         Some(d) => wsl_key(d, folder),
+        // A WSL folder given as its distro's share (a core Code turn's).
+        None if crate::wsl_path::parse_wsl_unc(folder).is_some() => {
+            crate::wsl_path::share_key(Path::new(folder)).unwrap_or_else(|| folder.to_string())
+        }
         // As session roots are stored: without `\\?\` on Windows.
         None => std::fs::canonicalize(folder)
             .map(|p| {
@@ -379,6 +378,18 @@ pub async fn code_folder_exists(path: String, wsl_distro: Option<String>) -> boo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wsl_folder_has_one_key_as_a_share_or_as_a_linux_path() {
+        assert_eq!(
+            key(r"\\wsl.localhost\Ubuntu\home\tim\proj", None),
+            key("/home/tim/proj", Some("Ubuntu"))
+        );
+        assert_eq!(
+            key("/home/tim/proj/", Some("Ubuntu")),
+            "wsl:Ubuntu:/home/tim/proj"
+        );
+    }
 
     fn alive(_: &str) -> bool {
         true

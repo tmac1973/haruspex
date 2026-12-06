@@ -90,8 +90,8 @@ vi.mock('@tauri-apps/api/core', async () =>
 		(cmd: string, args?: Record<string, unknown>) => db.handle(cmd, args)
 	)
 );
-// The session runs its turns in this window's own loop, as a WSL session does
-// (`coreRunsCodeSession`); the events it sends are the same either way.
+// The session runs its turns in this window's own loop (`coreRunsCodeSession`,
+// which no session uses any more); the events it sends are the same either way.
 vi.mock('#lib/stores/code/coreDriver.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/stores/code/coreDriver.ts')>()),
 	coreRunsCodeSession: () => false

@@ -92,18 +92,13 @@ function resolveFirstTurnName(
 	return trimmed && !isSlashCommand(trimmed) ? trimmed : null;
 }
 
-/** Whether the session's turns run in `haruspex-core`; a WSL session's run in the window. */
-function runsInCore(host: CodeSessionHost): boolean {
-	return coreRunsCodeSession(host);
-}
-
 function trySteerRunningCode(host: CodeSessionHost, text: string, images: string[]): boolean {
 	if (host.pauseCheckpoint) {
 		host.checkpointGate.resolve({ action: 'continue', steering: { text, images } });
 		return true;
 	}
 	if (!host.busy) return false;
-	if (runsInCore(host)) {
+	if (coreRunsCodeSession()) {
 		void rpc
 			.code_steer_turn({ sessionId: host.id, message: text, images: images.length ? images : null })
 			.then((taken) => {
@@ -318,7 +313,7 @@ async function executeSessionTurn(
 		}
 		const notice = await takeSessionNotice(host);
 		const callbacks = buildTurnCallbacks(host, abort, autoFix, tracking);
-		const result = runsInCore(host)
+		const result = coreRunsCodeSession()
 			? await runLiveCoreCodeTurn(host, abort.signal, notice, callbacks, tracking)
 			: await runWindowCodeTurn(host, guard, notice, abort.signal, callbacks);
 		if (typed && result.outcome === 'aborted' && !tracking.admitted) started = false;

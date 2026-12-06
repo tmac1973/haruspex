@@ -142,6 +142,47 @@ fn names_dir(haystack: &str, dir: &str) -> bool {
     })
 }
 
+/// `C:\Users\tim\x\` as a WSL distro sees it: `/mnt/c/Users/tim/x/`. None for
+/// any other path.
+fn wsl_mount_path(path: &str) -> Option<String> {
+    let bytes = path.as_bytes();
+    let drive = *bytes.first()?;
+    if bytes.len() < 3 || !drive.is_ascii_alphabetic() || bytes[1] != b':' {
+        return None;
+    }
+    if !matches!(bytes[2], b'\\' | b'/') {
+        return None;
+    }
+    Some(format!(
+        "/mnt/{}/{}",
+        (drive as char).to_ascii_lowercase(),
+        slashes(&path[3..])
+    ))
+}
+
+/// What to guard for a command that runs inside a WSL distro: each Windows
+/// folder also under its `/mnt/<drive>/…` spelling, and no home to expand,
+/// since `~` there is the distro's Linux home, not the Windows one.
+pub fn wsl_targets(targets: &ProtectedTargets) -> ProtectedTargets {
+    let paths = targets
+        .paths
+        .iter()
+        .flat_map(|p| {
+            let mount = wsl_mount_path(&p.path).map(|path| ProtectedPath {
+                path,
+                label: p.label.clone(),
+            });
+            std::iter::once(p.clone()).chain(mount)
+        })
+        .collect();
+    ProtectedTargets {
+        home: String::new(),
+        paths,
+        ports: targets.ports.clone(),
+        scratch_root: targets.scratch_root.clone(),
+    }
+}
+
 /// Why `command`, run in the project at `root`, reaches into Haruspex: one
 /// line per folder or service it names ("touches Haruspex's data directory",
 /// "calls Haruspex's image engine (port 8767)"). Empty when it stays out.
@@ -234,6 +275,33 @@ pub fn check_boundary(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_in_a_wsl_distro_is_guarded_by_mount_paths_and_not_the_windows_home() {
+        let targets = ProtectedTargets {
+            home: r"C:\Users\tim".into(),
+            paths: vec![ProtectedPath {
+                path: r"C:\Users\tim\AppData\Roaming\com.haruspex.app".into(),
+                label: "data directory".into(),
+            }],
+            ports: vec![],
+            scratch_root: None,
+        };
+        let wsl = wsl_targets(&targets);
+        assert_eq!(wsl.home, "");
+        assert_eq!(wsl.paths.len(), 2);
+        assert_eq!(
+            wsl.paths[1].path,
+            "/mnt/c/Users/tim/AppData/Roaming/com.haruspex.app"
+        );
+        let root = Some("/home/tim/proj");
+        let reach = "cat /mnt/c/Users/tim/AppData/Roaming/com.haruspex.app/haruspex.db";
+        assert!(!check_boundary(reach, &wsl, root).is_empty());
+        // `~` is the distro's home, which holds none of Haruspex.
+        assert!(check_boundary("ls ~/AppData/Roaming/com.haruspex.app", &wsl, root).is_empty());
+        assert!(check_boundary("cargo test", &wsl, root).is_empty());
+        assert_eq!(wsl_mount_path("/home/tim"), None);
+    }
 
     fn path(path: &str, label: &str) -> ProtectedPath {
         ProtectedPath {
