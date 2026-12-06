@@ -560,7 +560,7 @@ impl NativeTool for ShellRunCommandTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "run_command",
-            "Run a shell command: in the live terminal in a Shell tab, else as its own process in the project folder. Returns the exit code and the output. For a server, watcher, or any program that does not exit on its own, set background:true (returns at once) — add watch:true to be told when it finishes. Do NOT run such a program in the foreground; it will just time out.",
+            "Run a shell command: in the live terminal in a Shell tab, else as its own process in the project folder, in a fresh shell each call, so one call holds everything it needs. Returns the exit code and the output. Join commands as the system prompt's shell note says: && in bash and PowerShell 7; Windows PowerShell 5.1 has no && or ||, so use ; and if ($?) { }. In PowerShell, don't use a bash heredoc (<<'EOF') or wrap the command in powershell -Command. For a server, watcher, or any program that does not exit on its own, set background:true (returns at once) — add watch:true to be told when it finishes. Do NOT run such a program in the foreground; it will just time out.",
             json!({
                 "type": "object",
                 "properties": {

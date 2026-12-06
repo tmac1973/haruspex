@@ -2,6 +2,7 @@
 
 pub mod chat;
 pub mod code;
+pub mod powershell;
 pub mod shell;
 
 pub use chat::{build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext};

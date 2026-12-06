@@ -513,6 +513,11 @@ impl CodeTurnService {
             worktree: row
                 .as_ref()
                 .and_then(|row| worktree_note(&self.core.db, row, &req.repo_root)),
+            powershell: self
+                .core
+                .tools
+                .command_host()
+                .and_then(|host| host.powershell(&repo_path)),
         });
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             &self.core.data_dir,

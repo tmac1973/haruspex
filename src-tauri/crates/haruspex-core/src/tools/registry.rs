@@ -175,6 +175,13 @@ pub trait CommandHost: Send + Sync {
         }
     }
 
+    /// The PowerShell a command in `cwd` runs in, when it runs in one (a
+    /// folder on Windows); None for bash, a WSL distro, or a host that can't
+    /// tell. What the Code prompt tells the model to write for.
+    fn powershell(&self, _cwd: &std::path::Path) -> Option<crate::prompts::powershell::PowerShell> {
+        None
+    }
+
     /// Start `command` in `cwd` and return at once, the process owned by the
     /// Code session `owner` (it stops when that session does). With `watch`,
     /// the session is sent a turn when it ends, where a window can send one.

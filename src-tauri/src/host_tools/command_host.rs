@@ -72,6 +72,21 @@ impl TauriCommandHost {
     }
 }
 
+/// The PowerShell a command in `cwd` runs in: on Windows, the one
+/// `run_command_capture` picks for a host folder, which falls back to
+/// `powershell.exe` (5.1) when it finds none. None off Windows, and for a
+/// WSL session's folder, whose commands run in its distro's bash.
+fn powershell_for(cwd: &Path) -> Option<haruspex_core::prompts::powershell::PowerShell> {
+    use haruspex_core::prompts::powershell::PowerShell;
+    if !cfg!(windows) || crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()).is_some() {
+        return None;
+    }
+    Some(match crate::shell::catalog::agent_powershell() {
+        Some(ps) if ps.pwsh => PowerShell::V7,
+        _ => PowerShell::V5,
+    })
+}
+
 /// The port of `url` when it names this computer. `0.0.0.0` is how a server
 /// bound to every interface is often written.
 fn local_port(url: &str) -> Option<u16> {
@@ -121,6 +136,10 @@ impl CommandHost for TauriCommandHost {
     ) -> Result<CommandOutcome, String> {
         self.run_sandboxed(command, cwd, timeout_secs, None, cancel)
             .await
+    }
+
+    fn powershell(&self, cwd: &Path) -> Option<haruspex_core::prompts::powershell::PowerShell> {
+        powershell_for(cwd)
     }
 
     async fn start_background(
@@ -253,6 +272,14 @@ impl CommandHost for TauriCommandHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wsl_folder_or_a_unix_one_runs_no_powershell() {
+        let share = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        assert_eq!(powershell_for(share), None);
+        let host = std::env::temp_dir();
+        assert_eq!(powershell_for(&host).is_some(), cfg!(windows));
+    }
 
     #[test]
     fn only_a_server_on_this_computer_has_a_port_to_guard() {
