@@ -75,6 +75,14 @@ pub fn validate_remote_workdir(raw: &str, data_dir: &Path) -> Result<PathBuf, St
     Ok(canon)
 }
 
+/// A resolved path as the model should see it: relative to a WSL session's
+/// root (its share is no path the model can use), else as it is.
+pub(crate) fn shown(path: &Path, workdir: Option<&Path>) -> String {
+    workdir
+        .and_then(|w| crate::wsl_path::share_display(w, path))
+        .unwrap_or_else(|| path.display().to_string())
+}
+
 pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf, String> {
     if raw.trim().is_empty() {
         return Err("Error: 'path' must not be empty".into());
@@ -85,6 +93,17 @@ pub(crate) fn resolve_path(raw: &str, workdir: Option<&Path>) -> Result<PathBuf,
                 .into(),
         );
     };
+    // A WSL session's folder, as its distro's share: checked as Linux paths,
+    // with links resolved inside the distro.
+    if let Some((distro, root)) = crate::wsl_path::parse_wsl_unc(&base.to_string_lossy()) {
+        return crate::wsl_path::resolve_in_share(&distro, &root, raw).map_err(|e| {
+            if e == crate::wsl_path::ESCAPES {
+                format!("Error: {e}: '{raw}' is outside '{root}'")
+            } else {
+                format!("Error: {e}")
+            }
+        });
+    }
     let canon_base = std::fs::canonicalize(base)
         .map_err(|e| format!("Error: workspace root '{}' is invalid: {e}", base.display()))?;
     if canon_base.parent().is_none() {
@@ -140,7 +159,12 @@ impl NativeTool for FsReadTextTool {
         };
         let text = match tokio::fs::read_to_string(&path).await {
             Ok(t) => t,
-            Err(e) => return ToolOutput::err(format!("Error reading {}: {e}", path.display())),
+            Err(e) => {
+                return ToolOutput::err(format!(
+                    "Error reading {}: {e}",
+                    shown(&path, ctx.workdir.as_deref())
+                ))
+            }
         };
         let start = args
             .get("start_line")
@@ -204,16 +228,22 @@ impl NativeTool for FsWriteTextTool {
         };
         if let Some(parent) = path.parent() {
             if let Err(e) = tokio::fs::create_dir_all(parent).await {
-                return ToolOutput::err(format!("Error creating {}: {e}", parent.display()));
+                return ToolOutput::err(format!(
+                    "Error creating {}: {e}",
+                    shown(parent, ctx.workdir.as_deref())
+                ));
             }
         }
         match tokio::fs::write(&path, content.as_bytes()).await {
             Ok(()) => ToolOutput::ok(format!(
                 "Wrote {} bytes to {}",
                 content.len(),
-                path.display()
+                shown(&path, ctx.workdir.as_deref())
             )),
-            Err(e) => ToolOutput::err(format!("Error writing {}: {e}", path.display())),
+            Err(e) => ToolOutput::err(format!(
+                "Error writing {}: {e}",
+                shown(&path, ctx.workdir.as_deref())
+            )),
         }
     }
 }
@@ -277,18 +307,26 @@ impl NativeTool for FsEditTextTool {
         };
         let existing = match tokio::fs::read_to_string(&path).await {
             Ok(t) => t,
-            Err(e) => return ToolOutput::err(format!("Error reading {}: {e}", path.display())),
+            Err(e) => {
+                return ToolOutput::err(format!(
+                    "Error reading {}: {e}",
+                    shown(&path, ctx.workdir.as_deref())
+                ))
+            }
         };
         if !existing.contains(old_text) {
             return ToolOutput::err(format!(
                 "Error: target text not found in {}",
-                path.display()
+                shown(&path, ctx.workdir.as_deref())
             ));
         }
         let updated = existing.replacen(old_text, new_text, 1);
         match tokio::fs::write(&path, updated.as_bytes()).await {
             Ok(()) => ToolOutput::ok(format!("Edited {path_str}")),
-            Err(e) => ToolOutput::err(format!("Error writing {}: {e}", path.display())),
+            Err(e) => ToolOutput::err(format!(
+                "Error writing {}: {e}",
+                shown(&path, ctx.workdir.as_deref())
+            )),
         }
     }
 }
@@ -328,7 +366,12 @@ impl NativeTool for FsListDirTool {
         };
         let mut rd = match tokio::fs::read_dir(&path).await {
             Ok(r) => r,
-            Err(e) => return ToolOutput::err(format!("Error reading {}: {e}", path.display())),
+            Err(e) => {
+                return ToolOutput::err(format!(
+                    "Error reading {}: {e}",
+                    shown(&path, ctx.workdir.as_deref())
+                ))
+            }
         };
         let mut entries = Vec::new();
         while let Ok(Some(entry)) = rd.next_entry().await {
@@ -346,7 +389,7 @@ impl NativeTool for FsListDirTool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::events::EventBus;
     use crate::secrets::SecretRedactor;
@@ -354,7 +397,7 @@ mod tests {
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
 
-    fn ctx_for(dir: &Path) -> ToolExecContext {
+    pub(crate) fn ctx_for(dir: &Path) -> ToolExecContext {
         ToolExecContext {
             session_id: "fs-test".into(),
             turn_id: "t1".into(),
@@ -466,6 +509,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_wsl_session_resolves_paths_as_linux_paths_through_its_share() {
+        let share = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        let wd = Some(share.as_path());
+        let inside = resolve_path("src/main.rs", wd).unwrap();
+        assert_eq!(
+            inside,
+            PathBuf::from(r"\\wsl.localhost\Ubuntu\home\tim\proj\src\main.rs")
+        );
+        assert_eq!(shown(&inside, wd), "src/main.rs");
+        // An absolute Linux path inside the root is the same file.
+        assert_eq!(
+            resolve_path("/home/tim/proj/src/main.rs", wd).unwrap(),
+            inside
+        );
+        for outside in [
+            "../other",
+            "/etc/passwd",
+            r"C:\Windows\win.ini",
+            "/home/tim/projx",
+        ] {
+            let err = resolve_path(outside, wd).unwrap_err();
+            assert!(err.contains("outside '/home/tim/proj'"), "{outside}: {err}");
+        }
+    }
+
+    #[test]
     fn a_remote_working_directory_has_to_be_a_project_folder() {
         let data = tempfile::tempdir().unwrap();
         let project = tempfile::tempdir().unwrap();
@@ -482,6 +551,8 @@ mod tests {
                 );
             }
         }
+        // The system folders are Unix ones (`SYSTEM_DIRS`).
+        #[cfg(unix)]
         assert!(refused(Path::new("/usr/bin")).contains("system directory"));
         // The app's own data, a folder inside it, and a folder holding it.
         assert!(refused(data.path()).contains("own data"));

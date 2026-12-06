@@ -14,6 +14,7 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 use crate::code_tools;
+use crate::shell::kind::ShellSelection;
 
 /// The share of memory a command may use when Settings has never said.
 const DEFAULT_MEMORY_LIMIT_PERCENT: u8 = 50;
@@ -137,12 +138,18 @@ impl CommandHost for TauriCommandHost {
             .and_then(|v| v.as_u64())
             .and_then(|percent| u8::try_from(percent).ok())
             .unwrap_or(DEFAULT_MEMORY_LIMIT_PERCENT);
+        // A WSL session's folder comes as its distro's share: the command
+        // runs in the distro, in the Linux folder.
+        let (cwd, shell) = match crate::wsl_path::parse_wsl_unc(&cwd.to_string_lossy()) {
+            Some((distro, linux)) => (linux, Some(ShellSelection::Wsl { distro })),
+            None => (cwd.to_string_lossy().into_owned(), None),
+        };
         let capture = code_tools::run_command_capture(
             command.to_string(),
-            cwd.to_string_lossy().into_owned(),
+            cwd,
             Some(timeout_secs),
             command_id.clone(),
-            None,
+            shell,
             Some(memory_limit),
             sandbox,
         );

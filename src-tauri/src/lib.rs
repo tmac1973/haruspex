@@ -94,7 +94,7 @@ mod voices;
 mod webview_delegates;
 mod webview_store;
 mod whisper;
-pub mod wsl_path;
+pub use haruspex_core::wsl_path;
 
 use audio::AudioRecorder;
 use db::Database;

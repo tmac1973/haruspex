@@ -46,5 +46,6 @@ pub mod sync_util;
 pub mod text_util;
 pub mod time_util;
 pub mod tools;
+pub mod wsl_path;
 
 pub use core::{HaruspexCore, HaruspexCoreConfig};

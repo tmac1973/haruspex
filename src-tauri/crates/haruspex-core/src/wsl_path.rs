@@ -1,7 +1,9 @@
-//! Pure WSL2 UNC path parsing and share resolution helpers.
+//! WSL2 share paths: parsing `\\wsl.localhost\<distro>\…`, and resolving a
+//! file tool's path inside a WSL Code session's folder through that share,
+//! checked as a Linux path.
 //!
-//! Leaf module shared by `fs_tools` and `code_tools::wsl` so `fs_tools` does
-//! not depend on `code_tools`.
+//! A leaf: core's file tools and the app's (`fs_tools`, `code_tools::wsl`)
+//! all use it.
 
 /// A distro name safe to pass to `wsl.exe -d` and to put in a share path.
 /// WSL itself allows letters, digits, `.`, `-` and `_`.
@@ -40,6 +42,33 @@ pub fn share_path(distro: &str, linux: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(format!(r"\\wsl.localhost\{distro}\{tail}"))
 }
 
+/// A WSL folder's key, as leases, notices and repo trust compare folders:
+/// `wsl:<distro>:<linux path>`, without a trailing `/`.
+pub fn wsl_key(distro: &str, linux: &str) -> String {
+    let linux = linux.trim_end_matches('/');
+    format!(
+        "wsl:{distro}:{}",
+        if linux.is_empty() { "/" } else { linux }
+    )
+}
+
+/// [`wsl_key`] of a share path; None for anything else.
+pub fn share_key(path: &std::path::Path) -> Option<String> {
+    let (distro, linux) = parse_wsl_unc(&path.to_string_lossy())?;
+    Some(wsl_key(&distro, &linux))
+}
+
+/// The folder a Code session works in, as this computer's file calls reach
+/// it: a WSL session's Linux `root` as its distro's share, any other root as
+/// it is. A WSL root must be an absolute Linux path in a valid distro.
+pub fn session_folder(root: &str, wsl_distro: Option<&str>) -> Result<std::path::PathBuf, String> {
+    match wsl_distro {
+        None => Ok(std::path::PathBuf::from(root)),
+        Some(d) if valid_distro(d) && root.starts_with('/') => Ok(share_path(d, root)),
+        Some(d) => Err(format!("{root} is not a folder in the WSL distro {d}")),
+    }
+}
+
 /// `path` is `dir` or inside it, comparing Linux paths by component.
 pub fn linux_within(path: &str, dir: &str) -> bool {
     let dir = dir.trim_end_matches('/');
@@ -48,7 +77,7 @@ pub fn linux_within(path: &str, dir: &str) -> bool {
 
 /// `path` without `.` components or doubled slashes. `..` is refused before this.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn tidy_linux(path: &str) -> String {
+pub fn tidy_linux(path: &str) -> String {
     let parts: Vec<&str> = path
         .split('/')
         .filter(|c| !c.is_empty() && *c != ".")
@@ -57,7 +86,7 @@ pub(crate) fn tidy_linux(path: &str) -> String {
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) const ESCAPES: &str = "path escapes working directory";
+pub const ESCAPES: &str = "path escapes working directory";
 
 /// Resolve a file tool's path inside a WSL session's `root` (a canonical
 /// Linux path in `distro`) to the share path to read or write. `rel` may be
@@ -108,6 +137,17 @@ pub fn resolve_in_share(distro: &str, root: &str, rel: &str) -> Result<std::path
     Ok(share_path(distro, &real))
 }
 
+/// No console window for `wsl.exe` from the GUI app.
+#[cfg(windows)]
+fn no_window(cmd: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_window(_cmd: &mut std::process::Command) {}
+
 /// `realpath -m` inside `distro`: symlinks resolved, missing components
 /// allowed. Blocking.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -116,7 +156,7 @@ fn realpath_lenient(distro: &str, linux: &str) -> Result<String, String> {
     cmd.args(["-d", distro, "--exec", "realpath", "-m", "--", linux])
         .env("WSL_UTF8", "1")
         .stdin(std::process::Stdio::null());
-    crate::process_util::apply_no_window(&mut cmd);
+    no_window(&mut cmd);
     let out = cmd
         .output()
         .map_err(|e| format!("Couldn't run wsl.exe: {e}"))?;

@@ -58,11 +58,16 @@ fn parse_skill_description(md: &str) -> String {
 }
 
 fn scan_skills_dir(root: &Path, project: bool, out: &mut Vec<SkillCatalogEntry>) {
-    let Ok(rd) = std::fs::read_dir(root) else {
+    // On a WSL share a linked folder (`.claude/skills` → `.agents/skills`)
+    // is followed in the distro: Windows can't read through it.
+    let Ok(rd) = std::fs::read_dir(crate::wsl_path::follow_share_link(root)) else {
         return;
     };
     for entry in rd.flatten() {
-        let dir = entry.path();
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let dir = crate::wsl_path::follow_share_link(&entry.path());
         if !dir.is_dir() {
             continue;
         }
@@ -70,11 +75,8 @@ fn scan_skills_dir(root: &Path, project: bool, out: &mut Vec<SkillCatalogEntry>)
         let Ok(content) = std::fs::read_to_string(&skill_md) else {
             continue;
         };
-        let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
         out.push(SkillCatalogEntry {
-            name: name.to_string(),
+            name,
             description: parse_skill_description(&content),
             dir,
             project,
@@ -130,9 +132,13 @@ fn project_root(workdir: &Path) -> &Path {
 /// them.
 pub fn trusted_project_root(db: Option<&Database>, workdir: &Path) -> Option<PathBuf> {
     let root = project_root(workdir);
+    // A repo in a WSL distro is trusted under its `wsl:<distro>:<path>` key,
+    // as the window stores it (`repoKey`).
+    let key =
+        crate::wsl_path::share_key(root).unwrap_or_else(|| root.to_string_lossy().into_owned());
     SkillsConfig::load(db)
         .trusted_repos
-        .get(root.to_string_lossy().as_ref())
+        .get(&key)
         .is_some_and(|answer| answer.trusted)
         .then(|| root.to_path_buf())
 }
@@ -681,6 +687,22 @@ mod tests {
             list_skill_catalog_for(&data, Some(&repo), Some(&db), None).len(),
             1
         );
+    }
+
+    #[test]
+    fn a_repository_in_a_wsl_distro_is_trusted_under_its_wsl_key() {
+        let (_tmp, _data, _repo, db) = fixture();
+        save_skills_config(
+            &db,
+            json!({ "trustedRepos": { "wsl:Ubuntu:/home/tim/proj": { "trusted": true } } }),
+        );
+        let share = Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        assert_eq!(
+            trusted_project_root(Some(&db), share),
+            Some(share.to_path_buf())
+        );
+        let other = Path::new(r"\\wsl.localhost\Debian\home\tim\proj");
+        assert_eq!(trusted_project_root(Some(&db), other), None);
     }
 
     #[test]

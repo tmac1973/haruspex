@@ -3,7 +3,7 @@
 //! turn's write guard, steering, and what the turn leaves for its session
 //! ([`CodeTurnOutcome`]).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -265,7 +265,9 @@ struct TurnRecord {
 /// Read `AGENTS.md` from `repo_root` if present, capped at `AGENTS_MD_MAX_BYTES` (16 KB)
 /// on a valid UTF-8 boundary.
 pub fn load_agents_md(repo_root: &Path) -> Option<String> {
-    let path = repo_root.join("AGENTS.md");
+    // On a WSL share an `AGENTS.md` that links to `CLAUDE.md` is followed in
+    // the distro: Windows can't read through a Linux symlink.
+    let path = crate::wsl_path::follow_share_link(&repo_root.join("AGENTS.md"));
     let raw = std::fs::read_to_string(&path).ok()?;
     if raw.len() <= AGENTS_MD_MAX_BYTES {
         return Some(raw);
@@ -428,7 +430,22 @@ impl CodeTurnService {
         }
 
         let descriptor = self.descriptor_for(&host);
-        let repo_path = PathBuf::from(&req.repo_root);
+        // A WSL session's folder is a Linux path in its distro (the stored
+        // row says which); its tools reach it through the distro's share.
+        let wsl_distro = self
+            .core
+            .db
+            .load_code_session(&req.session_id)
+            .ok()
+            .and_then(|row| row.wsl_distro);
+        let repo_path = match crate::wsl_path::session_folder(&req.repo_root, wsl_distro.as_deref())
+        {
+            Ok(path) => path,
+            Err(e) => {
+                self.active.finish(&req.session_id, &turn_id);
+                return Err(e);
+            }
+        };
         // The repository's own instructions reach the turn only once the user
         // has said yes to them.
         let agents_md =
@@ -438,6 +455,7 @@ impl CodeTurnService {
             tier: descriptor.capability_tier,
             repo_root: req.repo_root.clone(),
             agents_md,
+            wsl_distro: wsl_distro.clone(),
         });
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
             &self.core.data_dir,

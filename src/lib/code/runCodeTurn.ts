@@ -3,8 +3,8 @@
  * waits for an inference slot, drives `runAgentLoop`, and works out what the
  * turn adds to the thread.
  *
- * Only a WSL session's turns run here (`coreRunsCodeSession`); every other
- * session's run in `haruspex-core`. Commands run one-shot in the project
+ * No session's turns run here any more: every one's run in `haruspex-core`
+ * (`coreRunsCodeSession`), and Phase 07 part three deletes this. Commands run one-shot in the project
  * folder (`codeMode: true, shellMode: false`), the folder is both the working
  * directory and the write boundary, and the session id owns any background
  * processes the turn starts.

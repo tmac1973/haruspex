@@ -246,13 +246,26 @@ async fn approve_command(
     host: Option<&dyn CommandHost>,
 ) -> Result<(), ToolOutput> {
     let in_project = ctx.profile == ToolModeProfile::Code;
-    let root = ctx.workdir.as_ref().map(|p| p.to_string_lossy());
+    // A WSL session's command runs in its distro: its folder is the Linux
+    // path, and Haruspex's folders are also reached through `/mnt/<drive>`.
+    let wsl = ctx
+        .workdir
+        .as_ref()
+        .and_then(|p| crate::wsl_path::parse_wsl_unc(&p.to_string_lossy()));
+    let root = match &wsl {
+        Some((_, linux)) => Some(linux.clone()),
+        None => ctx
+            .workdir
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
+    };
     let mut reasons = host.map_or_else(Vec::new, |host| {
-        crate::tools::native::boundary::check_boundary(
-            command,
-            &host.protected_targets(),
-            root.as_deref(),
-        )
+        let targets = host.protected_targets();
+        let targets = match wsl {
+            Some(_) => crate::tools::native::boundary::wsl_targets(&targets),
+            None => targets,
+        };
+        crate::tools::native::boundary::check_boundary(command, &targets, root.as_deref())
     });
     // Asked about every time: no setting and no "for this session" skips it.
     let always_ask = !reasons.is_empty() || ctx.read_only;
@@ -384,8 +397,13 @@ pub(crate) async fn run_without_host(
             c
         }
     };
-    if let Some(dir) = ctx.workdir.as_ref().filter(|dir| dir.is_dir()) {
-        process.current_dir(dir);
+    if let Some(dir) = ctx.workdir.as_ref() {
+        if crate::wsl_path::parse_wsl_unc(&dir.to_string_lossy()).is_some() {
+            return Err("a WSL session's commands need the app to run them".into());
+        }
+        if dir.is_dir() {
+            process.current_dir(dir);
+        }
     }
     process.kill_on_drop(true);
     let elapsed = || started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
