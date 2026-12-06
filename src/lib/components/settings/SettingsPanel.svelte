@@ -27,6 +27,7 @@
 	import FeedbackSection from '#lib/components/settings/FeedbackSection.svelte';
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { getSettingsNav, settingsNavHandled } from '#lib/stores/settingsNav.svelte.ts';
 	import { mcpAttentionCount } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -255,6 +256,9 @@
 	}
 
 	const activeDef = $derived(categories.find((c) => c.id === activeCategory));
+
+	/** Sections a browser (Remote control) may not change: core refuses their settings. */
+	const HOST_ONLY: ReadonlySet<Category> = new Set<Category>(['mcp', 'skills']);
 </script>
 
 <div class="settings-header">
@@ -303,7 +307,16 @@
 		<h2 class="pane-title">{activeDef?.label ?? 'Settings'}</h2>
 		<p class="pane-subtitle">{activeDef?.subtitle ?? ''}</p>
 		<div class="pane-content">
-			{#if activeCategory === 'general'}
+			{#if !isTauriRuntime() && HOST_ONLY.has(activeCategory)}
+				<section class="settings-section">
+					<p
+						class="host-only"
+						title="Remote control can't change what this computer runs or the skills it loads."
+					>
+						Change these on the computer Haruspex runs on.
+					</p>
+				</section>
+			{:else if activeCategory === 'general'}
 				<GeneralSection />
 			{:else if activeCategory === 'inference'}
 				<InferenceSection />
@@ -358,6 +371,11 @@
 </div>
 
 <style>
+	.host-only {
+		margin: 0;
+		color: var(--text-secondary);
+	}
+
 	.settings-header {
 		display: flex;
 		align-items: center;

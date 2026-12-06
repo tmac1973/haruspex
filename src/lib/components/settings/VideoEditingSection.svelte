@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 	import { invoke } from '@tauri-apps/api/core';
 	import { onMount } from 'svelte';
@@ -204,73 +205,77 @@
 
 <section class="settings-section">
 	<h2>Programs</h2>
-	<div class="fields">
-		<label for="video-ffmpeg-choice">ffmpeg and ffprobe:</label>
-		<div class="path-row">
-			<select
-				id="video-ffmpeg-choice"
-				bind:value={choice}
-				onchange={saveChoice}
-				title="Automatic tries the ones bundled with Haruspex first, then the system's, then an editor's."
-			>
-				<option value="auto">Automatic</option>
-				<option value="bundled">Bundled with Haruspex</option>
-				<option value="system">System (PATH or an editor's)</option>
-				<option value="custom">Custom paths</option>
-			</select>
+	{#if !isTauriRuntime()}
+		<p class="help">Set these on the computer Haruspex runs on.</p>
+	{:else}
+		<div class="fields">
+			<label for="video-ffmpeg-choice">ffmpeg and ffprobe:</label>
+			<div class="path-row">
+				<select
+					id="video-ffmpeg-choice"
+					bind:value={choice}
+					onchange={saveChoice}
+					title="Automatic tries the ones bundled with Haruspex first, then the system's, then an editor's."
+				>
+					<option value="auto">Automatic</option>
+					<option value="bundled">Bundled with Haruspex</option>
+					<option value="system">System (PATH or an editor's)</option>
+					<option value="custom">Custom paths</option>
+				</select>
+			</div>
+			<label for="video-melt-choice">melt:</label>
+			<div class="path-row">
+				<select
+					id="video-melt-choice"
+					bind:value={meltChoice}
+					onchange={saveMeltChoice}
+					title="Automatic tries the one bundled with Haruspex first, then the system's, then Shotcut's or Kdenlive's."
+				>
+					<option value="auto">Automatic</option>
+					<option value="bundled">Bundled with Haruspex</option>
+					<option value="system">System (PATH, Shotcut or Kdenlive)</option>
+					<option value="custom">Custom path</option>
+				</select>
+			</div>
+			{#each TOOLS as tool (tool)}
+				{#if hasPath(tool)}
+					<label for="video-{tool}">{tool} path:</label>
+					<div class="path-row">
+						<input
+							id="video-{tool}"
+							type="text"
+							placeholder={'Path to ' + tool}
+							bind:value={paths[tool]}
+							onblur={() => savePath(tool)}
+						/>
+						<button class="btn" type="button" onclick={() => void browse(tool)}>Browse…</button>
+					</div>
+					<span></span>
+				{:else}
+					<span>{tool}:</span>
+				{/if}
+				{#if status?.[tool]}
+					<span class="detail" title={status[tool]?.path}>{describe(status[tool]!)}</span>
+				{:else if status}
+					<span class="detail bad" title={looked(tool)}>Not found</span>
+				{:else}
+					<span class="detail">{checking ? 'Looking…' : ''}</span>
+				{/if}
+			{/each}
 		</div>
-		<label for="video-melt-choice">melt:</label>
-		<div class="path-row">
-			<select
-				id="video-melt-choice"
-				bind:value={meltChoice}
-				onchange={saveMeltChoice}
-				title="Automatic tries the one bundled with Haruspex first, then the system's, then Shotcut's or Kdenlive's."
-			>
-				<option value="auto">Automatic</option>
-				<option value="bundled">Bundled with Haruspex</option>
-				<option value="system">System (PATH, Shotcut or Kdenlive)</option>
-				<option value="custom">Custom path</option>
-			</select>
-		</div>
-		{#each TOOLS as tool (tool)}
-			{#if hasPath(tool)}
-				<label for="video-{tool}">{tool} path:</label>
-				<div class="path-row">
-					<input
-						id="video-{tool}"
-						type="text"
-						placeholder={'Path to ' + tool}
-						bind:value={paths[tool]}
-						onblur={() => savePath(tool)}
-					/>
-					<button class="btn" type="button" onclick={() => void browse(tool)}>Browse…</button>
-				</div>
-				<span></span>
-			{:else}
-				<span>{tool}:</span>
-			{/if}
-			{#if status?.[tool]}
-				<span class="detail" title={status[tool]?.path}>{describe(status[tool]!)}</span>
-			{:else if status}
-				<span class="detail bad" title={looked(tool)}>Not found</span>
-			{:else}
-				<span class="detail">{checking ? 'Looking…' : ''}</span>
-			{/if}
+		{#if missing.length > 0}
+			<p class="help" title={looked(missing[0])}>Choose Automatic, or set the paths above.</p>
+		{/if}
+		{#each status?.hints.filter((h) => !h.startsWith('Not found')) ?? [] as hint (hint)}
+			<p class="help bad">{hint}</p>
 		{/each}
-	</div>
-	{#if missing.length > 0}
-		<p class="help" title={looked(missing[0])}>Choose Automatic, or set the paths above.</p>
+		{#if error}<p class="help bad">{error}</p>{/if}
+		<div class="actions">
+			<button class="btn" type="button" onclick={() => void check()} disabled={checking}>
+				{checking ? 'Checking…' : 'Check again'}
+			</button>
+		</div>
 	{/if}
-	{#each status?.hints.filter((h) => !h.startsWith('Not found')) ?? [] as hint (hint)}
-		<p class="help bad">{hint}</p>
-	{/each}
-	{#if error}<p class="help bad">{error}</p>{/if}
-	<div class="actions">
-		<button class="btn" type="button" onclick={() => void check()} disabled={checking}>
-			{checking ? 'Checking…' : 'Check again'}
-		</button>
-	</div>
 </section>
 
 <section class="settings-section">
@@ -359,7 +364,9 @@
 				bind:value={intro}
 				onblur={saveMedia}
 			/>
-			<button class="btn" type="button" onclick={() => void browseMedia('intro')}>Browse…</button>
+			{#if isTauriRuntime()}
+				<button class="btn" type="button" onclick={() => void browseMedia('intro')}>Browse…</button>
+			{/if}
 		</div>
 
 		<label for="video-outro">Outro:</label>
@@ -371,7 +378,9 @@
 				bind:value={outro}
 				onblur={saveMedia}
 			/>
-			<button class="btn" type="button" onclick={() => void browseMedia('outro')}>Browse…</button>
+			{#if isTauriRuntime()}
+				<button class="btn" type="button" onclick={() => void browseMedia('outro')}>Browse…</button>
+			{/if}
 		</div>
 	</div>
 	<p class="help" title="The only files outside the working folder the video tools may read.">

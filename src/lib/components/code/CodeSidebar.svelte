@@ -7,6 +7,7 @@
 	 * a session open in a window of its own a small window mark, kept current
 	 * from Rust's claim announcements (`code://claims`) rather than polled.
 	 */
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startDragResize } from '#lib/utils/dragResize.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import { listCodeSessions, updateCodeSessionMeta } from '#lib/code/db.ts';
@@ -282,15 +283,17 @@
 	<aside class="sidebar" style="width: {width}px" aria-label="Code sessions">
 		<header>
 			<button class="new" onclick={onNew} title="Start a session in a folder">New session</button>
-			<button
-				class="collapse"
-				onclick={toggleModelMenu}
-				aria-haspopup="menu"
-				aria-expanded={modelMenu !== null}
-				title="Open a file, or a folder of models, images and sounds, in an editor window"
-			>
-				Open ▾
-			</button>
+			{#if isTauriRuntime()}
+				<button
+					class="collapse"
+					onclick={toggleModelMenu}
+					aria-haspopup="menu"
+					aria-expanded={modelMenu !== null}
+					title="Open a file, or a folder of models, images and sounds, in an editor window"
+				>
+					Open ▾
+				</button>
+			{/if}
 			<button
 				class="collapse"
 				onclick={toggleOpen}
