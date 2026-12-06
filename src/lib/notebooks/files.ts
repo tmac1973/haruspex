@@ -6,6 +6,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { downloadBytes, downloadUrl, hasSaveDialog } from '#lib/utils/download.ts';
+import { pickBrowserFiles, uploadFile } from '#lib/ipc/upload.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { NotebookBackend } from '#lib/notebooks/backend.svelte.ts';
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard, NotebookFile, NotebookSource } from '#lib/notebooks/api.ts';
@@ -34,9 +36,16 @@ export function formatSize(bytes: number): string {
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Keep each file at `paths` and add it as a card, in order, after `after`. */
+/** Keep a file: one at a path on this computer, or one a browser picked. */
+export function keepFile(from: string | File): Promise<NotebookFile> {
+	return typeof from === 'string'
+		? api.storeFilePath(from)
+		: uploadFile<NotebookFile>('notebook-file', from);
+}
+
+/** Keep each file (a path, or a browser's file) and add it as a card, in order, after `after`. */
 export async function addFilesAsCards(
-	paths: string[],
+	paths: (string | File)[],
 	after: string | null,
 	source: NotebookSource = api.USER_SOURCE,
 	only?: 'image' | 'attachment'
@@ -44,7 +53,7 @@ export async function addFilesAsCards(
 	let prev = after;
 	for (const path of paths) {
 		try {
-			const file = await api.storeFilePath(path);
+			const file = await keepFile(path);
 			const added = await addCard(
 				{
 					kind: only ?? kindFor(file),
@@ -65,6 +74,14 @@ export async function addFilesAsCards(
 
 /** "+ Add card → Picture… / File…": pick files and add them. */
 export async function pickFilesAsCards(kind: 'image' | 'attachment', after: string | null) {
+	if (!isTauriRuntime()) {
+		const files = await pickBrowserFiles({
+			multiple: true,
+			accept: kind === 'image' ? 'image/*' : undefined
+		});
+		if (files.length > 0) await addFilesAsCards(files, after, api.USER_SOURCE, kind);
+		return;
+	}
 	const picked = await open({
 		multiple: true,
 		filters:

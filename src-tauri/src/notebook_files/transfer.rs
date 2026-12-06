@@ -62,9 +62,22 @@ pub async fn notebook_import_text(path: String) -> Result<String, String> {
 
 /// Every sheet of a spreadsheet (.xlsx, .xls, .ods) as rows of text.
 pub fn read_sheets(path: &std::path::Path) -> Result<Vec<ImportedSheet>, String> {
-    use calamine::{open_workbook_auto, Data, Reader};
-    let mut workbook =
-        open_workbook_auto(path).map_err(|e| format!("Couldn't open the spreadsheet: {e}"))?;
+    let workbook = calamine::open_workbook_auto(path)
+        .map_err(|e| format!("Couldn't open the spreadsheet: {e}"))?;
+    sheets_of(workbook)
+}
+
+/// [`read_sheets`] for a spreadsheet a browser uploaded.
+pub fn read_sheets_from_bytes(bytes: Vec<u8>) -> Result<Vec<ImportedSheet>, String> {
+    let workbook = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes))
+        .map_err(|e| format!("Couldn't open the spreadsheet: {e}"))?;
+    sheets_of(workbook)
+}
+
+fn sheets_of<RS: std::io::Read + std::io::Seek>(
+    mut workbook: calamine::Sheets<RS>,
+) -> Result<Vec<ImportedSheet>, String> {
+    use calamine::{Data, Reader};
     let mut sheets = Vec::new();
     for name in workbook.sheet_names().to_vec() {
         let Ok(range) = workbook.worksheet_range(&name) else {
@@ -134,5 +147,11 @@ mod tests {
             sheets[0].rows[1],
             vec!["JBL".to_string(), "129.5".to_string()]
         );
+
+        // The same workbook as a browser uploads it: bytes, no path.
+        let from_bytes = read_sheets_from_bytes(std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(from_bytes[0].rows, sheets[0].rows);
+        assert_eq!(from_bytes.len(), 2);
+        assert!(read_sheets_from_bytes(b"not a spreadsheet".to_vec()).is_err());
     }
 }

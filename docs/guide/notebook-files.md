@@ -19,7 +19,7 @@ What a notebook can hold besides text, tables and checklists, and how to get not
 
 **⋯ → Export as…** on a notebook saves it as a PDF, a Word or OpenDocument file, a web page (one file, pictures inside), Markdown, or a Jupyter notebook (Python cards become code cells, with their output). Markdown with files or pictures is saved as a .zip with them in `files/`. Chart cards go in as pictures of their table as it is (see `notebook-charts`). A table's **⋯ → Export table as CSV… / Excel…** saves that table alone.
 
-From a browser (see `remote-control`), exports and **Save a copy…** go to the browser's downloads, and a table exports as CSV only.
+From a browser (see `remote-control`), **Picture…**, **File…**, **Replace…**, **Import…** and dropped files upload from that computer. Exports and **Save a copy…** go to the browser's downloads, and a table exports as CSV only. **Open** and backups need this computer.
 
 ## Print or email a notebook
 

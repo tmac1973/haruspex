@@ -98,7 +98,7 @@
 	let fileOver = $state(false);
 
 	/** Files dropped on the notebook land after the card under the pointer. */
-	function onFiles(paths: string[], at: { x: number; y: number }) {
+	function onFiles(paths: (string | File)[], at: { x: number; y: number }) {
 		let after: string | null = null;
 		for (const c of cards) {
 			const el = document.getElementById(`nb-card-${c.id}`);
@@ -125,7 +125,11 @@
 	class="view"
 	bind:this={viewEl}
 	class:file-over={fileOver}
-	use:fileDropTarget={{ onFiles, onDragChange: (o) => (fileOver = o) }}
+	use:fileDropTarget={{
+		onFiles,
+		onBrowserFiles: onFiles,
+		onDragChange: (o) => (fileOver = o)
+	}}
 >
 	<header>
 		<div class="title-row">

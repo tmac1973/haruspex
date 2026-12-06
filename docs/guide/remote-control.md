@@ -15,7 +15,7 @@ It is not the same as Guest chat (see the `guest-chat` page), which lets other p
 2. Turn on **Let your other computers use this Haruspex**.
 3. Choose **Who can connect** (below).
 
-Allow port 8788 through this computer's firewall for those computers.
+Allow port 8788 through this computer's firewall for them.
 
 ## The certificate warning
 
@@ -58,7 +58,7 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 
 - Change who connects or what this computer runs: Remote control, API keys, accounts, MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
-- Open file pickers: folder pickers list this computer's folders; Save As downloads.
+- Open file pickers: folder pickers list this computer's folders; files upload or download.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.
 
 ## Security notes

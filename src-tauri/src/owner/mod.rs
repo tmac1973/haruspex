@@ -180,6 +180,54 @@ impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
     }
 }
 
+/// Files a browser uploads to `/api/v1/upload/{kind}` on `haruspex-core::http_api`:
+/// `notebook-file` keeps one for a picture or file card; `notebook-sheets`
+/// reads a spreadsheet's sheets for an import.
+pub struct AppUploads(pub AppHandle);
+
+impl haruspex_core::http_api::UploadResolver for AppUploads {
+    fn upload(
+        &self,
+        kind: &str,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Option<Result<serde_json::Value, String>> {
+        match kind {
+            "notebook-file" => Some(to_json(keep_notebook_file(&self.0, name, mime, &bytes))),
+            "notebook-sheets" => Some(to_json(
+                crate::notebook_files::transfer::read_sheets_from_bytes(bytes),
+            )),
+            _ => None,
+        }
+    }
+}
+
+fn to_json<T: serde::Serialize>(v: Result<T, String>) -> Result<serde_json::Value, String> {
+    v.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+}
+
+fn keep_notebook_file(
+    app: &AppHandle,
+    name: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> Result<crate::notebook_files::StoredFile, String> {
+    let dir = crate::notebook_files::dir(app)?;
+    let hash = crate::notebook_files::store_bytes(&dir, bytes)?;
+    let mime = if mime.trim().is_empty() {
+        crate::notebook_files::mime_for_name(name).to_string()
+    } else {
+        mime.to_string()
+    };
+    Ok(crate::notebook_files::StoredFile {
+        hash,
+        name: name.to_string(),
+        mime,
+        size: bytes.len() as u64,
+    })
+}
+
 /// Where the built web client is: the bundled `web-client/` resource, or in
 /// a debug build the folder `npm run build:web` writes, so `tauri dev` serves
 /// the latest build without bundling.

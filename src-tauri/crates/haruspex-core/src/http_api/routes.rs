@@ -37,6 +37,7 @@ pub struct HttpApiState {
     pub auth: AuthConfig,
     pub web_interaction: WebInteractionDelegate,
     pub media: Arc<dyn MediaResolver>,
+    pub uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
     pub secure_cookies: bool,
     pub spa_dir: Option<std::path::PathBuf>,
 }
@@ -59,6 +60,7 @@ impl HttpApiState {
             auth,
             web_interaction,
             media: Arc::new(EmptyMediaResolver),
+            uploads: Arc::new(crate::http_api::upload::NoUploads),
             secure_cookies: false,
             spa_dir: None,
         }
@@ -81,6 +83,14 @@ impl HttpApiState {
 
     pub fn with_media(mut self, media: Arc<dyn MediaResolver>) -> Self {
         self.media = media;
+        self
+    }
+
+    pub fn with_uploads(
+        mut self,
+        uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
+    ) -> Self {
+        self.uploads = uploads;
         self
     }
 
@@ -572,6 +582,12 @@ pub fn build_router(state: HttpApiState) -> Router {
         .route("/api/v1/auth/logout", post(auth_logout))
         .route("/api/v1/rpc/{cmd}", post(handle_rpc))
         .route("/api/v1/media/{kind}/{id}", get(get_media))
+        .route(
+            "/api/v1/upload/{kind}",
+            post(crate::http_api::upload::post_upload).layer(axum::extract::DefaultBodyLimit::max(
+                crate::http_api::upload::MAX_UPLOAD_BYTES,
+            )),
+        )
         .route("/api/v1/home", get(get_home))
         .route("/api/v1/conversations", get(list_conversations))
         .route("/api/v1/conversations/{id}", get(get_conversation))

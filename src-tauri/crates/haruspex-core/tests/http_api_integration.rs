@@ -114,6 +114,27 @@ fn mock_descriptor(base_url: String) -> BackendDescriptor {
     }
 }
 
+/// Takes `echo` uploads and says what it was given.
+struct StubUploads;
+
+impl haruspex_core::http_api::UploadResolver for StubUploads {
+    fn upload(
+        &self,
+        kind: &str,
+        name: &str,
+        mime: &str,
+        bytes: Vec<u8>,
+    ) -> Option<Result<Value, String>> {
+        match kind {
+            "echo" => Some(Ok(
+                json!({ "name": name, "mime": mime, "size": bytes.len() }),
+            )),
+            "refuse" => Some(Err("No thanks.".into())),
+            _ => None,
+        }
+    }
+}
+
 struct StubMediaResolver;
 
 impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
@@ -168,6 +189,7 @@ async fn spawn_api_node(
 
     let state = HttpApiState::new(core.clone(), chat, jobs, auth.clone())
         .with_media(Arc::new(StubMediaResolver))
+        .with_uploads(Arc::new(StubUploads))
         .with_spa_dir(spa_dir);
     let router = build_router(state);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -693,6 +715,52 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .await
         .unwrap();
     assert_eq!(drive_settings_denied.status(), StatusCode::FORBIDDEN);
+
+    // A browser's file upload: Drive needed, the name and type decoded, the
+    // host's refusals and unknown kinds passed on.
+    let upload =
+        |tok: &'static str, kind: &'static str, name: &'static str, body: &'static [u8]| {
+            client
+                .post(format!("{api_url}/api/v1/upload/{kind}"))
+                .bearer_auth(tok)
+                .header("X-Haruspex", "1")
+                .header("X-Name", name)
+                .header("X-Mime", "text%2Fcsv")
+                .body(body)
+                .send()
+        };
+    let up_denied = upload("read-only-tok", "echo", "a.csv", b"x")
+        .await
+        .unwrap();
+    assert_eq!(up_denied.status(), StatusCode::FORBIDDEN);
+    let up_ok = upload("drive-no-settings-tok", "echo", "Big%20Cats.csv", b"a,b\n")
+        .await
+        .unwrap();
+    assert_eq!(up_ok.status(), StatusCode::OK);
+    assert_eq!(
+        up_ok.json::<Value>().await.unwrap(),
+        json!({ "name": "Big Cats.csv", "mime": "text/csv", "size": 4 })
+    );
+    let up_refused = upload("drive-no-settings-tok", "refuse", "a.csv", b"x")
+        .await
+        .unwrap();
+    assert_eq!(up_refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        up_refused.json::<Value>().await.unwrap()["error"],
+        "No thanks."
+    );
+    let up_unknown = upload("drive-no-settings-tok", "nope", "a.csv", b"x")
+        .await
+        .unwrap();
+    assert_eq!(up_unknown.status(), StatusCode::NOT_FOUND);
+    let up_empty = upload("drive-no-settings-tok", "echo", "a.csv", b"")
+        .await
+        .unwrap();
+    assert_eq!(up_empty.status(), StatusCode::BAD_REQUEST);
+    let up_pathy = upload("drive-no-settings-tok", "echo", "..%2Fa.csv", b"x")
+        .await
+        .unwrap();
+    assert_eq!(up_pathy.status(), StatusCode::BAD_REQUEST);
 
     // The browser's folder picker: a device that may drive lists a folder's
     // subfolders; a read-only one may not.

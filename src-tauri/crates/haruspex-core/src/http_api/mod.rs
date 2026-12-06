@@ -12,6 +12,7 @@ pub mod rpc_shell;
 pub(crate) mod rpc_util;
 pub mod sse;
 pub mod static_spa;
+pub mod upload;
 pub mod web_interaction;
 
 pub use auth::{
@@ -22,4 +23,5 @@ pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
 pub use rpc_shell::ShellPtyBridge;
 pub use sse::event_visible_to_role;
+pub use upload::{NoUploads, UploadResolver, MAX_UPLOAD_BYTES};
 pub use web_interaction::WebInteractionDelegate;
