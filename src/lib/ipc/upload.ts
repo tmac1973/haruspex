@@ -4,8 +4,11 @@
  * sends their bytes to core's `/api/v1/upload/{kind}`.
  */
 
-/** Upload kinds the desktop app takes (`owner::AppUploads`). */
-export type UploadKind = 'notebook-file' | 'notebook-sheets';
+/**
+ * Upload kinds the desktop app takes (`owner::AppUploads`). `staged` keeps a
+ * file for a host command to read next, by the id it returns.
+ */
+export type UploadKind = 'notebook-file' | 'notebook-sheets' | 'staged';
 
 /**
  * Let the user pick files from this browser's computer. An empty list when
@@ -55,4 +58,13 @@ export async function uploadFile<T>(kind: UploadKind, file: File): Promise<T> {
 		throw new Error(message);
 	}
 	return (await res.json()) as T;
+}
+
+/**
+ * Keep `file` on the computer Haruspex runs on for a command that reads it
+ * next (`owner/staging.rs`), and return the id that command takes.
+ */
+export async function stageFile(file: File): Promise<string> {
+	const { id } = await uploadFile<{ id: string }>('staged', file);
+	return id;
 }

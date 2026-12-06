@@ -4,7 +4,6 @@
 	 * and backing up and restoring every notebook. Semantic search downloads the embedding model Memory
 	 * uses (once), then indexes notebooks in the background.
 	 */
-	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { onMount } from 'svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import {
@@ -27,7 +26,7 @@
 		describeRestore,
 		pickBackup,
 		restoreBackup,
-		type NotebookBackupInfo,
+		type PickedBackup,
 		type NotebookRestoreMode
 	} from '#lib/notebooks/backup.ts';
 	import { reloadAllNotebooks } from '#lib/stores/notebooks.svelte.ts';
@@ -65,7 +64,7 @@
 	}
 
 	let busy = $state(false);
-	let picked = $state<{ path: string; info: NotebookBackupInfo } | null>(null);
+	let picked = $state<PickedBackup | null>(null);
 
 	async function backUp() {
 		busy = true;
@@ -106,7 +105,7 @@
 		confirmingReplace = false;
 		busy = true;
 		try {
-			const result = await restoreBackup(picked.path, mode);
+			const result = await restoreBackup(picked, mode);
 			picked = null;
 			await reloadAllNotebooks();
 			if (on) void indexNow();
@@ -177,53 +176,49 @@
 <section class="settings-section">
 	<h2>Backup</h2>
 	<p class="lede">Save every notebook, with its files and history, to one file.</p>
-	{#if !isTauriRuntime()}
-		<p class="hint">Back up and restore on the computer Haruspex runs on.</p>
-	{:else}
-		<div class="actions">
-			<button
-				class="btn"
-				onclick={() => void backUp()}
-				disabled={busy}
-				title="Notebooks in Trash and earlier card versions are included; notebook chats aren't."
-			>
-				Back up…
-			</button>
-			<button class="btn" onclick={() => void choose()} disabled={busy}>Restore…</button>
-		</div>
-		{#if picked}
-			{@const info = picked.info}
-			<div class="restore">
-				<p>
-					Backup from {new Date(info.created_at).toLocaleString()}: {describeCounts(info.counts)}.
-					{#if info.already_here}
-						{info.already_here === info.counts.notebooks ? 'All' : info.already_here} of its notebooks
-						are here already.
-					{/if}
-				</p>
-				<div class="actions">
+	<div class="actions">
+		<button
+			class="btn"
+			onclick={() => void backUp()}
+			disabled={busy}
+			title="Notebooks in Trash and earlier card versions are included; notebook chats aren't."
+		>
+			Back up…
+		</button>
+		<button class="btn" onclick={() => void choose()} disabled={busy}>Restore…</button>
+	</div>
+	{#if picked}
+		{@const info = picked.info}
+		<div class="restore">
+			<p>
+				Backup from {new Date(info.created_at).toLocaleString()}: {describeCounts(info.counts)}.
+				{#if info.already_here}
+					{info.already_here === info.counts.notebooks ? 'All' : info.already_here} of its notebooks are
+					here already.
+				{/if}
+			</p>
+			<div class="actions">
+				<button
+					class="btn btn-primary"
+					onclick={() => void restore('add')}
+					disabled={busy}
+					title="Notebooks already here are left as they are."
+				>
+					{info.already_here ? 'Add the missing ones' : 'Restore'}
+				</button>
+				{#if info.already_here}
 					<button
-						class="btn btn-primary"
-						onclick={() => void restore('add')}
+						class="btn btn-danger"
+						onclick={() => void restore('replace')}
 						disabled={busy}
-						title="Notebooks already here are left as they are."
+						title="The backup's notebooks replace the ones here; notebooks not in it move to Trash. What is here now is saved to a file first."
 					>
-						{info.already_here ? 'Add the missing ones' : 'Restore'}
+						Replace with the backup
 					</button>
-					{#if info.already_here}
-						<button
-							class="btn btn-danger"
-							onclick={() => void restore('replace')}
-							disabled={busy}
-							title="The backup's notebooks replace the ones here; notebooks not in it move to Trash. What is here now is saved to a file first."
-						>
-							Replace with the backup
-						</button>
-					{/if}
-					<button class="btn" onclick={() => (picked = null)} disabled={busy}>Cancel</button>
-				</div>
+				{/if}
+				<button class="btn" onclick={() => (picked = null)} disabled={busy}>Cancel</button>
 			</div>
-		{/if}
+		</div>
 	{/if}
 </section>
 

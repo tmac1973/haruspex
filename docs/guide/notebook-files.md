@@ -19,7 +19,7 @@ What a notebook can hold besides text, tables and checklists, and how to get not
 
 **⋯ → Export as…** on a notebook saves it as a PDF, a Word or OpenDocument file, a web page (one file, pictures inside), Markdown, or a Jupyter notebook (Python cards become code cells, with their output). Markdown with files or pictures is saved as a .zip with them in `files/`. Chart cards go in as pictures of their table as it is (see `notebook-charts`). A table's **⋯ → Export table as CSV… / Excel…** saves that table alone.
 
-From a browser (see `remote-control`), **Picture…**, **File…**, **Replace…**, **Import…** and dropped files upload from that computer. Exports and **Save a copy…** go to the browser's downloads, and a table exports as CSV only. **Open** and backups need this computer.
+From a browser (see `remote-control`), **Picture…**, **File…**, **Replace…**, **Import…** and dropped files upload from that computer. Exports and **Save a copy…** go to the browser's downloads, and a table exports as CSV only. **Open** needs this computer.
 
 ## Print or email a notebook
 
@@ -40,3 +40,5 @@ Pick the repository (the one you used last comes first), edit the title and text
 Settings → Notebooks → **Back up…** saves every notebook to one .zip file: cards, tables, files, earlier versions and Trash. Notebook chats aren't included. Keep it somewhere else, or use it to move notebooks to another computer.
 
 **Restore…** picks a backup and says what's in it. **Restore** (or **Add the missing ones**, when some are here already) adds the notebooks that aren't here and leaves the rest alone. **Replace with the backup** puts the backup's notebooks back as they were, losing changes made since, and moves notebooks not in it to Trash. It first saves what's here to `notebook_backups` in Haruspex's data folder. A file in the backup that is damaged isn't restored, and the message says how many.
+
+From a browser (see `remote-control`), **Back up…** downloads the file, and **Restore…** uploads one from that computer, up to 200 MB.

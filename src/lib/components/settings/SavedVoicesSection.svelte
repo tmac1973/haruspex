@@ -5,7 +5,8 @@
 	 * corrected, or deleted. Adding one from a file needs the consent box
 	 * ticked under the warning; `voice_from_clip` asks the same in chat.
 	 */
-	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { pickBrowserFiles, stageFile } from '#lib/ipc/upload.ts';
 	import { invoke } from '@tauri-apps/api/core';
 	import { open } from '@tauri-apps/plugin-dialog';
 	import { onMount } from 'svelte';
@@ -17,8 +18,22 @@
 
 	let voices = $state<SavedVoice[]>([]);
 	let error = $state<string | null>(null);
-	/** A file picked to add, waiting on a name and the consent box. */
-	let adding = $state<{ path: string; name: string; consent: boolean } | null>(null);
+	/**
+	 * A file picked to add, waiting on a name and the consent box: a path on
+	 * this computer, or in a browser the file itself, uploaded on Add.
+	 */
+	let adding = $state<{
+		path?: string;
+		file?: File;
+		name: string;
+		consent: boolean;
+	} | null>(null);
+
+	const EXTENSIONS = ['wav', 'mp3', 'flac', 'ogg', 'm4a', 'opus', 'mp4', 'mkv', 'mov', 'webm'];
+
+	function baseName(name: string): string {
+		return name.replace(/\.[^.]+$/, '');
+	}
 	let busy = $state(false);
 	/** The voice whose Delete was clicked once, waiting on the second click. */
 	let deleting = $state<string | null>(null);
@@ -32,19 +47,20 @@
 
 	async function pickFile() {
 		error = null;
+		if (!isTauriRuntime()) {
+			const [file] = await pickBrowserFiles({
+				accept: `audio/*,video/*,${EXTENSIONS.map((e) => `.${e}`).join(',')}`
+			});
+			if (file) adding = { file, name: baseName(file.name), consent: false };
+			return;
+		}
 		const path = await open({
 			multiple: false,
 			directory: false,
-			filters: [
-				{
-					name: 'Sound or video',
-					extensions: ['wav', 'mp3', 'flac', 'ogg', 'm4a', 'opus', 'mp4', 'mkv', 'mov', 'webm']
-				}
-			]
+			filters: [{ name: 'Sound or video', extensions: EXTENSIONS }]
 		});
 		if (typeof path !== 'string') return;
-		const base = path.split(/[\\/]/).pop() ?? '';
-		adding = { path, name: base.replace(/\.[^.]+$/, ''), consent: false };
+		adding = { path, name: baseName(path.split(/[\\/]/).pop() ?? ''), consent: false };
 	}
 
 	async function add() {
@@ -52,12 +68,22 @@
 		busy = true;
 		error = null;
 		try {
-			await invoke<SavedVoice>('voice_add_file', {
-				path: adding.path,
-				name: adding.name,
-				consent: true,
-				overrides: videoOverrides()
-			});
+			if (adding.file) {
+				const upload = await stageFile(adding.file);
+				await callRpc<SavedVoice>('voice_add_upload', {
+					upload,
+					name: adding.name,
+					consent: true,
+					overrides: videoOverrides()
+				});
+			} else {
+				await invoke<SavedVoice>('voice_add_file', {
+					path: adding.path,
+					name: adding.name,
+					consent: true,
+					overrides: videoOverrides()
+				});
+			}
 			adding = null;
 			await reload();
 		} catch (e) {
@@ -69,6 +95,11 @@
 
 	async function play(v: SavedVoice) {
 		playing?.pause();
+		if (!isTauriRuntime()) {
+			playing = new Audio(`/api/v1/media/voices/${encodeURIComponent(v.id)}`);
+			void playing.play().catch((e: unknown) => (error = errMessage(e)));
+			return;
+		}
 		try {
 			const bytes = await invoke<ArrayBuffer>('voice_read_bytes', { id: v.id });
 			const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
@@ -83,7 +114,7 @@
 	async function saveText(v: SavedVoice, text: string) {
 		if (text.trim() === v.refText) return;
 		try {
-			await invoke<SavedVoice>('voice_set_ref_text', { id: v.id, refText: text });
+			await callRpc<SavedVoice>('voice_set_ref_text', { id: v.id, refText: text });
 			await reload();
 		} catch (e) {
 			error = errMessage(e);
@@ -97,7 +128,7 @@
 		}
 		deleting = null;
 		try {
-			await invoke('voice_delete', { id: v.id });
+			await callRpc('voice_delete', { id: v.id });
 			await reload();
 		} catch (e) {
 			error = errMessage(e);
@@ -139,7 +170,7 @@
 	{/each}
 	{#if adding}
 		<div class="voice adding">
-			<div class="detail">{adding.path}</div>
+			<div class="detail">{adding.path ?? adding.file?.name}</div>
 			<label class="name">
 				Name: <input type="text" bind:value={adding.name} />
 			</label>
@@ -163,11 +194,7 @@
 		</div>
 	{:else}
 		<div class="actions">
-			{#if isTauriRuntime()}
-				<button class="btn btn-small" onclick={pickFile}>Add from file…</button>
-			{:else}
-				<p class="detail">Add a voice on the computer Haruspex runs on.</p>
-			{/if}
+			<button class="btn btn-small" onclick={pickFile}>Add from file…</button>
 		</div>
 	{/if}
 	{#if error}
