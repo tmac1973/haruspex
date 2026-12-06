@@ -33,10 +33,17 @@ any `#[ts(export)]` struct:
 2. Commit the regenerated files. CI fails on drift (audit findings X2/X3).
 
 Do not hand-edit `src/lib/ipc/gen/` or `src/lib/ipc/commands.ts`. ESLint
-ignores `src/lib/ipc/gen/`. Dynamic `invoke()` call sites must take command
-names from the `IPC` constant in `commands.ts` (correct by construction);
-literal `invoke('name')` calls are scanned by `node scripts/check-ipc.mjs`
-and fail CI if the name isn't registered in Rust.
+ignores `src/lib/ipc/gen/`.
+
+New calls from the window go through the typed `rpc.*` wrappers in
+`src/lib/ipc/rpc.ts`, generated from `typed_commands!` in
+`src-tauri/src/rpc_manifest.rs`. Raw `invoke()` is legacy:
+`node scripts/check-ipc.mjs` fails CI when the number of raw calls rises
+above `RAW_INVOKE_LIMIT`, and when it falls below it (lower the limit in
+the same change). The remaining raw calls take a literal name, checked
+against Rust, or a name from the `IPC` constant in `commands.ts`. A
+wrapper works from a browser only for commands that core's
+`http_api/rpc_dispatch.rs` handles; the rest stay desktop-only.
 
 ## Architecture guards
 

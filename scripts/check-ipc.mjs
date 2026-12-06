@@ -13,6 +13,10 @@
  *   3. Scans src/ for `invoke('name')` literals and fails on any name
  *      Rust doesn't register. Dynamic call sites must take their names
  *      from the generated IPC constant, which is correct by construction.
+ *   4. Counts every raw `invoke(` call (literal or dynamic) outside the
+ *      generated rpc.ts and holds the count to RAW_INVOKE_LIMIT. The count
+ *      may only fall: new calls go through typed `rpc.*` wrappers, and a
+ *      change that removes raw calls lowers the limit to match.
  *
  * Usage:  node scripts/check-ipc.mjs [--write]
  */
@@ -22,6 +26,12 @@ import { fileURLToPath } from 'node:url';
 import { generateRpcSource } from './gen-ipc-rpc.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Raw `invoke(` calls allowed in src/ outside rpc.ts, transport.ts, tests and
+ * src/lib/testing/. Lower it when you remove calls; never raise it.
+ */
+const RAW_INVOKE_LIMIT = 626;
 const write = process.argv.includes('--write');
 
 // --- 1. Rust command list -------------------------------------------------
@@ -83,7 +93,9 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
 const typedCommands = new Set((manifest.commands ?? []).map((c) => c.name));
 for (const name of typedCommands) {
 	if (!commandSet.has(name)) {
-		console.error(`check-ipc: rpc-manifest.json lists '${name}', which is not in generate_handler![]`);
+		console.error(
+			`check-ipc: rpc-manifest.json lists '${name}', which is not in generate_handler![]`
+		);
 		process.exit(1);
 	}
 }
@@ -117,6 +129,10 @@ function* walk(dir) {
 	}
 }
 
+const rawInvokeRe = /\binvoke\s*[<(]/g;
+const rawInvokeExempt = new Set([rpcPath, join(root, 'src/lib/ipc/transport.ts')]);
+let rawInvokeCount = 0;
+
 const invokeRe = /invoke(?:<[^>(]*>)?\(\s*['"]([a-z][a-z0-9_]*)['"]/g;
 const problems = [];
 const untypedProblems = [];
@@ -124,6 +140,13 @@ let literalCount = 0;
 for (const file of walk(join(root, 'src'))) {
 	if (file.endsWith('.test.ts') || file === rpcPath) continue; // tests mock invoke freely
 	const text = readFileSync(file, 'utf8');
+	if (!rawInvokeExempt.has(file) && !file.startsWith(join(root, 'src/lib/testing/'))) {
+		for (const m of text.matchAll(rawInvokeRe)) {
+			const lineStart = text.lastIndexOf('\n', m.index) + 1;
+			if (/^\s*(\/\/|\*|\/\*)/.test(text.slice(lineStart, m.index))) continue;
+			rawInvokeCount++;
+		}
+	}
 	for (const m of text.matchAll(invokeRe)) {
 		literalCount++;
 		if (!commandSet.has(m[1])) {
@@ -149,6 +172,21 @@ if (untypedProblems.length) {
 	);
 	process.exit(1);
 }
+if (rawInvokeCount > RAW_INVOKE_LIMIT) {
+	console.error(
+		`check-ipc: ${rawInvokeCount} raw invoke() calls, over the limit of ${RAW_INVOKE_LIMIT}.\n` +
+			'Call a new command through a typed rpc.* wrapper: add it to typed_commands! in\n' +
+			'src-tauri/src/rpc_manifest.rs and run scripts/export-ipc-types.sh.'
+	);
+	process.exit(1);
+}
+if (rawInvokeCount < RAW_INVOKE_LIMIT) {
+	console.error(
+		`check-ipc: ${rawInvokeCount} raw invoke() calls, under the limit of ${RAW_INVOKE_LIMIT}.\n` +
+			`Lower RAW_INVOKE_LIMIT in scripts/check-ipc.mjs to ${rawInvokeCount}.`
+	);
+	process.exit(1);
+}
 console.log(
-	`check-ipc: OK — ${literalCount} invoke literals checked against ${commandSet.size} Rust commands (${typedCommands.size} typed RPC wrappers)`
+	`check-ipc: OK — ${literalCount} invoke literals checked against ${commandSet.size} Rust commands (${typedCommands.size} typed RPC wrappers, ${rawInvokeCount} raw invoke() calls)`
 );

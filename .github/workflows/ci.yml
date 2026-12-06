@@ -93,8 +93,9 @@ jobs:
             exit 1
           fi
       # IPC drift guards (audit findings X2/X3): every TS invoke() literal
-      # must name a command registered in lib.rs, and the generated command
-      # constant must be current.
+      # must name a command registered in lib.rs, the generated command
+      # constant and rpc.ts must be current, and the number of raw invoke()
+      # calls may not rise above RAW_INVOKE_LIMIT.
       - name: Check IPC command names
         run: node scripts/check-ipc.mjs
       # Ports/loopback are hand-synced across the IPC boundary (no codegen);
