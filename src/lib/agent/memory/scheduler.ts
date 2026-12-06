@@ -7,13 +7,17 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { memoryActive } from '#lib/stores/memory.svelte.ts';
+import { getSettings } from '#lib/stores/settings.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
-/** The user moved to another conversation: distil the one they left. */
+/**
+ * The user moved to another conversation: distil the one they left. Only the
+ * switch is checked here: core knows whether its embedding model is there,
+ * where the window's own status can be out of date.
+ */
 export function noteConversationLeft(conversationId: string | null): void {
-	if (!conversationId || !memoryActive()) return;
+	if (!conversationId || !getSettings().memoryEnabled) return;
 	void invoke('memory_extract_now', { conversationId }).catch((e: unknown) =>
 		logDebug('memory', 'asking for an extraction pass failed', { error: errMessage(e) })
 	);

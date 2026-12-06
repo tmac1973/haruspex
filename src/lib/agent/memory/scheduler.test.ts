@@ -1,19 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 
-const mocks = vi.hoisted(() => ({ memoryActive: vi.fn(() => true) }));
+const mocks = vi.hoisted(() => ({ memoryEnabled: true }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => undefined) }));
 vi.mock('#lib/debugLog.ts', async (importOriginal) =>
 	(await import('#lib/testing/debugLog.ts')).mockDebugLog(importOriginal)
 );
-vi.mock('#lib/stores/memory.svelte.ts', () => ({ memoryActive: mocks.memoryActive }));
+vi.mock('#lib/stores/settings.ts', () => ({
+	getSettings: () => ({ memoryEnabled: mocks.memoryEnabled })
+}));
 
 import { cancelAllExtraction, noteConversationLeft } from './scheduler';
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.memoryActive.mockReturnValue(true);
+	mocks.memoryEnabled = true;
 });
 
 describe('noteConversationLeft', () => {
@@ -28,7 +30,7 @@ describe('noteConversationLeft', () => {
 	});
 
 	it('does nothing while memory is off', () => {
-		mocks.memoryActive.mockReturnValue(false);
+		mocks.memoryEnabled = false;
 		noteConversationLeft('conv-1');
 		expect(invoke).not.toHaveBeenCalled();
 	});
