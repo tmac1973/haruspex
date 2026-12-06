@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.30](https://github.com/tmac1973/haruspex/compare/v0.2.29...v0.2.30) (2026-12-06)
+
+A maintenance release from `release/0.2.x`.
+
+
+### Bug Fixes
+
+* **code:** typing no longer lags in a long session ([#1613](https://github.com/tmac1973/haruspex/issues/1613)) ([1c1b71f](https://github.com/tmac1973/haruspex/commit/1c1b71fdfd2b0ade80c0cca4886616096c4a4285))
+
 ## [0.2.29](https://github.com/tmac1973/haruspex/compare/v0.2.28...v0.2.29) (2026-12-05)
 
 A maintenance release from `release/0.2.x`: the fixes merged after 0.2.28 and before the 0.3 refactor.
