@@ -394,78 +394,72 @@ migration block. Snapshots into `job_run_steps` rather than FK-ing
 
 ### Execution flow
 
+Every job type runs in `haruspex-core` (`src-tauri/crates/haruspex-core/src/jobs/`),
+with or without a window open. The window only shows runs
+(`src/lib/agent/jobs/runner.svelte.ts` follows `CoreEvent::JobProgress`).
+
 ```
-JobsTab → JobList Run button → runner.enqueue(jobId)
-   │           │
-   │           ├─ getJob() — snapshots steps at enqueue time
-   │           ├─ createJobRun() — inserts job_runs row (status='queued')
-   │           └─ pending.push(snapshot)
-   │
-   └─ runPipeline (per run, in finally drains next from queue)
-         ├─ markRunStarted
-         ├─ for each step:
-         │    ├─ markRunStepStarted (with rendered prompt)
-         │    ├─ withInferenceSlot(() => runWithAutoApprove(() => runEphemeralTurn(...)))
-         │    └─ markRunStepFinished
-         └─ markRunFinished
+Run now / schedule / email or GitHub trigger
+   └─ JobRunner::run_now (jobs/runner.rs)
+         ├─ plan_step_prompts — snapshots the steps into job_run_steps
+         ├─ create_job_run — job_runs row (status 'queued')
+         ├─ queue: one run per job, one per working folder, one in all under
+         │  One run at a time or lean mode; the keep-awake hold while any run
+         └─ dispatch_pipeline (jobs/pipelines/) — the type's pipeline, its turns
+            through HaruspexCore, then the run's result and notebook save
 ```
 
-`runEphemeralTurn` (`src/lib/agent/runEphemeralTurn.ts`) wraps
-`runAgentLoop` for the headless case — no chat store, no persisted
-conversation row, just system+user messages and a streaming callback.
+One-shot turns that nothing saves (Home's draft reply, memory tidy, Code
+session titles) go through `ChatTurnService::run_ephemeral` in
+`chat/turn.rs`, not through the runner.
 
-### Inference queue (`inferenceQueue.svelte.ts`)
+### Inference queue (`inference_queue.rs`)
 
-Both chat and jobs funnel `runAgentLoop` calls through this FIFO. The
-default capacity is 1; the remote-backend setting
-`allowParallelInference` makes capacity unbounded for servers that
-support concurrent requests (vLLM, llama.cpp `-np N`, hosted APIs).
-Each acquire is exposed as a `ticket` (with consumer identity) so the
-UI can render "waiting behind X" without subscribing to the queue.
+Every chat, Shell, Code and job turn takes a ticket from core's FIFO
+before it calls the model. Admission is per lane (the local
+`llama-server`, or one remote server), and lanes never block each other.
+A lane serializes unless Settings → Inference → Parallel streams raises
+the local one, or a remote server serves requests in parallel (it then
+gets the slot count the server reports). A Home card's job takes a
+`background` ticket that gives way to everything else. The module header
+has the details.
 
-### Auto-approve plumbing (`approvalOverride.ts`)
+### Unattended turns (`tools/native/job_scope.rs`)
 
-A non-reentrant module-level flag flipped by `runWithAutoApprove(fn)`.
-Two existing tool prompts consult it:
+A job turn has nobody to ask. `JobTurnScope` holds its writes to the
+job's folder (or a stage's `write_root`) and refuses a command that
+reaches outside the project or looks destructive; when a person is there
+(an attended run), it asks instead.
 
-- `sandbox.ts run_python` — skip `askApproval`, auto-allow.
-- `fs-write.ts overwrite conflict` — skip `askFileConflict`, auto-overwrite.
+### Scheduler (`jobs/scheduler.rs`)
 
-Adding a new interactive tool prompt? Read `isAutoApproveActive()` and
-default to the unattended choice if true. Safe because the agent loop
-serializes tool calls within a turn and the runner serializes runs.
+A 30 s ticker in core, started from the app's setup. Each tick:
 
-### Scheduler (`scheduler.svelte.ts`)
+1. `list_due_jobs(now)` — `WHERE schedule_kind != 'manual' AND next_due_at <= ?`
+2. Skips a job paused by lean mode or, with the Home tab off, one nobody
+   would see.
+3. For each due job: computes the next `next_due_at` FIRST
+   (`compute_next_due_at`), then queues the run. Recompute-first avoids a
+   double-fire if a start is slow.
 
-A single `setInterval(30_000)` ticker started from `+layout.svelte`'s
-onMount, after `recoverOrphanRuns`. Each tick:
-
-1. `listDueJobs(now)` — `WHERE schedule_kind != 'manual' AND next_due_at <= ?`
-2. For each due job: recompute `next_due_at` FIRST (via TS
-   `computeNextDueAt`), then `enqueue(jobId, 'scheduled')`. Recompute-
-   first avoids a double-fire if enqueue is slow.
-
-Date math lives in TS so we don't take a chrono dep. The `interval`
-branch skips ahead by missed periods when we've drifted behind (e.g.
-app was closed for a while) so the catch-up isn't a burst.
-
-The app must be open for the scheduler to fire — there is no headless
-mode. The job editor surfaces this in the schedule field's tooltip + an
-amber warning banner.
+The `interval` branch skips ahead by missed periods when the app was
+closed for a while, so the catch-up isn't a burst. The window shows the
+next due time with its own copy, `computeNextDueAt` in
+`src/lib/stores/jobs.svelte.ts`; keep the two in step.
 
 ### Crash recovery
 
-`recover_orphan_runs()` (Rust) sweeps any `job_runs` row at `queued` or
-`running` to `interrupted`, and any `job_run_steps` at `running` to
-`cancelled`. Called from `+layout.svelte` onMount before the scheduler
-starts. Idempotent. `COALESCE`s preserve existing timestamps.
+`recover_orphan_runs()` (`db/runs.rs`) sweeps any `job_runs` row at
+`queued` or `running` to `interrupted`, and any `job_run_steps` at
+`running` to `cancelled`. The app calls it at start-up, before the
+scheduler starts. Idempotent. `COALESCE`s preserve existing timestamps.
 
 ### What to read when modifying
 
 - Adding a schedule kind → `Schedule` union + `scheduleToConfigJson` +
   `configJsonToSchedule` + `computeNextDueAt` (jobs.svelte.ts) +
-  `JobScheduleField.svelte`. The Rust side stores `schedule_config` as
-  opaque JSON, so no Rust change required.
+  `JobScheduleField.svelte`, and `compute_next_due_at` in core's
+  `jobs/scheduler.rs`, which is what actually fires the job.
 - Changing what a step can do → snapshot fields land in
   `JobStepInput`/`JobStep` on both sides. `replace_job_steps` rewrites
   the whole step list — there's no per-step UPDATE.
@@ -538,7 +532,6 @@ src-tauri/resources/shell-integration/
 
 src/lib/shell/
   systemPrompt.ts  buildShellSystemPrompt — captured context + role
-  runShellTurn.ts   wraps runAgentLoop, acquires inferenceQueue ticket
   riskyCommands.ts pattern matcher for visual risk badges
 
 src/lib/components/shell/
@@ -550,7 +543,8 @@ src/lib/stores/shell.svelte.ts
   runes-backed messages/streaming/sidebarOpen/ticket. Holds the active
   session binding (sessionId + SessionContext + getSelection) registered
   by Terminal.svelte. Both submitFromTerminal and submitChatMessage end
-  up in submitShell, which is the only place runShellTurn is invoked.
+  up in submitShell, which sends the turn to core (`shell/turn.rs` in
+  haruspex-core) and follows its events.
 ```
 
 ### Tauri commands

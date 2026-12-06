@@ -1,6 +1,5 @@
-//! One spec entry as one image request. Ports
-//! `src/lib/agent/jobs/types/asset-generation/request.ts`, and `colourWord`
-//! from `anchor.ts`, which the entry prompt needs.
+//! One spec entry as one image request, with the colour words the entry
+//! prompt needs.
 //!
 //! Pure, and apart from the generation loop on purpose: what a request says
 //! decides whether an asset is usable, and the prompt rules are easier to

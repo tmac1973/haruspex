@@ -4,10 +4,9 @@
 //! keeps its own IMAP connection (never the kept session: IDLE ties a
 //! session up) with INBOX selected, and waits in IDLE (RFC 2177). When the
 //! server reports new mail, it checks the new messages the way a scan does
-//! ([`requests::arrivals`]) and emits `email://watch-hit` for a request
-//! candidate. The frontend then runs the job, which decides everything
-//! again; a hit is only a hint, and a missed one is caught by the job's
-//! schedule.
+//! ([`requests::arrivals`]) and, for a request candidate, has the job
+//! runner start the job, which decides everything again. A hit is only a
+//! hint, and a missed one is caught by the job's schedule.
 //!
 //! - **IDLE is sent again every [`RENEW`]**: servers drop it after 30
 //!   minutes, and home routers often drop a quiet connection sooner. The
@@ -130,15 +129,6 @@ pub struct EmailWatchStatus {
     #[ts(type = "number")]
     pub job_id: i64,
     pub state: EmailWatchState,
-}
-
-/// The payload of `email://watch-hit`: a request candidate arrived.
-#[derive(Clone, Debug, Serialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct EmailWatchHit {
-    #[ts(type = "number")]
-    pub job_id: i64,
 }
 
 /// Doubles from [`BACKOFF_MIN`] up to [`BACKOFF_MAX`].
@@ -372,12 +362,10 @@ impl EmailWatch {
         self.emit(app);
     }
 
-    /// A request candidate arrived, unless the watcher was replaced. A job the
-    /// Rust runner owns starts here, with its follow-up runs, so it runs with
-    /// no window open; any other is the window's to start, on
-    /// `email://watch-hit` (`watch.svelte.ts`).
+    /// A request candidate arrived, unless the watcher was replaced: the job
+    /// starts, with its follow-up runs, whether or not the window is open.
     fn hit(&self, app: &tauri::AppHandle, job_id: i64, generation: u64) {
-        use tauri::{Emitter, Manager};
+        use tauri::Manager;
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
             return;
         }
@@ -386,7 +374,6 @@ impl EmailWatch {
                 runner.request_arrived(job_id);
             }
         }
-        let _ = app.emit("email://watch-hit", EmailWatchHit { job_id });
     }
 }
 

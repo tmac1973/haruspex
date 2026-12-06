@@ -1,6 +1,5 @@
-//! Turning a submitted asset list into a spec the job can run. Ports
-//! `src/lib/agent/jobs/types/asset-generation/derive.ts` and the id and path
-//! rules of `src/lib/assets/spec/paths.ts`.
+//! Turning a submitted asset list into a spec the job can run, with the ids
+//! and output paths each entry gets.
 //!
 //! The model proposes titles, prompts and kinds. Everything the game will
 //! later reference by name, ids and output paths, is assigned here, because a

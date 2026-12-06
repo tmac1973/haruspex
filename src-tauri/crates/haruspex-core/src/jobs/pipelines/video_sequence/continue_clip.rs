@@ -2,8 +2,6 @@
 //! stage does it on a model that can: which kept clip a continuation goes on
 //! from, what the server's refusals mean, and letting go of a kept clip once
 //! it has been followed.
-//!
-//! Ports `src/lib/agent/jobs/types/video-sequence/continueClip.ts`.
 
 use super::continue_prompt::guess_held;
 use super::generate::{GenerateDeps, GenerateRun};

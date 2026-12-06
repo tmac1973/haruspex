@@ -1,6 +1,5 @@
 //! The style anchor: one reference sheet every asset is matched to, and the
-//! exact recipe that produced it, both committed into the project. Ports
-//! `src/lib/agent/jobs/types/asset-generation/anchor.ts`.
+//! exact recipe that produced it, both committed into the project.
 //!
 //! On a backend that gives alpha the anchor is the first real sheet the set
 //! needs ([`anchor_sheet_plan`]): approving it approves real assets, its
@@ -1051,7 +1050,7 @@ mod tests {
         assert!(!s.contains("e19"));
     }
 
-    // ---- the sheet anchor (anchorSheet.test.ts) and the stage ----
+    // ---- the sheet anchor and the stage ----
 
     fn sheeted(id: &str, sheet: &str) -> AssetEntry {
         AssetEntry {

@@ -1,6 +1,6 @@
 //! How the run draws, shows and revises a code-drawn texture: the real
-//! [`CodeTextureDraw`]. Ports the `codeTextures` deps `pipeline.ts` hands
-//! `generateEntries`, and `tiledPreview` from `src/lib/assets/texture.ts`.
+//! [`CodeTextureDraw`], and the tiled preview `src/lib/assets/texture.ts`
+//! draws as `tiledPreview`.
 //!
 //! Every tile in a run is drawn at one size, in the recipe's own colours: the
 //! palette comes from a sheet of sprites and can lack water blue or grass

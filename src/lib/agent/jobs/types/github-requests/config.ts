@@ -58,12 +58,6 @@ export function gitHubRequestsConfigJson(c: GitHubRequestsConfig): string {
 	return JSON.stringify({ repos: listedRepos(c), dailyLimit: c.dailyLimit });
 }
 
-/** The checkout for `repo` (case doesn't matter, as on GitHub), or null. */
-export function checkoutFor(c: GitHubRequestsConfig, repo: string): string | null {
-	const r = listedRepos(c).find((x) => x.repo.toLowerCase() === repo.toLowerCase());
-	return r?.checkout || null;
-}
-
 /**
  * The first problem with a config, or null when it is fine. Whether each
  * checkout's `origin` is its repo needs git, so the editor shows that, and a

@@ -1,6 +1,5 @@
 //! Every judged attempt at one entry's stage, kept on disk, with the best one
-//! put forward. Ports `src/lib/agent/jobs/types/model-generation/attempts.ts`
-//! and the verdict type of `src/lib/models3d/verdict.ts`.
+//! put forward, and the verdict type of `src/lib/models3d/verdict.ts`.
 //!
 //! A model's later attempt is not always better than its first: it can trade
 //! one problem for three. So each time the files are judged (after a batch

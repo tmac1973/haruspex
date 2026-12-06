@@ -1,12 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
 	parseAssetGenerationConfig,
-	resolveSpecPath,
 	DEFAULT_TARGET_SIZE,
 	MAX_TARGET_SIZE,
 	MIN_TARGET_SIZE
 } from './config';
-import { DEFAULT_SPEC_PATH } from '#lib/assets/spec/paths.ts';
 
 const cfg = (json: string) => parseAssetGenerationConfig(json);
 
@@ -35,11 +33,6 @@ describe('defaults', () => {
 
 	it('behaves like no config when the JSON is malformed', () => {
 		expect(cfg('{ not json').run_mode).toBe('attended');
-	});
-
-	it('falls back to the conventional spec path', () => {
-		expect(resolveSpecPath(cfg('{}'))).toBe(DEFAULT_SPEC_PATH);
-		expect(resolveSpecPath(cfg('{"spec_path":"art/spec.json"}'))).toBe('art/spec.json');
 	});
 });
 

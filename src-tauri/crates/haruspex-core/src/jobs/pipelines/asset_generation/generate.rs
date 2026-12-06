@@ -1,5 +1,4 @@
-//! The generation loop: walk the spec, make each asset, write it out. Ports
-//! `src/lib/agent/jobs/types/asset-generation/generate.ts`.
+//! The generation loop: walk the spec, make each asset, write it out.
 //!
 //! Every entry is independent. One missing model or one prompt the backend
 //! refuses must not cost the other ninety-nine. So a failure is recorded

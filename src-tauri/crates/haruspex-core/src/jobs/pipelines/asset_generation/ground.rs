@@ -1,5 +1,4 @@
-//! The ground measured against the sprites that stand on it. Ports
-//! `src/lib/agent/jobs/types/asset-generation/ground.ts`.
+//! The ground measured against the sprites that stand on it.
 //!
 //! The anchor's colours are the sprites'. Ground drawn in them is ground the
 //! sprites vanish into: a dungeon run of near-black monsters got near-black

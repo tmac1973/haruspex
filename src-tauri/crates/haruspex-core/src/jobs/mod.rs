@@ -11,6 +11,6 @@ pub mod scheduler;
 pub mod specs;
 
 pub use output::JobRunOutput;
-pub use pipelines::{is_rust_owned_job_type, RUST_OWNED_JOB_TYPES, UNPORTED_JOB_TYPES};
+pub use pipelines::{is_rust_owned_job_type, RUST_OWNED_JOB_TYPES};
 pub use runner::{ActiveJobRun, JobRunner};
 pub use scheduler::{compute_next_due_at, JobScheduler};

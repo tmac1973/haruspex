@@ -14,8 +14,7 @@
 //! start picture has to be. One already done, whose key still matches, is
 //! kept: a rerun makes only what is missing or changed.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/keyframes.ts`. The stage
-//! reaches outside itself through [`KeyframeDeps`].
+//! The stage reaches outside itself through [`KeyframeDeps`].
 
 use std::collections::BTreeMap;
 

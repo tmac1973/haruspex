@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	checkoutFor,
 	gitHubRequestsConfigJson,
 	gitHubRequestsDefaults,
 	gitHubRequestsProblem,
@@ -57,10 +56,5 @@ describe('GitHub requests config', () => {
 		);
 		expect(problem({ dailyLimit: 0 })).toMatch(/daily limit/);
 		expect(problem({}, '/some/dir')).toBe('A GitHub requests job has no working directory.');
-	});
-
-	it('finds the checkout whatever the case', () => {
-		expect(checkoutFor(ok, 'TMAC/Haruspex')).toBe('/home/t/haruspex');
-		expect(checkoutFor(ok, 'other/repo')).toBeNull();
 	});
 });

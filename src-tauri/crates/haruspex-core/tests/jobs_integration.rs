@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use haruspex_core::db::{Database, JobInput, JobStepInput};
 use haruspex_core::events::CoreEvent;
-use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES, UNPORTED_JOB_TYPES};
+use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES};
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::tools::native::email::{EmailListingSummary, EmailService};
 use haruspex_core::tools::native::web::{WebFetchedPage, WebResearchService, WebSearchHit};
@@ -345,16 +345,13 @@ async fn news_digest_reads_feeds_through_the_web_service_and_shows_what_the_feed
 #[tokio::test]
 async fn the_runner_refuses_every_type_it_does_not_own() {
     let h = harness(vec![], 0).await;
-    for job_type in UNPORTED_JOB_TYPES {
-        let job_id = h.db.create_job(&job_input("Not here", job_type)).unwrap();
-        assert!(!h.runner.owns_job(job_id));
-        let err = h.runner.run_now(job_id, "manual").unwrap_err();
-        assert!(
-            err.contains("run in the Haruspex window"),
-            "{job_type}: {err}"
-        );
-        assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
-    }
+    let job_id =
+        h.db.create_job(&job_input("Not here", "no_such_type"))
+            .unwrap();
+    assert!(!h.runner.owns_job(job_id));
+    let err = h.runner.run_now(job_id, "manual").unwrap_err();
+    assert!(err.contains("no no_such_type job type"), "{err}");
+    assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
     for job_type in RUST_OWNED_JOB_TYPES {
         let job_id = h.db.create_job(&job_input("Here", job_type)).unwrap();
         assert!(h.runner.owns_job(job_id));

@@ -1,7 +1,5 @@
-//! The run's stages and the parts of each that run no turn. Ports the
-//! constants, messages and pure steps of
-//! `src/lib/agent/jobs/types/model-generation/pipeline.ts`, and the stage
-//! titles of `definition.ts`.
+//! The run's stages and the parts of each that run no turn: the constants,
+//! the messages, the pure steps, and the stage titles of `definition.ts`.
 //!
 //! Stages, whose indices never move: Spec, Create, Animate, Report, Hand
 //! off. The handoff goes last, so nothing before it renumbers.

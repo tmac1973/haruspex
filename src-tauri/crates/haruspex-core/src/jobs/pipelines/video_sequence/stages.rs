@@ -1,6 +1,5 @@
-//! The Video sequence run's stages, by step index. Ports
-//! `src/lib/agent/jobs/types/video-sequence/stages.ts` and the stage list of
-//! `definition.ts` (`SEQUENCE_STAGES`).
+//! The Video sequence run's stages, by step index, as the stage list of
+//! `definition.ts` (`SEQUENCE_STAGES`) names them.
 //!
 //! All ten are there from the start, so the stages that fill them in never
 //! move an index.

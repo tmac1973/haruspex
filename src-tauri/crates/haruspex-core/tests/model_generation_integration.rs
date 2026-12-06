@@ -2,9 +2,6 @@
 //! a scripted judge and a stand-in `check_3d`: the spec it reads or writes,
 //! the rounds a model is built in, the review, the clips, the report and the
 //! hand-off.
-//!
-//! The cases are those of the TypeScript runner in
-//! `src/lib/agent/jobs/types/model-generation/pipeline.ts`.
 
 mod common;
 

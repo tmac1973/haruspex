@@ -1,7 +1,7 @@
 //! Whether to act on one trigger comment. Pure: the pipeline gathers the
 //! facts and acts on the decision. The checks run in a fixed order, so a
 //! comment that fails several reports the first: a stranger's comment over
-//! the daily limit is `not_owner`, not `daily_limit`. The window's `triage.ts`.
+//! the daily limit is `not_owner`, not `daily_limit`.
 
 /// A comment edited more than this long after it was made is not acted on.
 pub const EDIT_GRACE_MS: i64 = 60 * 1000;

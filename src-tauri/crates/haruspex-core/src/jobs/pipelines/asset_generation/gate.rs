@@ -1,6 +1,5 @@
-//! The quality gate: nothing is accepted because it came back. Ports
-//! `src/lib/agent/jobs/types/asset-generation/gate.ts`, and the judge's turns
-//! from `pipeline.ts` (`judgeAsset`, `judgeTransition`, `judgeImage`).
+//! The quality gate: nothing is accepted because it came back, and the
+//! judge's turns.
 //!
 //! This phase exists because of a bug found the hard way elsewhere in this
 //! codebase: a stage that trusts its producer reports success for work that

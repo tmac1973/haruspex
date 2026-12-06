@@ -85,7 +85,7 @@ fn subtask_rules(lines: &mut Vec<String>, subtasks: bool) {
     );
 }
 
-/// Web rules for a stage that can still ask the user (`webResearch.ts`).
+/// Web rules for a stage that can still ask the user.
 fn interview_research_rules(lines: &mut Vec<String>, asked_in: &str) {
     add(
         lines,
@@ -117,7 +117,7 @@ fn interview_research_rules(lines: &mut Vec<String>, asked_in: &str) {
     );
 }
 
-/// Web rules for a stage whose decisions are all made (`webResearch.ts`).
+/// Web rules for a stage whose decisions are all made.
 fn write_research_rules(lines: &mut Vec<String>) {
     add(
         lines,

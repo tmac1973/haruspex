@@ -1,9 +1,7 @@
 //! A transition set drawn in the asset job: the 16 edge tiles where two of the
 //! spec's textures meet, or platform ground against air, drawn by code from
-//! those textures' recipes. Ports
-//! `src/lib/agent/jobs/types/asset-generation/transitions.ts`, the transition
-//! drawing of `pipeline.ts` (`drawTransitions`), and `transitionFiles` and
-//! `transitionMap` from `src/lib/assets/texture.ts`.
+//! those textures' recipes, with `transitionFiles` and `transitionMap` from
+//! `src/lib/assets/texture.ts`.
 //!
 //! Kept apart from `code_texture.rs` as that is from `generate.rs`: the steps
 //! rhyme, but a set has no recipe of its own. Only its edge settings are its

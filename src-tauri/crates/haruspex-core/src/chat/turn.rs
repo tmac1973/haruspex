@@ -39,8 +39,7 @@ use crate::tools::{
 /// (`DEEP_RESEARCH_MIN_ITERATIONS` in the window).
 const DEEP_RESEARCH_MIN_STEPS: u32 = 25;
 
-/// What a Deep Research turn is told, as `injectMessageHints` in
-/// `src/lib/agent/systemPrompt.ts` tells the TypeScript loop's.
+/// What a Deep Research turn is told, added to the latest user message.
 const DEEP_RESEARCH_HINT: &str =
     "Research this thoroughly. Perform multiple searches from different angles. \
 Read at least 4-6 sources before answering. Include diverse viewpoints. \
@@ -685,9 +684,6 @@ impl ChatTurnService {
         Ok(summary_text)
     }
 
-    /// Execute a one-shot non-persisted turn via `HaruspexCore` (replaces TS
-    /// `runEphemeralTurn` for Home draft reply, memory tidy/dedupe, and Code
-    /// session title generation).
     /// Stop the one-shot turn started with `request_id`. False when none is
     /// running under that id.
     pub fn cancel_ephemeral(&self, request_id: &str) -> bool {
@@ -700,6 +696,9 @@ impl ChatTurnService {
         }
     }
 
+    /// Run a one-shot turn that nothing saves: Home's draft reply, memory
+    /// tidy, Code session titles and the like. A `request_id` lets
+    /// [`Self::cancel_ephemeral`] stop it.
     pub async fn run_ephemeral(
         &self,
         req: CoreEphemeralTurnRequest,
@@ -763,9 +762,8 @@ impl ChatTurnService {
     }
 }
 
-/// Add `text` to the end of the latest user message, as the window's
-/// `injectMessageHints` did. Only the copy sent to the model: the stored
-/// message stays what the user wrote.
+/// Add `text` to the end of the latest user message. Only the copy sent to
+/// the model: the stored message stays what the user wrote.
 fn append_to_latest_user_message(messages: &mut [ChatMessage], text: &str) {
     if text.is_empty() {
         return;

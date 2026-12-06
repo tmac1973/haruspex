@@ -1,4 +1,4 @@
-//! A planning skill in a guided planning run (the window's `planningSkill.ts`):
+//! A planning skill in a guided planning run:
 //! one skill the user picked in the editor, whose `## Questions` the overview
 //! interview covers and whose `## Plan requirements` the outline and the
 //! verifier hold the plan to.

@@ -3,9 +3,8 @@
 //! never reaches a chat. The stage waits for it, cancels it when the run is
 //! stopped, and takes its notice when it ends.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/render.ts`. What the
-//! waiting reaches outside itself for is [`RenderDeps`]; [`IoRender`] is it
-//! over the app's commands.
+//! What the waiting reaches outside itself for is [`RenderDeps`];
+//! [`IoRender`] is it over the app's commands.
 
 use std::time::Duration;
 

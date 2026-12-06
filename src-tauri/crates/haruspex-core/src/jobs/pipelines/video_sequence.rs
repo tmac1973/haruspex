@@ -1,6 +1,5 @@
-//! `video_sequence`: from a brief to one rendered video. Ports
-//! `src/lib/agent/jobs/types/video-sequence/pipeline.ts`
-//! (`runVideoSequencePipeline`); the stages are the modules below.
+//! `video_sequence`: from a brief to one rendered video. The stages are the
+//! modules below.
 //!
 //! Ten stages, whose indices never move ([`stages`]): Interview, Spec,
 //! Speech, Keyframes, Generate, Check, Sound, Assemble, Render, Report.
@@ -16,8 +15,8 @@
 //! 4. The stages that make the video, each in its own module.
 //!
 //! An Attended run is one a person started by hand with Attended set; a
-//! scheduled or chained run asks nobody. The run stores no result, as in
-//! the window: the video, the project and the report are the files.
+//! scheduled or chained run asks nobody. The run stores no result: the
+//! video, the project and the report are the files.
 
 pub mod assemble;
 pub mod check;
@@ -267,7 +266,7 @@ impl Run<'_> {
         turn.extra_tools = vec![submit_sequence_spec_tool()];
         turn.force_final_tool = Some(SUBMIT_SEQUENCE_SPEC_TOOL.into());
         let res = self.turn(turn).await?;
-        // The last call wins, as the window's capture keeps the last.
+        // The last call wins.
         Ok(
             crate::jobs::pipelines::asset_generation::deps::tool_call_args(
                 &res,

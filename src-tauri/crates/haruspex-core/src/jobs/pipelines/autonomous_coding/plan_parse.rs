@@ -1,6 +1,5 @@
 //! A guided-planning plan folder read straight into the loop's checklist,
-//! with no model turn, and the command a decisions file records. Mirrors
-//! `planParse.ts`.
+//! with no model turn, and the command a decisions file records.
 
 use std::sync::OnceLock;
 
@@ -8,7 +7,7 @@ use regex::Regex;
 
 use super::loop_state::{LoopPlan, PhaseInfo, PhaseVerify, TaskItem, TaskStatus};
 
-/// A file of the plan folder, as the pipeline read it.
+/// A file of the plan folder, as the run read it.
 #[derive(Clone, Debug)]
 pub struct PlanFile {
     pub name: String,

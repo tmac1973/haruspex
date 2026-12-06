@@ -3,9 +3,10 @@
  * on.
  *
  * A chained job is born and started in the same breath, with no window in
- * which to edit it, so its model is decided here. By default every stage
- * inherits the planning job's model. A stage override lets a chain plan with a
- * strong model and code with a fast one.
+ * which to edit it, so its model is chosen in the planning job's config. By
+ * default every stage inherits the planning job's model. A stage override lets
+ * a chain plan with a strong model and code with a fast one. Core's runner
+ * applies them.
  */
 
 import { nonEmptyOrNull } from '#lib/utils/coerce.ts';
@@ -52,17 +53,6 @@ export function modelColumnsOf(job: ModelColumns): ModelColumns {
 		model_remote_vision_supported: job.model_remote_vision_supported,
 		model_advanced: job.model_advanced
 	};
-}
-
-/**
- * The model a stage runs on: the override's columns when there is one, the
- * creating job's otherwise. Whole, never merged field by field: a model id
- * from one server paired with another server's URL is a run that fails at its
- * first call. A key held by id is copied as the id; it is resolved at request
- * time, never written out here.
- */
-export function stageModelColumns(job: ModelColumns, override: ChainModel | null): ModelColumns {
-	return modelColumnsOf(override ?? job);
 }
 
 /**
@@ -118,9 +108,4 @@ export function parseModelColumns(raw: unknown): ModelColumns | null {
 		model_remote_vision_supported: typeof vision === 'boolean' ? vision : null,
 		model_advanced: nonEmptyOrNull(r.model_advanced)
 	};
-}
-
-/** How a stage's model reads in a handoff message. */
-export function describeStageModel(cols: ModelColumns): string {
-	return cols.model_remote_model_id ?? 'the Settings model';
 }

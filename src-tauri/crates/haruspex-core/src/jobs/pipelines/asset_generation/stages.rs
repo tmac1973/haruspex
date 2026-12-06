@@ -1,13 +1,11 @@
-//! The pure parts of the run's stages. Ports the helpers of
-//! `src/lib/agent/jobs/types/asset-generation/pipeline.ts`: the stage
-//! indices, reading a spec someone wrote, deriving one from a description,
-//! the licensing lookup, and every stage's output line.
+//! The pure parts of the run's stages: the stage indices, reading a spec
+//! someone wrote, deriving one from a description, the licensing lookup, and
+//! every stage's output line.
 //!
 //! `run` reads files, asks the model and draws. What it decides, and what it
 //! says about it, is here, so both can be tested without a model or a disk.
-//! Where the TypeScript asks the window for something (the drawing model, the
-//! image catalogue, the default profile), the caller passes it in, as
-//! `native_edge` does.
+//! What comes from the host (the drawing model, the image catalogue, the
+//! default profile), the caller passes in, as `native_edge` does.
 
 use crate::image_ops::profile::NormalizeProfile;
 use crate::job_images::DrawingModel;

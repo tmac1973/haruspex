@@ -1,9 +1,7 @@
-//! `camera_digest` in the Rust runner, held to what
-//! `src/lib/agent/jobs/types/camera-digest/pipeline.ts` does: only cameras set
-//! to Allow, only for the local model or a server trusted in Settings →
-//! Cameras, flagged entries first and dismissed ones not flagged, `camera_log`
-//! under the same gate, the stored `{ summary, highlights }` result, and the
-//! email of the result.
+//! `camera_digest` in the Rust runner: only cameras set to Allow, only for
+//! the local model or a server trusted in Settings → Cameras, flagged entries
+//! first and dismissed ones not flagged, `camera_log` under the same gate,
+//! the stored `{ summary, highlights }` result, and the email of the result.
 
 mod common;
 

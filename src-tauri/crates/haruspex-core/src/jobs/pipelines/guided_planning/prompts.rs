@@ -1,11 +1,9 @@
 //! The system prompts of guided planning's turns, and its outline tool.
 //!
-//! The long ones are the files in `prompts/`, which are the output of the
-//! prompt functions in `src/lib/agent/jobs/types/guided-planning/pipeline.ts`
-//! with `{{NAME}}` where an argument went. Two places differ from the
-//! TypeScript text, because the tools here differ: `ask_user_question` takes
-//! its options as strings and its several-answers flag is `multi_select`, and
-//! `fs_write_text` has no `overwrite` argument.
+//! The long ones are the files in `prompts/`, with `{{NAME}}` where an
+//! argument goes. They describe the tools as core offers them:
+//! `ask_user_question` takes its options as strings and its several-answers
+//! flag is `multi_select`, and `fs_write_text` has no `overwrite` argument.
 
 use serde_json::json;
 
@@ -14,7 +12,7 @@ use crate::tools::ToolDefinition;
 use super::skill::{interview_section, outline_requirements_section, PlanningSkill};
 
 /// The tool an outline turn must end with. It is not in the registry: the
-/// agent loop records the call and the pipeline reads its arguments.
+/// agent loop records the call and the run reads its arguments.
 pub const SUBMIT_PLAN_OUTLINE_TOOL: &str = "submit_plan_outline";
 
 const OVERVIEW: &str = include_str!("prompts/overview.txt");

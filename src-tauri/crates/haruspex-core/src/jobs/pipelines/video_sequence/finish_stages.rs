@@ -3,9 +3,9 @@
 //! behind the pure parts in `sound.rs`, `assemble.rs`, `render.rs` and
 //! `report.rs`.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/finishStages.ts`. Music on
-//! an ace-server is the window's alone (`MusicPlace::NeedsWindow`), so a
-//! spec with music fails the Sound stage there instead of leaving it out.
+//! Music on an ace-server is the window's alone (`MusicPlace::NeedsWindow`),
+//! so a spec with music fails the Sound stage there instead of leaving it
+//! out.
 
 use std::collections::BTreeMap;
 

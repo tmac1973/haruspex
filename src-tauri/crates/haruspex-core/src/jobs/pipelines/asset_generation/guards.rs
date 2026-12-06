@@ -1,5 +1,5 @@
 //! The small judgements both generation paths make about a path or an
-//! error. Ports `src/lib/agent/jobs/types/asset-generation/guards.ts`.
+//! error.
 //!
 //! Shared by the single-image loop and the sheet loop, so the two cannot
 //! disagree about what is worth a retry or what leaves the working folder.

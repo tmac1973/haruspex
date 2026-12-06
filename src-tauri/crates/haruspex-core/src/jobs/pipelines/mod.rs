@@ -1,10 +1,5 @@
-//! Job pipelines that run in `haruspex-core`, with no WebView.
-//!
-//! Only the types in [`RUST_OWNED_JOB_TYPES`] run here in the app: their Rust
-//! pipeline does what the TypeScript one did. Every other type runs in the
-//! desktop window's TypeScript runner (`src/lib/agent/jobs/`). The modules in
-//! [`UNPORTED_JOB_TYPES`] are ports in progress (#1541): they are reachable
-//! only from tests that opt in with `JobRunner::set_allow_unported`.
+//! Job pipelines that run in `haruspex-core`, with no WebView: one per type
+//! in [`RUST_OWNED_JOB_TYPES`], which is every job type there is.
 
 pub mod asset_generation;
 pub mod audit;
@@ -43,9 +38,9 @@ use crate::time_util::now_ms;
 use crate::tools::native::job_scope::JobTurnScope;
 use crate::tools::{InteractionDelegate, ToolDefinition, ToolExecContext, ToolModeProfile};
 
-/// The job types the Rust runner owns. `src/lib/agent/jobs/rustBridge.ts`
+/// The job types the Rust runner runs. `src/lib/agent/jobs/rustBridge.ts`
 /// holds the same list, and `scripts/check-constants.mjs` fails when the two
-/// differ. Add a type here only when its pipeline matches the TypeScript one.
+/// differ.
 pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "research",
     "email_digest",
@@ -61,10 +56,6 @@ pub const RUST_OWNED_JOB_TYPES: &[&str] = &[
     "model_generation",
     "video_sequence",
 ];
-
-/// Types with a Rust pipeline in this tree that is not at parity (#1541).
-/// The desktop window's TypeScript runner runs them. None are left.
-pub const UNPORTED_JOB_TYPES: &[&str] = &[];
 
 pub fn is_rust_owned_job_type(job_type: &str) -> bool {
     RUST_OWNED_JOB_TYPES.contains(&job_type)
@@ -169,14 +160,12 @@ pub struct TurnSpec<'a> {
     /// request's worktree).
     pub workdir: Option<PathBuf>,
     /// The only folder (or file) the turn may write, relative to its working
-    /// folder: a write anywhere else is refused (`writeRoot` in the window's
-    /// job turns, `JobTurnScope::write_refusal`). The turn's commands then
+    /// folder: a write anywhere else is refused (`JobTurnScope::write_refusal`). The turn's commands then
     /// run by a job's rules too, unattended (`JobTurnScope::run_command`).
     pub write_root: Option<String>,
     /// The model the turn runs on instead of the job's (a stage's own model,
     /// `chain_model::stage_model`). Only the backend changes: the job's
-    /// reasoning and sampling choices still hold, as in the window's
-    /// `runJobTurn({ model })`.
+    /// reasoning and sampling choices still hold.
     pub model: Option<ModelColumns>,
     /// Ends the turn after a tool batch when it says so (`endTurnWhen`).
     pub end_turn_when: Option<EndTurnWhen>,
@@ -578,7 +567,6 @@ pub struct ReasoningPolicy {
 
 /// Resolve a job's `model_advanced` JSON against Settings → Inference: the
 /// job's own choice where it made one, the global setting where it inherits.
-/// Mirrors `jobTurnPolicy` and `runEnvironment` in `runner.svelte.ts`.
 pub fn reasoning_policy(
     model_advanced: Option<&str>,
     inference: Option<&Value>,
@@ -758,13 +746,6 @@ pub async fn dispatch_pipeline(ctx: &PipelineContext) -> Result<PipelineOutcome,
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn owned_and_unported_types_do_not_overlap() {
-        for t in RUST_OWNED_JOB_TYPES {
-            assert!(!UNPORTED_JOB_TYPES.contains(t), "{t} is in both lists");
-        }
-    }
 
     #[test]
     fn a_job_that_inherits_takes_the_inference_settings() {

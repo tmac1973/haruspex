@@ -1,11 +1,9 @@
 //! The job scheduler inside `haruspex-core`: every 30 seconds it hands the
-//! due jobs the Rust runner owns to [`JobRunner`]. Jobs of every other type
-//! are left for the desktop window's scheduler (`scheduler.svelte.ts`), which
-//! skips the ones handled here, so no job is started twice.
+//! due jobs to [`JobRunner`].
 //!
-//! The schedule arithmetic and the two pauses mirror `computeNextDueAt` in
-//! `src/lib/stores/jobs.svelte.ts` and `pausedByLean` / `pausedWithHome` on
-//! the TypeScript side; keep them in step.
+//! The window shows the next due time and the lean-mode pause with its own
+//! copies, `computeNextDueAt` in `src/lib/stores/jobs.svelte.ts` and
+//! `pausedByLean` in `src/lib/agent/jobs/types/lean.ts`; keep them in step.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -226,7 +224,7 @@ impl JobScheduler {
         };
         let mut queued = 0;
         for job in due {
-            // The desktop window's scheduler runs every other type.
+            // A type this build doesn't know (a newer one, say).
             if !self.runner.runs_job_type(&job.job_type) {
                 continue;
             }

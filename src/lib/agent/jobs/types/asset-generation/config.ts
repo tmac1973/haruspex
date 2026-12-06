@@ -1,7 +1,6 @@
 /** Asset-generation `type_config` JSON shape. */
 
 import { parseModelColumns, type ModelColumns } from '#lib/agent/jobs/chainModel.ts';
-import { DEFAULT_SPEC_PATH } from '#lib/assets/spec/paths.ts';
 import { clampInt } from '#lib/utils/clampInt.ts';
 import { configRecord } from '#lib/agent/jobs/configRecord.ts';
 
@@ -18,8 +17,6 @@ export const RUN_MODE_LABELS: Record<AssetRunMode, string> = {
 export const DEFAULT_MAX_ATTEMPTS = 3;
 export const DEFAULT_ANCHOR_ATTEMPTS = 5;
 export const DEFAULT_CONCURRENCY = 1;
-/** On by default, but it only runs when the job's model can actually see. */
-export const DEFAULT_VISION_JUDGE = true;
 /**
  * 64, not 32. Measured on Ming-Image sheets (phase 17): items survive 32 px,
  * but characters, vehicles and buildings turn to mush; 64 holds up for
@@ -31,8 +28,6 @@ export const DEFAULT_TEXTURE_VARIANTS = 4;
 export const MAX_TEXTURE_VARIANTS = 8;
 export const MIN_TARGET_SIZE = 8;
 export const MAX_TARGET_SIZE = 512;
-/** Mirrors the Rust clamp; the anchor sheet obeys it too. */
-export const MAX_GENERATION_EDGE = 1024;
 
 export interface AssetGenerationConfig {
 	/** The spec file, relative to working_dir. null = the default path. */
@@ -155,9 +150,4 @@ export function parseAssetGenerationConfig(json: string | null): AssetGeneration
 				? raw.chain_next_job_id
 				: null
 	};
-}
-
-/** The spec path a run will use. */
-export function resolveSpecPath(cfg: AssetGenerationConfig): string {
-	return cfg.spec_path ?? DEFAULT_SPEC_PATH;
 }

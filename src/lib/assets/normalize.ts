@@ -17,20 +17,8 @@ import type { NormalizeResult } from '#lib/ipc/gen/NormalizeResult.ts';
 import type { AssetKind } from '#lib/ipc/gen/AssetKind.ts';
 import type { CheckReport } from '#lib/ipc/gen/CheckReport.ts';
 import type { ImageStats } from '#lib/ipc/gen/ImageStats.ts';
-import type { PaletteSpread } from '#lib/ipc/gen/PaletteSpread.ts';
-import type { SheetPiece } from '#lib/ipc/gen/SheetPiece.ts';
-import type { SplitResult } from '#lib/ipc/gen/SplitResult.ts';
 
-export type {
-	NormalizeProfile,
-	NormalizeResult,
-	AssetKind,
-	CheckReport,
-	ImageStats,
-	PaletteSpread,
-	SheetPiece,
-	SplitResult
-};
+export type { NormalizeProfile, NormalizeResult, AssetKind, CheckReport, ImageStats };
 
 /** Key, crop, downscale, quantize and outline one image. */
 export function normalizeImage(
@@ -79,17 +67,7 @@ export function contactSheet(images: Uint8Array[], cell: number): Promise<Uint8A
 	}).then((b) => new Uint8Array(b));
 }
 
-/**
- * Whether a palette is spread out enough to be worth imposing on a set.
- *
- * The anchor's palette governs every asset, so one that has collapsed onto a
- * single hue does not make a set cohere — it makes every asset that colour.
- */
-export function paletteSpread(palette: number[]): Promise<PaletteSpread> {
-	return invoke<PaletteSpread>('image_palette_spread', { palette });
-}
-
-/** The shared palette, from the style anchor. */
+/** The main colours of an image, `count` of them. */
 export function extractPalette(
 	bytes: Uint8Array,
 	count: number,
@@ -113,30 +91,4 @@ export function effectiveProfile(
 	kind: AssetKind
 ): Promise<NormalizeProfile> {
 	return invoke<NormalizeProfile>('image_effective_profile', { profile, kind });
-}
-
-/**
- * Cut a generated sheet into its sprites, in reading order.
- *
- * Reports what is there, never what was asked for: two sprites drawn touching
- * come back as one piece, and a missing one as one piece fewer. The caller
- * knows how many subjects it asked for and where, and judges the cut. A sheet
- * that came back opaque is keyed by its border colour when `background` is
- * given, and `keyed` says so.
- */
-export function splitSheet(
-	bytes: Uint8Array,
-	opts: {
-		alphaThreshold?: number;
-		background?: NormalizeProfile['background'];
-		/** Also extract the cut sheet's palette, this many colours. */
-		paletteSize?: number;
-	} = {}
-): Promise<SplitResult> {
-	return invoke<SplitResult>('image_split_sheet', {
-		bytes: Array.from(bytes),
-		alphaThreshold: opts.alphaThreshold ?? null,
-		background: opts.background ?? null,
-		paletteSize: opts.paletteSize ?? null
-	});
 }

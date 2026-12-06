@@ -239,7 +239,7 @@ pub fn run() {
             let core_redactor = haruspex_core::secrets::SecretRedactor::new();
             secrets::attach_core_redactor(core_redactor.clone());
             let core_keep_awake = std::sync::Arc::new(power::OsKeepAwakeGuard::new(
-                std::sync::Arc::new(PowerInhibitor::new()),
+                app.state::<std::sync::Arc<PowerInhibitor>>().inner().clone(),
             ));
             // Sandboxed Python works in the cache folder, apart from the app's
             // data, so the sandbox can hide the data from it.
@@ -740,7 +740,7 @@ pub fn run() {
         .manage(code_tools::folders::CodeFolders::default())
         // Holds off OS idle-sleep while a job run is in flight. Idle until
         // the runner asks; see power.rs.
-        .manage(PowerInhibitor::new())
+        .manage(std::sync::Arc::new(PowerInhibitor::new()))
         .invoke_handler(tauri::generate_handler![
             settings_commands::settings_load_all,
             settings_commands::settings_get_section,
@@ -1353,8 +1353,6 @@ pub fn run() {
             shell::shell_list_shells,
             clipboard::clipboard_read_text,
             clipboard::clipboard_read_primary,
-            power::power_inhibit_acquire,
-            power::power_inhibit_release,
             integrations::mcp::commands::mcp_start_server,
             integrations::mcp::commands::mcp_stop_server,
             integrations::mcp::commands::mcp_server_status,
@@ -1437,7 +1435,7 @@ pub fn run() {
                 let browser = app.state::<proxy::BrowserSessionHandle>();
                 // Let the machine sleep again if a run was still holding the
                 // inhibit when the window closed.
-                app.state::<PowerInhibitor>().shutdown();
+                app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();
                 // A render's melt is kill_on_drop, but managed state need not
                 // drop at exit.
                 app.state::<tasks::BackgroundTasks>().cancel_all();

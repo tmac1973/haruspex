@@ -2,16 +2,13 @@
 //! as opposed to the ones the model writes through its tools. Paths here are
 //! relative to the episode folder.
 //!
-//! Ports `src/lib/agent/jobs/types/video-sequence/files.ts` and the parts of
-//! `src/lib/agent/jobs/workdirFiles.ts` it uses. Reads are whole files: the
-//! runner read-modify-writes some of these, and a cut read written back would
-//! drop the tail. A file that can't be read is `None`, as is everything when
-//! the job has no working folder. Every write replaces what is there; a
-//! write with no working folder fails.
+//! Reads are whole files: the runner read-modify-writes some of these, and a
+//! cut read written back would drop the tail. A file that can't be read is
+//! `None`, as is everything when the job has no working folder. Every write
+//! replaces what is there; a write with no working folder fails.
 //!
-//! The window notes each write as the run's (`trackWrite`), so its files
-//! show as made by the job. Core keeps no such record for a job's own files,
-//! as the asset and 3D model jobs don't.
+//! Core keeps no record of which job wrote these files, as the asset and 3D
+//! model jobs keep none for theirs.
 
 use std::path::{Path, PathBuf};
 

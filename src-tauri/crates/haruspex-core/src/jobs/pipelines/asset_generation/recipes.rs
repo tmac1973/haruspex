@@ -1,7 +1,6 @@
 //! The recipe stage: the model writes how each texture is drawn, and code
-//! draws it. Ports `src/lib/agent/jobs/types/asset-generation/recipes.ts`,
-//! the recipe turn of `pipeline.ts` (`recipeDeps`), and `seedOf` and
-//! `variantPaths` from `src/lib/assets/texture.ts`.
+//! draws it, with the recipe turn, and `seedOf` and `variantPaths` from
+//! `src/lib/assets/texture.ts`.
 //!
 //! Recipes are asked for together, in one turn, so a set of floors and walls
 //! is designed as a set. Each is checked by Rust before anything is drawn

@@ -7,11 +7,6 @@
 import type { NewCard } from '#lib/notebooks/api.ts';
 import type { Column } from '#lib/notebooks/columns.ts';
 import type { AuditVerdict, FindingSeverity } from '#lib/agent/tools/audit.ts';
-import {
-	bestDetail,
-	formatLocation,
-	type VerifiedCluster
-} from '#lib/agent/jobs/types/audit/auditReport.ts';
 
 /** One finding as the run stores it: a cluster without its members. */
 export interface AuditResultFinding {
@@ -37,28 +32,10 @@ const SEVERITIES: FindingSeverity[] = ['high', 'medium', 'low', 'trivial'];
 const SEVERITY_RANK: Record<string, number> = { high: 3, medium: 2, low: 1, trivial: 0 };
 /**
  * The Triage column's values. "Not found" is set by a notebook kept up to
- * date (notebookMerge.ts) on an open finding a later run didn't find.
+ * date (core's runner) on an open finding a later run didn't find.
  */
 export const TRIAGE = ['Open', 'Fixing', 'Fixed', "Won't fix", 'Not found'];
 export const TRIAGE_OPEN = TRIAGE[0];
-export const TRIAGE_NOT_FOUND = 'Not found';
-
-/** The run's result from its verified clusters. */
-export function auditRunResult(clusters: VerifiedCluster[], numRuns: number): AuditRunResult {
-	return {
-		numRuns,
-		findings: clusters.map((c) => ({
-			title: c.title,
-			location: c.location?.trim() || formatLocation(c),
-			severity: c.severity,
-			category: c.category,
-			consensus: c.consensus,
-			verdict: c.verdict,
-			evidence: c.evidence,
-			detail: bestDetail(c)
-		}))
-	};
-}
 
 /** A stored result, or null when it isn't an audit's. */
 export function readAuditResult(value: unknown): AuditRunResult | null {

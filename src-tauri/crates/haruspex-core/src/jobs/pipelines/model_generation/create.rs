@@ -1,5 +1,4 @@
-//! The creation stage's decisions. Ports the parts of
-//! `src/lib/agent/jobs/types/model-generation/create.ts` that run no turn.
+//! The creation stage's decisions: the parts of the stage that run no turn.
 //!
 //! The stage builds every spec entry on the creation model, one at a time in
 //! spec order: the model writes `<id>.js` and checks it with `check_3d`,

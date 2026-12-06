@@ -1,8 +1,6 @@
 //! Research by email in `haruspex-core`, end to end against a scripted model
 //! and a scripted mailbox: what it claims, what it leaves alone, what it
 //! sends, and how a run cut off anywhere is picked up by the next.
-//!
-//! The cases are those of `src/lib/agent/jobs/types/email-research/pipeline.test.ts`.
 
 mod common;
 

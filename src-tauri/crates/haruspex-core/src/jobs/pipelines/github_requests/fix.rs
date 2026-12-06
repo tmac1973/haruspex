@@ -1,6 +1,5 @@
-//! `/haruspex fix`, after the claim (the window's `fix.ts` and `fixJob.ts`).
-//! Each stage is a row state, so a run cut off anywhere picks up at that
-//! stage.
+//! `/haruspex fix`, after the claim. Each stage is a row state, so a run cut
+//! off anywhere picks up at that stage.
 //!
 //! - `planning_fix`: a worktree on the request's branch, and a read-only turn
 //!   that writes a one-phase plan with a Checks block into it.

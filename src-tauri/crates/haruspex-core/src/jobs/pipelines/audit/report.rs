@@ -3,9 +3,6 @@
 //! Only a `confirmed` finding reaches "Verified findings". The refuted and
 //! uncertain ones are listed apart, so the reader sees what was filtered out
 //! and why.
-//!
-//! The Rust side of `auditReport.ts` and of `auditRunResult` in
-//! `notebookCards.ts` (`src/lib/agent/jobs/types/audit/`).
 
 use serde_json::{json, Value};
 

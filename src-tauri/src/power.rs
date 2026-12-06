@@ -1,12 +1,11 @@
 //! Keeps the machine awake while a job run is in flight.
 //!
-//! The job scheduler and runner are frontend code (`src/lib/agent/jobs/`) —
-//! a 30 s `setInterval` ticker plus JS-driven pipelines. An OS suspend
-//! therefore doesn't merely pause inference, it stalls the whole run loop,
-//! and because the process never dies the run isn't even swept into
-//! `interrupted` by `recover_orphan_runs` on resume: it just sits at
-//! `running` forever. So an unattended overnight job needs the machine held
-//! awake for the duration.
+//! Core's job runner (`haruspex_core::jobs`) holds this through
+//! [`OsKeepAwakeGuard`], the app's `KeepAwakeGuard`. An OS suspend stalls a
+//! run partway, and because the process never dies the run isn't swept into
+//! `interrupted` by `recover_orphan_runs` on resume: it can sit at `running`
+//! long after its model calls have failed. So an unattended overnight job
+//! needs the machine held awake for the duration.
 //!
 //! `keepawake` maps to systemd-logind `Inhibit` on Linux,
 //! `IOPMAssertionCreateWithName` on macOS and `SetThreadExecutionState` on
@@ -35,7 +34,6 @@ use crate::sync_util::LockExt;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread::JoinHandle;
-use tauri::State;
 use tokio::sync::oneshot;
 
 /// Reason string shown by `systemd-inhibit --list` / `powercfg /requests`.
@@ -136,26 +134,6 @@ impl PowerInhibitor {
     pub fn shutdown(&self) {
         *self.worker.lock_or_recover() = None;
     }
-}
-
-/// Ask the OS to keep the machine awake. Idempotent: a second call while the
-/// inhibit is held is a no-op that reports success.
-#[tauri::command]
-pub async fn power_inhibit_acquire(state: State<'_, PowerInhibitor>) -> Result<(), String> {
-    let (tx, rx) = oneshot::channel();
-    // The lock is taken and released inside send(); nothing is held across
-    // the await (a std MutexGuard is not Send).
-    state.send(Cmd::Acquire(tx))?;
-    rx.await
-        .map_err(|_| "the power inhibitor thread stopped".to_string())?
-}
-
-/// Let the machine sleep again. Idempotent, and safe to call when no inhibit
-/// is held — the frontend uses that at startup to clear an inhibit stranded
-/// by a webview reload, which the Rust process outlives.
-#[tauri::command]
-pub async fn power_inhibit_release(state: State<'_, PowerInhibitor>) -> Result<(), String> {
-    state.send(Cmd::Release)
 }
 
 /// [`haruspex_core::keep_awake::KeepAwakeGuard`] adapter backed by a shared [`PowerInhibitor`].

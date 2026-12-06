@@ -5,7 +5,6 @@ import {
 	DEFAULT_VERIFY_INSTRUCTIONS
 } from '#lib/agent/jobs/types/audit/auditPipeline.ts';
 import { auditNotebookCards } from '#lib/agent/jobs/types/audit/notebookCards.ts';
-import { auditNotebookUpdate } from '#lib/agent/jobs/types/audit/notebookMerge.ts';
 import Editor from '#lib/agent/jobs/types/audit/Editor.svelte';
 import { NOTEBOOK_OUTPUT_MODES, type NotebookOutputMode } from '#lib/agent/jobs/notebookOutput.ts';
 
@@ -107,6 +106,5 @@ export const auditJobType: JobTypeDefinition = {
 			.slice(0, 1)
 			.map((s) => ({ prompt: s.prompt.trim(), deep_research: false }))
 			.filter((s) => s.prompt.length > 0),
-	notebookCards: auditNotebookCards,
-	notebookUpdate: auditNotebookUpdate
+	notebookCards: auditNotebookCards
 };

@@ -6,7 +6,6 @@ import {
 	type ChainModel,
 	type ModelColumns
 } from '#lib/agent/jobs/chainModel.ts';
-import { DEFAULT_MODELS_SPEC_PATH } from '#lib/models3d/spec/paths.ts';
 import { clampInt } from '#lib/utils/clampInt.ts';
 import { configRecord } from '#lib/agent/jobs/configRecord.ts';
 
@@ -106,9 +105,4 @@ export function parseModelGenerationConfig(json: string | null): ModelGeneration
 		chain_base_name: text(raw.chain_base_name),
 		chain_coding_model: parseModelColumns(raw.chain_coding_model)
 	};
-}
-
-/** The spec path a run will use. */
-export function resolveModelsSpecPath(cfg: ModelGenerationConfig): string {
-	return cfg.spec_path ?? DEFAULT_MODELS_SPEC_PATH;
 }

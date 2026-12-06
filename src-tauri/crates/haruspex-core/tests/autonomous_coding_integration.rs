@@ -1,11 +1,10 @@
 //! `autonomous_coding`, run through the job runner against a model that
 //! plays a script for each kind of turn, a real folder and a real git.
 //!
-//! Each test mirrors one in `pipeline.stages.test.ts`, `pipeline.loop.test.ts`
-//! or `pipeline.confined.test.ts`. Every assertion is on what the run left:
-//! its steps, the TODO and PROGRESS files, the commits, and the commands the
-//! runner ran. The verification command is played by the command host, which
-//! gives it the exit codes the test names.
+//! Every assertion is on what the run left: its steps, the TODO and PROGRESS
+//! files, the commits, and the commands the runner ran. The verification
+//! command is played by the command host, which gives it the exit codes the
+//! test names.
 
 #![cfg(unix)]
 

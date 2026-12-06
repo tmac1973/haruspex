@@ -1,7 +1,5 @@
 //! `model_generation`: the 3D models a project needs, built in code and
-//! judged in code. Ports `src/lib/agent/jobs/types/model-generation/`
-//! (`pipeline.ts`, with the stage turns of `create.ts`, `animate.ts` and
-//! `review.ts`). The core runs this job type, with or without the window.
+//! judged in code. The core runs this job type, with or without the window.
 //!
 //! Five stages, whose indices never move ([`stages::SPEC`] and on):
 //! 1. Spec: read the spec someone wrote, or derive one from the description
@@ -15,8 +13,7 @@
 //! 4. Report: `REPORT-models.md` beside the spec.
 //! 5. Hand off: start the coding run this run was chained ahead of.
 //!
-//! The run stores no result, as in the window: the models and the report are
-//! the files.
+//! The run stores no result: the models and the report are the files.
 
 pub mod animate;
 pub mod attempts;
@@ -213,7 +210,7 @@ impl Run<'_> {
             turn.extra_tools = vec![recall_result_definition(), submit_model_spec_tool()];
             turn.force_final_tool = Some(SUBMIT_MODEL_SPEC_TOOL.into());
             let res = self.turn(turn).await?;
-            // The last call wins, as the window's capture keeps the last.
+            // The last call wins.
             let calls = tool_call_args(&res, SUBMIT_MODEL_SPEC_TOOL);
             let Some(args) = calls.last() else {
                 problems = vec![NOT_SUBMITTED.into()];

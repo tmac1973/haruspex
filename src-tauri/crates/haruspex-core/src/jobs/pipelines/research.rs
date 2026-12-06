@@ -1,8 +1,6 @@
 //! `research`: walk the job's steps in order, each a fresh conversation with
 //! the previous step's output put ahead of its prompt. The first failure
 //! halts the run; the steps after it stay `pending`.
-//!
-//! The Rust side of `src/lib/agent/jobs/types/research/pipeline.ts`.
 
 use crate::jobs::pipelines::{
     step_stats_from_turn, PipelineContext, PipelineOutcome, TurnSpec, DEFAULT_TURN_ITERATIONS,

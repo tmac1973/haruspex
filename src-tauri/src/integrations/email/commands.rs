@@ -199,9 +199,8 @@ pub async fn email_request_scan(
 }
 
 /// Research by email: watch exactly these jobs' inboxes, starting, stopping
-/// or restarting watchers to match. A watcher emits `email://watch-hit` when
-/// a request candidate arrives, and `email://watch-status` as its state
-/// changes.
+/// or restarting watchers to match. A watcher starts its job when a request
+/// candidate arrives, and emits `email://watch-status` as its state changes.
 #[tauri::command]
 pub fn email_watch_set(
     app: tauri::AppHandle,

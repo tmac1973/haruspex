@@ -81,8 +81,6 @@ pub struct LintDiagnostic {
 /// blocking on them only duplicates what Python already reports. Style/format
 /// nits (e.g. F541 f-string-without-placeholders) are excluded outright — they
 /// reject runnable code and trap small models in a fix-resubmit loop.
-///
-/// Kept in lock-step with the `args` validator in capabilities/default.json.
 const SANDBOX_LINT_SELECT: &str = "F63,F82,B006";
 
 fn temp_python_path() -> PathBuf {

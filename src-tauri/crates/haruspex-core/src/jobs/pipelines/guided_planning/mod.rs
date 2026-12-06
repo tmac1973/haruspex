@@ -1,8 +1,7 @@
 //! `guided_planning`: an interview, a project overview, a phased plan and its
-//! review, ported from `src/lib/agent/jobs/types/guided-planning/pipeline.ts`.
+//! review.
 //!
-//! The core runs this job type, with or without the window. It matches the
-//! TypeScript stage for stage:
+//! The core runs this job type, with or without the window. Its stages:
 //! 1. Overview: the model interviews the user through `ask_user_question`, one
 //!    question a call, and writes `overview.md`. The runner checks the file is
 //!    on disk, has a verification command that names no file that is missing,
@@ -21,10 +20,10 @@
 //!
 //! A chain with art writes the asset spec, and a job that asks for 3D models
 //! writes their list ([`crate::jobs::specs`]); the hand-off then chains the
-//! asset run, the 3D run and the coding run, as the window does, starting
-//! what it can and falling through to the next when a run won't start. The
-//! "Edit here" answer is offered when the run's delegate has an editor (the
-//! desktop window), and opens the files there.
+//! asset run, the 3D run and the coding run, starting what it can and
+//! falling through to the next when a run won't start. The "Edit here"
+//! answer is offered when the run's delegate has an editor (the desktop
+//! window), and opens the files there.
 //! `fs_read_pdf` and `recall_result` are not offered, since core has neither.
 
 pub mod checks;
@@ -282,7 +281,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         specs: Mutex::default(),
     };
     planner.run().await?;
-    // The plan is the files; the run stores no result, as in the window.
+    // The plan is the files; the run stores no result.
     Ok(PipelineOutcome::none())
 }
 

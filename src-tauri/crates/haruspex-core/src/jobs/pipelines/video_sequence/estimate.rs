@@ -2,8 +2,6 @@
 //! table of model speeds is kept, since one server's LTX and another's differ
 //! many times over. Once the first clip is made, its wall time stands for
 //! every clip.
-//!
-//! Ports `src/lib/sequence/spec/estimate.ts`.
 
 use super::plan::ClipPlan;
 use super::spec::Sound;

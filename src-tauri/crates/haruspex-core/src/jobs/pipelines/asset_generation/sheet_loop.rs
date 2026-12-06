@@ -1,5 +1,4 @@
-//! One sheet, from request to written files. Ports
-//! `src/lib/agent/jobs/types/asset-generation/sheetLoop.ts`.
+//! One sheet, from request to written files.
 //!
 //! Generate, cut, match each piece to its subject, check each, and generate
 //! again with only the subjects that failed. The failed cells go round again

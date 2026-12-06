@@ -2,8 +2,6 @@
 //! the episode's files behind it, the progress file kept up to date, and,
 //! in Attended runs, a stop to look at the stills before any video is made.
 //! A still is minutes; a section of video is hours.
-//!
-//! Ports `src/lib/agent/jobs/types/video-sequence/keyframesStage.ts`.
 
 use async_trait::async_trait;
 
