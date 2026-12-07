@@ -884,7 +884,7 @@ pub async fn handle_rpc(
                 return resp;
             }
             if let Some(resp) =
-                crate::http_api::rpc_notebooks::dispatch(&state, cmd.as_str(), args.clone())
+                crate::http_api::rpc_notebooks::dispatch(&state, cmd.as_str(), args.clone()).await
             {
                 return resp;
             }

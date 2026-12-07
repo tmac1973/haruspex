@@ -504,7 +504,8 @@ fn semantic_search_on(db: &Database) -> bool {
 }
 
 /// Keyword hits, merged with semantic ones from `embedder` when it is there.
-async fn search_hits(
+/// Also what a browser's Notebooks search gets (`http_api/rpc_notebooks.rs`).
+pub(crate) async fn search_hits(
     db: &Database,
     embedder: Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>>,
     query: &str,
