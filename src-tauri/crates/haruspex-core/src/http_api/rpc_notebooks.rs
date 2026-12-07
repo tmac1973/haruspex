@@ -136,6 +136,10 @@ struct SearchArgs {
     query: String,
     #[serde(default = "default_search_limit")]
     limit: i64,
+    /// `notebook_search`: merge in meaning-based hits too, as the window's
+    /// command does, when the host's embedding model is on disk.
+    #[serde(default)]
+    semantic: bool,
 }
 
 fn default_search_limit() -> i64 {
@@ -156,7 +160,11 @@ struct NotebookChatSendArgs {
 }
 
 /// Dispatch Notebook Owner RPCs. Returns `None` if `cmd` is not a notebook command.
-pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+pub async fn dispatch(
+    state: &HttpApiState,
+    cmd: &str,
+    args: Value,
+) -> Option<axum::response::Response> {
     let db = &state.core.db;
     let resp = match cmd {
         "notebook_list" => {
@@ -376,7 +384,14 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_search_keyword(&a.query, a.limit) {
+            let embedder = (cmd == "notebook_search" && a.semantic)
+                .then(|| {
+                    crate::memory_embedder::embedder_in(&state.core.tools.memory_embedder_slot())
+                })
+                .flatten();
+            let limit = a.limit.clamp(1, 200);
+            match crate::tools::native::notebooks::search_hits(db, embedder, &a.query, limit).await
+            {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
