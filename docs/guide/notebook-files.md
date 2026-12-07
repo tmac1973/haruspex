@@ -11,6 +11,8 @@ What a notebook can hold besides text, tables and checklists, and how to get not
 
 **+ Add card → Picture…** or **File…** picks files to keep in the notebook; dropping files onto a notebook does the same, placing them after the card under the pointer. Pictures show in the card, and clicking one enlarges it. Other files show their name and size: **Open** opens them in the app your computer uses for that type, **Save a copy…** saves them where you choose, and PDFs have **Preview**. Programs and scripts aren't opened from a notebook; save a copy instead. **Replace…** swaps in another file. Files up to 200 MB can be kept, and they stay on this computer.
 
+The assistant can keep a file from its working folder, or a picture an image tool made, as a card too, in a chat, a Code session or a job, with the window open or not. A file dropped into a chat can be kept only with the window open.
+
 ## Work with tables in Python
 
 **+ Add card → Python** holds code that runs in the Python sandbox (Settings → Chat → Enable Python sandbox). The notebook's tables are pandas DataFrames in `tables["Title"]`; code reads them but never changes them. **▶ Run** (or Ctrl / ⌘ + S) runs it and keeps the output, plots included; "stale" means a table it read has changed since. Put a DataFrame in `result` and **Save as table card** keeps it as a new table. The cards of one notebook share variables; **Reset** clears them.

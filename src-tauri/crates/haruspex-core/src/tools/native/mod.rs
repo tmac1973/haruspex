@@ -119,7 +119,9 @@ pub fn default_tool_registry_full(
         reg.memory_embedder_slot(),
     )));
     reg.register_native(Arc::new(notebooks::NotebookCreateTool));
-    reg.register_native(Arc::new(notebooks::NotebookAddCardTool));
+    reg.register_native(Arc::new(notebooks::NotebookAddCardTool::new(
+        data_dir.clone(),
+    )));
     reg.register_native(Arc::new(notebooks::NotebookEditCardTool));
     reg.register_native(Arc::new(notebooks::NotebookDeleteCardTool));
     reg.register_native(Arc::new(notebooks::NotebookMoveCardTool));

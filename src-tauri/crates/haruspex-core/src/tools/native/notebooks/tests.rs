@@ -33,6 +33,14 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
     }
 }
 
+/// `notebook_add_card`, keeping files in a folder no test shares.
+fn add_tool() -> NotebookAddCardTool {
+    NotebookAddCardTool::new(std::env::temp_dir().join(format!(
+        "haruspex-nb-add-{}",
+        crate::hash_util::random_hex(6).unwrap()
+    )))
+}
+
 /// `notebook_search` with no embedder: keyword search only.
 fn search_tool() -> NotebookSearchTool {
     NotebookSearchTool::new(Default::default())
@@ -273,7 +281,7 @@ async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
         .notebook_create("Speakers", &["audio".to_string()])
         .unwrap();
     let out = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": "speakers", "kind": "table", "title": "Shortlist",
                "csv": "Name,Price:currency,In stock:checkbox\nKali LP-6,149,yes\nJBL 305,129,no"}),
         &chat(db),
@@ -438,7 +446,7 @@ async fn refuses_rows_on_a_card_that_is_not_a_table() {
     let nb = db.notebook_create("Notes", &[]).unwrap();
     let ctx = chat(&db);
     run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": nb.id, "kind": "text", "text": "Hello"}),
         &ctx,
     )
@@ -570,7 +578,7 @@ async fn edits_moves_and_deletes_cards() {
     assert_eq!(nb.tags, ["2027", "travel"]);
 
     let added = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": "Trip", "kind": "text", "title": "Plan", "text": "Day one.  "}),
         &ctx,
     )
@@ -585,7 +593,7 @@ async fn edits_moves_and_deletes_cards() {
         )
     );
     let list = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": "Trip", "kind": "checklist", "items": "[x] Passport\nTickets"}),
         &ctx,
     )
@@ -652,12 +660,13 @@ async fn edits_moves_and_deletes_cards() {
     assert!(again.content.contains(&format!("Card {text} is in Trash.")));
 
     let file = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": "Trip", "kind": "image", "path": "a.png"}),
         &ctx,
     )
     .await;
-    assert!(file.is_error && file.content.contains("can't add image cards"));
+    // No working folder and no such file: nothing to keep.
+    assert!(file.is_error, "{}", file.content);
 }
 
 #[tokio::test]
@@ -666,7 +675,7 @@ async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
     let (nb, table, _) = seeded(&db).await;
     let ctx = chat(&db);
     let out = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": nb, "kind": "chart", "title": "Prices",
                "chart": {"table": "Shortlist", "type": "bar", "inputs": {"label": "Name", "values": "Price"}}}),
         &ctx,
@@ -806,7 +815,7 @@ async fn search_finds_by_meaning_when_semantic_search_is_on() {
     assert!(!made.is_error, "{}", made.content);
     let nb = db.notebook_list(false).unwrap()[0].id.clone();
     let added = run(
-        &NotebookAddCardTool,
+        &add_tool(),
         json!({"notebook": nb, "kind": "text", "title": "Speakers", "text": "The speakers are far too loud at night."}),
         &ctx,
     )
@@ -836,4 +845,78 @@ async fn search_finds_by_meaning_when_semantic_search_is_on() {
         "{on}"
     );
     assert!(on.contains("\"Speakers\""), "{on}");
+}
+
+#[tokio::test]
+async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
+    let db = Arc::new(Database::open_in_memory());
+    let data = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("report.pdf"), b"%PDF-1.7 tiny").unwrap();
+    let mut ctx = chat(&db);
+    ctx.workdir = Some(work.path().to_path_buf());
+    let tool = NotebookAddCardTool::new(data.path().to_path_buf());
+    let nb = db.notebook_create("Files", &[]).unwrap().id;
+
+    let added = run(
+        &tool,
+        json!({"notebook": nb, "kind": "attachment", "path": "report.pdf"}),
+        &ctx,
+    )
+    .await;
+    assert!(!added.is_error, "{}", added.content);
+    let card = &db.notebook_get(&nb).unwrap().cards[0];
+    assert_eq!(card.kind, "attachment");
+    assert_eq!(card.title, "report");
+    let meta: Value = serde_json::from_str(&card.meta).unwrap();
+    assert_eq!(meta["name"], "report.pdf");
+    assert_eq!(meta["mime"], "application/pdf");
+    let hash = meta["hash"].as_str().unwrap();
+    assert!(data.path().join("notebook_files").join(hash).is_file());
+
+    // A picture an image tool made, by its URL.
+    let png = b"\x89PNG pretend";
+    let img = crate::hash_util::sha256_bytes(png);
+    std::fs::create_dir_all(data.path().join("images")).unwrap();
+    std::fs::write(data.path().join("images").join(&img), png).unwrap();
+    db.insert_image(&crate::db::ImageRow {
+        hash: img.clone(),
+        source_url: String::new(),
+        source: "generated".into(),
+        mime: "image/png".into(),
+        width: 2,
+        height: 2,
+        bytes: png.len() as i64,
+        license: None,
+        attribution: None,
+        description_url: None,
+        embeddable: false,
+        created_at: 0,
+        last_used_at: 0,
+    })
+    .unwrap();
+    let pic = run(
+        &tool,
+        json!({"notebook": nb, "kind": "image", "title": "Cover", "image": format!("haruspex-img://localhost/{img}")}),
+        &ctx,
+    )
+    .await;
+    assert!(!pic.is_error, "{}", pic.content);
+    let card = &db.notebook_get(&nb).unwrap().cards[1];
+    assert_eq!(
+        (card.kind.as_str(), card.title.as_str()),
+        ("image", "Cover")
+    );
+    assert!(card.meta.contains("\"picture.png\""), "{}", card.meta);
+
+    // Outside the folder, a dropped file, and nothing at all are refused.
+    for args in [
+        json!({"notebook": nb, "kind": "attachment", "path": "../escape.txt"}),
+        json!({"notebook": nb, "kind": "attachment", "file": "abc"}),
+        json!({"notebook": nb, "kind": "image"}),
+    ] {
+        let out = run(&tool, args.clone(), &ctx).await;
+        assert!(out.is_error, "{args}: {}", out.content);
+    }
+    assert_eq!(db.notebook_get(&nb).unwrap().cards.len(), 2);
 }
