@@ -12,7 +12,7 @@
 	import { errMessage } from '#lib/utils/error.ts';
 	import { formatGigabytes } from '#lib/utils/format.ts';
 	import { invoke } from '@tauri-apps/api/core';
-	import { callRpc } from '#lib/ipc/transport.ts';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { downloadProxyArg } from '#lib/models/progress.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
@@ -396,6 +396,13 @@
 		show();
 		const tick = setInterval(show, 1000);
 		try {
+			// In a browser the computer Haruspex runs on draws it, on this
+			// entry as saved, and keeps it: the page's backends need that
+			// computer's keys and engine.
+			if (!isTauriRuntime()) {
+				testHash = await callRpc<string>('image_test_generation', { id });
+				return;
+			}
 			const result = await generateOneImage({
 				prompt: 'a red apple on a plain background',
 				backend: backendForEntry(ed.current()),

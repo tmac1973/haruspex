@@ -219,6 +219,16 @@ struct EngineStart {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ComfyServer {
+    base_url: String,
+    #[serde(default)]
+    api_key: Option<String>,
+    #[serde(default)]
+    family: String,
+}
+
+#[derive(Deserialize)]
 struct ServerAction {
     action: String,
 }
@@ -300,6 +310,14 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("image_model_delete", HostRpcAccess::Drive),
     ("image_upscaler_download", HostRpcAccess::Drive),
     ("image_upscaler_delete", HostRpcAccess::Drive),
+    // Settings → Image and Music generation's test buttons, and ComfyUI
+    // model installs.
+    ("image_test_generation", HostRpcAccess::Drive),
+    ("music_test_generation", HostRpcAccess::Drive),
+    ("comfy_json", HostRpcAccess::Drive),
+    ("comfy_model_catalogue", HostRpcAccess::Read),
+    ("comfy_can_install_directly", HostRpcAccess::Drive),
+    ("comfy_install_direct", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -470,6 +488,52 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
             Ok(Value::Null)
         }
         "image_upscaler_download" => image_download(app, None).await,
+        "image_test_generation" => {
+            let a: CallId = parse(args)?;
+            let db = app.state::<Database>().inner().clone();
+            to_json(crate::host_tools::media::image::test_generation(&app, &db, &a.id).await?)
+        }
+        "music_test_generation" => {
+            let db = app.state::<Database>().inner().clone();
+            to_json(crate::host_tools::media::music::test_clip(&app, &db).await?)
+        }
+        "comfy_model_catalogue" => to_json(crate::comfy_models::comfy_model_catalogue()),
+        "comfy_can_install_directly" => {
+            let a: ComfyServer = parse(args)?;
+            let key = resolve_key(&app, &a.base_url, a.api_key).await?;
+            to_json(
+                crate::comfy_models::comfy_can_install_directly(
+                    a.base_url,
+                    key.unwrap_or_default(),
+                )
+                .await,
+            )
+        }
+        "comfy_install_direct" => {
+            let a: ComfyServer = parse(args)?;
+            let key = resolve_key(&app, &a.base_url, a.api_key)
+                .await?
+                .unwrap_or_default();
+            let proxy = stored_proxy(&app);
+            let task_app = app.clone();
+            // In a task of its own, as the other downloads: a browser that
+            // closes doesn't stop it.
+            let task = tauri::async_runtime::spawn(async move {
+                crate::comfy_models::comfy_install_direct(
+                    task_app.clone(),
+                    task_app.state(),
+                    a.base_url,
+                    key,
+                    a.family,
+                    proxy,
+                )
+                .await
+            });
+            to_json(
+                task.await
+                    .map_err(|e| format!("The install stopped: {e}"))??,
+            )
+        }
         "image_upscaler_delete" => {
             crate::image_models::image_upscaler_delete(app.state()).await?;
             Ok(Value::Null)
@@ -688,7 +752,7 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
                 _ => to_json(crate::speech_server::speech_server_models(a.base_url, key).await?),
             }
         }
-        "toolchest_json" | "lemonade_json" | "ace_json" => {
+        "toolchest_json" | "lemonade_json" | "ace_json" | "comfy_json" => {
             let ServerCall { mut call } = parse(args)?;
             call.api_key = resolve_key(&app, &call.base_url, Some(call.api_key.clone()))
                 .await?
@@ -696,7 +760,8 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
             let answer = match cmd {
                 "toolchest_json" => crate::toolchest::toolchest_json(call).await,
                 "lemonade_json" => crate::lemonade::lemonade_json(call).await,
-                _ => crate::ace::ace_json(call).await,
+                "ace_json" => crate::ace::ace_json(call).await,
+                _ => crate::comfy::comfy_json(call).await,
             };
             answer.map_err(comfy_err)
         }

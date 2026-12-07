@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { randomSeed } from '#lib/utils/random.ts';
-	import { callRpc } from '#lib/ipc/transport.ts';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { audioSrc } from '#lib/audio/url.ts';
 	import { loggedFallback } from '#lib/debugLog.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -170,6 +171,13 @@
 		show();
 		const tick = setInterval(show, 1000);
 		try {
+			// In a browser the computer Haruspex runs on makes it, with the
+			// server and key as saved there, and keeps it.
+			if (!isTauriRuntime()) {
+				const hash = await callRpc<string>('music_test_generation');
+				testSrc = audioSrc(hash) ?? '';
+				return;
+			}
 			// Not linked to a chat: the cache keeps it for an hour, then lets it go.
 			const result = await resolveMusicBackend().generate(
 				{

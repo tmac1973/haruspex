@@ -35,6 +35,17 @@ export function isTauriRuntime(): boolean {
 }
 
 /**
+ * A browser on Remote control, as opposed to the window: a server on the
+ * computer Haruspex runs on is out of its reach, so calls to one go through
+ * that computer. False under Vitest, whose tests stand in for servers with
+ * `fetch`.
+ */
+export function isRemoteBrowser(): boolean {
+	if (runtimeOverride !== null) return runtimeOverride === 'browser';
+	return typeof window !== 'undefined' && !isTauriRuntime() && !import.meta.env?.VITEST;
+}
+
+/**
  * Execute a typed RPC command over Tauri `invoke()` on Desktop or
  * `POST /api/v1/rpc/{cmd}` (using the `HttpOnly` session cookie) in a Browser.
  */

@@ -1262,6 +1262,66 @@ pub fn answer_as(
 
 /// Keep a picture in the image cache in `dir`, for the chat or Code session
 /// `owner` (`image_store_bytes`); its hash.
+/// What Settings → Image generation's Test generation asks for.
+pub const TEST_PROMPT: &str = "a red apple on a plain background";
+
+/// Settings → Image generation's Test generation, for a browser on Remote
+/// control: one picture on the saved entry `id`, whether it is on or not,
+/// kept in the image cache (linked to nothing, so the next sweep lets it go).
+/// Its hash.
+pub async fn test_generation(
+    app: &tauri::AppHandle,
+    db: &Database,
+    id: &str,
+) -> Result<String, String> {
+    let saved = setting(db, "imageModels");
+    let index = saved
+        .as_ref()
+        .and_then(Value::as_array)
+        .and_then(|all| {
+            all.iter()
+                .position(|e| e.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .ok_or("That image model isn't saved in Settings → Image generation.")?;
+    let mut entry = read_entries(saved.as_ref())
+        .into_iter()
+        .nth(index)
+        .ok_or("That image model isn't saved in Settings → Image generation.")?;
+    if !runs_here(&entry.backend) {
+        return Err(format!(
+            "{} can only be tested in the Haruspex window.",
+            entry.name
+        ));
+    }
+    entry.disabled = false;
+    entry.api_key = api_key(db, &entry.key_id).await.unwrap_or_default();
+    let args = ImageArgs {
+        prompt: TEST_PROMPT.into(),
+        width: 1024,
+        height: 1024,
+        transparent: false,
+        path: String::new(),
+        overwrite: false,
+        model: String::new(),
+        negative_prompt: String::new(),
+        checkpoint: String::new(),
+        sampler: None,
+        loras: Vec::new(),
+        seamless: false,
+        edit: Vec::new(),
+    };
+    let cancel = CancellationToken::new();
+    let made = route(&[entry], &args, random_seed(), &cancel, &app_env(app, db)).await?;
+    let cache = crate::image_cache::cache_dir(app)?;
+    keep_picture(
+        db,
+        &cache,
+        &made.bytes,
+        (args.width, args.height),
+        (None, None),
+    )
+}
+
 fn keep_picture(
     db: &Database,
     dir: &std::path::Path,
