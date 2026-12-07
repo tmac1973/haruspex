@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
 		exitRemoteMode: vi.fn(),
 		getServerState: vi.fn(() => ({ status: 'ready' })),
 		resolveActiveModelPath: vi.fn(async () => '/models/b.gguf'),
-		restartServerWhenIdle: vi.fn(async (..._args: unknown[]) => {}),
+		restartServerWhenIdle: vi.fn<(path: string, ctx: number, reason: string) => Promise<void>>(
+			async () => {}
+		),
 		startServer: vi.fn(async () => {}),
 		stopServer: vi.fn(async () => {})
 	}
