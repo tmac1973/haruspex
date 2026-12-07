@@ -467,8 +467,31 @@ impl AuthConfig {
                     }
                 }
             }
-            // A guest's cookie (`guests.rs`). An owner's credential, above,
-            // wins when a browser holds both.
+        }
+        // A trusted address makes an owner before a guest's cookie does: an
+        // owner who opened their own guest link stays the owner. Not where
+        // owners must be local and this address isn't: there a guest's
+        // cookie still counts.
+        if !saw_invalid_bearer {
+            if let Some(ip) = peer_ip {
+                if let Ok(trust) = self.peer_trust.read() {
+                    if let Some(checker) = trust.as_ref() {
+                        if let Some(role) = checker
+                            .trusted_role(ip, headers)
+                            .filter(|role| self.owner_from_here(role, peer_ip))
+                        {
+                            if !has_csrf_header {
+                                return Err(StatusCode::FORBIDDEN);
+                            }
+                            return Ok(role);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
+            // A guest's cookie (`guests.rs`). An owner's credential or trusted
+            // address, above, wins when a browser has both.
             for part in cookie_hdr.split(';') {
                 if let Some(val) = part
                     .trim()
@@ -487,20 +510,6 @@ impl AuthConfig {
                         }
                         // A cookie from an old link is no credential.
                         Err(crate::http_api::guests::GuestRefusal::Off) => {}
-                    }
-                }
-            }
-        }
-        if !saw_invalid_bearer {
-            if let Some(ip) = peer_ip {
-                if let Ok(trust) = self.peer_trust.read() {
-                    if let Some(checker) = trust.as_ref() {
-                        if let Some(role) = checker.trusted_role(ip, headers) {
-                            if !has_csrf_header {
-                                return Err(StatusCode::FORBIDDEN);
-                            }
-                            return Ok(role);
-                        }
                     }
                 }
             }
