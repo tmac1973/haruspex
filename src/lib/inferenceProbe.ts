@@ -76,6 +76,15 @@ export function backendLabel(kind: InferenceBackendKind, engine: string | null =
 }
 
 /**
+ * True for a server that answers chat completions but has no model list
+ * (Amazon Bedrock's `/openai/v1`): the model ID is typed, and nothing can
+ * say whether it still exists.
+ */
+export function listsNoModels(result: Pick<ProbeResult, 'kind' | 'models'>): boolean {
+	return result.kind === 'openai-compat' && result.models.length === 0;
+}
+
+/**
  * Default model selection after a probe: keep the current selection if the
  * server still lists it, otherwise the first loaded model, otherwise the first
  * model overall. Returns `undefined` only when the server reported no models.
