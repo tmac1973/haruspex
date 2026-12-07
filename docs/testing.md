@@ -115,6 +115,12 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
   that file) and restarts the app at `/`. `REMOTE` points it at the fake LLM.
   `LOCAL` is a fresh install, which with a stub `.gguf` in its models folder
   starts the stub llama-server.
+- **Over HTTP:** `startApi()` in `e2e/app/api.mjs` turns Remote control on
+  through the `ownerApi` drive hook and returns a client pinned to the app's
+  certificate: `get`, `post`, `rpc`, `ok` (fails on anything but 200) and
+  `events` (reads `/api/v1/events` until a condition holds), as the device's
+  owner, nobody, or a cookie. `hook('guestChat', token, mode)` turns guest
+  chat on with a test link.
 - **From a spec:** `useScenario(name)` and `llmRequests()` drive the fake
   LLM; `role(role, name)`, `shown(find)` and `textShown(text)` find what is
   on screen; `spyIpc(stubs)` logs the IPC calls the page makes from then on,
@@ -142,6 +148,14 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
     database commands.
   - saved settings come back from `webview-store.json` into a webview whose
     `localStorage` is empty, as they must in a build with another origin.
+  - the unified server on 8788, over HTTPS only (`specs/api-*.e2e.mjs`):
+    who gets in (a device's token, a cookie and its CSRF header, another
+    site), the page's routes, settings refusals, a chat turn streamed over
+    `/api/v1/events` and saved, notebooks, Home and jobs, the closed shell,
+    this computer's own commands through the host (saved voices, Memory, a
+    key refused for a server it isn't saved for), uploads; and guest chat:
+    the link and its cookie, a guest's limits, a named and titled turn with
+    memory off, New chat, a rotated link, and guest chat off.
 - **What you need:**
   - **Linux:** `tauri-driver` (`cargo install tauri-driver --locked`) and
     `WebKitWebDriver`, which comes with webkit2gtk (on Ubuntu, the

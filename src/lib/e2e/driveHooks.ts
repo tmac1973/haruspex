@@ -25,6 +25,8 @@ import {
 	type SessionState
 } from '#lib/engine/types.ts';
 import { applyOwnerApi, createOwnerClient, ALL_SCOPES } from '#lib/owner/service.ts';
+import { syncRemoteServer } from '#lib/remote/service.ts';
+import { remoteToken } from '#lib/stores/remoteSecrets.ts';
 import { pickProbedModel, probedModelCaps, type ProbeResult } from '#lib/inferenceProbe.ts';
 import { withFacts } from '#lib/stores/savedServers.ts';
 import { getOpenSessions, getOpenViews, setActiveSession } from '#lib/stores/code.svelte.ts';
@@ -84,6 +86,14 @@ export interface DriveHooks {
 		mode: 'tokens' | 'trusted' | 'lan',
 		hosts: string[]
 	) => Promise<{ address: string | null; hostname: string | null }>;
+	/**
+	 * Turn Settings → Guest chat on with `token` as the link's (a test value),
+	 * letting in without it whoever `mode` says; or off, with a null token.
+	 */
+	guestChat: (
+		token: string | null,
+		mode: 'tokens' | 'trusted' | 'lan'
+	) => Promise<{ running: boolean; port: number | null } | null>;
 	/** Add an MCP server that runs `program args` (stdio), with `tools` switched on, and start it. */
 	addMcpServer: (id: string, program: string, args: string[], tools: string[]) => Promise<string>;
 	/** A new device's one-time pairing code, for the web client's link. */
@@ -270,6 +280,16 @@ export function installDriveHooks(): void {
 			});
 			const status = await applyOwnerApi();
 			return { address: status.address, hostname: status.hostname };
+		},
+		guestChat: async (token, mode) => {
+			if (token) await remoteToken.save(token);
+			updateSettings({
+				remoteAccessEnabled: token !== null,
+				remoteAccessMode: mode,
+				remoteAccessTrustedHosts: []
+			});
+			const status = await syncRemoteServer();
+			return status && { running: status.running, port: status.port };
 		},
 		addMcpServer: async (id, program, args, tools) => {
 			const config: McpServerConfig = {
