@@ -12,6 +12,7 @@
  */
 import { callRpc } from '#lib/ipc/transport.ts';
 import { toolchestKeyFor } from '#lib/toolchest/models.ts';
+import { getApiKeyProblem } from '#lib/stores/settings.ts';
 import type {
 	InferenceBackendKind,
 	RemoteReasoningCaps,
@@ -67,6 +68,8 @@ export function backendLabel(kind: InferenceBackendKind, engine: string | null =
 			return 'OpenAI-compatible';
 		case 'ollama':
 			return 'Ollama';
+		case 'bedrock':
+			return 'Amazon Bedrock';
 		case 'openrouter':
 			return 'OpenRouter';
 		default:
@@ -75,12 +78,14 @@ export function backendLabel(kind: InferenceBackendKind, engine: string | null =
 }
 
 /**
- * True for a server that answers chat completions but has no model list
- * (Amazon Bedrock's `/openai/v1`): the model ID is typed, and nothing can
- * say whether it still exists.
+ * True for a server that answers chat completions but gave no model list (a
+ * chat-only gateway, or Amazon Bedrock with a key that may not list): the
+ * model ID is typed, and nothing can say whether it still exists.
  */
 export function listsNoModels(result: Pick<ProbeResult, 'kind' | 'models'>): boolean {
-	return result.kind === 'openai-compat' && result.models.length === 0;
+	return (
+		(result.kind === 'openai-compat' || result.kind === 'bedrock') && result.models.length === 0
+	);
 }
 
 /**
@@ -100,7 +105,8 @@ export function pickProbedModel<M extends { id: string; loaded: boolean | null }
 /**
  * Run the `probe_inference_server` IPC with key material resolved the same
  * way everywhere: a key-store reference wins over the inline legacy key;
- * blank means no Authorization header. Shared by the Settings backend form
+ * blank means no Authorization header, and a picked key the secret store
+ * could not give back is an error. Shared by the Settings backend form
  * and the per-job model override.
  */
 export async function probeInferenceServer(
@@ -109,6 +115,17 @@ export async function probeInferenceServer(
 	inlineKey = ''
 ): Promise<ProbeResult> {
 	const resolvedKey = (apiKeyId ? await toolchestKeyFor(apiKeyId) : '') || inlineKey;
+	// A picked key with no value this run: say so, rather than probe without
+	// it and report a server that isn't there.
+	const lost = resolvedKey ? null : getApiKeyProblem(apiKeyId);
+	if (lost) {
+		throw new Error(
+			(lost.problem === 'missing'
+				? `The API key "${lost.name}" is missing from the secret store.`
+				: `Haruspex could not read the API key "${lost.name}" from the secret store.`) +
+				' Enter it again in Settings → API keys.'
+		);
+	}
 	return callRpc<ProbeResult>('probe_inference_server', {
 		baseUrl,
 		apiKey: resolvedKey || null

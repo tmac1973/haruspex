@@ -792,31 +792,20 @@ pub fn resolve_override_from_db(
     let remote_backend_kind = get_str(backend, "remoteBackendKind").unwrap_or_default();
     let remote_api_key = get_str(backend, "remoteApiKey").filter(|s| !s.is_empty());
 
-    // Look up `remoteApiKeyId` directly or by matching `remoteBaseUrl` in `savedServers`.
-    let norm_url = remote_base_url.trim_end_matches('/');
+    // The key is kept on the saved server (`remoteServers`), matched as
+    // `serverKeyId` in `savedServers.ts` matches it.
+    let server_key = saved_server_key(&remote_base_url);
     let remote_api_key_id = get_str(backend, "remoteApiKeyId")
         .filter(|s| !s.is_empty())
         .or_else(|| {
-            backend
-                .and_then(|v| v.get("savedServers"))
-                .and_then(|v| v.as_array())
-                .and_then(|arr| {
-                    arr.iter().find_map(|srv| {
-                        let url = srv
-                            .get("url")
-                            .or_else(|| srv.get("baseUrl"))
-                            .and_then(|v| v.as_str())?
-                            .trim_end_matches('/');
-                        if !norm_url.is_empty() && url.eq_ignore_ascii_case(norm_url) {
-                            srv.get("apiKeyId")
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                                .map(|s| s.to_string())
-                        } else {
-                            None
-                        }
-                    })
-                })
+            let servers = backend?.get("remoteServers")?.as_array()?;
+            let saved = servers.iter().find(|srv| {
+                srv.get("url")
+                    .and_then(|u| u.as_str())
+                    .is_some_and(|u| !server_key.is_empty() && saved_server_key(u) == server_key)
+            })?;
+            let id = saved.get("apiKeyId")?.as_str()?;
+            (!id.is_empty()).then(|| id.to_string())
         });
 
     let remote_reasoning = backend
@@ -1075,6 +1064,40 @@ mod tests {
         assert!(built.vision && parsed.vision);
         assert_eq!(built.context_size, parsed.context_size);
         assert_eq!(built.local_parallel_slots, parsed.local_parallel_slots);
+    }
+
+    /// A chat turn on Amazon Bedrock failed with "Authorization header is
+    /// missing": the key is kept on the saved server (`remoteServers`), and
+    /// this looked for it under a name Settings never wrote.
+    #[test]
+    fn the_settings_backend_takes_its_key_from_its_saved_server() {
+        let db = crate::db::Database::open_in_memory();
+        crate::settings::put_section_value(
+            &db,
+            crate::settings::SettingsSection::Inference,
+            &serde_json::json!({
+                "inferenceBackend": {
+                    "mode": "remote",
+                    "remoteBaseUrl": "https://bedrock-runtime.us-west-2.amazonaws.com/openai",
+                    "remoteModelId": "qwen.qwen3-32b-v1:0",
+                    "remoteServers": [
+                        { "url": "http://other:1", "apiKeyId": "wrong", "models": {} },
+                        {
+                            "url": "https://Bedrock-Runtime.us-west-2.amazonaws.com/openai/v1/",
+                            "apiKeyId": "key_1",
+                            "models": {}
+                        }
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+        let secrets = crate::secrets::MemorySecretStore::new()
+            .with_secret("apikey:key_1", "bedrock-secret")
+            .with_secret("apikey:wrong", "other-secret");
+        let d = resolve_descriptor_from_db(&db, &secrets);
+        assert_eq!(d.api_key.as_deref(), Some("bedrock-secret"));
+        assert_eq!(d.api_key_error, None);
     }
 
     #[test]
