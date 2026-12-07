@@ -13,8 +13,8 @@
  * belong to it. Keys: `llm:<id>`, `image:<id>`, `comfy:<family>`.
  */
 
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { callRpc } from '#lib/ipc/transport.ts';
+import { listenDownloadProgress } from '#lib/models/progress.ts';
 import type { DownloadProgress } from '#lib/ipc/gen/DownloadProgress.ts';
 
 export interface ActiveDownload {
@@ -30,13 +30,13 @@ let poll: ReturnType<typeof setInterval> | null = null;
 
 /** What `download_status` says is downloading: a key, or nothing. */
 async function runningKey(): Promise<string | null> {
-	const key = await invoke<unknown>('download_status').catch(() => null);
+	const key = await callRpc<unknown>('download_status').catch(() => null);
 	return typeof key === 'string' && key ? key : null;
 }
 
 function ensureListening(): Promise<void> {
-	listening ??= listen<DownloadProgress>('download-progress', (e) => {
-		if (active) active.progress = e.payload;
+	listening ??= listenDownloadProgress((p) => {
+		if (active) active.progress = p;
 	}).then(
 		() => undefined,
 		(e) => {
@@ -98,7 +98,7 @@ export async function runDownload<T>(key: string, start: () => Promise<T>): Prom
 
 /** Cancel whatever is downloading. Its promise rejects with "cancelled". */
 export async function cancelDownload(): Promise<void> {
-	await invoke('cancel_download').catch(() => {});
+	await callRpc('cancel_download').catch(() => {});
 }
 
 /** Test seam: forget everything. */

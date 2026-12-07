@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import ModelsSection from './ModelsSection.svelte';
 import { invoke } from '@tauri-apps/api/core';
-import { stopServer } from '#lib/stores/llamaServer.svelte.ts';
+import { stopServerNow } from '#lib/stores/llamaServer.svelte.ts';
 import type { ModelInfo } from '#lib/ipc/gen/ModelInfo.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
@@ -19,7 +19,7 @@ vi.mock('#lib/models/download.ts', () => ({
 
 vi.mock('#lib/stores/llamaServer.svelte.ts', () => ({
 	restartServerWhenIdle: vi.fn(),
-	stopServer: vi.fn()
+	stopServerNow: vi.fn()
 }));
 
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
@@ -112,7 +112,7 @@ describe('ModelsSection delete confirmation', () => {
 			"b.gguf (3.00 GB) will be removed from disk. You'll have to download it again to use it."
 		);
 		expect(invoke).not.toHaveBeenCalledWith('delete_model', expect.anything());
-		expect(stopServer).not.toHaveBeenCalled();
+		expect(stopServerNow).not.toHaveBeenCalled();
 	});
 
 	it('mentions stopping the server only for the active model', async () => {
@@ -130,7 +130,7 @@ describe('ModelsSection delete confirmation', () => {
 		await waitFor(() =>
 			expect(invoke).toHaveBeenCalledWith('delete_model', { filename: 'b.gguf' })
 		);
-		expect(stopServer).not.toHaveBeenCalled();
+		expect(stopServerNow).not.toHaveBeenCalled();
 		expect(screen.queryByText('Delete model?')).toBeNull();
 	});
 
@@ -141,7 +141,7 @@ describe('ModelsSection delete confirmation', () => {
 		await waitFor(() =>
 			expect(invoke).toHaveBeenCalledWith('delete_model', { filename: 'a.gguf' })
 		);
-		expect(stopServer).toHaveBeenCalledTimes(1);
+		expect(stopServerNow).toHaveBeenCalledTimes(1);
 	});
 
 	it('cancelling leaves the model on disk', async () => {

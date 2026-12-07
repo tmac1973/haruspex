@@ -184,6 +184,41 @@ struct CallId {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ActiveModel {
+    #[serde(default)]
+    preferred_filename: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextFit {
+    model_id: String,
+    vram_mb: Option<u64>,
+    mtp: Option<bool>,
+    mmproj_on_cpu: Option<bool>,
+    ram_offload: Option<bool>,
+    parallel: Option<u32>,
+    kv_cache_quant: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ModelId {
+    model_id: String,
+}
+
+#[derive(Deserialize)]
+struct ModelFile {
+    filename: String,
+}
+
+#[derive(Deserialize)]
+struct ServerAction {
+    action: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ConversationMemory {
     conversation_id: String,
     #[serde(default)]
@@ -235,6 +270,19 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("comfy_cancel", HostRpcAccess::Drive),
     ("conversation_memory_cursor", HostRpcAccess::Read),
     ("conversation_set_memory_enabled", HostRpcAccess::Drive),
+    // Settings → Inference: the local models and the local server.
+    ("list_models", HostRpcAccess::Read),
+    ("get_active_model_path", HostRpcAccess::Read),
+    ("get_models_dir", HostRpcAccess::Read),
+    ("context_fit_ceiling", HostRpcAccess::Read),
+    ("hardware_detect", HostRpcAccess::Read),
+    ("download_status", HostRpcAccess::Read),
+    ("get_server_status", HostRpcAccess::Read),
+    ("get_server_logs", HostRpcAccess::Read),
+    ("download_model", HostRpcAccess::Drive),
+    ("cancel_download", HostRpcAccess::Drive),
+    ("delete_model", HostRpcAccess::Drive),
+    ("llama_server_action", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -249,8 +297,98 @@ impl HostRpc for AppHostRpc {
     }
 }
 
+/// A local model download for a browser. It runs in a task of its own, so a
+/// browser that closes or reloads mid-download doesn't stop it: the page
+/// finds it again through `download_status`. It goes through Settings →
+/// Network's proxy as stored, never one the browser names.
+async fn download_model(app: AppHandle, model_id: String) -> Result<Value, String> {
+    let models = app.state::<crate::models::ModelManager>();
+    let slot = models.begin_download(&format!("llm:{model_id}"))?;
+    let proxy = crate::host_tools::media::setting(&app.state::<Database>(), "proxy")
+        .and_then(|v| serde_json::from_value(v).ok());
+    models.set_proxy(proxy).await;
+    let task_app = app.clone();
+    let task = tauri::async_runtime::spawn(async move {
+        let _slot = slot;
+        let models = task_app.state::<crate::models::ModelManager>();
+        models.download_model(&task_app, &model_id).await
+    });
+    let path = task
+        .await
+        .map_err(|e| format!("The download stopped: {e}"))??;
+    to_json(path.to_string_lossy().to_string())
+}
+
+/// Settings → Inference's Start, Restart and Stop Server, for a browser.
+async fn llama_server_action(app: AppHandle, action: &str) -> Result<Value, String> {
+    match action {
+        "start" | "restart" => {
+            let db = app.state::<Database>().inner().clone();
+            to_json(crate::server::restart_from_settings(&app, &db).await?)
+        }
+        "stop" => {
+            app.state::<crate::server::LlamaServer>().stop().await?;
+            Ok(Value::Null)
+        }
+        other => Err(format!("Unknown server action: {other}")),
+    }
+}
+
 async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
     match cmd {
+        "list_models" => to_json(
+            app.state::<crate::models::ModelManager>()
+                .list_models()
+                .await,
+        ),
+        "get_active_model_path" => {
+            let a: ActiveModel = parse(args)?;
+            to_json(crate::models::get_active_model_path(
+                app.state(),
+                a.preferred_filename,
+            ))
+        }
+        "get_models_dir" => to_json(crate::models::get_models_dir(app.state())),
+        "context_fit_ceiling" => {
+            let a: ContextFit = parse(args)?;
+            to_json(crate::models::context_fit_ceiling(
+                app.state(),
+                a.model_id,
+                a.vram_mb,
+                a.mtp,
+                a.mmproj_on_cpu,
+                a.ram_offload,
+                a.parallel,
+                a.kv_cache_quant,
+            ))
+        }
+        "hardware_detect" => to_json(crate::hardware::hardware_detect(app).await),
+        "download_status" => to_json(crate::models::download_status(app.state())),
+        "get_server_status" => {
+            to_json(app.state::<crate::server::LlamaServer>().get_status().await)
+        }
+        "get_server_logs" => to_json(app.state::<crate::server::LlamaServer>().get_logs().await),
+        "download_model" => {
+            let a: ModelId = parse(args)?;
+            download_model(app, a.model_id).await
+        }
+        "cancel_download" => {
+            app.state::<crate::models::ModelManager>()
+                .cancel_download()
+                .await;
+            Ok(Value::Null)
+        }
+        "delete_model" => {
+            let a: ModelFile = parse(args)?;
+            app.state::<crate::models::ModelManager>()
+                .delete_model(&a.filename)
+                .await?;
+            Ok(Value::Null)
+        }
+        "llama_server_action" => {
+            let a: ServerAction = parse(args)?;
+            llama_server_action(app, &a.action).await
+        }
         "voices_list" => crate::voices::voices_list(app).and_then(to_json),
         "voice_set_ref_text" => {
             let a: VoiceRefText = parse(args)?;

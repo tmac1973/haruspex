@@ -12,7 +12,8 @@
 	 * caches it for the Server card, but that's a separate
 	 * `get_active_model_path` call on its own card.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
+	import { downloadProxyArg } from '#lib/models/progress.ts';
 	import {
 		cancelDownload as cancelActiveDownload,
 		getActiveDownload,
@@ -21,7 +22,7 @@
 	} from '#lib/stores/downloads.svelte.ts';
 	import DownloadProgressBar from '#lib/components/settings/DownloadProgressBar.svelte';
 	import { onMount } from 'svelte';
-	import { restartServerWhenIdle, stopServer } from '#lib/stores/llamaServer.svelte.ts';
+	import { restartServerWhenIdle, stopServerNow } from '#lib/stores/llamaServer.svelte.ts';
 	import {
 		getActiveLocalModelFilename,
 		getLegacyModelNoticeDismissed,
@@ -68,11 +69,11 @@
 	const showLegacyNotice = $derived(activeIsLegacy && !noticeDismissed);
 
 	async function refreshModels() {
-		models = await invoke<ModelInfo[]>('list_models');
+		models = await callRpc<ModelInfo[]>('list_models');
 		// Pass the user's persisted choice so the "active" badge tracks
 		// what they actually picked, not whichever .gguf the OS happens
 		// to enumerate first from the models dir.
-		activeModelPath = await invoke<string | null>('get_active_model_path', {
+		activeModelPath = await callRpc<string | null>('get_active_model_path', {
 			preferredFilename: getActiveLocalModelFilename() || null
 		});
 	}
@@ -91,7 +92,7 @@
 		try {
 			// Model weights are our own egress: they follow the app proxy.
 			const modelPath = await runDownload(`llm:${modelId}`, () =>
-				invoke<string>('download_model', { modelId, proxy: getSettings().proxy })
+				callRpc<string>('download_model', { modelId, ...downloadProxyArg() })
 			);
 			await refreshModels();
 			// Auto-start server with the newly downloaded model
@@ -115,9 +116,9 @@
 	async function removeModel(filename: string) {
 		const isActive = activeModelFilename() === filename;
 		if (isActive) {
-			await stopServer();
+			await stopServerNow();
 		}
-		await invoke('delete_model', { filename });
+		await callRpc('delete_model', { filename });
 		await refreshModels();
 	}
 
@@ -156,7 +157,7 @@
 	onMount(() => {
 		void syncDownloads();
 		void refreshModels().catch(couldNotList);
-		void invoke<string>('get_models_dir')
+		void callRpc<string>('get_models_dir')
 			.then((dir) => (modelsDir = dir))
 			.catch(loggedFallback(undefined, 'settings', 'could not read the models folder'));
 	});

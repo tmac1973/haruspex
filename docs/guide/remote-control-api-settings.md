@@ -38,6 +38,8 @@ A patch can't set a secret, the API keys, Settings → Integrations (accounts), 
 
 A change made in Settings from a browser on Remote control shows in the window on this computer at once. A switch between local and remote inference starts or stops the local model server, and a new local model, context size or server option restarts it, after any reply in progress.
 
+Settings → Inference in a browser also lists, downloads and deletes this computer's local models, with download progress, and its Start, Restart and Stop Server act on this computer's server. Downloads use Settings → Network's proxy as saved here, and a download keeps going if the browser closes.
+
 ## Lean mode
 
 `app.mode` (**Read**) answers `{"lean":true}` in lean mode, when operations that open or drive a session are refused and only research jobs can be made (see the `lean-mode` page).
