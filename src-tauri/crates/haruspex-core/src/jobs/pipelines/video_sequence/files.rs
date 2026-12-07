@@ -7,8 +7,8 @@
 //! `None`, as is everything when the job has no working folder. Every write
 //! replaces what is there; a write with no working folder fails.
 //!
-//! Core keeps no record of which job wrote these files, as the asset and 3D
-//! model jobs keep none for theirs.
+//! A file a run makes here is recorded as the run's, as its tools' are
+//! (`tools::created_files::in_run`).
 
 use std::path::{Path, PathBuf};
 

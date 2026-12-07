@@ -374,7 +374,14 @@ impl JobRunner {
         let shared = self.shared.clone();
         tokio::spawn(async move {
             shared.sync_keep_awake().await;
-            shared.execute(job, run_id, interaction, cancel).await;
+            // What the run writes is the run's, so its tools may tidy it.
+            let db = shared.core.db.clone();
+            crate::tools::created_files::in_run(
+                db,
+                run_id,
+                shared.execute(job, run_id, interaction, cancel),
+            )
+            .await;
         });
         Ok(run_id)
     }

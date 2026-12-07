@@ -317,11 +317,11 @@ impl GenerateDeps for Deps<'_> {
     fn save_progress_soon(&self, clips: BTreeMap<String, ClipProgress>) {
         self.progress.set_clips(clips);
         let file = self.progress.clone();
-        let task = tokio::spawn(async move {
+        let task = tokio::spawn(crate::tools::created_files::carry_run(async move {
             if let Err(e) = file.write().await {
                 log::warn!("video sequence: the progress file was not saved: {e}");
             }
-        });
+        }));
         self.pending.lock_or_recover().push(task);
     }
 

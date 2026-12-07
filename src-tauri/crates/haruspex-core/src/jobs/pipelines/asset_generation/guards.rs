@@ -24,7 +24,8 @@ pub fn is_cancellation(e: &ImageError) -> bool {
 }
 
 /// Write `bytes` to `rel` in `workdir`, making the folders it needs. Refuses
-/// a path that leaves the working folder.
+/// a path that leaves the working folder. In a job run, a file it makes is
+/// recorded as the run's (`created_files::in_run`).
 pub async fn write_in_workdir(workdir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     if escapes_workdir(rel) {
         return Err(format!(
@@ -36,7 +37,9 @@ pub async fn write_in_workdir(workdir: &Path, rel: &str, bytes: &[u8]) -> Result
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await.map_err(failed)?;
     }
-    tokio::fs::write(&path, bytes).await.map_err(failed)
+    crate::tools::created_files::track_run_write(&path, tokio::fs::write(&path, bytes))
+        .await
+        .map_err(failed)
 }
 
 /// Write an entry's best rejected attempt to its `out` path, so the code

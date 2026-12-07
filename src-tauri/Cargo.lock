@@ -3145,6 +3145,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "trash",
  "ts-rs",
  "url",
  "uuid",

@@ -203,7 +203,14 @@ impl NativeTool for DrawTextureTool {
                 Some(parent) => tokio::fs::create_dir_all(parent).await,
                 None => Ok(()),
             };
-            if let Err(e) = written.and(tokio::fs::write(file, bytes).await) {
+            let scope = crate::tools::created_files::scope_for(ctx.profile, &ctx.session_id);
+            let saved = crate::tools::created_files::track_write(
+                ctx.db.as_deref(),
+                scope.as_deref(),
+                file,
+                tokio::fs::write(file, bytes),
+            );
+            if let Err(e) = written.and(saved.await) {
                 return refuse(format!("Could not write {p}: {e}"));
             }
         }

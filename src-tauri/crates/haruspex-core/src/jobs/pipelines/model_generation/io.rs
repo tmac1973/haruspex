@@ -6,8 +6,8 @@
 //! (`trackWrite`), so it can be deleted or moved later. Here reads resolve
 //! with the native tools' path rules (`resolve_path`), and writes go through
 //! the asset job's [`write_in_workdir`], which refuses a path that leaves the
-//! working folder and makes the folders it needs. Core keeps no record of a
-//! job's created files, so nothing is tracked.
+//! working folder, makes the folders it needs, and records a file it makes
+//! as the run's (`tools::created_files::in_run`).
 //!
 //! `modelLoadIo` is not here: it is what the window's judge reads with, and
 //! the judge is a host's ([`super::attempts::ModelJudge`]).

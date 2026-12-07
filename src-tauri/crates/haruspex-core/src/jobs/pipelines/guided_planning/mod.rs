@@ -1156,7 +1156,8 @@ impl Planner<'_> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("couldn't write {rel}: {e}"))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("couldn't write {rel}: {e}"))
+        crate::tools::created_files::track_run_write_now(&path, || std::fs::write(&path, text))
+            .map_err(|e| format!("couldn't write {rel}: {e}"))
     }
 
     /// The arguments the spec turn submitted, or `None` when it never did.
