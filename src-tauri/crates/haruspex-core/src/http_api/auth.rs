@@ -110,6 +110,13 @@ pub enum Role {
         conversation_id: String,
         #[serde(default)]
         allowed_tools: Vec<String>,
+        /// The guest a guest-chat cookie names (`guests.rs`); none for a
+        /// token made for one conversation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guest_id: Option<String>,
+        /// The name the guest gave.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
 }
 
@@ -223,11 +230,17 @@ pub struct AuthConfig {
     token_validator: Arc<RwLock<Option<Arc<dyn TokenValidator>>>>,
     token_redeemer: Arc<RwLock<Option<Arc<dyn TokenRedeemer>>>>,
     throttle: AuthThrottle,
+    guests: crate::http_api::guests::Guests,
 }
 
 impl AuthConfig {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Guest chat's link, cookies and limits.
+    pub fn guests(&self) -> &crate::http_api::guests::Guests {
+        &self.guests
     }
 
     pub fn set_peer_trust(&self, checker: Option<Arc<dyn PeerTrustChecker>>) {
@@ -273,6 +286,8 @@ impl AuthConfig {
                 Role::Guest {
                     conversation_id: conversation_id.into(),
                     allowed_tools,
+                    guest_id: None,
+                    name: None,
                 },
             );
         }
@@ -361,6 +376,22 @@ impl AuthConfig {
         peer_ip: Option<IpAddr>,
         require_csrf_header: bool,
     ) -> Result<Role, StatusCode> {
+        let result = self.authenticate_request_quiet(headers, peer_ip, require_csrf_header);
+        if result == Err(StatusCode::UNAUTHORIZED) {
+            self.record_auth_failure(peer_ip);
+        }
+        result
+    }
+
+    /// [`Self::authenticate_request_opts`] without counting a failure: for a
+    /// caller with another way in to try first (guest chat's trusted
+    /// addresses), which counts it if that fails too.
+    pub fn authenticate_request_quiet(
+        &self,
+        headers: &HeaderMap,
+        peer_ip: Option<IpAddr>,
+        require_csrf_header: bool,
+    ) -> Result<Role, StatusCode> {
         if cross_site(headers) {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -396,6 +427,29 @@ impl AuthConfig {
                     }
                 }
             }
+            // A guest's cookie (`guests.rs`). An owner's credential, above,
+            // wins when a browser holds both.
+            for part in cookie_hdr.split(';') {
+                if let Some(val) = part
+                    .trim()
+                    .strip_prefix(crate::http_api::guests::GUEST_COOKIE)
+                    .and_then(|v| v.strip_prefix('='))
+                {
+                    match self.guests.role_from_cookie(val) {
+                        Ok(role) => {
+                            if !has_csrf_header {
+                                return Err(StatusCode::FORBIDDEN);
+                            }
+                            return Ok(role);
+                        }
+                        Err(crate::http_api::guests::GuestRefusal::Full) => {
+                            return Err(StatusCode::SERVICE_UNAVAILABLE);
+                        }
+                        // A cookie from an old link is no credential.
+                        Err(crate::http_api::guests::GuestRefusal::Off) => {}
+                    }
+                }
+            }
         }
         if !saw_invalid_bearer {
             if let Some(ip) = peer_ip {
@@ -411,7 +465,6 @@ impl AuthConfig {
                 }
             }
         }
-        self.record_auth_failure(peer_ip);
         Err(StatusCode::UNAUTHORIZED)
     }
 }

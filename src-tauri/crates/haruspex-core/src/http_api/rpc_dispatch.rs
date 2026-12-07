@@ -1,8 +1,6 @@
 //! Typed `POST /api/v1/rpc/{cmd}` dispatcher directly on `HttpApiState`
 //! enforcing `Role::Owner` vs `Role::Guest` RBAC per command.
 
-use std::sync::Arc;
-
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
@@ -286,6 +284,14 @@ pub async fn handle_rpc(
             if !role.can_drive_conversation(&parsed.conversation_id) {
                 return forbidden();
             }
+            if let Err(resp) = crate::http_api::guest_routes::guest_turn_gate(
+                &state,
+                &role,
+                &parsed.conversation_id,
+                &parsed.content,
+            ) {
+                return resp;
+            }
             let validated_workdir = if role.is_owner() {
                 match parsed.workdir.as_deref() {
                     Some(raw) if !raw.trim().is_empty() => {
@@ -328,7 +334,7 @@ pub async fn handle_rpc(
             let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
             match state.chat.send_turn_with_allowlist(
                 req,
-                Some(Arc::new(state.web_interaction.clone())),
+                Some(crate::http_api::guest_routes::turn_delegate(&state, &role)),
                 None,
                 allowlist,
             ) {

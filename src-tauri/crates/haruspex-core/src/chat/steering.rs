@@ -65,6 +65,11 @@ impl ActiveChatTurns {
         }
     }
 
+    /// Whether any turn is running in the conversation.
+    pub fn has_turn(&self, conversation_id: &str) -> bool {
+        self.inner.lock_or_recover().contains_key(conversation_id)
+    }
+
     /// Whether `turn_id` is still the conversation's running turn.
     pub fn is_running(&self, conversation_id: &str, turn_id: &str) -> bool {
         self.inner

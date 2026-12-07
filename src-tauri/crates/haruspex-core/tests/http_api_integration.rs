@@ -182,6 +182,15 @@ impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
 async fn spawn_api_node(
     llm_url: &str,
 ) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
+    spawn_api_node_from(llm_url, None).await
+}
+
+/// [`spawn_api_node`] with every request coming from `peer`, as the real
+/// listener records it.
+async fn spawn_api_node_from(
+    llm_url: &str,
+    peer: Option<std::net::IpAddr>,
+) -> (tempfile::TempDir, String, Arc<HaruspexCore>, AuthConfig) {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("api.db")).unwrap());
     db.create_conversation("owner-conv", "Owner Chat").unwrap();
@@ -217,7 +226,10 @@ async fn spawn_api_node(
         .with_uploads(Arc::new(StubUploads))
         .with_host_rpc(Arc::new(StubHostRpc))
         .with_spa_dir(spa_dir);
-    let router = build_router(state);
+    let mut router = build_router(state);
+    if let Some(ip) = peer {
+        router = router.layer(axum::Extension(haruspex_core::http_api::PeerIp(ip)));
+    }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {
@@ -914,4 +926,195 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .await
         .unwrap();
     assert_eq!(root_wd.status(), StatusCode::FORBIDDEN);
+}
+
+/// The value of the `name` cookie a response sets.
+fn set_cookie(resp: &reqwest::Response, name: &str) -> Option<String> {
+    resp.headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|v| v.starts_with(&format!("{name}=")))
+        .map(str::to_string)
+}
+
+fn cookie_pair(set_cookie: &str) -> String {
+    set_cookie.split(';').next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn guest_chat_link_cookie_chats_names_and_limits() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, core, auth) = spawn_api_node(&llm_url).await;
+    let client = reqwest::Client::new();
+    let session = |body: Value| {
+        client
+            .post(format!("{api_url}/api/v1/auth/session"))
+            .json(&body)
+            .send()
+    };
+
+    // Off: the link is nobody's credential.
+    let off = session(json!({ "token": "guest-link-tok" })).await.unwrap();
+    assert_eq!(off.status(), StatusCode::UNAUTHORIZED);
+
+    auth.guests().set_link(Some("guest-link-tok".into()));
+    let wrong = session(json!({ "token": "guest-link-nope" }))
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+
+    // The link: a lax, month-long guest cookie and a guest's role.
+    let joined = session(json!({ "token": "guest-link-tok" })).await.unwrap();
+    assert_eq!(joined.status(), StatusCode::OK);
+    let set = set_cookie(&joined, "haruspex_guest").expect("guest cookie");
+    assert!(
+        set.contains("SameSite=Lax") && set.contains("Max-Age=2592000"),
+        "{set}"
+    );
+    assert!(set_cookie(&joined, "haruspex_session").is_none());
+    let role: Value = joined.json().await.unwrap();
+    assert_eq!(role["role"], "guest");
+    let conv = role["conversation_id"].as_str().unwrap().to_string();
+    assert!(conv.starts_with("guest-") && conv.ends_with("-0"), "{conv}");
+    assert!(role["allowed_tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t == "web_search"));
+    let cookie = cookie_pair(&set);
+
+    let as_guest = |method: reqwest::Method, path: &str, cookie: &str| {
+        client
+            .request(method, format!("{api_url}{path}"))
+            .header("Cookie", cookie.to_string())
+            .header("X-Haruspex", "1")
+    };
+    let me: Value = as_guest(reqwest::Method::GET, "/api/v1/session", &cookie)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["conversation_id"], conv);
+    // No owner's data, and no cookie use without the CSRF header.
+    let home = as_guest(reqwest::Method::GET, "/api/v1/home", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(home.status(), StatusCode::FORBIDDEN);
+    let bare = client
+        .post(format!("{api_url}/api/v1/rpc/db_get_conversation"))
+        .header("Cookie", cookie.clone())
+        .json(&json!({ "id": conv }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bare.status(), StatusCode::FORBIDDEN);
+
+    // A name titles the chat.
+    let named: Value = as_guest(reqwest::Method::POST, "/api/v1/guest/name", &cookie)
+        .json(&json!({ "name": "  Ana\n" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(named["name"], "Ana");
+    let sent = as_guest(reqwest::Method::POST, "/api/v1/rpc/chat_send_turn", &cookie)
+        .json(&json!({ "conversationId": conv, "content": "hello there" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), StatusCode::OK);
+    let saved = core.db.get_conversation(&conv).unwrap();
+    assert_eq!(saved.title, "Ana: hello there");
+    // Another chat is not this guest's; a long message is refused.
+    let other = as_guest(reqwest::Method::POST, "/api/v1/rpc/chat_send_turn", &cookie)
+        .json(&json!({ "conversationId": "owner-conv", "content": "hi" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other.status(), StatusCode::FORBIDDEN);
+    let long = "x".repeat(33 * 1024);
+    let too_long = as_guest(reqwest::Method::POST, "/api/v1/chat/send", &cookie)
+        .json(&json!({ "conversationId": conv, "content": long }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(too_long.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // New chat: the cookie moves on to the next conversation.
+    let next = as_guest(reqwest::Method::POST, "/api/v1/guest/new-chat", &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(next.status(), StatusCode::OK);
+    let next_cookie = cookie_pair(&set_cookie(&next, "haruspex_guest").unwrap());
+    let next_role: Value = next.json().await.unwrap();
+    let next_conv = next_role["conversation_id"].as_str().unwrap();
+    assert!(
+        next_conv.ends_with("-1") && next_conv != conv,
+        "{next_conv}"
+    );
+    assert_eq!(next_role["name"], "Ana");
+
+    // The owner's list has the guest; rotating the link ends the cookie.
+    assert_eq!(auth.guests().list().len(), 1);
+    auth.guests().set_link(Some("guest-link-new".into()));
+    let rotated = as_guest(reqwest::Method::GET, "/api/v1/session", &next_cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rotated.status(), StatusCode::UNAUTHORIZED);
+}
+
+struct TrustLoopback;
+
+impl haruspex_core::http_api::GuestTrust for TrustLoopback {
+    fn trusted(&self, peer_ip: std::net::IpAddr, _: &axum::http::HeaderMap) -> bool {
+        peer_ip.is_loopback()
+    }
+}
+
+#[tokio::test]
+async fn guest_chat_lets_a_trusted_address_in_without_the_link_up_to_eight() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, auth) =
+        spawn_api_node_from(&llm_url, Some("127.0.0.1".parse().unwrap())).await;
+    let client = reqwest::Client::new();
+    let ask = || {
+        client
+            .get(format!("{api_url}/api/v1/session"))
+            .header("X-Haruspex", "1")
+            .send()
+    };
+    // Guest chat on, but no trust: a stranger is turned away.
+    auth.guests().set_link(Some("guest-link-tok".into()));
+    assert_eq!(ask().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    auth.guests().set_trust(Some(Arc::new(TrustLoopback)));
+    for _ in 0..haruspex_core::http_api::guests::MAX_GUESTS {
+        let joined = ask().await.unwrap();
+        assert_eq!(joined.status(), StatusCode::OK);
+        assert!(set_cookie(&joined, "haruspex_guest").is_some());
+    }
+    assert_eq!(
+        ask().await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    // An owner's token still makes an owner, however trusted the address.
+    let owner: Value = client
+        .get(format!("{api_url}/api/v1/session"))
+        .bearer_auth("owner-tok-123")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(owner["role"], "owner");
 }
