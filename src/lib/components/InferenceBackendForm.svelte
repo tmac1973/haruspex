@@ -15,6 +15,7 @@
 	import {
 		backendLabel,
 		pickProbedModel,
+		listsNoModels,
 		probeInferenceServer,
 		probedModelCaps,
 		type NormalizedModel,
@@ -79,6 +80,8 @@
 					.sort((a, b) => a.localeCompare(b))
 					.map((id) => ({ id, label: id }))
 	);
+	/** The probed server has no model list, so the model ID is typed. */
+	const typedModel = $derived(probeResult !== null && listsNoModels(probeResult));
 	let visionDetected = $derived(
 		probeResult?.models.some((m) => m.id === modelId && m.vision_supported !== null) ?? false
 	);
@@ -199,6 +202,12 @@
 			const pick = pickProbedModel(result.models, modelId);
 			if (pick) {
 				modelId = pick.id;
+			} else if (
+				listsNoModels(result) &&
+				!(modelId in (findServer(config, result.base_url)?.models ?? {}))
+			) {
+				// Another server's model means nothing here.
+				modelId = '';
 			}
 			const selectedModel = result.models.find((m) => m.id === modelId);
 			const caps = probedModelCaps(selectedModel);
@@ -253,6 +262,13 @@
 			remoteModelId: newId,
 			...capabilityCommit(m, probeResult?.kind ?? null)
 		});
+	}
+
+	/** A model ID typed for a server with no model list: saved for it as typed. */
+	function onModelTyped(val: string) {
+		const id = val.trim();
+		modelId = id;
+		onConfigChange({ ...withFacts(config, baseUrl, id, {}, 'manual'), remoteModelId: id });
 	}
 
 	function onContextChange(val: string) {
@@ -328,18 +344,29 @@
 		{/if}
 	</div>
 
-	{#if modelChoices.length > 0}
+	{#if modelChoices.length > 0 || typedModel}
 		<div class="field">
 			<label for="inf-model">Model</label>
-			<select
-				id="inf-model"
-				value={modelId}
-				onchange={(e) => onModelChange((e.target as HTMLSelectElement).value)}
-			>
-				{#each modelChoices as m (m.id)}
-					<option value={m.id}>{m.label}</option>
-				{/each}
-			</select>
+			{#if typedModel}
+				<input
+					id="inf-model"
+					type="text"
+					placeholder="Model ID"
+					value={modelId}
+					onchange={(e) => onModelTyped((e.target as HTMLInputElement).value)}
+				/>
+				<p class="hint">This server lists no models, so type the ID of the one to use.</p>
+			{:else}
+				<select
+					id="inf-model"
+					value={modelId}
+					onchange={(e) => onModelChange((e.target as HTMLSelectElement).value)}
+				>
+					{#each modelChoices as m (m.id)}
+						<option value={m.id}>{m.label}</option>
+					{/each}
+				</select>
+			{/if}
 		</div>
 
 		<div class="field">

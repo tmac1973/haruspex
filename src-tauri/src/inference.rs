@@ -7,7 +7,7 @@
 //! llama-toolchest don't have to duplicate their model into Haruspex's
 //! managed directory.
 //!
-//! The probe walks four detection strategies in order from most-informative
+//! The probe walks five detection strategies in order from most-informative
 //! to least:
 //!
 //!   1. **llama-toolchest** — `GET /api/service/status` confirms the
@@ -31,6 +31,10 @@
 //!      Ollama's OpenAI-compat endpoint is disabled. We'll still route
 //!      chat completions through its OpenAI-compat path at
 //!      `/v1/chat/completions` since that's universally available.
+//!   5. **chat completions only** — a server with no model list at all,
+//!      such as Amazon Bedrock's `/openai/v1`. An empty
+//!      `POST /v1/chat/completions` that comes back as an OpenAI error
+//!      shows the endpoint is there; the user types the model ID.
 //!
 //! Normalized output: regardless of which path hit, the probe returns a
 //! `ProbeResult` with a `BackendKind` enum + a `Vec<NormalizedModel>` so
@@ -55,7 +59,8 @@ pub enum BackendKind {
     LlamaToolchest,
     /// Stock llama.cpp llama-server — has `/props` but no per-model info.
     LlamaServer,
-    /// Anything else that speaks `GET /v1/models`.
+    /// Anything else that speaks `GET /v1/models`, or that only answers
+    /// `/v1/chat/completions` (then with no models listed).
     OpenAiCompat,
     /// Ollama when its OpenAI-compat endpoint is disabled (uncommon).
     Ollama,
@@ -275,9 +280,12 @@ pub async fn probe_inference_server(
     if let Some(result) = try_ollama_native(&client, &normalized, api_key_ref).await {
         return Ok(result);
     }
+    if let Some(result) = try_chat_completions_only(&client, &normalized, api_key_ref).await {
+        return Ok(result);
+    }
 
     Err(format!(
-        "Couldn't detect a supported inference server at {}. Tried: llama-toolchest (/api/service/status), llama-server (/props), OpenAI-compat (/v1/models), Ollama (/api/tags). Check that the URL is correct and the server is reachable.",
+        "Couldn't detect a supported inference server at {}. Tried: llama-toolchest (/api/service/status), llama-server (/props), OpenAI-compat (/v1/models, /v1/chat/completions), Ollama (/api/tags). Check that the URL is correct and the server is reachable.",
         normalized
     ))
 }
@@ -485,6 +493,35 @@ async fn try_ollama_native(
         models,
         default_context_size: None,
         notes,
+    })
+}
+
+/// A server that answers `/v1/chat/completions` and lists no models, such as
+/// Amazon Bedrock's `/openai/v1`. An empty request can't start a generation;
+/// a server that has the endpoint refuses it with an OpenAI error object,
+/// and anything else (a 404, a proxy's HTML, a bare 400) is not one.
+async fn try_chat_completions_only(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: Option<&str>,
+) -> Option<ProbeResult> {
+    let url = format!("{}/v1/chat/completions", base);
+    let resp = attach_auth(client.post(&url).json(&serde_json::json!({})), api_key)
+        .send()
+        .await
+        .ok()?;
+    if !matches!(resp.status().as_u16(), 400 | 422) {
+        return None;
+    }
+    let body = resp.json::<serde_json::Value>().await.ok()?;
+    body.get("error").filter(|e| !e.is_null())?;
+    Some(ProbeResult {
+        base_url: base.to_string(),
+        kind: BackendKind::OpenAiCompat,
+        engine: None,
+        models: Vec::new(),
+        default_context_size: None,
+        notes: "chat completions only, no model list".to_string(),
     })
 }
 
@@ -1113,6 +1150,45 @@ mod tests {
         assert_eq!(models[0].caps.context_size, Some(8192));
         assert_eq!(models[0].caps.vision, Some(true));
         assert_eq!(models[0].caps.parallel, Some(2));
+    }
+
+    async fn serve(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    const OPENAI_ERROR: &str = r#"{"error":{"message":"missing parameters"}}"#;
+
+    /// Amazon Bedrock's `/openai/v1`: chat completions and nothing else.
+    #[tokio::test]
+    async fn a_server_with_chat_completions_and_no_model_list_is_detected() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        let refuse = post(|| async { (StatusCode::BAD_REQUEST, OPENAI_ERROR) });
+        let app = axum::Router::new().route("/openai/v1/chat/completions", refuse);
+        let base = format!("{}/openai", serve(app).await);
+        let typed = format!("{base}/v1");
+        let result = probe_inference_server(typed, None).await.unwrap();
+        assert_eq!(result.kind, BackendKind::OpenAiCompat);
+        assert_eq!(result.base_url, base);
+        assert!(result.models.is_empty());
+        assert_eq!(result.default_context_size, None);
+    }
+
+    #[tokio::test]
+    async fn a_server_without_chat_completions_is_not_detected() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        // A 400 that is not an OpenAI error, and a path that is not there.
+        let refuse = post(|| async { (StatusCode::BAD_REQUEST, "Bad Request") });
+        let app = axum::Router::new().route("/plain/v1/chat/completions", refuse);
+        let url = serve(app).await;
+        for base in [format!("{url}/plain"), format!("{url}/missing")] {
+            let err = probe_inference_server(base, None).await.unwrap_err();
+            assert!(err.contains("Couldn't detect"), "{err}");
+        }
     }
 
     #[test]
