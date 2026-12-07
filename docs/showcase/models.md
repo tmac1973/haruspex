@@ -20,3 +20,21 @@ Press **Use** on a model under another server in Settings → Inference → Save
 <!-- media: Settings → Inference → Saved servers with two servers and their models -->
 
 Read more: saved-servers, models
+
+## Run the assistant on Amazon Bedrock
+
+Point Haruspex at your Region's Bedrock endpoint with a Bedrock API key and pick from the models your account can chat with there.
+
+Tab: Settings → Inference
+Required settings: Settings → Inference → Inference backend → Remote server (advanced)
+
+Prompt:
+
+> Which of my open issues should I fix first, and why?
+
+Example output:
+
+After **Probe connection** on `https://bedrock-runtime.us-west-2.amazonaws.com`, Settings → Inference shows **Detected: Amazon Bedrock** and **Model** lists IDs such as `openai.gpt-oss-120b-1:0` and `us.openai.gpt-5.5`. The prompt then runs on the one you pick.
+<!-- media: Settings → Inference after probing Amazon Bedrock, with the Model list open -->
+
+Read more: saved-servers, models

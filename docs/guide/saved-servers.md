@@ -25,6 +25,14 @@ You can also pick the server from the **Server URL** list and its model from **M
 
 In a job's, chain stage's or Code session's model, choose **Remote server**. **Saved servers** lists every saved model with its server; press **Use** on one to pick both. The **Server URL** and **Model** lists below it offer the same servers and models, and **Another server…** for a new one.
 
+## Add Amazon Bedrock
+
+In Settings → Inference → Inference backend → Remote server (advanced), enter `https://bedrock-runtime.<region>.amazonaws.com` (for example `https://bedrock-runtime.us-west-2.amazonaws.com`), pick a Bedrock API key under **API Key** and press **Probe connection**. A key is always required.
+
+**Model** lists the models in that Region that serve chat completions, each under the ID a request needs: a model's own ID, or an inference profile's (`us.…`, `global.…`) for a model that only runs through one. Image support is filled in; Bedrock reports no context size, so enter it.
+
+If the key's policy doesn't allow `bedrock:ListFoundationModels`, the server is still saved and you type the model ID. Models that only speak Bedrock's own APIs, Anthropic's among them, are not listed and can't be used.
+
 ## Where a context size came from
 
 Each model row says where its size came from:
