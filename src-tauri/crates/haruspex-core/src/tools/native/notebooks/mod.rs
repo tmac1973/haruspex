@@ -12,6 +12,7 @@
 //! file store), running a `python` card, and the numbers a chart draws.
 
 mod chart;
+mod chart_data;
 pub mod python_card;
 mod table;
 
@@ -325,6 +326,23 @@ fn chart_line(card: &NotebookCard) -> String {
     )
 }
 
+/// A chart card with the numbers it draws, at most `limit` records, as the
+/// window's tools show it (`chartOutline`).
+fn chart_with_numbers(
+    db: &Database,
+    card: &NotebookCard,
+    cards: &[NotebookCard],
+    limit: usize,
+) -> String {
+    match chart_data::chart_numbers(db, card, cards, limit) {
+        Ok(numbers) => format!("{}\n{numbers}", chart_line(card)),
+        Err(e) => format!("{}\n(Its numbers couldn't be read: {e})", chart_line(card)),
+    }
+}
+
+/// How many records a chart shows among a notebook's other cards.
+const CHART_OUTLINE_RECORDS: usize = 20;
+
 fn outline_of(card: &NotebookCard) -> String {
     if card.kind == "chart" {
         chart_line(card)
@@ -432,7 +450,7 @@ impl NativeTool for NotebookReadTool {
                     .find(|c| c.id == card_id)
                     .ok_or_else(|| format!("No card {card_id} in \"{}\".", nb.title))?;
                 if card.kind == "chart" {
-                    return Ok(chart_line(card));
+                    return Ok(chart_with_numbers(db, card, &detail.cards, usize::MAX));
                 }
                 let offset = number_arg(&args, "offset").unwrap_or(0).max(0);
                 let limit = number_arg(&args, "limit")
@@ -454,7 +472,17 @@ impl NativeTool for NotebookReadTool {
                 nb.title,
                 nb.id
             );
-            let cards: Vec<String> = detail.cards.iter().map(outline_of).collect();
+            let cards: Vec<String> = detail
+                .cards
+                .iter()
+                .map(|c| {
+                    if c.kind == "chart" {
+                        chart_with_numbers(db, c, &detail.cards, CHART_OUTLINE_RECORDS)
+                    } else {
+                        outline_of(c)
+                    }
+                })
+                .collect();
             Ok(format!(
                 "{head}\n\n{}",
                 if cards.is_empty() {
@@ -816,7 +844,14 @@ impl NativeTool for NotebookAddCardTool {
             };
             // The rows with their ids, so a later change names real ones.
             let shown = match kind.as_str() {
-                "table" | "checklist" | "chart" => format!("\n{}", outline_of(&added)),
+                "chart" => {
+                    let cards = db.notebook_get(&nb.id)?.cards;
+                    format!(
+                        "\n{}",
+                        chart_with_numbers(db, &added, &cards, CHART_OUTLINE_RECORDS)
+                    )
+                }
+                "table" | "checklist" => format!("\n{}", outline_of(&added)),
                 _ => String::new(),
             };
             let said = format!(
@@ -971,7 +1006,13 @@ impl NativeTool for NotebookEditCardTool {
             })?;
             notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
             let more = match saved.kind.as_str() {
-                "chart" => format!("\n{}", chart_line(&saved)),
+                "chart" => {
+                    let cards = db.notebook_get(&saved.notebook_id)?.cards;
+                    format!(
+                        "\n{}",
+                        chart_with_numbers(db, &saved, &cards, CHART_OUTLINE_RECORDS)
+                    )
+                }
                 _ => String::new(),
             };
             Ok((format!("Changed card {}.{more}", saved.id), saved))
