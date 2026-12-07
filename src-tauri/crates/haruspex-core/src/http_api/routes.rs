@@ -39,6 +39,7 @@ pub struct HttpApiState {
     pub media: Arc<dyn MediaResolver>,
     pub uploads: Arc<dyn crate::http_api::upload::UploadResolver>,
     pub host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>,
+    pub speech: Arc<dyn crate::http_api::speech::Speech>,
     pub secure_cookies: bool,
     pub spa_dir: Option<std::path::PathBuf>,
 }
@@ -63,6 +64,7 @@ impl HttpApiState {
             media: Arc::new(EmptyMediaResolver),
             uploads: Arc::new(crate::http_api::upload::NoUploads),
             host_rpc: Arc::new(crate::http_api::host_rpc::NoHostRpc),
+            speech: Arc::new(crate::http_api::speech::NoSpeech),
             secure_cookies: false,
             spa_dir: None,
         }
@@ -98,6 +100,11 @@ impl HttpApiState {
 
     pub fn with_host_rpc(mut self, host_rpc: Arc<dyn crate::http_api::host_rpc::HostRpc>) -> Self {
         self.host_rpc = host_rpc;
+        self
+    }
+
+    pub fn with_speech(mut self, speech: Arc<dyn crate::http_api::speech::Speech>) -> Self {
+        self.speech = speech;
         self
     }
 
@@ -623,6 +630,7 @@ pub fn build_router(state: HttpApiState) -> Router {
             "/api/v1/guest/name",
             post(crate::http_api::guest_routes::set_name),
         )
+        .route("/api/v1/speak", post(crate::http_api::speech::speak))
         .route("/api/v1/rpc/{cmd}", post(handle_rpc))
         .route("/api/v1/media/{kind}/{id}", get(get_media))
         .route(

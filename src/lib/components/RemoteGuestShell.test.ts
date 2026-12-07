@@ -127,4 +127,34 @@ describe('a guest chat in a browser', () => {
 			expect(calls.some((c) => c.path === '/api/v1/guest/new-chat')).toBe(true)
 		);
 	});
+
+	it('reads an answer aloud, without its markdown, and stops on a second tap', async () => {
+		const calls = serve({
+			'/api/v1/rpc/db_get_conversation': json(conversation),
+			// Bytes, not a jsdom Blob: Node's Response reads its own kind only.
+			'/api/v1/speak': () =>
+				new Response(new TextEncoder().encode('RIFF'), {
+					status: 200,
+					headers: { 'Content-Type': 'audio/wav' }
+				})
+		});
+		const played = { play: vi.fn(async () => {}), pause: vi.fn() };
+		vi.stubGlobal(
+			'Audio',
+			vi.fn(function (this: Record<string, unknown>) {
+				Object.assign(this, played);
+			})
+		);
+		vi.stubGlobal('URL', { ...URL, createObjectURL: () => 'blob:wav', revokeObjectURL: vi.fn() });
+		render(RemoteGuestShell, { conversationId: CONV, guestChat: true, name: 'Ana' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Listen' }));
+		await vi.waitFor(() => expect(played.play).toHaveBeenCalled(), { timeout: 5000 });
+		expect(screen.queryByRole('alert')).toBeNull();
+		const sent = calls.find((c) => c.path === '/api/v1/speak')?.body as { text: string };
+		expect(sent.text).toContain('A beetle is an insect.');
+		expect(sent.text).not.toContain('**');
+		await fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+		expect(played.pause).toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Listen' })).toBeTruthy();
+	});
 });

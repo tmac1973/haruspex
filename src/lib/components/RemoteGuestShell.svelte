@@ -21,7 +21,7 @@
 	} from '#lib/stores/sessionRole.svelte.ts';
 	import { deserializeMessageContent } from '#lib/stores/db.ts';
 	import { messageText } from '#lib/api.ts';
-	import { renderMarkdown } from '#lib/markdown.ts';
+	import { renderMarkdown, stripMarkdownForTTS } from '#lib/markdown.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 
 	interface Props {
@@ -91,6 +91,8 @@
 
 	onMount(() => {
 		driver.start();
+		// Stops reading aloud when the chat goes (New chat, sign out).
+		const stop = () => stopSpeaking();
 		// A stream opened for the last chat would show nothing of this one.
 		stopCoreEventBridge();
 		void startCoreEventBridge();
@@ -100,7 +102,10 @@
 			if (kept === null) asking = true;
 			else if (kept) void setGuestName(kept).catch(() => {});
 		}
-		return () => driver.stop();
+		return () => {
+			stop();
+			driver.stop();
+		};
 	});
 
 	async function giveName(value: string): Promise<void> {
@@ -121,6 +126,58 @@
 		} catch {
 			// The driver shows why, and the message goes back in the box.
 			draft = text;
+		}
+	}
+
+	/** The answer being read aloud, and its player. */
+	let speaking = $state<number | null>(null);
+	let player: HTMLAudioElement | null = null;
+	let loadingSpeech = $state(false);
+
+	function stopSpeaking(): void {
+		player?.pause();
+		player = null;
+		speaking = null;
+	}
+
+	/** Read an answer aloud on the computer Haruspex runs on (`/api/v1/speak`). */
+	async function listen(id: number, text: string): Promise<void> {
+		if (speaking === id) {
+			stopSpeaking();
+			return;
+		}
+		stopSpeaking();
+		speaking = id;
+		loadingSpeech = true;
+		notice = null;
+		try {
+			const res = await fetch('/api/v1/speak', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json', 'X-Haruspex': '1' },
+				body: JSON.stringify({ text: stripMarkdownForTTS(text).slice(0, 4000) })
+			});
+			if (!res.ok) {
+				const body = (await res.json().catch(() => ({}))) as { error?: string };
+				throw new Error(body.error || 'Speech isn’t available.');
+			}
+			const url = URL.createObjectURL(await res.blob());
+			if (speaking !== id) {
+				URL.revokeObjectURL(url);
+				return;
+			}
+			const audio = new Audio(url);
+			audio.onended = () => {
+				URL.revokeObjectURL(url);
+				if (player === audio) stopSpeaking();
+			};
+			player = audio;
+			await audio.play();
+		} catch (e) {
+			notice = errMessage(e);
+			stopSpeaking();
+		} finally {
+			loadingSpeech = false;
 		}
 	}
 
@@ -172,6 +229,15 @@
 				{#if msg.role === 'assistant'}
 					<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown sanitizes -->
 					<div class="body markdown">{@html renderMarkdown(msg.text)}</div>
+					<button
+						type="button"
+						class="listen"
+						aria-pressed={speaking === msg.id}
+						onclick={() => void listen(msg.id, msg.text)}
+						disabled={loadingSpeech && speaking !== msg.id}
+					>
+						{speaking === msg.id ? (loadingSpeech ? 'Loading…' : 'Stop') : 'Listen'}
+					</button>
 				{:else}
 					<div class="body">{msg.text}</div>
 				{/if}
@@ -313,6 +379,11 @@
 	}
 	.markdown :global(pre) {
 		overflow-x: auto;
+	}
+	.listen {
+		margin-top: 0.5rem;
+		padding: 0.2rem 0.6rem;
+		font-size: 0.8rem;
 	}
 	.step {
 		margin: 0 0 0.4rem;

@@ -8,6 +8,7 @@ pub mod host_rpc;
 pub mod identity;
 pub mod pairing;
 pub mod server;
+pub mod speech;
 pub mod staging;
 pub mod tls;
 pub mod tls_listen;
