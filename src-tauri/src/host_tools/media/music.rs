@@ -798,6 +798,39 @@ async fn keep_song(
     Ok(stored)
 }
 
+/// Settings → Music generation's "Make a test clip", for a browser on Remote
+/// control: ten seconds on the saved server, kept in the audio cache linked to
+/// nothing, so it goes after an hour. Its hash.
+pub async fn test_clip(app: &tauri::AppHandle, db: &Database) -> Result<String, String> {
+    if text_setting(db, "musicBackendKind") != "llama-toolchest" {
+        return Err(
+            "Only a llama-toolchest server can be tested from here; test an ace-server in the Haruspex window."
+                .into(),
+        );
+    }
+    let args = parse_args(
+        &json!({
+            "title": "Test clip",
+            "caption": "short upbeat chiptune loop",
+            "instrumental": true,
+            "duration_seconds": 10,
+            "format": "mp3"
+        }),
+        DEFAULT_SECONDS,
+    )?;
+    let key_id = text_setting(db, "musicToolchestApiKeyId");
+    let server = Server {
+        base_url: text_setting(db, "musicToolchestBaseUrl"),
+        api_key: api_key(db, &key_id).await.unwrap_or_default(),
+    };
+    let chosen = text_setting(db, "musicToolchestModelId");
+    let cancel = CancellationToken::new();
+    let (job, _model) = make_song(&server, &chosen, &args, random_seed(), &cancel, POLL).await?;
+    let dir = crate::audio_cache::cache_dir(app)?;
+    let stored = keep_song(db, &dir, &server, &job, &args, (None, None)).await?;
+    Ok(stored.hash)
+}
+
 /// `generate_music`.
 pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let default_sec = setting(&media.db, "musicDefaultDurationSec")

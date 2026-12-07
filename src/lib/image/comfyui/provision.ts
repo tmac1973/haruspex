@@ -18,7 +18,7 @@
  * encoder is not told to fetch the w4a8 one.
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { ComfyModelFile } from '#lib/ipc/gen/ComfyModelFile.ts';
 import type { ComfyModelSet } from '#lib/ipc/gen/ComfyModelSet.ts';
 import type { ProxyConfig } from '#lib/ipc/gen/ProxyConfig.ts';
@@ -47,7 +47,7 @@ export const MANAGER_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 export const MANAGER_POLL_MS = 3_000;
 
 export async function modelSets(): Promise<ComfyModelSet[]> {
-	return invoke<ComfyModelSet[]>('comfy_model_catalogue');
+	return callRpc<ComfyModelSet[]>('comfy_model_catalogue');
 }
 
 /** The catalogue files for each role the server cannot yet fill. */
@@ -98,7 +98,7 @@ export async function chooseRoute(
 	cfg: api.ClientConfig
 ): Promise<{ route: InstallRoute; manager: ManagerApi | null }> {
 	const [direct, manager] = await Promise.all([
-		invoke<boolean>('comfy_can_install_directly', { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }),
+		callRpc<boolean>('comfy_can_install_directly', { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }),
 		managerApi(cfg)
 	]);
 	return { route: direct ? 'direct' : manager ? 'manager' : 'manual', manager };
@@ -110,11 +110,12 @@ export async function installDirect(
 	family: InstallFamily,
 	proxy: ProxyConfig | null
 ): Promise<string[]> {
-	return invoke<string[]>('comfy_install_direct', {
+	// A browser sends no proxy: the host uses Settings → Network's as saved.
+	return callRpc<string[]>('comfy_install_direct', {
 		baseUrl: cfg.baseUrl,
 		apiKey: cfg.apiKey,
 		family,
-		proxy
+		...(isTauriRuntime() ? { proxy } : {})
 	});
 }
 

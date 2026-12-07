@@ -21,6 +21,7 @@ import { ownKey } from '#lib/utils/apiKeyRef.ts';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { errMessage, isAbortError } from '#lib/utils/error.ts';
 import { invokeBackend, type Backend } from '#lib/utils/backendCall.ts';
+import { isRemoteBrowser } from '#lib/ipc/transport.ts';
 import type { ComfySocketEvent } from '#lib/ipc/gen/ComfySocketEvent.ts';
 import { ImageBackendError, type ImageProgress } from '#lib/image/types.ts';
 import type { ComfyGraph } from '#lib/comfyui/fieldMap.ts';
@@ -192,7 +193,8 @@ export async function requestJson(
 	call: Call,
 	signal?: AbortSignal
 ): Promise<unknown> {
-	if (isTauri()) return viaRust<unknown>('comfy_json', cfg, call, signal);
+	// A browser on Remote control: the server is on the computer Haruspex runs on, which relays it.
+	if (isTauri() || isRemoteBrowser()) return viaRust<unknown>('comfy_json', cfg, call, signal);
 	const text = await (await viaFetch(cfg, call, signal)).text();
 	if (text.trim() === '') return null;
 	try {
