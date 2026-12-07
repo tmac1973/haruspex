@@ -257,7 +257,8 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Err(e) => err_500(state, &e),
             }
         }
-        "db_recent_runs_list" => {
+        // The window's name for it (`db_commands.rs`), and the one core answered first.
+        "db_job_runs_list_recent" | "db_recent_runs_list" => {
             let a: RecentRunsArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),

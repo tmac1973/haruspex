@@ -15,12 +15,18 @@
  *
  * Audio files (`AUDIO_DROP_RE`) go to `onAudio` as paths, for the composer to
  * put in the audio cache. A composer without it says it can't take them.
+ *
+ * A browser (Remote control) has no native drop and no paths: there the DOM
+ * `drop` hands over the files, and the page reads the images itself, as it
+ * does a pasted one. Audio can't come that way: it needs a path here.
  */
 
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { invoke } from '@tauri-apps/api/core';
 import { AUDIO_DROP_RE } from '#lib/audio/attached.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { imageFileToDataUrl } from '#lib/utils/image.ts';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
@@ -33,7 +39,57 @@ export interface ImageDropOptions {
 	onDragChange?: (over: boolean) => void;
 }
 
+/** The DOM `drop` in a browser: images read in the page, audio turned away. */
+function browserDropTarget(node: HTMLElement, options: ImageDropOptions) {
+	let opts = options;
+	const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
+	const over = (e: DragEvent) => {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		opts.onDragChange?.(true);
+	};
+	const leave = (e: DragEvent) => {
+		if (e.relatedTarget instanceof Node && node.contains(e.relatedTarget)) return;
+		opts.onDragChange?.(false);
+	};
+	const drop = (e: DragEvent) => {
+		if (!hasFiles(e)) return;
+		e.preventDefault();
+		opts.onDragChange?.(false);
+		const files = [...(e.dataTransfer?.files ?? [])];
+		if (files.some((f) => AUDIO_DROP_RE.test(f.name))) {
+			showToast('Attach audio on the computer Haruspex runs on.');
+		}
+		const images = files.filter((f) => f.type.startsWith('image/') || IMAGE_EXT_RE.test(f.name));
+		void Promise.all(
+			images.map((f) =>
+				imageFileToDataUrl(f).catch((err: unknown) => {
+					console.warn('Could not read the dropped image:', err);
+					return null;
+				})
+			)
+		).then((urls) => {
+			const ok = urls.filter((u): u is string => !!u);
+			if (ok.length) opts.onImages(ok);
+		});
+	};
+	node.addEventListener('dragover', over);
+	node.addEventListener('dragleave', leave);
+	node.addEventListener('drop', drop);
+	return {
+		update(next: ImageDropOptions) {
+			opts = next;
+		},
+		destroy() {
+			node.removeEventListener('dragover', over);
+			node.removeEventListener('dragleave', leave);
+			node.removeEventListener('drop', drop);
+		}
+	};
+}
+
 export function imageDropTarget(node: HTMLElement, options: ImageDropOptions) {
+	if (!isTauriRuntime()) return browserDropTarget(node, options);
 	let opts = options;
 	let unlisten: (() => void) | null = null;
 	let disposed = false;
