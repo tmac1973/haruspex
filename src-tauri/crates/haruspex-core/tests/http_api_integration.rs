@@ -788,6 +788,19 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .unwrap();
     assert_eq!(up_pathy.status(), StatusCode::BAD_REQUEST);
 
+    // Home's Jobs card asks for recent runs by the window's command name.
+    for cmd in ["db_job_runs_list_recent", "db_recent_runs_list"] {
+        let recent = client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .bearer_auth("read-only-tok")
+            .json(&json!({ "limit": 5 }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(recent.status(), StatusCode::OK, "{cmd}");
+        assert!(recent.json::<Value>().await.unwrap().is_array(), "{cmd}");
+    }
+
     // The host's own commands: core checks the role the host asks for, then
     // passes the call and its arguments on.
     let host = |tok: &'static str, cmd: &'static str, args: Value| {

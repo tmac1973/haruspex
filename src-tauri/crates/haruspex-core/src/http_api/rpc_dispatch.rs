@@ -230,6 +230,7 @@ fn is_read_only_owner_rpc(cmd: &str) -> bool {
         cmd,
         "db_home_cards_list"
             | "db_recent_runs_list"
+            | "db_job_runs_list_recent"
             | "db_list_jobs"
             | "db_get_job"
             | "db_list_due_jobs"
