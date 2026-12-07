@@ -36,6 +36,8 @@ Both need **Settings**.
 
 A patch can't set a secret, the API keys, Settings → Integrations (accounts), Settings → MCP servers, Settings → Remote control or Settings → Guest chat. It can add an image, video or music server or model (`generationServers`, `imageModels`, …) but can't pair one with an API key: a `keyId` only goes with a server it's already saved with. A patch probes an added image or video model. Most changes apply at the next turn.
 
+A change made in Settings from a browser on Remote control shows in the window on this computer at once. A switch between local and remote inference starts or stops the local model server, and a new local model, context size or server option restarts it, after any reply in progress.
+
 ## Lean mode
 
 `app.mode` (**Read**) answers `{"lean":true}` in lean mode, when operations that open or drive a session are refused and only research jobs can be made (see the `lean-mode` page).
