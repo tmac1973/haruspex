@@ -7,12 +7,17 @@
 //! `proxy::browser`): the app serves it a page ([`server`]), opens the page,
 //! waits for `window.__hxCheck3dReady`, and calls `window.__hxCheck3d`.
 //!
+//! A turn no window started (a job, a turn from another device) still runs
+//! `check_3d` in the main window while it is open ([`Check3dWindow`]), and
+//! in the headless browser only when it isn't, so a machine with no
+//! Chromium-family browser can check models while the app is open.
+//!
 //! One browser runs for one call, and is closed when the call ends or the
 //! turn is stopped. None is kept warm: a call already takes seconds, and an
 //! idle browser holds hundreds of MB.
 //!
-//! The tool is offered only when a browser is found. Without one, a call
-//! says the window or a browser is needed. Settings → Code → Helpers → 3D
+//! The tool is offered while the main window is open or a browser is found.
+//! Without either, a call says the window or a browser is needed. Settings → Code → Helpers → 3D
 //! is the core's to apply (`settings_gates::code_helpers_switched_off`): a
 //! Code turn gets the tool while it is on, a job whenever its list names it.
 //!
@@ -101,12 +106,30 @@ impl HelperAssets for AppAssets {
     }
 }
 
+/// The main window, as `check_3d` for a turn it didn't start sees it.
+#[async_trait]
+pub trait Check3dWindow: Send + Sync {
+    /// Whether the main window is open and listening for tool calls.
+    fn open(&self) -> bool;
+    /// Run the call in the main window, in `workdir`. `Err` when it failed
+    /// there; check [`Check3dWindow::open`] to tell a closed window apart.
+    async fn run(
+        &self,
+        session_id: &str,
+        args: &Value,
+        workdir: &str,
+        cancel: haruspex_core::inference::CancellationToken,
+    ) -> Result<ToolOutput, String>;
+}
+
 /// `check_3d` for turns with no window, and the models job's judge.
 pub struct HeadlessCheck3d {
     db: Database,
     assets: Arc<dyn HelperAssets>,
     /// The browser found, by the override it was looked for with.
     found: Mutex<Option<(String, Option<DetectedBrowser>)>>,
+    /// The main window, once the app has one to offer.
+    window: std::sync::OnceLock<Arc<dyn Check3dWindow>>,
 }
 
 impl HeadlessCheck3d {
@@ -115,7 +138,17 @@ impl HeadlessCheck3d {
             db,
             assets: Arc::new(AppAssets { app }),
             found: Mutex::new(None),
+            window: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Run calls in the main window while it is open.
+    pub fn set_window(&self, window: Arc<dyn Check3dWindow>) {
+        let _ = self.window.set(window);
+    }
+
+    fn window_open(&self) -> Option<&Arc<dyn Check3dWindow>> {
+        self.window.get().filter(|w| w.open())
     }
 
     /// The browser to run, looked for again only when Settings → Network's
@@ -134,10 +167,10 @@ impl HeadlessCheck3d {
         browser
     }
 
-    /// The schema, while a browser is there to run it. Which turns get it
-    /// is the core's to say (see the module's doc).
+    /// The schema, while the main window or a browser is there to run it.
+    /// Which turns get it is the core's to say (see the module's doc).
     pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
-        if self.browser().is_none() {
+        if self.window_open().is_none() && self.browser().is_none() {
             return Vec::new();
         }
         vec![definition()]
@@ -156,11 +189,41 @@ impl HeadlessCheck3d {
         if window_runs_it(ctx) {
             return None;
         }
+        if let Some(window) = self.window_open() {
+            if let Some(out) = run_in_window(window.as_ref(), args, ctx).await {
+                return Some(out);
+            }
+        }
         let Some(browser) = self.browser() else {
             return Some(ToolOutput::err(NO_BROWSER));
         };
         let runner = chrome::ChromeRunner::new(browser);
         Some(run(args, ctx, &runner, self.assets.clone()).await)
+    }
+}
+
+/// The call in the main window, or `None` when the window closed before it
+/// answered, for the headless browser to take it.
+async fn run_in_window(
+    window: &dyn Check3dWindow,
+    args: &Value,
+    ctx: &ToolExecContext,
+) -> Option<ToolOutput> {
+    if ctx.read_only {
+        return Some(ToolOutput::err(format!("Error: {READ_ONLY_REFUSAL}")));
+    }
+    let Some(workdir) = ctx.workdir.as_ref() else {
+        return Some(ToolOutput::err("Error: check_3d needs a working folder."));
+    };
+    let workdir = workdir.to_string_lossy();
+    match window
+        .run(&ctx.session_id, args, &workdir, ctx.cancel.clone())
+        .await
+    {
+        Ok(out) => Some(out),
+        Err(_) if ctx.cancel.is_cancelled() => Some(cancelled()),
+        Err(_) if !window.open() => None,
+        Err(e) => Some(ToolOutput::err(format!("Error: {e}"))),
     }
 }
 
@@ -337,6 +400,105 @@ mod tests {
             external: None,
             cancel: CancellationToken::new(),
         }
+    }
+
+    /// A main window that answers as told, and may close while it runs.
+    struct FakeWindow {
+        open: AtomicBool,
+        answer: Result<ToolOutput, String>,
+        /// Close before answering.
+        closes: bool,
+        runs: Mutex<Vec<(String, Value, String)>>,
+    }
+
+    impl FakeWindow {
+        fn answering(answer: Result<ToolOutput, String>) -> Self {
+            Self {
+                open: AtomicBool::new(true),
+                answer,
+                closes: false,
+                runs: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Check3dWindow for FakeWindow {
+        fn open(&self) -> bool {
+            self.open.load(Ordering::SeqCst)
+        }
+
+        async fn run(
+            &self,
+            session_id: &str,
+            args: &Value,
+            workdir: &str,
+            _: CancellationToken,
+        ) -> Result<ToolOutput, String> {
+            self.runs.lock_or_recover().push((
+                session_id.to_string(),
+                args.clone(),
+                workdir.to_string(),
+            ));
+            if self.closes {
+                self.open.store(false, Ordering::SeqCst);
+                return Err("The window running this tool was closed".into());
+            }
+            self.answer.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turn_no_window_started_runs_in_the_open_window() {
+        let window = FakeWindow::answering(Ok(ToolOutput::ok("Done.")));
+        let mut c = ctx(Some(PathBuf::from("/proj")));
+        c.session_id = "job-72-run-4132".into();
+        let out = run_in_window(&window, &json!({ "path": "crate.js" }), &c)
+            .await
+            .expect("the window answered");
+        assert_eq!(out.content, "Done.");
+        let runs = window.runs.lock_or_recover();
+        assert_eq!(runs[0].0, "job-72-run-4132");
+        assert_eq!(runs[0].1["path"], "crate.js");
+        assert_eq!(runs[0].2, "/proj");
+    }
+
+    #[tokio::test]
+    async fn a_window_that_closes_mid_call_leaves_it_to_the_browser() {
+        let mut window = FakeWindow::answering(Ok(ToolOutput::ok("never")));
+        window.closes = true;
+        let out = run_in_window(&window, &json!({}), &ctx(Some(PathBuf::from("/proj")))).await;
+        assert!(out.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failure_in_an_open_window_stands() {
+        let window = FakeWindow::answering(Err("build() threw".into()));
+        let out = run_in_window(&window, &json!({}), &ctx(Some(PathBuf::from("/proj"))))
+            .await
+            .unwrap();
+        assert!(out.is_error);
+        assert!(out.content.contains("build() threw"), "{}", out.content);
+    }
+
+    #[tokio::test]
+    async fn a_read_only_turn_or_one_with_no_folder_never_reaches_the_window() {
+        let window = FakeWindow::answering(Ok(ToolOutput::ok("Done.")));
+        let mut c = ctx(Some(PathBuf::from("/proj")));
+        c.read_only = true;
+        assert!(
+            run_in_window(&window, &json!({}), &c)
+                .await
+                .unwrap()
+                .is_error
+        );
+        assert!(
+            run_in_window(&window, &json!({}), &ctx(None))
+                .await
+                .unwrap()
+                .is_error
+        );
+        assert!(window.runs.lock_or_recover().is_empty());
     }
 
     /// What the fake page saw and does.

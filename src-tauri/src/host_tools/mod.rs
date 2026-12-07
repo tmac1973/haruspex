@@ -80,6 +80,11 @@ impl TauriHostToolBridge {
             .map(|c| c as Arc<dyn haruspex_core::model_judge::ModelJudgeHost>)
     }
 
+    /// The headless `check_3d`, when the app runs one.
+    pub fn check3d(&self) -> Option<&Arc<check3d::HeadlessCheck3d>> {
+        self.check3d.as_ref()
+    }
+
     /// Look for a browser now, so the first turn doesn't wait for it.
     pub fn warm_up(self: &Arc<Self>) {
         let bridge = Arc::downgrade(self);

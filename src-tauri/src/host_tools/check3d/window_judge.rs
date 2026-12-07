@@ -157,6 +157,56 @@ impl WindowJudges {
     }
 }
 
+/// `check_3d` for a turn the main window didn't start, run in that window
+/// while it is attached, over the window's tool channel.
+pub struct MainWindowCheck3d {
+    judges: Arc<WindowJudges>,
+    external: Arc<crate::webview_delegates::WebViewExternalToolDelegate>,
+}
+
+impl MainWindowCheck3d {
+    pub fn new(
+        judges: Arc<WindowJudges>,
+        external: Arc<crate::webview_delegates::WebViewExternalToolDelegate>,
+    ) -> Self {
+        Self { judges, external }
+    }
+}
+
+#[async_trait]
+impl super::Check3dWindow for MainWindowCheck3d {
+    fn open(&self) -> bool {
+        // The main window attaches its judge and its tool delegate together
+        // (`core_attach_webview`).
+        self.judges.listening()
+    }
+
+    async fn run(
+        &self,
+        session_id: &str,
+        args: &Value,
+        workdir: &str,
+        cancel: CancellationToken,
+    ) -> Result<haruspex_core::tools::ToolOutput, String> {
+        let mut args = args.clone();
+        if let Some(obj) = args.as_object_mut() {
+            obj.insert(
+                haruspex_core::tools::registry::FORWARDED_WORKDIR_ARG.into(),
+                Value::String(workdir.to_string()),
+            );
+        }
+        let call = crate::webview_delegates::ExternalToolEventPayload {
+            request_id: format!("ext-{}", uuid::Uuid::new_v4()),
+            session_id: session_id.to_string(),
+            tool_name: super::TOOL.to_string(),
+            args,
+        };
+        self.external
+            .run_in_window(MAIN, call, cancel, Some(super::CALL_TIMEOUT))
+            .await
+    }
+}
+
 /// The host's judges: the window while it listens, else the headless browser.
 pub struct PreferWindowJudges {
     window: Arc<WindowJudges>,
