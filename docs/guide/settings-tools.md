@@ -78,7 +78,7 @@ See the `video-editing`, `video-cut` and `video-render` pages.
 
 - **Let people on your network chat with this Haruspex**: off. Uses HTTPS.
 - **Who can connect**: **People with the link**.
-- **Port**: 8787.
+- **Port**: Remote control's (8788), opened to your network while guest chat is on.
 - Once on: a link and QR code, and guests you can disconnect.
 
 See the `guest-chat` page.

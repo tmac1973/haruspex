@@ -20,7 +20,7 @@ To use your own Code sessions from another computer instead, see the `remote-con
 
 The page uses HTTPS with a certificate Haruspex makes itself, so the guest's browser warns the first time that the connection is not private. They can continue if the fingerprint the browser shows matches Settings → Guest chat → **Certificate**. The browser remembers the answer. It is the same certificate as Settings → Remote control uses.
 
-**Port** sets the port the page is served on (the default is 8787). On Windows, the firewall asks the first time whether to allow Haruspex on your network; say yes, or nobody can connect. On Linux and macOS you may need to open that port in your firewall yourself.
+The page uses Remote control's port (8788 unless Settings → Remote control → Advanced → **Port** says otherwise), and turning guest chat on opens that port to your network, even with Remote control off. On Windows, the firewall asks the first time whether to allow Haruspex on your network; say yes, or nobody can connect. On Linux and macOS you may need to open that port yourself.
 
 If there is no link, your computer has no network address: it is probably offline, or on a network that does not let devices reach each other.
 
@@ -63,14 +63,14 @@ Settings → Guest chat lists who is connected and what each guest is asking rig
 
 - **Disconnect** removes one guest.
 - **Rotate link (cuts off everyone using the old one)** makes a new link. Anyone using the old link is cut off and needs the new one.
-- Turning remote access off stops the page entirely.
+- Turning guest chat off lets no guest in; Remote control is unchanged.
 
 Guests are answered with the Haruspex window closed to the tray, too (see the `tray` page).
 
 ## Security notes
 
 - Anyone on your network who has the link can chat with your Haruspex. The link contains a long secret, so treat it like a password. With **These computers** or **My whole network**, those devices need no link at all, and nor does any program or web page running on them; **Rotate link** doesn't cut them off. Web pages on other sites still can't use guest chat: requests must come from the page itself and name this computer.
-- Opening the link swaps the secret for a cookie and drops it from the address bar, so it isn't kept in the browser's history or in a bookmark or home-screen shortcut. The cookie lasts 30 days from the last visit: a guest who stays away longer needs the link again. **Rotate link** cuts off every cookie too.
-- Traffic is encrypted (HTTPS). A link from before HTTPS (`http://`) still works: it is sent on to `https://`, but that first request, with the link's secret, crosses the network unencrypted. Rotate the link if an old one went to someone who should no longer have it.
+- Opening the link swaps the secret for a cookie and drops it from the address bar, so it isn't kept in the browser's history or in a bookmark or home-screen shortcut. The cookie lasts 30 days, then the guest needs the link again. **Rotate link** cuts off every cookie too.
+- Traffic is encrypted (HTTPS). A link from before guest chat moved to Remote control's port (port 8787) no longer works: share the new one.
 - Use guest chat on networks you trust, such as your home network, not public Wi-Fi: anyone who gets the link can use it.
 - It works on your local network only. Haruspex does not make it reachable from the internet.

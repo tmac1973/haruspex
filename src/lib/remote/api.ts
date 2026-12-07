@@ -12,11 +12,9 @@ import { invoke } from '@tauri-apps/api/core';
 import type { OwnerAccess } from '#lib/ipc/gen/OwnerAccess.ts';
 import type { TrustedHost } from '#lib/ipc/gen/TrustedHost.ts';
 
+/** Guest chat is served on Remote control's server and port (`remote/commands.rs`). */
 export interface RemoteConfig {
-	port: number;
 	token: string;
-	/** Bind `0.0.0.0` so the LAN can reach it. False keeps it on loopback. */
-	bindAll: boolean;
 	/** Who may chat without the link. Changes in place, without a restart. */
 	access: OwnerAccess;
 }
@@ -49,8 +47,11 @@ export async function remoteTrustedHosts(): Promise<TrustedHost[]> {
 
 export interface RemoteSession {
 	sessionId: string;
-	/** Live connections. Zero means a closed tab or a sleeping phone. */
-	subscribers: number;
+	/** The name the guest gave, if any. */
+	name: string | null;
+	conversationId: string;
+	/** Seconds since the guest was last seen. */
+	idleSecs: number;
 	busy: boolean;
 }
 
@@ -98,7 +99,7 @@ export function qrPath(qr: QrMatrix): string {
 
 /**
  * The host name in Settings → Guest chat → Link address, however it was typed
- * (`box.lan`, `https://box.lan:8787/`), or `null` when there is none.
+ * (`box.lan`, `https://box.lan:8788/`), or `null` when there is none.
  */
 export function linkHostName(raw: string): string | null {
 	const text = raw.trim();
@@ -113,7 +114,7 @@ export function linkHostName(raw: string): string | null {
 
 /** The link a guest is given: address, port, and the token that opens it. */
 export function remoteLink(address: string, port: number, token: string): string {
-	return `https://${address}:${port}/?t=${encodeURIComponent(token)}`;
+	return `https://${address}:${port}/?invite=${encodeURIComponent(token)}`;
 }
 
 /**

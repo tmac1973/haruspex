@@ -51,7 +51,6 @@
 	];
 
 	let enabled = $state(getSettings().remoteAccessEnabled);
-	let port = $state(getSettings().remoteAccessPort);
 	let mode = $state<AccessMode>(getSettings().remoteAccessMode);
 	let trustedHosts = $state<string[]>([...getSettings().remoteAccessTrustedHosts]);
 	let linkHost = $state(getSettings().remoteAccessLinkHost);
@@ -75,6 +74,8 @@
 	const activity = $derived(getRemoteActivity());
 	/** What links and QR codes name: the link address, else the LAN address. */
 	const shareHost = $derived(linkHostName(linkHost) ?? address);
+	/** Remote control's port, which guest chat shares. */
+	const port = $derived(status?.port ?? getSettings().ownerApiPort);
 	const link = $derived(shareHost && status?.running ? remoteLink(shareHost, port, token) : null);
 	/** The page without the link's secret, for a device let in without it. */
 	const pageUrl = $derived(shareHost && status?.running ? `https://${shareHost}:${port}/` : null);
@@ -131,7 +132,6 @@
 			if (token && token !== (await getRemoteToken())) await remoteToken.save(token);
 			updateSettings({
 				remoteAccessEnabled: enabled,
-				remoteAccessPort: port,
 				remoteAccessMode: mode,
 				remoteAccessTrustedHosts: [...trustedHosts],
 				remoteAccessLinkHost: linkHost.trim()
@@ -249,19 +249,6 @@
 	{#if error}
 		<p class="error">{error}</p>
 	{/if}
-
-	<div class="field">
-		<label for="remote-port">Port</label>
-		<input
-			id="remote-port"
-			type="number"
-			min="1024"
-			max="65535"
-			bind:value={port}
-			onchange={apply}
-			disabled={busy}
-		/>
-	</div>
 
 	<div class="field">
 		<label

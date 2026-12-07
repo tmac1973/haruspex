@@ -108,16 +108,67 @@ fn set_engine(app: &AppHandle, on: bool) {
     }
 }
 
-pub async fn apply_with_extra_host(
-    app: &AppHandle,
-    config: OwnerApiConfig,
-    guest_extra_host: Option<String>,
-) -> Result<OwnerApiStatus, String> {
+/// The port the server listens on until Settings → Remote control names
+/// another (`ownerApiPort`); guest chat shares it.
+pub const DEFAULT_PORT: u16 = 8788;
+
+/// Start, restart or stop the one HTTPS server to serve what Settings →
+/// Remote control ([`OwnerApi::wanted_owner`]) and Settings → Guest chat
+/// ([`OwnerApi::wanted_guest`]) ask for now:
+///
+/// - running while either is on, on Remote control's port;
+/// - on every network when guest chat is on, or Remote control asks;
+/// - letting owners in only while Remote control is on;
+/// - guest chat's link and trust handed to core (`http_api::guests`).
+///
+/// Changes that need no restart (who's trusted, the link's token) are made in
+/// place, with nobody dropped.
+pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
     let api = app.state::<OwnerApi>();
-    // Who may connect changes in place: no restart, nobody dropped.
-    api.trust.set(config.access.clone());
-    let identity = if config.enabled {
-        let extras: Vec<&str> = [&config.access.extra_host, &guest_extra_host]
+    let _one_at_a_time = api.reconciling.lock().await;
+    let owner = api.wanted_owner.lock_or_recover().clone();
+    let guest = api.wanted_guest.lock_or_recover().clone();
+    let owner_on = owner.as_ref().is_some_and(|c| c.enabled);
+
+    if let Some(c) = &owner {
+        api.trust.set(c.access.clone());
+    }
+    let guests = app.state::<haruspex_core::http_api::AuthConfig>();
+    let guests = guests.guests();
+    match &guest {
+        Some(g) => {
+            api.guest_trust.set(g.access.clone());
+            // A trusted computer named by its hostname is found before its
+            // first visit, not on it.
+            api.guest_trust.resolve_all().await;
+            guests.set_link(Some(g.token.clone()));
+            guests.set_trust(Some(Arc::new(super::GuestTrustCheck {
+                trust: api.guest_trust.clone(),
+                own_name: super::trust::system_hostname(),
+            })));
+        }
+        None => {
+            guests.set_link(None);
+            guests.set_trust(None);
+        }
+    }
+
+    // Remote control asked for this computer only: owners stay local even
+    // while guest chat opens the port to the network.
+    let owner_local_only = owner_on && !owner.as_ref().is_some_and(|c| c.bind_all);
+    app.state::<haruspex_core::http_api::AuthConfig>()
+        .set_owner_local_only(owner_local_only);
+
+    let enabled = owner_on || guest.is_some();
+    let port = owner.as_ref().map_or(DEFAULT_PORT, |c| c.port);
+    let bind_all = guest.is_some() || owner.as_ref().is_some_and(|c| c.enabled && c.bind_all);
+    let identity = if enabled {
+        let owner_host = owner
+            .as_ref()
+            .filter(|c| c.enabled)
+            .and_then(|c| c.access.extra_host.clone());
+        let guest_host = guest.as_ref().and_then(|g| g.access.extra_host.clone());
+        let extras: Vec<&str> = [&owner_host, &guest_host]
             .into_iter()
             .flatten()
             .map(String::as_str)
@@ -131,7 +182,11 @@ pub async fn apply_with_extra_host(
         if let Some(r) = running.as_ref() {
             let same_cert = identity.as_ref().map(|i| &i.fingerprint)
                 == api.served.lock_or_recover().as_ref().map(|s| &s.0);
-            if config.enabled && r.port == config.port && r.bind_all == config.bind_all && same_cert
+            if enabled
+                && r.port == port
+                && r.bind_all == bind_all
+                && same_cert
+                && *api.serving_owner.lock_or_recover() == owner_on
             {
                 drop(running);
                 return Ok(status(&api));
@@ -146,6 +201,7 @@ pub async fn apply_with_extra_host(
     }
     let Some(identity) = identity else {
         *api.served.lock_or_recover() = None;
+        *api.serving_owner.lock_or_recover() = false;
         if let Ok(clients) = api.clients() {
             clients.flush();
         }
@@ -201,11 +257,14 @@ pub async fn apply_with_extra_host(
         trust: api.trust.clone(),
         identity: api.identity(),
         core_api: Some(core_api_state),
+        owner_access: owner_on,
+        owner_local_only,
     };
-    let running = server::start(services, config.port, config.bind_all, tls).await?;
+    let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
     *api.served.lock_or_recover() = Some((identity.fingerprint, identity.cert_pem));
-    set_engine(app, true);
+    *api.serving_owner.lock_or_recover() = owner_on;
+    set_engine(app, owner_on);
     Ok(status(&api))
 }
 
@@ -372,6 +431,8 @@ mod tests {
             trust: api.trust.clone(),
             identity: api.identity(),
             core_api: None,
+            owner_access: true,
+            owner_local_only: false,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();

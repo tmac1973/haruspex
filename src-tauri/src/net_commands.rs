@@ -2,9 +2,10 @@
 //!
 //! Kept outside `owner/` so `owner` never imports `peers` or `remote`.
 
-use crate::owner::commands::{apply_with_extra_host, OwnerApiConfig, OwnerApiStatus};
+use crate::owner::commands::{reconcile, OwnerApiConfig, OwnerApiStatus};
 use crate::owner::trust::OwnerAccess;
 use crate::owner::OwnerApi;
+use crate::sync_util::LockExt;
 use haruspex_core::settings::{get_section_value, SettingsSection};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -24,25 +25,35 @@ pub async fn owner_api_apply(
 }
 
 async fn apply(app: &AppHandle, config: OwnerApiConfig) -> Result<OwnerApiStatus, String> {
-    let guest_extra_host = if config.enabled {
-        app.state::<crate::remote::RemoteServer>()
-            .trust()
-            .access()
-            .extra_host
-    } else {
-        None
-    };
-    let result = apply_with_extra_host(app, config, guest_extra_host).await;
-    let mdns = app.state::<crate::peers::mdns::Mdns>();
-    match result
+    *app.state::<OwnerApi>().wanted_owner.lock_or_recover() = Some(config);
+    serve(app).await
+}
+
+/// Serve what Settings → Remote control and Settings → Guest chat ask for
+/// now, and advertise Remote control to match.
+pub(crate) async fn serve(app: &AppHandle) -> Result<OwnerApiStatus, String> {
+    let result = reconcile(app).await;
+    let everywhere = app
+        .state::<OwnerApi>()
+        .wanted_owner
+        .lock_or_recover()
         .as_ref()
-        .ok()
+        .is_some_and(|c| c.enabled && c.bind_all);
+    advertise(app, result.as_ref().ok(), everywhere);
+    result
+}
+
+/// Say over mDNS that Remote control is here while it lets owners in on
+/// every network; guest chat alone isn't for other computers to find.
+pub(crate) fn advertise(app: &AppHandle, status: Option<&OwnerApiStatus>, owner_everywhere: bool) {
+    let mdns = app.state::<crate::peers::mdns::Mdns>();
+    match status
+        .filter(|_| owner_everywhere)
         .and_then(|s| s.port.filter(|_| s.bind_all))
     {
         Some(port) => mdns.advertise(&app.state::<OwnerApi>().identity(), port),
         None => mdns.unadvertise(),
     }
-    result
 }
 
 /// The host in Settings → Remote control → Link address, with its port when
