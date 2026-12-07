@@ -6,7 +6,10 @@ import { setRemoteProblem } from '#lib/stores/llamaServer.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
 
-vi.mock('#lib/inferenceProbe.ts', () => ({ probeInferenceServer: vi.fn() }));
+vi.mock('#lib/inferenceProbe.ts', async (importOriginal) => ({
+	...(await importOriginal<typeof import('#lib/inferenceProbe.ts')>()),
+	probeInferenceServer: vi.fn()
+}));
 vi.mock('#lib/openrouter.ts', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/openrouter.ts')>()),
 	fetchOpenRouterCatalog: vi.fn()
@@ -68,6 +71,11 @@ describe('checkRemoteModel', () => {
 		});
 	});
 
+	it('passes a server that has no model list to look in', async () => {
+		serverLists();
+		expect(await checkRemoteModel(gpuBox)).toEqual({ kind: 'ok' });
+	});
+
 	it('reports a server that does not answer, apart from a missing model', async () => {
 		vi.mocked(probeInferenceServer).mockRejectedValue("Couldn't detect a supported server");
 		expect(await checkRemoteModel(gpuBox)).toEqual({
@@ -108,7 +116,7 @@ describe('checkRemoteModelOnStartup', () => {
 	});
 
 	it('flags a missing model and points at Settings → Inference', async () => {
-		serverLists();
+		serverLists('qwen3.8-flash');
 		await checkRemoteModelOnStartup(gpuBox);
 		expect(setRemoteProblem).toHaveBeenCalledWith('http://gpu-box:8080', 'qwen3.8-27b', {
 			kind: 'missing',

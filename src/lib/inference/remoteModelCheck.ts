@@ -4,7 +4,7 @@
  * this the first sign is a failed chat turn. The check only reports: it never
  * blocks startup and never changes the settings.
  */
-import { probeInferenceServer } from '#lib/inferenceProbe.ts';
+import { listsNoModels, probeInferenceServer } from '#lib/inferenceProbe.ts';
 import { fetchOpenRouterCatalog, isOpenRouterUrl } from '#lib/openrouter.ts';
 import type { InferenceBackendConfig } from '#lib/stores/settings.ts';
 import { serverKeyId } from '#lib/stores/savedServers.ts';
@@ -43,6 +43,8 @@ export async function checkRemoteModel(backend: RemoteBackend): Promise<RemoteMo
 				serverKeyId(backend, backend.remoteBaseUrl),
 				backend.remoteApiKey
 			);
+			// No list to look in: the first chat turn is what finds a wrong id.
+			if (listsNoModels(probe)) return { kind: 'ok' };
 			ids = probe.models.map((m) => m.id);
 		}
 	} catch (e) {
