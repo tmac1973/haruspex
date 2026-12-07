@@ -41,7 +41,7 @@ vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
 }));
 
 import { beginHostedTurn } from './hostedTools.ts';
-import { disposeWebviewExecutor, initWebviewExecutor } from './webviewExecutor.ts';
+import { disposeWebviewExecutor, initWebviewExecutor, jobRunOf } from './webviewExecutor.ts';
 
 const REQUEST = 'core://external-tool-request';
 const CANCEL = 'core://external-tool-cancel';
@@ -101,6 +101,19 @@ describe('a tool request from a turn this window did not start', () => {
 		expect(call.args).toEqual({ path: 'report.docx' });
 		expect(call.ctx.workingDir).toBe('/jobs/report');
 		expect(reply).toMatchObject({ requestId: 'r1', ok: true, content: 'done' });
+	});
+
+	it('keeps a job run’s files under the run', async () => {
+		await request({
+			requestId: 'r3',
+			sessionId: 'job-72-run-4132',
+			toolName: 'check_3d',
+			args: { path: 'crate.js', __haruspex_workdir: '/jobs/models' }
+		});
+		expect(ran().ctx.jobRunId).toBe(4132);
+		expect(ran().ctx.workingDir).toBe('/jobs/models');
+		expect(jobRunOf('job-3')).toBeUndefined();
+		expect(jobRunOf('c1')).toBeUndefined();
 	});
 
 	it('falls back to the conversation folder when core names none', async () => {

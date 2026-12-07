@@ -170,7 +170,7 @@ impl WebViewExternalToolDelegate {
     /// for a caller that cannot know the window is listening; a turn the
     /// window itself started passes `None`, since a tool there may wait on the
     /// user for as long as they take.
-    async fn run_in_window(
+    pub(crate) async fn run_in_window(
         &self,
         window: &str,
         call: ExternalToolEventPayload,

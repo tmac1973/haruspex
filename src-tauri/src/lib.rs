@@ -500,6 +500,18 @@ pub fn run() {
                     )),
                 );
                 app.manage(window_judges.clone());
+                // `check_3d` for a turn no window started runs in the main
+                // window while it is open, too.
+                if let Some(check3d) = host_bridge.check3d() {
+                    check3d.set_window(std::sync::Arc::new(
+                        host_tools::check3d::window_judge::MainWindowCheck3d::new(
+                            window_judges.clone(),
+                            app.state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
+                                .inner()
+                                .clone(),
+                        ),
+                    ));
+                }
                 core_arc.set_model_judges(std::sync::Arc::new(
                     host_tools::check3d::window_judge::PreferWindowJudges::new(
                         window_judges,

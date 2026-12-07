@@ -68,6 +68,8 @@ function unboundContext(sessionId: string, workdir: string | null): HostedTurnCo
 	return {
 		workingDir: workdir ?? getWorkingDirFor(sessionId),
 		conversationId: sessionId,
+		// A job run's turn (`job-<job>-run-<run>`): what it writes is the run's.
+		jobRunId: jobRunOf(sessionId),
 		deepResearch: false,
 		filesWrittenThisTurn: new Set(),
 		shellMode: false,
@@ -75,6 +77,12 @@ function unboundContext(sessionId: string, workdir: string | null): HostedTurnCo
 		codeAutoApprove: false,
 		interactive: true
 	};
+}
+
+/** The run id in a job turn's session id, as core forms it. */
+export function jobRunOf(sessionId: string): number | undefined {
+	const m = /^job-\d+-run-(\d+)$/.exec(sessionId);
+	return m ? Number(m[1]) : undefined;
 }
 
 /** The step's picture: what the tool made for the user to see. */
