@@ -132,11 +132,23 @@ export async function runJudgeHeadless(
 	token = pageToken(),
 	fetchFn?: typeof fetch
 ): Promise<SerializedVerdict | { error: string }> {
+	const host = fetchHost(token, { cwd: opts.cwd, canSee: false }, fetchFn);
+	return judgeSerialized(input, { read: host.read, cwd: host.cwd, runFrame: host.runFrame });
+}
+
+/**
+ * Judge one model with `io` and give the verdict as the app reads it
+ * (`verdict_of`): the headless page's and the main window's answer
+ * (`windowJudge.ts`). A throw comes back as `{ error }`.
+ */
+export async function judgeSerialized(
+	input: JudgeRunInput,
+	io: LoadIo,
+	signal?: AbortSignal
+): Promise<SerializedVerdict | { error: string }> {
 	try {
-		const host = fetchHost(token, { cwd: opts.cwd, canSee: false }, fetchFn);
-		const io: LoadIo = { read: host.read, cwd: host.cwd, runFrame: host.runFrame };
 		const files: ModelFiles = { ...modelFiles(input.entry), ...input.files };
-		const verdict = await judgeModel({ entry: input.entry, files, stage: input.stage, io });
+		const verdict = await judgeModel({ entry: input.entry, files, stage: input.stage, io, signal });
 		return { ...verdict, glb: verdict.glb ? bytesToBase64(verdict.glb) : null };
 	} catch (e) {
 		return { error: errMessage(e) };

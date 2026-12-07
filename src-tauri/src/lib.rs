@@ -492,9 +492,20 @@ pub fn run() {
                     ),
                 );
                 host_bridge.warm_up();
-                if let Some(judges) = host_bridge.model_judges() {
-                    core_arc.set_model_judges(judges);
-                }
+                // The 3D judge runs in the main window while it is open, and in
+                // the headless browser otherwise.
+                let window_judges = std::sync::Arc::new(
+                    host_tools::check3d::window_judge::WindowJudges::new(Box::new(
+                        host_tools::check3d::window_judge::TauriJudgeWindow(app.handle().clone()),
+                    )),
+                );
+                app.manage(window_judges.clone());
+                core_arc.set_model_judges(std::sync::Arc::new(
+                    host_tools::check3d::window_judge::PreferWindowJudges::new(
+                        window_judges,
+                        host_bridge.model_judges(),
+                    ),
+                ));
                 core_arc.tools.set_host_bridge(host_bridge);
                 core_arc.set_code_write_host(std::sync::Arc::new(
                     code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),
@@ -671,6 +682,11 @@ pub fn run() {
                     inter.clear_pending_for_window(window.label());
                 }
                 if window.label() == "main" {
+                    if let Some(judges) = window.try_state::<std::sync::Arc<
+                        host_tools::check3d::window_judge::WindowJudges,
+                    >>() {
+                        judges.detach();
+                    }
                     if let Some(ext) =
                         window.try_state::<std::sync::Arc<webview_delegates::WebViewExternalToolDelegate>>()
                     {
@@ -764,6 +780,7 @@ pub fn run() {
             chat_commands::core_external_tool_reply,
             chat_commands::core_interaction_reply,
             chat_commands::core_attach_webview,
+            chat_commands::model_judge_reply,
             chat_commands::core_run_python,
             chat_commands::core_reset_python,
             chat_commands::home_snapshot,

@@ -80,7 +80,10 @@ afterEach(() => disposeWebviewExecutor());
 describe('initWebviewExecutor', () => {
 	it('tells core this window is here only once it is listening', () => {
 		expect(mocks.order.at(-1)).toBe('invoke core_attach_webview');
-		expect(mocks.order.filter((step) => step.startsWith('listen'))).toHaveLength(4);
+		const listened = mocks.order.filter((step) => step.startsWith('listen'));
+		// Tools, prompts, and the 3D judge (`windowJudge.ts`), each with its cancel.
+		expect(listened).toHaveLength(6);
+		expect(listened.join(' ')).toContain('core://model-judge-request');
 	});
 });
 

@@ -500,6 +500,15 @@
       ]
     },
     {
+      "name": "model_judge_reply",
+      "args": "ModelJudgeReplyArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "ModelJudgeReplyArgs"
+      ]
+    },
+    {
       "name": "core_run_python",
       "args": "CoreRunPythonArgs",
       "channel": null,
