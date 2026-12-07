@@ -85,6 +85,12 @@ pub trait McpToolBridge: Send + Sync {
     fn list_tools_sync(&self) -> Vec<ToolDefinition>;
     /// The tool behind `prefixed_name`, while its server is connected.
     fn tool_info(&self, prefixed_name: &str) -> Option<McpToolInfo>;
+    /// The catalog entry's tested `defaultTools` for `server_id`: the tools
+    /// that are on until the user decides (`mcp::access`). None for a server
+    /// added by hand.
+    fn default_tools(&self, _server_id: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Whether `server_id` is connected: its tools are known only while it is.
     fn server_connected(&self, server_id: &str) -> bool {
         let prefix = format!("mcp__{server_id}__");
@@ -556,6 +562,7 @@ pub async fn execute(
     ))
 }
 
+pub mod access;
 pub mod saved;
 
 #[cfg(test)]

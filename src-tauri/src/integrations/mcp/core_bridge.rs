@@ -4,7 +4,8 @@
 //! it needs to know about each server's tools and makes the round trips.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use async_trait::async_trait;
 use haruspex_core::tools::mcp::{
@@ -13,8 +14,12 @@ use haruspex_core::tools::mcp::{
 use haruspex_core::tools::ToolDefinition;
 use serde_json::{Map, Value};
 
+use super::catalog::{self, Catalog};
+use super::manifest::InstallManifest;
+use super::server_config::{McpServerConfig, McpServerSource};
 use super::types::{McpCallOutcome, McpToolDescriptor};
 use super::McpSupervisor;
+use crate::db::Database;
 
 /// One server's tools: as the model is offered them, and as core runs them.
 struct ServerTools {
@@ -27,6 +32,9 @@ struct ServerTools {
 pub struct SupervisorMcpBridge {
     supervisor: McpSupervisor,
     servers: RwLock<BTreeMap<String, ServerTools>>,
+    /// Where [`McpToolBridge::default_tools`] reads a server's source (the
+    /// settings) and what is installed for it (the servers' folder).
+    defaults_from: RwLock<Option<(Database, PathBuf)>>,
 }
 
 impl SupervisorMcpBridge {
@@ -34,7 +42,16 @@ impl SupervisorMcpBridge {
         Arc::new(Self {
             supervisor,
             servers: RwLock::new(BTreeMap::new()),
+            defaults_from: RwLock::new(None),
         })
+    }
+
+    /// Read servers' catalog `defaultTools` through `db`'s Settings → MCP
+    /// servers and the installs under `servers_root`.
+    pub fn set_defaults_source(&self, db: Database, servers_root: PathBuf) {
+        if let Ok(mut guard) = self.defaults_from.write() {
+            *guard = Some((db, servers_root));
+        }
     }
 
     /// Record `server_id`'s tools. `label` is its name in Settings → MCP
@@ -88,8 +105,68 @@ impl SupervisorMcpBridge {
     }
 }
 
+/// `server_id`'s configuration in Settings → MCP servers.
+fn server_config(db: &Database, server_id: &str) -> Option<McpServerConfig> {
+    let section = haruspex_core::settings::get_section_value(
+        db,
+        haruspex_core::settings::SettingsSection::Integrations,
+    )
+    .ok()
+    .flatten()?;
+    section
+        .pointer("/integrations/mcp/servers")?
+        .as_array()?
+        .iter()
+        .filter(|s| s.get("id").and_then(Value::as_str) == Some(server_id))
+        .find_map(|s| serde_json::from_value(s.clone()).ok())
+}
+
+/// The bundled catalog, parsed once.
+fn bundled_catalog() -> Option<&'static Catalog> {
+    static CATALOG: OnceLock<Option<Catalog>> = OnceLock::new();
+    CATALOG.get_or_init(|| catalog::load().ok()).as_ref()
+}
+
+/// The tested `defaultTools` of a server from `source`, installed in `dir`:
+/// its install's own copy of the catalog entry, else the catalog's entry, as
+/// the window resolves them (`installedDefaultTools`). None for a server
+/// added by hand.
+fn default_tools_for(
+    source: &McpServerSource,
+    dir: &Path,
+    catalog: Option<&Catalog>,
+) -> Vec<String> {
+    let from_catalog = |entry_id: &str| {
+        catalog
+            .and_then(|c| c.entry(entry_id))
+            .map(|e| e.default_tools.clone())
+            .unwrap_or_default()
+    };
+    match source {
+        McpServerSource::Catalog { entry_id } => match InstallManifest::read(dir) {
+            Ok(Some(manifest)) => manifest.entry.default_tools,
+            _ => from_catalog(entry_id),
+        },
+        McpServerSource::Remote {
+            entry_id: Some(entry_id),
+            ..
+        } => from_catalog(entry_id),
+        _ => Vec::new(),
+    }
+}
+
 #[async_trait]
 impl McpToolBridge for SupervisorMcpBridge {
+    fn default_tools(&self, server_id: &str) -> Vec<String> {
+        let Some((db, root)) = self.defaults_from.read().ok().and_then(|g| g.clone()) else {
+            return Vec::new();
+        };
+        let Some(config) = server_config(&db, server_id) else {
+            return Vec::new();
+        };
+        default_tools_for(&config.source, &root.join(server_id), bundled_catalog())
+    }
+
     fn list_tools_sync(&self) -> Vec<ToolDefinition> {
         self.servers
             .read()
@@ -154,5 +231,64 @@ impl McpToolBridge for SupervisorMcpBridge {
 
     async fn server_folder(&self, server_id: &str) -> Option<std::path::PathBuf> {
         self.supervisor.folder(server_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog_source(entry_id: &str) -> McpServerSource {
+        McpServerSource::Catalog {
+            entry_id: entry_id.into(),
+        }
+    }
+
+    #[test]
+    fn an_install_without_a_manifest_takes_the_catalogs_defaults() {
+        let catalog = catalog::load().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let expected = catalog.entry("github").unwrap().default_tools.clone();
+        assert!(!expected.is_empty());
+        let got = default_tools_for(&catalog_source("github"), dir.path(), Some(&catalog));
+        assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn an_installs_own_manifest_wins_over_the_catalog() {
+        let catalog = catalog::load().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut entry = catalog.entry("github").unwrap().clone();
+        entry.default_tools = vec!["only_this".into()];
+        InstallManifest::for_install(dir.path(), &entry)
+            .unwrap()
+            .write(dir.path())
+            .unwrap();
+        let got = default_tools_for(&catalog_source("github"), dir.path(), Some(&catalog));
+        assert_eq!(got, ["only_this"]);
+    }
+
+    #[test]
+    fn a_remote_server_reads_its_entry_and_a_hand_added_one_has_none() {
+        let catalog = catalog::load().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let notion = McpServerSource::Remote {
+            url: "https://example.invalid/mcp".into(),
+            entry_id: Some("notion".into()),
+        };
+        assert_eq!(
+            default_tools_for(&notion, dir.path(), Some(&catalog)),
+            catalog.entry("notion").unwrap().default_tools
+        );
+        let by_url = McpServerSource::Remote {
+            url: "https://example.invalid/mcp".into(),
+            entry_id: None,
+        };
+        assert!(default_tools_for(&by_url, dir.path(), Some(&catalog)).is_empty());
+        let custom = McpServerSource::Custom {
+            program: "x".into(),
+            args: Vec::new(),
+        };
+        assert!(default_tools_for(&custom, dir.path(), Some(&catalog)).is_empty());
     }
 }

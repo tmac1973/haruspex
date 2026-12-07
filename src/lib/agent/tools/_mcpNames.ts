@@ -1,6 +1,9 @@
 /**
  * MCP tool naming and per-tool enablement.
  *
+ * `haruspex-core` applies the same rule to turns no window started
+ * (`tools/mcp/access.rs`): change both together.
+ *
  * Split out of `mcp.ts` to break a cycle: `mcp.ts` registers *through*
  * `registry.ts`, so `registry.ts` cannot import it back — the same reason
  * `registry.ts` imports `memoryActive()` rather than the memory tool module.

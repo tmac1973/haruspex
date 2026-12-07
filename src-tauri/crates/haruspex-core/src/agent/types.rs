@@ -330,7 +330,8 @@ pub struct AgentTurnConfig {
 #[derive(Clone, Debug, Default)]
 pub struct HostTurnOptions {
     /// The MCP tools the turn may use, by full name: what Settings → MCP
-    /// servers allows this tab and session. `None`: every connected server's.
+    /// servers allows this tab and session. `None`: core reads the same
+    /// settings itself (`tools::mcp::access`).
     pub mcp_tools: Option<std::collections::HashSet<String>>,
     /// The model the turn runs on instead of the one in Settings (a Code
     /// session's own model).

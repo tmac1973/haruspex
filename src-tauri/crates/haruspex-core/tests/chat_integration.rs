@@ -750,3 +750,114 @@ async fn load_tools_when_needed_holds_back_the_guides_groups_and_nothing_else() 
         "{line}"
     );
 }
+
+/// Two connected servers, as the host's MCP bridge reports them.
+struct TwoServers;
+
+#[async_trait]
+impl haruspex_core::tools::McpToolBridge for TwoServers {
+    fn list_tools_sync(&self) -> Vec<haruspex_core::tools::ToolDefinition> {
+        [
+            "notion__search",
+            "notion__fetch",
+            "notion__create",
+            "off__ping",
+        ]
+        .iter()
+        .map(|n| {
+            haruspex_core::tools::ToolDefinition::function(
+                format!("mcp__{n}"),
+                "d",
+                json!({ "type": "object" }),
+            )
+        })
+        .collect()
+    }
+    fn tool_info(&self, name: &str) -> Option<haruspex_core::tools::mcp::McpToolInfo> {
+        let (server, tool) = name.strip_prefix("mcp__")?.split_once("__")?;
+        Some(haruspex_core::tools::mcp::McpToolInfo {
+            server_id: server.into(),
+            server_label: server.into(),
+            tool_name: tool.into(),
+            title: None,
+            description: None,
+            read_only: tool != "create",
+            input_schema: json!({ "type": "object" }),
+        })
+    }
+    fn default_tools(&self, server_id: &str) -> Vec<String> {
+        match server_id {
+            "notion" => vec!["search".into(), "fetch".into()],
+            _ => vec!["ping".into()],
+        }
+    }
+    async fn call_round(
+        &self,
+        _: &str,
+        _: &str,
+        _: Value,
+        _: Option<serde_json::Map<String, Value>>,
+        _: Option<String>,
+    ) -> Result<haruspex_core::tools::mcp::McpRound, String> {
+        Err("not called".into())
+    }
+}
+
+/// The MCP tools one Chat turn's first request carries, with `host` as the
+/// window's options (default: no window).
+async fn chat_mcp_tools(host: haruspex_core::agent::HostTurnOptions) -> Vec<String> {
+    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("mcp.db")).unwrap());
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Integrations,
+        &json!({ "integrations": { "mcp": { "servers": [
+            { "id": "notion", "enabled": true, "setupComplete": true,
+              "toolEnabled": { "fetch": false } },
+            { "id": "off", "enabled": false, "setupComplete": true }
+        ] } } }),
+    )
+    .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    core.tools.set_mcp_bridge(Arc::new(TwoServers));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+    svc.send_turn_as_host(plain_request("conv-mcp", false), None, None, host)
+        .unwrap();
+    for _ in 0..100 {
+        if std::iter::from_fn(|| rx.try_recv())
+            .any(|ev| matches!(ev.event, CoreEvent::TurnComplete { .. }))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let body = recorded.lock().unwrap()[0].clone();
+    let mut names: Vec<String> = offered_tools(&body)
+        .into_iter()
+        .filter(|n| n.starts_with("mcp__"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_turn_no_window_started_is_offered_only_the_mcp_tools_switched_on() {
+    // Search is a default; fetch is a default the user switched off; create
+    // is neither; the other server is disabled.
+    assert_eq!(
+        chat_mcp_tools(Default::default()).await,
+        ["mcp__notion__search"]
+    );
+    // A window's own list still decides its turns.
+    let window = haruspex_core::agent::HostTurnOptions {
+        mcp_tools: Some(["mcp__notion__create".to_string()].into()),
+        ..Default::default()
+    };
+    assert_eq!(chat_mcp_tools(window).await, ["mcp__notion__create"]);
+}
