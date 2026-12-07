@@ -634,12 +634,17 @@ async fn try_bedrock(
         let said = body.as_ref().and_then(|b| b["Message"].as_str());
         let said = said.or_else(|| body.as_ref().and_then(|b| b["message"].as_str()));
         let said = said.unwrap_or_default();
+        let code = status.as_u16();
+        if !matches!(code, 401 | 403) {
+            // Throttled or failing: nothing to do with the key.
+            return Err(format!(
+                "Amazon Bedrock answered {code} when asked for its models. Try again."
+            ));
+        }
         if !said.contains("not authorized to perform") {
             let said: String = said.chars().take(200).collect();
             return Err(format!(
-                "Amazon Bedrock refused the API key ({}). {} Check it in Settings → API keys.",
-                status.as_u16(),
-                said
+                "Amazon Bedrock refused the API key ({code}). {said} Check it in Settings → API keys."
             ));
         }
         None
@@ -1583,6 +1588,14 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("refused the API key (403)"), "{err}");
         assert!(err.contains("Authentication failed"), "{err}");
+
+        let busy = get(|| async { StatusCode::TOO_MANY_REQUESTS });
+        let url = serve(Router::new().route("/foundation-models", busy)).await;
+        let err = try_bedrock(&client, &bedrock_at(&url), "k")
+            .await
+            .unwrap_err();
+        assert!(err.contains("answered 429"), "{err}");
+        assert!(!err.contains("API key"), "{err}");
 
         let denied =
             r#"{"Message":"User: x is not authorized to perform: bedrock:ListFoundationModels"}"#;
