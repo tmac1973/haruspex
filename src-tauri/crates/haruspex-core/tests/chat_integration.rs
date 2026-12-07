@@ -803,10 +803,15 @@ impl haruspex_core::tools::McpToolBridge for TwoServers {
     }
 }
 
-/// The MCP tools one Chat turn's first request carries, with `host` as the
+/// Every request one Chat turn sends, with the two servers connected,
+/// Settings → General → Load tools when needed at `defer`, and `host` as the
 /// window's options (default: no window).
-async fn chat_mcp_tools(host: haruspex_core::agent::HostTurnOptions) -> Vec<String> {
-    let (base_url, recorded) = spawn_mock_llm(|_, _| sse_text("Done.")).await;
+async fn mcp_turn(
+    host: haruspex_core::agent::HostTurnOptions,
+    defer: &str,
+    script: impl Fn(usize, &Value) -> String + Send + Sync + 'static,
+) -> Vec<Value> {
+    let (base_url, recorded) = spawn_mock_llm(script).await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("mcp.db")).unwrap());
     haruspex_core::settings::put_section_value(
@@ -817,6 +822,12 @@ async fn chat_mcp_tools(host: haruspex_core::agent::HostTurnOptions) -> Vec<Stri
               "toolEnabled": { "fetch": false } },
             { "id": "off", "enabled": false, "setupComplete": true }
         ] } } }),
+    )
+    .unwrap();
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::SettingsSection::Ui,
+        &json!({ "deferTools": defer }),
     )
     .unwrap();
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
@@ -837,13 +848,23 @@ async fn chat_mcp_tools(host: haruspex_core::agent::HostTurnOptions) -> Vec<Stri
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let body = recorded.lock().unwrap()[0].clone();
-    let mut names: Vec<String> = offered_tools(&body)
+    let requests = recorded.lock().unwrap().clone();
+    requests
+}
+
+/// The MCP tools in `request`, sorted.
+fn mcp_names(request: &Value) -> Vec<String> {
+    let mut names: Vec<String> = offered_tools(request)
         .into_iter()
         .filter(|n| n.starts_with("mcp__"))
         .collect();
     names.sort();
     names
+}
+
+/// The MCP tools one Chat turn's first request carries, sending every tool.
+async fn chat_mcp_tools(host: haruspex_core::agent::HostTurnOptions) -> Vec<String> {
+    mcp_names(&mcp_turn(host, "off", |_, _| sse_text("Done.")).await[0])
 }
 
 #[tokio::test]
@@ -860,4 +881,45 @@ async fn a_turn_no_window_started_is_offered_only_the_mcp_tools_switched_on() {
         ..Default::default()
     };
     assert_eq!(chat_mcp_tools(window).await, ["mcp__notion__create"]);
+}
+
+#[tokio::test]
+async fn a_turn_that_defers_holds_each_mcp_server_back_until_it_is_loaded() {
+    let requests = mcp_turn(Default::default(), "on", |turn, _| match turn {
+        0 => sse_tool("c1", "load_tools", json!({ "families": ["mcp-notion"] })),
+        _ => sse_text("Done."),
+    })
+    .await;
+    assert!(requests.len() >= 2, "{} requests", requests.len());
+
+    // Held back: listed by family, not sent.
+    let first = &requests[0];
+    assert!(mcp_names(first).is_empty(), "{:?}", mcp_names(first));
+    assert!(offered_tools(first).contains(&"load_tools".to_string()));
+    let system = first["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("mcp-notion"), "{system}");
+    assert!(
+        !system.contains("mcp-off"),
+        "a disabled server isn't listed"
+    );
+
+    // Loaded: its schema comes back, and the next request sends it.
+    let loaded = requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .and_then(|m| m["content"].as_str())
+        .unwrap()
+        .to_string();
+    assert!(
+        loaded.contains("Loaded family 'mcp-notion' (1 tools)"),
+        "{loaded}"
+    );
+    assert!(loaded.contains("mcp__notion__search"), "{loaded}");
+    assert!(
+        !loaded.contains("mcp__notion__fetch"),
+        "switched off: {loaded}"
+    );
+    assert_eq!(mcp_names(&requests[1]), ["mcp__notion__search"]);
 }

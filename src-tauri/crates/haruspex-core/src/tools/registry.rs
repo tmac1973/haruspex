@@ -659,7 +659,7 @@ fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
 }
 
 /// MCP tools run only in the interactive owner profiles.
-fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
+pub(crate) fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
     matches!(
         profile,
         ToolModeProfile::Chat | ToolModeProfile::Code | ToolModeProfile::Shell

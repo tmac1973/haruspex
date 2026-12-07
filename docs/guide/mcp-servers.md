@@ -15,7 +15,7 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 **Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
 
-Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context. Pictures a tool returns reach models that read images.
+Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context unless tools load when needed (`tool-loading` page). Pictures a tool returns reach models that read images.
 
 Each card's **Available in** checkboxes choose where that server's tools are offered by default: **Chat** (on), **Code** (on) and **Shell (Full access)** (off; Read-only Shell never uses MCP tools). Any Code session can override the **Code** defaults in its header's **Extras** menu (for all master-enabled servers, applying from the next message and copied on fork); read-only Code sessions only run tools marked read-only. Delegated Code subtasks and unattended background jobs don't get MCP tools unless allowlisted. Home's GitHub cards and Code's PR badge keep using GitHub while it is enabled regardless of these switches. Turns started from Remote control follow the same switches.
 

@@ -7,7 +7,9 @@ use futures_util::future::join_all;
 use serde_json::Value;
 
 use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
-use crate::agent::deferred::{execute_load_tools, execute_recall_result, LOAD_TOOLS_NAME};
+use crate::agent::deferred::{
+    execute_load_tools, execute_recall_result, mcp_family_definitions, LOAD_TOOLS_NAME,
+};
 use crate::agent::heuristics::extract_fetched_image_urls;
 use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
@@ -290,6 +292,7 @@ pub async fn execute_tool_batch(
                 if config.tool_allowlist.is_some() {
                     ToolOutput::err("Error: tool 'load_tools' is not permitted in this session")
                 } else {
+                    let mcp = mcp_family_definitions(config, registry, exec_ctx.external.as_ref());
                     let text = execute_load_tools(
                         &args,
                         registry,
@@ -297,6 +300,7 @@ pub async fn execute_tool_batch(
                         state.loaded_families,
                         state.skill_gate.loaded_set_mut(),
                         &config.skill_docs,
+                        &mcp,
                     );
                     ToolOutput::ok(exec_ctx.redactor.redact(&text))
                 }
