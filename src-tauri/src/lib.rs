@@ -104,7 +104,6 @@ use models::ModelManager;
 use power::PowerInhibitor;
 use proxy::stats::{SearchStats, StatSinkHandle};
 use proxy::ProxyState;
-use remote::RemoteServer;
 use server::LlamaServer;
 use shell::ShellManager;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -607,6 +606,8 @@ pub fn run() {
                 });
                 let srv_app = app.handle().clone();
                 let srv_db = app.state::<Database>().inner().clone();
+                // What guests do, for Settings → Guest chat and the sidebar.
+                remote::activity::start(app.handle().clone());
                 // Guest chat, if Settings has it on: started here, so it is
                 // up whether or not a window ever opens.
                 tauri::async_runtime::spawn(remote::start_from_settings(app.handle().clone()));
@@ -720,8 +721,6 @@ pub fn run() {
         .manage(McpInstaller::new())
         .manage(InferenceQueue::new())
         .manage(ProxyState::new())
-        // Remote web chat's server: off until Settings turns it on.
-        .manage(RemoteServer::new())
         // One browser for the app's life: launched on demand by
         // browser-assisted search and dropped when idle, so nothing is
         // running unless that mode is in use.
@@ -1458,7 +1457,6 @@ pub fn run() {
                     // Closing the listener matters on exit: a port still bound
                     // after the window is gone is the kind of thing that makes
                     // the next launch fail to bind.
-                    app.state::<RemoteServer>().shutdown().await;
                     app.state::<owner::OwnerApi>().shutdown().await;
                     mcp.stop_all().await;
                     let _ = llama.stop().await;

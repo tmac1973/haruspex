@@ -49,11 +49,9 @@ export async function syncRemoteServer(): Promise<RemoteStatus | null> {
 		// Rust runs the guests' turns. This window only shows what they do,
 		// and listens before the port opens so it sees the first one.
 		await startGuestActivity();
+		// Served on Remote control's port, on every network while it's on.
 		const status = await startRemoteServer({
-			port: settings.remoteAccessPort,
 			token,
-			// The entire point is reaching this machine from another one.
-			bindAll: true,
 			access: {
 				mode: settings.remoteAccessMode,
 				trustedHosts: settings.remoteAccessTrustedHosts,

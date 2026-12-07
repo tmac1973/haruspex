@@ -231,6 +231,9 @@ pub struct AuthConfig {
     token_redeemer: Arc<RwLock<Option<Arc<dyn TokenRedeemer>>>>,
     throttle: AuthThrottle,
     guests: crate::http_api::guests::Guests,
+    /// Owners only from this computer: Remote control listens on this
+    /// computer only while guest chat opens the port to the network.
+    owner_local_only: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AuthConfig {
@@ -241,6 +244,31 @@ impl AuthConfig {
     /// Guest chat's link, cookies and limits.
     pub fn guests(&self) -> &crate::http_api::guests::Guests {
         &self.guests
+    }
+
+    /// Let owners in from this computer only (or from anywhere, off).
+    pub fn set_owner_local_only(&self, on: bool) {
+        self.owner_local_only
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether `role` may come in from `peer_ip`: an owner from another
+    /// computer is refused while [`Self::set_owner_local_only`] is on. A
+    /// request with no known address (an in-process caller) is let in.
+    fn owner_from_here(&self, role: &Role, peer_ip: Option<IpAddr>) -> bool {
+        if !role.is_owner()
+            || !self
+                .owner_local_only
+                .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return true;
+        }
+        peer_ip.is_none_or(|ip| match ip {
+            IpAddr::V6(v6) => v6
+                .to_ipv4_mapped()
+                .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+            IpAddr::V4(v4) => v4.is_loopback(),
+        })
     }
 
     pub fn set_peer_trust(&self, checker: Option<Arc<dyn PeerTrustChecker>>) {
@@ -387,6 +415,18 @@ impl AuthConfig {
     /// caller with another way in to try first (guest chat's trusted
     /// addresses), which counts it if that fails too.
     pub fn authenticate_request_quiet(
+        &self,
+        headers: &HeaderMap,
+        peer_ip: Option<IpAddr>,
+        require_csrf_header: bool,
+    ) -> Result<Role, StatusCode> {
+        match self.authenticate_any(headers, peer_ip, require_csrf_header) {
+            Ok(role) if !self.owner_from_here(&role, peer_ip) => Err(StatusCode::UNAUTHORIZED),
+            other => other,
+        }
+    }
+
+    fn authenticate_any(
         &self,
         headers: &HeaderMap,
         peer_ip: Option<IpAddr>,

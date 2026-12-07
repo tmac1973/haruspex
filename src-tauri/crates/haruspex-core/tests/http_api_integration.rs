@@ -1181,3 +1181,43 @@ async fn speak_reads_an_answer_aloud_for_a_guest() {
     let nobody = speak(json!({ "text": "hi" }), None).await.unwrap();
     assert_eq!(nobody.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn owners_stay_local_while_guest_chat_opens_the_port() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, auth) =
+        spawn_api_node_from(&llm_url, Some("192.168.1.5".parse().unwrap())).await;
+    let client = reqwest::Client::new();
+    let as_owner = || {
+        client
+            .get(format!("{api_url}/api/v1/session"))
+            .bearer_auth("owner-tok-123")
+            .send()
+    };
+    assert_eq!(as_owner().await.unwrap().status(), StatusCode::OK);
+
+    // Remote control on this computer only, guest chat on the network.
+    auth.set_owner_local_only(true);
+    auth.guests().set_link(Some("guest-link-tok".into()));
+    assert_eq!(as_owner().await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    // A guest from the same address still gets in.
+    let joined = client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "guest-link-tok" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(joined.status(), StatusCode::OK);
+    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let guest = client
+        .get(format!("{api_url}/api/v1/session"))
+        .header("Cookie", cookie)
+        .header("X-Haruspex", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(guest.status(), StatusCode::OK);
+
+    auth.set_owner_local_only(false);
+    assert_eq!(as_owner().await.unwrap().status(), StatusCode::OK);
+}

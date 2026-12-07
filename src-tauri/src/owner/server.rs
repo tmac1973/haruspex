@@ -127,6 +127,13 @@ pub struct Services {
     /// Unified `haruspex-core` HTTP/SSE/SPA state (when `Some`, serves the
     /// unified SvelteKit SPA and `/api/v1/rpc/*`, `/api/v1/auth/*`, `/api/v1/media/*`).
     pub core_api: Option<haruspex_core::http_api::HttpApiState>,
+    /// Whether the owner's devices get in: Settings → Remote control is on.
+    /// Off, the server is there for guest chat only, and no owner credential
+    /// or trusted address makes an owner.
+    pub owner_access: bool,
+    /// The owner API's own routes answer this computer only: Remote control
+    /// listens locally while guest chat opens the port.
+    pub owner_local_only: bool,
 }
 
 #[derive(Clone)]
@@ -176,6 +183,8 @@ pub async fn start(
     tls: Arc<rustls::ServerConfig>,
 ) -> Result<Running, String> {
     let core_api = services.core_api;
+    let owner_access = services.owner_access;
+    let owner_local_only = services.owner_local_only;
     let router = |stopping| {
         let state = AppState {
             stopping,
@@ -272,23 +281,30 @@ pub async fn start(
                 }
             }
 
-            core_state
-                .auth
-                .set_peer_trust(Some(Arc::new(OwnerTrustChecker {
-                    trust: state.trust.clone(),
-                    own_name: state.own_name.clone(),
-                })));
-            core_state
-                .auth
-                .set_token_validator(Some(Arc::new(OwnerTokenValidator {
-                    clients: state.clients.clone(),
-                })));
-            core_state
-                .auth
-                .set_token_redeemer(Some(Arc::new(OwnerPairingRedeemer {
-                    pairing: state.pairing.clone(),
-                    clients: state.clients.clone(),
-                })));
+            if owner_access {
+                core_state
+                    .auth
+                    .set_peer_trust(Some(Arc::new(OwnerTrustChecker {
+                        trust: state.trust.clone(),
+                        own_name: state.own_name.clone(),
+                    })));
+                core_state
+                    .auth
+                    .set_token_validator(Some(Arc::new(OwnerTokenValidator {
+                        clients: state.clients.clone(),
+                    })));
+                core_state
+                    .auth
+                    .set_token_redeemer(Some(Arc::new(OwnerPairingRedeemer {
+                        pairing: state.pairing.clone(),
+                        clients: state.clients.clone(),
+                    })));
+            } else {
+                // Guest chat alone: nobody becomes an owner.
+                core_state.auth.set_peer_trust(None);
+                core_state.auth.set_token_validator(None);
+                core_state.auth.set_token_redeemer(None);
+            }
 
             async fn inject_peer_ip(
                 mut req: axum::extract::Request,
@@ -313,8 +329,35 @@ pub async fn start(
                 .route("/api/v1/upload", post(upload))
                 .route("/api/v1/audio/{hash}", get(audio))
                 .with_state(state);
-            return haruspex_core::http_api::build_router(core_state)
-                .merge(legacy_meta)
+            let router = haruspex_core::http_api::build_router(core_state);
+            // The owner API's own routes are for owners only, and from this
+            // computer only when Remote control asks for that.
+            async fn local_only(
+                req: axum::extract::Request,
+                next: axum::middleware::Next,
+            ) -> Response {
+                let local = req.extensions().get::<ConnectInfo<PeerAddr>>().is_none_or(
+                    |ConnectInfo(PeerAddr(addr))| match addr.ip() {
+                        IpAddr::V6(v6) => v6
+                            .to_ipv4_mapped()
+                            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+                        IpAddr::V4(v4) => v4.is_loopback(),
+                    },
+                );
+                if local {
+                    next.run(req).await
+                } else {
+                    StatusCode::UNAUTHORIZED.into_response()
+                }
+            }
+            let router = match (owner_access, owner_local_only) {
+                (true, true) => {
+                    router.merge(legacy_meta.layer(axum::middleware::from_fn(local_only)))
+                }
+                (true, false) => router.merge(legacy_meta),
+                (false, _) => router,
+            };
+            return router
                 .layer(axum::middleware::from_fn(inject_peer_ip))
                 .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
                 .layer(axum::middleware::map_response(no_referrer));
@@ -1207,6 +1250,8 @@ mod tests {
             trust: trust.clone(),
             identity: identity.clone(),
             core_api: None,
+            owner_access: true,
+            owner_local_only: false,
         };
         let running = start(services, 0, false, test_tls()).await.unwrap();
         Harness {
@@ -1941,6 +1986,8 @@ mod tests {
             trust: h.trust.clone(),
             identity: h.identity.clone(),
             core_api: None,
+            owner_access: true,
+            owner_local_only: false,
         };
         let again = start(services, port, false, test_tls()).await;
         assert!(again.is_ok(), "{:?}", again.err());

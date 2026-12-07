@@ -48,6 +48,50 @@ pub struct OwnerApi {
     served: Mutex<Option<(String, String)>>,
     /// Which Haruspex this is, for `/api/v1/health` (`identity.rs`).
     identity: Arc<InstanceIdentity>,
+    /// Who guest chat lets in without its link ("These computers", "My
+    /// whole network"); apart from Remote control's.
+    guest_trust: Arc<Trust>,
+    /// What Settings → Remote control and Settings → Guest chat last asked
+    /// for: one server serves both (`commands::reconcile`).
+    pub(crate) wanted_owner: Mutex<Option<commands::OwnerApiConfig>>,
+    pub(crate) wanted_guest: Mutex<Option<GuestWanted>>,
+    /// Whether the running server lets owners in.
+    pub(crate) serving_owner: Mutex<bool>,
+    /// One reconcile at a time: Remote control and guest chat both start it.
+    pub(crate) reconciling: tokio::sync::Mutex<()>,
+}
+
+/// What Settings → Guest chat asks of the server: the link's token, and who
+/// gets in without it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuestWanted {
+    pub token: String,
+    pub access: trust::OwnerAccess,
+}
+
+/// Guest chat's "These computers" / "My whole network" for core
+/// (`haruspex_core::http_api::GuestTrust`): a trusted address, and a request
+/// that names this computer.
+pub struct GuestTrustCheck {
+    pub trust: Arc<Trust>,
+    pub own_name: Option<String>,
+}
+
+impl haruspex_core::http_api::GuestTrust for GuestTrustCheck {
+    fn trusted(&self, peer_ip: std::net::IpAddr, headers: &axum::http::HeaderMap) -> bool {
+        if !self.trust.trusts_cached(peer_ip) {
+            return false;
+        }
+        let host = headers
+            .get(axum::http::header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        trust::host_is_ours(
+            host,
+            self.own_name.as_deref(),
+            self.trust.access().extra_host.as_deref(),
+        )
+    }
 }
 
 impl OwnerApi {
@@ -73,6 +117,11 @@ impl OwnerApi {
             db: None,
             served: Mutex::new(None),
             identity,
+            guest_trust: Arc::new(Trust::default()),
+            wanted_owner: Mutex::new(None),
+            wanted_guest: Mutex::new(None),
+            serving_owner: Mutex::new(false),
+            reconciling: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -91,6 +140,11 @@ impl OwnerApi {
             db: Some(db),
             served: Mutex::new(None),
             identity,
+            guest_trust: Arc::new(Trust::default()),
+            wanted_owner: Mutex::new(None),
+            wanted_guest: Mutex::new(None),
+            serving_owner: Mutex::new(false),
+            reconciling: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -98,9 +152,9 @@ impl OwnerApi {
         self.identity.clone()
     }
 
-    /// Remote control's link address, which guest chat's certificate covers too.
-    pub fn extra_host(&self) -> Option<String> {
-        self.trust.access().extra_host
+    /// Who guest chat lets in without its link.
+    pub fn guest_trust(&self) -> Arc<Trust> {
+        self.guest_trust.clone()
     }
 
     pub fn clients(&self) -> Result<Arc<Clients>, String> {

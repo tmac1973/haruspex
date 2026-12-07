@@ -25,7 +25,7 @@ import { invokeCalls } from '#lib/testing/invoke.ts';
 import { syncRemoteServer } from '#lib/remote/service.ts';
 import { qrPath, remoteLink, generateRemoteToken, linkHostName } from '#lib/remote/api.ts';
 
-const RUNNING = { running: true, port: 8787, bindAll: true, sessions: 0 };
+const RUNNING = { running: true, port: 8788, bindAll: true, sessions: 0 };
 const STOPPED = { running: false, port: null, bindAll: false, sessions: 0 };
 
 function settings(overrides: Record<string, unknown> = {}) {
@@ -74,9 +74,7 @@ describe('turning remote access on and off', () => {
 		expect(invocations('remote_start')).toEqual([
 			{
 				config: {
-					port: 8787,
 					token: 'a-token',
-					bindAll: true,
 					access: { mode: 'tokens', trustedHosts: [], extraHost: null, trustedSettings: false }
 				}
 			}
@@ -129,7 +127,7 @@ describe('turning remote access on and off', () => {
 
 describe('the link the host hands out', () => {
 	it('uses the LAN address, never localhost', () => {
-		expect(remoteLink('192.168.1.50', 8787, 'abc')).toBe('https://192.168.1.50:8787/?t=abc');
+		expect(remoteLink('192.168.1.50', 8787, 'abc')).toBe('https://192.168.1.50:8787/?invite=abc');
 	});
 
 	it('takes the link address however it was typed', () => {
@@ -147,7 +145,7 @@ describe('the link the host hands out', () => {
 	});
 
 	it('escapes a token that would break the query string', () => {
-		expect(remoteLink('10.0.0.2', 80, 'a+b/c')).toBe('https://10.0.0.2:80/?t=a%2Bb%2Fc');
+		expect(remoteLink('10.0.0.2', 80, 'a+b/c')).toBe('https://10.0.0.2:80/?invite=a%2Bb%2Fc');
 	});
 
 	it('mints tokens that are unguessable and URL-safe', () => {
