@@ -5,7 +5,8 @@ import {
 	authenticateRemoteToken,
 	getSessionRole,
 	logoutRemoteSession,
-	resolveSessionRole
+	resolveSessionRole,
+	startGuestNewChat
 } from '#lib/stores/sessionRole.svelte.ts';
 
 describe('sessionRole store', () => {
@@ -71,8 +72,50 @@ describe('sessionRole store', () => {
 		expect(role).toEqual({
 			status: 'guest',
 			conversationId: 'guest-conv',
-			allowedTools: ['web_search']
+			allowedTools: ['web_search'],
+			guestId: null,
+			name: null
 		});
 		expect(window.location.search).toBe('');
+	});
+
+	it('reads a guest-chat guest, and starts its next chat', async () => {
+		__setTransportRuntimeForTest('browser');
+		window.history.replaceState({}, '', '/');
+		const guest = (chat: number, name: string | null) =>
+			new Response(
+				JSON.stringify({
+					role: 'guest',
+					conversation_id: `guest-abc-${chat}`,
+					allowed_tools: ['web_search'],
+					guest_id: 'abc',
+					...(name ? { name } : {})
+				}),
+				{ status: 200 }
+			);
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(guest(0, null))
+			.mockResolvedValueOnce(guest(1, 'Ana'));
+		globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+		expect(await resolveSessionRole()).toMatchObject({ guestId: 'abc', name: null });
+		await startGuestNewChat();
+		expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/guest/new-chat');
+		expect(getSessionRole()).toMatchObject({ conversationId: 'guest-abc-1', name: 'Ana' });
+	});
+
+	it('says so when guest chat is full', async () => {
+		__setTransportRuntimeForTest('browser');
+		window.history.replaceState({}, '', '/');
+		globalThis.fetch = vi.fn().mockResolvedValueOnce(
+			new Response(JSON.stringify({ error: 'Too many people are connected. Try again later.' }), {
+				status: 503
+			})
+		) as unknown as typeof fetch;
+		expect(await resolveSessionRole()).toEqual({
+			status: 'unauthenticated',
+			error: 'Too many people are connected. Try again later.'
+		});
 	});
 });
