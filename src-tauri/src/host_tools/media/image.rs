@@ -38,7 +38,7 @@ use crate::db::Database;
 pub const TOOLCHEST: &str = "llama-toolchest";
 
 pub(super) const SECTION: &str = "Settings → Image generation";
-const MODELS_ROUTE: &str = "/v1/models";
+pub(super) const MODELS_ROUTE: &str = "/v1/models";
 const GENERATE_ROUTE: &str = "/v1/images/generations";
 const JOBS_ROUTE: &str = "/v1/images/jobs";
 /// The blocking edit form, for a build without edit jobs.
@@ -89,6 +89,8 @@ pub struct Entry {
     pub disabled: bool,
     /// Whether it makes transparent pictures, once a probe has said.
     pub transparency: Option<bool>,
+    /// Whether it upscales with its own server's upscaler, once a probe has said.
+    pub upscale: Option<bool>,
     /// All a probe said it can do (`caps`), once one has.
     pub caps: Option<ImageCapabilities>,
     /// A ComfyUI entry's own workflow and its field map (`options`), when set.
@@ -129,6 +131,10 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
                 .get("caps")
                 .filter(|caps| caps.is_object())
                 .map(|caps| caps.get("transparency").and_then(Value::as_bool) == Some(true)),
+            upscale: entry
+                .get("caps")
+                .filter(|caps| caps.is_object())
+                .map(|caps| caps.get("upscale").and_then(Value::as_bool) == Some(true)),
             caps: entry
                 .get("caps")
                 .filter(|caps| caps.is_object())
@@ -323,7 +329,7 @@ pub(super) fn could_not_start(message: &str) -> bool {
 
 /// A failed call while drawing: a server that is gone is passed over, a
 /// request it refused is not, unless it could not start the model.
-fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
+pub(super) fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
     use crate::comfy::ComfyError;
     let unreachable = matches!(e, ComfyError::Unreachable { .. });
     let kind = Miss::kind_of(&e);
@@ -1322,7 +1328,7 @@ pub async fn test_generation(
     )
 }
 
-fn keep_picture(
+pub(super) fn keep_picture(
     db: &Database,
     dir: &std::path::Path,
     bytes: &[u8],

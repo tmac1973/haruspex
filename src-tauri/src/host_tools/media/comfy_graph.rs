@@ -37,7 +37,7 @@ pub trait ComfyLister: Send + Sync {
 
 /// The option list of one loader input (`optionsOf`): a bare list, or
 /// `["COMBO", {options}]` from a node on ComfyUI's newer node API.
-async fn options_of(
+pub(super) async fn options_of(
     lister: &dyn ComfyLister,
     class: &str,
     input: &str,

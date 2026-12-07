@@ -38,13 +38,13 @@ const EMPTY_RESULT: &str = "generate_image returned no results";
 const EMPTY_RESULT_ATTEMPTS: u32 = 3;
 
 /// What a failure from a full GPU looks like (`GPU_FULL` in `forTool.ts`).
-const GPU_FULL: [&str; 4] = [
+pub(super) const GPU_FULL: [&str; 4] = [
     "vae encode compute failed",
     "cannot make enough memory available",
     "out of memory",
     EMPTY_RESULT,
 ];
-const GPU_FULL_SENTENCE: &str = "The image engine ran out of GPU memory beside the chat model. A smaller chat model in Settings → Inference → Models, or ComfyUI on another machine in Settings → Image generation, would leave room.";
+pub(super) const GPU_FULL_SENTENCE: &str = "The image engine ran out of GPU memory beside the chat model. A smaller chat model in Settings → Inference → Models, or ComfyUI on another machine in Settings → Image generation, would leave room.";
 const NOT_CONFIGURED: &str = "No image model is configured — Settings → Image generation.";
 
 /// The bundled engine, as a drawing needs it.
@@ -59,6 +59,14 @@ pub trait LocalEngine: Send + Sync {
     /// its vision weights).
     fn can_edit(&self, _model_id: &str) -> bool {
         false
+    }
+    /// The Real-ESRGAN upscaler is downloaded, so the engine can upscale.
+    fn can_upscale(&self) -> bool {
+        false
+    }
+    /// Upscale an RGB PNG ×4 on the running engine; the result as base64 PNG.
+    async fn upscale(&self, _png: &[u8], _timeout_ms: u64) -> Result<String, String> {
+        Err("This engine can't upscale pictures.".into())
     }
 }
 
@@ -84,6 +92,18 @@ impl LocalEngine for AppEngine {
         crate::image_models::catalogue_with_state(models.models_dir())
             .iter()
             .any(|m| m.id == model_id && m.can_edit)
+    }
+
+    fn can_upscale(&self) -> bool {
+        use tauri::Manager;
+        let models = self.0.state::<crate::models::ModelManager>();
+        crate::image_models::upscaler_path(models.models_dir()).is_file()
+    }
+
+    async fn upscale(&self, png: &[u8], timeout_ms: u64) -> Result<String, String> {
+        use tauri::Manager;
+        let models = self.0.state::<crate::models::ModelManager>();
+        crate::image_engine::upscale_picture(&self.0, models.models_dir(), png, timeout_ms).await
     }
 }
 
@@ -203,7 +223,7 @@ fn images_from(reply: &Value) -> Vec<Vec<u8>> {
 
 /// A start failure in words (`engineSetupMessage`), or the engine's own.
 /// Every one passes the model over: another may draw.
-fn start_miss(e: ImageEngineError) -> Miss {
+pub(super) fn start_miss(e: ImageEngineError) -> Miss {
     let unconfigured = |message: String| Miss::pass(message).of_kind(ImageErrorKind::Unconfigured);
     match e {
         ImageEngineError::NoModel => unconfigured(NOT_CONFIGURED.to_string()),

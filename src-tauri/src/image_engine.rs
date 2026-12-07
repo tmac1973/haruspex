@@ -739,16 +739,27 @@ pub async fn image_engine_upscale(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(image.trim())
         .map_err(|e| format!("The picture to upscale is not base64: {e}"))?;
-    let upscaler = crate::image_models::upscaler_path(models.models_dir());
+    upscale_picture(&app, models.models_dir(), &bytes, timeout_ms).await
+}
+
+/// [`image_engine_upscale`] for a picture's bytes, with no window: the
+/// engine must already run. Its result as base64 PNG.
+pub(crate) async fn upscale_picture(
+    app: &AppHandle,
+    models_dir: &Path,
+    bytes: &[u8],
+    timeout_ms: u64,
+) -> Result<String, String> {
+    let upscaler = crate::image_models::upscaler_path(models_dir);
     if !upscaler.is_file() {
         return Err(
             "The upscaler is not downloaded — Settings → Image generation → Bundled engine.".into(),
         );
     }
-    let input = stage_dir(&app)
+    let input = stage_dir(app)
         .map_err(|e| e.to_string())?
         .with_extension("upscale-input.png");
-    std::fs::write(&input, rgb_png(&bytes)?)
+    std::fs::write(&input, rgb_png(bytes)?)
         .map_err(|e| format!("Could not write the picture to {}: {e}", input.display()))?;
     let result = run_upscale(&upscale_script(&upscaler, &input), timeout_ms).await;
     let _ = std::fs::remove_file(&input);
