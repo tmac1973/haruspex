@@ -1269,3 +1269,69 @@ async fn a_trusted_owner_who_opens_the_guest_link_stays_the_owner() {
     auth.set_owner_local_only(true);
     assert_eq!(role().await, "guest");
 }
+
+/// Vectors by meaning, for two meanings: loudness, and anything else.
+struct LoudEmbedder;
+
+impl haruspex_core::memory_embedder::MemoryEmbedder for LoudEmbedder {
+    fn model_name(&self) -> &str {
+        "loud-test"
+    }
+    fn available(&self) -> bool {
+        true
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| {
+                let t = t.to_lowercase();
+                if t.contains("loud") || t.contains("noisy") {
+                    vec![1.0, 0.0]
+                } else {
+                    vec![0.0, 1.0]
+                }
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn a_browsers_notebook_search_finds_by_meaning_when_it_asks() {
+    let llm = spawn_mock_llm().await;
+    let (_dir, api_url, core, _auth) = spawn_api_node(&llm).await;
+    core.set_memory_embedder(Arc::new(LoudEmbedder));
+    let nb = core.db.notebook_create("Room notes", &[]).unwrap();
+    core.db
+        .notebook_card_add(
+            &nb.id,
+            None,
+            &haruspex_core::db::NewCard {
+                kind: "text".into(),
+                title: "Speakers".into(),
+                body: "The speakers are far too loud at night.".into(),
+                meta: "{}".into(),
+                rows: None,
+            },
+            r#"{"kind":"user"}"#,
+        )
+        .unwrap();
+    let embedder = LoudEmbedder;
+    let embed = |t: &[String]| haruspex_core::memory_embedder::MemoryEmbedder::embed(&embedder, t);
+    core.db
+        .notebook_embed_pending(&embed, "loud-test", 50)
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    let search = |semantic: bool| {
+        client
+            .post(format!("{api_url}/api/v1/rpc/notebook_search"))
+            .bearer_auth("owner-tok-123")
+            .json(&json!({ "query": "noisy", "limit": 5, "semantic": semantic }))
+            .send()
+    };
+    let off: Value = search(false).await.unwrap().json().await.unwrap();
+    assert_eq!(off, json!([]));
+    let on: Value = search(true).await.unwrap().json().await.unwrap();
+    assert_eq!(on[0]["notebook_title"], "Room notes", "{on}");
+    assert_eq!(on[0]["card_title"], "Speakers", "{on}");
+}
