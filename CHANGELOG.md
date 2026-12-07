@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.31](https://github.com/tmac1973/haruspex/compare/v0.2.30...v0.2.31) (2026-12-07)
+
+A maintenance release from `release/0.2.x`.
+
+
+### Bug Fixes
+
+* **models:** new hashes for the re-uploaded Qwen 3.8 27B quants ([#1651](https://github.com/tmac1973/haruspex/issues/1651)) ([cf12874](https://github.com/tmac1973/haruspex/commit/cf128741ece485593c3e0beb878692462711966d))
+
 ## [0.2.30](https://github.com/tmac1973/haruspex/compare/v0.2.29...v0.2.30) (2026-12-06)
 
 A maintenance release from `release/0.2.x`.
