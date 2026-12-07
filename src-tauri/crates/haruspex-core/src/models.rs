@@ -152,22 +152,22 @@ pub struct DownloadProgress {
 // mmproj sizes and hashes from the HuggingFace API (F16 variant) —
 // the LFS oid of each file IS its sha256.
 const QWEN_4B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf";
 const QWEN_4B_MMPROJ_SIZE: u64 = 672_423_616;
 const QWEN_4B_MMPROJ_SHA256: &str =
     "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864";
 const QWEN_9B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/mmproj-F16.gguf";
 const QWEN_9B_MMPROJ_SIZE: u64 = 918_166_080;
 const QWEN_9B_MMPROJ_SHA256: &str =
     "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f";
 const QWEN_35B_A3B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/mmproj-F16.gguf";
 const QWEN_35B_A3B_MMPROJ_SIZE: u64 = 899_283_680;
 const QWEN_35B_A3B_MMPROJ_SHA256: &str =
     "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f";
 const QWEN_27B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/mmproj-F16.gguf";
 const QWEN_27B_MMPROJ_SIZE: u64 = 927_607_360;
 const QWEN_27B_MMPROJ_SHA256: &str =
     "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45";
@@ -175,13 +175,13 @@ const QWEN_27B_MMPROJ_SHA256: &str =
 // landing within 128 bytes of the same size — reusing the constants above
 // would fail the sha check on download.
 const QWEN_38_27B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/mmproj-F16.gguf";
 const QWEN_38_27B_MMPROJ_SIZE: u64 = 927_607_488;
 const QWEN_38_27B_MMPROJ_SHA256: &str =
     "cbb841a9ee0636b2ec172f5bb8df2ea8dfeb01e90fe7c6126581d662a0b4e43e";
 
 const GEMMA4_12B_MMPROJ_URL: &str =
-    "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/mmproj-F16.gguf";
+    "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/mmproj-F16.gguf";
 const GEMMA4_12B_MMPROJ_SIZE: u64 = 175_115_840;
 const GEMMA4_12B_MMPROJ_SHA256: &str =
     "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e";
@@ -193,7 +193,7 @@ const GEMMA4_12B_MMPROJ_SHA256: &str =
 // downloaded. A drafter is quality-tolerant — a bad draft token is rejected
 // and costs throughput, not correctness — so on a tier this VRAM-tight the
 // 465 MB Q8_0 is the right trade over the 862 MB F16/BF16.
-const GEMMA4_12B_MTP_URL: &str = "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/MTP/mtp-gemma-4-12b-it-Q8_0.gguf";
+const GEMMA4_12B_MTP_URL: &str = "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/MTP/mtp-gemma-4-12b-it-Q8_0.gguf";
 const GEMMA4_12B_MTP_SIZE: u64 = 465_109_248;
 const GEMMA4_12B_MTP_SHA256: &str =
     "145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b";
@@ -277,7 +277,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             id: "Qwen3.5-4B-IQ4_NL".to_string(),
             filename: "Qwen3.5-4B-IQ4_NL.gguf".to_string(),
             url:
-                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-IQ4_NL.gguf"
+                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-IQ4_NL.gguf"
                     .to_string(),
             sha256: "ff5c3e9740a5aa53f04fdf3b0b8cc75da556bf8948cdb19d61c512d3a43465d9".to_string(),
             size_bytes: 2_579_944_608,
@@ -297,7 +297,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
             id: "Qwen3.5-9B-IQ4_NL".to_string(),
             filename: "Qwen3.5-9B-IQ4_NL.gguf".to_string(),
             url:
-                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-IQ4_NL.gguf"
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-IQ4_NL.gguf"
                     .to_string(),
             sha256: "12fd6b43e298ae4c8d374e64e8c2406c252d109ead47dffb46e75be3566ed0e5".to_string(),
             size_bytes: 5_371_028_704,
@@ -315,7 +315,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.5-9B-UD-Q6_K_XL".to_string(),
             filename: "Qwen3.5-9B-UD-Q6_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-UD-Q6_K_XL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-UD-Q6_K_XL.gguf"
                 .to_string(),
             sha256: "33b0050fb9c19abcf815647a78464dad959a06dadaecb0b96af798669f9074d4".to_string(),
             size_bytes: 8_756_929_760,
@@ -339,7 +339,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "gemma-4-12b-it-UD-Q6_K_XL".to_string(),
             filename: "gemma-4-12b-it-UD-Q6_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/main/gemma-4-12b-it-UD-Q6_K_XL.gguf"
+            url: "https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-UD-Q6_K_XL.gguf"
                 .to_string(),
             sha256: "70d04059c74be85c5e709921f05acac412b8b8f24f3ee7dd07e91ddc5f4d4de8".to_string(),
             size_bytes: 10_685_012_800,
@@ -368,7 +368,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.6-35B-A3B-UD-IQ4_NL".to_string(),
             filename: "Qwen3.6-35B-A3B-UD-IQ4_NL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-IQ4_NL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-IQ4_NL.gguf"
                 .to_string(),
             sha256: "0d17e255dc257a11f398ed4bc8d62412d8ce9ca24b3fce2947d962e4bfed5758".to_string(),
             size_bytes: 18_040_888_288,
@@ -390,7 +390,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.8-27B-UD-IQ4_XS".to_string(),
             filename: "Qwen3.8-27B-UD-IQ4_XS.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-IQ4_XS.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/Qwen3.8-27B-UD-IQ4_XS.gguf"
                 .to_string(),
             sha256: "4b194b34ecec99fdfb74caef84445ccd01c987de87d96ae8ca50dc434b4b0a38".to_string(),
             size_bytes: 14_352_911_264,
@@ -411,7 +411,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.6-35B-A3B-UD-Q5_K_XL".to_string(),
             filename: "Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/main/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf"
                 .to_string(),
             sha256: "25233af7642e3a91bd52cc4aeefdbd4a117479088e06cf1aea5b6bedb443c506".to_string(),
             size_bytes: 26_592_508_896,
@@ -433,7 +433,7 @@ pub fn model_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.8-27B-UD-Q4_K_XL".to_string(),
             filename: "Qwen3.8-27B-UD-Q4_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4af51b3542f775b0a8e4b310bfb3f17e01c306c9/Qwen3.8-27B-UD-Q4_K_XL.gguf"
                 .to_string(),
             sha256: "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211".to_string(),
             size_bytes: 17_659_407_264,
@@ -455,17 +455,13 @@ pub fn model_registry() -> Vec<ModelInfo> {
 /// so users who downloaded one before upgrading keep it working, can switch
 /// back to it, and — if they delete it — can still re-download it. New
 /// installs never download these; they only surface when already on disk.
-///
-/// One exception to the "valid URL" rule is called out inline below: the
-/// Qwen 3.8 27B IQ4_NL entry's upstream file no longer exists, so it is kept
-/// only to keep an already-downloaded copy usable.
 fn legacy_registry() -> Vec<ModelInfo> {
     vec![
         ModelInfo {
             id: "Qwen3.5-4B-Q4_K_M".to_string(),
             filename: "Qwen3.5-4B-Q4_K_M.gguf".to_string(),
             url:
-                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf"
                     .to_string(),
             sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4".to_string(),
             size_bytes: 2_740_937_888,
@@ -482,7 +478,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.5-4B-Q6_K".to_string(),
             filename: "Qwen3.5-4B-Q6_K.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q6_K.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q6_K.gguf"
                 .to_string(),
             sha256: "fdedd781c9ce676ab66b018ca247ff78e8a33c98098a822c1e2d5075e7718f66".to_string(),
             size_bytes: 3_525_956_768,
@@ -500,7 +496,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             id: "Qwen3.5-9B-Q4_K_M".to_string(),
             filename: "Qwen3.5-9B-Q4_K_M.gguf".to_string(),
             url:
-                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q4_K_M.gguf"
                     .to_string(),
             sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8".to_string(),
             size_bytes: 5_680_522_464,
@@ -518,7 +514,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
             id: "Qwen3.5-9B-Q5_K_M".to_string(),
             filename: "Qwen3.5-9B-Q5_K_M.gguf".to_string(),
             url:
-                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q5_K_M.gguf"
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q5_K_M.gguf"
                     .to_string(),
             sha256: "dc2a39aef291f91a9116ad214058da0d86eb648743a124bd8c333787c4b9c91c".to_string(),
             size_bytes: 6_577_841_376,
@@ -535,7 +531,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.5-9B-Q6_K".to_string(),
             filename: "Qwen3.5-9B-Q6_K.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q6_K.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q6_K.gguf"
                 .to_string(),
             sha256: "91898433cf5ce0a8f45516a4cc3e9343b6e01d052d01f684309098c66a326c59".to_string(),
             size_bytes: 7_458_301_152,
@@ -552,7 +548,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.5-9B-Q8_0".to_string(),
             filename: "Qwen3.5-9B-Q8_0.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q8_0.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-Q8_0.gguf"
                 .to_string(),
             sha256: "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4".to_string(),
             size_bytes: 9_527_502_048,
@@ -572,7 +568,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.5-9B-UD-Q8_K_XL".to_string(),
             filename: "Qwen3.5-9B-UD-Q8_K_XL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-UD-Q8_K_XL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/3885219b6810b007914f3a7950a8d1b469d598a5/Qwen3.5-9B-UD-Q8_K_XL.gguf"
                 .to_string(),
             sha256: "2c4e08e0e72c68d8c1835a26f5be4075894df9ea5be9cc20a246517afd6a0cb6".to_string(),
             size_bytes: 12_974_040_288,
@@ -586,15 +582,14 @@ fn legacy_registry() -> Vec<ModelInfo> {
             kv_bytes_per_token: KV_PER_TOKEN_SMALL,
             expert_bytes: None,
         },
-        // DEAD URL — Unsloth removed this quant from the repo, so the
-        // download 404s. Unlike every other legacy entry it cannot be
-        // re-downloaded; it stays listed purely so a user who got it while
-        // it existed (it shipped in the lineup from #199) keeps a working,
-        // switchable model. Superseded by `Qwen3.8-27B-UD-IQ4_XS`.
+        // Unsloth removed this quant from the repo's `main`, so it is pinned
+        // to an older revision that still has it, not the one the other
+        // Qwen 3.8 27B files use. It shipped in the lineup from #199.
+        // Superseded by `Qwen3.8-27B-UD-IQ4_XS`.
         ModelInfo {
             id: "Qwen3.8-27B-IQ4_NL".to_string(),
             filename: "Qwen3.8-27B-IQ4_NL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-IQ4_NL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/313447f257f7ebde0b968e4778feef774546ed81/Qwen3.8-27B-IQ4_NL.gguf"
                 .to_string(),
             sha256: "466c6714b0eca21c032690c801391a3c1e8f464ef01bbf420b70840027590c38".to_string(),
             size_bytes: 16_337_628_128,
@@ -613,7 +608,7 @@ fn legacy_registry() -> Vec<ModelInfo> {
         ModelInfo {
             id: "Qwen3.6-27B-IQ4_NL".to_string(),
             filename: "Qwen3.6-27B-IQ4_NL.gguf".to_string(),
-            url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/main/Qwen3.6-27B-IQ4_NL.gguf"
+            url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/Qwen3.6-27B-IQ4_NL.gguf"
                 .to_string(),
             sha256: "239658ade790aa63812407ad91f6365d845e689009f70d302a59d65e9eec584e".to_string(),
             size_bytes: 16_071_772_384,
@@ -1897,12 +1892,14 @@ mod tests {
     /// catches a re-upload under the same name, which Unsloth did to both
     /// Qwen 3.8 27B quants in November 2026: every fresh download then
     /// failed verification with a SHA256 mismatch (#1649).
+    ///
+    /// Every URL is now pinned to a revision (see
+    /// `catalog_urls_pin_a_revision`), so a failure here means a pinned
+    /// revision or file went away upstream, not that a shipped hash went
+    /// stale. The `Model registry drift` workflow runs it nightly.
     #[tokio::test]
     #[ignore]
     async fn registry_urls_resolve_at_the_declared_size() {
-        // Knowingly dead: kept only so an existing download stays usable.
-        const DEAD: &[&str] = &["Qwen3.8-27B-IQ4_NL"];
-
         // Stop at HF's redirect: the 302 carries `x-linked-size` and
         // `x-linked-etag` (the LFS oid, which is the file's sha256); the CDN
         // response behind it does not.
@@ -1914,9 +1911,6 @@ mod tests {
         let mut failures = Vec::new();
 
         for model in full_registry() {
-            if DEAD.contains(&model.id.as_str()) {
-                continue;
-            }
             let mut targets = vec![(model.url.clone(), model.size_bytes, model.sha256.clone())];
             if let (Some(url), Some(size)) = (model.mmproj_url, model.mmproj_size_bytes) {
                 let sha = mmproj_sha256_for_url(&url).unwrap_or_default().to_string();
@@ -2476,6 +2470,49 @@ mod tests {
                 "URL should end with .gguf for {}",
                 model.id
             );
+        }
+    }
+
+    /// Every catalog URL names a Hugging Face commit, not `main`. A repo
+    /// can re-upload a file under the same name, and then `main` serves
+    /// bytes that fail the hash a shipped release declares (#1649). A
+    /// pinned revision keeps that hash valid for good.
+    #[test]
+    fn catalog_urls_pin_a_revision() {
+        let mut urls = Vec::new();
+        for model in full_registry() {
+            urls.push(model.url.clone());
+            urls.extend(model.mmproj_url.clone());
+            if let MtpSource::Sibling { url, .. } = &model.mtp {
+                urls.push(url.clone());
+            }
+        }
+        for url in urls {
+            let rev = url
+                .split("/resolve/")
+                .nth(1)
+                .and_then(|rest| rest.split('/').next())
+                .unwrap_or_default();
+            assert!(
+                rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{url} must name a commit sha after resolve/, not {rev:?}"
+            );
+        }
+    }
+
+    /// Every projector URL the catalog hands out has a hash: the lookup is
+    /// keyed by URL, so an entry with its own literal URL would download
+    /// unverified.
+    #[test]
+    fn every_mmproj_url_has_a_sha256() {
+        for model in full_registry() {
+            if let Some(url) = &model.mmproj_url {
+                assert!(
+                    mmproj_sha256_for_url(url).is_some(),
+                    "{}: no sha256 for {url}",
+                    model.id
+                );
+            }
         }
     }
 
