@@ -25,6 +25,10 @@ You can also pick the server from the **Server URL** list and its model from **M
 
 In a job's, chain stage's or Code session's model, choose **Remote server**. **Saved servers** lists every saved model with its server; press **Use** on one to pick both. The **Server URL** and **Model** lists below it offer the same servers and models, and **Another server…** for a new one.
 
+## Add Amazon Bedrock
+
+Use `https://bedrock-mantle.<region>.api.aws` (for example `https://bedrock-mantle.us-west-2.api.aws`) with a Bedrock API key; it lists its models. `https://bedrock-runtime.<region>.amazonaws.com/openai` works too but lists none, so you type the model ID, and it names models differently (`openai.gpt-oss-20b-1:0`, not `openai.gpt-oss-20b`). Neither reports a context size, so enter it.
+
 ## Where a context size came from
 
 Each model row says where its size came from:

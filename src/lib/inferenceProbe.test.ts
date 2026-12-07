@@ -19,6 +19,8 @@ vi.mock('#lib/stores/settings.ts', async (orig) => ({
 	getApiKeyValue: mocks.getApiKeyValue
 }));
 
+import { updateSettings } from '#lib/stores/settings.ts';
+import { markApiKeyProblem } from '#lib/stores/apiKeyMemory.ts';
 import {
 	backendLabel,
 	pickProbedModel,
@@ -107,6 +109,15 @@ describe('probedModelCaps', () => {
 });
 
 describe('probeInferenceServer', () => {
+	it('refuses to probe without a picked key the secret store could not give back', async () => {
+		updateSettings({ apiKeys: [{ id: 'lost', name: 'Bedrock', value: '', stored: true }] });
+		markApiKeyProblem('lost', 'missing');
+		await expect(probeInferenceServer('http://h', 'lost')).rejects.toThrow(
+			'The API key "Bedrock" is missing from the secret store. Enter it again in Settings → API keys.'
+		);
+		expect(invoke).not.toHaveBeenCalled();
+	});
+
 	it('waits for apiKeysReady and prefers the stored named key over inlineKey', async () => {
 		mocks.getApiKeyValue.mockReturnValue('stored-secret');
 		vi.mocked(invoke).mockResolvedValue({ base_url: 'http://h', kind: 'ollama', models: [] });

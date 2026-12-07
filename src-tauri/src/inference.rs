@@ -280,6 +280,11 @@ pub async fn probe_inference_server(
     if let Some(result) = try_ollama_native(&client, &normalized, api_key_ref).await {
         return Ok(result);
     }
+    // A model list that is there and refuses us is a key problem, and says so:
+    // "couldn't detect" would send the user looking at the URL.
+    if let Some(status) = models_refusal(&client, &normalized, api_key_ref).await {
+        return Err(refusal_message(&normalized, status, api_key_ref));
+    }
     if let Some(result) = try_chat_completions_only(&client, &normalized, api_key_ref).await {
         return Ok(result);
     }
@@ -494,6 +499,27 @@ async fn try_ollama_native(
         default_context_size: None,
         notes,
     })
+}
+
+/// The 401 or 403 `/v1/models` answers with, when it does.
+async fn models_refusal(
+    client: &reqwest::Client,
+    base: &str,
+    api_key: Option<&str>,
+) -> Option<u16> {
+    let url = format!("{}/v1/models", base);
+    let resp = attach_auth(client.get(&url), api_key).send().await.ok()?;
+    let status = resp.status().as_u16();
+    matches!(status, 401 | 403).then_some(status)
+}
+
+/// What Probe connection says when the server turned the request away.
+fn refusal_message(base: &str, status: u16, api_key: Option<&str>) -> String {
+    if api_key.is_some_and(|k| !k.trim().is_empty()) {
+        let fix = "Check it in Settings → API keys.";
+        return format!("{base} refused the API key ({status}). {fix}");
+    }
+    format!("{base} needs an API key ({status}). Pick one under API Key.")
 }
 
 /// A server that answers `/v1/chat/completions` and lists no models, such as
@@ -1166,8 +1192,9 @@ mod tests {
     async fn a_server_with_chat_completions_and_no_model_list_is_detected() {
         use axum::http::StatusCode;
         use axum::routing::post;
+        use axum::Router;
         let refuse = post(|| async { (StatusCode::BAD_REQUEST, OPENAI_ERROR) });
-        let app = axum::Router::new().route("/openai/v1/chat/completions", refuse);
+        let app = Router::new().route("/openai/v1/chat/completions", refuse);
         let base = format!("{}/openai", serve(app).await);
         let typed = format!("{base}/v1");
         let result = probe_inference_server(typed, None).await.unwrap();
@@ -1181,14 +1208,33 @@ mod tests {
     async fn a_server_without_chat_completions_is_not_detected() {
         use axum::http::StatusCode;
         use axum::routing::post;
+        use axum::Router;
         // A 400 that is not an OpenAI error, and a path that is not there.
         let refuse = post(|| async { (StatusCode::BAD_REQUEST, "Bad Request") });
-        let app = axum::Router::new().route("/plain/v1/chat/completions", refuse);
+        let app = Router::new().route("/plain/v1/chat/completions", refuse);
         let url = serve(app).await;
         for base in [format!("{url}/plain"), format!("{url}/missing")] {
             let err = probe_inference_server(base, None).await.unwrap_err();
             assert!(err.contains("Couldn't detect"), "{err}");
         }
+    }
+
+    /// Amazon Bedrock's mantle endpoint: a model list that wants a key.
+    #[tokio::test]
+    async fn a_model_list_that_refuses_the_key_says_so() {
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        let list = get(|| async { StatusCode::UNAUTHORIZED });
+        let chat = post(|| async { (StatusCode::BAD_REQUEST, OPENAI_ERROR) });
+        let app = axum::Router::new()
+            .route("/v1/models", list)
+            .route("/v1/chat/completions", chat);
+        let url = serve(app).await;
+        let none = probe_inference_server(url.clone(), None).await.unwrap_err();
+        assert!(none.contains("needs an API key (401)"), "{none}");
+        let key = Some("wrong".to_string());
+        let wrong = probe_inference_server(url, key).await.unwrap_err();
+        assert!(wrong.contains("refused the API key (401)"), "{wrong}");
     }
 
     #[test]
