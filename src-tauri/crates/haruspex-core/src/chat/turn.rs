@@ -31,6 +31,7 @@ use crate::prompts::{
 use crate::settings::step_limit::{clamp_step_limit, step_limit as step_limit_of, CHAT_STEP_LIMIT};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
+use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -487,7 +488,14 @@ impl ChatTurnService {
         if let Some(allow) = tool_allowlist {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
-        cfg.mcp_allowlist = host.mcp_tools;
+        // Settings → MCP servers: as the window decided, or as it would have.
+        cfg.mcp_allowlist = Some(host.mcp_tools.unwrap_or_else(|| {
+            turn_mcp_tools(
+                &self.core.db,
+                self.core.tools.mcp_bridge().as_deref(),
+                &McpTurnScope::Chat,
+            )
+        }));
         cfg.deep_research = deep_research;
         if deep_research {
             // Every source goes through `research_url`, which reads the page

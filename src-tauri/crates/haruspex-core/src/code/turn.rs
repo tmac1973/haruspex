@@ -20,6 +20,7 @@ use crate::prompts::{build_code_system_prompt, CodePromptContext};
 use crate::settings::step_limit::{clamp_step_limit, step_limit, CODE_STEP_LIMIT};
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
+use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolModeProfile,
 };
@@ -587,7 +588,18 @@ impl CodeTurnService {
             None => step_limit(&self.core.db, CODE_STEP_LIMIT),
         };
         cfg.denied_tools = denied_tools;
-        cfg.mcp_allowlist = host.mcp_tools;
+        // Settings → MCP servers: as the window decided, or as it would have.
+        cfg.mcp_allowlist = Some(host.mcp_tools.unwrap_or_else(|| {
+            let scope = McpTurnScope::Code {
+                servers: code_session_servers(row.as_ref().and_then(|r| r.mcp_servers.as_deref())),
+                read_only: req.read_only,
+            };
+            turn_mcp_tools(
+                &self.core.db,
+                self.core.tools.mcp_bridge().as_deref(),
+                &scope,
+            )
+        }));
         cfg.steering = steering.clone();
 
         let transcript = TurnTranscript::new();

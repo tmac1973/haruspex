@@ -88,8 +88,9 @@ export const WEBVIEW_HOSTED_TOOLS: ReadonlySet<string> = new Set([
  * What this window decides for a turn with these options, from the one tool
  * list the registry's filters give it: the hosted tools it is offered, and
  * the MCP tools it may use (Settings → MCP servers: the servers on for this
- * tab or session, and each server's tools that are switched on). Without the
- * second list core would offer every tool of every connected server.
+ * tab or session, and each server's tools that are switched on). A turn no
+ * window started gets the same list from core's port of this rule
+ * (`tools/mcp/access.rs`), so the two must change together.
  *
  * The MCP tools are hosted too. Here they ask as the user set them to (a
  * tool the server marks read-only, one the user chose Always allow for,

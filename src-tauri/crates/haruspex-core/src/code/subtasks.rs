@@ -48,6 +48,9 @@ impl SubtaskManager {
 
         let mut cfg = AgentTurnConfig::new(subtask_id.clone(), subtask_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
+        // Nobody is at a sub-agent to approve a call: no MCP tools, as the
+        // window's own non-interactive turns have none.
+        cfg.mcp_allowlist = Some(Default::default());
         cfg.workdir = workdir;
         cfg.max_iterations = Some(8);
 

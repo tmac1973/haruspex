@@ -21,6 +21,7 @@ use crate::shell::terminal_note::{
     build_shell_terminal_note, detect_nested_session, shell_syntax_hint, ShellTerminalState,
 };
 use crate::sync_util::LockExt;
+use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
 use crate::tools::{
     ExternalToolDelegate, HeadlessInteractionDelegate, InteractionDelegate, ToolDefinition,
     ToolModeProfile,
@@ -184,10 +185,18 @@ impl ShellTurnService {
             .and_then(detect_nested_session)
             .is_some();
         let mut allowed = shell_allowed_tools(req.full_access, nested);
-        // The MCP tools Settings allows this tab, when the host named them.
-        if let Some(mcp_tools) = &host.mcp_tools {
-            allowed.extend(mcp_tools.iter().cloned());
-        }
+        // The MCP tools Settings → MCP servers allows this tab: as the window
+        // decided, or as it would have.
+        let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
+            turn_mcp_tools(
+                &self.core.db,
+                self.core.tools.mcp_bridge().as_deref(),
+                &McpTurnScope::Shell {
+                    full_access: req.full_access,
+                },
+            )
+        });
+        allowed.extend(mcp_tools.iter().cloned());
 
         let mut system_prompt = build_shell_system_prompt(&ShellPromptContext {
             tier: descriptor.capability_tier,
@@ -256,7 +265,7 @@ impl ShellTurnService {
         cfg.pty_session = req.session_id.parse().ok();
         cfg.workdir = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
         cfg.override_tools = Some(offered);
-        cfg.mcp_allowlist = host.mcp_tools;
+        cfg.mcp_allowlist = Some(mcp_tools);
         cfg.steering = steering;
 
         let history = crate::code::turn::thread_history(req.history.unwrap_or_default());

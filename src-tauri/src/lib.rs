@@ -457,6 +457,11 @@ pub fn run() {
             let mcp_bridge = integrations::mcp::core_bridge::SupervisorMcpBridge::new(
                 mcp_supervisor.clone(),
             );
+            // A turn no window started reads Settings → MCP servers itself, and
+            // the catalog's default tools through the bridge.
+            if let Ok(root) = integrations::mcp::install::servers_root(app.handle()) {
+                mcp_bridge.set_defaults_source(app.state::<Database>().inner().clone(), root);
+            }
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_mcp_bridge(mcp_bridge.clone());
