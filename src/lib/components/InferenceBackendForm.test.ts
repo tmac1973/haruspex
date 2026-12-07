@@ -45,6 +45,14 @@ function config(over: Partial<InferenceBackendConfig> = {}): InferenceBackendCon
 	};
 }
 
+const FACTS: SavedServer['models'][string] = {
+	contextSize: null,
+	contextSource: null,
+	vision: null,
+	visionSource: null,
+	updatedAt: 1
+};
+
 function model(id: string, over: Partial<NormalizedModel> = {}): NormalizedModel {
 	return {
 		id,
@@ -151,6 +159,37 @@ describe('InferenceBackendForm', () => {
 			vision: true
 		});
 		expect(f.latest().remoteBackendKind).toBe('openai-compat');
+	});
+
+	it('takes a typed model ID from a server that lists no models', async () => {
+		answer([]);
+		const f = form(config({ remoteServers: [server(BOX)] }));
+		await pressProbe();
+		// The model of the server before means nothing to this one.
+		const field = screen.getByLabelText<HTMLInputElement>('Model');
+		expect(field.tagName).toBe('INPUT');
+		expect(field.value).toBe('');
+		expect(f.latest().remoteModelId).toBe('');
+		await fireEvent.change(field, { target: { value: ' openai.gpt-oss-120b-1:0 ' } });
+		expect(f.latest().remoteModelId).toBe('openai.gpt-oss-120b-1:0');
+		expect(modelFacts(f.latest(), BOX, 'openai.gpt-oss-120b-1:0')).toMatchObject({
+			contextSize: null
+		});
+		await fireEvent.input(screen.getByLabelText('Context size (tokens)'), {
+			target: { value: '131072' }
+		});
+		expect(modelFacts(f.latest(), BOX, 'openai.gpt-oss-120b-1:0')).toMatchObject({
+			contextSize: 131072,
+			contextSource: 'manual'
+		});
+	});
+
+	it('keeps a model typed before when a server that lists none is probed again', async () => {
+		answer([]);
+		const f = form(config({ remoteServers: [server(BOX, { models: { [M]: FACTS } })] }));
+		await pressProbe();
+		expect(screen.getByLabelText<HTMLInputElement>('Model').value).toBe(M);
+		expect(f.latest().remoteModelId).toBe(M);
 	});
 
 	it('keeps a hand-typed size when another model is picked and back', async () => {
