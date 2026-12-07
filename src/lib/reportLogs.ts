@@ -5,6 +5,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { getDebugLogs } from '#lib/debugLog.ts';
 
 /** Where a report button finds its log: read when pressed, not when shown. */
@@ -23,14 +24,14 @@ export function debugLog(...categories: string[]): LogSource {
 /** llama-server's log, then its crash log when there is one. */
 export const serverLog: LogSource = async () => {
 	const [log, crashes] = await Promise.all([
-		invoke<string[]>('get_server_logs').catch(() => [] as string[]),
+		callRpc<string[]>('get_server_logs').catch(() => [] as string[]),
 		invoke<string>('get_llama_crash_log').catch(() => '')
 	]);
 	return crashes.trim() ? [...log, '--- crash log ---', ...crashes.trim().split('\n')] : log;
 };
 
 export const imageEngineLog: LogSource = () =>
-	invoke<string[]>('image_engine_logs').catch(() => [] as string[]);
+	callRpc<string[]>('image_engine_logs').catch(() => [] as string[]);
 
 export const appLog: LogSource = () => invoke<string[]>('get_app_logs').catch(() => [] as string[]);
 

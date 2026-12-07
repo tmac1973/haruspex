@@ -3,7 +3,7 @@
 	 * Settings → Image generation: the image models the image tools use, in the order they
 	 * try them (`#lib/image/route.ts`). One row's editor is open at a time.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import ImageEntryEditor from '#lib/components/settings/ImageEntryEditor.svelte';
 	import GenerationModelList from '#lib/components/settings/GenerationModelList.svelte';
 	import GenerationSpendLine from '#lib/components/settings/GenerationSpendLine.svelte';
@@ -37,7 +37,7 @@
 
 	/** Whether this platform has a bundled engine. Asked once: it is a property of the install. */
 	let engineAvailable = $state<boolean | null>(null);
-	void invoke<{ available: boolean }>('image_engine_status')
+	void callRpc<{ available: boolean }>('image_engine_status')
 		.then((st) => (engineAvailable = st.available))
 		.catch(() => (engineAvailable = null));
 
@@ -65,7 +65,7 @@
 			e.backend === 'local' &&
 			!imageEntries().some((o) => o.id !== e.id && o.backend === 'local')
 		) {
-			void invoke('image_engine_stop').catch(() => {});
+			void callRpc('image_engine_stop').catch(() => {});
 		}
 	}
 
