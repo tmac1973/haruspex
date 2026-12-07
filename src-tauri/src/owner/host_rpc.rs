@@ -182,6 +182,14 @@ struct CallId {
     id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConversationMemory {
+    conversation_id: String,
+    #[serde(default)]
+    enabled: bool,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("voice_set_ref_text", HostRpcAccess::Drive),
@@ -225,6 +233,8 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("ace_json", HostRpcAccess::Drive),
     ("lemonade_catalogue", HostRpcAccess::Read),
     ("comfy_cancel", HostRpcAccess::Drive),
+    ("conversation_memory_cursor", HostRpcAccess::Read),
+    ("conversation_set_memory_enabled", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -471,6 +481,23 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "comfy_cancel" => {
             let a: CallId = parse(args)?;
             crate::comfy::comfy_cancel(a.id);
+            Ok(Value::Null)
+        }
+        "conversation_memory_cursor" => {
+            let a: ConversationMemory = parse(args)?;
+            to_json(
+                crate::memory::commands::conversation_memory_cursor(app.state(), a.conversation_id)
+                    .await?,
+            )
+        }
+        "conversation_set_memory_enabled" => {
+            let a: ConversationMemory = parse(args)?;
+            crate::memory::commands::conversation_set_memory_enabled(
+                app.state(),
+                a.conversation_id,
+                a.enabled,
+            )
+            .await?;
             Ok(Value::Null)
         }
         _ => Err(format!("Unknown RPC command: {cmd}")),

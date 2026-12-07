@@ -6,7 +6,7 @@
  * and refreshed in the background: at startup, whenever Settings → Video editing
  * changes a path, and before a video tool runs.
  */
-import { callRpc } from '#lib/ipc/transport.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getSettings } from '#lib/stores/settings.ts';
 import type { BinaryOverrides } from '#lib/ipc/gen/BinaryOverrides.ts';
 import type { VideoBinariesStatus } from '#lib/ipc/gen/VideoBinariesStatus.ts';
@@ -56,6 +56,8 @@ export async function refreshVideoBinaries(): Promise<VideoBinariesStatus> {
  * take them off when it isn't. Resolves to whether they are on; never rejects.
  */
 export function syncMediaShims(): Promise<boolean> {
+	// The desktop window keeps them in step; a browser has nothing to add.
+	if (!isTauriRuntime()) return Promise.resolve(false);
 	return callRpc<boolean>('media_shims_set', {
 		enabled: getSettings().videoEditingEnabled
 	}).catch((e) => {

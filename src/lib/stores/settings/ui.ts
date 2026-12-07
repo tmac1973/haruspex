@@ -1,6 +1,7 @@
 // Theme, accent, UI scale, lean mode, startup notices, and prompt helpers.
 
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import type {
 	AccentColor,
 	DeferTools,
@@ -69,11 +70,13 @@ function closestScaleIndex(scale: number): number {
 export function applyUiScale(scale?: number): void {
 	const raw = scale ?? getSettings().uiScale;
 	const value = typeof raw === 'number' && raw >= 0.5 && raw <= 2 ? raw : 1;
-	void getCurrentWebview()
-		.setZoom(value)
-		.catch(() => {
-			document.documentElement.style.setProperty('zoom', String(value));
-		});
+	const cssZoom = () => document.documentElement.style.setProperty('zoom', String(value));
+	// A browser (Remote control) has no webview to zoom; the page zooms itself.
+	if (!isTauriRuntime()) {
+		cssZoom();
+		return;
+	}
+	void getCurrentWebview().setZoom(value).catch(cssZoom);
 }
 
 /** Walk one step up (+1) or down (-1) the zoom ladder; persists + applies. */
