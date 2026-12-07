@@ -9,8 +9,8 @@
 	import { untrack } from 'svelte';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import type { InferenceBackendConfig } from '#lib/stores/settings.ts';
-	import { getApiKeyValue, getSettings, updateSettings } from '#lib/stores/settings.ts';
-	import { apiKeysReady } from '#lib/stores/apiKeySecrets.ts';
+	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
+	import { toolchestKeyFor } from '#lib/toolchest/models.ts';
 	import {
 		getOpenRouterCatalog,
 		refreshOpenRouterCatalog
@@ -104,8 +104,8 @@
 	}
 
 	async function testKey() {
-		await apiKeysReady();
-		const resolvedKey = getApiKeyValue(apiKeyId);
+		// In a browser, a reference the computer Haruspex runs on swaps for the key.
+		const resolvedKey = await toolchestKeyFor(apiKeyId ?? null);
 		if (!resolvedKey) {
 			error = 'Select an API key first.';
 			return;

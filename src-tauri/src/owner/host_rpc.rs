@@ -60,6 +60,78 @@ async fn resolve_key(
         .ok_or_else(|| "The API key has no value on the computer Haruspex runs on.".to_string())
 }
 
+/// Whether Settings pairs key `id` with OpenRouter: the OpenRouter server as
+/// Settings → Inference saves it, or an image or video model on the
+/// `openrouter` backend. Only then does a browser's reference to it reach
+/// openrouter.ai, so a key saved for another service never goes there.
+fn openrouter_key_saved(db: &Database, id: &str) -> Result<bool, String> {
+    use crate::host_tools::media::image_openrouter::OPENROUTER_BASE;
+    if haruspex_core::settings::key_saved_for(db, id, OPENROUTER_BASE)? {
+        return Ok(true);
+    }
+    let on_openrouter = |key: &str| {
+        crate::host_tools::media::setting(db, key)
+            .as_ref()
+            .and_then(Value::as_array)
+            .is_some_and(|all| {
+                all.iter().any(|e| {
+                    e.get("backend").and_then(Value::as_str) == Some("openrouter")
+                        && e.get("keyId").and_then(Value::as_str) == Some(id)
+                })
+            })
+    };
+    Ok(on_openrouter("imageModels") || on_openrouter("videoModels"))
+}
+
+/// `GET /v1/key` on OpenRouter for a browser: the key's credits and limits,
+/// as OpenRouter answers. `key` is a reference to a key Settings pairs with
+/// OpenRouter ([`openrouter_key_saved`]), or a value the browser holds.
+async fn openrouter_key_status(app: &AppHandle, key: &str) -> Result<Value, String> {
+    use crate::host_tools::media::image_openrouter::OPENROUTER_BASE;
+    let key = match key.strip_prefix(KEY_REF) {
+        Some(id) => {
+            let db = app.state::<Database>();
+            if !openrouter_key_saved(&db, id)? {
+                return Err(
+                    "That API key isn't saved for OpenRouter. Pair them in Settings on the computer Haruspex runs on."
+                        .to_string(),
+                );
+            }
+            crate::host_tools::media::api_key(&db, id)
+                .await
+                .ok_or("The API key has no value on the computer Haruspex runs on.")?
+        }
+        None => key.to_string(),
+    };
+    if key.trim().is_empty() {
+        return Err("Select an API key first.".to_string());
+    }
+    let client = crate::proxy::apply_proxy(
+        reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)),
+        stored_proxy(app).as_ref(),
+    )?
+    .build()
+    .map_err(|e| e.to_string())?;
+    let res = client
+        .get(format!("{OPENROUTER_BASE}/v1/key"))
+        .bearer_auth(key.trim())
+        .header("HTTP-Referer", "https://github.com/tmac1973/haruspex")
+        .header("X-Title", "Haruspex")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach OpenRouter: {e}"))?;
+    let status = res.status();
+    let text = res.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let detail: String = text.chars().take(300).collect();
+        return Err(format!(
+            "OpenRouter key check failed ({}): {detail}",
+            status.as_u16()
+        ));
+    }
+    serde_json::from_str(&text).map_err(|e| format!("OpenRouter's answer isn't JSON: {e}"))
+}
+
 /// A server call's failure, as JSON the window turns back into a `ComfyError`.
 fn comfy_err(e: crate::comfy::ComfyError) -> String {
     serde_json::to_string(&e).unwrap_or_else(|_| "The request failed.".to_string())
@@ -229,6 +301,13 @@ struct ComfyServer {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeyOnly {
+    #[serde(default)]
+    api_key: String,
+}
+
+#[derive(Deserialize)]
 struct ServerAction {
     action: String,
 }
@@ -318,6 +397,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("comfy_model_catalogue", HostRpcAccess::Read),
     ("comfy_can_install_directly", HostRpcAccess::Drive),
     ("comfy_install_direct", HostRpcAccess::Drive),
+    // Settings → Inference → OpenRouter's Test key, and the image and video
+    // models' probes: the key's status, with the saved key.
+    ("openrouter_key_status", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -496,6 +578,10 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "music_test_generation" => {
             let db = app.state::<Database>().inner().clone();
             to_json(crate::host_tools::media::music::test_clip(&app, &db).await?)
+        }
+        "openrouter_key_status" => {
+            let a: KeyOnly = parse(args)?;
+            openrouter_key_status(&app, &a.api_key).await
         }
         "comfy_model_catalogue" => to_json(crate::comfy_models::comfy_model_catalogue()),
         "comfy_can_install_directly" => {
@@ -795,6 +881,33 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_key_settings_pairs_with_openrouter_is_sent_there() {
+        use haruspex_core::settings::{put_section_value, SettingsSection};
+        let db = Database::open_in_memory();
+        put_section_value(
+            &db,
+            SettingsSection::Media,
+            &json!({ "imageModels": [
+                { "id": "a", "backend": "openrouter", "keyId": "k-image", "url": "" },
+                { "id": "b", "backend": "llama-toolchest", "keyId": "k-toolchest", "url": "http://box:3000" }
+            ] }),
+        )
+        .unwrap();
+        put_section_value(
+            &db,
+            SettingsSection::Inference,
+            &json!({ "savedServers": [
+                { "url": "https://openrouter.ai/api", "keyId": "k-inference" }
+            ] }),
+        )
+        .unwrap();
+        assert!(openrouter_key_saved(&db, "k-image").unwrap());
+        assert!(openrouter_key_saved(&db, "k-inference").unwrap());
+        assert!(!openrouter_key_saved(&db, "k-toolchest").unwrap());
+        assert!(!openrouter_key_saved(&db, "k-brave").unwrap());
+    }
 
     #[test]
     fn every_command_has_an_arm() {

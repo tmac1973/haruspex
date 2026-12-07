@@ -23,6 +23,7 @@
  */
 
 import { ownKey } from '#lib/utils/apiKeyRef.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { readErrorText } from '#lib/utils/http.ts';
 
 /**
@@ -264,6 +265,12 @@ export async function fetchOpenRouterKeyStatus(
 	apiKey: string,
 	signal?: AbortSignal
 ): Promise<OpenRouterKeyStatus> {
+	// A browser on Remote control holds only a reference to the key: the
+	// computer Haruspex runs on asks OpenRouter with the key itself, for a
+	// key Settings pairs with OpenRouter (`owner/host_rpc.rs`).
+	if (!isTauriRuntime()) {
+		return parseOpenRouterKeyStatus(await callRpc('openrouter_key_status', { apiKey }));
+	}
 	const res = await fetch(`${OPENROUTER_BASE_URL}/v1/key`, {
 		headers: {
 			Authorization: `Bearer ${ownKey(apiKey)}`,
