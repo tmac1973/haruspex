@@ -213,6 +213,12 @@ struct ModelFile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EngineStart {
+    model_id: String,
+}
+
+#[derive(Deserialize)]
 struct ServerAction {
     action: String,
 }
@@ -283,6 +289,17 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("cancel_download", HostRpcAccess::Drive),
     ("delete_model", HostRpcAccess::Drive),
     ("llama_server_action", HostRpcAccess::Drive),
+    // Settings → Image generation → Bundled engine.
+    ("image_engine_status", HostRpcAccess::Read),
+    ("image_engine_logs", HostRpcAccess::Read),
+    ("image_models", HostRpcAccess::Read),
+    ("image_upscaler", HostRpcAccess::Read),
+    ("image_engine_start", HostRpcAccess::Drive),
+    ("image_engine_stop", HostRpcAccess::Drive),
+    ("image_model_download", HostRpcAccess::Drive),
+    ("image_model_delete", HostRpcAccess::Drive),
+    ("image_upscaler_download", HostRpcAccess::Drive),
+    ("image_upscaler_delete", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -297,6 +314,34 @@ impl HostRpc for AppHostRpc {
     }
 }
 
+/// Settings → Network's proxy as stored: what a download a browser asks for
+/// goes through, never one the browser names.
+fn stored_proxy(app: &AppHandle) -> Option<crate::proxy::ProxyConfig> {
+    crate::host_tools::media::setting(&app.state::<Database>(), "proxy")
+        .and_then(|v| serde_json::from_value(v).ok())
+}
+
+/// A bundled image engine download (a model's files, or the upscaler) for a
+/// browser, in a task of its own as [`download_model`] is.
+async fn image_download(app: AppHandle, id: Option<String>) -> Result<Value, String> {
+    let task_app = app.clone();
+    let proxy = stored_proxy(&app);
+    let task = tauri::async_runtime::spawn(async move {
+        let models = task_app.state::<crate::models::ModelManager>();
+        match id {
+            Some(id) => {
+                crate::image_models::image_model_download(task_app.clone(), models, id, proxy).await
+            }
+            None => {
+                crate::image_models::image_upscaler_download(task_app.clone(), models, proxy).await
+            }
+        }
+    });
+    task.await
+        .map_err(|e| format!("The download stopped: {e}"))??;
+    Ok(Value::Null)
+}
+
 /// A local model download for a browser. It runs in a task of its own, so a
 /// browser that closes or reloads mid-download doesn't stop it: the page
 /// finds it again through `download_status`. It goes through Settings →
@@ -304,9 +349,7 @@ impl HostRpc for AppHostRpc {
 async fn download_model(app: AppHandle, model_id: String) -> Result<Value, String> {
     let models = app.state::<crate::models::ModelManager>();
     let slot = models.begin_download(&format!("llm:{model_id}"))?;
-    let proxy = crate::host_tools::media::setting(&app.state::<Database>(), "proxy")
-        .and_then(|v| serde_json::from_value(v).ok());
-    models.set_proxy(proxy).await;
+    models.set_proxy(stored_proxy(&app)).await;
     let task_app = app.clone();
     let task = tauri::async_runtime::spawn(async move {
         let _slot = slot;
@@ -388,6 +431,48 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "llama_server_action" => {
             let a: ServerAction = parse(args)?;
             llama_server_action(app, &a.action).await
+        }
+        "image_engine_status" => to_json(
+            crate::image_engine::image_engine_status(app.clone(), app.state())
+                .await
+                .map_err(|()| "The image engine's status is unknown.".to_string())?,
+        ),
+        "image_engine_logs" => to_json(
+            crate::image_engine::image_engine_logs(app.state())
+                .await
+                .unwrap_or_default(),
+        ),
+        "image_models" => to_json(crate::image_models::image_models(app.state())),
+        "image_upscaler" => to_json(crate::image_models::image_upscaler(app.state())),
+        "image_engine_start" => {
+            let a: EngineStart = parse(args)?;
+            crate::image_engine::image_engine_start(
+                app.clone(),
+                app.state(),
+                app.state(),
+                a.model_id,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(Value::Null)
+        }
+        "image_engine_stop" => {
+            let _ = crate::image_engine::image_engine_stop(app.state()).await;
+            Ok(Value::Null)
+        }
+        "image_model_download" => {
+            let a: CallId = parse(args)?;
+            image_download(app, Some(a.id)).await
+        }
+        "image_model_delete" => {
+            let a: CallId = parse(args)?;
+            crate::image_models::image_model_delete(app.state(), a.id).await?;
+            Ok(Value::Null)
+        }
+        "image_upscaler_download" => image_download(app, None).await,
+        "image_upscaler_delete" => {
+            crate::image_models::image_upscaler_delete(app.state()).await?;
+            Ok(Value::Null)
         }
         "voices_list" => crate::voices::voices_list(app).and_then(to_json),
         "voice_set_ref_text" => {

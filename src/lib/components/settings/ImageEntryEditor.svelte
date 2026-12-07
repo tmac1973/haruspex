@@ -12,7 +12,8 @@
 	import { errMessage } from '#lib/utils/error.ts';
 	import { formatGigabytes } from '#lib/utils/format.ts';
 	import { invoke } from '@tauri-apps/api/core';
-	import { getSettings } from '#lib/stores/settings.ts';
+	import { callRpc } from '#lib/ipc/transport.ts';
+	import { downloadProxyArg } from '#lib/models/progress.ts';
 	import Tooltip from '#lib/components/Tooltip.svelte';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ComfyModels from '#lib/components/settings/ComfyModels.svelte';
@@ -163,7 +164,7 @@
 		// Leaving the bundled engine stops it, unless another model still uses it:
 		// it holds ~7 GB of VRAM that ComfyUI or a game would want back.
 		if (was === 'local' && !imageEntries().some((o) => o.id !== id && o.backend === 'local')) {
-			void invoke('image_engine_stop')
+			void callRpc('image_engine_stop')
 				.catch(() => {})
 				.then(() => refreshEngine());
 		}
@@ -225,10 +226,10 @@
 	}
 
 	async function refreshModels() {
-		models = await invoke<ImageModelInfo[]>('image_models').catch(
+		models = await callRpc<ImageModelInfo[]>('image_models').catch(
 			loggedFallback([], 'settings', 'could not list the image models')
 		);
-		upscaler = await invoke<UpscalerInfo>('image_upscaler').catch(
+		upscaler = await callRpc<UpscalerInfo>('image_upscaler').catch(
 			loggedFallback(null, 'settings', 'could not read the upscaler')
 		);
 	}
@@ -236,9 +237,7 @@
 	async function downloadUpscaler() {
 		downloadError = '';
 		try {
-			await runDownload(UPSCALER_KEY, () =>
-				invoke('image_upscaler_download', { proxy: getSettings().proxy })
-			);
+			await runDownload(UPSCALER_KEY, () => callRpc('image_upscaler_download', downloadProxyArg()));
 		} catch (e) {
 			downloadError = errMessage(e);
 		} finally {
@@ -248,7 +247,7 @@
 
 	async function deleteUpscaler() {
 		downloadError = '';
-		await invoke('image_upscaler_delete').catch((e: unknown) => {
+		await callRpc('image_upscaler_delete').catch((e: unknown) => {
 			downloadError = errMessage(e);
 		});
 		await refreshModels();
@@ -270,7 +269,7 @@
 		downloadError = '';
 		try {
 			await runDownload(keyOf(m), () =>
-				invoke('image_model_download', { id: m.id, proxy: getSettings().proxy })
+				callRpc('image_model_download', { id: m.id, ...downloadProxyArg() })
 			);
 			await selectModel(m);
 		} catch (e) {
@@ -289,7 +288,7 @@
 		downloadError = '';
 		try {
 			await runDownload(keyOf(m), () =>
-				invoke('image_model_download', { id: m.id, proxy: getSettings().proxy })
+				callRpc('image_model_download', { id: m.id, ...downloadProxyArg() })
 			);
 		} catch (e) {
 			downloadError = errMessage(e);
@@ -306,10 +305,10 @@
 
 	async function deleteModel(m: ImageModelInfo) {
 		// The engine holds the file open while it runs.
-		await invoke('image_engine_stop').catch(() => {});
+		await callRpc('image_engine_stop').catch(() => {});
 		downloadError = '';
 		try {
-			await invoke('image_model_delete', { id: m.id });
+			await callRpc('image_model_delete', { id: m.id });
 		} catch (e) {
 			downloadError = errMessage(e);
 			await refreshModels();
@@ -330,7 +329,7 @@
 
 	async function refreshEngine() {
 		try {
-			const st = await invoke<{
+			const st = await callRpc<{
 				status: { type: string; message?: string };
 				model: string | null;
 			}>('image_engine_status');
@@ -346,20 +345,20 @@
 	async function startEngine() {
 		engineBusy = true;
 		try {
-			await invoke('image_engine_start', { modelId: ed.model.trim() });
+			await callRpc('image_engine_start', { modelId: ed.model.trim() });
 		} catch (e) {
 			ed.probeResult = { ok: false, detail: (e as { detail?: string })?.detail ?? errMessage(e) };
 		} finally {
 			engineBusy = false;
 			await refreshEngine();
-			engineLogs = await invoke<string[]>('image_engine_logs').catch(() => []);
+			engineLogs = await callRpc<string[]>('image_engine_logs').catch(() => []);
 		}
 	}
 
 	async function stopEngine() {
 		engineBusy = true;
 		try {
-			await invoke('image_engine_stop');
+			await callRpc('image_engine_stop');
 		} finally {
 			engineBusy = false;
 			await refreshEngine();
