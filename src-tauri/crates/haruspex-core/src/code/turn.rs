@@ -558,14 +558,31 @@ impl CodeTurnService {
 
         // Settings → General → Load tools when needed: the families it holds
         // back are named here, for `load_tools`.
+        // Settings → MCP servers: as the window decided, or as it would have.
+        let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
+            let scope = McpTurnScope::Code {
+                servers: code_session_servers(row.as_ref().and_then(|r| r.mcp_servers.as_deref())),
+                read_only: req.read_only,
+            };
+            turn_mcp_tools(
+                &self.core.db,
+                self.core.tools.mcp_bridge().as_deref(),
+                &scope,
+            )
+        });
         let defer_tools = crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);
         if defer_tools {
-            let families = crate::agent::deferred::held_back_families(
+            let mut families = crate::agent::deferred::held_back_families(
                 &self.core.db,
                 &self.core.tools,
                 descriptor.capability_tier,
                 Some(true),
             );
+            // Each MCP server is a family of its own on a turn that defers.
+            families.extend(crate::agent::deferred::held_back_mcp_families(
+                &self.core.tools,
+                &mcp_tools,
+            ));
             if let Some(line) = crate::prompts::deferred_families_line(&families) {
                 system_prompt.push_str("\n\n");
                 system_prompt.push_str(&line);
@@ -588,18 +605,7 @@ impl CodeTurnService {
             None => step_limit(&self.core.db, CODE_STEP_LIMIT),
         };
         cfg.denied_tools = denied_tools;
-        // Settings → MCP servers: as the window decided, or as it would have.
-        cfg.mcp_allowlist = Some(host.mcp_tools.unwrap_or_else(|| {
-            let scope = McpTurnScope::Code {
-                servers: code_session_servers(row.as_ref().and_then(|r| r.mcp_servers.as_deref())),
-                read_only: req.read_only,
-            };
-            turn_mcp_tools(
-                &self.core.db,
-                self.core.tools.mcp_bridge().as_deref(),
-                &scope,
-            )
-        }));
+        cfg.mcp_allowlist = Some(mcp_tools);
         cfg.steering = steering.clone();
 
         let transcript = TurnTranscript::new();

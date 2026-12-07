@@ -1,6 +1,6 @@
 ---
 title: Loading tools when needed
-description: How Chat and the Code tab send a short tool list and load groups of tools such as video editing only when a request needs them, and the Auto, On and Off choices.
+description: How Chat and the Code tab send a short tool list and load groups of tools such as video editing or an MCP server only when a request needs them, and the Auto, On and Off choices.
 ---
 
 # Loading tools when needed
@@ -21,7 +21,9 @@ The choice can't be changed while lean mode is on: lean mode already sends a sho
 
 ## The groups
 
-Documents (reading PDF, Word and spreadsheets, writing slides and spreadsheets, downloading files), deleting or moving files and viewing pictures in the folder, email, calendar, contacts, screen capture, cameras, and video editing. A group that a setting has turned off, such as video editing or screen capture, isn't listed. Other tools (pictures, music, speech, video generation, MCP servers) are always sent.
+Documents (reading PDF, Word and spreadsheets, writing slides and spreadsheets, downloading files), deleting or moving files and viewing pictures in the folder, email, calendar, contacts, screen capture, cameras, and video editing. A group that a setting has turned off, such as video editing or screen capture, isn't listed. Other tools (pictures, music, speech, video generation) are always sent.
+
+Each MCP server is a group of its own, named after the server: `mcp-notion`, `mcp-github`. Only the tools you switched on for it in Settings → MCP servers load with it.
 
 ## What you see
 

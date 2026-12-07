@@ -29,6 +29,7 @@ use crate::events::{CoreEvent, EventBus};
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
 use crate::secrets::SecretRedactor;
+use crate::tools::mcp::families::{connected_families, family_of};
 use crate::tools::{
     CheckpointDecision, CheckpointRequest, ExternalToolDelegate, InteractionDelegate,
     ScreenCaptureService, ToolDefinition, ToolExecContext, ToolPolicy, ToolRegistry,
@@ -117,6 +118,30 @@ fn with_hosted_tools(
     defs
 }
 
+/// Whether the turn holds its MCP servers back as families until loaded:
+/// one that defers, and isn't held to an allowlist (which can't load any).
+fn holds_back_mcp(config: &AgentTurnConfig, policy: &ToolPolicy) -> bool {
+    config.tool_allowlist.is_none() && policy.defers()
+}
+
+/// `defs` less the MCP tools of servers whose family isn't loaded. A tool
+/// whose server the bridge doesn't know stays.
+fn without_unloaded_mcp(
+    defs: Vec<ToolDefinition>,
+    registry: &ToolRegistry,
+    loaded_families: &HashSet<String>,
+) -> Vec<ToolDefinition> {
+    let Some(bridge) = registry.mcp_bridge() else {
+        return defs;
+    };
+    let families = connected_families(bridge.as_ref());
+    defs.into_iter()
+        .filter(|d| {
+            family_of(&families, &d.function.name).is_none_or(|f| loaded_families.contains(&f))
+        })
+        .collect()
+}
+
 fn build_offered_tools(
     config: &AgentTurnConfig,
     registry: &ToolRegistry,
@@ -145,10 +170,16 @@ fn build_offered_tools(
         .into_iter()
         .filter(|d| config.is_registry_tool_permitted(&d.function.name))
         .collect();
-    let mut defs = with_hosted_tools(defs, hosted);
+    let defs = with_hosted_tools(defs, hosted);
+    let mcp_held = holds_back_mcp(config, &policy);
+    let mut defs = if mcp_held {
+        without_unloaded_mcp(defs, registry, loaded_families)
+    } else {
+        defs
+    };
     if config.tool_allowlist.is_none()
         && policy.defers()
-        && !registry.deferred_families().is_empty()
+        && (!registry.deferred_families().is_empty() || mcp_held)
     {
         defs.push(load_tools_definition());
         defs.push(use_tool_definition());
@@ -587,6 +618,153 @@ pub async fn run_agent_loop(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::inference::{BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode};
+    use crate::tools::mcp::{McpRound, McpToolBridge, McpToolInfo};
+    use serde_json::{json, Map, Value};
+
+    /// One connected server, "Notion" (id `n`), with two tools.
+    struct Notion;
+
+    #[async_trait::async_trait]
+    impl McpToolBridge for Notion {
+        fn list_tools_sync(&self) -> Vec<ToolDefinition> {
+            ["mcp__n__search", "mcp__n__fetch"]
+                .map(|n| ToolDefinition::function(n, "the bridge's", json!({})))
+                .to_vec()
+        }
+        fn tool_info(&self, name: &str) -> Option<McpToolInfo> {
+            Some(McpToolInfo {
+                server_id: "n".into(),
+                server_label: "Notion".into(),
+                tool_name: name.rsplit("__").next()?.into(),
+                title: None,
+                description: None,
+                read_only: true,
+                input_schema: json!({}),
+            })
+        }
+        async fn call_round(
+            &self,
+            _: &str,
+            _: &str,
+            _: Value,
+            _: Option<Map<String, Value>>,
+            _: Option<String>,
+        ) -> Result<McpRound, String> {
+            Err("not called".into())
+        }
+    }
+
+    /// A window that hosts Notion's search, with its own schema.
+    struct Window;
+
+    #[async_trait::async_trait]
+    impl ExternalToolDelegate for Window {
+        fn supports(&self, name: &str) -> bool {
+            self.hosts(name)
+        }
+        fn hosted_definitions(&self) -> Vec<ToolDefinition> {
+            vec![ToolDefinition::function(
+                "mcp__n__search",
+                "the window's",
+                json!({}),
+            )]
+        }
+        async fn execute(
+            &self,
+            _: &str,
+            _: &str,
+            _: Value,
+            _: CancellationToken,
+        ) -> Result<crate::tools::ToolOutput, String> {
+            Err("not called".into())
+        }
+    }
+
+    fn config(defer: bool) -> AgentTurnConfig {
+        let mut cfg = AgentTurnConfig::new(
+            "s",
+            "t",
+            BackendDescriptor {
+                kind: BackendKind::Remote,
+                capability_tier: ModelCapabilityTier::Medium,
+                base_url: "http://x".into(),
+                api_key: None,
+                api_key_error: None,
+                model_id: "m".into(),
+                calibration_key: None,
+                context_size: 32_768,
+                vision: false,
+                qwen_tuning: false,
+                sampling_family: None,
+                discovered_sampling: None,
+                reasoning_mode: ReasoningMode::None,
+                reasoning_supported: false,
+                reasoning_effort: None,
+                allow_parallel: false,
+                parallel_slots: None,
+                lane_model: None,
+            },
+        );
+        cfg.defer_tools = Some(defer);
+        cfg
+    }
+
+    fn mcp_offered(cfg: &AgentTurnConfig, loaded: &[&str]) -> Vec<(String, String)> {
+        let registry = ToolRegistry::new();
+        registry.set_mcp_bridge(Arc::new(Notion));
+        let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
+        let loaded = loaded.iter().map(|f| f.to_string()).collect();
+        let mut out: Vec<(String, String)> =
+            build_offered_tools(cfg, &registry, &loaded, Some(&window))
+                .into_iter()
+                .filter(|d| d.function.name.starts_with("mcp__"))
+                .map(|d| (d.function.name, d.function.description))
+                .collect();
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_deferring_turn_sends_a_servers_tools_only_once_its_family_is_loaded() {
+        let held = config(true);
+        assert!(mcp_offered(&held, &[]).is_empty());
+        let loaded = mcp_offered(&held, &["mcp-notion"]);
+        assert_eq!(
+            loaded,
+            [
+                ("mcp__n__fetch".into(), "the bridge's".into()),
+                ("mcp__n__search".into(), "the window's".into())
+            ]
+        );
+        // A turn that doesn't defer sends them, the window's own included.
+        assert_eq!(mcp_offered(&config(false), &[]), loaded);
+        // Nor does a turn held to an allowlist, which couldn't load them.
+        let mut guest = config(true);
+        guest.tool_allowlist = Some(["mcp__n__fetch".to_string()].into());
+        assert_eq!(
+            mcp_offered(&guest, &[]),
+            [("mcp__n__fetch".into(), "the bridge's".into())]
+        );
+    }
+
+    #[test]
+    fn loading_an_mcp_family_gives_the_turns_tools_with_the_windows_schema() {
+        let registry = ToolRegistry::new();
+        registry.set_mcp_bridge(Arc::new(Notion));
+        let window: Arc<dyn ExternalToolDelegate> = Arc::new(Window);
+        let mut cfg = config(true);
+        cfg.mcp_allowlist = Some(["mcp__n__search".to_string()].into());
+        let fams = crate::agent::deferred::mcp_family_definitions(&cfg, &registry, Some(&window));
+        let notion: Vec<(&str, &str)> = fams["mcp-notion"]
+            .iter()
+            .map(|d| (d.function.name.as_str(), d.function.description.as_str()))
+            .collect();
+        assert_eq!(notion, [("mcp__n__search", "the window's")]);
+        assert_eq!(fams.len(), 1);
+    }
+
     #[test]
     fn an_answer_is_kept_without_the_blank_lines_around_it() {
         assert_eq!(super::answer_text("\n\nREADY\n"), "READY");

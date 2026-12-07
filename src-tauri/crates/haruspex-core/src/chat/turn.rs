@@ -412,12 +412,27 @@ impl ChatTurnService {
         // to its allowlist, gets its whole list.
         let defer_tools = tool_allowlist.is_none()
             && crate::agent::deferred::turn_defers_tools(&self.core.db, &descriptor);
-        let deferred_families = crate::agent::deferred::held_back_families(
+        // Settings → MCP servers: as the window decided, or as it would have.
+        let mcp_tools = host.mcp_tools.clone().unwrap_or_else(|| {
+            turn_mcp_tools(
+                &self.core.db,
+                self.core.tools.mcp_bridge().as_deref(),
+                &McpTurnScope::Chat,
+            )
+        });
+        let mut deferred_families = crate::agent::deferred::held_back_families(
             &self.core.db,
             &self.core.tools,
             descriptor.capability_tier,
             Some(defer_tools),
         );
+        if defer_tools {
+            // Each MCP server is a family of its own on a turn that defers.
+            deferred_families.extend(crate::agent::deferred::held_back_mcp_families(
+                &self.core.tools,
+                &mcp_tools,
+            ));
+        }
         let prompt_context = ChatPromptContext {
             tier: descriptor.capability_tier,
             workdir: req.workdir.clone(),
@@ -488,14 +503,7 @@ impl ChatTurnService {
         if let Some(allow) = tool_allowlist {
             cfg.tool_allowlist = Some(allow.into_iter().collect());
         }
-        // Settings → MCP servers: as the window decided, or as it would have.
-        cfg.mcp_allowlist = Some(host.mcp_tools.unwrap_or_else(|| {
-            turn_mcp_tools(
-                &self.core.db,
-                self.core.tools.mcp_bridge().as_deref(),
-                &McpTurnScope::Chat,
-            )
-        }));
+        cfg.mcp_allowlist = Some(mcp_tools);
         cfg.deep_research = deep_research;
         if deep_research {
             // Every source goes through `research_url`, which reads the page

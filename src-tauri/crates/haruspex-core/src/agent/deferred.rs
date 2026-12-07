@@ -2,12 +2,17 @@
 //! turn that defers sends its core tools and lists the rest by family, which
 //! the model loads when a request needs them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use crate::agent::context_budget::{RecallArchive, RECALL_TOOL};
-use crate::tools::{ToolDefinition, ToolRegistry};
+use crate::agent::types::AgentTurnConfig;
+use crate::tools::mcp::families::{connected_families, families_of, family_of};
+use crate::tools::mcp::MCP_TOOL_PREFIX;
+use crate::tools::registry::profile_allows_mcp;
+use crate::tools::{ExternalToolDelegate, ToolDefinition, ToolRegistry};
 
 /// Auto defers for models above this many billion parameters (and for one
 /// whose name gives no size); smaller ones pick the right family less often.
@@ -58,6 +63,50 @@ pub fn held_back_families(
         .into_keys()
         .filter(|family| policy.holds_back(family) && !off.contains(&family.as_str()))
         .collect()
+}
+
+/// The MCP tools the turn may use, by family: what `load_tools` gives for an
+/// MCP family. A tool the window hosts comes with the window's schema.
+pub fn mcp_family_definitions(
+    config: &AgentTurnConfig,
+    registry: &ToolRegistry,
+    external: Option<&Arc<dyn ExternalToolDelegate>>,
+) -> BTreeMap<String, Vec<ToolDefinition>> {
+    let mut out: BTreeMap<String, Vec<ToolDefinition>> = BTreeMap::new();
+    if config.tool_allowlist.is_some() || !profile_allows_mcp(config.profile) {
+        return out;
+    }
+    let Some(bridge) = registry.mcp_bridge() else {
+        return out;
+    };
+    let families = connected_families(bridge.as_ref());
+    let hosted: HashMap<String, ToolDefinition> = external
+        .map(|ext| ext.hosted_definitions())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.function.name.starts_with(MCP_TOOL_PREFIX))
+        .map(|d| (d.function.name.clone(), d))
+        .collect();
+    for def in bridge.list_tools_sync() {
+        let name = def.function.name.clone();
+        if !config.is_tool_permitted(&name) {
+            continue;
+        }
+        if let Some(family) = family_of(&families, &name) {
+            let def = hosted.get(&name).cloned().unwrap_or(def);
+            out.entry(family).or_default().push(def);
+        }
+    }
+    out
+}
+
+/// The MCP families a deferring turn that may use `mcp_tools` lists for
+/// `load_tools`: one for each connected server it has a tool of.
+pub fn held_back_mcp_families(registry: &ToolRegistry, mcp_tools: &HashSet<String>) -> Vec<String> {
+    let Some(bridge) = registry.mcp_bridge() else {
+        return Vec::new();
+    };
+    families_of(&connected_families(bridge.as_ref()), mcp_tools)
 }
 
 pub const LOAD_TOOLS_NAME: &str = "load_tools";
@@ -120,6 +169,7 @@ pub fn execute_load_tools(
     loaded_families: &mut HashSet<String>,
     loaded_skills: &mut HashSet<String>,
     skill_docs: &HashMap<String, String>,
+    mcp: &BTreeMap<String, Vec<ToolDefinition>>,
 ) -> String {
     let families: Vec<String> = args
         .get("families")
@@ -131,7 +181,11 @@ pub fn execute_load_tools(
         })
         .unwrap_or_default();
     if families.is_empty() {
-        let available: Vec<String> = registry.deferred_families().keys().cloned().collect();
+        let available: Vec<String> = registry
+            .deferred_families()
+            .into_keys()
+            .chain(mcp.keys().cloned())
+            .collect();
         return format!(
             "Error: specify at least one family in 'families'. Available deferred families: {}",
             available.join(", ")
@@ -141,7 +195,10 @@ pub fn execute_load_tools(
     let deferred_meta = registry.deferred_families();
     let mut sections = Vec::new();
     for fam in families {
-        let defs = registry.definitions_in_family(&fam, external_available);
+        let defs = match mcp.get(&fam) {
+            Some(defs) => defs.clone(),
+            None => registry.definitions_in_family(&fam, external_available),
+        };
         if defs.is_empty() {
             sections.push(format!("Family '{fam}': no tools available."));
             continue;
