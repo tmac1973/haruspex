@@ -141,6 +141,22 @@ function storedObject(): Record<string, unknown> {
 	}
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> =>
+	typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * The section's settings from `settings_get_section`'s answer. The Tauri
+ * command gives the section itself; over HTTP core wraps it as
+ * `{ section, value }`. Null when there is none.
+ */
+export function sectionValue(got: unknown): Record<string, unknown> | null {
+	if (!isObject(got)) return null;
+	if (typeof got.section === 'string' && 'value' in got) {
+		return isObject(got.value) ? got.value : null;
+	}
+	return got;
+}
+
 /**
  * Read `section` again from SQLite into this window's settings. Returns the
  * settings before and after, or null when nothing was read.
@@ -152,8 +168,8 @@ export async function reloadSection(
 	const got = await rpc.settings_get_section({
 		section: section as Parameters<typeof rpc.settings_get_section>[0]['section']
 	});
-	const value = (got as { value?: unknown } | null)?.value;
-	if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+	const value = sectionValue(got);
+	if (!value) return null;
 	const prev = getSettings();
 	try {
 		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...storedObject(), ...value }));

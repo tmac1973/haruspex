@@ -31,7 +31,8 @@ import {
 	applyInferenceActions,
 	followSettingsChangedElsewhere,
 	inferenceActions,
-	reloadSection
+	reloadSection,
+	sectionValue
 } from '#lib/stores/settings/followElsewhere.ts';
 import { defaults, SETTINGS_KEY } from '#lib/stores/settings/defaults.ts';
 import { getSettings, reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
@@ -134,12 +135,22 @@ describe('reading a changed section again', () => {
 	it('takes the section’s values and keeps the rest', async () => {
 		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ theme: 'dark', contextSize: 65536 }));
 		reloadSettingsFromStorage();
-		mocks.getSection.mockResolvedValue({ section: 'inference', value: { contextSize: 131072 } });
+		mocks.getSection.mockResolvedValue({ contextSize: 131072 });
 		const changed = await reloadSection('inference');
 		expect(mocks.getSection).toHaveBeenCalledWith({ section: 'inference' });
 		expect(changed?.prev.contextSize).toBe(65536);
 		expect(getSettings().contextSize).toBe(131072);
 		expect(getSettings().theme).toBe('dark');
+	});
+
+	it('reads the section as the window’s command gives it, or wrapped as HTTP does', () => {
+		expect(sectionValue({ contextSize: 1 })).toEqual({ contextSize: 1 });
+		expect(sectionValue({ section: 'inference', value: { contextSize: 2 } })).toEqual({
+			contextSize: 2
+		});
+		expect(sectionValue({ section: 'inference', value: null })).toBeNull();
+		expect(sectionValue(null)).toBeNull();
+		expect(sectionValue([1])).toBeNull();
 	});
 
 	it('ignores a section no window holds', async () => {
@@ -152,7 +163,7 @@ describe('following another device', () => {
 	it('the main window reloads the section and applies it to the server', async () => {
 		localStorage.setItem(SETTINGS_KEY, JSON.stringify({ contextSize: 65536 }));
 		reloadSettingsFromStorage();
-		mocks.getSection.mockResolvedValue({ section: 'inference', value: { contextSize: 131072 } });
+		mocks.getSection.mockResolvedValue({ contextSize: 131072 });
 		followSettingsChangedElsewhere(true);
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
 		await vi.waitFor(() => expect(mocks.server.restartServerWhenIdle).toHaveBeenCalled());
@@ -160,7 +171,7 @@ describe('following another device', () => {
 	});
 
 	it('another window only reloads', async () => {
-		mocks.getSection.mockResolvedValue({ section: 'inference', value: { contextSize: 131072 } });
+		mocks.getSection.mockResolvedValue({ contextSize: 131072 });
 		followSettingsChangedElsewhere(false);
 		mocks.listeners[0]({ type: 'settingsChanged', section: 'inference' }, 1);
 		await vi.waitFor(() => expect(getSettings().contextSize).toBe(131072));
