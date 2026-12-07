@@ -78,7 +78,7 @@ fn miss_of(e: ComfyError, path: &str) -> Miss {
 }
 
 /// The server's GET answers, for the graph module's lookups.
-struct Lister<'a>(&'a Server);
+pub(super) struct Lister<'a>(pub &'a Server);
 
 #[async_trait::async_trait]
 impl ComfyLister for Lister<'_> {
@@ -198,7 +198,7 @@ pub(super) fn view_path(file: &OutputImage) -> String {
 }
 
 /// Queue `graph`, follow it to the end, and fetch what `output_node` saved.
-async fn run(
+pub(super) async fn run(
     server: &Server,
     graph: Value,
     output_node: &str,
@@ -266,7 +266,17 @@ async fn upload(
     picture: &EditPicture,
     cancel: &CancellationToken,
 ) -> Result<String, Miss> {
-    let name = format!("haruspex-edit-{}.png", uuid::Uuid::new_v4());
+    upload_as(server, picture, "haruspex-edit", cancel).await
+}
+
+/// [`upload`] under `prefix`, as `haruspex-upscale` for an upscale.
+pub(super) async fn upload_as(
+    server: &Server,
+    picture: &EditPicture,
+    prefix: &str,
+    cancel: &CancellationToken,
+) -> Result<String, Miss> {
+    let name = format!("{prefix}-{}.png", uuid::Uuid::new_v4());
     let parts = vec![FilePart {
         field: "image".to_string(),
         filename: name,
@@ -327,7 +337,7 @@ async fn edit_template<'a>(
 }
 
 /// "ComfyUI at asmodean:8188" (`imageServedBy`).
-fn served_by(server: &Server) -> String {
+pub(super) fn served_by(server: &Server) -> String {
     let host = server.host();
     if host.is_empty() || host.to_lowercase().contains("comfyui") {
         "ComfyUI".to_string()

@@ -117,14 +117,15 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "upscale_image",
-            "Upscale an existing image from this conversation or working folder to higher resolution.",
+            "Make a picture larger and sharper, two or four times: one you drew earlier or a file in the working folder. Uses the image generation in Settings → Image generation. Up to 4096 px on the longest side. The original is kept.",
             json!({
                 "type": "object",
                 "properties": {
-                    "image": { "type": "string", "description": "Image source: 'attached', a haruspex-img:// URL, or a relative file path." },
-                    "scale": { "type": "integer", "enum": [2, 4], "description": "Upscale factor (2 or 4)." },
-                    "path": { "type": "string" },
-                    "overwrite": { "type": "boolean" }
+                    "image": { "type": "string", "description": "The picture: a haruspex-img:// URL from this conversation, or an image file in the working folder." },
+                    "scale": { "type": "integer", "enum": [2, 4], "description": "How many times larger. Default 4." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .png." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "model": { "type": "string", "description": "Optional configured upscaler or image model name." }
                 },
                 "required": ["image"]
             }),

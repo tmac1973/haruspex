@@ -9,13 +9,14 @@
 //! - `generate_speech`, with the bundled Kokoro or a llama.cpp speech server;
 //! - `generate_music`, on a llama-toolchest server;
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
-//!   OpenRouter and ComfyUI, and `edit_image` on those that edit;
+//!   OpenRouter and ComfyUI, `edit_image` on those that edit, and
+//!   `upscale_image` on an upscaler or an image model that upscales;
 //! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
 //! window is needed. Editing only part of a picture or growing it, and
-//! upscaling pictures and clips, are not here: see `docs/guide/tray.md`.
+//! upscaling clips, are not here: see `docs/guide/tray.md`.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
@@ -30,6 +31,7 @@ pub mod image_edit;
 pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
+pub mod image_upscale;
 pub mod job_images;
 pub mod job_media;
 pub mod job_video;
@@ -73,6 +75,9 @@ pub struct MediaSetup {
     /// The most pictures one edit combines on an image model that runs
     /// here; 0 when none edits (`maxEditPictures`).
     pub edit_pictures: u32,
+    /// An image upscaler is on, or an image model here that may upscale
+    /// (`anyEntryCan('upscale')`).
+    pub upscale: bool,
 }
 
 impl MediaSetup {
@@ -88,6 +93,9 @@ impl MediaSetup {
             if self.edit_pictures > 0 {
                 tools.push("edit_image");
             }
+        }
+        if self.upscale {
+            tools.push("upscale_image");
         }
         if self.video_backends.iter().any(|b| video::runs_here(b)) {
             tools.push("generate_video");
@@ -109,6 +117,7 @@ impl HeadlessMedia {
             edit_pictures: image_edit::max_edit_pictures(&image::read_entries(
                 setting(&self.db, "imageModels").as_ref(),
             )),
+            upscale: image_upscale::can_upscale(&self.db),
         }
     }
 
@@ -153,6 +162,7 @@ impl HeadlessMedia {
             "generate_music" => music::run(self, args, ctx).await,
             "generate_image" => image::run(self, args, ctx).await,
             "edit_image" => image_edit::run(self, args, ctx).await,
+            "upscale_image" => image_upscale::run(self, args, ctx).await,
             "generate_video" => video::run(self, args, ctx).await,
             _ => return None,
         })
@@ -505,6 +515,16 @@ mod tests {
         let mut one = definition.function.parameters;
         fit_also(&mut one, 1);
         assert!(one["properties"].get("also").is_none());
+    }
+
+    #[test]
+    fn pictures_are_upscaled_here_when_an_upscaler_or_a_model_here_can() {
+        let setup = MediaSetup {
+            upscale: true,
+            ..MediaSetup::default()
+        };
+        assert_eq!(setup.tools(), ["generate_speech", "upscale_image"]);
+        assert!(generation_tool("upscale_image").is_some());
     }
 
     #[test]
