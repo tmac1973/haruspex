@@ -27,7 +27,11 @@ In a job's, chain stage's or Code session's model, choose **Remote server**. **S
 
 ## Add Amazon Bedrock
 
-Use `https://bedrock-mantle.<region>.api.aws` (for example `https://bedrock-mantle.us-west-2.api.aws`) with a Bedrock API key; it lists its models. `https://bedrock-runtime.<region>.amazonaws.com/openai` works too but lists none, so you type the model ID, and it names models differently (`openai.gpt-oss-20b-1:0`, not `openai.gpt-oss-20b`). Neither reports a context size, so enter it.
+In Settings → Inference → Inference backend → Remote server (advanced), enter `https://bedrock-runtime.<region>.amazonaws.com` (for example `https://bedrock-runtime.us-west-2.amazonaws.com`), pick a Bedrock API key under **API Key** and press **Probe connection**. A key is always required.
+
+**Model** lists the models in that Region that serve chat completions, each under the ID a request needs: a model's own ID, or an inference profile's (`us.…`, `global.…`) for a model that only runs through one. Image support is filled in; Bedrock reports no context size, so enter it.
+
+If the key's policy doesn't allow `bedrock:ListFoundationModels`, the server is still saved and you type the model ID. Models that only speak Bedrock's own APIs, Anthropic's among them, are not listed and can't be used.
 
 ## Where a context size came from
 

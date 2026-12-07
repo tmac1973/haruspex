@@ -7,8 +7,12 @@
 //! llama-toolchest don't have to duplicate their model into Haruspex's
 //! managed directory.
 //!
-//! The probe walks five detection strategies in order from most-informative
-//! to least:
+//! Amazon Bedrock is told by its host and handled apart (`try_bedrock`): its
+//! OpenAI-compatible endpoint has chat completions and no model list, so the
+//! list comes from Bedrock's own API in the same Region.
+//!
+//! For every other server the probe walks five detection strategies in order
+//! from most-informative to least:
 //!
 //!   1. **llama-toolchest** — `GET /api/service/status` confirms the
 //!      management layer, then a single `GET /api/service/loaded-models`
@@ -31,8 +35,8 @@
 //!      Ollama's OpenAI-compat endpoint is disabled. We'll still route
 //!      chat completions through its OpenAI-compat path at
 //!      `/v1/chat/completions` since that's universally available.
-//!   5. **chat completions only** — a server with no model list at all,
-//!      such as Amazon Bedrock's `/openai/v1`. An empty
+//!   5. **chat completions only** — a server with no model list at all.
+//!      An empty
 //!      `POST /v1/chat/completions` that comes back as an OpenAI error
 //!      shows the endpoint is there; the user types the model ID.
 //!
@@ -61,9 +65,13 @@ pub enum BackendKind {
     LlamaServer,
     /// Anything else that speaks `GET /v1/models`, or that only answers
     /// `/v1/chat/completions` (then with no models listed).
+    #[serde(rename = "openai-compat")]
     OpenAiCompat,
     /// Ollama when its OpenAI-compat endpoint is disabled (uncommon).
     Ollama,
+    /// Amazon Bedrock's `bedrock-runtime` endpoint: OpenAI chat completions,
+    /// with the model list read from Bedrock's own API.
+    Bedrock,
 }
 
 /// Recommended sampling parameters for a model. Every field is optional —
@@ -267,6 +275,15 @@ pub async fn probe_inference_server(
     let normalized = normalize_base_url(&base_url)?;
     let client = crate::sidecar_util::http_client(PROBE_TIMEOUT);
     let api_key_ref = api_key.as_deref();
+
+    if let Some(bedrock) = bedrock_endpoint(&normalized) {
+        // Bedrock has no anonymous access: say so before any request.
+        let key = api_key_ref.map(str::trim).filter(|k| !k.is_empty());
+        let Some(key) = key else {
+            return Err(BEDROCK_NEEDS_KEY.to_string());
+        };
+        return try_bedrock(&client, &bedrock, key).await;
+    }
 
     if let Some(result) = try_llama_toolchest(&client, &normalized, api_key_ref).await {
         return Ok(result);
@@ -522,8 +539,8 @@ fn refusal_message(base: &str, status: u16, api_key: Option<&str>) -> String {
     format!("{base} needs an API key ({status}). Pick one under API Key.")
 }
 
-/// A server that answers `/v1/chat/completions` and lists no models, such as
-/// Amazon Bedrock's `/openai/v1`. An empty request can't start a generation;
+/// A server that answers `/v1/chat/completions` and lists no models. An
+/// empty request can't start a generation;
 /// a server that has the endpoint refuses it with an OpenAI error object,
 /// and anything else (a 404, a proxy's HTML, a bare 400) is not one.
 async fn try_chat_completions_only(
@@ -549,6 +566,195 @@ async fn try_chat_completions_only(
         default_context_size: None,
         notes: "chat completions only, no model list".to_string(),
     })
+}
+
+// ---------------------------------------------------------------------
+// Amazon Bedrock
+// ---------------------------------------------------------------------
+
+const BEDROCK_NEEDS_KEY: &str = "Amazon Bedrock needs an API key. Pick one under API Key.";
+
+/// Where a Bedrock probe goes: the OpenAI-compatible base the chat requests
+/// use, and the root of Bedrock's own API in the same Region, which has the
+/// model list the first lacks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BedrockEndpoint {
+    /// `https://bedrock-runtime.<region>.amazonaws.com/openai`
+    base: String,
+    /// `https://bedrock.<region>.amazonaws.com`
+    control: String,
+}
+
+/// The Bedrock endpoints behind a normalized base URL, when its host is
+/// `bedrock-runtime.<region>.amazonaws.com` (or the FIPS spelling). Whatever
+/// path was typed, the base is the host's `/openai`.
+fn bedrock_endpoint(normalized: &str) -> Option<BedrockEndpoint> {
+    let url = url::Url::parse(normalized).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    if url.scheme() != "https" || !host.ends_with(".amazonaws.com") {
+        return None;
+    }
+    let rest = host
+        .strip_prefix("bedrock-runtime-fips.")
+        .map(|r| format!("bedrock-fips.{r}"))
+        .or_else(|| {
+            host.strip_prefix("bedrock-runtime.")
+                .map(|r| format!("bedrock.{r}"))
+        })?;
+    Some(BedrockEndpoint {
+        base: format!("https://{host}/openai"),
+        control: format!("https://{rest}"),
+    })
+}
+
+/// Probe Amazon Bedrock. The models are the ones Bedrock's
+/// `ListFoundationModels` marks as serving OpenAI chat completions, each
+/// under the ID the chat endpoint takes: its own for an on-demand model, and
+/// an inference profile's (`us.…`, `global.…`) for one that only runs through
+/// a profile. A list the key may not read still leaves a working server,
+/// with the model ID typed.
+async fn try_bedrock(
+    client: &reqwest::Client,
+    endpoint: &BedrockEndpoint,
+    key: &str,
+) -> Result<ProbeResult, String> {
+    let url = format!("{}/foundation-models", endpoint.control);
+    let resp = attach_auth(client.get(&url), Some(key))
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach Amazon Bedrock: {e}"))?;
+    let status = resp.status();
+    let body = resp.json::<serde_json::Value>().await.ok();
+    let listed = if status.is_success() {
+        body
+    } else {
+        // A key Bedrock turns away and a key whose policy leaves out
+        // `bedrock:ListFoundationModels` are both a 403; only the second can
+        // still chat.
+        let said = body.as_ref().and_then(|b| b["Message"].as_str());
+        let said = said.or_else(|| body.as_ref().and_then(|b| b["message"].as_str()));
+        let said = said.unwrap_or_default();
+        if !said.contains("not authorized to perform") {
+            let said: String = said.chars().take(200).collect();
+            return Err(format!(
+                "Amazon Bedrock refused the API key ({}). {} Check it in Settings → API keys.",
+                status.as_u16(),
+                said
+            ));
+        }
+        None
+    };
+    let models = match &listed {
+        Some(foundation) => {
+            let profiles = bedrock_profiles(client, endpoint, key).await;
+            bedrock_models(foundation, &profiles)
+        }
+        None => Vec::new(),
+    };
+    let notes = match (&listed, models.len()) {
+        (None, _) => "this key can't list models".to_string(),
+        (Some(_), 1) => "1 model".to_string(),
+        (Some(_), n) => format!("{n} models"),
+    };
+    Ok(ProbeResult {
+        base_url: endpoint.base.clone(),
+        kind: BackendKind::Bedrock,
+        engine: None,
+        models,
+        default_context_size: None,
+        notes,
+    })
+}
+
+/// Every inference profile `ListInferenceProfiles` returns, following its
+/// pages. A failure is no profiles: the on-demand models still list.
+async fn bedrock_profiles(
+    client: &reqwest::Client,
+    endpoint: &BedrockEndpoint,
+    key: &str,
+) -> Vec<serde_json::Value> {
+    let mut profiles = Vec::new();
+    let mut next: Option<String> = None;
+    // Far more pages than Bedrock has profiles for; a bound all the same.
+    for _ in 0..20 {
+        let mut req = client
+            .get(format!("{}/inference-profiles", endpoint.control))
+            .query(&[("maxResults", "1000")]);
+        if let Some(token) = &next {
+            req = req.query(&[("nextToken", token)]);
+        }
+        let Ok(resp) = attach_auth(req, Some(key)).send().await else {
+            break;
+        };
+        if !resp.status().is_success() {
+            break;
+        }
+        let Ok(page) = resp.json::<serde_json::Value>().await else {
+            break;
+        };
+        if let Some(list) = page["inferenceProfileSummaries"].as_array() {
+            profiles.extend(list.iter().cloned());
+        }
+        next = page["nextToken"].as_str().map(str::to_string);
+        if next.is_none() {
+            break;
+        }
+    }
+    profiles
+}
+
+/// The models a Bedrock chat request can name, sorted by ID. See
+/// [`try_bedrock`] for which ID a model goes under.
+fn bedrock_models(
+    foundation: &serde_json::Value,
+    profiles: &[serde_json::Value],
+) -> Vec<NormalizedModel> {
+    let summaries = foundation["modelSummaries"].as_array();
+    let mut models: Vec<NormalizedModel> = Vec::new();
+    for m in summaries.into_iter().flatten() {
+        let Some(model_id) = m["modelId"].as_str() else {
+            continue;
+        };
+        if m["inferenceAPIsSupported"]["openAiChatCompletions"] != true {
+            continue;
+        }
+        let has = |list: &serde_json::Value, want: &str| {
+            list.as_array().is_some_and(|a| a.iter().any(|v| v == want))
+        };
+        let vision = has(&m["inputModalities"], "IMAGE");
+        let mut ids: Vec<&str> = Vec::new();
+        if has(&m["inferenceTypesSupported"], "ON_DEMAND") {
+            ids.push(model_id);
+        }
+        let arn_tail = format!("/{model_id}");
+        for p in profiles {
+            let routes_here = p["models"].as_array().is_some_and(|a| {
+                a.iter()
+                    .filter_map(|x| x["modelArn"].as_str())
+                    .any(|arn| arn.ends_with(&arn_tail))
+            });
+            let active = p["status"].as_str().is_none_or(|s| s == "ACTIVE");
+            if let (true, true, Some(id)) = (routes_here, active, p["inferenceProfileId"].as_str())
+            {
+                ids.push(id);
+            }
+        }
+        for id in ids {
+            models.push(NormalizedModel {
+                id: id.to_string(),
+                display_name: id.to_string(),
+                context_size: None,
+                vision_supported: Some(vision),
+                loaded: None,
+                parallel: None,
+                reasoning: None,
+                sampling: None,
+            });
+        }
+    }
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
 }
 
 // ---------------------------------------------------------------------
@@ -1187,7 +1393,7 @@ mod tests {
 
     const OPENAI_ERROR: &str = r#"{"error":{"message":"missing parameters"}}"#;
 
-    /// Amazon Bedrock's `/openai/v1`: chat completions and nothing else.
+    /// A gateway with chat completions and nothing else.
     #[tokio::test]
     async fn a_server_with_chat_completions_and_no_model_list_is_detected() {
         use axum::http::StatusCode;
@@ -1219,7 +1425,7 @@ mod tests {
         }
     }
 
-    /// Amazon Bedrock's mantle endpoint: a model list that wants a key.
+    /// Such as Amazon Bedrock's `bedrock-mantle`: a model list that wants a key.
     #[tokio::test]
     async fn a_model_list_that_refuses_the_key_says_so() {
         use axum::http::StatusCode;
@@ -1235,6 +1441,165 @@ mod tests {
         let key = Some("wrong".to_string());
         let wrong = probe_inference_server(url, key).await.unwrap_err();
         assert!(wrong.contains("refused the API key (401)"), "{wrong}");
+    }
+
+    #[test]
+    fn backend_kinds_are_spelled_as_the_window_reads_them() {
+        let spelled = |k: BackendKind| serde_json::to_value(k).unwrap();
+        assert_eq!(spelled(BackendKind::OpenAiCompat), "openai-compat");
+        assert_eq!(spelled(BackendKind::LlamaToolchest), "llama-toolchest");
+        assert_eq!(spelled(BackendKind::LlamaServer), "llama-server");
+        assert_eq!(spelled(BackendKind::Ollama), "ollama");
+        assert_eq!(spelled(BackendKind::Bedrock), "bedrock");
+    }
+
+    #[test]
+    fn bedrock_is_told_by_its_host_whatever_path_was_typed() {
+        let host = "https://bedrock-runtime.us-west-2.amazonaws.com";
+        let want = BedrockEndpoint {
+            base: format!("{host}/openai"),
+            control: "https://bedrock.us-west-2.amazonaws.com".to_string(),
+        };
+        for typed in ["", "/", "/openai", "/openai/v1", "/openai/v1/"] {
+            let normalized = normalize_base_url(&format!("{host}{typed}")).unwrap();
+            assert_eq!(bedrock_endpoint(&normalized), Some(want.clone()), "{typed}");
+        }
+        let fips = bedrock_endpoint("https://bedrock-runtime-fips.us-east-1.amazonaws.com");
+        assert_eq!(
+            fips.unwrap().control,
+            "https://bedrock-fips.us-east-1.amazonaws.com"
+        );
+        for other in [
+            "https://bedrock-mantle.us-west-2.api.aws",
+            "https://bedrock-runtime.us-west-2.amazonaws.com.evil.example",
+            "http://bedrock-runtime.us-west-2.amazonaws.com",
+            "http://localhost:8080",
+        ] {
+            assert_eq!(bedrock_endpoint(other), None, "{other}");
+        }
+    }
+
+    fn bedrock_fixture() -> (serde_json::Value, Vec<serde_json::Value>) {
+        let model = |id: &str, chat: bool, types: &[&str], input: &[&str]| {
+            serde_json::json!({
+                "modelId": id,
+                "inferenceAPIsSupported": { "openAiChatCompletions": chat },
+                "inferenceTypesSupported": types,
+                "inputModalities": input
+            })
+        };
+        let foundation = serde_json::json!({ "modelSummaries": [
+            model("qwen.qwen3-32b-v1:0", true, &["ON_DEMAND"], &["TEXT"]),
+            model("openai.gpt-5.5", true, &["INFERENCE_PROFILE"], &["TEXT", "IMAGE"]),
+            model("amazon.titan-embed-text-v2:0", false, &["ON_DEMAND"], &["TEXT"]),
+            model("anthropic.claude-x", false, &["INFERENCE_PROFILE"], &["TEXT"])
+        ]});
+        let profile = |id: &str, model: &str, status: &str| {
+            serde_json::json!({
+                "inferenceProfileId": id,
+                "status": status,
+                "models": [
+                    { "modelArn": format!("arn:aws:bedrock:::foundation-model/{model}") },
+                    { "modelArn": format!("arn:aws:bedrock:us-west-2::foundation-model/{model}") }
+                ]
+            })
+        };
+        let profiles = vec![
+            profile("us.openai.gpt-5.5", "openai.gpt-5.5", "ACTIVE"),
+            profile("global.openai.gpt-5.5", "openai.gpt-5.5", "ACTIVE"),
+            profile("eu.openai.gpt-5.5", "openai.gpt-5.5", "LEGACY"),
+            profile("us.openai.gpt-5.5-pro", "openai.gpt-5.5-pro", "ACTIVE"),
+            profile("us.anthropic.claude-x", "anthropic.claude-x", "ACTIVE"),
+        ];
+        (foundation, profiles)
+    }
+
+    #[test]
+    fn bedrock_lists_each_chat_model_under_the_id_a_request_takes() {
+        let (foundation, profiles) = bedrock_fixture();
+        let models = bedrock_models(&foundation, &profiles);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        // An on-demand model by its own ID; a profile-only one by each active
+        // profile, never by its own; nothing that can't do chat completions.
+        assert_eq!(
+            ids,
+            [
+                "global.openai.gpt-5.5",
+                "qwen.qwen3-32b-v1:0",
+                "us.openai.gpt-5.5"
+            ]
+        );
+        assert_eq!(models[0].vision_supported, Some(true));
+        assert_eq!(models[1].vision_supported, Some(false));
+        assert_eq!(models[1].context_size, None);
+    }
+
+    fn bedrock_at(url: &str) -> BedrockEndpoint {
+        BedrockEndpoint {
+            base: format!("{url}/openai"),
+            control: url.to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn bedrock_probe_reads_both_lists_with_the_key() {
+        use axum::http::HeaderMap;
+        use axum::routing::get;
+        use axum::{Json, Router};
+        let (foundation, profiles) = bedrock_fixture();
+        let keyed = |h: &HeaderMap| h.get("authorization").is_some_and(|v| v == "Bearer k");
+        let models = get(move |h: HeaderMap| async move {
+            assert!(keyed(&h));
+            Json(foundation)
+        });
+        let routes = get(move |h: HeaderMap| async move {
+            assert!(keyed(&h));
+            Json(serde_json::json!({ "inferenceProfileSummaries": profiles }))
+        });
+        let app = Router::new()
+            .route("/foundation-models", models)
+            .route("/inference-profiles", routes);
+        let url = serve(app).await;
+        let client = crate::sidecar_util::http_client(PROBE_TIMEOUT);
+        let result = try_bedrock(&client, &bedrock_at(&url), "k").await.unwrap();
+        assert_eq!(result.kind, BackendKind::Bedrock);
+        assert_eq!(result.base_url, format!("{url}/openai"));
+        assert_eq!(result.models.len(), 3);
+        assert_eq!(result.notes, "3 models");
+    }
+
+    #[tokio::test]
+    async fn bedrock_probe_tells_a_refused_key_from_one_that_may_not_list() {
+        use axum::http::StatusCode;
+        use axum::routing::get;
+        use axum::Router;
+        let client = crate::sidecar_util::http_client(PROBE_TIMEOUT);
+
+        let bad = r#"{"Message":"Authentication failed: Please make sure your API Key is valid."}"#;
+        let refuse = get(move || async move { (StatusCode::FORBIDDEN, bad) });
+        let url = serve(Router::new().route("/foundation-models", refuse)).await;
+        let err = try_bedrock(&client, &bedrock_at(&url), "k")
+            .await
+            .unwrap_err();
+        assert!(err.contains("refused the API key (403)"), "{err}");
+        assert!(err.contains("Authentication failed"), "{err}");
+
+        let denied =
+            r#"{"Message":"User: x is not authorized to perform: bedrock:ListFoundationModels"}"#;
+        let deny = get(move || async move { (StatusCode::FORBIDDEN, denied) });
+        let url = serve(Router::new().route("/foundation-models", deny)).await;
+        let result = try_bedrock(&client, &bedrock_at(&url), "k").await.unwrap();
+        assert_eq!(result.kind, BackendKind::Bedrock);
+        assert!(result.models.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bedrock_without_a_key_is_refused_before_any_request() {
+        let url = "https://bedrock-runtime.us-west-2.amazonaws.com/openai".to_string();
+        for key in [None, Some("  ".to_string())] {
+            let err = probe_inference_server(url.clone(), key).await.unwrap_err();
+            assert_eq!(err, BEDROCK_NEEDS_KEY);
+        }
     }
 
     #[test]

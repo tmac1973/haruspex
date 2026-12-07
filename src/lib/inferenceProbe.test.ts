@@ -23,6 +23,7 @@ import { updateSettings } from '#lib/stores/settings.ts';
 import { markApiKeyProblem } from '#lib/stores/apiKeyMemory.ts';
 import {
 	backendLabel,
+	listsNoModels,
 	pickProbedModel,
 	probeInferenceServer,
 	probedModelCaps,
@@ -51,8 +52,20 @@ describe('backendLabel', () => {
 		expect(backendLabel('llama-server')).toBe('llama-server');
 		expect(backendLabel('openai-compat')).toBe('OpenAI-compatible');
 		expect(backendLabel('ollama')).toBe('Ollama');
+		expect(backendLabel('bedrock')).toBe('Amazon Bedrock');
 		expect(backendLabel('openrouter')).toBe('OpenRouter');
 		expect(backendLabel(null)).toBe('Unknown');
+	});
+});
+
+describe('listsNoModels', () => {
+	it('is a chat-only server or a Bedrock key that may not list, with no models', () => {
+		expect(listsNoModels({ kind: 'openai-compat', models: [] })).toBe(true);
+		expect(listsNoModels({ kind: 'bedrock', models: [] })).toBe(true);
+		expect(listsNoModels({ kind: 'llama-toolchest', models: [] })).toBe(false);
+		expect(listsNoModels({ kind: 'bedrock', models: [{ id: 'm' } as NormalizedModel] })).toBe(
+			false
+		);
 	});
 });
 

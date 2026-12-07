@@ -317,7 +317,8 @@
 			The base URL of your inference server. Examples:
 			<code>http://localhost:11434</code> (Ollama),
 			<code>http://localhost:1234</code> (LM Studio),
-			<code>http://10.0.0.5:8080</code> (llama-server or llama-toolchest).
+			<code>http://10.0.0.5:8080</code> (llama-server or llama-toolchest),
+			<code>https://bedrock-runtime.us-west-2.amazonaws.com</code> (Amazon Bedrock).
 		</p>
 	</div>
 

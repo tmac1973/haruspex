@@ -68,7 +68,7 @@ In Settings → Inference → Model defaults (a Shell tab's Think toggle, a Code
 
 If you run an OpenAI-compatible server (llama.cpp, LM Studio, Ollama, vLLM, Lemonade), pick **Remote server (advanced)** in Settings → Inference → Inference backend, or **Connect to an existing server** in the wizard.
 
-Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. If it lists no models, type the model ID; for Amazon Bedrock see the `saved-servers` page. Each server keeps its key and what it learned per model; see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
+Pick a saved **Server URL**, or **Another server…** for a new one. Add an **API Key** if needed and press **Probe connection**. Haruspex finds the models and, where reported, their context size and image support; fill in what it doesn't find. If it lists no models, type the model ID. For Amazon Bedrock see the `saved-servers` page. Each server keeps its key and what it learned per model; see the `saved-servers` page. Turn on **Allow parallel inference** only if your server handles several requests at once.
 
 A remote server stops the local model to free VRAM; **Local** starts it again. Remote server and OpenRouter each keep their own address, key and model.
 
