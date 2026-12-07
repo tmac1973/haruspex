@@ -186,6 +186,7 @@ pub async fn apply_with_extra_host(
     .with_media(Arc::new(super::AppCoreMedia(app.clone())))
     .with_uploads(Arc::new(super::AppUploads(app.clone())))
     .with_host_rpc(Arc::new(super::host_rpc::AppHostRpc(app.clone())))
+    .with_speech(Arc::new(super::speech::AppSpeech(app.clone())))
     .with_secure_cookies(true);
     if let Some(spa_dir) = super::unified_spa_dir(app) {
         core_api_state = core_api_state.with_spa_dir(spa_dir);

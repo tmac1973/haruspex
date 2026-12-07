@@ -160,6 +160,20 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
     }
 }
 
+/// Reads text aloud as `WAV:<chars>`, and fails on "fail".
+struct StubSpeech;
+
+impl haruspex_core::http_api::Speech for StubSpeech {
+    fn speak(&self, text: String) -> haruspex_core::http_api::SpeechFuture {
+        Box::pin(async move {
+            if text == "fail" {
+                return Err("The speech engine didn't start.".to_string());
+            }
+            Ok(format!("WAV:{}", text.chars().count()).into_bytes())
+        })
+    }
+}
+
 struct StubMediaResolver;
 
 impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
@@ -225,6 +239,7 @@ async fn spawn_api_node_from(
         .with_media(Arc::new(StubMediaResolver))
         .with_uploads(Arc::new(StubUploads))
         .with_host_rpc(Arc::new(StubHostRpc))
+        .with_speech(Arc::new(StubSpeech))
         .with_spa_dir(spa_dir);
     let mut router = build_router(state);
     if let Some(ip) = peer {
@@ -1117,4 +1132,52 @@ async fn guest_chat_lets_a_trusted_address_in_without_the_link_up_to_eight() {
         .await
         .unwrap();
     assert_eq!(owner["role"], "owner");
+}
+
+#[tokio::test]
+async fn speak_reads_an_answer_aloud_for_a_guest() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, auth) = spawn_api_node(&llm_url).await;
+    auth.guests().set_link(Some("guest-link-tok".into()));
+    let client = reqwest::Client::new();
+    let joined = client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "guest-link-tok" }))
+        .send()
+        .await
+        .unwrap();
+    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let speak = |body: Value, cookie: Option<&str>| {
+        let mut req = client
+            .post(format!("{api_url}/api/v1/speak"))
+            .header("X-Haruspex", "1")
+            .json(&body);
+        if let Some(c) = cookie {
+            req = req.header("Cookie", c.to_string());
+        }
+        req.send()
+    };
+
+    let heard = speak(json!({ "text": "Hello there" }), Some(&cookie))
+        .await
+        .unwrap();
+    assert_eq!(heard.status(), StatusCode::OK);
+    assert_eq!(heard.headers()["content-type"], "audio/wav");
+    assert_eq!(heard.headers()["cache-control"], "no-store");
+    assert_eq!(heard.bytes().await.unwrap(), "WAV:11");
+
+    // A long answer is cut to its start, not refused.
+    let long = speak(json!({ "text": "a".repeat(5000) }), Some(&cookie))
+        .await
+        .unwrap();
+    assert_eq!(long.bytes().await.unwrap(), "WAV:4000");
+
+    let empty = speak(json!({ "text": "  " }), Some(&cookie)).await.unwrap();
+    assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+    let failed = speak(json!({ "text": "fail" }), Some(&cookie))
+        .await
+        .unwrap();
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let nobody = speak(json!({ "text": "hi" }), None).await.unwrap();
+    assert_eq!(nobody.status(), StatusCode::UNAUTHORIZED);
 }
