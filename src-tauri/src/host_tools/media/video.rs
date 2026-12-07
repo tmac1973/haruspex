@@ -14,8 +14,6 @@
 //!
 //! - the call waits for its clip and answers with it: there is no background
 //!   task, no progress card and no notice turn;
-//! - `attached` pictures are the window's, so a call names a picture by its
-//!   `haruspex-img:` URL or a file in the working folder;
 //! - the tool's schema is the fixed one, without the window's list of the
 //!   models and what each can do.
 

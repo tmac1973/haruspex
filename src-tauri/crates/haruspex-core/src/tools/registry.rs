@@ -70,6 +70,10 @@ pub struct ToolExecContext {
     pub interaction: Arc<dyn InteractionDelegate>,
     pub external: Option<Arc<dyn ExternalToolDelegate>>,
     pub cancel: CancellationToken,
+    /// The pictures the user attached to the message this turn answers, as
+    /// the message carries them (data URLs): what an image tool's
+    /// "attached" names (`ToolContext.userImages`).
+    pub user_images: Vec<String>,
 }
 
 /// Metadata controlling how a tool is exposed across capability tiers and modes.

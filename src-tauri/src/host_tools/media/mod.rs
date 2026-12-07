@@ -355,9 +355,9 @@ fn fit_also(parameters: &mut Value, most: u32) {
     }
 }
 
-/// A picture a call names (`_imageSource.ts`'s `read`): a `haruspex-img:`
-/// URL from the image cache, or an image file in the working folder.
-/// "attached" pictures are the window's.
+/// A picture a call names (`_imageSource.ts`'s `read`): one the user
+/// attached to the message ("attached", "attached:2"), a `haruspex-img:` URL
+/// from the image cache, or an image file in the working folder.
 pub(crate) struct NamedPicture {
     /// Its file name, for a form or a graph.
     pub name: String,
@@ -369,7 +369,7 @@ pub(crate) struct NamedPicture {
     pub format: Option<::image::ImageFormat>,
 }
 
-/// What a call says when it names an attached picture with no window.
+/// What a call says when it asks for what only the window does.
 pub(crate) const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 
 /// The picture `reference` names, read and measured; or why it can't be.
@@ -386,14 +386,9 @@ pub(crate) fn read_picture(
         return Err(format!("{what} is empty."));
     }
     let lower = reference.to_lowercase();
-    if lower == "attached" || lower.starts_with("attached:") {
-        return Err(format!(
-            "{what}: an attached picture {NEEDS_WINDOW}. Name one by its haruspex-img:// URL or a file in the working folder."
-        ));
-    }
-    let (name, bytes, cached) = if let Some(hash) =
-        crate::image_cache::protocol::hash_from_url(reference)
-    {
+    let (name, bytes, cached) = if let Some(n) = attached_number(&lower) {
+        read_attached(n, what, &ctx.user_images, db, image_dir)?
+    } else if let Some(hash) = crate::image_cache::protocol::hash_from_url(reference) {
         let bytes = crate::image_cache::commands::read_cached(db, image_dir, &hash)
             .map_err(|_| format!("{what} is no longer in the image cache."))?;
         ("image.png".to_string(), bytes, Some(hash))
@@ -443,6 +438,66 @@ pub(crate) fn read_picture(
         height,
         format,
     })
+}
+
+/// `attached` (1) or `attached:N`, as the window's `ATTACHED` reads it.
+fn attached_number(lower: &str) -> Option<usize> {
+    let rest = lower.strip_prefix("attached")?;
+    if rest.is_empty() {
+        return Some(1);
+    }
+    let digits = rest.strip_prefix(':')?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse().unwrap_or(0))
+}
+
+/// The bytes of a picture the message carries: a data URL, or a picture of
+/// the image cache by its `haruspex-img:` URL.
+fn attached_bytes(
+    url: &str,
+    db: &Database,
+    image_dir: &std::path::Path,
+) -> Option<(Vec<u8>, Option<String>)> {
+    if let Some(hash) = crate::image_cache::protocol::hash_from_url(url) {
+        let bytes = crate::image_cache::commands::read_cached(db, image_dir, &hash).ok()?;
+        return Some((bytes, Some(hash)));
+    }
+    let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
+    if !head.ends_with(";base64") {
+        return None;
+    }
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .ok()?;
+    Some((bytes, None))
+}
+
+/// The user's `n`th attached picture (`readAttached`), as name, bytes and
+/// cache hash; or why not.
+fn read_attached(
+    n: usize,
+    what: &str,
+    urls: &[String],
+    db: &Database,
+    image_dir: &std::path::Path,
+) -> Result<(String, Vec<u8>, Option<String>), String> {
+    if urls.is_empty() {
+        return Err(format!("{what}: the user hasn't attached a picture."));
+    }
+    let found = (1..=urls.len())
+        .contains(&n)
+        .then(|| attached_bytes(&urls[n - 1], db, image_dir))
+        .flatten();
+    let Some((bytes, cached)) = found else {
+        let count = urls.len();
+        return Err(format!(
+            "{what}: there are {count} attached pictures; use attached:1 to attached:{count}."
+        ));
+    };
+    Ok((format!("attached-{n}.png"), bytes, cached))
 }
 
 pub(crate) fn trimmed(value: Option<&Value>) -> &str {
@@ -553,6 +608,38 @@ mod tests {
         } else {
             assert_eq!(url, "haruspex-audio://localhost/abc");
         }
+    }
+
+    #[test]
+    fn attached_names_the_users_pictures_in_order() {
+        assert_eq!(attached_number("attached"), Some(1));
+        assert_eq!(attached_number("attached:2"), Some(2));
+        assert_eq!(attached_number("attached:0"), Some(0));
+        assert_eq!(attached_number("attached:x"), None);
+        assert_eq!(attached_number("attachedfile.png"), None);
+
+        let db = Database::open_in_memory();
+        let dir = tempfile::tempdir().unwrap();
+        let png = |n: u8| {
+            format!("data:image/png;base64,{}", {
+                use base64::Engine;
+                base64::engine::general_purpose::STANDARD.encode([n, n])
+            })
+        };
+        let urls = [png(1), png(2)];
+        let (name, bytes, cached) = read_attached(2, "image", &urls, &db, dir.path()).unwrap();
+        assert_eq!(
+            (name.as_str(), bytes, cached),
+            ("attached-2.png", vec![2, 2], None)
+        );
+        assert_eq!(
+            read_attached(3, "image", &urls, &db, dir.path()).unwrap_err(),
+            "image: there are 2 attached pictures; use attached:1 to attached:2."
+        );
+        assert_eq!(
+            read_attached(1, "also[0]", &[], &db, dir.path()).unwrap_err(),
+            "also[0]: the user hasn't attached a picture."
+        );
     }
 
     #[test]

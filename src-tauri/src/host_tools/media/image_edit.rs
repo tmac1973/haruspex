@@ -8,8 +8,6 @@
 //!
 //! What differs, because nobody is there:
 //!
-//! - a picture is named by its `haruspex-img:` URL or a file in the working
-//!   folder: "attached" pictures are the window's;
 //! - `area` and `extend` (only part of the picture changes, or it grows past
 //!   its edges) need the window, which holds the mask step;
 //! - the call waits for its picture, as `generate_image`'s does here.

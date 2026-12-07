@@ -455,6 +455,7 @@ mod camera_gate_tests {
 
     fn exec_ctx(db: Arc<Database>) -> ToolExecContext {
         ToolExecContext {
+            user_images: Vec::new(),
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Chat,

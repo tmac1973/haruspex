@@ -540,6 +540,7 @@ impl PipelineContext {
     /// itself rather than through a model turn.
     pub fn tool_exec_ctx(&self, step_tag: &str) -> ToolExecContext {
         ToolExecContext {
+            user_images: Vec::new(),
             session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
             profile: ToolModeProfile::Job,

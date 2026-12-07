@@ -13,8 +13,6 @@
 //!
 //! What differs, because nobody is there:
 //!
-//! - a picture is named by its `haruspex-img:` URL or a file in the working
-//!   folder: "attached" pictures are the window's;
 //! - `background` is not honoured: the call waits for its picture;
 //! - what a probe learns is not written back to Settings.
 

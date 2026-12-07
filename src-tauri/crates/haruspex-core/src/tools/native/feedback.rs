@@ -138,6 +138,7 @@ mod tests {
         let db = Arc::new(Database::open(&dir.path().join("fb.db")).unwrap());
         let tool = HaruspexFeedbackTool::new(dir.path().to_path_buf());
         let ctx = ToolExecContext {
+            user_images: Vec::new(),
             session_id: "s1".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,

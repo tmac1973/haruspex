@@ -385,6 +385,7 @@ mod tests {
 
     fn ctx(workdir: Option<PathBuf>) -> ToolExecContext {
         ToolExecContext {
+            user_images: Vec::new(),
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Code,
