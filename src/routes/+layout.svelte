@@ -187,6 +187,12 @@
 	// routes/editor).
 	const codeWindow = $derived(page.route.id === '/code/[id]');
 	const detached = $derived(isDetachedRoute(page.route.id));
+	/**
+	 * The desktop window. A browser (Remote control) gets its data from core;
+	 * this computer's own work (background tasks, MCP servers, watchers,
+	 * migrations, the local server) runs in the desktop window only.
+	 */
+	const desktop = isTauriRuntime();
 
 	// Delegated handler for the copy/paste/run buttons inside rendered
 	// markdown (sanitization strips inline onclick). Installed in every
@@ -204,8 +210,12 @@
 
 	// Windows: hand Rust Settings → Code's PowerShell choice before any command
 	// runs (a Code turn hands it again as it starts).
-	onMount(() => void agentPowershell());
-	onMount(() => void loadScratchRoot());
+	onMount(() => {
+		if (desktop) void agentPowershell();
+	});
+	onMount(() => {
+		if (desktop) void loadScratchRoot();
+	});
 
 	// Whether ffmpeg and melt are here decides whether the video tools are
 	// offered; the registry asks synchronously, so look once now.
@@ -223,7 +233,7 @@
 	let shimsFor: boolean | null = null;
 	$effect(() => {
 		const on = getLiveSettings().videoEditingEnabled;
-		if (on !== shimsFor) {
+		if (desktop && on !== shimsFor) {
 			shimsFor = on;
 			void syncMediaShims();
 		}
@@ -235,22 +245,24 @@
 	// Background tasks report progress and their end as events; every window
 	// listens, and the one holding the conversation or session that started a
 	// task tells it.
-	onMount(
-		() =>
-			void initTasks().catch((e: unknown) =>
-				console.warn('Could not initialize background tasks:', errMessage(e))
-			)
-	);
+	onMount(() => {
+		if (!desktop) return;
+		void initTasks().catch((e: unknown) =>
+			console.warn('Could not initialize background tasks:', errMessage(e))
+		);
+	});
 	// The main window does the background tasks the frontend follows (a picture
 	// drawn after its turn), and picks up the ones a restart cut short.
-	onMount(
-		() =>
-			void startTaskRunner().catch((e: unknown) =>
-				console.warn('Could not start background task runner:', errMessage(e))
-			)
-	);
+	onMount(() => {
+		if (!desktop) return;
+		void startTaskRunner().catch((e: unknown) =>
+			console.warn('Could not start background task runner:', errMessage(e))
+		);
+	});
 	// The upscaler lists start from the upscalers the models' servers have, once.
-	onMount(() => seedAllUpscalers());
+	onMount(() => {
+		if (desktop) seedAllUpscalers();
+	});
 
 	// A model call waiting out a rate limit on the one provider it can use
 	// says so, in whichever window made the call.
@@ -285,7 +297,9 @@
 		})();
 	});
 
-	onMount(() => void startEngine());
+	onMount(() => {
+		if (desktop) void startEngine();
+	});
 	onMount(() => void initWebviewExecutor());
 	onMount(() => {
 		if (!isTauriRuntime()) {
@@ -315,8 +329,10 @@
 	// while several child processes negotiate.
 	onMount(() => {
 		// An editor or preview window has no agent, so no use for the servers,
-		// and a Code session's tools don't include them.
+		// and a Code session's tools don't include them. They run on this
+		// computer, started by its own window, never a browser's.
 		if (
+			!desktop ||
 			page.route.id === '/editor' ||
 			page.route.id === '/preview' ||
 			page.route.id === '/code/[id]'
@@ -414,7 +430,7 @@
 	// a fork made there) and their open_in_shell requests: the Shell tabs live
 	// here.
 	onMount(() => {
-		if (detached) return;
+		if (detached || !desktop) return;
 		const stop = listenForCodeWindows(() => setActiveTab('code'));
 		// A job a detached Code window's turn drafted (`propose_job`).
 		const stopDrafts = listenForJobDrafts();
@@ -486,7 +502,7 @@
 	// maybeFlushPendingRestart reads the queue count + pending state
 	// synchronously, so this effect tracks both as dependencies.
 	$effect(() => {
-		void maybeFlushPendingRestart();
+		if (desktop) void maybeFlushPendingRestart();
 	});
 
 	// Settings → Cameras' ambient log: the main window keeps Rust's watchers
@@ -494,7 +510,7 @@
 	// pushed), on load and after every settings change.
 	$effect(() => {
 		const settings = getLiveSettings();
-		if (!detached) syncCameraWatchers(settings);
+		if (!detached && desktop) syncCameraWatchers(settings);
 	});
 
 	// Research by email on arrival: the main window keeps Rust's inbox
@@ -503,7 +519,7 @@
 	$effect(() => {
 		const accounts = getLiveSettings().integrations.email.accounts;
 		const jobs = getJobs();
-		if (!detached) {
+		if (!detached && desktop) {
 			void syncEmailWatch(jobs, accounts).catch((e: unknown) => console.warn('Email watch:', e));
 		}
 	});
@@ -518,6 +534,9 @@
 		// (a webview crash/reload doesn't fire the OS window-destroyed cleanup,
 		// so the Rust queue can hold a phantom "running" ticket). Runs for every
 		// window — including detached shells — before the bootstrap early-return.
+		// A browser loads its settings and stores once core says who it is
+		// (the effect above); the rest of this is the desktop's start.
+		if (!desktop) return;
 		void reclaimOwnWindowSlots();
 		if (detached) return;
 		void initServerStore();

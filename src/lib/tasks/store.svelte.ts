@@ -4,6 +4,7 @@
  * cards, the tools, and the notices owners are waiting on.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { listen } from '@tauri-apps/api/event';
 import { noteEnded } from '#lib/tasks/notices.ts';
 import { hasEnded, type BackgroundTask } from '#lib/tasks/types.ts';
@@ -63,6 +64,9 @@ export async function cancelTask(id: string): Promise<void> {
  * caller gets the same promise, which settles once the list is in.
  */
 export function initTasks(): Promise<void> {
+	// Background tasks run, and report, on the computer Haruspex runs on; a
+	// browser (Remote control) has no Tauri events to follow them by.
+	if (!isTauriRuntime()) return Promise.resolve();
 	loaded ??= (async () => {
 		await listen<BackgroundTask>('task://changed', (e) => upsertTask(e.payload)).catch(
 			(e: unknown) => console.warn('Could not listen for background task events:', errMessage(e))
