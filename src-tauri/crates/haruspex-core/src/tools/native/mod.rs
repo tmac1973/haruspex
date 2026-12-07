@@ -111,6 +111,7 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(skills::WriteAgentsMdTool));
     reg.register_native(Arc::new(python::RunPythonTool::new(python.clone())));
     reg.register_native(Arc::new(python::ResetPythonTool::new(python.clone())));
+    let notebook_python = python.clone();
     reg.register_native(Arc::new(python::InstallPackageTool::new(python)));
     reg.register_native(Arc::new(camera::CameraLogTool));
     reg.register_native(Arc::new(notebooks::NotebookListTool));
@@ -121,8 +122,11 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(notebooks::NotebookCreateTool));
     reg.register_native(Arc::new(notebooks::NotebookAddCardTool::new(
         data_dir.clone(),
+        notebook_python.clone(),
     )));
-    reg.register_native(Arc::new(notebooks::NotebookEditCardTool));
+    reg.register_native(Arc::new(notebooks::NotebookEditCardTool::new(
+        notebook_python,
+    )));
     reg.register_native(Arc::new(notebooks::NotebookDeleteCardTool));
     reg.register_native(Arc::new(notebooks::NotebookMoveCardTool));
     reg.register_native(Arc::new(notebooks::NotebookTableRowsTool));

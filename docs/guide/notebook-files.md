@@ -15,7 +15,7 @@ The assistant can keep a file from its working folder, or a picture an image too
 
 ## Work with tables in Python
 
-**+ Add card → Python** holds code that runs in the Python sandbox (Settings → Chat → Enable Python sandbox). The notebook's tables are pandas DataFrames in `tables["Title"]`; code reads them but never changes them. **▶ Run** (or Ctrl / ⌘ + S) runs it and keeps the output, plots included; "stale" means a table it read has changed since. Put a DataFrame in `result` and **Save as table card** keeps it as a new table. The cards of one notebook share variables; **Reset** clears them.
+**+ Add card → Python** holds code that runs in the Python sandbox (Settings → Chat → Enable Python sandbox). The notebook's tables are pandas DataFrames in `tables["Title"]`; code reads them but never changes them. **▶ Run** (or Ctrl / ⌘ + S) runs it and keeps the output, plots included; "stale" means a table it read has changed since. Put a DataFrame in `result` and **Save as table card** keeps it as a new table. Each run starts afresh, so a card can't use another card's variables: give it what it needs. When the assistant adds or changes a Python card it runs it once, asking first as it does for any Python (Settings → Chat → Approval prompt), with the window open or not; a job's run doesn't ask.
 
 ## Export a notebook
 

@@ -1,10 +1,11 @@
 /**
- * Running a notebook's Python card in the Pyodide sandbox. Each notebook has
- * its own sandbox (`notebook-<id>`), so variables carry from card to card
- * like a Jupyter notebook. Before the code runs, the notebook's tables are
- * set up as pandas DataFrames in `tables` (by card title) with `table(name)`
- * to fetch one. Code never changes a table; a DataFrame left in `result`
- * can be saved as a new table card from the output.
+ * Running a notebook's Python card in core's Python sandbox (`notebook-<id>`).
+ * Each run is a fresh process, so a card runs as one script (`cardScript`):
+ * the notebook's tables set up as pandas DataFrames in `tables` (by card
+ * title) with `table(name)` to fetch one, then the card's code, then a
+ * DataFrame left in `result` printed as CSV after a marker, for saving as a
+ * new table card. Code never changes a table. Core runs agents' cards the
+ * same way (`tools/native/notebooks/python_card.rs`).
  */
 import * as api from '#lib/notebooks/api.ts';
 import type { NotebookCard } from '#lib/notebooks/api.ts';
@@ -103,11 +104,32 @@ def table(name):
 `;
 }
 
-/** Prints `result` as CSV when it is a DataFrame; nothing otherwise. */
-export const RESULT_CSV_CODE = `_nb_r = globals().get("result")
+/** The line a run prints before `result` as CSV; what comes after it is the CSV. */
+export const RESULT_MARK = '\n<<haruspex-result-csv>>\n';
+
+/**
+ * One run of a card: the tables, the card's code (as `<card>`, so a
+ * traceback names its own lines), then `result` as CSV after
+ * [`RESULT_MARK`] when it is a DataFrame.
+ */
+export function cardScript(specs: TableSpec[], code: string): string {
+	return `${prelude(specs)}
+_nb_code = ${JSON.stringify(code)}
+exec(compile(_nb_code, "<card>", "exec"), globals())
+_nb_r = globals().get("result")
 if isinstance(_nb_r, pd.DataFrame):
+    print(${JSON.stringify(RESULT_MARK)}, end="")
     print(_nb_r.head(${RESULT_ROWS}).to_csv(index=False), end="")
 `;
+}
+
+/** A run's own output, and `result`'s CSV when the script printed one. */
+export function splitResult(stdout: string): { stdout: string; csv?: string } {
+	const at = stdout.lastIndexOf(RESULT_MARK);
+	if (at < 0) return { stdout };
+	const csv = stdout.slice(at + RESULT_MARK.length);
+	return { stdout: stdout.slice(0, at), csv: csv.trim() ? csv : undefined };
+}
 
 /** Keep the artifacts a card can hold: pictures under 2 MB, 5 MB in all. */
 export function keepArtifacts(list: Artifact[]): { kept: Artifact[]; notes: string[] } {
@@ -146,22 +168,16 @@ export async function runPythonCard(
 	if (why) throw new Error(why);
 	const id = sandboxIdFor(card.notebook_id);
 	const specs = await tableSpecs(cards);
-	const setup = await runPython(id, prelude(specs), { timeoutMs });
-	if (setup.error) throw new Error(`Setting up the tables failed: ${setup.error}`);
 	const started = Date.now();
-	const run: ToolResult = await runPython(id, code, { timeoutMs });
-	let resultCsv: string | undefined;
-	if (!run.error) {
-		const csv = await runPython(id, RESULT_CSV_CODE, { timeoutMs: 30_000 });
-		if (!csv.error && csv.stdout.trim()) resultCsv = csv.stdout;
-	}
+	const run: ToolResult = await runPython(id, cardScript(specs, code), { timeoutMs });
+	const { stdout, csv: resultCsv } = splitResult(run.stdout);
 	const { kept, notes } = keepArtifacts(run.artifactsList ?? []);
 	const read: Record<string, number> = {};
 	for (const c of cards) if (c.kind === 'table') read[c.id] = c.version;
 	return {
-		stdout: run.stdout,
+		stdout,
 		stderr: run.stderr,
-		result: run.result,
+		result: stdout.trim(),
 		error: run.error,
 		artifacts: kept,
 		duration_ms: run.duration_ms || Date.now() - started,

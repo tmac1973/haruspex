@@ -12,6 +12,7 @@
 //! file store), running a `python` card, and the numbers a chart draws.
 
 mod chart;
+pub mod python_card;
 mod table;
 
 use std::collections::{HashMap, HashSet};
@@ -676,11 +677,15 @@ pub fn notebook_changed(bus: &crate::events::EventBus, notebook_id: &str, card_i
 /// the desktop keeps them in.
 pub struct NotebookAddCardTool {
     data_dir: std::path::PathBuf,
+    python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
 }
 
 impl NotebookAddCardTool {
-    pub fn new(data_dir: std::path::PathBuf) -> Self {
-        Self { data_dir }
+    pub fn new(
+        data_dir: std::path::PathBuf,
+        python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
+    ) -> Self {
+        Self { data_dir, python }
     }
 
     /// The file an attachment or image card keeps: `path` in the working
@@ -758,7 +763,7 @@ impl NativeTool for NotebookAddCardTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        output((|| {
+        let added = (|| {
             let db = db_of(ctx)?;
             let nb = resolve_notebook(db, &text_arg(&args, "notebook"))?;
             let kind = text_arg(&args, "kind");
@@ -812,14 +817,31 @@ impl NativeTool for NotebookAddCardTool {
             // The rows with their ids, so a later change names real ones.
             let shown = match kind.as_str() {
                 "table" | "checklist" | "chart" => format!("\n{}", outline_of(&added)),
-                "python" => "\nNot run yet: it runs from the Notebooks tab.".to_string(),
                 _ => String::new(),
             };
-            Ok(format!(
+            let said = format!(
                 "Added {kind} card {}{what} to \"{}\". Link: [{}](notebook:{}#{}){shown}",
                 added.id, nb.title, nb.title, nb.id, added.id
-            ))
-        })())
+            );
+            Ok((said, added))
+        })();
+        let (said, added) = match added {
+            Ok(done) => done,
+            Err(e) => return ToolOutput::err(e),
+        };
+        if added.kind != "python" {
+            return ToolOutput::ok(said);
+        }
+        // A python card runs once, as in the window, so the agent sees it.
+        let Ok(db) = db_of(ctx) else {
+            return ToolOutput::ok(said);
+        };
+        let (ran, saved) =
+            python_card::run_for_agent(&self.python, db, &added, ctx, &source_of(ctx)).await;
+        if let Some(saved) = saved {
+            notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
+        }
+        ToolOutput::ok(format!("{said}\n{ran}"))
     }
 }
 
@@ -846,7 +868,19 @@ fn chart_arg_from(meta: &str) -> Map<String, Value> {
     arg
 }
 
-pub struct NotebookEditCardTool;
+/// `notebook_edit_card`. A python card whose code changed runs again, as in
+/// the window.
+pub struct NotebookEditCardTool {
+    python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
+}
+
+impl NotebookEditCardTool {
+    pub fn new(
+        python: std::sync::Arc<dyn crate::tools::native::python::PythonSandboxRunner>,
+    ) -> Self {
+        Self { python }
+    }
+}
 
 #[async_trait]
 impl NativeTool for NotebookEditCardTool {
@@ -874,7 +908,7 @@ impl NativeTool for NotebookEditCardTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        output((|| {
+        let changed = (|| -> Result<(String, NotebookCard), String> {
             let db = db_of(ctx)?;
             let source = source_of(ctx);
             let saved = write_card(db, text_arg(&args, "card").trim(), |card| {
@@ -937,14 +971,28 @@ impl NativeTool for NotebookEditCardTool {
             })?;
             notebook_changed(&ctx.bus, &saved.notebook_id, &[&saved.id]);
             let more = match saved.kind.as_str() {
-                "python" if given(&args, "code") => {
-                    "\nNot run again: it runs from the Notebooks tab.".to_string()
-                }
                 "chart" => format!("\n{}", chart_line(&saved)),
                 _ => String::new(),
             };
-            Ok(format!("Changed card {}.{more}", saved.id))
-        })())
+            Ok((format!("Changed card {}.{more}", saved.id), saved))
+        })();
+        let (said, saved) = match changed {
+            Ok(done) => done,
+            Err(e) => return ToolOutput::err(e),
+        };
+        if saved.kind != "python" || !given(&args, "code") {
+            return ToolOutput::ok(said);
+        }
+        // New code runs again, as in the window.
+        let Ok(db) = db_of(ctx) else {
+            return ToolOutput::ok(said);
+        };
+        let (ran, kept) =
+            python_card::run_for_agent(&self.python, db, &saved, ctx, &source_of(ctx)).await;
+        if let Some(kept) = kept {
+            notebook_changed(&ctx.bus, &kept.notebook_id, &[&kept.id]);
+        }
+        ToolOutput::ok(format!("{said}\n{ran}"))
     }
 }
 
