@@ -1,0 +1,6 @@
+[env]
+# Build aws-lc-sys's bundled AWS-LC instead of linking a system copy. Since
+# 0.47 it auto-detects one (Arch/CachyOS's libcrypto-awslc puts it in
+# /usr/lib/aws-lc), then links `-lcrypto`, which resolves to OpenSSL's
+# libcrypto in /usr/lib first and fails with undefined EVP_AEAD_* symbols.
+AWS_LC_SYS_USE_SYSTEM = "0"
