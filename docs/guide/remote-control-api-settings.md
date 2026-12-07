@@ -40,6 +40,8 @@ A change made in Settings from a browser on Remote control shows in the window o
 
 Settings → Inference in a browser also lists, downloads and deletes this computer's local models, with download progress, and its Start, Restart and Stop Server act on this computer's server. Settings → Image generation → Bundled engine does the same for the image engine: start and stop it, and download or delete its models and the upscaler. A test generation (image or music) is made on this computer with the model as saved, and ComfyUI model installs go through it too. A music test from a browser needs a llama-toolchest server; test an ace-server in the window. Downloads use Settings → Network's proxy as saved here, and a download keeps going if the browser closes.
 
+OpenRouter's **Test key** and the OpenRouter image and video probes ask OpenRouter from this computer, with the key as saved here, and only for a key Settings pairs with OpenRouter. The key never reaches the browser.
+
 ## Lean mode
 
 `app.mode` (**Read**) answers `{"lean":true}` in lean mode, when operations that open or drive a session are refused and only research jobs can be made (see the `lean-mode` page).
