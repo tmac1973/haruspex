@@ -158,6 +158,10 @@ async fn auth_create_session(
             )
                 .into_response()
         }
+        // The guest link: a guest's cookie, never an owner's.
+        None if state.auth.guests().link_matches(token) => {
+            crate::http_api::guest_routes::admit(&state)
+        }
         None => {
             state.auth.record_auth_failure(ip);
             (
@@ -178,9 +182,13 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
             .into_response();
     }
     let cookie = build_clear_session_cookie(state.secure_cookies);
+    let guest = crate::http_api::guests::Guests::clear_cookie(state.secure_cookies);
     (
         StatusCode::OK,
-        [(axum::http::header::SET_COOKIE, cookie)],
+        [
+            (axum::http::header::SET_COOKIE, cookie),
+            (axum::http::header::SET_COOKIE, guest),
+        ],
         Json(json!({ "ok": true })),
     )
         .into_response()
@@ -191,12 +199,23 @@ async fn get_session(
     peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    match state
-        .auth
-        .authenticate_request(&headers, peer_ip.map(|e| e.0 .0))
-    {
+    let ip = peer_ip.map(|e| e.0 .0);
+    match state.auth.authenticate_request_quiet(&headers, ip, true) {
         Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
-        Err(code) => (code, Json(json!({ "error": "Unauthorized" }))).into_response(),
+        // Guest chat's "These computers" / "My whole network": a browser that
+        // comes in without the link gets a guest's cookie here, the page's
+        // first call. Not a failed sign-in, so not counted as one.
+        Err(StatusCode::UNAUTHORIZED)
+            if ip.is_some_and(|ip| state.auth.guests().trusted(ip, &headers)) =>
+        {
+            crate::http_api::guest_routes::admit(&state)
+        }
+        Err(code) => {
+            if code == StatusCode::UNAUTHORIZED {
+                state.auth.record_auth_failure(ip);
+            }
+            (code, Json(json!({ "error": "Unauthorized" }))).into_response()
+        }
     }
 }
 
@@ -298,6 +317,14 @@ async fn chat_send(
     if !role.can_drive_conversation(&body.conversation_id) {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
     }
+    if let Err(resp) = crate::http_api::guest_routes::guest_turn_gate(
+        &state,
+        &role,
+        &body.conversation_id,
+        &body.content,
+    ) {
+        return resp;
+    }
     let req = ChatSendTurnRequest {
         conversation_id: body.conversation_id,
         content: body.content,
@@ -310,10 +337,11 @@ async fn chat_send(
         deep_research: None,
     };
     let allowlist = role.guest_allowed_tools().map(|s| s.to_vec());
-    // Web turns ALWAYS use WebInteractionDelegate and NEVER touch Desktop ExternalToolDelegate.
+    // Web turns ALWAYS use WebInteractionDelegate (a guest's through
+    // GuestInteraction) and NEVER touch Desktop ExternalToolDelegate.
     match state.chat.send_turn_with_allowlist(
         req,
-        Some(Arc::new(state.web_interaction.clone())),
+        Some(crate::http_api::guest_routes::turn_delegate(&state, &role)),
         None,
         allowlist,
     ) {
@@ -587,6 +615,14 @@ pub fn build_router(state: HttpApiState) -> Router {
         .route("/api/v1/session", get(get_session))
         .route("/api/v1/auth/session", post(auth_create_session))
         .route("/api/v1/auth/logout", post(auth_logout))
+        .route(
+            "/api/v1/guest/new-chat",
+            post(crate::http_api::guest_routes::new_chat),
+        )
+        .route(
+            "/api/v1/guest/name",
+            post(crate::http_api::guest_routes::set_name),
+        )
         .route("/api/v1/rpc/{cmd}", post(handle_rpc))
         .route("/api/v1/media/{kind}/{id}", get(get_media))
         .route(

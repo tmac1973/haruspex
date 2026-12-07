@@ -231,6 +231,11 @@ impl ChatTurnService {
         self.active.cancel(conversation_id)
     }
 
+    /// Whether a turn is running in the conversation now.
+    pub fn conversation_busy(&self, conversation_id: &str) -> bool {
+        self.active.has_turn(conversation_id)
+    }
+
     /// Whether `turn_id` is still running in the conversation. False once its
     /// answer is saved, so a window that missed the turn's end on the event
     /// bus can read the answer back.

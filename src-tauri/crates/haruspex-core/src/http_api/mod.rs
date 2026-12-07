@@ -2,6 +2,8 @@
 //! Guest-scoped Web UI, and 2-hop Rust↔Rust peer routing.
 
 pub mod auth;
+pub mod guest_routes;
+pub mod guests;
 pub mod host_rpc;
 pub mod media;
 pub mod routes;
@@ -20,6 +22,7 @@ pub use auth::{
     build_clear_session_cookie, build_session_cookie, cross_site, AuthConfig, OwnerScopes, PeerIp,
     PeerTrustChecker, Role, TokenRedeemer, TokenValidator, CSRF_HEADER,
 };
+pub use guests::{GuestInfo, GuestRefusal, GuestTrust, Guests, GUEST_TOOLS};
 pub use host_rpc::{HostRpc, HostRpcAccess, HostRpcFuture, NoHostRpc};
 pub use media::{EmptyMediaResolver, MediaResolver};
 pub use routes::{build_router, HttpApiState, PeerTurnRequest};
