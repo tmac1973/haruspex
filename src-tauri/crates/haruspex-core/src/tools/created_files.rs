@@ -278,7 +278,7 @@ pub fn delete(
     fallback: &Path,
     to_trash: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Deleted, String> {
-    refuse_unless_owned(status(db, scope, path), shown)?;
+    refuse_unless_owned(status(db, scope, path), scope, shown)?;
     let key = key_of(path)?;
     let went = match to_trash(path) {
         Ok(()) => Deleted::Trash,
@@ -306,7 +306,7 @@ pub fn rename(
     to: &Path,
     shown: (&str, &str),
 ) -> Result<(), String> {
-    refuse_unless_owned(status(db, scope, from), shown.0)?;
+    refuse_unless_owned(status(db, scope, from), scope, shown.0)?;
     if to.is_dir() {
         return Err(format!(
             "{} is a folder. Give the new file's full path.",
@@ -363,7 +363,17 @@ fn set_aside(path: &Path, dir: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
-fn refuse_unless_owned(status: Status, shown: &str) -> Result<(), String> {
+/// What a scope is called to the model: "this run", "this session" or
+/// "this conversation".
+fn scope_name(scope: &str) -> &'static str {
+    match scope.split_once(':').map(|(kind, _)| kind) {
+        Some("job") => "this run",
+        Some("code") => "this session",
+        _ => "this conversation",
+    }
+}
+
+fn refuse_unless_owned(status: Status, scope: &str, shown: &str) -> Result<(), String> {
     match status {
         Status::Owned => Ok(()),
         Status::Missing => Err(format!("No such file: {shown}")),
@@ -371,7 +381,8 @@ fn refuse_unless_owned(status: Status, shown: &str) -> Result<(), String> {
             "{shown} was changed after you wrote it, so it is the user's now. Ask them to remove or move it."
         )),
         Status::Foreign => Err(format!(
-            "You didn't make {shown} in this conversation, so you can't remove or move it. Ask the user to."
+            "You didn't make {shown} in {}, so you can't remove or move it. Ask the user to.",
+            scope_name(scope)
         )),
     }
 }
@@ -485,6 +496,23 @@ mod tests {
             "{err}"
         );
         assert!(a.exists());
+    }
+
+    #[test]
+    fn a_refusal_names_the_run_or_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open_in_memory();
+        let a = dir.path().join("a.md");
+        fs::write(&a, "theirs").unwrap();
+        let aside = dir.path().join(SET_ASIDE);
+        for (scope, said) in [
+            ("job:4", "in this run,"),
+            ("code:s1", "in this session,"),
+            ("chat:c1", "in this conversation,"),
+        ] {
+            let err = delete(&db, scope, &a, "a.md", &aside, |_| Ok(())).unwrap_err();
+            assert!(err.contains(said), "{scope}: {err}");
+        }
     }
 
     #[test]
