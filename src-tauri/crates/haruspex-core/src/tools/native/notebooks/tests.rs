@@ -33,12 +33,63 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
     }
 }
 
+/// A Python sandbox that answers every run with `stdout`, and keeps the
+/// scripts it was given.
+struct FakePython {
+    stdout: String,
+    scripts: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl FakePython {
+    fn answering(stdout: &str) -> Arc<Self> {
+        Arc::new(Self {
+            stdout: stdout.into(),
+            scripts: Default::default(),
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::tools::native::python::PythonSandboxRunner for FakePython {
+    async fn run(
+        &self,
+        req: crate::tools::native::python::PythonExecutionRequest,
+        _: &SecretRedactor,
+        _: CancellationToken,
+    ) -> Result<crate::tools::native::python::PythonExecutionResult, String> {
+        self.scripts
+            .lock()
+            .unwrap()
+            .push((req.session_id, req.code));
+        Ok(crate::tools::native::python::PythonExecutionResult {
+            ok: true,
+            stdout: self.stdout.clone(),
+            stderr: String::new(),
+            exit_code: 0,
+            created_files: Vec::new(),
+            image_data_urls: vec!["data:image/png;base64,AAAA".into()],
+        })
+    }
+
+    async fn reset_session(&self, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
 /// `notebook_add_card`, keeping files in a folder no test shares.
 fn add_tool() -> NotebookAddCardTool {
-    NotebookAddCardTool::new(std::env::temp_dir().join(format!(
-        "haruspex-nb-add-{}",
-        crate::hash_util::random_hex(6).unwrap()
-    )))
+    NotebookAddCardTool::new(
+        std::env::temp_dir().join(format!(
+            "haruspex-nb-add-{}",
+            crate::hash_util::random_hex(6).unwrap()
+        )),
+        FakePython::answering(""),
+    )
+}
+
+/// `notebook_edit_card` with a Python sandbox that prints nothing.
+fn edit_tool() -> NotebookEditCardTool {
+    NotebookEditCardTool::new(FakePython::answering(""))
 }
 
 /// `notebook_search` with no embedder: keyword search only.
@@ -603,7 +654,7 @@ async fn edits_moves_and_deletes_cards() {
     assert!(list.contains("row_id,text:text,done:checkbox,note:text\n"));
 
     let edited = run(
-        &NotebookEditCardTool,
+        &edit_tool(),
         json!({"card": text, "append_text": "Day two."}),
         &ctx,
     )
@@ -628,7 +679,7 @@ async fn edits_moves_and_deletes_cards() {
             "only chart cards take chart.",
         ),
     ] {
-        let out = run(&NotebookEditCardTool, args, &ctx).await;
+        let out = run(&edit_tool(), args, &ctx).await;
         assert!(
             out.is_error && out.content.contains(want),
             "{}",
@@ -651,12 +702,7 @@ async fn edits_moves_and_deletes_cards() {
         .await
         .content;
     assert_eq!(gone, format!("Moved card {text} to Trash."));
-    let again = run(
-        &NotebookEditCardTool,
-        json!({"card": text, "title": "x"}),
-        &ctx,
-    )
-    .await;
+    let again = run(&edit_tool(), json!({"card": text, "title": "x"}), &ctx).await;
     assert!(again.content.contains(&format!("Card {text} is in Trash.")));
 
     let file = run(
@@ -687,7 +733,7 @@ async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
     )));
     let chart = db.notebook_get(&nb).unwrap().cards.remove(1).id;
     let edited = run(
-        &NotebookEditCardTool,
+        &edit_tool(),
         json!({"card": chart, "chart": {"type": "line", "group": "sum"}}),
         &ctx,
     )
@@ -855,7 +901,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     std::fs::write(work.path().join("report.pdf"), b"%PDF-1.7 tiny").unwrap();
     let mut ctx = chat(&db);
     ctx.workdir = Some(work.path().to_path_buf());
-    let tool = NotebookAddCardTool::new(data.path().to_path_buf());
+    let tool = NotebookAddCardTool::new(data.path().to_path_buf(), FakePython::answering(""));
     let nb = db.notebook_create("Files", &[]).unwrap().id;
 
     let added = run(
@@ -919,4 +965,103 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
         assert!(out.is_error, "{args}: {}", out.content);
     }
     assert_eq!(db.notebook_get(&nb).unwrap().cards.len(), 2);
+}
+
+#[tokio::test]
+async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output() {
+    use super::python_card::RESULT_MARK;
+    let db = Arc::new(Database::open_in_memory());
+    let ctx = chat(&db);
+    let nb = db.notebook_create("Speakers", &[]).unwrap().id;
+    let table = run(
+        &add_tool(),
+        json!({"notebook": nb, "kind": "table", "title": "Shortlist", "csv": "Name,Price:number\nJBL,129"}),
+        &ctx,
+    )
+    .await;
+    assert!(!table.is_error, "{}", table.content);
+
+    let python = FakePython::answering(&format!("mean 129\n{RESULT_MARK}Name,Price\nJBL,129\n"));
+    let tool = NotebookAddCardTool::new(std::env::temp_dir(), python.clone());
+    let added = run(
+        &tool,
+        json!({"notebook": nb, "kind": "python", "title": "Mean", "code": "print('mean', tables['Shortlist']['Price'].mean())"}),
+        &ctx,
+    )
+    .await;
+    assert!(!added.is_error, "{}", added.content);
+    assert!(
+        added.content.contains("Stdout:\nmean 129"),
+        "{}",
+        added.content
+    );
+    assert!(
+        added
+            .content
+            .contains("the user can save it as a table card"),
+        "{}",
+        added.content
+    );
+
+    // One run, in the notebook's sandbox, with the table and the code in it.
+    let scripts = python.scripts.lock().unwrap().clone();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].0, format!("notebook-{nb}"));
+    assert!(scripts[0].1.contains("Shortlist"), "{}", scripts[0].1);
+    assert!(
+        scripts[0].1.contains("exec(compile(_nb_code"),
+        "{}",
+        scripts[0].1
+    );
+
+    // Its output is on the card, as the Notebooks tab reads it.
+    let card = db
+        .notebook_get(&nb)
+        .unwrap()
+        .cards
+        .into_iter()
+        .find(|c| c.kind == "python")
+        .unwrap();
+    let out = &serde_json::from_str::<Value>(&card.meta).unwrap()["output"];
+    assert_eq!(out["stdout"], "mean 129\n");
+    assert_eq!(out["result"], "mean 129");
+    assert_eq!(out["result_csv"], "Name,Price\nJBL,129\n");
+    assert_eq!(out["error"], Value::Null);
+    assert_eq!(out["artifacts"][0]["kind"], "image");
+    assert!(out["read_versions"].as_object().unwrap().len() == 1);
+
+    // New code runs again; a title alone doesn't.
+    let edit = NotebookEditCardTool::new(python.clone());
+    let changed = run(&edit, json!({"card": card.id, "code": "print(1)"}), &ctx).await;
+    assert!(changed.content.contains("Stdout:"), "{}", changed.content);
+    run(&edit, json!({"card": card.id, "title": "Average"}), &ctx).await;
+    assert_eq!(python.scripts.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_python_card_is_saved_but_not_run_with_python_off() {
+    let db = Arc::new(Database::open_in_memory());
+    crate::settings::put_section_value(
+        &db,
+        crate::settings::SettingsSection::Integrations,
+        &json!({"sandboxEnabled": false}),
+    )
+    .unwrap();
+    let ctx = chat(&db);
+    let nb = db.notebook_create("N", &[]).unwrap().id;
+    let python = FakePython::answering("x");
+    let tool = NotebookAddCardTool::new(std::env::temp_dir(), python.clone());
+    let added = run(
+        &tool,
+        json!({"notebook": nb, "kind": "python", "code": "print(1)"}),
+        &ctx,
+    )
+    .await;
+    assert!(!added.is_error);
+    assert!(
+        added.content.contains("Saved, not run: Python is off"),
+        "{}",
+        added.content
+    );
+    assert!(python.scripts.lock().unwrap().is_empty());
 }

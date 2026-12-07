@@ -12,7 +12,16 @@ vi.mock('#lib/notebooks/api.ts', async (orig) => ({
 	getRows: vi.fn()
 }));
 
-import { isStale, keepArtifacts, prelude, runPythonCard, tableSpecs } from './pythonRun';
+import {
+	cardScript,
+	isStale,
+	keepArtifacts,
+	prelude,
+	RESULT_MARK,
+	runPythonCard,
+	splitResult,
+	tableSpecs
+} from './pythonRun';
 
 function card(over: Partial<NotebookCard>): NotebookCard {
 	return {
@@ -73,22 +82,29 @@ describe('python cards', () => {
 		expect(code).toContain('pd.to_numeric');
 	});
 
-	it('runs setup, the code, then reads a DataFrame result as CSV', async () => {
-		py.runPython
-			.mockResolvedValueOnce(ok())
-			.mockResolvedValueOnce(ok({ stdout: 'hello\n' }))
-			.mockResolvedValueOnce(ok({ stdout: 'Name,Price\nJBL,129\n' }));
+	it('runs the tables, the code and the result as one script, since each run starts afresh', async () => {
+		py.runPython.mockResolvedValueOnce(
+			ok({ stdout: `hello\n${RESULT_MARK}Name,Price\nJBL,129\n` })
+		);
 		const t = card({ id: 't' });
 		const out = await runPythonCard(card({ id: 'p', kind: 'python', body: 'print("hello")' }), [t]);
-		expect(py.runPython.mock.calls.map((c) => c[0])).toEqual([
-			'notebook-n1',
-			'notebook-n1',
-			'notebook-n1'
-		]);
-		expect(py.runPython.mock.calls[1][1]).toBe('print("hello")');
+		expect(py.runPython).toHaveBeenCalledTimes(1);
+		const [id, script] = py.runPython.mock.calls[0];
+		expect(id).toBe('notebook-n1');
+		expect(script).toContain('tables = _nb_frames(');
+		expect(script).toContain('_nb_code = "print(\\"hello\\")"');
+		expect(script).toContain('exec(compile(_nb_code, "<card>", "exec"), globals())');
 		expect(out.stdout).toBe('hello\n');
+		expect(out.result).toBe('hello');
 		expect(out.result_csv).toBe('Name,Price\nJBL,129\n');
 		expect(out.read_versions).toEqual({ t: 2 });
+	});
+
+	it('takes the result CSV from after the last mark only', () => {
+		expect(splitResult('plain\n')).toEqual({ stdout: 'plain\n' });
+		expect(splitResult(`a${RESULT_MARK}x,y\n1,2\n`)).toEqual({ stdout: 'a', csv: 'x,y\n1,2\n' });
+		expect(splitResult(`a${RESULT_MARK}`)).toEqual({ stdout: 'a', csv: undefined });
+		expect(cardScript([], 'x = 1')).toContain('_nb_code = "x = 1"');
 	});
 
 	it('is stale once a table it read changes', () => {

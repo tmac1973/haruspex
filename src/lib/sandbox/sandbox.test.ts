@@ -26,7 +26,8 @@ describe('host-side python sandbox facade', () => {
 			stdout: '42\n',
 			stderr: '',
 			exitCode: 0,
-			createdFiles: ['/tmp/chart.png']
+			createdFiles: ['/tmp/chart.png'],
+			imageDataUrls: ['data:image/png;base64,iVBORw0KGgo=']
 		});
 		const onOutput = vi.fn();
 		const res = await runPython('chat-1', 'print(42)', { timeoutMs: 5000, onOutput });
@@ -40,6 +41,11 @@ describe('host-side python sandbox facade', () => {
 		expect(res.error).toBeNull();
 		expect(res.stdout).toBe('42\n');
 		expect(res.notes[0]).toContain('/tmp/chart.png');
+		// The pictures the run saved come back as image artifacts.
+		expect(res.artifactsList).toEqual([
+			{ kind: 'image', mime: 'image/png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }
+		]);
+		expect(res.artifacts).toBe(1);
 		expect(onOutput).toHaveBeenCalledWith('42\n');
 	});
 

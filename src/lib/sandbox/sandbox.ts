@@ -57,13 +57,19 @@ export async function runPython(
 			res.createdFiles.length > 0 ? [`Created files: ${res.createdFiles.join(', ')}`] : [];
 		const errText = res.stderr.trim() || `Python exited with code ${res.exitCode}`;
 		if (!res.ok) noteRunError(errText);
+		// The pictures the run saved (matplotlib's figures among them).
+		const artifactsList: Artifact[] = (res.imageDataUrls ?? []).map((dataUrl) => ({
+			kind: 'image',
+			mime: /^data:([^;,]+)/.exec(dataUrl)?.[1] ?? 'image/png',
+			dataUrl
+		}));
 		return {
 			stdout: res.stdout,
 			stderr: res.stderr,
 			result: res.stdout.trim(),
 			error: res.ok ? null : errText,
-			artifacts: 0,
-			artifactsList: [],
+			artifacts: artifactsList.length,
+			artifactsList,
 			notes,
 			duration_ms: Date.now() - started
 		};
