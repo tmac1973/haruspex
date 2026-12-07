@@ -35,6 +35,7 @@ pub mod model_fit;
 pub mod model_judge;
 pub mod models;
 pub mod net_auth;
+pub mod notebook_files;
 pub mod notify;
 pub mod path_util;
 pub mod prompts;

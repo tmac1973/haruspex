@@ -671,27 +671,80 @@ pub fn notebook_changed(bus: &crate::events::EventBus, notebook_id: &str, card_i
 
 // ── notebook_add_card ────────────────────────────────────────────────────
 
-pub struct NotebookAddCardTool;
+/// `notebook_add_card`. An attachment or image card keeps its file in the
+/// notebook file store under `data_dir` (`crate::notebook_files`), the folder
+/// the desktop keeps them in.
+pub struct NotebookAddCardTool {
+    data_dir: std::path::PathBuf,
+}
+
+impl NotebookAddCardTool {
+    pub fn new(data_dir: std::path::PathBuf) -> Self {
+        Self { data_dir }
+    }
+
+    /// The file an attachment or image card keeps: `path` in the working
+    /// folder (a full path with none, as in the Shell), or `image`, a
+    /// picture an image tool made.
+    fn file_for_card(
+        &self,
+        db: &Database,
+        args: &Value,
+        ctx: &ToolExecContext,
+    ) -> Result<crate::notebook_files::StoredFile, String> {
+        if !text_arg(args, "file").trim().is_empty() {
+            return Err(
+                "A file dropped in the chat can only be added in the Haruspex window. Give its path instead."
+                    .into(),
+            );
+        }
+        let image = text_arg(args, "image");
+        if !image.trim().is_empty() {
+            let hash = image_hash_re()
+                .find(&image)
+                .map(|m| m.as_str().to_string())
+                .ok_or("image must be a haruspex-img:// URL.")?;
+            return crate::notebook_files::store_from_image(db, &self.data_dir, &hash);
+        }
+        let path = text_arg(args, "path");
+        if path.trim().is_empty() {
+            return Err("Give path or image for an attachment or image card.".into());
+        }
+        let resolved = crate::tools::native::fs::resolve_path(path.trim(), ctx.workdir.as_deref())?;
+        crate::notebook_files::store_named_path(
+            &crate::notebook_files::dir(&self.data_dir)?,
+            &resolved,
+        )
+    }
+}
+
+/// A cached picture's hash, as an image tool's URL carries it.
+fn image_hash_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new("[0-9a-f]{64}").expect("valid regex"))
+}
 
 #[async_trait]
 impl NativeTool for NotebookAddCardTool {
     fn definition(&self) -> ToolDefinition {
         ToolDefinition::function(
             "notebook_add_card",
-            "Add a card to a notebook. kind text: give text (Markdown, links allowed). kind table: give csv with a header row; a header may name its type as Name:type (text, number, currency, url, date, checkbox, status). kind checklist: give items, one per line, \"[x] \" in front of done ones. kind python: give code (the notebook tables are pandas DataFrames in tables[\"Title\"]; leave a DataFrame in result to offer it as a table). kind chart: give chart; it draws a table card of this notebook and redraws when the table changes.",
+            "Add a card to a notebook. kind text: give text (Markdown, links allowed). kind table: give csv with a header row; a header may name its type as Name:type (text, number, currency, url, date, checkbox, status). kind checklist: give items, one per line, \"[x] \" in front of done ones. kind python: give code (the notebook tables are pandas DataFrames in tables[\"Title\"]; leave a DataFrame in result to offer it as a table). kind attachment or image: give path to a file, or image. kind chart: give chart; it draws a table card of this notebook and redraws when the table changes.",
             json!({
                 "type": "object",
                 "properties": {
                     "notebook": notebook_arg(),
                     "kind": {
                         "type": "string",
-                        "enum": ["text", "table", "checklist", "python", "chart"]
+                        "enum": ["text", "table", "checklist", "python", "attachment", "image", "chart"]
                     },
                     "title": { "type": "string", "description": "The card's title." },
                     "text": { "type": "string", "description": "kind text: the Markdown." },
                     "csv": { "type": "string", "description": "kind table: CSV with a header row." },
                     "items": { "type": "string", "description": "kind checklist: one item per line." },
                     "code": { "type": "string", "description": "kind python: the Python code." },
+                    "path": { "type": "string", "description": "kind attachment or image: a file in the working folder (a full path in the Shell tab)." },
+                    "image": { "type": "string", "description": "kind image: a haruspex-img:// URL from an image tool, instead of path." },
                     "chart": chart::chart_arg_schema(),
                     "after": { "type": "string", "description": "Put it after this card id; omit for the end." }
                 },
@@ -735,9 +788,14 @@ impl NativeTool for NotebookAddCardTool {
                     card.meta = chart::build_chart_meta(db, &nb.id, &arg)?;
                 }
                 "attachment" | "image" => {
-                    return Err(format!(
-                        "A turn with no app window can't add {kind} cards. Add a text card that names the file instead."
-                    ))
+                    let file = self.file_for_card(db, &args, ctx)?;
+                    if card.title.trim().is_empty() {
+                        card.title = match file.name.rsplit_once('.') {
+                            Some((stem, _)) if !stem.is_empty() => stem.to_string(),
+                            _ => file.name.clone(),
+                        };
+                    }
+                    card.meta = serde_json::to_string(&file).map_err(|e| e.to_string())?;
                 }
                 other => return Err(format!("Unknown kind \"{other}\".")),
             }

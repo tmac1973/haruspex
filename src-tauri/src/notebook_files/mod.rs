@@ -12,205 +12,29 @@ pub mod work;
 use crate::blob_cache;
 use crate::db::Database;
 use crate::ipc_util::header;
-use serde::Serialize;
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
-/// The largest notebook file another computer or the web client may read.
-pub const MAX_SHARED_BYTES: usize = 25 * 1_048_576;
-
-/// The largest file a notebook keeps.
-pub const MAX_FILE_BYTES: u64 = 200 * 1_048_576;
-
-/// A stored file, as a card's `meta` records it.
-#[derive(Clone, Debug, Serialize, ts_rs::TS)]
-#[ts(export, rename = "NotebookFile")]
-pub struct StoredFile {
-    pub hash: String,
-    pub name: String,
-    pub mime: String,
-    #[ts(type = "number")]
-    pub size: u64,
-}
+// The store itself is core's (`haruspex_core::notebook_files`), so a turn
+// with no window keeps files in the same folder.
+pub use haruspex_core::notebook_files::{
+    is_runnable, mime_for_name, path_of, safe_name, store_bytes, store_named_path, StoredFile,
+    MAX_FILE_BYTES, MAX_SHARED_BYTES,
+};
 
 pub fn dir(app: &AppHandle) -> Result<PathBuf, String> {
-    blob_cache::cache_dir(app, "notebook_files", "notebook file")
-}
-
-/// The MIME type for a file name, by extension; generic bytes otherwise.
-pub fn mime_for_name(name: &str) -> &'static str {
-    let ext = Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        "bmp" => "image/bmp",
-        "avif" => "image/avif",
-        "pdf" => "application/pdf",
-        "txt" | "log" => "text/plain",
-        "md" | "markdown" => "text/markdown",
-        "csv" => "text/csv",
-        "json" => "application/json",
-        "html" | "htm" => "text/html",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "odt" => "application/vnd.oasis.opendocument.text",
-        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
-        "zip" => "application/zip",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "mp4" => "video/mp4",
-        _ => "application/octet-stream",
-    }
-}
-
-fn too_big(size: u64) -> Result<(), String> {
-    if size > MAX_FILE_BYTES {
-        Err("Files over 200 MB can't be added.".into())
-    } else {
-        Ok(())
-    }
-}
-
-/// Keep `bytes` and return its hash. Same bytes, same file.
-pub fn store_bytes(dir: &Path, bytes: &[u8]) -> Result<String, String> {
-    if bytes.is_empty() {
-        return Err("The file is empty.".into());
-    }
-    too_big(bytes.len() as u64)?;
-    let hash = blob_cache::hash_bytes(bytes);
-    let final_path = dir.join(&hash);
-    if !final_path.exists() {
-        let part = dir.join(format!("{hash}.part"));
-        std::fs::write(&part, bytes).map_err(|e| format!("Could not keep the file: {e}"))?;
-        std::fs::rename(&part, &final_path).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            format!("Could not keep the file: {e}")
-        })?;
-    }
-    Ok(hash)
-}
-
-/// Copy the file at `path` in, hashing as it goes. Returns its hash and size.
-pub fn store_path(dir: &Path, path: &Path) -> Result<(String, u64), String> {
-    let meta =
-        std::fs::metadata(path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("{} is not a file.", path.display()));
-    }
-    too_big(meta.len())?;
-    if meta.len() == 0 {
-        return Err("The file is empty.".into());
-    }
-    let mut src =
-        std::fs::File::open(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
-    let part = dir.join(format!(
-        "incoming-{}.part",
-        crate::hash_util::random_hex(8)?
-    ));
-    let result = (|| {
-        let mut out =
-            std::fs::File::create(&part).map_err(|e| format!("Could not keep the file: {e}"))?;
-        let mut hasher = Sha256::new();
-        let mut buf = vec![0u8; 1 << 16];
-        let mut size = 0u64;
-        loop {
-            let n = src
-                .read(&mut buf)
-                .map_err(|e| format!("Can't read {}: {e}", path.display()))?;
-            if n == 0 {
-                break;
-            }
-            size += n as u64;
-            too_big(size)?;
-            hasher.update(&buf[..n]);
-            out.write_all(&buf[..n])
-                .map_err(|e| format!("Could not keep the file: {e}"))?;
-        }
-        let hash = crate::hash_util::hex(&hasher.finalize());
-        let final_path = dir.join(&hash);
-        if final_path.exists() {
-            let _ = std::fs::remove_file(&part);
-        } else {
-            std::fs::rename(&part, &final_path)
-                .map_err(|e| format!("Could not keep the file: {e}"))?;
-        }
-        Ok((hash, size))
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    result
-}
-
-/// `<dir>/<hash>` when the hash is well formed and the file is there.
-pub fn path_of(dir: &Path, hash: &str) -> Result<PathBuf, String> {
-    if !blob_cache::is_valid_hash(hash) {
-        return Err("Not a notebook file.".into());
-    }
-    let p = dir.join(hash);
-    if p.is_file() {
-        Ok(p)
-    } else {
-        Err("That file is no longer kept.".into())
-    }
+    use tauri::Manager;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    haruspex_core::notebook_files::dir(&data)
 }
 
 /// Remove files nothing refers to any more. Run after the Trash purge.
-pub fn sweep(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn sweep(db: &Database, dir: &std::path::Path) -> Result<(), String> {
     blob_cache::remove_strays(dir, &db.notebook_referenced_hashes()?, "notebook file");
     Ok(())
-}
-
-/// Extensions the system would run rather than show: opening one of these
-/// is refused, and Save a copy… is the way to get it out.
-const RUNNABLE: &[&str] = &[
-    "exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jse", "wsf", "hta", "lnk", "sh",
-    "bash", "zsh", "csh", "command", "desktop", "app", "appimage", "run", "bin", "jar", "py",
-    "pyw", "pl", "rb", "deb", "rpm", "pkg", "dmg", "reg", "url", "scpt",
-];
-
-/// Whether a file named `name` would run code if opened.
-pub fn is_runnable(name: &str) -> bool {
-    Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| RUNNABLE.contains(&e.to_ascii_lowercase().as_str()))
-}
-
-/// A file name safe to create: no folders, no leading dots, nothing empty.
-fn safe_name(name: &str) -> String {
-    let base = Path::new(name)
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let cleaned: String = base
-        .chars()
-        .map(|c| {
-            if c.is_control() || "<>:\"/\\|?*".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim_start_matches('.').trim();
-    if trimmed.is_empty() {
-        "file".into()
-    } else {
-        trimmed.to_string()
-    }
 }
 
 /// Keep a file sent as the raw body, named by the `x-name` header, typed by
@@ -246,22 +70,9 @@ pub async fn notebook_file_store(
 #[tauri::command]
 pub async fn notebook_file_store_path(app: AppHandle, path: String) -> Result<StoredFile, String> {
     let dir = dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let p = PathBuf::from(&path);
-        let (hash, size) = store_path(&dir, &p)?;
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "file".into());
-        Ok(StoredFile {
-            mime: mime_for_name(&name).to_string(),
-            hash,
-            name,
-            size,
-        })
-    })
-    .await
-    .map_err(|e| format!("store task panicked: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || store_named_path(&dir, &PathBuf::from(&path)))
+        .await
+        .map_err(|e| format!("store task panicked: {e}"))?
 }
 
 /// Keep a copy of a file an agent names: `path` inside `workdir` (Chat and
@@ -332,27 +143,17 @@ pub async fn notebook_file_from_image(
     db: tauri::State<'_, Database>,
     hash: String,
 ) -> Result<StoredFile, String> {
-    let row = db
-        .image_by_hash(&hash)?
-        .ok_or_else(|| "That picture is no longer kept.".to_string())?;
-    let src = crate::blob_cache::find(&crate::image_cache::cache_dir(&app)?, &hash, |_| Ok(true))?
-        .ok_or_else(|| "That picture is no longer kept.".to_string())?;
-    let dir = dir(&app)?;
-    let (stored, size) = tauri::async_runtime::spawn_blocking(move || store_path(&dir, &src))
-        .await
-        .map_err(|e| format!("store task panicked: {e}"))??;
-    let ext = row
-        .mime
-        .rsplit('/')
-        .next()
-        .unwrap_or("png")
-        .replace("jpeg", "jpg");
-    Ok(StoredFile {
-        hash: stored,
-        name: format!("picture.{ext}"),
-        mime: row.mime,
-        size,
+    use tauri::Manager;
+    let data = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let db = db.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        haruspex_core::notebook_files::store_from_image(&db, &data, &hash)
     })
+    .await
+    .map_err(|e| format!("store task panicked: {e}"))?
 }
 
 /// Save a copy of a kept file to `path`, chosen in a Save dialog.
@@ -386,7 +187,7 @@ mod tests {
         let src_dir = temp_dir("nbfiles-src");
         let src = src_dir.join("notes.txt");
         std::fs::write(&src, b"some notes").unwrap();
-        let (hash, size) = store_path(&dir, &src).unwrap();
+        let (hash, size) = haruspex_core::notebook_files::store_path(&dir, &src).unwrap();
         assert_eq!(hash, blob_cache::hash_bytes(b"some notes"));
         assert_eq!(size, 10);
         assert!(path_of(&dir, &hash).is_ok());
