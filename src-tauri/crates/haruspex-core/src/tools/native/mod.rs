@@ -115,7 +115,9 @@ pub fn default_tool_registry_full(
     reg.register_native(Arc::new(camera::CameraLogTool));
     reg.register_native(Arc::new(notebooks::NotebookListTool));
     reg.register_native(Arc::new(notebooks::NotebookReadTool));
-    reg.register_native(Arc::new(notebooks::NotebookSearchTool));
+    reg.register_native(Arc::new(notebooks::NotebookSearchTool::new(
+        reg.memory_embedder_slot(),
+    )));
     reg.register_native(Arc::new(notebooks::NotebookCreateTool));
     reg.register_native(Arc::new(notebooks::NotebookAddCardTool));
     reg.register_native(Arc::new(notebooks::NotebookEditCardTool));

@@ -468,7 +468,77 @@ impl NativeTool for NotebookReadTool {
 
 // ── notebook_search ──────────────────────────────────────────────────────
 
-pub struct NotebookSearchTool;
+/// Keyword search, merged with meaning-based hits when Settings → Notebooks
+/// → Semantic search is on and the host's embedding model is on disk, as the
+/// window's `notebook_search` command does. Semantic trouble falls back to
+/// keyword alone.
+pub struct NotebookSearchTool {
+    embedder: crate::memory_embedder::MemoryEmbedderSlot,
+}
+
+impl NotebookSearchTool {
+    pub fn new(embedder: crate::memory_embedder::MemoryEmbedderSlot) -> Self {
+        Self { embedder }
+    }
+
+    /// The embedder to search with, when semantic search should run.
+    fn semantic_embedder(
+        &self,
+        db: &Database,
+    ) -> Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
+        if !semantic_search_on(db) {
+            return None;
+        }
+        crate::memory_embedder::embedder_in(&self.embedder)
+    }
+}
+
+/// Settings → Notebooks → Semantic search. Off when never saved.
+fn semantic_search_on(db: &Database) -> bool {
+    use crate::settings::{get_section_value, section_for_app_key};
+    get_section_value(db, section_for_app_key("notebooks"))
+        .ok()
+        .flatten()
+        .and_then(|s| s.get("notebooks")?.get("semanticSearch")?.as_bool())
+        .unwrap_or(false)
+}
+
+/// Keyword hits, merged with semantic ones from `embedder` when it is there.
+async fn search_hits(
+    db: &Database,
+    embedder: Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>>,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<crate::db::notebook_search::NotebookSearchHit>, String> {
+    let keyword = db.notebook_search_keyword(query, limit)?;
+    let Some(embedder) = embedder else {
+        return Ok(keyword);
+    };
+    let (db, query) = (db.clone(), query.to_string());
+    let semantic = tokio::task::spawn_blocking(move || {
+        if !embedder.available() {
+            return Ok(None);
+        }
+        let embed = |t: &[String]| embedder.embed(t);
+        db.notebook_search_semantic(&embed, embedder.model_name(), &query, limit as usize)
+            .map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r);
+    match semantic {
+        Ok(Some(semantic)) => Ok(crate::db::notebook_semantic::merge_hits(
+            keyword,
+            semantic,
+            limit as usize,
+        )),
+        Ok(None) => Ok(keyword),
+        Err(e) => {
+            log::warn!("notebook semantic search failed: {e}");
+            Ok(keyword)
+        }
+    }
+}
 
 #[async_trait]
 impl NativeTool for NotebookSearchTool {
@@ -491,9 +561,15 @@ impl NativeTool for NotebookSearchTool {
     }
 
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let hits = match db_of(ctx) {
+            Ok(db) => {
+                let embedder = self.semantic_embedder(db);
+                search_hits(db, embedder, &text_arg(&args, "query"), 20).await
+            }
+            Err(e) => Err(e),
+        };
         output((|| {
-            let db = db_of(ctx)?;
-            let hits = db.notebook_search_keyword(&text_arg(&args, "query"), 20)?;
+            let hits = hits?;
             if hits.is_empty() {
                 return Ok("No matches.".to_string());
             }
