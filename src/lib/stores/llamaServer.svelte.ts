@@ -267,13 +267,22 @@ export async function stopServer(): Promise<void> {
  * start is under way, or null when no model is installed; the status follows
  * as the sidecar reports it.
  */
-export async function startActiveModel(): Promise<string | null> {
-	cancelPendingRestart();
+/**
+ * The active model's path on this computer (the one Settings names, else any
+ * downloaded), set as the active model; null when there is none.
+ */
+export async function resolveActiveModelPath(): Promise<string | null> {
 	const modelPath = await invoke<string | null>('get_active_model_path', {
 		preferredFilename: getActiveLocalModelFilename() || null
 	});
+	if (modelPath) setActiveLocalModel(modelPath);
+	return modelPath;
+}
+
+export async function startActiveModel(): Promise<string | null> {
+	cancelPendingRestart();
+	const modelPath = await resolveActiveModelPath();
 	if (!modelPath) return null;
-	setActiveLocalModel(modelPath);
 	void (async () => {
 		await stopServer();
 		await startServer(modelPath, getSettings().contextSize);

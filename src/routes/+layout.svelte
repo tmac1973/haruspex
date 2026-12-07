@@ -95,6 +95,7 @@
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
+	import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
 	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
 	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
 	import { reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
@@ -301,6 +302,11 @@
 		if (desktop) void startEngine();
 	});
 	onMount(() => void initWebviewExecutor());
+	// Settings another device changed: every window reads them again, and
+	// the main window applies an inference change to the local server.
+	onMount(() => {
+		if (desktop) return followSettingsChangedElsewhere(!detached);
+	});
 	onMount(() => {
 		if (!isTauriRuntime()) {
 			void resolveSessionRole();
