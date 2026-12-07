@@ -96,14 +96,20 @@ pub struct ComfyModelSet {
     pub files: Vec<ComfyModelFile>,
 }
 
+/// A Hugging Face repo at the commit whose files the hashes here describe.
+/// Pinned rather than `main`, so a re-upload under the same name cannot make
+/// a shipped hash stale (#1649, #1654).
+#[derive(Clone, Copy)]
+struct Hf(&'static str, &'static str);
+
 fn file(
     folder: ComfyFolder,
-    repo: &str,
+    Hf(repo, rev): Hf,
     path: &str,
     sha256: &str,
     size_bytes: u64,
 ) -> ComfyModelFile {
-    let url = format!("https://huggingface.co/{repo}/resolve/main/{path}");
+    let url = format!("https://huggingface.co/{repo}/resolve/{rev}/{path}");
     ComfyModelFile {
         folder,
         filename: filename_of(&url),
@@ -141,10 +147,22 @@ pub const QWEN_EDIT_LICENCE: Licence = Licence {
 /// The shipped sets: the files the templates were measured with.
 pub fn comfy_model_sets() -> Vec<ComfyModelSet> {
     use ComfyFolder::*;
-    const MING: &str = "Comfy-Org/Ming-Image";
-    const QWEN: &str = "Comfy-Org/Qwen-Image-2.1";
-    const KLEIN: &str = "Comfy-Org/Flux-2-Klein-4B";
-    const QWEN_IMAGE: &str = "Comfy-Org/Qwen-Image";
+    const MING: Hf = Hf(
+        "Comfy-Org/Ming-Image",
+        "6d403d8d73dcad7de33d60c856ceeb1e6a90e591",
+    );
+    const QWEN: Hf = Hf(
+        "Comfy-Org/Qwen-Image-2.1",
+        "a8342359c61979b06a8dafb1a47991fe1f30e994",
+    );
+    const KLEIN: Hf = Hf(
+        "Comfy-Org/Flux-2-Klein-4B",
+        "5b3abca5c0dc1ecd4eaf3340868d09063fc1c965",
+    );
+    const QWEN_IMAGE: Hf = Hf(
+        "Comfy-Org/Qwen-Image",
+        "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+    );
     vec![
         ComfyModelSet {
             family: "ming".into(),
@@ -220,7 +238,10 @@ pub fn comfy_model_sets() -> Vec<ComfyModelSet> {
                 // the size of the bf16 Comfy-Org ships.
                 file(
                     DiffusionModels,
-                    "black-forest-labs/FLUX.2-klein-4b-fp8",
+                    Hf(
+                        "black-forest-labs/FLUX.2-klein-4b-fp8",
+                        "5b4408e59397a4a37ccb46afe426d8ed86379441",
+                    ),
                     "flux-2-klein-4b-fp8.safetensors",
                     "97ed34fe0567e436200f2faee3939b88f2b5d99f8af2a4dc16532c4245c0ccb6",
                     4_070_624_520,
@@ -255,7 +276,10 @@ pub fn comfy_model_sets() -> Vec<ComfyModelSet> {
             files: vec![
                 file(
                     DiffusionModels,
-                    "Comfy-Org/Qwen-Image-Edit",
+                    Hf(
+                        "Comfy-Org/Qwen-Image-Edit",
+                        "f68ace85e60b4a02a323e394253731947657b7d2",
+                    ),
                     "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors",
                     "11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829",
                     20_499_083_824,
@@ -277,7 +301,10 @@ pub fn comfy_model_sets() -> Vec<ComfyModelSet> {
                 // 4 steps at CFG 1 instead of 20 at CFG 4 (Apache 2.0).
                 file(
                     Loras,
-                    "lightx2v/Qwen-Image-Edit-2511-Lightning",
+                    Hf(
+                        "lightx2v/Qwen-Image-Edit-2511-Lightning",
+                        "d74eba145674fd7e31b949324e148e21e7118abd",
+                    ),
                     "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
                     "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f",
                     849_608_296,
@@ -307,8 +334,14 @@ pub const LTX23_LICENCE: Licence = Licence {
 /// RAM are what a run needs with ComfyUI offloading what it can.
 pub fn comfy_video_sets() -> Vec<ComfyModelSet> {
     use ComfyFolder::*;
-    const WAN22: &str = "Comfy-Org/Wan_2.2_ComfyUI_Repackaged";
-    const WAN21: &str = "Comfy-Org/Wan_2.1_ComfyUI_repackaged";
+    const WAN22: Hf = Hf(
+        "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+        "ee6f4a40737a995bf5818954cfce6d59443b0f04",
+    );
+    const WAN21: Hf = Hf(
+        "Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+        "123acf1cc74bccbb9bfff8ac1ee72edc08c2341d",
+    );
     let umt5 = || {
         file(
             TextEncoders,
@@ -444,28 +477,28 @@ pub fn comfy_video_sets() -> Vec<ComfyModelSet> {
             files: vec![
                 file(
                     Checkpoints,
-                    "Lightricks/LTX-2.3-fp8",
+                    Hf("Lightricks/LTX-2.3-fp8", "91eda216f820e5ecb3d17dc9fe3b7cdaf56b587d"),
                     "ltx-2.3-22b-dev-fp8.safetensors",
                     "28606c5b5a06ce56f896d4dfcb20f212739e07a68fbe48e53638188449d26450",
                     29_145_431_166,
                 ),
                 file(
                     TextEncoders,
-                    "Comfy-Org/ltx-2",
+                    Hf("Comfy-Org/ltx-2", "ccde4ba417d7900669fd56dd292a883cee11ff37"),
                     "split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
                     "aaca463d11e6d8d2a4bdb0d6299214c15ef78a3f73e0ef8113d5a9d0219b3f6d",
                     9_447_702_218,
                 ),
                 file(
                     Loras,
-                    "Comfy-Org/ltx-2.3",
+                    Hf("Comfy-Org/ltx-2.3", "f20f3a54378001e5e6d642acc84719cc78addf4b"),
                     "split_files/loras/ltx_2.3_22b_distilled_1.1_lora_dynamic_fro09_avg_rank_111_bf16.safetensors",
                     "31e0c0195fb841bf31af78e8b60858f489e87ddcea4a5239abc80943da65e3ac",
                     2_741_024_390,
                 ),
                 file(
                     LatentUpscaleModels,
-                    "Lightricks/LTX-2.3",
+                    Hf("Lightricks/LTX-2.3", "c1521179de480464f366a98a9d9b2acc4cc097b9"),
                     "ltx-2.3-spatial-upscaler-x2-1.1.safetensors",
                     "5f416311fa8172b65af67530758964708d29a317b830d689a51143b7f91913ed",
                     995_743_560,
@@ -704,6 +737,36 @@ mod tests {
             assert_eq!(vae.url, bundled_vae.url);
             assert_eq!(vae.sha256, bundled_vae.sha256);
         }
+    }
+
+    /// Every download names the commit its hash was read from (#1654).
+    #[test]
+    fn urls_pin_a_revision() {
+        for s in catalogue() {
+            for f in &s.files {
+                crate::test_util::assert_pins_a_revision(&f.url);
+            }
+        }
+    }
+
+    /// Every download still exists upstream at the declared size and hash.
+    /// Network-dependent, so `#[ignore]`d: the `Model registry drift`
+    /// workflow runs it nightly with `-- --ignored registry_urls`.
+    #[tokio::test]
+    #[ignore]
+    async fn registry_urls_resolve_at_the_declared_size() {
+        let sets = catalogue();
+        let targets: Vec<(&str, u64, &str)> = sets
+            .iter()
+            .flat_map(|s| &s.files)
+            .map(|f| (f.url.as_str(), f.size_bytes, f.sha256.as_str()))
+            .collect();
+        let failures = crate::test_util::hf_drift(&targets).await;
+        assert!(
+            failures.is_empty(),
+            "registry drift:\n  {}",
+            failures.join("\n  ")
+        );
     }
 
     #[test]

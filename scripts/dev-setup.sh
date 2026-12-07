@@ -137,8 +137,9 @@ if [ "$SKIP_MODELS" = false ]; then
     else
         echo ">> Downloading Whisper model (ggml-base.en, ~148 MB)..."
         mkdir -p "$WHISPER_DIR"
+        # The commit src-tauri/src/models.rs pins (WHISPER_BASE).
         curl -L --progress-bar \
-            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin" \
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin" \
             -o "$WHISPER_MODEL"
         echo "   Saved: $WHISPER_MODEL"
     fi

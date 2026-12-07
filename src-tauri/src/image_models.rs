@@ -139,13 +139,13 @@ pub struct WeightFile {
 
 /// The VAEs, which both engines load as the same bf16 safetensors.
 pub const MING_VAE: WeightFile = WeightFile {
-    url: "https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/vae/ming_image_vae_bf16.safetensors",
+    url: "https://huggingface.co/Comfy-Org/Ming-Image/resolve/6d403d8d73dcad7de33d60c856ceeb1e6a90e591/vae/ming_image_vae_bf16.safetensors",
     sha256: "7f5bed402dc8c77dc2e0ab1929a85d4df433b7cf7b599dfa8c353da98db0b90a",
     size_bytes: 253_816_696,
 };
 
 pub const QWEN21_VAE: WeightFile = WeightFile {
-    url: "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+    url: "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/a8342359c61979b06a8dafb1a47991fe1f30e994/vae/qwen_image_2.1_vae_bf16.safetensors",
     sha256: "bb21f7473051e1ac368515dd3f2e15cd44d7a11748ee8823e1ddca3e4876b7c9",
     size_bytes: 675_509_688,
 };
@@ -154,7 +154,7 @@ pub const QWEN21_VAE: WeightFile = WeightFile {
 /// x4plus, the general model for photos and art. The Hugging Face copy is the
 /// official v0.1.0 release byte for byte (same SHA-256).
 pub const UPSCALER: WeightFile = WeightFile {
-    url: "https://huggingface.co/lllyasviel/Annotators/resolve/main/RealESRGAN_x4plus.pth",
+    url: "https://huggingface.co/lllyasviel/Annotators/resolve/982e7edaec38759d914a963c48c4726685de7d96/RealESRGAN_x4plus.pth",
     sha256: "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
     size_bytes: 67_040_989,
 };
@@ -185,7 +185,7 @@ pub fn filename_of(url: &str) -> String {
 }
 
 const MING_GGUF: &str =
-    "https://huggingface.co/voltaire321/Ming-Image-0.2-Design-GGUF/resolve/main";
+    "https://huggingface.co/voltaire321/Ming-Image-0.2-Design-GGUF/resolve/a40ba9fcac522e70ead12440d97751f8a745fbf2";
 
 fn file(role: ImageFileRole, url: &str, sha256: &str, size_bytes: u64) -> ImageModelFile {
     ImageModelFile {
@@ -269,7 +269,7 @@ pub fn image_registry() -> Vec<ImageModelInfo> {
                 file(Vae, MING_VAE.url, MING_VAE.sha256, MING_VAE.size_bytes),
                 file(
                     Tokenizer,
-                    "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design/resolve/main/mllm/tokenizer.json",
+                    "https://huggingface.co/inclusionAI/Ming-Image-0.2-Design/resolve/0d203f806e99f4979d26ea3d19f60a7bd4f2292b/mllm/tokenizer.json",
                     "e7ff01708d504f7bf4dbf7f5815adde57bab9a40e7f563ab6ad1acace4464917",
                     12_210_709,
                 ),
@@ -287,13 +287,13 @@ pub fn image_registry() -> Vec<ImageModelInfo> {
                 // The id stays `qwen21` so a choice made in Settings survives.
                 file(
                     Diffusion,
-                    "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/main/qwen-image-2.1-turbo-Q4_K_M.gguf",
+                    "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/5d1f9f759ea877ae556cda88dbec958b62ad3809/qwen-image-2.1-turbo-Q4_K_M.gguf",
                     "8940e8b522af886e0c0f5afddf720e82dd223cb9a43580b5f61c4d740452ac20",
                     4_199_565_120,
                 ),
                 file(
                     TextEncoder,
-                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
                     "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
                     5_027_784_800,
                 ),
@@ -304,7 +304,7 @@ pub fn image_registry() -> Vec<ImageModelInfo> {
                 // 1024×768, peaking at 12.8 GB with the desktop.
                 optional(file(
                     Vision,
-                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+                    "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/f982a07559d4a2f6c8744d840bf6fccab30eea96/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
                     "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
                     1_159_029_824,
                 )),
@@ -556,6 +556,38 @@ pub async fn image_model_delete(
 mod tests {
     use super::*;
     use crate::test_util::temp_dir;
+
+    /// Every download names the commit its hash was read from (#1654).
+    #[test]
+    fn urls_pin_a_revision() {
+        for m in image_registry() {
+            for f in &m.files {
+                crate::test_util::assert_pins_a_revision(&f.url);
+            }
+        }
+        crate::test_util::assert_pins_a_revision(UPSCALER.url);
+    }
+
+    /// Every download still exists upstream at the declared size and hash.
+    /// Network-dependent, so `#[ignore]`d: the `Model registry drift`
+    /// workflow runs it nightly with `-- --ignored registry_urls`.
+    #[tokio::test]
+    #[ignore]
+    async fn registry_urls_resolve_at_the_declared_size() {
+        let registry = image_registry();
+        let mut targets: Vec<(&str, u64, &str)> = registry
+            .iter()
+            .flat_map(|m| &m.files)
+            .map(|f| (f.url.as_str(), f.size_bytes, f.sha256.as_str()))
+            .collect();
+        targets.push((UPSCALER.url, UPSCALER.size_bytes, UPSCALER.sha256));
+        let failures = crate::test_util::hf_drift(&targets).await;
+        assert!(
+            failures.is_empty(),
+            "registry drift:\n  {}",
+            failures.join("\n  ")
+        );
+    }
 
     #[test]
     fn every_file_can_be_downloaded_and_verified() {

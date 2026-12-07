@@ -171,6 +171,11 @@ fn cached_path(storage: &str, checkpoint: &str, revision: &str) -> Option<String
 }
 
 /// The commit a repo's `main` is at: the snapshot Lemonade pulled.
+///
+/// Lemonade takes a checkpoint as `owner/repo:path` and always pulls `main`,
+/// so the commit the catalogue's URLs pin does not reach it, and it does not
+/// check our hashes. A re-upload upstream changes what a Lemonade install
+/// gets, where the bundled engine and ComfyUI keep the pinned file (#1654).
 async fn main_revision(repo: &str, proxy: Option<&ProxyConfig>) -> Result<String, String> {
     let client = crate::proxy::apply_proxy(
         reqwest::Client::builder().timeout(std::time::Duration::from_secs(30)),
@@ -285,6 +290,12 @@ mod tests {
                 "https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/vae/ming_image_vae_bf16.safetensors"
             )
             .as_deref(),
+            Some("Comfy-Org/Ming-Image:vae/ming_image_vae_bf16.safetensors")
+        );
+        // The catalogue's URLs name a commit; the checkpoint does not carry
+        // it, since Lemonade pulls `main` (see `main_revision`).
+        assert_eq!(
+            checkpoint_of(crate::image_models::MING_VAE.url).as_deref(),
             Some("Comfy-Org/Ming-Image:vae/ming_image_vae_bf16.safetensors")
         );
         assert_eq!(
