@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.33](https://github.com/tmac1973/haruspex/compare/v0.2.32...v0.2.33) (2026-12-07)
+
+A maintenance release from `release/0.2.x`.
+
+
+### Features
+
+* **inference:** amazon bedrock as a remote server, with its model list ([#1670](https://github.com/tmac1973/haruspex/issues/1670)) ([42da5aa](https://github.com/tmac1973/haruspex/commit/42da5aa5570f9bdebb1a08f6e8bfc54088dbbef6))
+
 ## [0.2.32](https://github.com/tmac1973/haruspex/compare/v0.2.31...v0.2.32) (2026-12-07)
 
 A maintenance release from `release/0.2.x`.
