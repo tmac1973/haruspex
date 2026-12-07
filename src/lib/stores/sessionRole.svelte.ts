@@ -13,7 +13,15 @@ export type SessionRoleState =
 	| { status: 'loading' }
 	| { status: 'unauthenticated'; error: string | null }
 	| { status: 'owner' }
-	| { status: 'guest'; conversationId: string; allowedTools: string[] };
+	| {
+			status: 'guest';
+			conversationId: string;
+			allowedTools: string[];
+			/** The guest-chat guest this is (`guests.rs`); none for a one-chat token. */
+			guestId: string | null;
+			/** The name the guest gave. */
+			name: string | null;
+	  };
 
 let roleState = $state<SessionRoleState>(
 	isTauriRuntime() ? { status: 'owner' } : { status: 'loading' }
@@ -38,7 +46,9 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 		return {
 			status: 'guest',
 			conversationId: data.conversation_id,
-			allowedTools
+			allowedTools,
+			guestId: typeof data.guest_id === 'string' ? data.guest_id : null,
+			name: typeof data.name === 'string' ? data.name : null
 		};
 	}
 	return { status: 'unauthenticated', error: 'Unrecognized session role' };
@@ -61,7 +71,10 @@ export async function authenticateRemoteToken(token: string): Promise<boolean> {
 			body: JSON.stringify({ token: trimmed })
 		});
 		if (!res.ok) {
-			roleState = { status: 'unauthenticated', error: 'Invalid or expired access token.' };
+			roleState = {
+				status: 'unauthenticated',
+				error: (await errorOf(res)) ?? 'Invalid or expired access token.'
+			};
 			return false;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
@@ -113,7 +126,11 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 			headers: { 'X-Haruspex': '1' }
 		});
 		if (!res.ok) {
-			roleState = { status: 'unauthenticated', error: null };
+			// Guest chat full says so; anything else is the sign-in page.
+			roleState = {
+				status: 'unauthenticated',
+				error: res.status === 503 ? await errorOf(res) : null
+			};
 			return roleState;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
@@ -123,6 +140,38 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 		roleState = { status: 'unauthenticated', error: 'Unable to reach Haruspex server.' };
 		return roleState;
 	}
+}
+
+/** The `error` a refusal's JSON body gives, if any. */
+async function errorOf(res: Response): Promise<string | null> {
+	try {
+		const body = (await res.json()) as { error?: unknown };
+		return typeof body.error === 'string' && body.error ? body.error : null;
+	} catch {
+		return null;
+	}
+}
+
+/** A guest-chat call that answers with the guest's role (`guest_routes.rs`). */
+async function guestCall(path: string, body?: unknown): Promise<void> {
+	const res = await fetch(path, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json', 'X-Haruspex': '1' },
+		body: JSON.stringify(body ?? {})
+	});
+	if (!res.ok) throw new Error((await errorOf(res)) ?? `Request failed (${res.status})`);
+	roleState = parseRolePayload((await res.json()) as Record<string, unknown>);
+}
+
+/** Start the guest's next chat; the session moves to it. */
+export function startGuestNewChat(): Promise<void> {
+	return guestCall('/api/v1/guest/new-chat');
+}
+
+/** Give the guest's name, for its chats' titles and the owner's list. */
+export function setGuestName(name: string): Promise<void> {
+	return guestCall('/api/v1/guest/name', { name });
 }
 
 export async function logoutRemoteSession(): Promise<void> {

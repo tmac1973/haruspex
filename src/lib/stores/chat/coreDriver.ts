@@ -103,17 +103,27 @@ export class CoreChatDriver {
 			contextNotice: null,
 			error: null
 		});
-		const ack = await rpc.chat_send_turn({
-			req: {
-				conversationId: args.conversationId,
-				content: args.content,
-				workdir: args.workdir ?? null,
-				thinkingEnabled: args.thinkingEnabled ?? null,
-				reasoningEffort: args.reasoningEffort ?? null,
-				customInstructions: args.customInstructions ?? null
-			}
-		});
-		return ack.turnId;
+		try {
+			const ack = await rpc.chat_send_turn({
+				req: {
+					conversationId: args.conversationId,
+					content: args.content,
+					workdir: args.workdir ?? null,
+					thinkingEnabled: args.thinkingEnabled ?? null,
+					reasoningEffort: args.reasoningEffort ?? null,
+					customInstructions: args.customInstructions ?? null
+				}
+			});
+			return ack.turnId;
+		} catch (e) {
+			// Refused before it started (busy, too long, too many): nothing
+			// will end it, so it ends here.
+			this.update(args.conversationId, {
+				...blankCoreTurnState(),
+				error: e instanceof Error ? e.message : String(e)
+			});
+			throw e;
+		}
 	}
 
 	async sendNotebookTurn(notebookId: string, content: string): Promise<string> {

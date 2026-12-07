@@ -917,7 +917,15 @@
 {#if !isTauriRuntime() && sessionRole.status === 'unauthenticated'}
 	<RemoteAuthGate />
 {:else if !isTauriRuntime() && sessionRole.status === 'guest'}
-	<RemoteGuestShell conversationId={sessionRole.conversationId} />
+	<!-- New chat moves the guest to another conversation: a fresh shell,
+	     and a fresh event stream for it. -->
+	{#key sessionRole.conversationId}
+		<RemoteGuestShell
+			conversationId={sessionRole.conversationId}
+			guestChat={sessionRole.guestId !== null}
+			name={sessionRole.name}
+		/>
+	{/key}
 	<UserQuestionModal />
 {:else if detached}
 	{@render children()}
