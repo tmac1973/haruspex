@@ -5,7 +5,9 @@
  * Model output changes from run to run, so every test that involves the model
  * talks to this instead: it replays the turns of a scenario file. A scenario is
  * a list of `{ match, reply }`; a request gets the reply of the first turn whose
- * `match` fits its last message, and a readable miss otherwise.
+ * `match` fits its last message, and a readable miss otherwise. A reply's
+ * `delayMs` holds it back that long (a streamed one after its headers), for a
+ * test that stops a turn while the model is still answering.
  *
  *   node e2e/fake-llm/server.mjs [--port 18765] [--scenario name]
  *   node e2e/fake-llm/server.mjs --record name --upstream http://host:8000/v1
@@ -105,6 +107,18 @@ function usage(messages, reply) {
 export function missReply(messages) {
 	const last = messages[messages.length - 1];
 	return { content: `(no scenario matched: ${text(last?.content).slice(0, 200)})` };
+}
+
+/** Wait `ms` (a reply's `delayMs`), or until the client goes away. */
+function holdBack(ms, req) {
+	if (!ms) return Promise.resolve();
+	return new Promise((resolve) => {
+		const timer = setTimeout(resolve, ms);
+		req.socket.once('close', () => {
+			clearTimeout(timer);
+			resolve();
+		});
+	});
 }
 
 /** A non-streamed completion. */
@@ -270,15 +284,20 @@ export function createFakeLlm(opts = {}) {
 				} else {
 					reply = pickTurn(turns, messages)?.reply ?? missReply(messages);
 				}
+				const held = () => holdBack(reply.delayMs, req);
 				if (body.stream) {
 					res.writeHead(200, {
 						'Content-Type': 'text/event-stream',
 						'Cache-Control': 'no-cache',
 						'Access-Control-Allow-Origin': '*'
 					});
+					await held();
+					if (res.destroyed) return;
 					for (const event of streamEvents(reply, messages)) res.write(event);
 					return res.end();
 				}
+				await held();
+				if (res.destroyed) return;
 				return send(res, 200, completionBody(reply, messages));
 			}
 			send(res, 404, { error: { message: `fake-llm: no route ${req.method} ${url.pathname}` } });

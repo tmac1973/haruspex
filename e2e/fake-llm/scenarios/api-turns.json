@@ -1,0 +1,36 @@
+[
+	{
+		"match": { "lastUser": "take your time" },
+		"reply": { "delayMs": 30000, "content": "This answer should never arrive." }
+	},
+	{
+		"match": { "lastUser": "^user: first beetle question" },
+		"reply": { "content": "Earlier we talked about stag beetles and their mandibles." }
+	},
+	{
+		"match": { "lastUser": "^Title this coding session" },
+		"reply": { "content": "\"Read the README.\"" }
+	},
+	{
+		"match": { "lastUser": "(?:^|\\n)what does the readme say" },
+		"reply": {
+			"tool_calls": [{ "name": "fs_read_text", "arguments": { "path": "README.md" } }]
+		}
+	},
+	{
+		"match": { "toolResult": "Hello from the e2e repo" },
+		"reply": { "content": "The README says hello from the e2e repo." }
+	},
+	{
+		"match": { "lastUser": "(?:^|\\n)think it over slowly" },
+		"reply": { "delayMs": 30000, "content": "This answer should never arrive." }
+	},
+	{
+		"match": { "lastUser": "summarise" },
+		"reply": { "content": "In short: sunny and mild." }
+	},
+	{
+		"match": { "lastUser": "weather" },
+		"reply": { "content": "Lisbon today: sunny, 21 °C, light wind." }
+	}
+]

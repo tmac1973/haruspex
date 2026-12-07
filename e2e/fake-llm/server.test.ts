@@ -14,6 +14,7 @@ const TURNS = [
 		reply: { tool_calls: [{ name: 'fs_write_text', arguments: { path: 'a.txt' } }] }
 	},
 	{ match: { toolResult: 'wrote a\\.txt' }, reply: { content: 'Saved it.' } },
+	{ match: { lastUser: 'slowly' }, reply: { delayMs: 300, content: 'At last.' } },
 	{ search: [{ title: 'A page', url: 'https://example.com/a', content: 'About weather.' }] }
 ];
 
@@ -101,6 +102,16 @@ describe('the server', () => {
 			name: 'fs_write_text',
 			arguments: '{"path":"a.txt"}'
 		});
+	});
+
+	it('holds a reply back for its delayMs, streamed or not', async () => {
+		for (const stream of [false, true]) {
+			const start = Date.now();
+			const res = await ask([{ role: 'user', content: 'answer slowly' }], stream);
+			const text = await res.text();
+			expect(Date.now() - start).toBeGreaterThanOrEqual(280);
+			expect(text).toContain('last.');
+		}
 	});
 
 	it('keeps every request for a test to inspect', async () => {

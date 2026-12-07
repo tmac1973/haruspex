@@ -120,7 +120,8 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
   certificate: `get`, `post`, `rpc`, `ok` (fails on anything but 200) and
   `events` (reads `/api/v1/events` until a condition holds), as the device's
   owner, nobody, or a cookie. `hook('guestChat', token, mode)` turns guest
-  chat on with a test link.
+  chat on with a test link. A scenario reply's `delayMs` makes the fake
+  model hold it back, for a test that stops a turn mid-answer.
 - **From a spec:** `useScenario(name)` and `llmRequests()` drive the fake
   LLM; `role(role, name)`, `shown(find)` and `textShown(text)` find what is
   on screen; `spyIpc(stubs)` logs the IPC calls the page makes from then on,
@@ -155,7 +156,10 @@ npm run e2e:app         # start tauri-driver and run e2e/app/specs/*.e2e.mjs
     this computer's own commands through the host (saved voices, Memory, a
     key refused for a server it isn't saved for), uploads; and guest chat:
     the link and its cookie, a guest's limits, a named and titled turn with
-    memory off, New chat, a rotated link, and guest chat off.
+    memory off, New chat, a rotated link, and guest chat off; and turns
+    (`api-turns`): a chat turn stopped while the model still answers, a long
+    conversation compacted, a Code session reading a file, stopped mid-turn
+    and deleted, and a research job's two steps run in core.
 - **What you need:**
   - **Linux:** `tauri-driver` (`cargo install tauri-driver --locked`) and
     `WebKitWebDriver`, which comes with webkit2gtk (on Ubuntu, the
