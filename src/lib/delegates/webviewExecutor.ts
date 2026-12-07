@@ -23,6 +23,7 @@ import { askUserQuestion } from '#lib/stores/userQuestion.svelte.ts';
 import { coreAnswerText, coreQuestionRequest } from '#lib/delegates/userQuestionReply.ts';
 import { recordExternalStepArtifacts } from '#lib/stores/chat/coreStepArtifacts.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { listenForJudgements } from '#lib/sandbox/windowJudge.ts';
 
 /**
  * The argument core puts the turn's working folder under, for a turn this
@@ -190,8 +191,10 @@ export async function initWebviewExecutor(): Promise<void> {
 		}),
 		here.listen<{ requestId: string }>('core://interaction-cancel', (ev) => {
 			asking.get(ev.payload.requestId)?.abort();
-		})
-	]);
+		}),
+		// The main window judges the 3D models job's models too.
+		listenForJudgements()
+	]).then((fns) => fns.flat());
 	// Only now, with the listeners up: core attaches this window's delegates
 	// on this call, and a request sent before anything listened would wait
 	// out its whole timeout. It matters after the main window is closed to

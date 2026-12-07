@@ -22,6 +22,7 @@
 mod chrome;
 pub(crate) mod judge;
 pub(crate) mod server;
+pub mod window_judge;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

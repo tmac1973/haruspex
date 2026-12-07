@@ -538,6 +538,17 @@ pub struct ChatSteerTurnArgs {
     pub images: Option<Vec<String>>,
 }
 
+/// Arguments for `model_judge_reply`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelJudgeReplyArgs {
+    pub request_id: String,
+    /// What `runJudgeHeadless` returns: a serialized verdict, or `{ error }`.
+    #[ts(type = "unknown")]
+    pub verdict: Value,
+}
+
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -729,6 +740,7 @@ typed_commands! {
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
+    model_judge_reply(ModelJudgeReplyArgs) -> bool;
     core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;
     core_reset_python(CoreResetPythonArgs) -> ();
     home_snapshot() -> HomeDashboardSnapshot;

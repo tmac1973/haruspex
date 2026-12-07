@@ -62,6 +62,7 @@ import type { InferenceStreamCancelArgs } from '#lib/ipc/gen/InferenceStreamCanc
 import type { InferenceStreamStartArgs } from '#lib/ipc/gen/InferenceStreamStartArgs.ts';
 import type { JobsCancelRunArgs } from '#lib/ipc/gen/JobsCancelRunArgs.ts';
 import type { JobsRunNowArgs } from '#lib/ipc/gen/JobsRunNowArgs.ts';
+import type { ModelJudgeReplyArgs } from '#lib/ipc/gen/ModelJudgeReplyArgs.ts';
 import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts';
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
@@ -256,6 +257,9 @@ export const rpc = {
 	},
 	jobs_scheduler_sync(): Promise<void> {
 		return callRpc<void>(IPC.jobs_scheduler_sync);
+	},
+	model_judge_reply(args: ModelJudgeReplyArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.model_judge_reply, { ...args });
 	},
 	notebook_chat_send(args: NotebookChatSendArgs): Promise<ChatTurnAck> {
 		return callRpc<ChatTurnAck>(IPC.notebook_chat_send, { ...args });

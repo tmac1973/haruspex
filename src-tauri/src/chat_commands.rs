@@ -11,9 +11,11 @@ use haruspex_core::chat::{
 
 use haruspex_core::tools::ModelImage;
 
+use crate::host_tools::check3d::window_judge::WindowJudges;
 use crate::webview_delegates::{
     DesktopTurnOptions, ExternalToolReply, WebViewExternalToolDelegate, WebViewInteractionDelegate,
 };
+use tauri::Manager;
 
 #[tauri::command]
 pub async fn chat_send_turn(
@@ -131,12 +133,30 @@ pub fn core_interaction_reply(
 /// window is opened from the tray, which detached them when it closed.
 #[tauri::command]
 pub fn core_attach_webview(
+    window: tauri::WebviewWindow,
     core: tauri::State<'_, Arc<haruspex_core::HaruspexCore>>,
     external: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
     interaction: tauri::State<'_, Arc<WebViewInteractionDelegate>>,
 ) {
     core.set_external_delegate(Some(external.inner().clone()));
     core.set_desktop_interaction_delegate(Some(interaction.inner().clone()));
+    // The main window also judges 3D models (`windowJudge.ts`), listening
+    // before it attaches.
+    if window.label() == "main" {
+        if let Some(judges) = window.try_state::<Arc<WindowJudges>>() {
+            judges.attach();
+        }
+    }
+}
+
+/// The main window's verdict on a 3D model (`core://model-judge-request`).
+#[tauri::command]
+pub fn model_judge_reply(
+    judges: tauri::State<'_, Arc<WindowJudges>>,
+    request_id: String,
+    verdict: Value,
+) -> Result<bool, String> {
+    Ok(judges.resolve(&request_id, verdict))
 }
 
 #[tauri::command]
