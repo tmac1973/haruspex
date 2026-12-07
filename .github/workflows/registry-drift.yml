@@ -1,0 +1,74 @@
+# Do the LLM catalog's downloads still exist upstream, at the size and
+# sha256 the catalog declares?
+#
+# Every catalog URL names a Hugging Face commit, so a re-upload under the
+# same name no longer breaks a shipped release (#1649). A failure here means
+# a pinned file or revision went away upstream. It opens an issue titled
+# "Model registry drift", or comments on the one already open.
+#
+# It builds only haruspex-core, which needs no Tauri, no system packages and
+# no sidecar placeholders.
+name: Model registry drift
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  registry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Some runner images ship a `cargo` shim in /usr/local/bin that's
+      # actually rustup-init; see the same step in ci.yml.
+      - name: Ensure cargo on PATH
+        shell: bash
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check catalog URLs, sizes and hashes
+        id: test
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core --lib \
+            -- --ignored registry_urls 2>&1 | tee test.log
+
+      - name: Report drift
+        if: failure() && steps.test.outcome == 'failure'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title='Model registry drift'
+          lines=$(sed -n '/registry drift:/,/^note:/p' test.log | grep -v '^note:')
+          # No drift lines: the build or the test harness failed instead.
+          [ -n "$lines" ] || lines=$(tail -n 40 test.log)
+          {
+            echo "The nightly registry check failed on $(date -u +%F): $RUN_URL"
+            echo
+            echo '```'
+            echo "$lines"
+            echo '```'
+            echo
+            echo 'Run it locally with `cargo test -p haruspex-core --lib -- --ignored registry_urls` (from `src-tauri/`).'
+          } > body.md
+          number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
+          fi
