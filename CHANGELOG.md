@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.32](https://github.com/tmac1973/haruspex/compare/v0.2.31...v0.2.32) (2026-12-07)
+
+A maintenance release from `release/0.2.x`.
+
+
+### Bug Fixes
+
+* **inference:** probe detects a server with chat completions and no model list ([#1661](https://github.com/tmac1973/haruspex/issues/1661)) ([c468554](https://github.com/tmac1973/haruspex/commit/c46855455b93e2d550edc6cdd31e876115c6e484))
+
 ## [0.2.31](https://github.com/tmac1973/haruspex/compare/v0.2.30...v0.2.31) (2026-12-07)
 
 A maintenance release from `release/0.2.x`.
