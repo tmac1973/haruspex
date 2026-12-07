@@ -33,6 +33,11 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
     }
 }
 
+/// `notebook_search` with no embedder: keyword search only.
+fn search_tool() -> NotebookSearchTool {
+    NotebookSearchTool::new(Default::default())
+}
+
 fn chat(db: &Arc<Database>) -> ToolExecContext {
     ctx_for(db, "conv-1", ToolModeProfile::Chat)
 }
@@ -341,7 +346,7 @@ async fn adds_a_table_and_reads_it_back_as_csv() {
     .content;
     assert!(first.ends_with("\nRows 1–1 of 2; next: offset=1."));
 
-    let hits = run(&NotebookSearchTool, json!({"query": "Kali"}), &ctx)
+    let hits = run(&search_tool(), json!({"query": "Kali"}), &ctx)
         .await
         .content;
     assert!(hits.starts_with(&format!(
@@ -350,7 +355,7 @@ async fn adds_a_table_and_reads_it_back_as_csv() {
     )));
     assert!(!hits.contains("[["));
     assert_eq!(
-        run(&NotebookSearchTool, json!({"query": "zebra"}), &ctx)
+        run(&search_tool(), json!({"query": "zebra"}), &ctx)
             .await
             .content,
         "No matches."
@@ -766,4 +771,69 @@ async fn every_write_tells_the_window_which_notebook_and_card_changed() {
     let out = run(&NotebookDeleteCardTool, json!({"card": card}), &ctx).await;
     assert!(!out.is_error, "{}", out.content);
     assert_eq!(changed(&mut events), vec![(nb, vec![card])]);
+}
+
+/// Vectors by meaning, for two meanings: loudness, and anything else.
+struct LoudEmbedder;
+
+impl crate::memory_embedder::MemoryEmbedder for LoudEmbedder {
+    fn model_name(&self) -> &str {
+        "loud-test"
+    }
+    fn available(&self) -> bool {
+        true
+    }
+    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        Ok(texts
+            .iter()
+            .map(|t| {
+                let t = t.to_lowercase();
+                if t.contains("loud") || t.contains("noisy") {
+                    vec![1.0, 0.0]
+                } else {
+                    vec![0.0, 1.0]
+                }
+            })
+            .collect())
+    }
+}
+
+#[tokio::test]
+async fn search_finds_by_meaning_when_semantic_search_is_on() {
+    let db = Arc::new(Database::open_in_memory());
+    let ctx = chat(&db);
+    let made = run(&NotebookCreateTool, json!({"title": "Room notes"}), &ctx).await;
+    assert!(!made.is_error, "{}", made.content);
+    let nb = db.notebook_list(false).unwrap()[0].id.clone();
+    let added = run(
+        &NotebookAddCardTool,
+        json!({"notebook": nb, "kind": "text", "title": "Speakers", "text": "The speakers are far too loud at night."}),
+        &ctx,
+    )
+    .await;
+    assert!(!added.is_error, "{}", added.content);
+    let embedder = LoudEmbedder;
+    let embed = |t: &[String]| crate::memory_embedder::MemoryEmbedder::embed(&embedder, t);
+    db.notebook_embed_pending(&embed, "loud-test", 50).unwrap();
+
+    let slot: crate::memory_embedder::MemoryEmbedderSlot = Default::default();
+    *slot.write().unwrap() = Some(Arc::new(LoudEmbedder));
+    let tool = NotebookSearchTool::new(slot);
+
+    // Off (the default): "noisy" is in no card.
+    let off = run(&tool, json!({"query": "noisy"}), &ctx).await.content;
+    assert_eq!(off, "No matches.");
+
+    crate::settings::put_section_value(
+        &db,
+        crate::settings::section_for_app_key("notebooks"),
+        &json!({"notebooks": {"semanticSearch": true}}),
+    )
+    .unwrap();
+    let on = run(&tool, json!({"query": "noisy"}), &ctx).await.content;
+    assert!(
+        on.starts_with(&format!("Room notes ({nb}) · card ")),
+        "{on}"
+    );
+    assert!(on.contains("\"Speakers\""), "{on}");
 }
