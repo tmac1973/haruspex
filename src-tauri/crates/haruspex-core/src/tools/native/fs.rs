@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::tools::created_files;
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
 
@@ -234,7 +235,15 @@ impl NativeTool for FsWriteTextTool {
                 ));
             }
         }
-        match tokio::fs::write(&path, content.as_bytes()).await {
+        let scope = created_files::scope_for(ctx.profile, &ctx.session_id);
+        let written = created_files::track_write(
+            ctx.db.as_deref(),
+            scope.as_deref(),
+            &path,
+            tokio::fs::write(&path, content.as_bytes()),
+        )
+        .await;
+        match written {
             Ok(()) => ToolOutput::ok(format!(
                 "Wrote {} bytes to {}",
                 content.len(),
@@ -321,7 +330,15 @@ impl NativeTool for FsEditTextTool {
             ));
         }
         let updated = existing.replacen(old_text, new_text, 1);
-        match tokio::fs::write(&path, updated.as_bytes()).await {
+        let scope = created_files::scope_for(ctx.profile, &ctx.session_id);
+        let written = created_files::track_write(
+            ctx.db.as_deref(),
+            scope.as_deref(),
+            &path,
+            tokio::fs::write(&path, updated.as_bytes()),
+        )
+        .await;
+        match written {
             Ok(()) => ToolOutput::ok(format!("Edited {path_str}")),
             Err(e) => ToolOutput::err(format!(
                 "Error writing {}: {e}",

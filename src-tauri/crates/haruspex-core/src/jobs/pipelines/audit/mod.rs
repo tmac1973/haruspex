@@ -379,7 +379,10 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
                 if let Some(parent) = dest.parent() {
                     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
-                std::fs::write(&dest, &report).map_err(|e| e.to_string())
+                crate::tools::created_files::track_run_write_now(&dest, || {
+                    std::fs::write(&dest, &report)
+                })
+                .map_err(|e| e.to_string())
             });
         output.push_str(&match written {
             Ok(()) => format!("\n\n_Report written to {file}._"),

@@ -37,7 +37,7 @@ The model can't schedule a job or start one. It can't draft one in lean mode, fr
 
 The editor opens one section at a time. An empty required field has an amber border and its section a badge ("1 required"); a refused Save turns them red and opens the first.
 
-Every type but research and the digests needs a **Working directory**: the model reads your code and writes its files there. Without one, a research job's model has no file tools.
+Every type but research and the digests needs a **Working directory**: the model reads your code and writes its files there. Without one, a research job's model has no file tools. A run can trash or move only files it wrote that you haven't changed.
 
 ## Give a job its own model
 

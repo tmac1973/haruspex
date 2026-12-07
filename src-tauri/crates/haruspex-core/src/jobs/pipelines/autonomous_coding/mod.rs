@@ -340,7 +340,8 @@ impl Run<'_> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("Could not write {rel}: {e}"))?;
         }
-        std::fs::write(&path, content).map_err(|e| format!("Could not write {rel}: {e}"))
+        crate::tools::created_files::track_run_write_now(&path, || std::fs::write(&path, content))
+            .map_err(|e| format!("Could not write {rel}: {e}"))
     }
 
     /// Run one of the runner's own commands in the working folder: git, or
