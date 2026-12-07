@@ -1,13 +1,17 @@
-# Do the LLM catalog's downloads still exist upstream, at the size and
-# sha256 the catalog declares?
+# Do the model downloads still exist upstream, at the size and sha256 the
+# app declares? Two suites: the LLM catalog in haruspex-core, and the image
+# (bundled engine, ComfyUI, Lemonade), upscaler and whisper downloads in the
+# app crate.
 #
-# Every catalog URL names a Hugging Face commit, so a re-upload under the
-# same name no longer breaks a shipped release (#1649). A failure here means
-# a pinned file or revision went away upstream. It opens an issue titled
+# Every URL names a Hugging Face commit, so a re-upload under the same name
+# no longer breaks a shipped release (#1649, #1654). A failure here means a
+# pinned file or revision went away upstream. It opens an issue titled
 # "Model registry drift", or comments on the one already open.
 #
-# It builds only haruspex-core, which needs no Tauri, no system packages and
-# no sidecar placeholders.
+# The core suite builds only haruspex-core, which needs no Tauri. The app
+# suite builds the Tauri crate, so it installs CI's system packages and
+# sidecar placeholders first. It runs even when the core suite fails, and
+# one issue comment reports both.
 name: Model registry drift
 on:
   schedule:
@@ -21,7 +25,7 @@ permissions:
 jobs:
   registry:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -36,33 +40,84 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Check catalog URLs, sizes and hashes
-        id: test
+      - name: Check the LLM catalog
+        id: core
+        continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
           cargo test --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core --lib \
-            -- --ignored registry_urls 2>&1 | tee test.log
+            -- --ignored registry_urls 2>&1 | tee core.log
 
+      # The same packages, cache key and checks as ci.yml's backend job; see
+      # the notes there.
+      - name: Prepare apt
+        if: ${{ !cancelled() }}
+        id: apt
+        run: |
+          echo 'APT::Install-Recommends "false";' | sudo tee /etc/apt/apt.conf.d/99-no-recommends
+          sudo apt-get update
+          echo "release=$(. /etc/os-release && echo "$VERSION_ID")" >> "$GITHUB_OUTPUT"
+      - name: Install system dependencies
+        if: ${{ !cancelled() }}
+        uses: awalsh128/cache-apt-pkgs-action@v1.6.3
+        with:
+          version: ubuntu-${{ steps.apt.outputs.release }}-1
+          packages: >-
+            libwebkit2gtk-4.1-dev
+            libappindicator3-dev
+            librsvg2-dev
+            libasound2-dev
+            libxcb1-dev
+      - name: Check system dependencies
+        if: ${{ !cancelled() }}
+        run: pkg-config --exists --print-errors webkit2gtk-4.1 alsa xcb
+      - name: Create placeholder sidecar binaries and libs
+        if: ${{ !cancelled() }}
+        run: scripts/ci-placeholder-sidecars.sh
+
+      - name: Check image and whisper downloads
+        if: ${{ !cancelled() }}
+        id: app
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --manifest-path src-tauri/Cargo.toml -p haruspex --lib \
+            -- --ignored registry_urls 2>&1 | tee app.log
+
+      # Also when a setup step failed after the core suite had found drift.
       - name: Report drift
-        if: failure() && steps.test.outcome == 'failure'
+        if: ${{ !cancelled() && (steps.core.outcome == 'failure' || steps.app.outcome == 'failure') }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CORE: ${{ steps.core.outcome }}
+          APP: ${{ steps.app.outcome }}
         run: |
           title='Model registry drift'
-          lines=$(sed -n '/registry drift:/,/^note:/p' test.log | grep -v '^note:')
-          # No drift lines: the build or the test harness failed instead.
-          [ -n "$lines" ] || lines=$(tail -n 40 test.log)
-          {
-            echo "The nightly registry check failed on $(date -u +%F): $RUN_URL"
+          # Each failing test's message runs from "registry drift:" to the
+          # panic note or the blank line after it. No such lines: the build,
+          # the test harness or a setup step failed instead.
+          section() {
+            local name=$1 log=$2 lines
+            lines=$(sed -n '/registry drift:/,/^\(note:.*\)\?$/p' "$log" 2>/dev/null | grep -v '^note:')
+            [ -n "$lines" ] || lines=$(tail -n 40 "$log" 2>/dev/null)
+            [ -n "$lines" ] || lines='No log: the suite did not run. See the run.'
+            echo "**$name**"
             echo
             echo '```'
             echo "$lines"
             echo '```'
             echo
-            echo 'Run it locally with `cargo test -p haruspex-core --lib -- --ignored registry_urls` (from `src-tauri/`).'
+          }
+          {
+            echo "The nightly registry check failed on $(date -u +%F): $RUN_URL"
+            echo
+            [ "$CORE" = failure ] && section 'LLM catalog (haruspex-core)' core.log
+            [ "$APP" = failure ] && section 'Image and whisper downloads (app crate)' app.log
+            echo 'Run them locally from `src-tauri/` with `cargo test -p haruspex-core --lib -- --ignored registry_urls` and `cargo test -p haruspex --lib -- --ignored registry_urls`.'
           } > body.md
           number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
             --search "in:title \"$title\"" --json number,title \
@@ -72,3 +127,8 @@ jobs:
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file body.md
           fi
+
+      # continue-on-error keeps the run going to report; this fails it.
+      - name: Fail on drift
+        if: ${{ !cancelled() && (steps.core.outcome == 'failure' || steps.app.outcome == 'failure') }}
+        run: exit 1

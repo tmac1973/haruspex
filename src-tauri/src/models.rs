@@ -279,6 +279,36 @@ pub async fn delete_model(
     state.delete_model(&filename).await
 }
 
+/// A whisper.cpp download. The URL names the Hugging Face commit that holds
+/// the file `sha256` describes, so a re-upload under the same name on `main`
+/// cannot make a shipped hash stale (#1649, #1654).
+pub struct WhisperDownload {
+    pub url: &'static str,
+    pub size_bytes: u64,
+    pub sha256: &'static str,
+}
+
+/// Speech-to-text for the mic button.
+pub const WHISPER_BASE: WhisperDownload = WhisperDownload {
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin",
+    size_bytes: 147_964_211,
+    sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
+};
+
+/// The video tools' transcription model.
+pub const WHISPER_VIDEO: WhisperDownload = WhisperDownload {
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin",
+    size_bytes: 1_624_555_275,
+    sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+};
+
+/// The speech detector the video tools run before transcribing.
+pub const WHISPER_VAD: WhisperDownload = WhisperDownload {
+    url: "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v6.2.0.bin",
+    size_bytes: 885_098,
+    sha256: "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987",
+};
+
 #[tauri::command]
 pub fn get_whisper_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
     let path = state.models_dir().join("whisper").join("ggml-base.en.bin");
@@ -301,20 +331,17 @@ pub async fn download_whisper_model(
     }
 
     let partial_path = whisper_dir.join("ggml-base.en.bin.partial");
-    let url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin";
-    let expected_size: u64 = 147_964_211;
-    const WHISPER_SHA256: &str = "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
 
     state.reset_cancel().await;
     state
         .download_to_partial(
             &app,
-            url,
+            WHISPER_BASE.url,
             &partial_path,
             &final_path,
-            expected_size,
+            WHISPER_BASE.size_bytes,
             "Downloading speech model",
-            Some((WHISPER_SHA256, "Verifying speech model")),
+            Some((WHISPER_BASE.sha256, "Verifying speech model")),
         )
         .await?;
 
@@ -323,9 +350,6 @@ pub async fn download_whisper_model(
 }
 
 pub const WHISPER_VIDEO_MODEL: &str = "ggml-large-v3-turbo.bin";
-const WHISPER_VIDEO_SIZE: u64 = 1_624_555_275;
-const WHISPER_VIDEO_SHA256: &str =
-    "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69";
 
 #[tauri::command]
 pub fn whisper_video_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
@@ -347,18 +371,16 @@ pub async fn whisper_video_model_download(
         return Ok(final_path.to_string_lossy().to_string());
     }
     let partial_path = whisper_dir.join(format!("{WHISPER_VIDEO_MODEL}.partial"));
-    let url =
-        format!("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{WHISPER_VIDEO_MODEL}");
     state.reset_cancel().await;
     state
         .download_to_partial(
             &app,
-            &url,
+            WHISPER_VIDEO.url,
             &partial_path,
             &final_path,
-            WHISPER_VIDEO_SIZE,
+            WHISPER_VIDEO.size_bytes,
             "Downloading the transcription model",
-            Some((WHISPER_VIDEO_SHA256, "Verifying the transcription model")),
+            Some((WHISPER_VIDEO.sha256, "Verifying the transcription model")),
         )
         .await?;
     info!("Video whisper model downloaded");
@@ -366,8 +388,6 @@ pub async fn whisper_video_model_download(
 }
 
 pub const WHISPER_VAD_MODEL: &str = "ggml-silero-v6.2.0.bin";
-const WHISPER_VAD_SIZE: u64 = 885_098;
-const WHISPER_VAD_SHA256: &str = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987";
 
 #[tauri::command]
 pub fn whisper_vad_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {
@@ -389,20 +409,58 @@ pub async fn whisper_vad_model_download(
         return Ok(final_path.to_string_lossy().to_string());
     }
     let partial_path = whisper_dir.join(format!("{WHISPER_VAD_MODEL}.partial"));
-    let url =
-        format!("https://huggingface.co/ggml-org/whisper-vad/resolve/main/{WHISPER_VAD_MODEL}");
     state.reset_cancel().await;
     state
         .download_to_partial(
             &app,
-            &url,
+            WHISPER_VAD.url,
             &partial_path,
             &final_path,
-            WHISPER_VAD_SIZE,
+            WHISPER_VAD.size_bytes,
             "Downloading the speech detector",
-            Some((WHISPER_VAD_SHA256, "Verifying the speech detector")),
+            Some((WHISPER_VAD.sha256, "Verifying the speech detector")),
         )
         .await?;
     info!("Whisper VAD model downloaded");
     Ok(final_path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WHISPER_DOWNLOADS: [&WhisperDownload; 3] = [&WHISPER_BASE, &WHISPER_VIDEO, &WHISPER_VAD];
+
+    /// Every whisper download names the commit its hash was read from
+    /// (#1654), and saves under the name the app looks for.
+    #[test]
+    fn whisper_urls_pin_a_revision() {
+        for d in WHISPER_DOWNLOADS {
+            crate::test_util::assert_pins_a_revision(d.url);
+            assert_eq!(d.sha256.len(), 64, "{}", d.url);
+        }
+        assert!(WHISPER_BASE.url.ends_with("/ggml-base.en.bin"));
+        assert!(WHISPER_VIDEO
+            .url
+            .ends_with(&format!("/{WHISPER_VIDEO_MODEL}")));
+        assert!(WHISPER_VAD.url.ends_with(&format!("/{WHISPER_VAD_MODEL}")));
+    }
+
+    /// Every whisper download still exists upstream at the declared size and
+    /// hash. Network-dependent, so `#[ignore]`d: the `Model registry drift`
+    /// workflow runs it nightly with `-- --ignored registry_urls`.
+    #[tokio::test]
+    #[ignore]
+    async fn whisper_registry_urls_resolve_at_the_declared_size() {
+        let targets: Vec<(&str, u64, &str)> = WHISPER_DOWNLOADS
+            .iter()
+            .map(|d| (d.url, d.size_bytes, d.sha256))
+            .collect();
+        let failures = crate::test_util::hf_drift(&targets).await;
+        assert!(
+            failures.is_empty(),
+            "registry drift:\n  {}",
+            failures.join("\n  ")
+        );
+    }
 }
