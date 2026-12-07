@@ -392,8 +392,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             filename: "Qwen3.8-27B-UD-IQ4_XS.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-IQ4_XS.gguf"
                 .to_string(),
-            sha256: "40fac4050e940397dbf13087afd50f4734a11805bf9d65ef8ddd7483470e6199".to_string(),
-            size_bytes: 14_252_845_984,
+            sha256: "4b194b34ecec99fdfb74caef84445ccd01c987de87d96ae8ca50dc434b4b0a38".to_string(),
+            size_bytes: 14_352_911_264,
             description: "Qwen 3.8 27B — dense model for 24 GB VRAM, advanced (~14 GB)".to_string(),
             downloaded: false,
             legacy: false,
@@ -435,8 +435,8 @@ pub fn model_registry() -> Vec<ModelInfo> {
             filename: "Qwen3.8-27B-UD-Q4_K_XL.gguf".to_string(),
             url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf"
                 .to_string(),
-            sha256: "3f227079003add2511437e5b1e94812e363385225bf6a9b47b0054a72bc8b01e".to_string(),
-            size_bytes: 17_559_178_144,
+            sha256: "2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211".to_string(),
+            size_bytes: 17_659_407_264,
             description: "Qwen 3.8 27B Q4 — dense model for 32 GB VRAM, advanced (~18 GB)"
                 .to_string(),
             downloaded: false,
@@ -1887,20 +1887,29 @@ mod tests {
     }
 
     /// Every lineup URL still resolves upstream, at exactly the byte count
-    /// the registry declares. Network-dependent, so `#[ignore]`d — run with
-    /// `cargo test -- --ignored registry_urls`.
+    /// and sha256 the registry declares. Network-dependent, so `#[ignore]`d —
+    /// run with `cargo test -- --ignored registry_urls`.
     ///
     /// This is the check that would have caught Unsloth dropping the
     /// `Qwen3.8-27B-IQ4_NL` quant from its repo: the dense 24 GB pick 404'd
     /// for months and `model_registry_urls_are_valid` never noticed, because
-    /// it only asserts the URL starts with huggingface.co.
+    /// it only asserts the URL starts with huggingface.co. The hash check
+    /// catches a re-upload under the same name, which Unsloth did to both
+    /// Qwen 3.8 27B quants in November 2026: every fresh download then
+    /// failed verification with a SHA256 mismatch (#1649).
     #[tokio::test]
     #[ignore]
     async fn registry_urls_resolve_at_the_declared_size() {
         // Knowingly dead: kept only so an existing download stays usable.
         const DEAD: &[&str] = &["Qwen3.8-27B-IQ4_NL"];
 
-        let client = reqwest::Client::new();
+        // Stop at HF's redirect: the 302 carries `x-linked-size` and
+        // `x-linked-etag` (the LFS oid, which is the file's sha256); the CDN
+        // response behind it does not.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
         let mut checked = std::collections::HashSet::new();
         let mut failures = Vec::new();
 
@@ -1908,19 +1917,23 @@ mod tests {
             if DEAD.contains(&model.id.as_str()) {
                 continue;
             }
-            let mut targets = vec![(model.url.clone(), model.size_bytes)];
+            let mut targets = vec![(model.url.clone(), model.size_bytes, model.sha256.clone())];
             if let (Some(url), Some(size)) = (model.mmproj_url, model.mmproj_size_bytes) {
-                targets.push((url, size));
+                let sha = mmproj_sha256_for_url(&url).unwrap_or_default().to_string();
+                targets.push((url, size, sha));
             }
             // A drafter that 404s or changed size fails the download the same
             // way the weights would, so it needs the same guard.
             if let MtpSource::Sibling {
-                url, size_bytes, ..
+                url,
+                size_bytes,
+                sha256,
+                ..
             } = &model.mtp
             {
-                targets.push((url.clone(), *size_bytes));
+                targets.push((url.clone(), *size_bytes, sha256.clone()));
             }
-            for (url, expected) in targets {
+            for (url, expected, expected_sha) in targets {
                 if !checked.insert(url.clone()) {
                     continue; // several models share one projector
                 }
@@ -1931,7 +1944,7 @@ mod tests {
                         continue;
                     }
                 };
-                if !resp.status().is_success() {
+                if !(resp.status().is_success() || resp.status().is_redirection()) {
                     failures.push(format!("{}: HTTP {}", url, resp.status()));
                     continue;
                 }
@@ -1948,6 +1961,18 @@ mod tests {
                     .unwrap_or(0);
                 if actual != expected {
                     failures.push(format!("{}: declared {expected}, upstream {actual}", url));
+                }
+                let upstream_sha = resp
+                    .headers()
+                    .get("x-linked-etag")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|v| v.trim_matches('"').to_string())
+                    .unwrap_or_default();
+                if upstream_sha != expected_sha {
+                    failures.push(format!(
+                        "{}: declared sha256 {expected_sha}, upstream {upstream_sha}",
+                        url
+                    ));
                 }
             }
         }
