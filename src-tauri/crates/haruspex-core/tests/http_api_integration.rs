@@ -1221,3 +1221,51 @@ async fn owners_stay_local_while_guest_chat_opens_the_port() {
     auth.set_owner_local_only(false);
     assert_eq!(as_owner().await.unwrap().status(), StatusCode::OK);
 }
+
+/// Trusts every address as an owner, as "My whole network" does.
+struct TrustEveryoneAsOwner;
+
+impl haruspex_core::http_api::PeerTrustChecker for TrustEveryoneAsOwner {
+    fn trusted_role(
+        &self,
+        _: std::net::IpAddr,
+        _: &axum::http::HeaderMap,
+    ) -> Option<haruspex_core::http_api::Role> {
+        Some(haruspex_core::http_api::Role::owner_all())
+    }
+}
+
+#[tokio::test]
+async fn a_trusted_owner_who_opens_the_guest_link_stays_the_owner() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, auth) =
+        spawn_api_node_from(&llm_url, Some("192.168.1.5".parse().unwrap())).await;
+    auth.guests().set_link(Some("guest-link-tok".into()));
+    auth.set_peer_trust(Some(Arc::new(TrustEveryoneAsOwner)));
+    let client = reqwest::Client::new();
+    let joined = client
+        .post(format!("{api_url}/api/v1/auth/session"))
+        .json(&json!({ "token": "guest-link-tok" }))
+        .send()
+        .await
+        .unwrap();
+    let cookie = cookie_pair(&set_cookie(&joined, "haruspex_guest").unwrap());
+    let role = || async {
+        client
+            .get(format!("{api_url}/api/v1/session"))
+            .header("Cookie", cookie.clone())
+            .header("X-Haruspex", "1")
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap()["role"]
+            .clone()
+    };
+    assert_eq!(role().await, "owner");
+
+    // Owners from this computer only: the network address is a guest again.
+    auth.set_owner_local_only(true);
+    assert_eq!(role().await, "guest");
+}

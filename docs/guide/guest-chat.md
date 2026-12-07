@@ -36,7 +36,7 @@ If devices reach your computer by a name other than the one Haruspex shows (for 
 
 With either of the last two, open the address shown under **Open on the other device** on that device, or scan its QR code. The link still works in every mode, for anyone else: it is under **Link for other devices**, with **Rotate link**. Changing this doesn't disconnect anyone already chatting, but a device let in without the link loses access as soon as it is no longer allowed.
 
-These settings are separate from Settings → Remote control → **Who can connect**: listing a computer in one doesn't let it into the other.
+These settings are separate from Settings → Remote control → **Who can connect**: listing a computer in one doesn't let it into the other. A computer Remote control lets in stays the owner, even after opening the guest link.
 
 ## What guests can do
 
