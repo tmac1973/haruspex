@@ -1,7 +1,7 @@
 <script lang="ts">
 	import ReportIssueButton from '#lib/components/ReportIssueButton.svelte';
 	import { serverLog } from '#lib/reportLogs.ts';
-	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc } from '#lib/ipc/transport.ts';
 	import { goto } from '$app/navigation';
 	import {
 		startServer,
@@ -69,7 +69,7 @@
 			return;
 		}
 		try {
-			ctxCeiling = await invoke<number | null>('context_fit_ceiling', {
+			ctxCeiling = await callRpc<number | null>('context_fit_ceiling', {
 				modelId,
 				vramMb: gpuVramMb,
 				// A CPU-resident projector isn't competing for VRAM, so it
@@ -93,7 +93,7 @@
 	$effect(() => {
 		void (async () => {
 			try {
-				const hw = await invoke<{ gpu_vram_mb: number | null }>('hardware_detect');
+				const hw = await callRpc<{ gpu_vram_mb: number | null }>('hardware_detect');
 				gpuVramMb = hw.gpu_vram_mb ?? null;
 			} catch {
 				gpuVramMb = null;
@@ -314,7 +314,7 @@
 			// yet, the layout's first-run redirect will kick in instead.
 			exitRemoteMode();
 			try {
-				const modelPath = await invoke<string | null>('get_active_model_path', {
+				const modelPath = await callRpc<string | null>('get_active_model_path', {
 					preferredFilename: getActiveLocalModelFilename() || null
 				});
 				if (modelPath) {
@@ -350,7 +350,7 @@
 	 *  server isn't running — the change applies on the next start. */
 	async function restartActiveModel(reason: Exclude<RestartReason, 'model'>) {
 		if (serverState.status !== 'ready' && serverState.status !== 'starting') return;
-		const modelPath = await invoke<string | null>('get_active_model_path', {
+		const modelPath = await callRpc<string | null>('get_active_model_path', {
 			preferredFilename: getActiveLocalModelFilename() || null
 		});
 		if (!modelPath) return;

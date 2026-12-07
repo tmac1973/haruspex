@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import type { SidecarStatus } from '#lib/ipc/gen/SidecarStatus.ts';
 import type { ContextBackoffState } from '#lib/ipc/gen/ContextBackoffState.ts';
 import { PORTS } from '#lib/ports.ts';
@@ -119,14 +119,34 @@ function setLocalStatus(status: ServerStatusType, errorMessage?: string): void {
 
 let listenerInitialized = false;
 
+/** How often a browser asks the host for the local server's status. */
+const BROWSER_STATUS_POLL_MS = 3000;
+let browserPoll: ReturnType<typeof setInterval> | null = null;
+
+/**
+ * In a browser on Remote control: the local server's status, read through
+ * the host now and every few seconds, since its status events reach only the
+ * window.
+ */
+async function followServerFromBrowser(): Promise<void> {
+	const read = async () => {
+		try {
+			parseStatusEvent(await callRpc<RustServerStatus>('get_server_status'));
+		} catch {
+			// The host may be restarting; the next poll tries again.
+		}
+	};
+	await read();
+	browserPoll ??= setInterval(() => void read(), BROWSER_STATUS_POLL_MS);
+}
+
 export async function initServerStore(): Promise<void> {
 	if (!isTauriRuntime()) {
 		const backend = getSettings().inferenceBackend;
 		if (backend.mode === 'remote' && backend.remoteBaseUrl) {
 			enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
-		} else {
-			serverState.status = 'ready';
 		}
+		await followServerFromBrowser();
 		return;
 	}
 	if (listenerInitialized) return;
@@ -221,6 +241,9 @@ export async function startServer(
 	ctxSize?: number,
 	extraArgs?: string[]
 ): Promise<void> {
+	// In a browser the window runs the server: it follows the settings this
+	// page saves (`followElsewhere.ts`), so there is nothing to start here.
+	if (!isTauriRuntime()) return;
 	const settings = getSettings();
 	const args = extraArgs ?? splitServerArgs(settings.llamaServerExtraArgs);
 	setLocalStatus('starting');
@@ -253,6 +276,8 @@ export async function startServer(
 }
 
 export async function stopServer(): Promise<void> {
+	// In a browser the window stops it when the settings say so.
+	if (!isTauriRuntime()) return;
 	try {
 		await invoke('stop_server');
 		setLocalStatus('stopped');
@@ -272,7 +297,7 @@ export async function stopServer(): Promise<void> {
  * downloaded), set as the active model; null when there is none.
  */
 export async function resolveActiveModelPath(): Promise<string | null> {
-	const modelPath = await invoke<string | null>('get_active_model_path', {
+	const modelPath = await callRpc<string | null>('get_active_model_path', {
 		preferredFilename: getActiveLocalModelFilename() || null
 	});
 	if (modelPath) setActiveLocalModel(modelPath);
@@ -281,6 +306,12 @@ export async function resolveActiveModelPath(): Promise<string | null> {
 
 export async function startActiveModel(): Promise<string | null> {
 	cancelPendingRestart();
+	// In a browser the host starts it afresh from Settings; the status follows.
+	if (!isTauriRuntime()) {
+		const path = await callRpc<string | null>('llama_server_action', { action: 'restart' });
+		setLocalStatus('starting');
+		return path;
+	}
 	const modelPath = await resolveActiveModelPath();
 	if (!modelPath) return null;
 	void (async () => {
@@ -297,6 +328,11 @@ export async function startActiveModel(): Promise<string | null> {
  */
 export async function stopServerNow(): Promise<void> {
 	cancelPendingRestart();
+	if (!isTauriRuntime()) {
+		await callRpc('llama_server_action', { action: 'stop' });
+		setLocalStatus('stopped');
+		return;
+	}
 	await stopServer();
 }
 
@@ -351,6 +387,8 @@ export async function restartServerWhenIdle(
 	ctxSize: number,
 	reason: RestartReason
 ): Promise<boolean> {
+	// In a browser the window restarts it when the settings say so.
+	if (!isTauriRuntime()) return true;
 	if (getRunningCount('local') > 0) {
 		pendingRestart = { modelPath, ctxSize, reason };
 		return false;
@@ -485,7 +523,7 @@ export function syncBackendMode(
 
 export async function getServerLogs(): Promise<string[]> {
 	try {
-		return await invoke<string[]>('get_server_logs');
+		return await callRpc<string[]>('get_server_logs');
 	} catch {
 		return [];
 	}

@@ -17,4 +17,12 @@ checklist?: Array<ChecklistEntry>, } | { "type": "notebookChanged", notebook_id:
 /**
  * The cards added or changed; empty when that isn't known.
  */
-card_ids: Array<string>, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };
+card_ids: Array<string>, } | { "type": "memoryChanged", } | { "type": "downloadProgress", id: string, downloaded_bytes: number, total_bytes: number, percent: number, file?: string | null, 
+/**
+ * Bytes a second, for the progress bar's speed.
+ */
+speed_bps: number, 
+/**
+ * What is downloading ("Downloading model"), as the bar shows it.
+ */
+stage: string, } | { "type": "settingsChanged", section: string, } | { "type": "shellOutput", session_id: string, base64: string, } | { "type": "shellExit", session_id: string, } | { "type": "resyncRequired", last_seq: number, };

@@ -513,3 +513,56 @@ describe('remote model problem', () => {
 		expect(getServerState().remoteProblem).toBeUndefined();
 	});
 });
+
+describe('in a browser on Remote control', () => {
+	/** The store as a browser loads it, with `fetch` answering RPC calls. */
+	async function browserStore(answers: Record<string, unknown>) {
+		const transport = await import('#lib/ipc/transport.ts');
+		transport.__setTransportRuntimeForTest('browser');
+		const calls: [string, unknown][] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init: { body?: string }) => {
+				const cmd = decodeURIComponent(url.split('/').pop() ?? '');
+				calls.push([cmd, init.body ? JSON.parse(init.body) : null]);
+				return new Response(JSON.stringify(answers[cmd] ?? null), { status: 200 });
+			})
+		);
+		return { store: await freshStore(), calls, transport };
+	}
+
+	it('leaves the server to the window for a settings change, and starts nothing here', async () => {
+		const { store, calls, transport } = await browserStore({});
+		try {
+			await store.startServer('/models/a.gguf', 8192);
+			await store.stopServer();
+			expect(await store.restartServerWhenIdle('/models/a.gguf', 8192, 'context')).toBe(true);
+			expect(calls).toEqual([]);
+			expect(vi.mocked(invoke)).not.toHaveBeenCalled();
+		} finally {
+			transport.__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('Restart and Stop ask the host, and the status is read through it', async () => {
+		const { store, calls, transport } = await browserStore({
+			llama_server_action: '/models/a.gguf',
+			get_server_status: { type: 'Ready' }
+		});
+		try {
+			expect(await store.startActiveModel()).toBe('/models/a.gguf');
+			await store.stopServerNow();
+			expect(calls).toEqual([
+				['llama_server_action', { action: 'restart' }],
+				['llama_server_action', { action: 'stop' }]
+			]);
+			await store.initServerStore();
+			expect(calls.at(-1)?.[0]).toBe('get_server_status');
+			expect(store.getServerState().localStatus).toBe('ready');
+		} finally {
+			transport.__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
+	});
+});

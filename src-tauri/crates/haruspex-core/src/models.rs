@@ -984,6 +984,8 @@ fn publish_progress(
             total_bytes: progress.total,
             percent,
             file: file.map(str::to_string),
+            speed_bps: progress.speed_bps,
+            stage: progress.stage.clone(),
         });
     }
     if let Some(sink) = sink {

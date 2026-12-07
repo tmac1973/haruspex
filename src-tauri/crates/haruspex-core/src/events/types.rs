@@ -126,6 +126,13 @@ pub enum CoreEvent {
         percent: f64,
         #[ts(optional = nullable)]
         file: Option<String>,
+        /// Bytes a second, for the progress bar's speed.
+        #[serde(default)]
+        #[ts(type = "number")]
+        speed_bps: u64,
+        /// What is downloading ("Downloading model"), as the bar shows it.
+        #[serde(default)]
+        stage: String,
     },
     /// A settings section was updated in SQLite `app_settings`.
     SettingsChanged { section: String },

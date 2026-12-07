@@ -1539,6 +1539,37 @@ pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db
     }
 }
 
+/// Settings → Inference → Start (or Restart) Server for a browser on Remote
+/// control: the model Settings names as active, else any installed one, with
+/// the options from Settings, started afresh. The window's state follows the
+/// server's own status events. The model's path, or `None` when none is
+/// installed.
+pub async fn restart_from_settings(
+    app: &AppHandle,
+    db: &crate::db::Database,
+) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    let inference = haruspex_core::settings::get_section_value(
+        db,
+        haruspex_core::settings::SettingsSection::Inference,
+    )?;
+    if !start_options::uses_local_server(inference.as_ref()) {
+        return Err(
+            "Settings → Inference uses a remote server: switch it to Local first.".to_string(),
+        );
+    }
+    let server = app.state::<LlamaServer>();
+    let models = app.state::<crate::models::ModelManager>();
+    let preferred = start_options::active_model_filename(inference.as_ref());
+    let Some(model_path) = models.active_model_path(preferred) else {
+        return Ok(None);
+    };
+    server.stop().await?;
+    let options = StartOptions::from_settings(inference.as_ref());
+    start_with_options(app, &server, model_path.clone(), options).await?;
+    Ok(Some(model_path))
+}
+
 #[tauri::command]
 pub async fn get_server_logs(state: tauri::State<'_, LlamaServer>) -> Result<Vec<String>, ()> {
     Ok(state.get_logs().await)
