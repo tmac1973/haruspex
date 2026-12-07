@@ -48,7 +48,7 @@ pub fn spawn_tools_changed_bridge(app: AppHandle) -> tokio::sync::mpsc::Unbounde
     tx
 }
 
-/// Auto-start enabled MCP servers directly in Rust from SQLite
+/// Auto-start startable MCP servers directly in Rust from SQLite
 /// `SettingsSection::Integrations` (`integrations.mcp.servers`) so MCP tools
 /// are available in tray/headless mode before any WebView window opens.
 pub async fn auto_start_enabled_servers(
@@ -81,7 +81,8 @@ pub async fn auto_start_enabled_servers(
         let Ok(config) = serde_json::from_value::<McpServerConfig>(raw.clone()) else {
             continue;
         };
-        if !config.enabled {
+        // As the window starts them: enabled, with the setup finished.
+        if !config.is_startable() {
             continue;
         }
         let id = config.id.clone();

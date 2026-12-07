@@ -79,8 +79,10 @@ beforeEach(() => {
 describe('VideoEditingSection', () => {
 	it('shows what it found and where', async () => {
 		render(VideoEditingSection);
+		// Wait for both lines: the section first shows the status an earlier
+		// test left, which shares one line or the other with this one.
+		await screen.findByText('ffmpeg 7.1 (PATH)');
 		await screen.findByText('melt 7.1 (Shotcut or Kdenlive)');
-		screen.getByText('ffmpeg 7.1 (PATH)');
 	});
 
 	it('says when ffmpeg is the copy that ships with Haruspex', async () => {
