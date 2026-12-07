@@ -740,7 +740,128 @@ async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
     .await
     .content;
     assert!(edited.contains("a line chart") && edited.contains("label=Name, values=Price"));
-    assert!(edited.ends_with(", grouped by sum"));
+    assert!(
+        edited.lines().any(|l| l.ends_with(", grouped by sum")),
+        "{edited}"
+    );
+    // The numbers it draws follow its settings.
+    assert!(
+        out.content
+            .contains("Name,Price\nKali LP-6,149\nJBL 305,129"),
+        "{}",
+        out.content
+    );
+    assert!(
+        edited.ends_with("Name,Price\nKali LP-6,149\nJBL 305,129"),
+        "{edited}"
+    );
+}
+
+/// Add a chart card to `nb`; its id.
+async fn add_chart(ctx: &ToolExecContext, nb: &str, chart: Value) -> String {
+    let out = run(
+        &add_tool(),
+        json!({"notebook": nb, "kind": "chart", "chart": chart}),
+        ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    out.content
+        .split("Added chart card ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+/// `notebook_read` of one card of the "Money" notebook.
+async fn read_card(ctx: &ToolExecContext, card: String) -> String {
+    run(
+        &NotebookReadTool,
+        json!({"notebook": "Money", "card": card}),
+        ctx,
+    )
+    .await
+    .content
+}
+
+#[tokio::test]
+async fn reading_a_chart_gives_the_numbers_it_draws() {
+    let db = Arc::new(Database::open_in_memory());
+    let ctx = chat(&db);
+    let nb = db.notebook_create("Money", &[]).unwrap().id;
+    let table = run(
+        &add_tool(),
+        json!({"notebook": nb, "kind": "table", "title": "Budget",
+               "csv": "Month:date,What,Spend:currency\n2026-01-05,Rent,900\n2026-01-20,Food,300\n2026-02-03,Rent,900\n2026-02-10,Odd,"}),
+        &ctx,
+    )
+    .await;
+    assert!(!table.is_error, "{}", table.content);
+    // Summed by month, as the window reads it.
+    let monthly = add_chart(
+        &ctx,
+        &nb,
+        json!({"table": "Budget", "type": "bar",
+        "inputs": {"label": "Month", "values": "Spend"}, "group": "sum", "dates": "month"}),
+    )
+    .await;
+    let out = read_card(&ctx, monthly).await;
+    assert!(
+        out.ends_with(
+            "Month,Spend\nJan 2026,1200\nFeb 2026,900\n1 rows skipped (values that don't fit)."
+        ),
+        "{out}"
+    );
+
+    // A grouped pie gives its sums, and a count counts rows.
+    let pie = add_chart(
+        &ctx,
+        &nb,
+        json!({"table": "Budget", "type": "pie",
+        "inputs": {"label": "What", "value": "Spend"}, "group": "sum"}),
+    )
+    .await;
+    assert!(read_card(&ctx, pie)
+        .await
+        .contains("What,Spend\nRent,1800\nFood,300"));
+    let count = add_chart(
+        &ctx,
+        &nb,
+        json!({"table": "Budget", "type": "bar",
+        "inputs": {"label": "What", "values": "Spend"}, "group": "count"}),
+    )
+    .await;
+    assert!(read_card(&ctx, count.clone())
+        .await
+        .ends_with("What,Count\nRent,2\nFood,1\nOdd,1"));
+
+    // Each row, ungrouped, with its date as the table shows it.
+    let rows = add_chart(
+        &ctx,
+        &nb,
+        json!({"table": "Budget", "type": "bar",
+        "inputs": {"label": "Month", "values": "Spend"}}),
+    )
+    .await;
+    assert!(read_card(&ctx, rows)
+        .await
+        .contains("Month,Spend\n\"Jan 5, 2026\",900\n\"Jan 20, 2026\",300\n\"Feb 3, 2026\",900"));
+
+    // A whole-notebook read shows them too.
+    let whole = run(&NotebookReadTool, json!({"notebook": "Money"}), &ctx)
+        .await
+        .content;
+    assert!(whole.contains("What,Count\nRent,2"), "{whole}");
+
+    // With its table gone, it says so.
+    let table_id = db.notebook_get(&nb).unwrap().cards[0].id.clone();
+    run(&NotebookDeleteCardTool, json!({"card": table_id}), &ctx).await;
+    assert!(read_card(&ctx, count)
+        .await
+        .ends_with("Its table “Budget” was deleted."));
 }
 
 // ── Where a change came from ─────────────────────────────────────────────
