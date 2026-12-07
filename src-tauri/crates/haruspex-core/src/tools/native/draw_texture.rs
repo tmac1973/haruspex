@@ -250,6 +250,7 @@ mod tests {
 
     fn ctx_for(dir: &Path) -> ToolExecContext {
         ToolExecContext {
+            user_images: Vec::new(),
             session_id: "draw-texture-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Job,

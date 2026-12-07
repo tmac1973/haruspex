@@ -650,6 +650,7 @@ mod tests {
 
         let cancel = CancellationToken::new();
         let ctx = ToolExecContext {
+            user_images: Vec::new(),
             session_id: "s1".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,
@@ -785,6 +786,7 @@ mod tests {
                 asked: Mutex::new(Vec::new()),
             });
             let ctx = ToolExecContext {
+                user_images: Vec::new(),
                 session_id: "s1".into(),
                 turn_id: "t1".into(),
                 profile,

@@ -64,6 +64,20 @@ impl MessageContent {
         }
     }
 
+    /// The pictures' URLs, in order.
+    pub fn image_urls(&self) -> Vec<String> {
+        match self {
+            MessageContent::Text(_) => Vec::new(),
+            MessageContent::Parts(parts) => parts
+                .iter()
+                .filter_map(|p| match p {
+                    MessageContentPart::ImageUrl { image_url } => Some(image_url.url.clone()),
+                    MessageContentPart::Text { .. } => None,
+                })
+                .collect(),
+        }
+    }
+
     pub fn image_count(&self) -> usize {
         match self {
             MessageContent::Text(_) => 0,
@@ -506,6 +520,8 @@ mod tests {
             MessageContent::from_user_input("see", &["data:image/png;base64,AAAA".to_string()]);
         assert_eq!(with_picture.text(), "see");
         assert_eq!(with_picture.image_count(), 1);
+        assert_eq!(with_picture.image_urls().len(), 1);
+        assert!(MessageContent::Text("hi".into()).image_urls().is_empty());
         // A picture sent with no words is the picture alone, not an empty text part.
         let only_picture =
             MessageContent::from_user_input("", &["data:image/png;base64,AAAA".to_string()]);

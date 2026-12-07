@@ -234,12 +234,9 @@ pub async fn run_agent_loop(
             transcript.record(messages);
         }
     };
-    let user_prompt = messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "user")
-        .map(|m| m.text())
-        .unwrap_or_default();
+    let asked = messages.iter().rev().find(|m| m.role == "user");
+    let user_prompt = asked.map(|m| m.text()).unwrap_or_default();
+    let user_images = asked.map(|m| m.content.image_urls()).unwrap_or_default();
 
     let mut nudges = NudgeState::new();
     let mut stuckness = StucknessState::new();
@@ -257,6 +254,7 @@ pub async fn run_agent_loop(
     let mut ended_by_caller = false;
 
     let exec_ctx = ToolExecContext {
+        user_images,
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
         profile: config.profile,
