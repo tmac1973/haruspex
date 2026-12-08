@@ -182,6 +182,42 @@ describe('jobs runner', () => {
 		expect(r.getQueueDepth()).toBe(0);
 	});
 
+	it("shows the text the running step's turn streams, until a new progress line", async () => {
+		const r = await freshRunner();
+		await r.enqueue(RESEARCH, 'manual');
+		mocks.getJobRun.mockResolvedValue(storedRun(500, 'running', [['running', null]]));
+		r.applyCoreJobProgress(progress(500, 'running', 'Writing the spec…'));
+		await tick();
+		const streaming = () => r.getCurrentRun()?.steps[0].streaming;
+		expect(streaming()).toBe('Writing the spec…');
+
+		const turn = { session_id: 'job-1-run-500', turn_id: 'job-1-run-500-spec-derive-0' };
+		r.applyCoreJobTurn({ type: 'tokenDelta', ...turn, delta: 'Reading ', provisional: false });
+		r.applyCoreJobTurn({ type: 'tokenDelta', ...turn, delta: 'the project', provisional: false });
+		expect(streaming()).toBe('Reading the project');
+
+		// The same line again (a checklist update) keeps the text.
+		r.applyCoreJobProgress(progress(500, 'running', 'Writing the spec…'));
+		await tick();
+		expect(streaming()).toBe('Reading the project');
+
+		r.applyCoreJobProgress(progress(500, 'running', 'Drawing the anchor…'));
+		await tick();
+		expect(streaming()).toBe('Drawing the anchor…');
+	});
+
+	it("ignores a turn's text for a run it isn't showing", async () => {
+		const r = await freshRunner();
+		r.applyCoreJobTurn({
+			type: 'tokenDelta',
+			session_id: 'job-1-run-900',
+			turn_id: 'job-1-run-900-x',
+			delta: 'hello',
+			provisional: false
+		});
+		expect(r.getActiveRuns()).toEqual([]);
+	});
+
 	it('keeps a finished run in view with its error, and refreshes the history', async () => {
 		const r = await freshRunner();
 		await r.enqueue(RESEARCH, 'manual');
