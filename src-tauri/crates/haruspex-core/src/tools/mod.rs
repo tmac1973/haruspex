@@ -7,6 +7,7 @@ pub mod native;
 pub mod registry;
 pub mod settings_gates;
 
+pub use crate::events::StepTask;
 pub use delegates::{
     ApprovalDecision, ApprovalRequest, CheckpointDecision, CheckpointRequest, ExternalToolDelegate,
     FileConflictDecision, FileConflictRequest, HeadlessInteractionDelegate, InteractionDelegate,

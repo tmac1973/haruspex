@@ -11,6 +11,8 @@ import {
 	registerResyncListener
 } from '#lib/stores/coreEventBridge.svelte.ts';
 
+import type { StepTask } from '#lib/ipc/gen/StepTask.ts';
+
 export interface CoreToolStepUpdate {
 	stepId: string;
 	toolName: string;
@@ -20,6 +22,8 @@ export interface CoreToolStepUpdate {
 	images?: string[] | null;
 	/** What the step shows beyond its label (a recall step's memories). */
 	args?: Record<string, unknown> | null;
+	/** A background task the call started, which the step follows. */
+	task?: StepTask | null;
 }
 
 export interface CoreUsageUpdate {
@@ -92,7 +96,8 @@ export function toCoreToolStepUpdate(
 		label: event.label ?? null,
 		detail: event.detail ?? null,
 		images: event.images ?? null,
-		args: (event.args as Record<string, unknown> | null | undefined) ?? null
+		args: (event.args as Record<string, unknown> | null | undefined) ?? null,
+		task: event.task ?? null
 	};
 }
 

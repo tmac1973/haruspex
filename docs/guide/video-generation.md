@@ -44,7 +44,7 @@ To keep a character, product or style the same across clips, give up to three re
 
 A clip takes minutes, so it runs in the background. It gets a card with its progress and **Cancel**, and is in the **Tasks** list (see the `chat-conversations` page). When it's done, the assistant places it in the conversation, where it plays; **Save as…** under the player saves a copy. The card and the result name the backend that made it. With a working folder set, ask "save it as fox.webm" to save it there, then or later.
 
-If Haruspex closes first, the clip is picked up when it reopens, if the server still has the job. With the window closed, clips are still made, and the turn waits for each (see the `tray` page).
+If Haruspex closes first, the clip is picked up when it reopens, if the server still has the job. With the window closed, clips still run in the background (see the `tray` page).
 
 ## Make someone speak
 

@@ -12,8 +12,9 @@
 //!
 //! What differs, because nobody is there:
 //!
-//! - the call waits for its clip and answers with it: there is no background
-//!   task, no progress card and no notice turn;
+//! - the task a Chat or Code turn's clip runs as is followed here, not by
+//!   the window's runner ([`super::video_task`]), and a turn with no chat or
+//!   session to tell (a job's) waits for its clip;
 //! - the tool's schema is the fixed one, without the window's list of the
 //!   models and what each can do.
 
@@ -29,7 +30,7 @@ use haruspex_core::job_video::{
     VideoUpdate, NOT_SET_UP,
 };
 use haruspex_core::tools::{ToolExecContext, ToolModeProfile, ToolOutput};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::video_comfy;
 use super::video_openrouter;
@@ -1163,37 +1164,142 @@ async fn make(
         keep: false,
         continue_from: None,
     };
-    let quiet = |_: VideoUpdate| {};
-    let run = Run {
-        owner,
-        on: &quiet,
-        cancel: &ctx.cancel,
-        env,
-    };
+    let notes: Vec<String> = fit.note.into_iter().collect();
     let named = !parsed.model.is_empty();
-    let passed = match generate_passing_on(on, routed, &request, named, parsed.sound, run).await {
-        Ok(passed) => passed,
-        Err(e) => return failed(format!("Could not make it: {e}")),
+    let clip = Clip {
+        request,
+        named,
+        sound: parsed.sound,
+        target,
+        notes,
     };
-    let mut notes: Vec<String> = fit.note.into_iter().collect();
-    let mut made = passed.made;
-    if let Some(audio) = &request.audio {
-        let (with, note) = with_speech(made, (&audio.hash, "The speech"), &title, env, owner).await;
-        made = with;
-        notes.extend(note);
+    let background =
+        super::video_task::owner_key(owner).zip(super::video_task::registry(&media.app));
+    let Some((key, tasks)) = background else {
+        // Nobody to tell how a background clip ended: wait for it.
+        let quiet = |_: VideoUpdate| {};
+        let run = Run {
+            owner,
+            on: &quiet,
+            cancel: &ctx.cancel,
+            env,
+        };
+        return match clip.make(media, on, routed, run).await {
+            Ok(done) => ToolOutput::ok(done.answer(&clip.request.title)),
+            Err(e) => failed(format!("Could not make it: {e}")),
+        };
+    };
+    let label = format!("Making {title}");
+    let spec = json!({
+        "request": clip.request,
+        "notes": clip.notes,
+        "conversationId": owner.conversation_id,
+        "codeSessionId": owner.code_session_id,
+        "entryId": routed.entry.id,
+        "named": named,
+        "sound": parsed.sound,
+    });
+    let text_notes = clip.notes.clone();
+    let (media, on, env, owner) = (media.clone(), on.to_vec(), env.clone(), owner.clone());
+    let task = super::video_task::start(&tasks, &key, &label, spec, move |task| async move {
+        let listen = |update: VideoUpdate| task.listen(update);
+        let run = Run {
+            owner: &owner,
+            on: &listen,
+            cancel: &task.cancel,
+            env: &env,
+        };
+        let done = clip.make(&media, &on, routed, run).await?;
+        Ok(done.result(&clip.request.title))
+    });
+    super::video_task::started_output(
+        &task,
+        super::video_task::started_text(&task.id, &text_notes),
+    )
+}
+
+/// A clip settled and ready to make: the request, how it may be passed on,
+/// where to save it, and what was changed on the way in.
+struct Clip {
+    request: VideoRequest,
+    named: bool,
+    sound: bool,
+    target: Option<SaveTarget>,
+    notes: Vec<String>,
+}
+
+/// A clip made, kept and saved.
+struct MadeClip {
+    made: VideoResult,
+    served_by: String,
+    notes: Vec<String>,
+    saved: Option<String>,
+}
+
+impl MadeClip {
+    /// The answer, for a turn that waited.
+    fn answer(&self, title: &str) -> String {
+        answer(
+            &self.made,
+            &self.served_by,
+            title,
+            self.saved.as_deref(),
+            &self.notes,
+        )
     }
-    notes.extend(passed.notes);
-    let saved = match &target {
-        Some(target) => Some(save_cached_audio(media, target, &made.hash).await),
-        None => None,
-    };
-    ToolOutput::ok(answer(
-        &made,
-        &served_by(&passed.entry),
-        &title,
-        saved.as_deref(),
-        &notes,
-    ))
+
+    /// The task's result (`VideoTaskResult`), for one that didn't.
+    fn result(&self, title: &str) -> Value {
+        super::video_task::ClipResult {
+            made: &self.made,
+            title,
+            served_by: &self.served_by,
+            notes: &self.notes,
+            saved: self.saved.as_deref(),
+            upscaled_from: None,
+        }
+        .to_json()
+    }
+}
+
+impl Clip {
+    /// Make the clip, passing it on as the call allows, put its speech under
+    /// it and save it (`runVideoJob`).
+    async fn make(
+        &self,
+        media: &HeadlessMedia,
+        on: &[Entry],
+        routed: Routed,
+        run: Run<'_>,
+    ) -> Result<MadeClip, VideoError> {
+        let request = &self.request;
+        let passed = generate_passing_on(on, routed, request, self.named, self.sound, run).await?;
+        let mut notes = self.notes.clone();
+        let mut made = passed.made;
+        if let Some(audio) = &request.audio {
+            let (with, note) = with_speech(
+                made,
+                (&audio.hash, "The speech"),
+                &request.title,
+                run.env,
+                run.owner,
+            )
+            .await;
+            made = with;
+            notes.extend(note);
+        }
+        notes.extend(passed.notes);
+        let saved = match &self.target {
+            Some(target) => Some(save_cached_audio(media, target, &made.hash).await),
+            None => None,
+        };
+        Ok(MadeClip {
+            made,
+            served_by: served_by(&passed.entry),
+            notes,
+            saved,
+        })
+    }
 }
 
 #[cfg(test)]

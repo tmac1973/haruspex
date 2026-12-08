@@ -356,6 +356,7 @@ pub async fn execute_tool_batch(
                     detail: None,
                     images: None,
                     args: None,
+                    task: None,
                 });
                 match gate_call(config, registry, exec_ctx, &tool_name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
@@ -391,6 +392,7 @@ pub async fn execute_tool_batch(
                 detail: None,
                 images: None,
                 args: None,
+                task: None,
             });
             let args = Value::Object(call.arguments.clone());
             let out = if call.name == LOAD_TOOLS_NAME {
@@ -480,30 +482,29 @@ pub async fn execute_tool_batch(
         } else {
             Some(out.images.clone())
         };
-        let step_artifacts = if out.images.is_empty() {
-            None
-        } else {
-            Some(
-                out.images
-                    .iter()
-                    .enumerate()
-                    .map(|(i, data_url)| {
-                        let mime = data_url
-                            .strip_prefix("data:")
-                            .and_then(|s| s.split(';').next())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("image/png")
-                            .to_string();
-                        PersistedArtifact {
-                            kind: "image".into(),
-                            mime,
-                            data_url: data_url.clone(),
-                            alt: Some(format!("plot {}", i + 1)),
-                        }
-                    })
-                    .collect(),
-            )
-        };
+        // The task card first, as the window's hosted tools put theirs.
+        let step_artifacts: Vec<PersistedArtifact> = out
+            .task
+            .iter()
+            .map(|task| PersistedArtifact::task(task))
+            .chain(out.images.iter().enumerate().map(|(i, data_url)| {
+                let mime = data_url
+                    .strip_prefix("data:")
+                    .and_then(|s| s.split(';').next())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("image/png")
+                    .to_string();
+                PersistedArtifact {
+                    kind: "image".into(),
+                    mime,
+                    data_url: data_url.clone(),
+                    alt: Some(format!("plot {}", i + 1)),
+                    task_id: None,
+                    label: None,
+                }
+            }))
+            .collect();
+        let step_artifacts = (!step_artifacts.is_empty()).then_some(step_artifacts);
         exec_ctx.bus.publish(CoreEvent::ToolStep {
             session_id: config.session_id.clone(),
             turn_id: config.turn_id.clone(),
@@ -514,6 +515,7 @@ pub async fn execute_tool_batch(
             detail: Some(detail_redacted.clone()),
             images: step_images,
             args: None,
+            task: out.task.as_deref().cloned(),
         });
         state.tool_steps.push(PersistedToolStep {
             id: call.id.clone(),

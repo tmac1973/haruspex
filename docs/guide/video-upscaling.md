@@ -24,7 +24,7 @@ Ask in Chat or the Code tab: "upscale that clip", "make clips/intro.mp4 four tim
 - Without a scale, Haruspex uses the smallest in the list, usually ×2.
 - Without a named upscaler, it uses the first in the list at that scale that takes the clip. An upscaler whose server doesn't answer is passed over.
 - The upscale runs in the background, with a card that shows its progress and **Cancel**. It takes minutes: RelayVSR ×2 is the fastest, and SeedVR2 is slower but restores more detail.
-- With the window closed (a turn from another device, or Haruspex in the tray), the turn waits for the clip instead, with no card.
+- With the window closed (a turn from another device, or Haruspex in the tray), an upscale from a chat or a Code session still runs in the background with its card. The assistant hears how it went when you next open that chat or session.
 - The result is WebM and plays in the conversation. Ask "save it as intro-2x.webm" to save it in the working folder.
 - The clip's sound is put back under the upscaled picture.
 
