@@ -32,6 +32,10 @@ const IMG2IMG: &str = "/sdapi/v1/img2img";
 const GENERATE_TIMEOUT_MS: u64 = 600_000;
 /// Ming makes alpha only from a clear canvas at this strength (`CLEAR_START_STRENGTH`).
 const CLEAR_START_STRENGTH: f64 = 0.9;
+/// How far an inpaint departs from what's under its mask: all the way, since
+/// what's there (a blurred border) is only colour to continue from, and the
+/// mask's soft edge already blends it in (`INPAINT_STRENGTH`).
+const INPAINT_STRENGTH: f64 = 1.0;
 /// How far the seam repaint departs from the rolled texture (`SEAM_REPAINT_STRENGTH`).
 const SEAM_REPAINT_STRENGTH: f64 = 0.75;
 const EMPTY_RESULT: &str = "generate_image returned no results";
@@ -153,6 +157,12 @@ pub fn capabilities_of(entry: &Entry, engine: Option<&Arc<dyn LocalEngine>>) -> 
     }
 }
 
+/// `entry`'s model can extend a picture: masked img2img, which every model
+/// of the engine draws with (`inpaint: true`).
+pub fn inpaints(entry: &Entry) -> bool {
+    family_of_id(entry.model.trim()).is_some()
+}
+
 /// What an img2img starts from.
 #[derive(Clone, Copy, Debug)]
 pub enum Start<'a> {
@@ -162,6 +172,9 @@ pub enum Start<'a> {
     Repaint { image: &'a str, mask: &'a str },
     /// An edit's pictures, base64: a txt2img with them as `extra_images`.
     References(&'a [String]),
+    /// An inpaint (`edit_image`'s `extend`): the canvas and the mask over
+    /// what to paint, redrawn all the way (`INPAINT_STRENGTH`).
+    Inpaint { image: &'a str, mask: &'a str },
 }
 
 /// The route and A1111 body of one picture (`buildRequest`): txt2img, or
@@ -191,6 +204,12 @@ pub fn request_body(
             body["init_images"] = json!([image]);
             body["mask"] = json!(mask);
             body["denoising_strength"] = json!(SEAM_REPAINT_STRENGTH);
+            (IMG2IMG, body)
+        }
+        Some(Start::Inpaint { image, mask }) => {
+            body["init_images"] = json!([image]);
+            body["mask"] = json!(mask);
+            body["denoising_strength"] = json!(INPAINT_STRENGTH);
             (IMG2IMG, body)
         }
         Some(Start::Clear(canvas)) => {
@@ -302,18 +321,23 @@ pub async fn draw_drawn(
     // (`transparentStart`). An edit draws from its pictures: no clear start
     // or RGBA phrase.
     let transparent = !editing && args.transparent && !args.seamless;
-    let (prompt, canvas) = if editing {
+    // An edit or inpaint draws from its pictures: no clear start or RGBA phrase.
+    let transparent = transparent && args.inpaint.is_none();
+    let (prompt, canvas) = if editing || args.inpaint.is_some() {
         (args.prompt.clone(), None)
     } else {
         start_for(family, args, transparent).map_err(Miss::stop)?
     };
-    let references: Vec<String> = args
-        .edit
-        .iter()
-        .map(|p| base64::engine::general_purpose::STANDARD.encode(&p.bytes))
-        .collect();
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let references: Vec<String> = args.edit.iter().map(|p| encode(&p.bytes)).collect();
+    let inpaint = args
+        .inpaint
+        .as_ref()
+        .map(|i| (encode(&i.canvas), encode(&i.mask)));
     let start = if editing {
         Some(Start::References(&references))
+    } else if let Some((image, mask)) = &inpaint {
+        Some(Start::Inpaint { image, mask })
     } else {
         canvas.as_deref().map(Start::Clear)
     };
@@ -800,5 +824,19 @@ mod tests {
             miss.message,
             "The image engine returned no image from /sdapi/v1/txt2img."
         );
+    }
+
+    #[test]
+    fn an_extend_is_a_masked_img2img_redrawn_all_the_way() {
+        let sampler = family_sampler(Family::Ming);
+        let start = Start::Inpaint {
+            image: "CANVAS",
+            mask: "MASK",
+        };
+        let (path, body) = request_body("a beach", "", 7, (1456, 720), &sampler, Some(start));
+        assert_eq!(path, IMG2IMG);
+        assert_eq!(body["init_images"], json!(["CANVAS"]));
+        assert_eq!(body["mask"], "MASK");
+        assert_eq!(body["denoising_strength"], 1.0);
     }
 }

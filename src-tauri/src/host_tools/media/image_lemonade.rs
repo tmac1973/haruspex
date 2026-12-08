@@ -456,7 +456,15 @@ pub async fn draw_drawn(
         let mut call = request(server, "POST", route, Some(body.clone()));
         call.timeout_ms = GENERATE_TIMEOUT_MS;
         let sent = if editing {
-            send_form(call, &args.edit, cancel, crate::lemonade::LEMONADE, miss_of).await
+            send_form(
+                call,
+                &args.edit,
+                args.mask.as_deref(),
+                cancel,
+                crate::lemonade::LEMONADE,
+                miss_of,
+            )
+            .await
         } else {
             stoppable(call, cancel, lemonade_json, miss_of).await
         };

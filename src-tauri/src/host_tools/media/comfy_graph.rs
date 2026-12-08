@@ -14,8 +14,8 @@
 //! edit ([`select_edit_template`]) and a drawing never gets one
 //! ([`select_template`]); how many pictures each family combines is
 //! [`max_edit_images`], and whether the server has the nodes an edit needs is
-//! [`server_edits`] (`editsByServer`). Masked edits, inpaint, upscale and
-//! resume stay in the window.
+//! [`server_edits`] (`editsByServer`). An extend goes into a plain drawing
+//! graph with [`Template::apply_inpaint`]. Resume stays in the window.
 //!
 //! A field map is kept as JSON, as the window keeps it, so a user's own map
 //! (Settings → Image generation → Custom workflow) is read and checked by the
@@ -504,6 +504,67 @@ pub struct Template {
 impl Template {
     pub fn id(&self) -> &str {
         &self.id
+    }
+    /// A plain drawing graph that can start from a canvas under a noise
+    /// mask (`map.inpaint`): it can extend a picture.
+    pub fn supports_inpaint(&self) -> bool {
+        self.map.get("inpaint").is_some_and(|b| b.is_object())
+    }
+
+    /// Put an inpaint's canvas and mask, uploaded as `canvas` and `mask`,
+    /// into `graph` built from this template (`applyInpaint`): the canvas,
+    /// scaled to the request's size, encoded under a noise mask as the
+    /// sampler's latent.
+    pub fn apply_inpaint(
+        &self,
+        graph: &mut Value,
+        (canvas, mask): (&str, &str),
+        (width, height): (u32, u32),
+    ) -> Result<(), String> {
+        let binding =
+            self.map.get("inpaint").filter(|b| b.is_object()).ok_or(
+                "This workflow can't extend a picture — a custom workflow has no inpaint.",
+            )?;
+        let node = js_str(binding.get("node"));
+        let input = js_str(binding.get("input"));
+        let vae = binding.get("vae").cloned().unwrap_or(Value::Null);
+        let vae_node = js_str(vae.get(0));
+        if !has_node(graph, &node) || !has_node(graph, &vae_node) {
+            return Err("Workflow has no sampler or VAE for the inpaint.".into());
+        }
+        let g = graph
+            .as_object_mut()
+            .ok_or("The workflow is not a graph.")?;
+        let mut scaled = |id: &str, image: &str| {
+            g.insert(
+                format!("{id}_image"),
+                json!({ "class_type": "LoadImage", "inputs": { "image": image } }),
+            );
+            g.insert(
+                format!("{id}_scaled"),
+                json!({ "class_type": "ImageScale", "inputs": {
+                    "image": [format!("{id}_image"), 0], "upscale_method": "lanczos",
+                    "width": width, "height": height, "crop": "disabled" } }),
+            );
+            json!([format!("{id}_scaled"), 0])
+        };
+        let pixels = scaled("inpaint_canvas", canvas);
+        let mask_image = scaled("inpaint_mask", mask);
+        g.insert(
+            "inpaint_latent".into(),
+            json!({ "class_type": "VAEEncode", "inputs": { "pixels": pixels, "vae": vae } }),
+        );
+        g.insert(
+            "inpaint_mask".into(),
+            json!({ "class_type": "ImageToMask", "inputs": { "image": mask_image, "channel": "red" } }),
+        );
+        g.insert(
+            "inpaint_noise_mask".into(),
+            json!({ "class_type": "SetLatentNoiseMask", "inputs": {
+                "samples": ["inpaint_latent", 0], "mask": ["inpaint_mask", 0] } }),
+        );
+        graph[node.as_str()]["inputs"][input.as_str()] = json!(["inpaint_noise_mask", 0]);
+        Ok(())
     }
     pub fn supports_transparent(&self) -> bool {
         self.transparent
@@ -3235,5 +3296,44 @@ mod tests {
             read_history(&stopped, "p1", "9").unwrap_err(),
             "ComfyUI stopped the job before it finished."
         );
+    }
+
+    #[test]
+    fn an_extend_encodes_the_canvas_under_a_noise_mask_as_the_samplers_latent() {
+        for family in [Family::Sd, Family::Ming, Family::Qwen21, Family::Flux2Klein] {
+            let template = templates_for(family)
+                .into_iter()
+                .find(Template::supports_inpaint)
+                .unwrap_or_else(|| panic!("{family:?} has no inpaint workflow"));
+            let binding = template.map["inpaint"].clone();
+            let (node, input) = (js_str(binding.get("node")), js_str(binding.get("input")));
+            let mut graph = template.graph.clone();
+            template
+                .apply_inpaint(&mut graph, ("canvas.png", "mask.png"), (1456, 720))
+                .unwrap();
+            assert_eq!(
+                graph[&node]["inputs"][&input],
+                json!(["inpaint_noise_mask", 0])
+            );
+            assert_eq!(
+                graph["inpaint_canvas_image"]["inputs"]["image"],
+                "canvas.png"
+            );
+            assert_eq!(graph["inpaint_mask_image"]["inputs"]["image"], "mask.png");
+            assert_eq!(graph["inpaint_canvas_scaled"]["inputs"]["width"], 1456);
+            assert_eq!(graph["inpaint_mask"]["inputs"]["channel"], "red");
+            assert_eq!(graph["inpaint_latent"]["inputs"]["vae"], binding["vae"]);
+        }
+        // An edit workflow has none.
+        let edit = templates_for(Family::QwenEdit2511)
+            .into_iter()
+            .find(|t| t.supports_edit())
+            .unwrap();
+        assert!(!edit.supports_inpaint());
+        let mut graph = edit.graph.clone();
+        assert!(edit
+            .apply_inpaint(&mut graph, ("c", "m"), (8, 8))
+            .unwrap_err()
+            .contains("can't extend"));
     }
 }
