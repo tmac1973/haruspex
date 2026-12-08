@@ -491,8 +491,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let served = served_by(&up.entry);
     let server = server_of(&up.entry);
     let name = up.entry.name.clone();
-    let background =
-        super::video_task::owner_key(&owner).zip(super::video_task::registry(&media.app));
+    let background = super::video_task::place(&media.app, &owner);
     let Some((key, tasks)) = background else {
         // Nobody to tell how a background upscale ended: wait for it.
         let quiet = |_: VideoUpdate| {};
@@ -535,7 +534,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let media = media.clone();
     let label = format!("Upscaling {title}");
     let task = super::video_task::start(&tasks, &key, &label, spec, move |task| async move {
-        let listen = |update: VideoUpdate| task.listen(update);
+        let listen = |update: VideoUpdate| super::video_task::listen(&task, update);
         let run = Run {
             owner: &owner,
             on: &listen,

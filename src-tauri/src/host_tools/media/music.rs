@@ -16,7 +16,6 @@ use std::time::Duration;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
-use tauri::Manager;
 
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
@@ -850,6 +849,72 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         }
     };
 
+    let owner = owner_of(ctx);
+    if super::background::asked(args) {
+        let place = super::background::place(&media.app, (owner.0.as_deref(), owner.1.as_deref()));
+        if let Some((key, tasks)) = place {
+            return start_task(media, parsed, target, owner, (key, tasks));
+        }
+    }
+    let made = match make(media, &parsed, owner, &ctx.cancel).await {
+        Ok(made) => made,
+        Err(e) => return failed(format!("Could not make it: {e}")),
+    };
+    let saved = match &target {
+        Some(target) => Some(save_cached_audio(media, target, &made.hash).await),
+        None => None,
+    };
+    ToolOutput::ok(answer(
+        &made.song,
+        &parsed.title,
+        saved.as_deref(),
+        &made.notes,
+    ))
+}
+
+/// A song made and kept in the audio cache.
+struct MadeSong {
+    song: Song,
+    hash: String,
+    mime: String,
+    model: String,
+    notes: Vec<String>,
+}
+
+impl MadeSong {
+    /// The window's `MusicTaskResult`, which its notice and card read.
+    fn result(&self, title: &str, saved: Option<&str>) -> Value {
+        let mut out = json!({
+            "hash": self.hash,
+            "mime": self.mime,
+            "title": title,
+            "durationSec": self.song.seconds,
+            "seed": self.song.seed,
+            "model": self.model,
+            "notes": self.notes,
+            "saved": saved,
+        });
+        if !self.song.served_by.is_empty() {
+            out["servedBy"] = json!(self.song.served_by);
+        }
+        if let Some(bpm) = self.song.bpm.filter(|bpm| *bpm != 0.0) {
+            out["bpm"] = json!(bpm);
+        }
+        if let Some(key) = self.song.key.as_ref().filter(|k| !k.is_empty()) {
+            out["key"] = json!(key);
+        }
+        out
+    }
+}
+
+/// The song on Settings → Music generation's server, kept in the audio
+/// cache for its chat or session, with its length measured where it can be.
+async fn make(
+    media: &HeadlessMedia,
+    parsed: &MusicArgs,
+    owner: (Option<String>, Option<String>),
+    cancel: &CancellationToken,
+) -> Result<MadeSong, String> {
     let key_id = text_setting(&media.db, "musicToolchestApiKeyId");
     let server = Server {
         base_url: text_setting(&media.db, "musicToolchestBaseUrl"),
@@ -857,33 +922,18 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     };
     let chosen = text_setting(&media.db, "musicToolchestModelId");
     let seed = parsed.seed.unwrap_or_else(random_seed);
-    let (job, _model) = match make_song(&server, &chosen, &parsed, seed, &ctx.cancel, POLL).await {
-        Ok(made) => made,
-        Err(e) => return failed(format!("Could not make it: {e}")),
-    };
+    let (job, model) = make_song(&server, &chosen, parsed, seed, cancel, POLL).await?;
 
     // Kept here, because toolchest forgets a song after a day.
-    let owner = owner_of(ctx);
-    let stored = match crate::audio_cache::cache_dir(&media.app) {
-        Ok(dir) => keep_song(&media.db, &dir, &server, &job, &parsed, owner).await,
-        Err(e) => Err(e),
-    };
-    let stored = match stored {
-        Ok(stored) => stored,
-        Err(e) => return failed(format!("Could not make it: {e}")),
-    };
+    let dir = crate::audio_cache::cache_dir(&media.app)?;
+    let stored = keep_song(&media.db, &dir, &server, &job, parsed, owner).await?;
 
     // The server reports the length it planned. A WAV says how long it is.
     let mut notes = parsed.notes.clone();
     let mut seconds = job.duration.unwrap_or(parsed.duration_sec as f64);
     if parsed.format == Format::Wav {
-        let measured = media
-            .app
-            .try_state::<Database>()
-            .and_then(|db| {
-                let dir = crate::audio_cache::cache_dir(&media.app).ok()?;
-                crate::audio_cache::commands::read_bytes(&db, &dir, &stored.hash).ok()
-            })
+        let measured = crate::audio_cache::commands::read_bytes(&media.db, &dir, &stored.hash)
+            .ok()
             .map(|wav| crate::speech_server::wav_seconds(&wav))
             .filter(|seconds| *seconds > 0.0);
         if let Some(measured) = measured {
@@ -891,20 +941,71 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             notes.extend(short_note(measured, parsed.duration_sec));
         }
     }
+    Ok(MadeSong {
+        song: Song {
+            seconds,
+            bpm: job.bpm,
+            key: job.keyscale.clone(),
+            seed: job.seed.map_or(seed, |s| s as u64),
+            served_by: served_by(&server),
+            url: cache_url("haruspex-audio", &stored.hash),
+        },
+        hash: stored.hash,
+        mime: stored.mime,
+        model,
+        notes,
+    })
+}
 
-    let saved = match &target {
-        Some(target) => Some(save_cached_audio(media, target, &stored.hash).await),
-        None => None,
-    };
-    let song = Song {
-        seconds,
-        bpm: job.bpm,
-        key: job.keyscale.clone(),
-        seed: job.seed.map_or(seed, |s| s as u64),
-        served_by: served_by(&server),
-        url: cache_url("haruspex-audio", &stored.hash),
-    };
-    ToolOutput::ok(answer(&song, &parsed.title, saved.as_deref(), &notes))
+/// What a background song's start answers (`startMusicTask`).
+pub fn started_text(task_id: &str) -> String {
+    format!(
+        "Started in the background (task {task_id}). You'll get a notification turn here when it \
+         finishes, with the player line to place — do NOT poll for it; continue with other work \
+         or wrap up."
+    )
+}
+
+/// Record a `music` task and make the song in the background
+/// (`startMusicTask`); the start's answer, with the task's card.
+fn start_task(
+    media: &HeadlessMedia,
+    parsed: MusicArgs,
+    target: Option<SaveTarget>,
+    owner: (Option<String>, Option<String>),
+    (key, tasks): (String, crate::tasks::BackgroundTasks),
+) -> ToolOutput {
+    let spec = json!({
+        "request": {
+            "title": parsed.title,
+            "caption": parsed.caption,
+            "lyrics": parsed.lyrics,
+            "durationSec": parsed.duration_sec,
+            "seed": parsed.seed,
+        },
+        "notes": parsed.notes,
+        "save": target.as_ref().map(|t| json!({ "path": t.path })),
+        "conversationId": owner.0,
+        "codeSessionId": owner.1,
+    });
+    let label = format!("Making {}", parsed.title);
+    let media = media.clone();
+    let task = super::background::start(
+        &tasks,
+        crate::tasks::TaskKind::Music,
+        &key,
+        &label,
+        spec,
+        move |run| async move {
+            let made = make(&media, &parsed, owner, &run.cancel).await?;
+            let saved = match &target {
+                Some(target) => Some(save_cached_audio(&media, target, &made.hash).await),
+                None => None,
+            };
+            Ok::<_, String>(made.result(&parsed.title, saved.as_deref()))
+        },
+    );
+    super::background::started_output(&task, started_text(&task.id))
 }
 
 #[cfg(test)]
@@ -924,6 +1025,50 @@ mod tests {
             call[k] = v.clone();
         }
         parse_args(&call, 30).unwrap()
+    }
+
+    #[test]
+    fn a_background_song_answers_and_ends_as_the_windows() {
+        assert_eq!(
+            started_text("music-1"),
+            "Started in the background (task music-1). You'll get a notification turn here when \
+             it finishes, with the player line to place — do NOT poll for it; continue with other \
+             work or wrap up."
+        );
+        let made = MadeSong {
+            song: Song {
+                seconds: 30.0,
+                bpm: Some(92.0),
+                key: Some("C major".into()),
+                seed: 7,
+                served_by: "llama-toolchest at compute2".into(),
+                url: "haruspex-audio://localhost/h".into(),
+            },
+            hash: "h".into(),
+            mime: "audio/mpeg".into(),
+            model: "ace-step-xl".into(),
+            notes: vec![],
+        };
+        assert_eq!(
+            made.result("Lo-fi", None),
+            json!({
+                "hash": "h", "mime": "audio/mpeg", "title": "Lo-fi", "durationSec": 30.0,
+                "seed": 7, "model": "ace-step-xl", "notes": [], "saved": null,
+                "servedBy": "llama-toolchest at compute2", "bpm": 92.0, "key": "C major"
+            })
+        );
+        // No tempo or key said: neither is in it.
+        let plain = MadeSong {
+            song: Song {
+                bpm: Some(0.0),
+                key: None,
+                ..made.song.clone()
+            },
+            ..made
+        };
+        let r = plain.result("Lo-fi", Some("Wrote lofi.mp3."));
+        assert!(r.get("bpm").is_none() && r.get("key").is_none());
+        assert_eq!(r["saved"], "Wrote lofi.mp3.");
     }
 
     #[test]

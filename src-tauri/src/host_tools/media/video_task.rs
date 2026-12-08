@@ -19,27 +19,25 @@
 
 use std::future::Future;
 
-use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_video::{
     VideoError, VideoErrorKind, VideoPhase, VideoProgress, VideoUpdate,
 };
-use haruspex_core::tools::{StepTask, ToolOutput};
 use serde_json::{json, Value};
 
+pub use super::background::started_output;
+use super::background::{Ended, TaskRun};
 use super::video::Owner;
-use crate::tasks::{BackgroundTask, BackgroundTasks, TaskFollower, TaskKind, TaskPatch, TaskState};
+use crate::tasks::{BackgroundTask, BackgroundTasks, TaskKind, TaskPatch};
 
-/// The registry's owner for a turn's chat or Code session (`taskOwner`);
-/// `None` when there is neither.
-pub fn owner_key(owner: &Owner) -> Option<String> {
-    if let Some(session) = owner.code_session_id.as_deref().filter(|s| !s.is_empty()) {
-        return Some(format!("code:{session}"));
-    }
-    owner
-        .conversation_id
-        .as_deref()
-        .filter(|c| !c.is_empty())
-        .map(|c| format!("chat:{c}"))
+/// Where a turn's clip goes: its owner and the registry, when it has both.
+pub fn place(app: &tauri::AppHandle, owner: &Owner) -> Option<(String, BackgroundTasks)> {
+    super::background::place(
+        app,
+        (
+            owner.conversation_id.as_deref(),
+            owner.code_session_id.as_deref(),
+        ),
+    )
 }
 
 /// What a clip's start answers (`startVideoTask`).
@@ -98,35 +96,20 @@ pub fn progress_patch(p: &VideoProgress) -> TaskPatch {
     }
 }
 
-/// What the work of a task is handed: its stop, and where it says how it is
-/// doing and which job the server took.
-pub struct TaskRun {
-    pub cancel: CancellationToken,
-    tasks: BackgroundTasks,
-    id: String,
+/// Pass a backend's update on to the task: progress (the registry sends it
+/// at most every half second), or the job's handle, kept with it.
+pub fn listen(run: &TaskRun, update: VideoUpdate) {
+    run.patch(match update {
+        VideoUpdate::Progress(p) => progress_patch(&p),
+        VideoUpdate::Handed(handle) => TaskPatch {
+            handle: serde_json::to_value(handle).ok(),
+            ..TaskPatch::default()
+        },
+    });
 }
 
-impl TaskRun {
-    /// Pass a backend's update on to the task: progress (the registry sends
-    /// it at most every half second), or the job's handle, kept with it.
-    pub fn listen(&self, update: VideoUpdate) {
-        let patch = match update {
-            VideoUpdate::Progress(p) => progress_patch(&p),
-            VideoUpdate::Handed(handle) => TaskPatch {
-                handle: serde_json::to_value(handle).ok(),
-                ..TaskPatch::default()
-            },
-        };
-        if self.tasks.update(&self.id, patch).is_err() {
-            // The task is gone (its owner was deleted): stop its work.
-            self.cancel.cancel();
-        }
-    }
-}
-
-/// Record a Rust-followed `video` task for `owner`, run `work` for it in
-/// the background, and record how it ended: its result, `cancelled` when it
-/// was stopped, else `failed` with why (`dispatch` in `runner.svelte.ts`).
+/// Record a Rust-followed `video` task for `owner` and run `work` for it in
+/// the background ([`super::background::start`]).
 pub fn start<W, F>(
     tasks: &BackgroundTasks,
     owner: &str,
@@ -138,56 +121,13 @@ where
     W: FnOnce(TaskRun) -> F + Send + 'static,
     F: Future<Output = Result<Value, VideoError>> + Send + 'static,
 {
-    let task = tasks.create(TaskKind::Video, owner, label, TaskFollower::Rust, spec);
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
-    tasks.attach_cancel(&task.id, stop_tx);
-    let cancel = CancellationToken::new();
-    let run = TaskRun {
-        cancel: cancel.clone(),
-        tasks: tasks.clone(),
-        id: task.id.clone(),
-    };
-    let (tasks, id) = (tasks.clone(), task.id.clone());
-    tauri::async_runtime::spawn(async move {
-        let stopper = cancel.clone();
-        let stop = tauri::async_runtime::spawn(async move {
-            if stop_rx.await.is_ok() {
-                stopper.cancel();
-            }
-        });
-        let ended = work(run).await;
-        stop.abort();
-        let patch = match ended {
-            Ok(result) => TaskPatch {
-                state: Some(TaskState::Done),
-                result: Some(result),
-                ..TaskPatch::default()
-            },
-            Err(e) if cancel.is_cancelled() || e.kind == VideoErrorKind::Cancelled => TaskPatch {
-                state: Some(TaskState::Cancelled),
-                ..TaskPatch::default()
-            },
-            Err(e) => TaskPatch {
-                state: Some(TaskState::Failed),
-                error: Some(e.message),
-                ..TaskPatch::default()
-            },
-        };
-        if let Err(e) = tasks.update(&id, patch) {
-            log::warn!("video task {id} ended, but could not be recorded: {e}");
-        }
-    });
-    task
+    super::background::start(tasks, TaskKind::Video, owner, label, spec, work)
 }
 
-/// The start's answer, with the task's card on the step.
-pub fn started_output(task: &BackgroundTask, text: String) -> ToolOutput {
-    ToolOutput {
-        task: Some(Box::new(StepTask {
-            task_id: task.id.clone(),
-            label: task.label.clone(),
-        })),
-        ..ToolOutput::ok(text)
+impl Ended for VideoError {
+    fn into_end(self) -> (String, bool) {
+        let cancelled = self.kind == VideoErrorKind::Cancelled;
+        (self.message, cancelled)
     }
 }
 
@@ -230,34 +170,11 @@ impl ClipResult<'_> {
     }
 }
 
-/// The app's task registry, when it has one.
-pub fn registry(app: &tauri::AppHandle) -> Option<BackgroundTasks> {
-    use tauri::Manager;
-    app.try_state::<BackgroundTasks>()
-        .map(|t| t.inner().clone())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use haruspex_core::job_video::VideoResult;
-    use std::sync::{Arc, Mutex};
     use std::time::Duration;
-
-    #[test]
-    fn the_owner_is_the_code_session_else_the_chat() {
-        let both = Owner {
-            conversation_id: Some("c1".into()),
-            code_session_id: Some("s1".into()),
-        };
-        assert_eq!(owner_key(&both).as_deref(), Some("code:s1"));
-        let chat = Owner {
-            conversation_id: Some("c1".into()),
-            code_session_id: None,
-        };
-        assert_eq!(owner_key(&chat).as_deref(), Some("chat:c1"));
-        assert_eq!(owner_key(&Owner::default()), None);
-    }
 
     #[test]
     fn the_answers_read_as_the_windows() {
@@ -337,27 +254,8 @@ mod tests {
         );
     }
 
-    fn registry() -> (BackgroundTasks, Arc<Mutex<Vec<BackgroundTask>>>) {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let heard = seen.clone();
-        let tasks = BackgroundTasks::new(
-            None,
-            Arc::new(move |t: &BackgroundTask| heard.lock().unwrap().push(t.clone())),
-            Arc::new(|_| {}),
-        );
-        (tasks, seen)
-    }
-
-    async fn ended(tasks: &BackgroundTasks, id: &str) -> BackgroundTask {
-        for _ in 0..200 {
-            let task = tasks.get(id).unwrap();
-            if task.state.ended() {
-                return task;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("task {id} never ended");
-    }
+    use super::super::background::tests::{ended, registry};
+    use crate::tasks::{TaskFollower, TaskState};
 
     #[tokio::test]
     async fn a_task_runs_in_the_background_and_ends_with_its_result() {
@@ -368,11 +266,14 @@ mod tests {
             "Making Kite",
             json!({}),
             |run| async move {
-                run.listen(VideoUpdate::Progress(VideoProgress {
-                    step: Some(1),
-                    total_steps: Some(4),
-                    ..VideoProgress::phase(VideoPhase::Generating)
-                }));
+                listen(
+                    &run,
+                    VideoUpdate::Progress(VideoProgress {
+                        step: Some(1),
+                        total_steps: Some(4),
+                        ..VideoProgress::phase(VideoPhase::Generating)
+                    }),
+                );
                 Ok(json!({ "hash": "h" }))
             },
         );

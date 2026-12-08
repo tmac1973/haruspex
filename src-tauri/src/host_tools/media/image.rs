@@ -1458,6 +1458,37 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
     let all = entries_with_keys(&media.db).await;
     let env = app_env(&media.app, &media.db);
+    if let Some(place) = super::image_task::place(media, args, ctx) {
+        let alt = alt_of(&parsed.prompt);
+        let job = json!({
+            "op": "draw",
+            "request": {
+                "prompt": parsed.prompt, "width": parsed.width, "height": parsed.height,
+                "seed": null, "transparent": parsed.transparent,
+            },
+            "alt": alt,
+            "verb": "Image ready",
+        });
+        let spec = super::image_task::spec(job, target.as_ref(), ctx, &parsed.model);
+        let label = format!("Drawing {alt}");
+        return super::image_task::start(
+            media,
+            ctx,
+            place,
+            (&label, spec),
+            target,
+            move |run| async move {
+                let made = route(&all, &parsed, random_seed(), &run.cancel, &env).await?;
+                let size = (parsed.width, parsed.height);
+                Ok(super::image_task::Finished::drawn(
+                    made,
+                    size,
+                    &alt,
+                    "Image ready",
+                ))
+            },
+        );
+    }
     let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not draw it: {e}")),
