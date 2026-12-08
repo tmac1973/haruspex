@@ -66,7 +66,7 @@ function stepState(
 		// Like the progress line, only the running step's: it isn't stored.
 		checklist: status === 'running' && checklist ? checklistOf(checklist) : null,
 		status,
-		// The core streams no text; a running step shows its progress line.
+		// A running step shows its progress line, or the text its turn streams.
 		streaming: status === 'running' ? (live ?? '') : '',
 		output: step.output ?? '',
 		reasoning: '',

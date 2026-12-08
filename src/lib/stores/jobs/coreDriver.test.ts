@@ -81,6 +81,29 @@ describe('CoreJobRunsDriver', () => {
 		driver.stop();
 	});
 
+	it("passes a job turn's events on, and leaves a chat's", async () => {
+		const turns: string[] = [];
+		driver = new CoreJobRunsDriver({
+			onActiveRuns: () => {},
+			onJobProgress: (e) => statuses.push(e.status),
+			onJobTurn: (e) => turns.push(e.type)
+		});
+		driver.start();
+		await settled();
+		const delta = { type: 'tokenDelta' as const, turn_id: 't', delta: 'a', provisional: false };
+		__emitCoreEventForTest({ ...delta, session_id: 'job-7-run-42' });
+		__emitCoreEventForTest({ ...delta, session_id: 'conv-1' });
+		__emitCoreEventForTest({
+			type: 'turnComplete',
+			session_id: 'job-7-run-42',
+			turn_id: 't',
+			stop_reason: 'stop'
+		});
+		expect(turns).toEqual(['tokenDelta', 'turnComplete']);
+		expect(statuses).toEqual([]);
+		driver.stop();
+	});
+
 	it('hears nothing once stopped', async () => {
 		driver.start();
 		await settled();

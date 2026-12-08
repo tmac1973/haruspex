@@ -15,6 +15,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { ChecklistEntry } from '#lib/ipc/gen/ChecklistEntry.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { coreRunState } from '#lib/agent/jobs/coreSync.ts';
+import { JobTurnText, type JobTurnEvent } from '#lib/agent/jobs/coreStream.ts';
 import { isSettledStatus } from '#lib/agent/jobs/rustBridge.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { getJobs, type JobType } from '#lib/stores/jobs.svelte.ts';
@@ -500,6 +501,32 @@ export function syncCoreActiveRuns(active: ActiveJobRun[]): void {
 	}
 }
 
+/** The text each run's model turn is streaming. */
+const turnText = new JobTurnText();
+/** Per run, the progress line its last event carried. */
+// eslint-disable-next-line svelte/prefer-svelte-reactivity
+const progressLines = new Map<number, string | null>();
+
+/**
+ * The running step's live line for a progress event: a new progress line
+ * replaces the streamed text (the pipeline moved on), and an event that
+ * repeats the line (a checklist update) leaves the text in place.
+ */
+function liveLine(ev: Extract<CoreEvent, { type: 'jobProgress' }>): string | null {
+	const detail = ev.detail ?? null;
+	if (isSettledStatus(ev.status)) {
+		turnText.forget(ev.run_id);
+		progressLines.delete(ev.run_id);
+		return detail;
+	}
+	if (progressLines.get(ev.run_id) !== detail) {
+		progressLines.set(ev.run_id, detail);
+		turnText.clear(ev.run_id);
+		return detail;
+	}
+	return turnText.text(ev.run_id) || detail;
+}
+
 /** One `jobProgress` event from the core. */
 export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress' }>): void {
 	// The job's run history gains a row when a run is queued, and that row
@@ -507,14 +534,30 @@ export function applyCoreJobProgress(ev: Extract<CoreEvent, { type: 'jobProgress
 	if (ev.status === 'queued' || isSettledStatus(ev.status)) void loadRunsForJob(ev.job_id);
 	// A queued run shows in the queue, from the core's own list.
 	if (ev.status === 'queued') return;
-	void refreshCoreRun(ev.run_id, ev.detail ?? null, false, ev.checklist ?? null).catch(
-		(e: unknown) => console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
+	void refreshCoreRun(ev.run_id, liveLine(ev), false, ev.checklist ?? null).catch((e: unknown) =>
+		console.warn(`Run ${ev.run_id} could not be shown:`, errMessage(e))
 	);
 	if (ev.status === 'succeeded') {
 		void showCoreNotebookSave(ev.run_id).catch((e: unknown) =>
 			console.warn(`Run ${ev.run_id}'s notebook notice failed:`, errMessage(e))
 		);
 	}
+}
+
+/**
+ * One event of a job run's model turn: its streamed text shows on the
+ * running step, in place of the progress line, as the window's own runner
+ * showed it.
+ */
+export function applyCoreJobTurn(ev: JobTurnEvent): void {
+	const shown = turnText.apply(ev);
+	if (!shown) return;
+	const run = liveRun(shown.runId);
+	if (!run || run.status !== 'running') return;
+	const step = run.steps.findIndex((s) => s.status === 'running');
+	if (step < 0 || run.steps[step].streaming === shown.text) return;
+	const steps = run.steps.map((s, i) => (i === step ? { ...s, streaming: shown.text } : s));
+	runs = runs.map((r) => (r.id === run.id ? { ...run, steps } : r));
 }
 
 /** The runs whose notebook notice this window has shown. */

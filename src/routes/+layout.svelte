@@ -118,7 +118,11 @@
 	} from '#lib/agent/jobs/types/email-research/watch.svelte.ts';
 	import { getJobs, loadJobs } from '#lib/stores/jobs.svelte.ts';
 	import { CoreJobRunsDriver } from '#lib/stores/jobs/coreDriver.ts';
-	import { applyCoreJobProgress, syncCoreActiveRuns } from '#lib/agent/jobs/runner.svelte.ts';
+	import {
+		applyCoreJobProgress,
+		applyCoreJobTurn,
+		syncCoreActiveRuns
+	} from '#lib/agent/jobs/runner.svelte.ts';
 	import { loadHomeCards } from '#lib/stores/homeCards.svelte.ts';
 	import { watchCameraWatchers } from '#lib/stores/cameraActivity.svelte.ts';
 	import { messageText, type ChatMessage } from '#lib/api.ts';
@@ -318,6 +322,7 @@
 			const driver = new CoreJobRunsDriver({
 				onActiveRuns: syncCoreActiveRuns,
 				onJobProgress: applyCoreJobProgress,
+				onJobTurn: applyCoreJobTurn,
 				// A finished run changes a Home card's result and a job's due time.
 				onRunSettled: () => {
 					void loadHomeCards();
