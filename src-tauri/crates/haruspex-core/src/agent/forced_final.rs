@@ -70,10 +70,14 @@ pub async fn stream_final_synthesis(
     deps: &ModelCallDeps<'_>,
     archive: Option<&mut RecallArchive>,
     cancel: CancellationToken,
+    stop_reason: Option<&str>,
 ) -> Result<(String, Option<crate::inference::StreamUsage>), InferenceError> {
-    messages.push(ChatMessage::user(
-        "You have reached the end of the tool-calling budget for this turn. Write the complete final answer now based on everything gathered so far.",
-    ));
+    let prompt = match (&config.cap_prompts, stop_reason) {
+        (Some(p), Some("cost_cap")) => p.cost.clone(),
+        (Some(p), Some("max_iterations")) => p.rounds.clone(),
+        _ => "You have reached the end of the tool-calling budget for this turn. Write the complete final answer now based on everything gathered so far.".to_string(),
+    };
+    messages.push(ChatMessage::user(prompt));
     let opts = ModelCallOptions {
         tools: None,
         tool_choice: None,

@@ -59,6 +59,13 @@ export interface SubtaskState {
 	apply?: SubtaskApplyState;
 	/** It runs on after the turn that started it. */
 	background?: boolean;
+	/**
+	 * It runs on a model of its own (the 3D delegate's): its calls bring their
+	 * own cost, or have none, since the session's prices are another model's.
+	 */
+	ownModel?: boolean;
+	/** The 3D delegate's final render sheet, as a data URL. */
+	sheet?: string;
 }
 
 /** What separates a subtask's session id from its parent's (core's `SUBTASK_SESSION_MARK`). */
@@ -115,7 +122,9 @@ export function withCard(prev: SubtaskState | undefined, card: SubtaskCard): Sub
 		...(prev?.tokens !== undefined ? { tokens: prev.tokens } : {}),
 		...(prev?.costUsd !== undefined ? { costUsd: prev.costUsd } : {}),
 		...(applyOf(card) ? { apply: applyOf(card) } : {}),
-		...(card.background ? { background: true } : {})
+		...(card.background ? { background: true } : {}),
+		...(card.ownModel ? { ownModel: true } : {}),
+		...(card.sheet ? { sheet: card.sheet } : {})
 	};
 }
 

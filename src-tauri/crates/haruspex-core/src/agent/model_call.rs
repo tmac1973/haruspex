@@ -84,6 +84,11 @@ fn build_request_body(
     body.insert("messages".into(), json!(messages));
     body.insert("stream".into(), json!(true));
     body.insert("stream_options".into(), json!({ "include_usage": true }));
+    // OpenRouter reports what each call cost when asked: a spend cap
+    // (`max_cost_usd`) and the cards' totals read it.
+    if config.descriptor.kind == BackendKind::Openrouter {
+        body.insert("usage".into(), json!({ "include": true }));
+    }
     body.insert("max_tokens".into(), json!(max_tokens));
     // An absent value is left out, never sent as null: the server's own
     // default then applies.
@@ -205,6 +210,7 @@ impl StreamAssembler {
                 prompt_tokens: u.prompt_tokens,
                 completion_tokens: u.completion_tokens,
                 total_tokens: u.total_tokens,
+                cost: u.cost.filter(|c| c.is_finite()),
             });
             self.usage = Some(u);
         }
@@ -482,5 +488,13 @@ mod tests {
             let local = body(&config(BackendKind::Remote, sampling));
             assert!(local.get("top_k").is_some(), "{local}");
         }
+    }
+
+    #[test]
+    fn openrouter_is_asked_for_each_calls_cost() {
+        let sent = body(&config(BackendKind::Openrouter, SamplingSource::Profile));
+        assert_eq!(sent["usage"], json!({ "include": true }));
+        let local = body(&config(BackendKind::Remote, SamplingSource::Profile));
+        assert!(local.get("usage").is_none(), "{local}");
     }
 }

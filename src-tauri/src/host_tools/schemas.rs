@@ -378,5 +378,35 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
             // Several in one response run side by side (up to 4 per session).
             true,
         ),
+        entry(
+            "delegate_3d",
+            "Hand one 3D asset to the 3D delegate model: pass a .glb path to build and export a .glb, or a .js/.mjs path to build a native Three.js module (checked with check_3d glb: false, no .glb written). The call waits for its report, with a final check of the files. It can't see this conversation: put everything it needs in task. To change an asset it made, call again with the same path.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Where the asset goes, relative to the session folder: a .glb path (writes name.js, name.anim.js, and the .glb) or a .js/.mjs path (native Three.js module and optional name.anim.js, no .glb)."
+                    },
+                    "task": {
+                        "type": "string",
+                        "description": "What to make: size in metres, style, target engine, clips, and anything from the project it needs to fit."
+                    },
+                    "images": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Up to 3 reference images in the project (PNG, JPEG or WebP, 8 MB each)."
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "A few words naming the asset, shown to the user."
+                    }
+                },
+                "required": ["path", "task"]
+            }),
+            haruspex_core::tools::CODE_HELPER_FAMILY,
+            false,
+            false,
+        ),
     ]
 }

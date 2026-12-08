@@ -34,4 +34,14 @@ background: boolean,
  * A background subtask's result once it has ended, for the notification
  * turn that hands it to the agent.
  */
-notice?: string, };
+notice?: string, 
+/**
+ * It runs on a model of its own (the 3D delegate's), whose calls bring
+ * their own cost: the session's prices are another model's.
+ */
+ownModel: boolean, 
+/**
+ * A picture for the card: the 3D delegate's final render sheet, as a
+ * PNG data URL.
+ */
+sheet?: string, };

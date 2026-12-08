@@ -80,7 +80,8 @@ pub enum CoreEvent {
         session_id: String,
         turn_id: String,
         step_id: String,
-        subtask: SubtaskCard,
+        /// Boxed: the card is the largest of the events' payloads.
+        subtask: Box<SubtaskCard>,
     },
     /// A turn failed with a scrubbed error message.
     TurnError {
@@ -94,6 +95,10 @@ pub enum CoreEvent {
         prompt_tokens: u32,
         completion_tokens: u32,
         total_tokens: u32,
+        /// What the call cost in USD, when the server said (OpenRouter).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cost: Option<f64>,
     },
     /// Context trimming or compaction occurred.
     ContextManaged {
@@ -192,6 +197,15 @@ pub struct SubtaskCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notice: Option<String>,
+    /// It runs on a model of its own (the 3D delegate's), whose calls bring
+    /// their own cost: the session's prices are another model's.
+    #[serde(default)]
+    pub own_model: bool,
+    /// A picture for the card: the 3D delegate's final render sheet, as a
+    /// PNG data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sheet: Option<String>,
 }
 
 /// What became of a writing subtask's changes.

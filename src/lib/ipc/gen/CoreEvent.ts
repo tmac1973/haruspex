@@ -10,7 +10,15 @@ export type CoreEvent = { "type": "tokenDelta", session_id: string, turn_id: str
  * What the step shows beyond its label: the memories a
  * `memory_recall` step lists (`{"memories": [...]}`).
  */
-args?: unknown, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "subtaskUpdate", session_id: string, turn_id: string, step_id: string, subtask: SubtaskCard, } | { "type": "turnError", session_id: string, turn_id: string, message: string, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, } | { "type": "contextManaged", session_id: string, kind: string, detail: string, } | { "type": "jobProgress", job_id: number, run_id: number, status: string, detail?: string | null, 
+args?: unknown, } | { "type": "nudge", session_id: string, turn_id: string, reason: string, } | { "type": "promptRequest", session_id: string, prompt_id: string, kind: string, payload: unknown, } | { "type": "promptResolved", session_id: string, prompt_id: string, } | { "type": "turnComplete", session_id: string, turn_id: string, stop_reason?: string | null, } | { "type": "subtaskUpdate", session_id: string, turn_id: string, step_id: string, 
+/**
+ * Boxed: the card is the largest of the events' payloads.
+ */
+subtask: SubtaskCard, } | { "type": "turnError", session_id: string, turn_id: string, message: string, } | { "type": "usageUpdate", session_id: string, prompt_tokens: number, completion_tokens: number, total_tokens: number, 
+/**
+ * What the call cost in USD, when the server said (OpenRouter).
+ */
+cost?: number, } | { "type": "contextManaged", session_id: string, kind: string, detail: string, } | { "type": "jobProgress", job_id: number, run_id: number, status: string, detail?: string | null, 
 /**
  * The running step's live checklist (the coding loop's items).
  */

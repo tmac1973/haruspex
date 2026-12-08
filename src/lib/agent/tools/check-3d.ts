@@ -47,9 +47,34 @@ export function check3dHost(ctx: ToolContext): Check3dHost {
 
 async function executeCheck3d(args: Record<string, unknown>, ctx: ToolContext) {
 	if (ctx.codeReadOnly) return toolResult(toolError(READ_ONLY_REFUSAL));
-	const reply = await runCheck3d(args, check3dHost(ctx));
+	const { verdict, ...call } = args;
+	if (verdict === true) return toolResult(await check3dVerdict(call, ctx));
+	const reply = await runCheck3d(call, check3dHost(ctx));
 	if ('error' in reply) return toolResult(toolError(reply.error));
 	return toolResult(reply.text, reply.png);
+}
+
+/**
+ * The reply as data, for core's 3D delegate (`verdict: true`): its final
+ * check, judged in code. No sheet goes to the model, and a stop of the turn
+ * doesn't stop it.
+ */
+export async function check3dVerdict(
+	args: Record<string, unknown>,
+	ctx: ToolContext
+): Promise<string> {
+	const host: Check3dHost = {
+		...check3dHost({ ...ctx, signal: undefined, onProgress: undefined }),
+		attachSheet: () => false
+	};
+	const reply = await runCheck3d(args, host);
+	if ('error' in reply) return toolError(reply.error);
+	return JSON.stringify({
+		ok: reply.ok,
+		text: reply.text,
+		problems: reply.problems,
+		png: reply.png ?? null
+	});
 }
 
 /** Give the agent the sheet when its model can see it; whether it did. */

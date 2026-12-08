@@ -20,7 +20,8 @@ const card: SubtaskCard = {
 	error: null,
 	startedAt: 1,
 	endedAt: null,
-	background: false
+	background: false,
+	ownModel: false
 };
 
 describe('subtaskParent', () => {
@@ -42,6 +43,19 @@ describe('withCard', () => {
 		expect(next).toMatchObject({ status: 'done', report: 'r', endedAt: 2, tokens: 7 });
 		expect(next.steps).toBe(prev.steps);
 		expect('tokens' in withCard(undefined, card)).toBe(false);
+	});
+
+	it('takes the 3D delegate’s own model and final sheet from core', () => {
+		const s = withCard(undefined, {
+			...card,
+			mode: 'write',
+			ownModel: true,
+			sheet: 'data:image/png;base64,QQ'
+		});
+		expect(s).toMatchObject({ ownModel: true, sheet: 'data:image/png;base64,QQ' });
+		const plain = withCard(undefined, card);
+		expect('ownModel' in plain).toBe(false);
+		expect('sheet' in plain).toBe(false);
 	});
 
 	it('takes a writer’s changes from core, and nothing it doesn’t know', () => {

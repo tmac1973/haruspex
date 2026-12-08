@@ -63,9 +63,10 @@ export function followSessionSubtasks(host: CodeSessionHost): () => void {
 		if (effect.searchSteps) host.searchSteps = effect.searchSteps;
 		if (effect.messageSteps) host.messageSteps = effect.messageSteps;
 		if (effect.usage && effect.session) {
-			// Priced as the session prices it, so the card and the header agree.
+			// Priced as the session prices it, so the card and the header agree;
+			// a subtask on a model of its own brings its own cost.
 			const before = host.totals.costUsd;
-			host.countCall(effect.usage, true);
+			host.countCall(effect.usage, true, effect.ownModel === true);
 			const after = host.totals.costUsd;
 			if (after !== null) addCost(host, effect.session, after - (before ?? 0));
 		}

@@ -105,6 +105,15 @@ impl TauriHostToolBridge {
         };
         haruspex_core::code::subtasks::execute_delegate(&core, &args, ctx).await
     }
+
+    /// `delegate_3d`: one 3D asset, handed to the 3D delegate's own model
+    /// (`code::delegate_3d`).
+    async fn run_delegate_3d(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
+        let Some(core) = self.core.upgrade() else {
+            return ToolOutput::err("Error: core runtime unavailable");
+        };
+        haruspex_core::code::delegate_3d::execute_delegate_3d(&core, &args, ctx).await
+    }
 }
 
 #[async_trait]
@@ -379,6 +388,7 @@ impl HostToolBridge for TauriHostToolBridge {
 
             // --- Sub-agent delegation ---
             "delegate" => Some(self.run_delegate(args, ctx).await),
+            "delegate_3d" => Some(self.run_delegate_3d(args, ctx).await),
             _ => None,
         }
     }

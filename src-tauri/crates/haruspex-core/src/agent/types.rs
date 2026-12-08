@@ -273,6 +273,15 @@ impl std::fmt::Debug for EndTurnWhen {
     }
 }
 
+/// What a turn's last, tool-less call is told when a cap stopped it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapPrompts {
+    /// Its rounds ran out (`max_iterations`).
+    pub rounds: String,
+    /// Its spend reached `max_cost_usd`.
+    pub cost: String,
+}
+
 /// Configuration for a single [`super::loop_driver::run_agent_loop`] execution.
 #[derive(Clone, Debug)]
 pub struct AgentTurnConfig {
@@ -309,6 +318,20 @@ pub struct AgentTurnConfig {
     pub tool_allowlist: Option<std::collections::HashSet<String>>,
     /// Tool names explicitly denied for this turn (e.g. `run_command` when remote shell is disabled).
     pub denied_tools: std::collections::HashSet<String>,
+    /// A turn held to `tool_allowlist` still gets the tools its external
+    /// delegate hosts under the names on the list. Off for a guest's turn,
+    /// whose names must never reach the window's tools; on for the 3D
+    /// delegate, whose `check_3d` runs in the window as its parent's.
+    pub allowlist_keeps_hosted: bool,
+    /// The only files the turn's tools may write, relative to its folder
+    /// (a subtask profile's, such as the 3D delegate's). `None`: no limit.
+    pub writable_paths: Option<Vec<String>>,
+    /// The most the turn may spend in USD, by what the server reports for
+    /// each call. `None`: no limit. A call with no reported cost counts 0.
+    pub max_cost_usd: Option<f64>,
+    /// What the tool-less last call is told when a cap stopped the turn;
+    /// `None`: the generic message.
+    pub cap_prompts: Option<CapPrompts>,
     /// Whether the turn holds its deferred tool families back until the
     /// model loads them (`agent::deferred::turn_defers_tools`). `None`: the
     /// small-lean tier does.
@@ -395,6 +418,10 @@ impl AgentTurnConfig {
             record_only_tools: false,
             tool_allowlist: None,
             denied_tools: std::collections::HashSet::new(),
+            allowlist_keeps_hosted: false,
+            writable_paths: None,
+            max_cost_usd: None,
+            cap_prompts: None,
             defer_tools: None,
             switched_off_tools: std::collections::HashSet::new(),
             mcp_allowlist: None,
@@ -476,6 +503,11 @@ pub struct AgentTurnResult {
     pub stop_reason: Option<String>,
     pub last_usage: Option<StreamUsage>,
     pub tool_steps: Vec<PersistedToolStep>,
+    /// What the turn's model calls cost in all, in US dollars; `None` when
+    /// no call reported a cost (a local or self-hosted server).
+    pub spent_usd: Option<f64>,
+    /// Tokens the turn's model calls used in all.
+    pub spent_tokens: u64,
 }
 
 #[cfg(test)]
