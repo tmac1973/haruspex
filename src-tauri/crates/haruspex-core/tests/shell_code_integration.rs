@@ -967,3 +967,332 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
         Some("code-1")
     );
 }
+
+/// A stand-in for the host's git: a worktree is a copy of the folder's
+/// files, a patch is the files that differ from the copy's start (as JSON),
+/// and applying one clashes where the folder changed since.
+#[derive(Default)]
+struct FakeWorktrees {
+    /// Each worktree's files as they were made.
+    snapshots: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, String>>>,
+    discarded: Mutex<Vec<String>>,
+}
+
+fn files_in(dir: &std::path::Path) -> std::collections::HashMap<String, String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| {
+            (
+                e.file_name().to_string_lossy().into_owned(),
+                std::fs::read_to_string(e.path()).unwrap_or_default(),
+            )
+        })
+        .collect()
+}
+
+#[async_trait]
+impl haruspex_core::code::subtask_write::SubtaskWorktreeHost for FakeWorktrees {
+    async fn create(
+        &self,
+        folder: &str,
+        session_id: &str,
+        _wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskWorktree, String> {
+        let path = format!("{folder}-worktrees/{session_id}-1");
+        std::fs::create_dir_all(&path).unwrap();
+        let files = files_in(std::path::Path::new(folder));
+        for (name, text) in &files {
+            std::fs::write(format!("{path}/{name}"), text).unwrap();
+        }
+        self.snapshots.lock().unwrap().insert(path.clone(), files);
+        Ok(haruspex_core::code::subtask_write::SubtaskWorktree {
+            root: path.clone(),
+            path,
+            base: "base".into(),
+            linked: vec!["node_modules".into()],
+        })
+    }
+
+    async fn diff(
+        &self,
+        path: &str,
+        _base: &str,
+        _wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskPatch, String> {
+        let start = self.snapshots.lock().unwrap()[path].clone();
+        let changed: std::collections::BTreeMap<String, String> =
+            files_in(std::path::Path::new(path))
+                .into_iter()
+                .filter(|(name, text)| start.get(name) != Some(text))
+                .collect();
+        Ok(haruspex_core::code::subtask_write::SubtaskPatch {
+            files: changed.keys().cloned().collect(),
+            patch: if changed.is_empty() {
+                String::new()
+            } else {
+                json!({ "start": start, "changed": changed }).to_string()
+            },
+        })
+    }
+
+    async fn apply(
+        &self,
+        folder: &str,
+        patch: &str,
+        _wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskApplied, String> {
+        use haruspex_core::code::subtask_write::SubtaskApplied;
+        let patch: Value = serde_json::from_str(patch).unwrap();
+        let changed = patch["changed"].as_object().unwrap();
+        let now = files_in(std::path::Path::new(folder));
+        let clash: Vec<String> = changed
+            .keys()
+            .filter(|name| now.get(*name).map(String::as_str) != patch["start"][*name].as_str())
+            .cloned()
+            .collect();
+        if !clash.is_empty() {
+            return Ok(SubtaskApplied::Conflict {
+                files: clash,
+                message: "CONFLICT (content)".into(),
+            });
+        }
+        for (name, text) in changed {
+            std::fs::write(format!("{folder}/{name}"), text.as_str().unwrap()).unwrap();
+        }
+        Ok(SubtaskApplied::Applied {
+            files: changed.keys().cloned().collect(),
+        })
+    }
+
+    async fn discard(&self, path: &str, _wsl: Option<&str>) -> Result<(), String> {
+        self.discarded.lock().unwrap().push(path.to_string());
+        Ok(())
+    }
+}
+
+/// A Code core with Settings → Code → Subtasks at Read and write, the fake
+/// git, and a project folder holding `score.ts`.
+fn writing_setup(
+    base_url: String,
+) -> (
+    tempfile::TempDir,
+    Arc<HaruspexCore>,
+    Arc<FakeWorktrees>,
+    std::path::PathBuf,
+    haruspex_core::tools::ToolExecContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    haruspex_core::settings::put_section_value(
+        &db,
+        haruspex_core::settings::section_for_app_key("codeSubtasks"),
+        &json!({ "codeSubtasks": "write" }),
+    )
+    .unwrap();
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let git = Arc::new(FakeWorktrees::default());
+    core.set_subtask_worktree_host(git.clone());
+    let folder = dir.path().join("proj");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("score.ts"), "export const top = 0;\n").unwrap();
+    let ctx = haruspex_core::tools::ToolExecContext {
+        session_id: "code-1".into(),
+        turn_id: "code-turn-1".into(),
+        profile: haruspex_core::tools::ToolModeProfile::Code,
+        pty_session: None,
+        deep_research: false,
+        read_only: false,
+        workdir: Some(folder.clone()),
+        db: Some(db),
+        bus: core.events.clone(),
+        redactor: core.redactor.clone(),
+        screen: core.screen.clone(),
+        interaction: Arc::new(haruspex_core::tools::HeadlessInteractionDelegate),
+        external: None,
+        cancel: CancellationToken::new(),
+        user_images: Vec::new(),
+        descriptor: Some(mock_descriptor(base_url)),
+    };
+    (dir, core, git, folder, ctx)
+}
+
+/// The child writes `score.ts` in its copy, then reports.
+fn writer_script(idx: usize, _: &Value) -> String {
+    match idx {
+        0 => sse_tool(
+            "w1",
+            "fs_write_text",
+            json!({ "path": "score.ts", "content": "export const top = 10;\n" }),
+        ),
+        _ => sse_text("score.ts now keeps the top ten; nothing else changed."),
+    }
+}
+
+fn write_cards(
+    rx: &mut haruspex_core::events::EventReceiver,
+) -> Vec<haruspex_core::events::SubtaskCard> {
+    let mut cards = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+            cards.push(subtask);
+        }
+    }
+    cards
+}
+
+#[tokio::test]
+async fn a_writing_subtask_works_in_its_own_copy_and_its_changes_are_applied() {
+    let (base_url, recorded) = spawn_mock_llm(writer_script).await;
+    let (_dir, core, git, folder, ctx) = writing_setup(base_url);
+    let mut rx = core.events.subscribe();
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "Keep the top ten scores.", "mode": "write", "label": "scores" }),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out
+        .content
+        .starts_with("score.ts now keeps the top ten; nothing else changed."));
+    assert!(
+        out.content.ends_with(
+            "Its changes are applied to the folder: score.ts. Check them before building on them."
+        ),
+        "{}",
+        out.content
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("score.ts")).unwrap(),
+        "export const top = 10;\n"
+    );
+    // Its copy is gone once its changes are in.
+    assert_eq!(git.discarded.lock().unwrap().len(), 1);
+
+    // It was told it writes in its own copy, sharing node_modules.
+    let first = recorded.lock().unwrap()[0].clone();
+    let system = first["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(system.contains("This folder is your own copy of the project"));
+    assert!(system.contains("node_modules is shared with the original folder"));
+    assert!(system.contains("-worktrees/code-1-1"));
+
+    let cards = write_cards(&mut rx);
+    let statuses: Vec<&str> = cards.iter().map(|c| c.status.as_str()).collect();
+    assert_eq!(statuses.first(), Some(&"queued"));
+    assert_eq!(statuses.last(), Some(&"done"));
+    let done = cards.last().unwrap();
+    assert_eq!(done.mode, "write");
+    let apply = done.apply.as_ref().expect("what became of its changes");
+    assert_eq!(apply.status, "applied");
+    assert_eq!(apply.files, ["score.ts"]);
+}
+
+#[tokio::test]
+async fn a_writing_subtask_that_clashes_keeps_its_copy_and_hands_over_the_patch() {
+    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (_dir, core, git, folder, ctx) = writing_setup(base_url);
+    // The folder changes while the subtask works: before its report, the
+    // parent edits the same file.
+    let changing = folder.clone();
+    let (base_url2, _) = spawn_mock_llm(move |idx, body| {
+        if idx == 1 {
+            std::fs::write(changing.join("score.ts"), "export const top = 3;\n").unwrap();
+        }
+        writer_script(idx, body)
+    })
+    .await;
+    let ctx = haruspex_core::tools::ToolExecContext {
+        descriptor: Some(mock_descriptor(base_url2)),
+        ..ctx
+    };
+    let mut rx = core.events.subscribe();
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "Keep the top ten scores.", "mode": "write", "label": "scores" }),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("Its changes were NOT applied"),
+        "{}",
+        out.content
+    );
+    assert!(out.content.contains("(score.ts). CONFLICT (content)"));
+    assert!(out.content.contains("Its copy is kept at"));
+    assert!(
+        out.content.contains("export const top = 10;"),
+        "the patch is handed over"
+    );
+    // The folder keeps the parent's change, and the copy is kept.
+    assert_eq!(
+        std::fs::read_to_string(folder.join("score.ts")).unwrap(),
+        "export const top = 3;\n"
+    );
+    assert!(git.discarded.lock().unwrap().is_empty());
+    let apply = write_cards(&mut rx).last().unwrap().apply.clone().unwrap();
+    assert_eq!(apply.status, "conflict");
+    assert!(apply.worktree.unwrap().ends_with("-worktrees/code-1-1"));
+}
+
+#[tokio::test]
+async fn a_writer_that_changed_nothing_is_told_once_to_make_the_change() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, body| match idx {
+        0 => sse_text("Let me write the module now."),
+        _ => writer_script(idx - 1, body),
+    })
+    .await;
+    let (_dir, core, _git, folder, ctx) = writing_setup(base_url);
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "Keep the top ten scores.", "mode": "write" }),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    let calls = recorded.lock().unwrap().clone();
+    let nudge = calls[1]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        nudge.starts_with("You stopped before doing the task: you haven't changed any files yet.")
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("score.ts")).unwrap(),
+        "export const top = 10;\n"
+    );
+}
+
+#[tokio::test]
+async fn mode_write_is_refused_where_it_isnt_offered() {
+    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (_dir, core, git, _folder, mut ctx) = writing_setup(base_url);
+    let args = json!({ "task": "Keep the top ten scores.", "mode": "write" });
+    ctx.read_only = true;
+    let out = haruspex_core::code::subtasks::execute_delegate(&core, &args, &ctx).await;
+    assert_eq!(
+        out.content,
+        "Error: This session is read-only: use mode \"read\"."
+    );
+    ctx.read_only = false;
+    haruspex_core::settings::put_section_value(
+        ctx.db.as_deref().unwrap(),
+        haruspex_core::settings::section_for_app_key("codeSubtasks"),
+        &json!({ "codeSubtasks": "read" }),
+    )
+    .unwrap();
+    let out = haruspex_core::code::subtasks::execute_delegate(&core, &args, &ctx).await;
+    assert!(out
+        .content
+        .starts_with("Error: Write subtasks are off (Settings → Code → Subtasks)"));
+    assert!(git.snapshots.lock().unwrap().is_empty(), "no copy was made");
+}

@@ -355,12 +355,12 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
                 "properties": {
                     "task": {
                         "type": "string",
-                        "description": "The whole task: what to find out, where to start looking, and what the report must contain."
+                        "description": "The whole task: what to find out or change, where to start looking, and what the report must contain."
                     },
                     "mode": {
                         "type": "string",
-                        "enum": ["read"],
-                        "description": "read: the subtask reads and searches the project, and runs only commands that read."
+                        "enum": ["read", "write"],
+                        "description": "read: the subtask reads and searches the project, and runs only commands that read. write: it makes the change in its own copy of the project, and its changes are applied to the folder when it finishes. Write needs the project to be in a git repository, and Settings → Code → Subtasks at Read and write."
                     },
                     "label": {
                         "type": "string",

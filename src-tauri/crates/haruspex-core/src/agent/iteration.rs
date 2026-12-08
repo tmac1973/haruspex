@@ -99,16 +99,32 @@ fn gate_call(
     CallGate::Run
 }
 
+/// The tool call being run, as the tool sees it.
+struct ToolCallScope {
+    /// Its step's id.
+    id: String,
+    /// The turn's write guard, when it has one (a Code turn).
+    write_guard: Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>>,
+}
+
 tokio::task_local! {
-    /// The id of the tool call being run: its step's id.
-    static TOOL_CALL_ID: String;
+    static TOOL_CALL: ToolCallScope;
 }
 
 /// The id of the tool call the running tool answers (its step's id), for a
 /// tool that reports on its own step (`delegate`'s subtask card). None
 /// outside a model turn's tool call.
 pub fn current_tool_call_id() -> Option<String> {
-    TOOL_CALL_ID.try_with(Clone::clone).ok()
+    TOOL_CALL.try_with(|call| call.id.clone()).ok()
+}
+
+/// The write guard of the turn whose tool call is running, for a tool that
+/// writes the folder on the turn's behalf (a writing subtask's changes).
+pub fn current_write_guard() -> Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>> {
+    TOOL_CALL
+        .try_with(|call| call.write_guard.clone())
+        .ok()
+        .flatten()
 }
 
 /// Run a call the gate let through. In a turn with a write guard (a Code
@@ -278,9 +294,12 @@ pub async fn execute_tool_batch(
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
                     CallGate::Run => {
-                        TOOL_CALL_ID
+                        TOOL_CALL
                             .scope(
-                                step_id,
+                                ToolCallScope {
+                                    id: step_id,
+                                    write_guard: config.write_guard.clone(),
+                                },
                                 run_tool(config, registry, exec_ctx, &tool_name, args),
                             )
                             .await
@@ -331,9 +350,12 @@ pub async fn execute_tool_batch(
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
                     CallGate::Run => {
-                        TOOL_CALL_ID
+                        TOOL_CALL
                             .scope(
-                                call.id.clone(),
+                                ToolCallScope {
+                                    id: call.id.clone(),
+                                    write_guard: config.write_guard.clone(),
+                                },
                                 run_tool(config, registry, exec_ctx, &call.name, args),
                             )
                             .await

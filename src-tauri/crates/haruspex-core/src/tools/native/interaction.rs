@@ -449,6 +449,11 @@ fn background_refusal(
             "background commands are not available in a read-only session. Run it in the foreground, or describe what to run.",
         );
     }
+    if crate::tools::settings_gates::subtask_parent(&ctx.session_id).is_some() {
+        return Some(
+            "a subtask can't leave a command running after it finishes; run it in the foreground.",
+        );
+    }
     if !has_host {
         return Some("nothing here can run a background command; run it in the foreground.");
     }

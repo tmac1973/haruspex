@@ -813,6 +813,66 @@ pub async fn code_subtask_worktrees_discard_session(
     discard_session_in(&Place::new(wsl_distro), &folder, &session_id).await
 }
 
+// --- core's host -------------------------------------------------------------
+
+/// The worktrees core's writing subtasks ask for, in the session's place
+/// (this computer, or a WSL distro).
+pub struct AppSubtaskWorktreeHost;
+
+fn place_of(wsl: Option<&str>) -> Place {
+    Place::new(wsl.map(str::to_string))
+}
+
+#[async_trait::async_trait]
+impl haruspex_core::code::subtask_write::SubtaskWorktreeHost for AppSubtaskWorktreeHost {
+    async fn create(
+        &self,
+        folder: &str,
+        session_id: &str,
+        wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskWorktree, String> {
+        let wt = create_in(&place_of(wsl), folder, session_id).await?;
+        Ok(haruspex_core::code::subtask_write::SubtaskWorktree {
+            path: wt.path,
+            root: wt.root,
+            base: wt.base,
+            linked: wt.linked,
+        })
+    }
+
+    async fn diff(
+        &self,
+        path: &str,
+        base: &str,
+        wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskPatch, String> {
+        let p = diff_in(&place_of(wsl), path, base).await?;
+        Ok(haruspex_core::code::subtask_write::SubtaskPatch {
+            patch: p.patch,
+            files: p.files,
+        })
+    }
+
+    async fn apply(
+        &self,
+        folder: &str,
+        patch: &str,
+        wsl: Option<&str>,
+    ) -> Result<haruspex_core::code::subtask_write::SubtaskApplied, String> {
+        use haruspex_core::code::subtask_write::SubtaskApplied;
+        Ok(match apply_in(&place_of(wsl), folder, patch).await? {
+            SubtaskApply::Applied { files } => SubtaskApplied::Applied { files },
+            SubtaskApply::Conflict { files, message } => {
+                SubtaskApplied::Conflict { files, message }
+            }
+        })
+    }
+
+    async fn discard(&self, path: &str, wsl: Option<&str>) -> Result<(), String> {
+        discard_in(&place_of(wsl), path).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

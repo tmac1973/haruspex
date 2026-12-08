@@ -111,3 +111,58 @@ describe('SubtaskCard', () => {
 		expect(screen.queryByTestId('subtask-picture')).toBeNull();
 	});
 });
+
+describe('SubtaskCard for a writing subtask', () => {
+	const writer: SubtaskState = { ...running, id: 'd2', label: 'scores', mode: 'write' };
+
+	it('says when it waits for approval, and can still be stopped', () => {
+		render(SubtaskCard, { subtask: { ...writer, status: 'approval' }, onStop: () => {} });
+		expect(screen.getByTestId('subtask-status').textContent).toBe('waiting for your approval');
+		screen.getByRole('button', { name: 'Stop' });
+		screen.getByText('Writing subtask');
+	});
+
+	it('lists the files it applied', () => {
+		render(SubtaskCard, {
+			subtask: finished({
+				...writer,
+				status: 'done',
+				report: 'r',
+				apply: { status: 'applied', files: ['src/score.ts'] }
+			})
+		});
+		expect(screen.getByTestId('subtask-apply').textContent).toContain('Applied 1 file');
+		screen.getByText('src/score.ts');
+	});
+
+	it('says when it didn’t apply, with its copy’s path to copy', () => {
+		render(SubtaskCard, {
+			subtask: finished({
+				...writer,
+				status: 'done',
+				report: 'r',
+				apply: { status: 'conflict', files: ['src/a.ts'], worktree: '/w/s1-1' }
+			})
+		});
+		expect(screen.getByTestId('subtask-apply').textContent).toContain(
+			"Didn't apply: conflict in src/a.ts"
+		);
+		screen.getByRole('button', { name: 'Copy path' });
+	});
+
+	it('says why changes were kept, and when it changed nothing', () => {
+		const { unmount } = render(SubtaskCard, {
+			subtask: finished({
+				...writer,
+				status: 'done',
+				apply: { status: 'kept', files: [], worktree: '/w/s1-1', message: 'git broke' }
+			})
+		});
+		expect(screen.getByTestId('subtask-apply').textContent).toContain('Not applied (git broke)');
+		unmount();
+		render(SubtaskCard, {
+			subtask: finished({ ...writer, status: 'done', apply: { status: 'none', files: [] } })
+		});
+		expect(screen.getByTestId('subtask-apply').textContent).toContain('Changed no files');
+	});
+});

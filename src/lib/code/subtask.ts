@@ -13,8 +13,25 @@ import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { SubtaskCard } from '#lib/ipc/gen/SubtaskCard.ts';
 import { imageSrc } from '#lib/images/url.ts';
 
-/** queued: waiting for a slot. */
-export type SubtaskStatus = 'queued' | 'running' | 'done' | 'stopped' | 'failed';
+/** queued: waiting for a slot. approval: a command of its waits for the user. */
+export type SubtaskStatus = 'queued' | 'running' | 'approval' | 'done' | 'stopped' | 'failed';
+
+/** What became of a writing subtask's changes (core's `SubtaskApplyCard`). */
+export interface SubtaskApplyState {
+	/**
+	 * none: it changed nothing. applied: its changes are in the folder.
+	 * conflict: they clash with the folder's; its copy is kept.
+	 * discarded: it stopped or failed, and its changes were dropped.
+	 * kept: they couldn't be applied; its copy is kept.
+	 */
+	status: 'none' | 'applied' | 'conflict' | 'discarded' | 'kept';
+	/** Files its changes touch, relative to the repository. */
+	files: string[];
+	/** Its kept copy of the project, for a conflict or kept. */
+	worktree?: string;
+	/** Git's account of a conflict, or why they weren't applied. */
+	message?: string;
+}
 
 /** read: reads and searches only. write: works in a copy of its own. */
 export type SubtaskMode = 'read' | 'write';
@@ -38,6 +55,8 @@ export interface SubtaskState {
 	tokens?: number;
 	/** What its calls cost in USD; absent when its model has no price. */
 	costUsd?: number;
+	/** A writing subtask's changes, once it has ended. */
+	apply?: SubtaskApplyState;
 }
 
 /** What separates a subtask's session id from its parent's (core's `SUBTASK_SESSION_MARK`). */
@@ -49,7 +68,33 @@ export function subtaskParent(sessionId: string): string | null {
 	return at > 0 ? sessionId.slice(0, at) : null;
 }
 
-const STATUSES: ReadonlySet<string> = new Set(['queued', 'running', 'done', 'stopped', 'failed']);
+const STATUSES: ReadonlySet<string> = new Set([
+	'queued',
+	'running',
+	'approval',
+	'done',
+	'stopped',
+	'failed'
+]);
+const APPLY_STATUSES: ReadonlySet<string> = new Set([
+	'none',
+	'applied',
+	'conflict',
+	'discarded',
+	'kept'
+]);
+
+/** Core's account of a writer's changes, or undefined when it has none (yet). */
+function applyOf(card: SubtaskCard): SubtaskApplyState | undefined {
+	const a = card.apply;
+	if (!a || !APPLY_STATUSES.has(a.status)) return undefined;
+	return {
+		status: a.status as SubtaskApplyState['status'],
+		files: a.files,
+		...(a.worktree ? { worktree: a.worktree } : {}),
+		...(a.message ? { message: a.message } : {})
+	};
+}
 
 /** `prev` (or a new card) with core's head on it; its steps and tokens stay. */
 export function withCard(prev: SubtaskState | undefined, card: SubtaskCard): SubtaskState {
@@ -66,13 +111,14 @@ export function withCard(prev: SubtaskState | undefined, card: SubtaskCard): Sub
 		startedAt: card.startedAt,
 		endedAt: card.endedAt,
 		...(prev?.tokens !== undefined ? { tokens: prev.tokens } : {}),
-		...(prev?.costUsd !== undefined ? { costUsd: prev.costUsd } : {})
+		...(prev?.costUsd !== undefined ? { costUsd: prev.costUsd } : {}),
+		...(applyOf(card) ? { apply: applyOf(card) } : {})
 	};
 }
 
 /** Whether a subtask may still be stopped. */
 export function subtaskActive(s: SubtaskState): boolean {
-	return s.status === 'queued' || s.status === 'running';
+	return s.status === 'queued' || s.status === 'running' || s.status === 'approval';
 }
 
 /** A step's picture: its thumbnail, else the last image core sent with it. */

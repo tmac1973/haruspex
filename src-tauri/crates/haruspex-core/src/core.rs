@@ -89,6 +89,7 @@ pub struct HaruspexCore {
     desktop_interaction: Arc<RwLock<Option<Arc<dyn InteractionDelegate>>>>,
     code_write_host: Arc<RwLock<Arc<dyn crate::code_writes::CodeWriteHost>>>,
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
+    subtask_worktrees: Arc<RwLock<Option<Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
     job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
     job_video: Arc<RwLock<Option<Arc<dyn crate::job_video::JobVideoHost>>>>,
@@ -146,6 +147,7 @@ impl HaruspexCore {
                 crate::code_writes::LocalCodeWriteHost::default(),
             ))),
             job_worktrees: Arc::new(RwLock::new(None)),
+            subtask_worktrees: Arc::new(RwLock::new(None)),
             notifier: Arc::new(RwLock::new(None)),
             job_images: Arc::new(RwLock::new(None)),
             job_video: Arc::new(RwLock::new(None)),
@@ -207,6 +209,22 @@ impl HaruspexCore {
 
     pub fn job_worktree_host(&self) -> Option<Arc<dyn crate::job_worktree::JobWorktreeHost>> {
         self.job_worktrees.read().ok().and_then(|g| g.clone())
+    }
+
+    /// The host's git for writing subtasks' copies of a session's folder.
+    pub fn set_subtask_worktree_host(
+        &self,
+        host: Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>,
+    ) {
+        if let Ok(mut guard) = self.subtask_worktrees.write() {
+            *guard = Some(host);
+        }
+    }
+
+    pub fn subtask_worktree_host(
+        &self,
+    ) -> Option<Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>> {
+        self.subtask_worktrees.read().ok().and_then(|g| g.clone())
     }
 
     /// The host's desktop notifications.
