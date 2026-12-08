@@ -51,6 +51,11 @@ let partId = 0;
 const empty: Handler = () => [];
 
 /** Answers for the commands the covered flows make. */
+/** The OpenRouter spend count core keeps, empty. */
+function spendCount() {
+	return { usd: 0, pictures: 0, clips: 0, unpriced: 0, since: '2026-01-01T00:00:00.000Z' };
+}
+
 const TABLE: Record<string, Handler> = {
 	// Boot, in remote mode: no local server, nothing persisted yet.
 	'plugin:app|version': () => '0.0.0-e2e',
@@ -63,6 +68,11 @@ const TABLE: Record<string, Handler> = {
 	inference_release_window: none,
 	settings_load_all: () => ({ schemaVersion: 1, sections: {} }),
 	settings_get_section: none,
+	// What OpenRouter has cost: nothing in these tests.
+	generation_spend_get: spendCount,
+	generation_spend_record: spendCount,
+	generation_spend_adopt: spendCount,
+	generation_spend_reset: spendCount,
 	settings_update_section: none,
 	settings_reset_defaults: none,
 	core_attach_webview: none,
