@@ -99,6 +99,18 @@ fn gate_call(
     CallGate::Run
 }
 
+tokio::task_local! {
+    /// The id of the tool call being run: its step's id.
+    static TOOL_CALL_ID: String;
+}
+
+/// The id of the tool call the running tool answers (its step's id), for a
+/// tool that reports on its own step (`delegate`'s subtask card). None
+/// outside a model turn's tool call.
+pub fn current_tool_call_id() -> Option<String> {
+    TOOL_CALL_ID.try_with(Clone::clone).ok()
+}
+
 /// Run a call the gate let through. In a turn with a write guard (a Code
 /// turn), a registry tool that writes files or runs a command that may goes
 /// through the guard: the folder's lease first, and the files saved for
@@ -265,7 +277,14 @@ pub async fn execute_tool_batch(
                 match gate_call(config, registry, exec_ctx, &tool_name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
-                    CallGate::Run => run_tool(config, registry, exec_ctx, &tool_name, args).await,
+                    CallGate::Run => {
+                        TOOL_CALL_ID
+                            .scope(
+                                step_id,
+                                run_tool(config, registry, exec_ctx, &tool_name, args),
+                            )
+                            .await
+                    }
                 }
             }
         });
@@ -311,7 +330,14 @@ pub async fn execute_tool_batch(
                 match gate_call(config, registry, exec_ctx, &call.name) {
                     CallGate::Refuse(message) => ToolOutput::err(message),
                     CallGate::Record => ToolOutput::ok(RECORDED_REPLY),
-                    CallGate::Run => run_tool(config, registry, exec_ctx, &call.name, args).await,
+                    CallGate::Run => {
+                        TOOL_CALL_ID
+                            .scope(
+                                call.id.clone(),
+                                run_tool(config, registry, exec_ctx, &call.name, args),
+                            )
+                            .await
+                    }
                 }
             };
             outs.push(out);

@@ -25,7 +25,8 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
             | CoreEvent::TurnComplete { session_id, .. }
             | CoreEvent::TurnError { session_id, .. }
             | CoreEvent::UsageUpdate { session_id, .. }
-            | CoreEvent::ContextManaged { session_id, .. } => session_id == conversation_id,
+            | CoreEvent::ContextManaged { session_id, .. }
+            | CoreEvent::SubtaskUpdate { session_id, .. } => session_id == conversation_id,
             CoreEvent::ResyncRequired { .. } => true,
             CoreEvent::JobProgress { .. }
             | CoreEvent::DownloadProgress { .. }

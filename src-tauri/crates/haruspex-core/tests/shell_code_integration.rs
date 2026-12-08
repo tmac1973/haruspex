@@ -925,11 +925,38 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
     );
 
     let mut completes = Vec::new();
+    let mut cards = Vec::new();
     while let Some(ev) = rx.try_recv() {
-        if let CoreEvent::TurnComplete { session_id, .. } = ev.event {
-            completes.push(session_id);
+        match ev.event {
+            CoreEvent::TurnComplete { session_id, .. } => completes.push(session_id),
+            CoreEvent::SubtaskUpdate {
+                session_id,
+                turn_id,
+                subtask,
+                ..
+            } => {
+                assert_eq!(session_id, "code-1");
+                assert_eq!(turn_id, "code-turn-1");
+                cards.push(subtask);
+            }
+            _ => {}
         }
     }
+    // Its card: waiting for a slot, running, then done with its report.
+    let statuses: Vec<&str> = cards.iter().map(|c| c.status.as_str()).collect();
+    assert_eq!(statuses, ["queued", "running", "done"]);
+    let done = cards.last().unwrap();
+    assert_eq!(done.label, "Pool");
+    assert_eq!(done.task, "find who opens the pool");
+    assert_eq!(
+        done.report.as_deref(),
+        Some("src/db.rs:42 opens the pool; nothing else does.")
+    );
+    assert!(done.started_at.is_some() && done.ended_at.is_some());
+    assert_eq!(
+        Some(done.session.as_str()),
+        completes.first().map(String::as_str)
+    );
     assert_eq!(completes.len(), 1);
     assert_ne!(
         completes[0], "code-1",

@@ -98,6 +98,8 @@ export interface CodeSessionView {
 	setDraftReader: S['setDraftReader'];
 	refreshBackground: S['refreshBackground'];
 	stopBackground?: S['stopBackground'];
+	/** Stop a running subtask, by its card's id. */
+	stopSubtask?: S['stopSubtask'];
 	checkFolder: S['checkFolder'];
 	/** Take back a steering message that hasn't been delivered yet. */
 	removeSteering: S['removeSteering'];

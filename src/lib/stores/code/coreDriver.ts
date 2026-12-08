@@ -38,6 +38,8 @@ import {
 	type CoreTurnEnding
 } from '#lib/stores/code/coreOutcome.ts';
 import { roundPlacer } from '#lib/stores/code/coreRounds.ts';
+import { addSubtaskCost, applySubtaskEvent } from '#lib/stores/code/coreSubtasks.ts';
+import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
 import { toTurnHistory } from '#lib/stores/coreHistory.ts';
@@ -47,6 +49,26 @@ import { shellProject } from '#lib/skills/project.ts';
 import { ioRoot } from '#lib/code/paths.ts';
 import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
+
+/**
+ * Keep the session's subtask cards in step with core while a turn runs: each
+ * card's head, its own steps, and its model calls in the session's totals.
+ */
+function followSubtasks(host: CodeSessionHost): () => void {
+	return registerCoreEventListener((event) => {
+		const effect = applySubtaskEvent(host.searchSteps, host.id, event);
+		if (!effect) return;
+		host.searchSteps = effect.steps;
+		if (!effect.usage || !effect.session) return;
+		// Priced as the session prices it, so the card and the header agree.
+		const before = host.totals.costUsd;
+		host.countCall(effect.usage, true);
+		const after = host.totals.costUsd;
+		if (after !== null) {
+			host.searchSteps = addSubtaskCost(host.searchSteps, effect.session, after - (before ?? 0));
+		}
+	});
+}
 
 /** The TOOLS lines of the session's helpers whose tools this turn is offered. */
 function hostedHelperLines(host: CodeSessionHost, hosted: HostedTurn): string {
@@ -283,6 +305,7 @@ export async function runLiveCoreCodeTurn(
 	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event, withdrawn) =>
 		host.checkpointGate.prompt(event, signal, withdrawn)
 	);
+	const unregisterSubtasks = followSubtasks(host);
 	const steps = stepSync(host, hooks, tracking);
 	const rounds = roundPlacer(host);
 	let turnId: string | null = null;
@@ -317,6 +340,7 @@ export async function runLiveCoreCodeTurn(
 		ending = signal.aborted ? { how: 'aborted' } : { how: 'error', message: errMessage(e) };
 	} finally {
 		unregisterCheckpoint();
+		unregisterSubtasks();
 		hosted.end();
 	}
 	await steps.settled();

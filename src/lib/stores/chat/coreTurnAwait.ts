@@ -82,7 +82,9 @@ export function agentStopReason(core: string | null | undefined): AgentStopReaso
 	return null;
 }
 
-function toCoreToolStepUpdate(event: Extract<CoreEvent, { type: 'toolStep' }>): CoreToolStepUpdate {
+export function toCoreToolStepUpdate(
+	event: Extract<CoreEvent, { type: 'toolStep' }>
+): CoreToolStepUpdate {
 	return {
 		stepId: event.step_id,
 		toolName: event.tool_name,

@@ -359,6 +359,7 @@
 				openFile={openRemote}
 				openInShell={session.capabilities.openInShell}
 				{onPreview}
+				onStopSubtask={session.stopSubtask}
 			/>
 		{/if}
 		{#each segment.steers as steer, j (j)}
