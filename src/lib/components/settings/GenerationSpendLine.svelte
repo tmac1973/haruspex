@@ -4,11 +4,20 @@
 	 * with a button to start it again. The same count shows under Settings →
 	 * Image generation and Settings → Video generation.
 	 */
-	import { generationSpend, resetGenerationSpend } from '#lib/generation/spend.svelte.ts';
+	import {
+		generationSpend,
+		loadGenerationSpend,
+		resetGenerationSpend
+	} from '#lib/generation/spend.svelte.ts';
 	import { formatUsd, plural } from '#lib/utils/format.ts';
 
 	/** The section has an OpenRouter model; the line shows then, or once anything was spent. */
 	let { paid }: { paid: boolean } = $props();
+
+	// Read again each time it shows: a run with no window adds to it too.
+	$effect(() => {
+		void loadGenerationSpend();
+	});
 
 	const spend = $derived(generationSpend());
 	const made = $derived(spend.pictures + spend.clips);

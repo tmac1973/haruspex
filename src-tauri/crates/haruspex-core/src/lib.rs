@@ -15,6 +15,7 @@ pub mod core;
 pub mod db;
 pub mod events;
 pub mod file_util;
+pub mod generation_spend;
 pub mod gguf;
 pub mod guide;
 pub mod hash_util;

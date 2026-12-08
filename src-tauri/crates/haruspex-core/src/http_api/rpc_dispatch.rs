@@ -722,6 +722,53 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
+        "generation_spend_get" => {
+            if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            let db = state.core.db.clone();
+            (
+                StatusCode::OK,
+                Json(json!(crate::generation_spend::spend(&db))),
+            )
+                .into_response()
+        }
+        "generation_spend_record" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let parsed: crate::generation_spend::GenerationSpendRecordArgs =
+                match serde_json::from_value(args) {
+                    Ok(v) => v,
+                    Err(e) => return bad_args(e),
+                };
+            let spend = crate::generation_spend::record(
+                &state.core.db,
+                parsed.what,
+                parsed.made,
+                parsed.usd,
+            );
+            (StatusCode::OK, Json(json!(spend))).into_response()
+        }
+        "generation_spend_adopt" => {
+            if let Err(resp) = require_owner_drive(&role) {
+                return resp;
+            }
+            let parsed: crate::generation_spend::GenerationSpendAdoptArgs =
+                match serde_json::from_value(args) {
+                    Ok(v) => v,
+                    Err(e) => return bad_args(e),
+                };
+            let spend = crate::generation_spend::adopt(&state.core.db, &parsed.spend);
+            (StatusCode::OK, Json(json!(spend))).into_response()
+        }
+        "generation_spend_reset" => {
+            if let Err(resp) = require_owner_settings(&role) {
+                return resp;
+            }
+            let spend = crate::generation_spend::reset(&state.core.db);
+            (StatusCode::OK, Json(json!(spend))).into_response()
+        }
         "settings_reset_defaults" => {
             if let Err(resp) = require_owner_settings(&role) {
                 return resp;

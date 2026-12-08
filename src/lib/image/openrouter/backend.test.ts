@@ -16,6 +16,7 @@ const settings = vi.hoisted(() => ({
 		}[]
 	}
 }));
+vi.mock('#lib/generation/spend.svelte.ts', () => ({ recordSpend: vi.fn() }));
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, { settings })
 );
@@ -31,7 +32,7 @@ import { backendForEntry } from '#lib/image/index.ts';
 import type { ImageBackend } from '#lib/image/backend.ts';
 import { ImageBackendError, type ImageModelEntry } from '#lib/image/types.ts';
 import { TRANSPARENCY_LOST, _resetForTests, inferenceOpenRouterKeyId } from './backend';
-import { generationSpend, _resetForTests as resetSpend } from '#lib/generation/spend.svelte.ts';
+import { recordSpend } from '#lib/generation/spend.svelte.ts';
 
 const LIST = {
 	data: [
@@ -148,15 +149,14 @@ describe('OpenRouter image backend', () => {
 	});
 
 	it('counts what the picture cost, and one that came with no price', async () => {
-		localStorage.clear();
-		resetSpend();
+		vi.mocked(recordSpend).mockClear();
 		await backend().generate(request);
-		expect(generationSpend()).toMatchObject({ usd: 0.04, pictures: 1, clips: 0, unpriced: 0 });
+		expect(recordSpend).toHaveBeenLastCalledWith('picture', 1, 0.04);
 		answer = (url) =>
 			url.endsWith('/v1/images') ? json({ data: [{ b64_json: DRAWN }] }) : defaultAnswer(url);
 		const result = await backend().generate(request);
 		expect(result.meta.costUsd).toBeUndefined();
-		expect(generationSpend()).toMatchObject({ usd: 0.04, pictures: 2, unpriced: 1 });
+		expect(recordSpend).toHaveBeenLastCalledWith('picture', 1, null);
 	});
 
 	it('sends the seed to a model that takes one', async () => {

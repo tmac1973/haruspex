@@ -1155,6 +1155,9 @@ pub struct Env {
     pub local: Option<std::sync::Arc<dyn super::image_local::LocalEngine>>,
     /// OpenRouter's API (`image_openrouter::OPENROUTER_BASE`, or a test's).
     pub openrouter_base: String,
+    /// Where what paid pictures cost is counted (`generation_spend`); `None`
+    /// in a test.
+    pub db: Option<Database>,
 }
 
 /// Draw on `entry`, one of `models_on` that are on, if it can be run here.
@@ -1298,6 +1301,7 @@ pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
             app.clone(),
         ))),
         openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
+        db: Some(db.clone()),
     }
 }
 
@@ -1519,6 +1523,7 @@ mod tests {
             proxy: None,
             local: None,
             openrouter_base: String::new(),
+            db: None,
         }
     }
 

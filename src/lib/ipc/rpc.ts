@@ -47,6 +47,9 @@ import type { DbSaveMessageArgs } from '#lib/ipc/gen/DbSaveMessageArgs.ts';
 import type { DbSearchConversationsArgs } from '#lib/ipc/gen/DbSearchConversationsArgs.ts';
 import type { DbTruncateMessagesArgs } from '#lib/ipc/gen/DbTruncateMessagesArgs.ts';
 import type { DbUpdateLastMessageStepsArgs } from '#lib/ipc/gen/DbUpdateLastMessageStepsArgs.ts';
+import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
+import type { GenerationSpendAdoptArgs } from '#lib/ipc/gen/GenerationSpendAdoptArgs.ts';
+import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendRecordArgs.ts';
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
@@ -204,6 +207,18 @@ export const rpc = {
 	},
 	db_update_last_message_steps(args: DbUpdateLastMessageStepsArgs): Promise<void> {
 		return callRpc<void>(IPC.db_update_last_message_steps, { ...args });
+	},
+	generation_spend_adopt(args: GenerationSpendAdoptArgs): Promise<GenerationSpend> {
+		return callRpc<GenerationSpend>(IPC.generation_spend_adopt, { ...args });
+	},
+	generation_spend_get(): Promise<GenerationSpend> {
+		return callRpc<GenerationSpend>(IPC.generation_spend_get);
+	},
+	generation_spend_record(args: GenerationSpendRecordArgs): Promise<GenerationSpend> {
+		return callRpc<GenerationSpend>(IPC.generation_spend_record, { ...args });
+	},
+	generation_spend_reset(): Promise<GenerationSpend> {
+		return callRpc<GenerationSpend>(IPC.generation_spend_reset);
 	},
 	home_snapshot(): Promise<HomeDashboardSnapshot> {
 		return callRpc<HomeDashboardSnapshot>(IPC.home_snapshot);
