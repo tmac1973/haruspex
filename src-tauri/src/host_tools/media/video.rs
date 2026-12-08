@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use haruspex_core::events::EventBus;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_video::{
     cant_do, clip_seconds, fit_clip, max_clip_frames, meets_need, need_of, CachedFile, VideoCaps,
@@ -204,10 +205,13 @@ pub struct Env {
     pub overrides: BinaryOverrides,
     /// OpenRouter's API (`image_openrouter::OPENROUTER_BASE`, or a test's).
     pub openrouter_base: String,
+    /// Where a window hears that Settings changed; `None` in a test.
+    pub events: Option<EventBus>,
 }
 
 /// The app's caches and Settings → Video editing's tools.
 pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Result<Env, String> {
+    use tauri::Manager;
     let overrides = serde_json::json!({
         "ffmpeg": text_setting(db, "videoFfmpegPath"),
         "ffprobe": text_setting(db, "videoFfprobePath"),
@@ -222,6 +226,7 @@ pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Result<Env, Stri
         image_dir: crate::image_cache::cache_dir(app)?,
         overrides: serde_json::from_value(overrides).unwrap_or_default(),
         openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
+        events: app.try_state::<EventBus>().map(|bus| bus.inner().clone()),
     })
 }
 
@@ -317,6 +322,38 @@ pub(super) async fn capabilities_on(
         video_comfy::KIND => video_comfy::capabilities(entry, env, cancel).await,
         other => Err(needs_window(other)),
     }
+}
+
+/// [`capabilities_on`], and what it said kept on `entry` in Settings
+/// (`readyEntry`'s `saveVideoCaps`), so the next call knows without asking.
+pub(super) async fn ready_caps(
+    entry: &Entry,
+    env: &Env,
+    cancel: &CancellationToken,
+) -> Result<VideoCaps, VideoError> {
+    let caps = capabilities_on(entry, env, cancel).await?;
+    keep_caps(env, &entry.id, &caps);
+    Ok(caps)
+}
+
+/// Keep `caps` on the video model `id`, unless they are what it has.
+pub(super) fn keep_caps(env: &Env, id: &str, caps: &VideoCaps) {
+    let Ok(value) = serde_json::to_value(caps) else {
+        return;
+    };
+    let same = |kept: &Value| {
+        serde_json::from_value::<VideoCaps>(kept.clone())
+            .ok()
+            .as_ref()
+            == Some(caps)
+    };
+    super::save_caps(
+        &env.db,
+        env.events.as_ref(),
+        ("videoModels", id),
+        value,
+        same,
+    );
 }
 
 /// Make one clip on `entry`.
@@ -423,7 +460,7 @@ async fn route_named(
             format!("There is no video model called {name}. The models are: {names}."),
         ));
     };
-    let caps = capabilities_on(entry, env, cancel).await?;
+    let caps = ready_caps(entry, env, cancel).await?;
     let missing = cant_do(&caps, need);
     if !missing.is_empty() {
         let others = on
@@ -473,7 +510,7 @@ pub async fn route(
     let mut reasons: Vec<(&Entry, String)> = Vec::new();
     let mut unable: Vec<(&Entry, VideoCaps)> = Vec::new();
     for entry in able.chain(unknown).copied() {
-        match capabilities_on(entry, env, cancel).await {
+        match ready_caps(entry, env, cancel).await {
             Ok(caps) => {
                 let missing = cant_do(&caps, need);
                 if missing.is_empty() {
@@ -1147,6 +1184,8 @@ async fn make(
 #[cfg(test)]
 mod tests {
     use axum::http::StatusCode;
+    use haruspex_core::events::CoreEvent;
+    use haruspex_core::settings::get_section_value;
     use serde_json::json;
 
     use super::super::video_toolchest::fake::{caches, done, entry, serve, Fake};
@@ -1360,6 +1399,68 @@ mod tests {
             ),
             "{e}"
         );
+    }
+
+    /// The kept `videoModels` list.
+    fn kept(db: &Database) -> Vec<Value> {
+        setting(db, "videoModels")
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn what_a_probe_says_is_kept_in_settings_once() {
+        use haruspex_core::settings::{put_section_value, section_for_app_key};
+        let base = serve(Fake::default()).await;
+        let mut c = caches();
+        let bus = EventBus::default();
+        let mut heard = bus.subscribe();
+        c.env.events = Some(bus);
+        let cancel = CancellationToken::new();
+        let section = section_for_app_key("videoModels");
+        let saved = json!({ "imageModels": [], "videoModels": [
+            { "id": "away", "name": "away", "backend": "llama-toolchest", "url": "http://127.0.0.1:9" },
+            { "id": "wan", "name": "wan", "backend": "llama-toolchest", "url": base }
+        ] });
+        put_section_value(&c.env.db, section, &saved).unwrap();
+        let on = [
+            entry("away", "http://127.0.0.1:9", "ti2v"),
+            entry("wan", &base, "ti2v"),
+        ];
+
+        let routed = route(&on, &plain(), None, &[], &c.env, &cancel)
+            .await
+            .unwrap();
+        let list = kept(&c.env.db);
+        // The model that answered keeps its caps and when; the one away, nothing.
+        assert!(list[0].get("caps").is_none());
+        let caps: VideoCaps = serde_json::from_value(list[1]["caps"].clone()).unwrap();
+        assert_eq!(caps, routed.caps);
+        let at = list[1]["capsAt"].as_i64().unwrap();
+        assert!(at > 0);
+        // The rest of the section is as it was.
+        assert_eq!(
+            get_section_value(&c.env.db, section).unwrap().unwrap()["imageModels"],
+            json!([])
+        );
+        // An open window hears that the section changed.
+        let event = heard.try_recv().unwrap().event;
+        assert!(
+            matches!(&event, CoreEvent::SettingsChanged { section: s } if s == section.as_str()),
+            "{event:?}"
+        );
+
+        // The same answer again writes nothing.
+        let named = route(&on, &plain(), Some("wan"), &[], &c.env, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(named.entry.id, "wan");
+        assert_eq!(kept(&c.env.db)[1]["capsAt"].as_i64(), Some(at));
+        assert!(heard.try_recv().is_none());
+
+        // An id that is no longer in Settings is left alone.
+        keep_caps(&c.env, "gone", &wan());
+        assert_eq!(kept(&c.env.db).len(), 2);
     }
 
     #[tokio::test]

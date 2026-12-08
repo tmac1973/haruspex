@@ -30,8 +30,8 @@ use tauri::AppHandle;
 
 use super::setting;
 use super::video::{
-    app_env, capabilities_on, entries_on, generate_on, generate_passing_on, read_entries,
-    release_on, resume_on, route, Entry, Env, Owner, Run,
+    app_env, entries_on, generate_on, generate_passing_on, read_entries, ready_caps, release_on,
+    resume_on, route, Entry, Env, Owner, Run,
 };
 
 /// The app's video models, as a job makes clips with them.
@@ -74,7 +74,7 @@ fn gone() -> VideoError {
 /// What the model `id` among `on` can do now.
 pub async fn capabilities_with(on: &[Entry], id: &str, env: &Env) -> Result<VideoCaps, VideoError> {
     let entry = on.iter().find(|e| e.id == id).ok_or_else(gone)?;
-    capabilities_on(entry, env, &CancellationToken::new()).await
+    ready_caps(entry, env, &CancellationToken::new()).await
 }
 
 /// One clip on the model `id` among `on`, or with `None` on the first that
