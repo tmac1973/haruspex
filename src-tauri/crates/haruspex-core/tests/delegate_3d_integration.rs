@@ -271,7 +271,7 @@ async fn builds_on_its_own_model_is_nudged_once_by_the_final_check_and_reports()
     let mut rx = s.core.events.subscribe();
     let out = execute_delegate_3d(
         &s.core,
-        &json!({ "path": "assets/crate.glb", "task": "A wooden crate, 0.6 m.", "label": "Crate" }),
+        &json!({ "path": "assets/crate.glb", "task": "A wooden crate, 0.6 m.", "label": "Crate", "wait": true }),
         &ctx(&s, Some(window.clone())),
     )
     .await;
@@ -344,7 +344,8 @@ async fn builds_on_its_own_model_is_nudged_once_by_the_final_check_and_reports()
     // Its card: running, then done with its report and the sheet.
     let cards = cards(&mut rx);
     let done = cards.last().unwrap();
-    assert_eq!(cards[0].status, "running");
+    assert_eq!(cards[0].status, "queued");
+    assert!(!done.background);
     assert_eq!(done.status, "done");
     assert!(done.own_model);
     assert_eq!(done.label, "Crate");
@@ -376,7 +377,7 @@ async fn may_write_only_its_own_files() {
     let window = FakeWindow::new(vec![clean()]);
     let out = execute_delegate_3d(
         &s.core,
-        &json!({ "path": "assets/crate.glb", "task": "A crate." }),
+        &json!({ "path": "assets/crate.glb", "task": "A crate.", "wait": true }),
         &ctx(&s, Some(window)),
     )
     .await;
@@ -422,7 +423,7 @@ async fn a_cost_cap_stops_it_with_a_last_call_for_its_report() {
     let window = FakeWindow::new(vec![failing()]);
     let out = execute_delegate_3d(
         &s.core,
-        &json!({ "path": "assets/crate.glb", "task": "A crate." }),
+        &json!({ "path": "assets/crate.glb", "task": "A crate.", "wait": true }),
         &ctx(&s, Some(window)),
     )
     .await;
@@ -542,4 +543,119 @@ async fn a_session_that_set_no_delegate_has_none_whatever_settings_say() {
     )
     .await;
     assert_eq!(out.content, format!("Error: {NO_DELEGATE}"));
+}
+
+/// The cards published until one carries its notice.
+async fn until_notice(rx: &mut haruspex_core::events::EventReceiver) -> Vec<SubtaskCard> {
+    let mut cards = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv()).await {
+            Ok(Some(ev)) => {
+                if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+                    let done = subtask.notice.is_some();
+                    cards.push(*subtask);
+                    if done {
+                        return cards;
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+    panic!("no notice came: {cards:?}");
+}
+
+#[tokio::test]
+async fn runs_in_the_background_by_default_and_reports_in_its_cards_notice() {
+    let (url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool(
+            "w1",
+            "fs_write_text",
+            json!({ "path": "assets/crate.js", "content": MODULE }),
+            None,
+        ),
+        _ => sse_text("Built a crate.", None),
+    })
+    .await;
+    let s = setup(Some(&url), json!({ "maxRounds": 5 }));
+    let mut rx = s.core.events.subscribe();
+    let turn = ctx(&s, None);
+    let out = execute_delegate_3d(
+        &s.core,
+        &json!({ "path": "assets/crate.glb", "task": "A crate.", "label": "Crate" }),
+        &turn,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(
+        out.content,
+        "The 3D delegate is working on \"Crate\" (assets/crate.glb) in the background. Its report, with the final check, comes to you in a new turn when it finishes. Do not build this asset yourself, and do not write to its files meanwhile. Tell the user it has started, then carry on with other work or end your turn."
+    );
+    // Its turn's Stop leaves it running.
+    turn.cancel.cancel();
+    let cards = until_notice(&mut rx).await;
+    let last = cards.last().unwrap();
+    assert!(cards.iter().all(|c| c.background));
+    assert_eq!(last.status, "done");
+    let notice = last.notice.as_deref().unwrap();
+    assert!(
+        notice.starts_with("3D delegate \"Crate\" (done, 1 tool call):\n\nBuilt a crate."),
+        "{notice}"
+    );
+    // No window and no browser here: the final check says what it needs.
+    assert!(
+        notice.contains("Final check: errors remain:\n- check_3d needs the Haruspex window open")
+    );
+    assert!(notice.contains("Files: assets/crate.js."));
+    assert_eq!(
+        std::fs::read_to_string(s.folder.join("assets/crate.js")).unwrap(),
+        MODULE
+    );
+    // Its files are given back once it ends.
+    assert_eq!(
+        haruspex_core::delegate_holds::holding(&s.folder.to_string_lossy(), "assets/crate.js"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_background_delegate_stops_from_its_card_and_says_the_user_stopped_it() {
+    let (url, _) = spawn_mock_llm(|_, _| {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        sse_tool("r1", "fs_list_dir", json!({ "path": "." }), None)
+    })
+    .await;
+    let s = setup(Some(&url), json!({}));
+    let mut rx = s.core.events.subscribe();
+    let out = execute_delegate_3d(
+        &s.core,
+        &json!({ "path": "assets/crate.glb", "task": "A crate." }),
+        &ctx(&s, None),
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    let mut id = None;
+    while id.is_none() {
+        if let Some(ev) = rx.recv().await {
+            if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+                if subtask.status == "running" {
+                    id = Some(subtask.id);
+                }
+            }
+        }
+    }
+    assert!(haruspex_core::code::subtasks::stop_subtask(&id.unwrap()));
+    let cards = until_notice(&mut rx).await;
+    let last = cards.last().unwrap();
+    assert_eq!(last.status, "stopped");
+    assert!(
+        last.notice
+            .as_deref()
+            .unwrap()
+            .contains("the user stopped it; do not start it again."),
+        "{:?}",
+        last.notice
+    );
 }

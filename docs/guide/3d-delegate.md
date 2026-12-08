@@ -31,10 +31,11 @@ Ask as usual: "make a goblin with a walk cycle for assets/goblin.glb" (for a `.g
 | `task`   | what to make: size in metres, style, engine, clips, what it must fit (required)       |
 | `images` | up to 3 reference pictures in the project: PNG, JPEG or WebP, 8 MB each               |
 | `label`  | the card's name; otherwise "3D: " and the file name                                   |
+| `wait`   | wait for the report in the same turn, when the next step needs the finished asset     |
 
 The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. With a `.glb` path, it writes only three files: the build module and animation module beside the `.glb` (`goblin.js`, `goblin.anim.js`) and the `.glb` itself. With a `.js`/`.mjs` path, it runs in native Three.js mode (`check_3d` with `glb: false`) and writes only two files (`hero.js` and `hero.anim.js`), with no `.glb`. Any other write is refused. It has no shell, web or subtasks.
 
-The agent's turn waits for the delegate's report, then goes on with it. It doesn't run in the background yet. While it runs, its files belong to it: other sessions on the folder and a second `delegate_3d` call can't write them.
+It runs in the background: the agent's turn goes on, or ends, and you can keep talking to it. The report arrives as a new turn, shown as **Subtask finished**, which the agent answers. With `wait`, the turn waits for the report instead. While it runs, its files belong to it: the agent, other sessions on the folder, and a second `delegate_3d` call can't write them.
 
 To change an asset, the agent calls again with the same path once the first call has finished. The delegate is told the modules exist, and edits them.
 
@@ -46,7 +47,7 @@ The agent then gets the delegate's report (files, size, parts, clips, problems l
 
 ## Follow it
 
-Each call shows as a subtask card with its steps, the newest render sheet, and the tokens and cost so far. At the end the card shows the final render sheet. **Stop** on the card, or the turn's Stop, stops it. Its tokens and cost count toward the session's total.
+Each call shows as a subtask card with its steps, the newest render sheet, and the tokens and cost so far. At the end the card shows the final render sheet. **Stop** on the card stops it, and so does closing the session. The turn's Stop stops it only when the turn waits for it. Its tokens and cost count toward the session's total.
 
 It counts toward the 8 subtasks a turn may start, but follows Settings → Code → Helpers → 3D, not Settings → Code → Subtasks.
 
@@ -58,3 +59,5 @@ It counts toward the 8 subtasks a turn may start, but follows Settings → Code 
 - A shell command can still change its files while it runs; only the file tools and `check_3d` are held off.
 - The cost limit counts only what the server reports for each call. OpenRouter reports it; a server that doesn't has no cost to limit.
 - Its `check_3d` and final check need the Haruspex window open, or a Chromium-family browser.
+- Rewind doesn't undo what a background delegate wrote.
+- A report that arrives while no window has the session open is lost.

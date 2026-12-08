@@ -162,7 +162,7 @@ pub fn refusal(args: &Value, ctx: &ToolExecContext) -> Option<String> {
 }
 
 /// A job's turns run as `job-<id>-run-<run>`.
-fn is_job_turn(session_id: &str) -> bool {
+pub(crate) fn is_job_turn(session_id: &str) -> bool {
     session_id.starts_with("job-") && session_id.contains("-run-")
 }
 
@@ -630,7 +630,7 @@ async fn writer_copy(
 pub const BACKGROUND_SUBTASKS_RUNNING: usize = 4;
 
 /// One session's background subtasks' slots: apart from its turns' own.
-fn background_slots(session_id: &str) -> Arc<Semaphore> {
+pub(crate) fn background_slots(session_id: &str) -> Arc<Semaphore> {
     static SLOTS: OnceLock<Mutex<HashMap<String, Arc<Semaphore>>>> = OnceLock::new();
     let mut map = SLOTS.get_or_init(Default::default).lock_or_recover();
     map.retain(|_, s| Arc::strong_count(s) > 1);
