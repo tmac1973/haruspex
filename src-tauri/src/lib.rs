@@ -776,6 +776,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             settings_commands::settings_load_all,
             settings_commands::settings_get_section,
+            settings_commands::generation_spend_get,
+            settings_commands::generation_spend_record,
+            settings_commands::generation_spend_adopt,
+            settings_commands::generation_spend_reset,
             settings_commands::settings_update_section,
             settings_commands::settings_reset_defaults,
             inference_commands::inference_complete,

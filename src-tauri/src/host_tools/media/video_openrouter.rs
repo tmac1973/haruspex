@@ -24,6 +24,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use haruspex_core::generation_spend::{self, SpendKind};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_video::{
     CachedFile, VideoCaps, VideoError, VideoErrorKind, VideoJobHandle, VideoLimits, VideoPhase,
@@ -1004,6 +1005,8 @@ async fn finish(
             .unwrap_or_else(|| format!("the job was {}", job.status));
         return Err(rejected(format!("OpenRouter made no clip: {why}.")));
     }
+    // Paid for now, whether or not the download works.
+    generation_spend::record(&env.db, SpendKind::Clip, 1, job.cost);
     if let Some(cost) = job.cost {
         log::debug!("openrouter: {model} cost {}", format_usd(cost));
     }
@@ -1464,6 +1467,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(made.cost_usd, Some(0.8));
+        let spent = generation_spend::spend(&c.env.db);
+        assert_eq!((spent.clips, spent.usd, spent.unpriced), (1, 0.8, 0));
         assert_eq!(made.model, "Veo");
         assert_eq!(
             made.seed,

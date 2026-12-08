@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use haruspex_core::generation_spend::{self, SpendKind};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{ImageCapabilities, ImageErrorKind, SamplerSettings};
 use serde_json::{json, Map, Value};
@@ -497,10 +498,15 @@ pub async fn draw_drawn(
         cancel,
     )
     .await?;
-    let picture = pictures_from(&payload)
-        .into_iter()
-        .next()
-        .ok_or_else(|| Miss::stop("OpenRouter returned no picture."))?;
+    let pictures = pictures_from(&payload);
+    let Some(picture) = pictures.first().cloned() else {
+        return Err(Miss::stop("OpenRouter returned no picture."));
+    };
+    // Counted here, where it was paid, whatever happens to the pictures after.
+    let cost = cost_of(&payload);
+    if let Some(db) = &env.db {
+        generation_spend::record(db, SpendKind::Picture, pictures.len() as u32, cost);
+    }
     let raw = base64::engine::general_purpose::STANDARD
         .decode(picture.split_once(',').map_or(picture.as_str(), |(_, d)| d))
         .map_err(|e| Miss::stop(format!("OpenRouter's picture could not be read: {e}")))?;
@@ -524,7 +530,7 @@ pub async fn draw_drawn(
             model: model.id,
             served_by: "OpenRouter".to_string(),
             notes,
-            cost_usd: cost_of(&payload),
+            cost_usd: cost,
         },
         resolved: Resolved {
             // `PROVIDER_SAMPLER`: OpenRouter's providers don't say theirs.
@@ -615,6 +621,7 @@ mod tests {
             proxy: None,
             local: None,
             openrouter_base: base.into(),
+            db: None,
         }
     }
 
@@ -673,19 +680,27 @@ mod tests {
         ))
         .await;
         let cancel = CancellationToken::new();
+        let db = crate::db::Database::open_in_memory();
+        let env = Env {
+            db: Some(db.clone()),
+            ..env(&base)
+        };
 
         let made = draw_on(
             &entry("acme/painter", "sk-or-key"),
             &args(json!({ "shape": "landscape" })),
             (1u64 << 31) + 5,
             &cancel,
-            &env(&base),
+            &env,
         )
         .await
         .unwrap();
 
         assert_eq!(made.seed, 5, "seeds stay under 2^31");
         assert_eq!(made.cost_usd, Some(0.04));
+        // Counted toward the total Settings shows.
+        let spent = generation_spend::spend(&db);
+        assert_eq!((spent.pictures, spent.usd), (1, 0.04));
         assert_eq!(made.served_by, "OpenRouter");
         let picture = image::load_from_memory(&made.bytes).unwrap();
         assert_eq!(

@@ -919,6 +919,7 @@ mod tests {
             proxy: None,
             local: engine.map(|e| e as Arc<dyn super::super::image_local::LocalEngine>),
             openrouter_base: String::new(),
+            db: None,
         }
     }
 

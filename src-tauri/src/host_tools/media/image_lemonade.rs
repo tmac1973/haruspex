@@ -537,6 +537,7 @@ mod tests {
             proxy: None,
             local: None,
             openrouter_base: String::new(),
+            db: None,
         }
     }
 

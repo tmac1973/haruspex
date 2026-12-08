@@ -3,4 +3,4 @@
 /**
  * All domain and operational sections persisted in `app_settings`.
  */
-export type SettingsSection = "inference" | "ui" | "integrations" | "media" | "cameras" | "remote" | "code" | "shell" | "background" | "owner_clients" | "owner_tls" | "instance_identity" | "created_files";
+export type SettingsSection = "inference" | "ui" | "integrations" | "media" | "cameras" | "remote" | "code" | "shell" | "background" | "owner_clients" | "owner_tls" | "instance_identity" | "created_files" | "generation_spend";

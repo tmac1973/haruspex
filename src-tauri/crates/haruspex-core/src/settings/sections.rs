@@ -26,6 +26,7 @@ pub enum SettingsSection {
     OwnerTls,
     InstanceIdentity,
     CreatedFiles,
+    GenerationSpend,
 }
 
 impl SettingsSection {
@@ -57,6 +58,7 @@ impl SettingsSection {
             SettingsSection::OwnerTls => "owner_tls",
             SettingsSection::InstanceIdentity => "instance_identity",
             SettingsSection::CreatedFiles => "created_files",
+            SettingsSection::GenerationSpend => "generation_spend",
         }
     }
 
@@ -75,6 +77,7 @@ impl SettingsSection {
             "owner_tls" => Some(Self::OwnerTls),
             "instance_identity" => Some(Self::InstanceIdentity),
             "created_files" => Some(Self::CreatedFiles),
+            "generation_spend" => Some(Self::GenerationSpend),
             _ => None,
         }
     }

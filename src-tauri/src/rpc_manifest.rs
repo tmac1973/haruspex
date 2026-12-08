@@ -17,6 +17,9 @@ use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
     ConversationWithMessages, MessageInput,
 };
+use haruspex_core::generation_spend::{
+    GenerationSpend, GenerationSpendAdoptArgs, GenerationSpendRecordArgs,
+};
 use haruspex_core::inference::{BackendDescriptor, InferenceTlsMode, StreamChunk};
 use haruspex_core::jobs::ActiveJobRun;
 use haruspex_core::services::home::HomeDashboardSnapshot;
@@ -696,6 +699,10 @@ typed_commands! {
     settings_get_section(SettingsGetSectionArgs) -> SettingsSectionPayload;
     settings_update_section(SettingsUpdateSectionArgs) -> ();
     settings_reset_defaults() -> ();
+    generation_spend_get() -> GenerationSpend;
+    generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
+    generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;
+    generation_spend_reset() -> GenerationSpend;
     db_list_conversations() -> Vec<ConversationSummary>;
     db_search_conversations(DbSearchConversationsArgs) -> Vec<String>;
     db_get_conversation(DbConversationIdArgs) -> ConversationWithMessages;

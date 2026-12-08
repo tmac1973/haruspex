@@ -1,6 +1,7 @@
 //! Thin Tauri commands exposing [`haruspex_core::settings`] over typed IPC.
 
 use haruspex_core::db::Database;
+use haruspex_core::generation_spend::{self, GenerationSpend, SpendKind};
 use haruspex_core::settings::{
     get_section_value, load_all_frontend, put_section_value, reset_frontend_defaults,
     SettingsSection, SettingsSnapshot,
@@ -49,4 +50,38 @@ pub async fn settings_update_section(
 #[tauri::command]
 pub async fn settings_reset_defaults(db: State<'_, Database>) -> Result<(), String> {
     db.run(reset_frontend_defaults).await
+}
+
+/// What pictures and clips on OpenRouter have cost since the count began.
+#[tauri::command]
+pub async fn generation_spend_get(db: State<'_, Database>) -> Result<GenerationSpend, String> {
+    db.run(|db| Ok(generation_spend::spend(db))).await
+}
+
+/// Add `made` pictures or clips that cost `usd` together to the count.
+#[tauri::command]
+pub async fn generation_spend_record(
+    db: State<'_, Database>,
+    what: SpendKind,
+    made: u32,
+    usd: Option<f64>,
+) -> Result<GenerationSpend, String> {
+    db.run(move |db| Ok(generation_spend::record(db, what, made, usd)))
+        .await
+}
+
+/// Add the count the window kept before the count lived in core.
+#[tauri::command]
+pub async fn generation_spend_adopt(
+    db: State<'_, Database>,
+    spend: GenerationSpend,
+) -> Result<GenerationSpend, String> {
+    db.run(move |db| Ok(generation_spend::adopt(db, &spend)))
+        .await
+}
+
+/// Start the count again from now.
+#[tauri::command]
+pub async fn generation_spend_reset(db: State<'_, Database>) -> Result<GenerationSpend, String> {
+    db.run(|db| Ok(generation_spend::reset(db))).await
 }

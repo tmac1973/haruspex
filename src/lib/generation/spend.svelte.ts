@@ -4,26 +4,20 @@
  * or Settings → Video generation. Local and self-hosted backends cost
  * nothing and never land here.
  *
- * Each sum is the price the service reported with the result (`usage.cost`).
- * A result it reported no price for is counted in `unpriced`, so the total
- * says when it is short. Kept in localStorage: a count for the user to
- * watch, not a bill.
+ * The count lives in core (`generation_spend`), so a picture or clip made
+ * with the window closed, or from a browser, adds to the same total. This
+ * module shows it and adds the window's own. It was kept in localStorage
+ * before; that count is handed to core once and dropped here.
  */
 
-import { persistItem } from '#lib/persist.ts';
+import type { GenerationSpend } from '#lib/ipc/gen/GenerationSpend.ts';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
-const KEY = 'haruspex.generation.spend';
+export type { GenerationSpend };
 
-export interface GenerationSpend {
-	/** US dollars. */
-	usd: number;
-	pictures: number;
-	clips: number;
-	/** Pictures and clips made with no price reported. */
-	unpriced: number;
-	/** When the count began (ISO 8601). */
-	since: string;
-}
+/** Where the window kept the count before core did. */
+const LEGACY_KEY = 'haruspex.generation.spend';
 
 function fresh(): GenerationSpend {
 	return { usd: 0, pictures: 0, clips: 0, unpriced: 0, since: new Date().toISOString() };
@@ -32,39 +26,66 @@ function fresh(): GenerationSpend {
 const count = (v: unknown): number =>
 	typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
 
-function load(): GenerationSpend {
+/** The count the window kept in localStorage, cleaned; `null` when there is none. */
+function legacy(): GenerationSpend | null {
+	let raw: unknown;
 	try {
-		const raw: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null');
-		if (!raw || typeof raw !== 'object') return fresh();
-		const r = raw as Record<string, unknown>;
-		return {
-			usd: count(r.usd),
-			pictures: count(r.pictures),
-			clips: count(r.clips),
-			unpriced: count(r.unpriced),
-			since: typeof r.since === 'string' ? r.since : new Date().toISOString()
-		};
+		raw = JSON.parse(localStorage.getItem(LEGACY_KEY) ?? 'null');
 	} catch {
-		return fresh();
+		return null;
 	}
+	if (!raw || typeof raw !== 'object') return null;
+	const r = raw as Record<string, unknown>;
+	return {
+		usd: count(r.usd),
+		pictures: Math.floor(count(r.pictures)),
+		clips: Math.floor(count(r.clips)),
+		unpriced: Math.floor(count(r.unpriced)),
+		since: typeof r.since === 'string' ? r.since : new Date().toISOString()
+	};
 }
 
-// Read once at start: a lazy read would write state inside the `$derived` that asked first.
-let spend = $state<GenerationSpend>(load());
+let spend = $state<GenerationSpend>(fresh());
+/** The old count is on its way to core: a second load mustn't send it too. */
+let handing = false;
 
-const current = (): GenerationSpend => spend;
-
-function save(next: GenerationSpend): void {
-	spend = next;
-	try {
-		persistItem(KEY, JSON.stringify(next));
-	} catch {
-		// Storage full or refused: the count still lasts until the app closes.
-	}
+/** Show what core answered; an answer with no count leaves the last one. */
+function show(next: GenerationSpend | null | undefined): void {
+	if (next && typeof next === 'object') spend = next;
 }
 
+function warn(what: string, e: unknown): void {
+	console.warn(`[spend] could not ${what}: ${errMessage(e)}`);
+}
+
+/** The count, as last read from core. */
 export function generationSpend(): GenerationSpend {
-	return current();
+	return spend;
+}
+
+/**
+ * Read the count from core, handing it the window's old count first if
+ * there is one. Settings calls it when it shows the count.
+ */
+export async function loadGenerationSpend(): Promise<void> {
+	try {
+		const old = handing ? null : legacy();
+		if (!old) {
+			// Nothing to hand over, or a count too damaged to read.
+			if (!handing) localStorage.removeItem(LEGACY_KEY);
+			show(await rpc.generation_spend_get());
+			return;
+		}
+		handing = true;
+		try {
+			show(await rpc.generation_spend_adopt({ spend: old }));
+			localStorage.removeItem(LEGACY_KEY);
+		} finally {
+			handing = false;
+		}
+	} catch (e) {
+		warn('read what generation has cost', e);
+	}
 }
 
 /**
@@ -73,22 +94,16 @@ export function generationSpend(): GenerationSpend {
  */
 export function recordSpend(what: 'picture' | 'clip', made: number, usd: number | null): void {
 	if (made <= 0) return;
-	const now = current();
-	const priced = usd !== null && Number.isFinite(usd) && usd >= 0;
-	save({
-		...now,
-		usd: now.usd + (priced ? usd : 0),
-		pictures: now.pictures + (what === 'picture' ? made : 0),
-		clips: now.clips + (what === 'clip' ? made : 0),
-		unpriced: now.unpriced + (priced ? 0 : made)
-	});
+	const priced = usd !== null && Number.isFinite(usd) && usd >= 0 ? usd : null;
+	void rpc
+		.generation_spend_record({ what, made, usd: priced })
+		.then(show)
+		.catch((e: unknown) => warn('count what generation cost', e));
 }
 
 export function resetGenerationSpend(): void {
-	save(fresh());
-}
-
-/** Read the count from localStorage again, as a restart would. */
-export function _resetForTests(): void {
-	spend = load();
+	void rpc
+		.generation_spend_reset()
+		.then(show)
+		.catch((e: unknown) => warn('reset the count', e));
 }

@@ -91,6 +91,44 @@
       "imports": []
     },
     {
+      "name": "generation_spend_get",
+      "args": null,
+      "channel": null,
+      "ret": "GenerationSpend",
+      "imports": [
+        "GenerationSpend"
+      ]
+    },
+    {
+      "name": "generation_spend_record",
+      "args": "GenerationSpendRecordArgs",
+      "channel": null,
+      "ret": "GenerationSpend",
+      "imports": [
+        "GenerationSpend",
+        "GenerationSpendRecordArgs"
+      ]
+    },
+    {
+      "name": "generation_spend_adopt",
+      "args": "GenerationSpendAdoptArgs",
+      "channel": null,
+      "ret": "GenerationSpend",
+      "imports": [
+        "GenerationSpend",
+        "GenerationSpendAdoptArgs"
+      ]
+    },
+    {
+      "name": "generation_spend_reset",
+      "args": null,
+      "channel": null,
+      "ret": "GenerationSpend",
+      "imports": [
+        "GenerationSpend"
+      ]
+    },
+    {
       "name": "db_list_conversations",
       "args": null,
       "channel": null,
