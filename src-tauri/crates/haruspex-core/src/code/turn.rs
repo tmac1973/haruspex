@@ -487,6 +487,15 @@ impl CodeTurnService {
         if subtasks_off(&self.core.db) {
             denied_tools.insert("delegate".to_string());
         }
+        // `delegate_3d`: only with a 3D delegate model set, and it writes.
+        let delegate_3d = crate::code::delegate_3d::offered_backend(
+            &self.core.db,
+            &req.session_id,
+            req.read_only,
+        );
+        if delegate_3d.is_none() {
+            denied_tools.insert(crate::code::delegate_3d::DELEGATE_3D.to_string());
+        }
 
         let descriptor = self.descriptor_for(&host);
         // A WSL session's folder is a Linux path in its distro (the stored
@@ -560,6 +569,15 @@ impl CodeTurnService {
                 system_prompt.push_str("\n\n");
                 system_prompt.push_str(&hint);
             }
+        }
+        // The 3D helper's line for `delegate_3d`, naming its model.
+        if let Some(backend) = delegate_3d.as_ref().filter(|_| {
+            self.core
+                .tools
+                .has_tool(crate::code::delegate_3d::DELEGATE_3D)
+        }) {
+            system_prompt.push_str("\n\n3D DELEGATE:\n");
+            system_prompt.push_str(&crate::code::delegate_3d::delegate_3d_prompt_line(backend));
         }
         if req.read_only {
             system_prompt.push_str(

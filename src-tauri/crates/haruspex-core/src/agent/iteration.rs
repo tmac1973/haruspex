@@ -127,6 +127,60 @@ pub fn current_write_guard() -> Option<std::sync::Arc<crate::code_writes::TurnWr
         .flatten()
 }
 
+/// The files a call writes, as it names them: `check_3d`'s `out` (the .glb)
+/// too. `Err` for a command, which may write anything.
+fn written_paths(name: &str, args: &Value) -> Result<Vec<String>, ()> {
+    use crate::code_writes::turn_writes::{writes_of, Writes};
+    match (name, writes_of(name, args)) {
+        ("check_3d", _) => Ok(args
+            .get("out")
+            .and_then(Value::as_str)
+            .map(|out| vec![out.to_string()])
+            .unwrap_or_default()),
+        (_, Writes::Files(paths)) => Ok(paths),
+        (_, Writes::Command) => Err(()),
+        (_, Writes::Nothing) => Ok(Vec::new()),
+    }
+}
+
+/// Why a call writes outside the turn's `allowed` files (project paths in
+/// `folder`), or None when it doesn't. A command may write anything, so none
+/// runs. Mirrors `writeOutsideLimit` in the window.
+pub fn writable_refusal(
+    name: &str,
+    args: &Value,
+    allowed: &[String],
+    folder: &str,
+) -> Option<String> {
+    use crate::delegate_holds::project_key;
+    let Ok(paths) = written_paths(name, args) else {
+        return Some("This turn may not run commands; it writes only its own files.".into());
+    };
+    let outside = paths
+        .iter()
+        .find(|p| project_key(p, folder).is_none_or(|key| !allowed.contains(&key)))?;
+    let list = if allowed.is_empty() {
+        "nothing".to_string()
+    } else {
+        allowed.join(", ")
+    };
+    let named = project_key(outside, folder).unwrap_or_else(|| outside.trim().to_string());
+    Some(format!(
+        "You may write only: {list}. Write {named}'s content into one of those instead."
+    ))
+}
+
+/// Why this turn may not write what the call writes: a file a running 3D
+/// delegate holds (`delegate_holds`), unless the turn is that delegate.
+fn held_refusal(config: &AgentTurnConfig, name: &str, args: &Value) -> Option<String> {
+    let folder = config.workdir.as_ref()?.to_string_lossy().to_string();
+    let paths = written_paths(name, args).ok()?;
+    if paths.is_empty() {
+        return None;
+    }
+    crate::delegate_holds::held_refusal(&folder, &paths, &config.session_id)
+}
+
 /// Run a call the gate let through. In a turn with a write guard (a Code
 /// turn), a registry tool that writes files or runs a command that may goes
 /// through the guard: the folder's lease first, and the files saved for
@@ -140,6 +194,19 @@ async fn run_tool(
     args: Value,
 ) -> ToolOutput {
     use crate::code_writes::turn_writes::{writes_of, Writes};
+    if let Some(allowed) = config.writable_paths.as_deref() {
+        let folder = config
+            .workdir
+            .as_ref()
+            .map(|w| w.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if let Some(why) = writable_refusal(name, &args, allowed, &folder) {
+            return ToolOutput::err(why);
+        }
+    }
+    if let Some(why) = held_refusal(config, name, &args) {
+        return ToolOutput::err(why);
+    }
     // A job turn's own rules come first, whoever would run the tool.
     if let Some(scope) = config.job_scope.as_ref() {
         if let Some(out) = scope
@@ -575,5 +642,79 @@ mod camera_gate_tests {
         assert!(matches!(gate(&server), CallGate::Run));
         let cloud = config(BackendKind::Openrouter, "https://openrouter.ai/api/v1");
         assert!(refusal(gate(&cloud)).is_some());
+    }
+}
+
+#[cfg(test)]
+mod writable_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_writable_limit_refuses_other_files_and_any_command() {
+        let allowed = vec![
+            "assets/crate.js".to_string(),
+            "assets/crate.anim.js".to_string(),
+            "assets/crate.glb".to_string(),
+        ];
+        let write = |path: &str| json!({ "path": path, "content": "x" });
+        assert_eq!(
+            writable_refusal("fs_write_text", &write("./assets/crate.js"), &allowed, "/p"),
+            None
+        );
+        assert_eq!(
+            writable_refusal(
+                "fs_write_text",
+                &write("/p/assets/crate.anim.js"),
+                &allowed,
+                "/p"
+            ),
+            None
+        );
+        assert_eq!(
+            writable_refusal("fs_write_text", &write("src/main.js"), &allowed, "/p").as_deref(),
+            Some("You may write only: assets/crate.js, assets/crate.anim.js, assets/crate.glb. Write src/main.js's content into one of those instead.")
+        );
+        assert!(writable_refusal("fs_write_text", &write("/etc/x"), &allowed, "/p").is_some());
+        // check_3d writes its `out`.
+        assert_eq!(
+            writable_refusal(
+                "check_3d",
+                &json!({ "path": "assets/crate.js", "out": "assets/crate.glb" }),
+                &allowed,
+                "/p"
+            ),
+            None
+        );
+        assert!(writable_refusal(
+            "check_3d",
+            &json!({ "path": "assets/crate.js", "out": "assets/other.glb" }),
+            &allowed,
+            "/p"
+        )
+        .is_some());
+        assert_eq!(
+            writable_refusal(
+                "run_command",
+                &json!({ "command": "touch x" }),
+                &allowed,
+                "/p"
+            )
+            .as_deref(),
+            Some("This turn may not run commands; it writes only its own files.")
+        );
+        assert_eq!(
+            writable_refusal(
+                "fs_read_text",
+                &json!({ "path": "src/main.js" }),
+                &allowed,
+                "/p"
+            ),
+            None
+        );
+        assert_eq!(
+            writable_refusal("fs_write_text", &write("a.js"), &[], "/p").as_deref(),
+            Some("You may write only: nothing. Write a.js's content into one of those instead.")
+        );
     }
 }

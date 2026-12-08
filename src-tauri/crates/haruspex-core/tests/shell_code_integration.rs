@@ -937,7 +937,7 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
             } => {
                 assert_eq!(session_id, "code-1");
                 assert_eq!(turn_id, "code-turn-1");
-                cards.push(subtask);
+                cards.push(*subtask);
             }
             _ => {}
         }
@@ -1139,7 +1139,7 @@ fn write_cards(
     let mut cards = Vec::new();
     while let Some(ev) = rx.try_recv() {
         if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
-            cards.push(subtask);
+            cards.push(*subtask);
         }
     }
     cards
@@ -1308,7 +1308,7 @@ async fn until_notice(
             Ok(Some(ev)) => {
                 if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
                     let done = subtask.notice.is_some();
-                    cards.push(subtask);
+                    cards.push(*subtask);
                     if done {
                         return cards;
                     }

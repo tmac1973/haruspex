@@ -96,6 +96,16 @@ describe('SubtaskCard', () => {
 		expect(screen.queryByTestId('subtask-usage')).toBeNull();
 	});
 
+	it('shows the 3D delegate’s final sheet over its steps’ pictures', () => {
+		const steps: SearchStep[] = [{ ...child, id: 'a', thumbDataUrl: 'data:image/png;base64,A' }];
+		render(SubtaskCard, {
+			subtask: { ...running, steps, sheet: 'data:image/png;base64,SHEET' }
+		});
+		expect(screen.getByTestId('subtask-picture').getAttribute('src')).toBe(
+			'data:image/png;base64,SHEET'
+		);
+	});
+
 	it('shows the newest step’s picture, but not when compact', () => {
 		const steps: SearchStep[] = [
 			{ ...child, id: 'a', thumbDataUrl: 'data:image/png;base64,A' },

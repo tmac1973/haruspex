@@ -97,7 +97,7 @@ fn turn_external(
     external: Option<Arc<dyn ExternalToolDelegate>>,
 ) -> Option<Arc<dyn ExternalToolDelegate>> {
     let external = external?;
-    if config.tool_allowlist.is_none() {
+    if config.tool_allowlist.is_none() || config.allowlist_keeps_hosted {
         return Some(external);
     }
     Some(Arc::new(WithoutHostedTools(external)))
@@ -287,7 +287,17 @@ pub async fn run_agent_loop(
         .unwrap_or(DEFAULT_STEP_INCREMENT)
         .max(1);
     let mut max_iters: Option<u32> = config.max_iterations.map(|n| n.max(1));
+    // What the calls so far cost, as the server reported it.
+    let mut spent_usd: Option<f64> = None;
+    let mut spent_tokens = 0_u64;
     while max_iters.is_none_or(|limit| iterations < limit) {
+        if config
+            .max_cost_usd
+            .is_some_and(|max| spent_usd.unwrap_or(0.0) >= max)
+        {
+            stop_reason = Some("cost_cap".into());
+            break;
+        }
         if cancel.is_cancelled() {
             let err = InferenceError::Cancelled {
                 message: "Turn cancelled".into(),
@@ -351,6 +361,7 @@ pub async fn run_agent_loop(
         };
 
         if let Some(u) = response.usage.clone() {
+            add_spend(&mut spent_usd, &mut spent_tokens, &u);
             last_usage = Some(u);
         }
 
@@ -587,9 +598,18 @@ pub async fn run_agent_loop(
         if stop_reason.is_none() && max_iters.is_some_and(|limit| iterations >= limit) {
             stop_reason = Some("max_iterations".into());
         }
-        let (synthesized, usage) =
-            stream_final_synthesis(&config, &mut messages, &deps, Some(&mut archive), cancel)
-                .await?;
+        let (synthesized, usage) = stream_final_synthesis(
+            &config,
+            &mut messages,
+            &deps,
+            Some(&mut archive),
+            cancel,
+            stop_reason.as_deref(),
+        )
+        .await?;
+        if let Some(u) = &usage {
+            add_spend(&mut spent_usd, &mut spent_tokens, u);
+        }
         if usage.is_some() {
             last_usage = usage;
         }
@@ -612,7 +632,17 @@ pub async fn run_agent_loop(
         stop_reason,
         last_usage,
         tool_steps,
+        spent_usd,
+        spent_tokens,
     })
+}
+
+/// Count one call's tokens, and its cost where the server reported one.
+fn add_spend(usd: &mut Option<f64>, tokens: &mut u64, usage: &crate::inference::StreamUsage) {
+    *tokens += u64::from(usage.total_tokens);
+    if let Some(cost) = usage.cost.filter(|c| c.is_finite() && *c >= 0.0) {
+        *usd = Some(usd.unwrap_or(0.0) + cost);
+    }
 }
 
 #[cfg(test)]

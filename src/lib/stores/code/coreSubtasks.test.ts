@@ -23,7 +23,8 @@ const card: SubtaskCard = {
 	error: null,
 	startedAt: null,
 	endedAt: null,
-	background: false
+	background: false,
+	ownModel: false
 };
 
 const delegateStep: SearchStep = {
@@ -125,6 +126,37 @@ describe('applySubtaskEvent', () => {
 		// The card's next head keeps them.
 		steps = applySubtaskEvent(steps, PARENT, update({ status: 'done' }))!.steps;
 		expect(steps[0].subtask?.tokens).toBe(2000);
+	});
+
+	it('hands on the cost a call reports, and whether the subtask runs on its own model', () => {
+		const own = applySubtaskEvent(
+			[delegateStep],
+			PARENT,
+			update({ status: 'running', ownModel: true })
+		)!.steps;
+		const usage: CoreEvent = {
+			type: 'usageUpdate',
+			session_id: CHILD,
+			prompt_tokens: 900,
+			completion_tokens: 100,
+			total_tokens: 1000,
+			cost: 0.02
+		};
+		const effect = applySubtaskEvent(own, PARENT, usage)!;
+		expect(effect.usage).toEqual({
+			prompt_tokens: 900,
+			completion_tokens: 100,
+			total_tokens: 1000,
+			cost: 0.02
+		});
+		expect(effect.ownModel).toBe(true);
+		expect(applySubtaskEvent(withCardOn([delegateStep]), PARENT, usage)!.ownModel).toBe(undefined);
+		expect(
+			applySessionSubtaskEvent({ searchSteps: own, messageSteps: {} }, PARENT, usage)
+		).toMatchObject({
+			ownModel: true,
+			usage: { cost: 0.02 }
+		});
 	});
 
 	it('keeps one picture per subtask, on its newest step that has one', () => {

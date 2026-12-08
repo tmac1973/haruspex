@@ -25,17 +25,16 @@ With the 3D helper on, a session's **Extras** menu shows its **3D delegate**. **
 
 Ask as usual: "make a goblin with a walk cycle for assets/goblin.glb" (for a `.glb`), or "build a hero module at src/models/hero.js" (for native Three.js without a `.glb`). The agent calls `delegate_3d` with:
 
-| Argument | What it does                                                                                 |
-| -------- | -------------------------------------------------------------------------------------------- |
-| `path`   | where the `.glb` goes, or a `.js`/`.mjs` path for a native Three.js module (required)        |
-| `task`   | what to make: size in metres, style, engine, clips, what it must fit (required)              |
-| `images` | up to 3 reference pictures in the project: PNG, JPEG or WebP, 8 MB each                      |
-| `label`  | the card's name; otherwise "3D: " and the file name                                          |
-| `wait`   | wait for the report in the same turn, when the next step needs the finished asset            |
+| Argument | What it does                                                                          |
+| -------- | ------------------------------------------------------------------------------------- |
+| `path`   | where the `.glb` goes, or a `.js`/`.mjs` path for a native Three.js module (required) |
+| `task`   | what to make: size in metres, style, engine, clips, what it must fit (required)       |
+| `images` | up to 3 reference pictures in the project: PNG, JPEG or WebP, 8 MB each               |
+| `label`  | the card's name; otherwise "3D: " and the file name                                   |
 
 The delegate starts with an empty context. It can't see the conversation, so the agent writes the task in full. It can list, read, search and look at images anywhere in the project, and run `check_3d`. With a `.glb` path, it writes only three files: the build module and animation module beside the `.glb` (`goblin.js`, `goblin.anim.js`) and the `.glb` itself. With a `.js`/`.mjs` path, it runs in native Three.js mode (`check_3d` with `glb: false`) and writes only two files (`hero.js` and `hero.anim.js`), with no `.glb`. Any other write is refused. It has no shell, web or subtasks.
 
-It runs in the background: the agent's turn goes on, or ends, and you can keep talking to it. The report arrives as a new turn, shown as **Subtask finished**, which the agent answers. While it runs, its three files belong to it: the agent, other sessions on the folder, and a second `delegate_3d` call can't write them.
+The agent's turn waits for the delegate's report, then goes on with it. It doesn't run in the background yet. While it runs, its files belong to it: other sessions on the folder and a second `delegate_3d` call can't write them.
 
 To change an asset, the agent calls again with the same path once the first call has finished. The delegate is told the modules exist, and edits them.
 
@@ -47,7 +46,7 @@ The agent then gets the delegate's report (files, size, parts, clips, problems l
 
 ## Follow it
 
-Each call shows as a subtask card with its steps, the newest render sheet, and the tokens and cost so far. **Stop** on the card stops it. Its tokens and cost count toward the session's total. A remote delegate waits on its own server's queue, never on the session's local model.
+Each call shows as a subtask card with its steps, the newest render sheet, and the tokens and cost so far. At the end the card shows the final render sheet. **Stop** on the card, or the turn's Stop, stops it. Its tokens and cost count toward the session's total.
 
 It counts toward the 8 subtasks a turn may start, but follows Settings → Code → Helpers → 3D, not Settings → Code → Subtasks.
 
@@ -57,4 +56,5 @@ It counts toward the 8 subtasks a turn may start, but follows Settings → Code 
 - It writes no textures, but can use PNGs already in the project.
 - It keeps nothing between calls: each starts fresh from the files.
 - A shell command can still change its files while it runs; only the file tools and `check_3d` are held off.
-- The cost limit counts only what the server reports, or OpenRouter's prices; a server with neither has no cost to limit.
+- The cost limit counts only what the server reports for each call. OpenRouter reports it; a server that doesn't has no cost to limit.
+- Its `check_3d` and final check need the Haruspex window open, or a Chromium-family browser.

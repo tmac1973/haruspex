@@ -19,8 +19,16 @@ import { toCoreToolStepUpdate } from '#lib/stores/chat/coreTurnAwait.ts';
 export interface SubtaskEventEffect {
 	steps: SearchStep[];
 	/** A subtask's model call, for the session's totals, and the subtask's session. */
-	usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number };
+	usage?: {
+		prompt_tokens: number;
+		completion_tokens: number;
+		total_tokens: number;
+		/** What the call cost in USD, when the server said. */
+		cost?: number;
+	};
 	session?: string;
+	/** The subtask runs on a model of its own (`SubtaskState.ownModel`). */
+	ownModel?: boolean;
 }
 
 /** `steps` with the subtask running as `session` changed by `change`; null when none is. */
@@ -63,10 +71,11 @@ export function applySubtaskEvent(
 		return next ? { steps: next } : null;
 	}
 	if (event.type === 'usageUpdate') {
-		const next = onSubtask(steps, event.session_id, (s) => ({
-			...s,
-			tokens: (s.tokens ?? 0) + event.total_tokens
-		}));
+		let ownModel = false;
+		const next = onSubtask(steps, event.session_id, (s) => {
+			ownModel = s.ownModel === true;
+			return { ...s, tokens: (s.tokens ?? 0) + event.total_tokens };
+		});
 		if (!next) return null;
 		return {
 			steps: next,
@@ -74,8 +83,10 @@ export function applySubtaskEvent(
 			usage: {
 				prompt_tokens: event.prompt_tokens,
 				completion_tokens: event.completion_tokens,
-				total_tokens: event.total_tokens
-			}
+				total_tokens: event.total_tokens,
+				...(typeof event.cost === 'number' ? { cost: event.cost } : {})
+			},
+			...(ownModel ? { ownModel: true } : {})
 		};
 	}
 	return null;
@@ -92,6 +103,7 @@ export interface SessionSubtaskEffect {
 	messageSteps?: Record<number, SearchStep[]>;
 	usage?: SubtaskEventEffect['usage'];
 	session?: string;
+	ownModel?: boolean;
 	/** A background subtask ended: what to hand the agent. */
 	notice?: string;
 }
@@ -111,7 +123,15 @@ export function applySessionSubtaskEvent(
 			? (event.subtask.notice ?? undefined)
 			: undefined;
 	const live = applySubtaskEvent(view.searchSteps, sessionId, event);
-	if (live) return { searchSteps: live.steps, usage: live.usage, session: live.session, notice };
+	if (live) {
+		return {
+			searchSteps: live.steps,
+			usage: live.usage,
+			session: live.session,
+			ownModel: live.ownModel,
+			notice
+		};
+	}
 	for (const [key, steps] of Object.entries(view.messageSteps)) {
 		const saved = applySubtaskEvent(steps, sessionId, event);
 		if (saved) {
@@ -119,6 +139,7 @@ export function applySessionSubtaskEvent(
 				messageSteps: { ...view.messageSteps, [key]: saved.steps },
 				usage: saved.usage,
 				session: saved.session,
+				ownModel: saved.ownModel,
 				notice
 			};
 		}

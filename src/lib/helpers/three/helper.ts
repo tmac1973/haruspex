@@ -1,7 +1,8 @@
 /**
  * The 3D helper: `check_3d` (`#lib/agent/tools/check-3d.ts`). Its settings
- * also hold the model `delegate_3d` hands 3D work to (`delegateConfig.ts`),
- * which waits on its port to `haruspex-core` (#1545): no turn offers it yet.
+ * also hold the model `delegate_3d` hands 3D work to (`delegateConfig.ts`).
+ * Core runs `delegate_3d` and offers it while a model is set
+ * (`code/delegate_3d.rs`).
  */
 import { registerHelper } from '#lib/helpers/registry.ts';
 import { parseDelegate3dConfig } from '#lib/helpers/three/delegateConfig.ts';

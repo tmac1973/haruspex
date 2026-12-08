@@ -222,6 +222,12 @@ impl TurnCounts {
     }
 }
 
+/// Count one more subtask for `turn_id` (`delegate` and `delegate_3d`
+/// share the limit); false when it has started its share.
+pub(crate) fn take_turn_subtask(turn_id: &str) -> bool {
+    turn_counts().lock_or_recover().take(turn_id)
+}
+
 fn turn_counts() -> &'static Mutex<TurnCounts> {
     static COUNTS: OnceLock<Mutex<TurnCounts>> = OnceLock::new();
     COUNTS.get_or_init(Default::default)
@@ -566,15 +572,15 @@ fn stopped(said: Option<String>) -> SubtaskRun {
 }
 
 /// A subtask's card, published to its parent's session as it changes.
-struct CardPublisher {
-    bus: crate::events::EventBus,
-    session_id: String,
-    turn_id: String,
-    card: Mutex<SubtaskCard>,
+pub(crate) struct CardPublisher {
+    pub(crate) bus: crate::events::EventBus,
+    pub(crate) session_id: String,
+    pub(crate) turn_id: String,
+    pub(crate) card: Mutex<SubtaskCard>,
 }
 
 impl CardPublisher {
-    fn update(&self, change: impl FnOnce(&mut SubtaskCard)) {
+    pub(crate) fn update(&self, change: impl FnOnce(&mut SubtaskCard)) {
         let card = {
             let mut card = self.card.lock_or_recover();
             change(&mut card);
@@ -584,7 +590,7 @@ impl CardPublisher {
             session_id: self.session_id.clone(),
             turn_id: self.turn_id.clone(),
             step_id: card.id.clone(),
-            subtask: card,
+            subtask: Box::new(card),
         });
     }
 }
@@ -728,6 +734,8 @@ pub async fn execute_delegate(
             apply: None,
             background,
             notice: None,
+            own_model: false,
+            sheet: None,
         }),
     });
     card.update(|_| {});
@@ -957,10 +965,10 @@ fn running() -> &'static Mutex<HashMap<String, CancellationToken>> {
 }
 
 /// A running subtask's stop handle, given back when it ends however it ends.
-struct Running(String);
+pub(crate) struct Running(String);
 
 impl Running {
-    fn register(id: &str, stop: CancellationToken) -> Self {
+    pub(crate) fn register(id: &str, stop: CancellationToken) -> Self {
         running().lock_or_recover().insert(id.to_string(), stop);
         Self(id.to_string())
     }

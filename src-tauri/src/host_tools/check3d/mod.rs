@@ -286,13 +286,21 @@ pub(crate) async fn run(
         },
         _ = cancel.cancelled() => return cancelled(),
     };
+    // `verdict: true` (the 3D delegate's final check) wants the reply as
+    // data, and no sheet for the model.
+    let verdict = args.get("verdict").and_then(Value::as_bool) == Some(true);
+    let mut call = args.clone();
+    if let Some(obj) = call.as_object_mut() {
+        obj.remove("verdict");
+    }
     let answer = tokio::select! {
-        answer = drive(page.as_mut(), &url, args, &cwd) => Some(answer),
+        answer = drive(page.as_mut(), &url, &call, &cwd, CAN_SEE && !verdict) => Some(answer),
         _ = cancel.cancelled() => None,
     };
     page.close().await;
     drop(server);
     match answer {
+        Some(Ok(value)) if verdict => verdict_output(value),
         Some(Ok(value)) => output_of(value, &sheet_label(args), CAN_SEE),
         Some(Err(e)) => ToolOutput::err(format!("Error: {e}")),
         None => cancelled(),
@@ -322,9 +330,15 @@ pub(crate) async fn open_ready(page: &mut dyn Page, url: &str) -> Result<(), Str
 }
 
 /// Open the page, wait for it to be ready and make the call.
-async fn drive(page: &mut dyn Page, url: &str, args: &Value, cwd: &str) -> Result<Value, String> {
+async fn drive(
+    page: &mut dyn Page,
+    url: &str,
+    args: &Value,
+    cwd: &str,
+    can_see: bool,
+) -> Result<Value, String> {
     open_ready(page, url).await?;
-    let opts = json!({ "cwd": cwd, "canSee": CAN_SEE });
+    let opts = json!({ "cwd": cwd, "canSee": can_see });
     let expression = format!("window.__hxCheck3d({args}, {opts})");
     page.evaluate(&expression, CALL_TIMEOUT).await
 }
@@ -342,6 +356,26 @@ fn sheet_label(args: &Value) -> String {
 
 /// The page's answer as the tool's output: `{ error }`, or the report with
 /// the sheet on the step, and for a model that can see, attached for it.
+/// The page's reply as data, for `verdict: true`: `{ ok, text, problems,
+/// png }`, or the error.
+fn verdict_output(value: Value) -> ToolOutput {
+    if let Some(error) = value.get("error").and_then(Value::as_str) {
+        return ToolOutput::err(format!("Error: {error}"));
+    }
+    if value.get("text").and_then(Value::as_str).is_none() {
+        return ToolOutput::err("Error: the 3D page gave no report.");
+    }
+    ToolOutput::ok(
+        json!({
+            "ok": value.get("ok").and_then(Value::as_bool).unwrap_or(false),
+            "text": value["text"],
+            "problems": value.get("problems").cloned().unwrap_or_else(|| json!([])),
+            "png": value.get("png").cloned().unwrap_or(Value::Null),
+        })
+        .to_string(),
+    )
+}
+
 fn output_of(value: Value, label: &str, can_see: bool) -> ToolOutput {
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         return ToolOutput::err(format!("Error: {error}"));

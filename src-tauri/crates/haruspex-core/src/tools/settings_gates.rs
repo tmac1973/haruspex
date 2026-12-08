@@ -85,7 +85,7 @@ pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
 
 /// The Code helpers the host runs, by tool: the id Settings → Code → Helpers
 /// switches each with (`src/lib/helpers/*/helper.ts`).
-pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d")];
+pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d"), ("delegate_3d", "3d")];
 
 /// The Code helpers' tools whose helper is off (it is until switched on),
 /// bar those the turn names itself (`named`): a job's. A Code session that
@@ -186,15 +186,21 @@ mod tests {
         // Off until switched on.
         assert_eq!(
             code_helpers_switched_off(&db, None, code_turn),
-            ["check_3d"]
+            ["check_3d", "delegate_3d"]
         );
-        assert!(code_helpers_switched_off(&db, None, job_naming_it).is_empty());
+        assert_eq!(
+            code_helpers_switched_off(&db, None, job_naming_it),
+            ["delegate_3d"]
+        );
         save(&db, "codeHelpers", json!({ "3d": false }));
         assert_eq!(
             code_helpers_switched_off(&db, None, code_turn),
-            ["check_3d"]
+            ["check_3d", "delegate_3d"]
         );
-        assert!(code_helpers_switched_off(&db, None, job_naming_it).is_empty());
+        assert_eq!(
+            code_helpers_switched_off(&db, None, job_naming_it),
+            ["delegate_3d"]
+        );
         save(&db, "codeHelpers", json!({ "3d": true }));
         assert!(code_helpers_switched_off(&db, None, code_turn).is_empty());
     }
@@ -210,7 +216,7 @@ mod tests {
         save(&db, "codeHelpers", json!({ "3d": true }));
         assert_eq!(
             code_helpers_switched_off(&db, Some(&chose(&[])), code_turn),
-            ["check_3d"]
+            ["check_3d", "delegate_3d"]
         );
     }
 

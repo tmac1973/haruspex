@@ -506,3 +506,34 @@ describe('check_3d', () => {
 		});
 	});
 });
+
+describe('check_3d with verdict, for the 3D delegate’s final check', () => {
+	it('answers as data, writes the GLB, and gives the model no sheet', async () => {
+		files.set('/proj/assets/crate.js', enc(MODULE));
+		const c = ctx();
+		const out = await call({ path: 'assets/crate.js', out: 'assets/crate.glb', verdict: true }, c);
+		expect(JSON.parse(out.result)).toEqual({
+			ok: true,
+			text: 'Wrote assets/crate.glb.\nSize: 1 m',
+			problems: [],
+			png: PNG
+		});
+		expect(files.get('/proj/assets/crate.glb')).toEqual([...GLB]);
+		expect(c.pendingImages).toEqual([]);
+		expect(c.onProgress).not.toHaveBeenCalled();
+	});
+
+	it('lists what fails', async () => {
+		files.set('/proj/assets/crate.js', enc(MODULE));
+		runner.runBuildModule.mockResolvedValue({
+			glb: null,
+			errors: [{ kind: 'error', message: 'boom', line: 7, file: 'build' }],
+			missingTracks: []
+		});
+		const out = await call({ path: 'assets/crate.js', verdict: true });
+		const verdict = JSON.parse(out.result);
+		expect(verdict.ok).toBe(false);
+		expect(verdict.problems).toEqual(['- line 7: boom']);
+		expect(verdict.png).toBeNull();
+	});
+});

@@ -59,8 +59,10 @@
 		return subtask.costUsd === undefined ? tokens : `${tokens} · ${formatCost(subtask.costUsd)}`;
 	});
 
-	/** The newest step's picture. */
-	const picture = $derived(subtask.steps.map(stepPicture).findLast((src) => src !== null) ?? null);
+	/** The 3D delegate's final sheet, else the newest step's picture. */
+	const picture = $derived(
+		subtask.sheet ?? subtask.steps.map(stepPicture).findLast((src) => src !== null) ?? null
+	);
 
 	/** One line on what became of a writing subtask's changes. */
 	const applyLine = $derived.by(() => {

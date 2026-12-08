@@ -3,6 +3,7 @@
 //! compaction, and parallel `delegate` subtasks.
 
 pub mod compaction;
+pub mod delegate_3d;
 pub mod subtask_write;
 pub mod subtasks;
 pub mod turn;
