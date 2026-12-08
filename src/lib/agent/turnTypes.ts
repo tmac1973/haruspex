@@ -7,6 +7,7 @@
 
 import type { Artifact, LintIssue } from '#lib/agent/tools/index.ts';
 import type { FileDiff } from '#lib/code/diff.ts';
+import type { SubtaskState } from '#lib/code/subtask.ts';
 
 /** A message the user sends into a running turn. */
 export interface SteeringMessage {
@@ -169,4 +170,9 @@ export interface SearchStep {
 	 * The thread keeps it too, on the message carrying the calls.
 	 */
 	lead?: string;
+	/**
+	 * A `delegate` call's subtask, on its step, so its card is saved with
+	 * the session's steps.
+	 */
+	subtask?: SubtaskState;
 }

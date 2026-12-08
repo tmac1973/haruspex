@@ -1,3 +1,4 @@
+import { rpc } from '#lib/ipc/rpc.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
@@ -253,6 +254,13 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	};
 
 	stopBackground = (id: string): Promise<void> => stopSessionBackground(this, id);
+
+	/** Stop one of this turn's subtasks; its card turns to stopped when core ends it. */
+	stopSubtask = (id: string): void => {
+		void rpc.code_cancel_subtask({ subtaskId: id }).catch((e: unknown) => {
+			console.warn('[code] stopping a subtask failed:', e);
+		});
+	};
 
 	takeReturnedImages = (): string[] => {
 		const images = this.returnedImages;

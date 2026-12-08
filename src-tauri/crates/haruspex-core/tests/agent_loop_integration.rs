@@ -929,3 +929,74 @@ async fn a_result_that_keeps_its_whole_text_names_the_id_that_reads_it_back() {
         .any(|t| t.contains("[Recalled result r1 (delegate(callers))]\nthe whole report")));
     drop(recorded);
 }
+
+struct CallIdTool;
+
+#[async_trait]
+impl NativeTool for CallIdTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function("which_call", "stub", json!({ "type": "object" }))
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "which_call".into(),
+            family: "core".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: true,
+        }
+    }
+
+    async fn execute(&self, _args: Value, _ctx: &ToolExecContext) -> ToolOutput {
+        let id = haruspex_core::agent::iteration::current_tool_call_id();
+        ToolOutput::ok(format!("call={}", id.unwrap_or_default()))
+    }
+}
+
+#[tokio::test]
+async fn a_tool_knows_the_id_of_the_call_it_answers_alone_or_in_a_batch() {
+    let (base_url, _) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("solo", "which_call", json!({}))]),
+        ),
+        1 => (
+            StatusCode::OK,
+            sse_tool_calls(&[
+                ("a1", "which_call", json!({})),
+                ("b2", "which_call", json!({})),
+            ]),
+        ),
+        _ => (StatusCode::OK, sse_text(&["ok"])),
+    })
+    .await;
+    let mut reg = default_tool_registry();
+    reg.register_native(Arc::new(CallIdTool));
+    let (_dir, core) = make_core(Some(reg));
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s10",
+                "t10",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("go")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let texts: Vec<String> = res.messages.iter().map(|m| m.text()).collect();
+    for want in ["call=solo", "call=a1", "call=b2"] {
+        assert!(
+            texts.iter().any(|t| t.starts_with(want)),
+            "{want}: {texts:?}"
+        );
+    }
+    assert_eq!(
+        haruspex_core::agent::iteration::current_tool_call_id(),
+        None
+    );
+}

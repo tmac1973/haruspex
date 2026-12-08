@@ -23,6 +23,7 @@ use tokio_util::sync::CancellationToken;
 use crate::agent::{AgentTurnConfig, ChatMessage};
 use crate::code_writes::read_only_command::is_read_only_command;
 use crate::core::HaruspexCore;
+use crate::events::{CoreEvent, SubtaskCard};
 use crate::inference::BackendDescriptor;
 use crate::settings::{get_section_value, section_for_app_key};
 use crate::sync_util::LockExt;
@@ -452,27 +453,54 @@ pub async fn execute_delegate(
     let Some(workdir) = ctx.workdir.clone() else {
         return ToolOutput::err("Error: No project folder set.");
     };
+    let session = subtask_session_id(&ctx.session_id);
+    let id = crate::agent::iteration::current_tool_call_id().unwrap_or_else(|| session.clone());
+    let mut card = SubtaskCard {
+        id: id.clone(),
+        session: session.clone(),
+        label: label.clone(),
+        task: task.clone(),
+        mode: "read".into(),
+        status: "queued".into(),
+        report: None,
+        error: None,
+        started_at: None,
+        ended_at: None,
+    };
+    let publish = |card: &SubtaskCard| {
+        ctx.bus.publish(CoreEvent::SubtaskUpdate {
+            session_id: ctx.session_id.clone(),
+            turn_id: ctx.turn_id.clone(),
+            step_id: id.clone(),
+            subtask: card.clone(),
+        });
+    };
+    publish(&card);
+    // Its own stop, which the turn's Stop also pulls (`cancel_subtask`).
+    let stop = ctx.cancel.child_token();
+    let _running = Running::register(&id, stop.clone());
     let slots = session_slots(&ctx.session_id);
     let _slot = tokio::select! {
         permit = slots.acquire_owned() => match permit {
             Ok(p) => p,
             Err(_) => return ToolOutput::err("Error: the subtask could not start."),
         },
-        () = ctx.cancel.cancelled() => {
+        () = stop.cancelled() => {
+            card.status = "stopped".into();
+            card.ended_at = Some(crate::time_util::now_ms());
+            publish(&card);
             return ToolOutput::err(format!("Subtask \"{label}\" was stopped before it started."));
         }
     };
-    let run = run_read_subtask(
-        core,
-        &subtask_session_id(&ctx.session_id),
-        descriptor,
-        workdir,
-        &task,
-        ctx.cancel.child_token(),
-    )
-    .await;
-    match run {
+    card.status = "running".into();
+    card.started_at = Some(crate::time_util::now_ms());
+    publish(&card);
+    let run = run_read_subtask(core, &session, descriptor, workdir, &task, stop).await;
+    card.ended_at = Some(crate::time_util::now_ms());
+    let out = match run {
         Ok(run) => {
+            card.status = if run.stopped { "stopped" } else { "done" }.into();
+            card.report = (!run.report.is_empty()).then(|| run.report.clone());
             let mut out = if run.stopped {
                 let said = if run.report.is_empty() {
                     String::new()
@@ -488,7 +516,47 @@ pub async fn execute_delegate(
             }
             out
         }
-        Err(e) => ToolOutput::err(format!("Error in subtask \"{label}\": {e}")),
+        Err(e) => {
+            card.status = "failed".into();
+            card.error = Some(e.clone());
+            ToolOutput::err(format!("Error in subtask \"{label}\": {e}"))
+        }
+    };
+    publish(&card);
+    out
+}
+
+/// The stop handles of running subtasks, by their call id.
+fn running() -> &'static Mutex<HashMap<String, CancellationToken>> {
+    static RUNNING: OnceLock<Mutex<HashMap<String, CancellationToken>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// A running subtask's stop handle, given back when it ends however it ends.
+struct Running(String);
+
+impl Running {
+    fn register(id: &str, stop: CancellationToken) -> Self {
+        running().lock_or_recover().insert(id.to_string(), stop);
+        Self(id.to_string())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        running().lock_or_recover().remove(&self.0);
+    }
+}
+
+/// Stop the running subtask with this call id (its card's Stop). False when
+/// none is running under it.
+pub fn stop_subtask(id: &str) -> bool {
+    match running().lock_or_recover().remove(id) {
+        Some(stop) => {
+            stop.cancel();
+            true
+        }
+        None => false,
     }
 }
 
@@ -503,6 +571,9 @@ impl SubtaskManager {
     }
 
     pub fn cancel_subtask(&self, subtask_id: &str) -> bool {
+        if stop_subtask(subtask_id) {
+            return true;
+        }
         if let Some(tok) = self.active.lock_or_recover().remove(subtask_id) {
             tok.cancel();
             true

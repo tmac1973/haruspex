@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import type { SubtaskCard } from '#lib/ipc/gen/SubtaskCard.ts';
+import {
+	latestPictureOnly,
+	stepPicture,
+	subtaskActive,
+	subtaskParent,
+	withCard
+} from './subtask.ts';
+
+const card: SubtaskCard = {
+	id: 'call_1',
+	session: 'code-1#subtask-0123456789ab',
+	label: 'l',
+	task: 't',
+	mode: 'read',
+	status: 'running',
+	report: null,
+	error: null,
+	startedAt: 1,
+	endedAt: null
+};
+
+describe('subtaskParent', () => {
+	it('finds the parent of a subtask’s session, and nothing for others', () => {
+		expect(subtaskParent('code-1#subtask-0123456789ab')).toBe('code-1');
+		expect(subtaskParent('code-1')).toBeNull();
+		expect(subtaskParent('#subtask-x')).toBeNull();
+	});
+});
+
+describe('withCard', () => {
+	it('takes the head from core and keeps the steps and tokens it had', () => {
+		const prev = {
+			...withCard(undefined, card),
+			steps: [{ id: 's', toolName: 'x', query: 'q', status: 'done' as const }],
+			tokens: 7
+		};
+		const next = withCard(prev, { ...card, status: 'done', report: 'r', endedAt: 2 });
+		expect(next).toMatchObject({ status: 'done', report: 'r', endedAt: 2, tokens: 7 });
+		expect(next.steps).toBe(prev.steps);
+		expect('tokens' in withCard(undefined, card)).toBe(false);
+	});
+
+	it('reads an unknown status as running and an unknown mode as read', () => {
+		const s = withCard(undefined, { ...card, status: 'weird', mode: 'odd' });
+		expect(s.status).toBe('running');
+		expect(s.mode).toBe('read');
+		expect(subtaskActive(s)).toBe(true);
+		expect(subtaskActive({ ...s, status: 'stopped' })).toBe(false);
+	});
+});
+
+describe('latestPictureOnly', () => {
+	it('keeps the newest thumbnail only', () => {
+		const out = latestPictureOnly([
+			{ id: 'a', toolName: 'x', query: 'q', status: 'done' as const, thumbDataUrl: 'A' },
+			{ id: 'b', toolName: 'x', query: 'q', status: 'done' as const, thumbDataUrl: 'B' },
+			{ id: 'c', toolName: 'x', query: 'q', status: 'done' as const }
+		]);
+		expect(out.map((s) => s.thumbDataUrl ?? null)).toEqual([null, 'B', null]);
+	});
+
+	it('treats core’s image artifacts as pictures, and keeps other artifacts', () => {
+		const img = (d: string) => ({ kind: 'image' as const, mime: 'image/png', dataUrl: d });
+		const task = { kind: 'task' as const, taskId: 't', label: 'l' };
+		const out = latestPictureOnly([
+			{ id: 'a', toolName: 'x', query: 'q', status: 'done' as const, artifacts: [img('A'), task] },
+			{ id: 'b', toolName: 'x', query: 'q', status: 'done' as const, artifacts: [img('B')] }
+		]);
+		expect(out[0].artifacts).toEqual([task]);
+		expect(stepPicture(out[1])).toBe('B');
+		expect(stepPicture(out[0])).toBeNull();
+	});
+});

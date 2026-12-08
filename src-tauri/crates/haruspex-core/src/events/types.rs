@@ -73,6 +73,15 @@ pub enum CoreEvent {
         #[ts(optional = nullable)]
         stop_reason: Option<String>,
     },
+    /// A `delegate` call's subtask changed: started, ended, or waits for a
+    /// slot. `step_id` is the call's step in the parent turn; the subtask's
+    /// own events carry `subtask.session`.
+    SubtaskUpdate {
+        session_id: String,
+        turn_id: String,
+        step_id: String,
+        subtask: SubtaskCard,
+    },
     /// A turn failed with a scrubbed error message.
     TurnError {
         session_id: String,
@@ -145,6 +154,31 @@ pub enum CoreEvent {
         #[ts(type = "number")]
         last_seq: u64,
     },
+}
+
+/// What a Code subtask's card shows that its own events don't.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SubtaskCard {
+    /// The `delegate` call's id, the parent step's.
+    pub id: String,
+    /// The session the subtask runs as (`<parent>#subtask-<id>`).
+    pub session: String,
+    pub label: String,
+    pub task: String,
+    /// `read`, or `write` for one working in its own copy.
+    pub mode: String,
+    /// `queued` (waiting for a slot), `running`, `done`, `stopped` or `failed`.
+    pub status: String,
+    #[ts(optional = nullable)]
+    pub report: Option<String>,
+    #[ts(optional = nullable)]
+    pub error: Option<String>,
+    #[ts(type = "number | null")]
+    pub started_at: Option<i64>,
+    #[ts(type = "number | null")]
+    pub ended_at: Option<i64>,
 }
 
 /// One line of a running step's live checklist.
