@@ -26,10 +26,11 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
  * Rust tool's Desktop counterpart: core runs this one while the window is
  * there, and its own when no window is.
  *
- * Not here: `delegate_3d`, which core runs (`code/delegate_3d.rs`). Its
- * sub-agent's `check_3d` calls come here as the parent session's, so they
- * run with this turn's context, and so does its final check, which passes
- * `verdict: true` (`check3dVerdict`).
+ * Not here: `delegate_3d`, which core runs (`code/delegate_3d.rs`). When
+ * the turn waits for it, its sub-agent's `check_3d` calls come here as the
+ * parent session's, so they run with this turn's context, and so does its
+ * final check, which passes `verdict: true` (`check3dVerdict`). One in the
+ * background outlives the turn, and runs them as the app's own.
  *
  * Nor is `draw_texture`, a job's tool (category `'job'`) pinned in by the 3D
  * models job's allowlist: core has its own (`tools/native/draw_texture.rs`,

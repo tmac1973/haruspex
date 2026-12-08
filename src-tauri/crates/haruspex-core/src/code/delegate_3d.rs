@@ -6,12 +6,16 @@
 //! runs in code on the files on disk ([`FinalCheck3d`]): a failing one sends
 //! it back once, and the result says whether errors remain.
 //!
-//! The call waits for the delegate's report. While it runs its files are
-//! held (`delegate_holds`): other writes to them are refused, and so is a
-//! second call on the same path. Its rounds and spend are capped by
-//! Settings; a cap stops it with one last call, without tools, for its
-//! report. Its `check_3d` calls run as the parent session's, so they go to
-//! the window that started the turn.
+//! It runs in the background unless the call asks to `wait`: the delegate
+//! is on another model, often another server, so the agent and the user
+//! carry on meanwhile, and its report reaches the session as its card's
+//! `notice` (a notification turn). While it runs its files are held
+//! (`delegate_holds`): other writes to them are refused, and so is a second
+//! call on the same path. Its rounds and spend are capped by Settings; a cap
+//! stops it with one last call, without tools, for its report. A waited-for
+//! call's `check_3d` runs as the parent session's, in the window that
+//! started the turn; a background one's in the app's (the main window, or a
+//! headless browser), since that turn may be over.
 //!
 //! Offered by the 3D helper only while a delegate model is set. It shares
 //! `delegate`'s per-turn limit, but not its setting: Settings → Code →
@@ -218,7 +222,7 @@ pub fn model_label(backend: &BackendOverride) -> String {
 /// The Code prompt's TOOLS line for `delegate_3d`, naming its model.
 pub fn delegate_3d_prompt_line(backend: &BackendOverride) -> String {
     format!(
-        "- delegate_3d — hand a new 3D asset, or a change to one it made, to {}; describe it fully. Pass a .glb path to export a GLB, or a .js/.mjs path for a native Three.js module (no GLB written). The call waits for its report. Use check_3d yourself to look at or measure an asset (or inspect native Three.js code with glb: false), not to build one.",
+        "- delegate_3d — hand a new 3D asset, or a change to one it made, to {}; describe it fully. Pass a .glb path to export a GLB, or a .js/.mjs path for a native Three.js module (no GLB written). It runs in the background and its report comes to you in a new turn, so do not pass wait just to see or tell the user the result; pass it only when a step in this turn uses the finished asset, such as placing it in a scene. Use check_3d yourself to look at or measure an asset (or inspect native Three.js code with glb: false), not to build one.",
         model_label(backend)
     )
 }
@@ -660,6 +664,7 @@ pub fn delegate_3d_result_text(
     check: &FinalCheck3d,
     written: &[String],
     usage: Delegate3dUsage,
+    by_user: bool,
 ) -> String {
     let word = match outcome {
         Delegate3dOutcome::Done { .. } => "done",
@@ -680,7 +685,12 @@ pub fn delegate_3d_result_text(
             }
         ),
         Delegate3dOutcome::Stopped { report } => format!(
-            "{head}: stopped before it finished.{}",
+            "{head}: {}.{}",
+            if by_user {
+                "the user stopped it; do not start it again"
+            } else {
+                "stopped before it finished"
+            },
             if report.is_empty() {
                 String::new()
             } else {
@@ -932,14 +942,10 @@ impl ExternalToolDelegate for ParentSessionTools {
 }
 
 /// Run the final check on the files on disk, where the parent's own
-/// `check_3d` runs: the window that hosts it, else the app's.
-async fn final_check(
-    core: &HaruspexCore,
-    ctx: &ToolExecContext,
-    workdir: &Path,
-    files: &Delegate3dFiles,
-    options: &Map<String, Value>,
-) -> FinalCheck3d {
+/// `check_3d` runs: the window that hosts the parent's turn, else the app's
+/// (the main window, or a headless browser).
+async fn final_check(job: &Job, options: &Map<String, Value>) -> FinalCheck3d {
+    let (workdir, files) = (&job.prep.workdir, &job.prep.files);
     if !exists(workdir, &files.module) {
         return FinalCheck3d::failed(MODULE_NEVER_WRITTEN);
     }
@@ -947,22 +953,40 @@ async fn final_check(
     args["verdict"] = true.into();
     // Stopped by nothing: what the delegate left is checked even after a stop.
     let cancel = CancellationToken::new();
-    let hosted = ctx
-        .external
+    let hosted = job
+        .check_external
         .as_ref()
         .filter(|ext| ext.hosts("check_3d") || ext.supports("check_3d"));
     let out = match hosted {
         Some(ext) => ext
-            .execute(&ctx.session_id, "check_3d", args, cancel)
+            .execute(&job.parent, "check_3d", args, cancel)
             .await
             .unwrap_or_else(ToolOutput::err),
         None => {
-            if !core.tools.has_tool("check_3d") {
+            if !job.core.tools.has_tool("check_3d") {
                 return FinalCheck3d::failed(
                     "check_3d needs the Haruspex window open, or a Chromium-family browser installed.",
                 );
             }
-            core.tools.execute("check_3d", args, ctx).await
+            let ctx = ToolExecContext {
+                session_id: job.parent.clone(),
+                turn_id: job.parent_turn.clone(),
+                profile: crate::tools::ToolModeProfile::Code,
+                pty_session: None,
+                deep_research: false,
+                read_only: false,
+                workdir: Some(workdir.clone()),
+                db: Some(job.core.db.clone()),
+                bus: job.core.events.clone(),
+                redactor: job.core.redactor.clone(),
+                screen: job.core.screen.clone(),
+                interaction: job.interaction.clone(),
+                external: job.check_external.clone(),
+                cancel,
+                user_images: Vec::new(),
+                descriptor: None,
+            };
+            job.core.tools.execute("check_3d", args, &ctx).await
         }
     };
     final_check_of(&out)
@@ -1015,7 +1039,49 @@ fn prepare(core: &HaruspexCore, args: &Value, ctx: &ToolExecContext) -> Result<P
     })
 }
 
-/// The tool: hand one asset to the 3D delegate and wait for its report.
+/// What the agent is told when the delegate starts in the background.
+pub fn delegate_3d_started_text(label: &str, target: &str) -> String {
+    format!(
+        "The 3D delegate is working on \"{label}\" ({target}) in the background. Its report, with the final check, comes to you in a new turn when it finishes. Do not build this asset yourself, and do not write to its files meanwhile. Tell the user it has started, then carry on with other work or end your turn."
+    )
+}
+
+/// One delegate call, with everything it needs to run on its own.
+struct Job {
+    core: Arc<HaruspexCore>,
+    /// The parent's session and turn.
+    parent: String,
+    parent_turn: String,
+    /// The delegate's own session.
+    session: String,
+    label: String,
+    prep: Prepared,
+    card: Arc<CardPublisher>,
+    stop: CancellationToken,
+    /// The parent's user, for anything the delegate must ask.
+    interaction: Arc<dyn InteractionDelegate>,
+    /// What runs the delegate's own `check_3d`: the parent turn's window as
+    /// the parent's session, in the foreground; the app's, in the background,
+    /// where the turn that started it may be over.
+    child_external: Option<Arc<dyn ExternalToolDelegate>>,
+    /// What runs the final check, likewise.
+    check_external: Option<Arc<dyn ExternalToolDelegate>>,
+    /// The parent turn's write guard, in the foreground.
+    guard: Option<Arc<crate::code_writes::TurnWriteGuard>>,
+    background: bool,
+}
+
+/// What a finished call hands its parent.
+struct JobEnd {
+    text: String,
+    done: bool,
+    whole: Option<String>,
+    png: Option<String>,
+}
+
+/// The tool: hand one asset to the 3D delegate. It runs in the background
+/// unless the call asks to `wait`, and its report comes as a notification
+/// turn; with `wait` the call returns the report.
 pub async fn execute_delegate_3d(
     core: &Arc<HaruspexCore>,
     args: &Value,
@@ -1030,11 +1096,14 @@ pub async fn execute_delegate_3d(
             "Error: This turn has already started {SUBTASKS_PER_TURN} subtasks, the most it may. Do the rest yourself."
         ));
     }
+    // A job's turn has no session to report back to: it waits.
+    let background = args.get("wait").and_then(Value::as_bool) != Some(true)
+        && !crate::code::subtasks::is_job_turn(&ctx.session_id);
     let label = delegate_3d_label(args);
     let session = subtask_session_id(&ctx.session_id);
     let id = crate::agent::iteration::current_tool_call_id().unwrap_or_else(|| session.clone());
     // Held from here until the run is over, however it ends.
-    let _hold = hold_files(&prep.folder, &prep.files.owned(), &label, &session);
+    let hold = hold_files(&prep.folder, &prep.files.owned(), &label, &session);
     let card = Arc::new(CardPublisher {
         bus: ctx.bus.clone(),
         session_id: ctx.session_id.clone(),
@@ -1045,36 +1114,118 @@ pub async fn execute_delegate_3d(
             label: label.clone(),
             task: prep.task.clone(),
             mode: "write".into(),
-            status: "running".into(),
+            status: "queued".into(),
             report: None,
             error: None,
-            started_at: Some(crate::time_util::now_ms()),
+            started_at: None,
             ended_at: None,
             apply: None,
-            background: false,
+            background,
             notice: None,
             own_model: true,
             sheet: None,
         }),
     });
     card.update(|_| {});
-    let stop = ctx.cancel.child_token();
-    let _running = Running::register(&id, stop.clone());
+    let target = prep.files.glb.clone().unwrap_or(prep.files.module.clone());
+    let (stop, child_external, check_external, guard) = if background {
+        // Its own stop: the turn's Stop leaves it running; its card's Stop,
+        // or closing the session, ends it.
+        let app = core.external_delegate();
+        (CancellationToken::new(), app.clone(), app, None)
+    } else {
+        let parent = ctx.external.clone().map(|inner| {
+            Arc::new(ParentSessionTools {
+                inner,
+                parent: ctx.session_id.clone(),
+            }) as Arc<dyn ExternalToolDelegate>
+        });
+        (
+            ctx.cancel.child_token(),
+            parent,
+            ctx.external.clone(),
+            crate::agent::iteration::current_write_guard(),
+        )
+    };
+    let job = Job {
+        core: core.clone(),
+        parent: ctx.session_id.clone(),
+        parent_turn: ctx.turn_id.clone(),
+        session,
+        label: label.clone(),
+        prep,
+        card: card.clone(),
+        stop,
+        interaction: ctx.interaction.clone(),
+        child_external,
+        check_external,
+        guard,
+        background,
+    };
+    let _running = Running::register(&id, job.stop.clone());
+    if background {
+        tokio::spawn(async move {
+            let _running = _running;
+            let _hold = hold;
+            let end = run_job(job).await;
+            card.update(|c| c.notice = Some(end.text));
+        });
+        return ToolOutput::ok(delegate_3d_started_text(&label, &target));
+    }
+    let end = run_job(job).await;
+    drop(hold);
+    if !end.done {
+        return ToolOutput::err(end.text);
+    }
+    let mut out = match end.png {
+        Some(png) => ToolOutput::with_picture(end.text, target, png),
+        None => ToolOutput::ok(end.text),
+    };
+    if let Some(whole) = end.whole {
+        out.keep_whole = Some(Box::new((format!("delegate_3d({label})"), whole)));
+    }
+    out
+}
 
-    let run = run_delegate(core, ctx, &prep, &label, &session, &card, stop.clone()).await;
+/// Run a delegate call from its slot to its end, keeping its card current.
+async fn run_job(job: Job) -> JobEnd {
+    let card = job.card.clone();
+    let _slot = if job.background {
+        let slots = crate::code::subtasks::background_slots(&job.parent);
+        tokio::select! {
+            permit = slots.acquire_owned() => permit.ok(),
+            () = job.stop.cancelled() => {
+                card.update(|c| {
+                    c.status = "stopped".into();
+                    c.ended_at = Some(crate::time_util::now_ms());
+                });
+                return JobEnd {
+                    text: format!("3D delegate \"{}\" was stopped by the user before it started; do not start it again.", job.label),
+                    done: false,
+                    whole: None,
+                    png: None,
+                };
+            }
+        }
+    } else {
+        None
+    };
+    card.update(|c| {
+        c.status = "running".into();
+        c.started_at = Some(crate::time_util::now_ms());
+    });
+    let run = run_delegate(&job).await;
     let check = final_check(
-        core,
-        ctx,
-        &prep.workdir,
-        &prep.files,
-        &last_check_options(&run.steps, &prep.files.module),
+        &job,
+        &last_check_options(&run.steps, &job.prep.files.module),
     )
     .await;
-    let written: Vec<String> = prep
+    let written: Vec<String> = job
+        .prep
         .files
         .owned()
         .into_iter()
-        .filter(|f| exists(&prep.workdir, f))
+        .filter(|f| exists(&job.prep.workdir, f))
         .collect();
     let (outcome, whole) = match run.end {
         RunEnd::Done(text) => {
@@ -1088,12 +1239,13 @@ pub async fn execute_delegate_3d(
         RunEnd::Failed(error) => (Delegate3dOutcome::Failed { error }, None),
     };
     let text = delegate_3d_result_text(
-        &label,
+        &job.label,
         &outcome,
         run.steps.len(),
         &check,
         &written,
         run.usage,
+        job.background,
     );
     let ended = crate::time_util::now_ms();
     card.update(|c| {
@@ -1114,18 +1266,14 @@ pub async fn execute_delegate_3d(
             }
         }
     });
-    if !matches!(outcome, Delegate3dOutcome::Done { .. }) {
-        return ToolOutput::err(text);
+    JobEnd {
+        text,
+        done: matches!(outcome, Delegate3dOutcome::Done { .. }),
+        // A background report reaches the parent in a new turn, where
+        // nothing keeps the whole: it stays cut.
+        whole: if job.background { None } else { whole },
+        png: check.png,
     }
-    let target = prep.files.glb.clone().unwrap_or(prep.files.module.clone());
-    let mut out = match &check.png {
-        Some(png) => ToolOutput::with_picture(text, target, png.clone()),
-        None => ToolOutput::ok(text),
-    };
-    if let Some(whole) = whole {
-        out.keep_whole = Some(Box::new((format!("delegate_3d({label})"), whole)));
-    }
-    out
 }
 
 enum RunEnd {
@@ -1149,15 +1297,8 @@ fn add_usage(usage: &mut Delegate3dUsage, result: &AgentTurnResult) {
 
 /// Run the delegate to its report: one pass, and one more when its final
 /// check fails and its caps leave room.
-async fn run_delegate(
-    core: &Arc<HaruspexCore>,
-    ctx: &ToolExecContext,
-    prep: &Prepared,
-    label: &str,
-    session: &str,
-    card: &Arc<CardPublisher>,
-    stop: CancellationToken,
-) -> DelegateRun {
+async fn run_delegate(job: &Job) -> DelegateRun {
+    let (core, prep, stop) = (&job.core, &job.prep, &job.stop);
     let descriptor = crate::inference::resolve_override_from_db(
         &core.db,
         core.secrets.as_ref(),
@@ -1166,7 +1307,7 @@ async fn run_delegate(
     let vision = descriptor.vision;
     let context_size = descriptor.context_size;
     let mut cfg = AgentTurnConfig::new(
-        session,
+        job.session.clone(),
         format!("delegate-3d-{}", uuid::Uuid::new_v4()),
         descriptor,
     );
@@ -1181,9 +1322,11 @@ async fn run_delegate(
     cfg.writable_paths = Some(prep.files.owned());
     // Nobody is at a sub-agent to approve a call: no MCP tools.
     cfg.mcp_allowlist = Some(Default::default());
-    // Its writes take the folder's lease and are saved for Rewind with the
-    // parent turn's.
-    cfg.write_guard = crate::agent::iteration::current_write_guard();
+    // In the foreground its writes take the folder's lease and are saved for
+    // Rewind with the parent turn's. In the background the turn may be over,
+    // and a lease held for the whole run would keep the session's next turns
+    // from writing: it writes only its own held files, with no lease.
+    cfg.write_guard = job.guard.clone();
     // A delegate writes a whole module in one call: the global response cap
     // (8K by default) cuts that off, so it scales with the model's window.
     let inference = get_section_value(&core.db, crate::settings::SettingsSection::Inference)
@@ -1192,24 +1335,18 @@ async fn run_delegate(
     cfg.max_response_tokens =
         crate::agent::response_room::scaled_response_cap(inference.as_ref(), context_size);
 
-    let waiting_card = card.clone();
+    let waiting_card = job.card.clone();
     let interaction: Arc<dyn InteractionDelegate> = Arc::new(WritingSubtask {
-        parent: ctx.interaction.clone(),
-        parent_session: ctx.session_id.clone(),
-        label: label.to_string(),
+        parent: job.interaction.clone(),
+        parent_session: job.parent.clone(),
+        label: job.label.clone(),
         waiting: Arc::new(move |waiting| {
             waiting_card.update(|c| {
                 c.status = if waiting { "approval" } else { "running" }.into();
             });
         }),
     });
-    let external: Option<Arc<dyn ExternalToolDelegate>> = ctx.external.clone().map(|inner| {
-        Arc::new(ParentSessionTools {
-            inner,
-            parent: ctx.session_id.clone(),
-        }) as Arc<dyn ExternalToolDelegate>
-    });
-
+    let external = job.child_external.clone();
     let existing = (
         exists(&prep.workdir, &prep.files.module),
         exists(&prep.workdir, &prep.files.anim),
@@ -1273,14 +1410,7 @@ async fn run_delegate(
             usage,
         };
     }
-    let check = final_check(
-        core,
-        ctx,
-        &prep.workdir,
-        &prep.files,
-        &last_check_options(&steps, &prep.files.module),
-    )
-    .await;
+    let check = final_check(job, &last_check_options(&steps, &prep.files.module)).await;
     let Some(nudge) = delegate_3d_nudge(&check) else {
         return DelegateRun {
             end: RunEnd::Done(first.final_answer),
@@ -1621,6 +1751,7 @@ mod tests {
             &failing(),
             &["assets/crate.js".into()],
             Delegate3dUsage::default(),
+            false,
         );
         assert_eq!(
             text,
@@ -1660,6 +1791,7 @@ mod tests {
                 cost_usd: Some(0.05),
                 tokens: 1200,
             },
+            false,
         );
         assert!(
             text.starts_with("3D delegate \"Crate\" (done, 1 tool call):\n\n(It gave no report.)")
@@ -1676,6 +1808,7 @@ mod tests {
                 cost_usd: None,
                 tokens: 950,
             },
+            false,
         );
         assert!(tokens_only.ends_with("Files: none written.\nTokens: 950."));
     }
@@ -1691,9 +1824,24 @@ mod tests {
             &failing(),
             &[],
             Delegate3dUsage::default(),
+            false,
         );
         assert!(stopped.starts_with(
             "3D delegate \"3D\" (stopped, 2 tool calls): stopped before it finished.\n\nWhat it had so far:\nHalf a crate."
+        ));
+        let by_user = delegate_3d_result_text(
+            "3D",
+            &Delegate3dOutcome::Stopped {
+                report: String::new(),
+            },
+            0,
+            &failing(),
+            &[],
+            Delegate3dUsage::default(),
+            true,
+        );
+        assert!(by_user.starts_with(
+            "3D delegate \"3D\" (stopped, 0 tool calls): the user stopped it; do not start it again.\n"
         ));
         let failed = delegate_3d_result_text(
             "3D",
@@ -1704,6 +1852,7 @@ mod tests {
             &failing(),
             &[],
             Delegate3dUsage::default(),
+            false,
         );
         assert!(failed.starts_with("3D delegate \"3D\" (failed, 0 tool calls): server down\n"));
     }

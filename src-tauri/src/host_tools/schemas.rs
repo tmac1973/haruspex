@@ -380,7 +380,7 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         entry(
             "delegate_3d",
-            "Hand one 3D asset to the 3D delegate model: pass a .glb path to build and export a .glb, or a .js/.mjs path to build a native Three.js module (checked with check_3d glb: false, no .glb written). The call waits for its report, with a final check of the files. It can't see this conversation: put everything it needs in task. To change an asset it made, call again with the same path.",
+            "Hand one 3D asset to the 3D delegate model: pass a .glb path to build and export a .glb, or a .js/.mjs path to build a native Three.js module (checked with check_3d glb: false, no .glb written). It runs in the background and its report, with a final check of the files, comes to you in a new turn. It can't see this conversation: put everything it needs in task. To change an asset it made, call again with the same path once it has finished.",
             json!({
                 "type": "object",
                 "properties": {
@@ -400,6 +400,10 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
                     "label": {
                         "type": "string",
                         "description": "A few words naming the asset, shown to the user."
+                    },
+                    "wait": {
+                        "type": "boolean",
+                        "description": "Wait for its report in this turn instead. Only when a step in this turn uses the finished .glb, such as placing it in a scene; never just to see or report the result, which comes to you anyway. Default false."
                     }
                 },
                 "required": ["path", "task"]
