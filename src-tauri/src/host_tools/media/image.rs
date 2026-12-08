@@ -91,6 +91,8 @@ pub struct Entry {
     pub transparency: Option<bool>,
     /// Whether it upscales with its own server's upscaler, once a probe has said.
     pub upscale: Option<bool>,
+    /// Whether it grows a picture past its edges, once a probe has said.
+    pub inpaint: Option<bool>,
     /// All a probe said it can do (`caps`), once one has.
     pub caps: Option<ImageCapabilities>,
     /// A ComfyUI entry's own workflow and its field map (`options`), when set.
@@ -135,6 +137,10 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
                 .get("caps")
                 .filter(|caps| caps.is_object())
                 .map(|caps| caps.get("upscale").and_then(Value::as_bool) == Some(true)),
+            inpaint: entry
+                .get("caps")
+                .filter(|caps| caps.is_object())
+                .map(|caps| caps.get("inpaint").and_then(Value::as_bool) == Some(true)),
             caps: entry
                 .get("caps")
                 .filter(|caps| caps.is_object())
@@ -204,6 +210,19 @@ pub struct ImageArgs {
     pub seamless: bool,
     /// The pictures to edit; empty for a drawing.
     pub edit: Vec<EditPicture>,
+    /// An edit's mask, a PNG white where it may change (`ImageEdit.mask`).
+    /// A backend that takes one is sent it; the edit is held to it after.
+    pub mask: Option<Vec<u8>>,
+    /// Grow a picture past its edges (`ImageRequest.inpaint`): the canvas
+    /// to paint on and the mask over what to paint. Not with `edit`.
+    pub inpaint: Option<Inpaint>,
+}
+
+/// An inpaint's canvas and mask, both PNG.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inpaint {
+    pub canvas: Vec<u8>,
+    pub mask: Vec<u8>,
 }
 
 /// The size of a shape: square unless the call says wide or tall.
@@ -258,6 +277,8 @@ pub fn parse_args(args: &Value) -> Result<ImageArgs, String> {
         loras: Vec::new(),
         seamless: false,
         edit: Vec::new(),
+        mask: None,
+        inpaint: None,
     })
 }
 
@@ -740,23 +761,18 @@ where
 }
 
 /// An edit's form (`/v1/images/edits`, or a job of one) to `to`: the fields
-/// as text parts and the pictures as `image[]` parts (`editUploads`). A
+/// as text parts, the pictures as `image[]` parts, then its `mask`, white
+/// where it may change, as OpenAI's edits route names it (`editUploads`). A
 /// stopped turn drops it; `miss` words a failure.
 pub(super) async fn send_form(
     mut call: crate::comfy::ComfyCall,
     pictures: &[EditPicture],
+    mask: Option<&[u8]>,
     cancel: &CancellationToken,
     to: crate::comfy::ImageServer,
     miss: fn(crate::comfy::ComfyError, &str) -> Miss,
 ) -> Result<Value, Miss> {
-    let parts = pictures
-        .iter()
-        .map(|p| crate::comfy::FilePart {
-            field: "image[]".to_string(),
-            filename: p.name.clone(),
-            bytes: p.bytes.clone(),
-        })
-        .collect();
+    let parts = edit_parts(pictures, mask);
     let id = uuid::Uuid::new_v4().to_string();
     let path = call.path.clone();
     call.id = Some(id.clone());
@@ -768,6 +784,27 @@ pub(super) async fn send_form(
         }
         out = send => out.map_err(|e| miss(e, &path)),
     }
+}
+
+/// An edit's file parts (`editUploads`): `image[]` for each picture, then
+/// `mask` when there is one.
+pub(super) fn edit_parts(
+    pictures: &[EditPicture],
+    mask: Option<&[u8]>,
+) -> Vec<crate::comfy::FilePart> {
+    pictures
+        .iter()
+        .map(|p| crate::comfy::FilePart {
+            field: "image[]".to_string(),
+            filename: p.name.clone(),
+            bytes: p.bytes.clone(),
+        })
+        .chain(mask.map(|bytes| crate::comfy::FilePart {
+            field: "mask".to_string(),
+            filename: "mask.png".to_string(),
+            bytes: bytes.to_vec(),
+        }))
+        .collect()
 }
 
 /// The fields of an edit form (`buildEditFields`): the drawing body's, each
@@ -784,11 +821,11 @@ pub(super) fn edit_fields(body: Value) -> Value {
 }
 
 /// Draw with `instance`: the PNG bytes of its first picture. With
-/// `pictures`, an edit of them, sent as a form.
+/// `pictures`, an edit of them, sent as a form with its mask.
 async fn draw(
     server: &Server,
     body: Value,
-    pictures: &[EditPicture],
+    (pictures, mask): (&[EditPicture], Option<&[u8]>),
     instance: &Instance,
     cancel: &CancellationToken,
     every: Duration,
@@ -805,7 +842,15 @@ async fn draw(
         let mut call = server.request("POST", route, Some(body));
         call.timeout_ms = SYNC_TIMEOUT_MS;
         let answer = if edit {
-            send_form(call, pictures, cancel, crate::toolchest::TOOLCHEST, miss_of).await?
+            send_form(
+                call,
+                pictures,
+                mask,
+                cancel,
+                crate::toolchest::TOOLCHEST,
+                miss_of,
+            )
+            .await?
         } else {
             stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?
         };
@@ -819,7 +864,15 @@ async fn draw(
     }
     let call = server.request("POST", JOBS_ROUTE, Some(body));
     let created = if edit {
-        send_form(call, pictures, cancel, crate::toolchest::TOOLCHEST, miss_of).await?
+        send_form(
+            call,
+            pictures,
+            mask,
+            cancel,
+            crate::toolchest::TOOLCHEST,
+            miss_of,
+        )
+        .await?
     } else {
         stoppable(call, cancel, crate::toolchest::toolchest_json, miss_of).await?
     };
@@ -962,7 +1015,15 @@ async fn draw_on(
     )
     .map_err(Miss::stop)?;
     let body = if editing { edit_fields(body) } else { body };
-    let bytes = draw(server, body, &args.edit, &instance, cancel, every).await?;
+    let bytes = draw(
+        server,
+        body,
+        (&args.edit, args.mask.as_deref()),
+        &instance,
+        cancel,
+        every,
+    )
+    .await?;
 
     notes.splice(0..0, seen_notes(&bytes, transparent));
     if instance.family() == Some(Family::Qwen21) {
@@ -1123,6 +1184,18 @@ pub(super) async fn try_on_drawn(
         base_url: entry.url.clone(),
         api_key: entry.api_key.clone(),
     };
+    let inpaints = [
+        super::image_local::LOCAL,
+        super::image_comfy::COMFYUI,
+        super::image_openrouter::OPENROUTER,
+    ];
+    if args.inpaint.is_some() && !inpaints.contains(&entry.backend.as_str()) {
+        return Err(Miss::pass(format!(
+            "{} can't grow a picture past its edges.",
+            entry.name
+        ))
+        .of_kind(ImageErrorKind::Unconfigured));
+    }
     let mut drawn = match entry.backend.as_str() {
         TOOLCHEST => draw_on(entry, &server, args, seed, cancel, env.poll).await?,
         super::image_lemonade::LEMONADE => {
@@ -1315,6 +1388,8 @@ pub async fn test_generation(
         loras: Vec::new(),
         seamless: false,
         edit: Vec::new(),
+        mask: None,
+        inpaint: None,
     };
     let cancel = CancellationToken::new();
     let made = route(&[entry], &args, random_seed(), &cancel, &app_env(app, db)).await?;
@@ -2322,5 +2397,19 @@ mod tests {
         assert_eq!(stopped.unwrap_err(), "Cancelled.");
         wait_for_delete(&fake).await;
         assert_eq!(*fake.deleted.lock().unwrap(), ["j1"]);
+    }
+
+    #[test]
+    fn an_edits_form_sends_its_mask_after_its_pictures() {
+        let pictures = [EditPicture {
+            name: "canvas.png".into(),
+            bytes: vec![1],
+        }];
+        let fields: Vec<String> = edit_parts(&pictures, Some(&[2]))
+            .into_iter()
+            .map(|p| format!("{}={}", p.field, p.filename))
+            .collect();
+        assert_eq!(fields, ["image[]=canvas.png", "mask=mask.png"]);
+        assert_eq!(edit_parts(&pictures, None).len(), 1);
     }
 }

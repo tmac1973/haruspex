@@ -438,6 +438,16 @@ pub async fn draw_drawn(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Drawn, Miss> {
+    // Refused before anything is paid for (`refuseUnsupported`).
+    let unsupported = |m: &str| {
+        Err(Miss::pass(m).of_kind(haruspex_core::job_images::ImageErrorKind::Unconfigured))
+    };
+    if args.inpaint.is_some() {
+        return unsupported("OpenRouter models cannot extend pictures.");
+    }
+    if args.mask.is_some() {
+        return unsupported("OpenRouter models cannot change only part of a picture.");
+    }
     let id = entry.model.trim();
     if id.is_empty() {
         return Err(Miss::pass(format!(
@@ -790,5 +800,29 @@ mod tests {
                     .starts_with("OpenRouter no longer lists acme/gone")
         );
         assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mask_or_an_extend_is_refused_before_anything_is_paid_for() {
+        let cancel = CancellationToken::new();
+        let mut masked = args(json!({}));
+        masked.mask = Some(vec![1]);
+        let miss = draw_on(&entry("m", "k"), &masked, 7, &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            miss.message,
+            "OpenRouter models cannot change only part of a picture."
+        );
+        assert!(miss.pass_over);
+        let mut grown = args(json!({}));
+        grown.inpaint = Some(super::super::image::Inpaint {
+            canvas: vec![1],
+            mask: vec![2],
+        });
+        let miss = draw_on(&entry("m", "k"), &grown, 7, &cancel, &env(""))
+            .await
+            .unwrap_err();
+        assert_eq!(miss.message, "OpenRouter models cannot extend pictures.");
     }
 }

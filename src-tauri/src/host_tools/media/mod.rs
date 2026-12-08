@@ -15,8 +15,7 @@
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Editing only part of a picture or growing it, and
-//! upscaling clips, are not here: see `docs/guide/tray.md`.
+//! window is needed. Upscaling clips is not here: see `docs/guide/tray.md`.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
@@ -368,9 +367,6 @@ pub(crate) struct NamedPicture {
     pub height: u32,
     pub format: Option<::image::ImageFormat>,
 }
-
-/// What a call says when it asks for what only the window does.
-pub(crate) const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 
 /// The picture `reference` names, read and measured; or why it can't be.
 /// `what` names it in a sentence ("image", "also[0]").

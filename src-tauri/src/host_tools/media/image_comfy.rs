@@ -12,8 +12,10 @@
 //! each picture is uploaded to the server's input folder
 //! (`POST /upload/image`) under a name of its own. Whether the server has the
 //! nodes that workflow needs is asked when an edit is made, so
-//! [`capabilities_of`] stays an answer from the workflows alone. Masked edits
-//! and inpaint stay in the window: the request has no mask.
+//! [`capabilities_of`] stays an answer from the workflows alone. An extend
+//! (`args.inpaint`) runs the plain drawing workflow from the canvas, encoded
+//! under a noise mask; an edit's own mask is not sent, as in the window, and
+//! the edit is held to it afterwards.
 //!
 //! The window also follows progress over a WebSocket; nobody watches here,
 //! so this only polls.
@@ -46,6 +48,10 @@ const UPLOAD_ROUTE: &str = "/upload/image";
 
 /// An edit asked of a model with no edit workflow (`templateFor`).
 const NO_EDIT_WORKFLOW: &str = "This model can't edit pictures here — choose Qwen-Image-2.1, FLUX.2 klein 4B or Qwen-Image-Edit-2511 in Settings → Image generation.";
+
+/// An extend asked of a custom workflow with no inpaint (`templateFor`).
+const NO_INPAINT_WORKFLOW: &str =
+    "This workflow can't extend a picture — a custom workflow has no inpaint.";
 
 /// A picture the edit made has no alpha; said when one was asked for.
 const EDIT_IS_OPAQUE: &str = "An edit cannot make transparent images, so the background is solid.";
@@ -377,6 +383,12 @@ pub fn capabilities_of(entry: &Entry) -> ImageCapabilities {
     }
 }
 
+/// `entry`'s workflows can extend a picture: one has an inpaint binding
+/// (`capabilities().inpaint`).
+pub fn inpaints(entry: &Entry) -> bool {
+    active_templates(entry).is_ok_and(|all| all.iter().any(Template::supports_inpaint))
+}
+
 /// Draw on `entry`'s ComfyUI server with its model family's workflow.
 #[cfg(test)]
 pub async fn draw_on(
@@ -416,7 +428,14 @@ pub async fn draw_drawn(
 
     let mut notes = Vec::new();
     let editing = !args.edit.is_empty();
-    let (template, transparent) = if editing {
+    let (template, transparent) = if args.inpaint.is_some() {
+        // Extending: the plain drawing workflow, from the canvas (`templateFor`).
+        let template = templates
+            .iter()
+            .find(|t| t.supports_inpaint())
+            .ok_or_else(|| Miss::pass(NO_INPAINT_WORKFLOW).of_kind(ImageErrorKind::Unconfigured))?;
+        (template, false)
+    } else if editing {
         if args.transparent {
             notes.push(EDIT_IS_OPAQUE.to_string());
         }
@@ -471,7 +490,7 @@ pub async fn draw_drawn(
         sampler: Some(&sampler),
         loras,
     };
-    let graph = build_graph_with(
+    let mut graph = build_graph_with(
         template,
         &draw,
         model,
@@ -480,6 +499,23 @@ pub async fn draw_drawn(
         choice,
     )
     .map_err(Miss::stop)?;
+    if let Some(inpaint) = &args.inpaint {
+        let picture = |bytes: &Vec<u8>| EditPicture {
+            name: "image.png".into(),
+            bytes: bytes.clone(),
+        };
+        let canvas = upload_as(
+            server,
+            &picture(&inpaint.canvas),
+            "haruspex-inpaint",
+            cancel,
+        )
+        .await?;
+        let mask = upload_as(server, &picture(&inpaint.mask), "haruspex-mask", cancel).await?;
+        template
+            .apply_inpaint(&mut graph, (&canvas, &mask), (args.width, args.height))
+            .map_err(Miss::stop)?;
+    }
     // ComfyUI is asked half as often as a toolchest job: a picture there
     // takes longer, and the window polls it every 2 s.
     let bytes = run(

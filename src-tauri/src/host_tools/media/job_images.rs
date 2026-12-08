@@ -188,6 +188,8 @@ pub struct Need {
     pub loras: usize,
     pub transparent: bool,
     pub seamless: bool,
+    /// Grow a picture past its edges (`op: 'extend'`).
+    pub extend: bool,
 }
 
 impl Need {
@@ -197,6 +199,7 @@ impl Need {
             loras: args.loras.len(),
             transparent: args.transparent,
             seamless: args.seamless,
+            extend: args.inpaint.is_some(),
         }
     }
 
@@ -210,7 +213,7 @@ impl Need {
 
     /// Asks more than drawing: a probe must say the model can.
     fn asks_more(&self) -> bool {
-        self.pictures > 0 || self.loras > 0
+        self.pictures > 0 || self.loras > 0 || self.extend
     }
 }
 
@@ -234,6 +237,9 @@ fn meets_wants(caps: &ImageCapabilities, need: &Need) -> bool {
 /// "can't edit pictures": what a model with `caps` lacks for `need`
 /// (`cannot`).
 fn cannot(need: &Need, caps: &ImageCapabilities) -> String {
+    if need.extend {
+        return "can't grow a picture past its edges".to_string();
+    }
     if need.pictures > 0 {
         return if caps.edit && need.pictures > 1 {
             format!("can't combine {} pictures in one edit", need.pictures)
@@ -251,8 +257,14 @@ fn cannot(need: &Need, caps: &ImageCapabilities) -> String {
 /// What the window says when no image model can edit (`NO_EDIT_SENTENCE`).
 pub const NO_EDIT: &str = "The image generation in Settings → Image generation can't edit pictures. Qwen-Image 2.1 can, on the bundled engine or Lemonade (Settings → Image generation → Add editing) or ComfyUI 0.39 or later, and so can FLUX.2 klein 4B (on ComfyUI or llama-toolchest) and Qwen-Image-Edit-2511 (on ComfyUI).";
 
+/// What the window says when no image model can extend (`NO_EXTEND_SENTENCE`).
+pub const NO_EXTEND: &str = "The image generation in Settings → Image generation can't grow a picture past its edges. The bundled engine and ComfyUI can, with any of their models.";
+
 /// Why no model with these capabilities can do `need` (`noneCanSay`).
 fn none_can_say<'a>(need: &Need, all: impl IntoIterator<Item = &'a ImageCapabilities>) -> String {
+    if need.extend {
+        return NO_EXTEND.to_string();
+    }
     if need.pictures == 0 {
         return NONE_CAN_DRAW.to_string();
     }
@@ -279,6 +291,12 @@ pub fn capable_entries<'a>(on: &'a [Entry], request: &ImageRequest) -> Vec<&'a E
 
 /// [`capable_entries`] for a need.
 pub fn capable_for<'a>(on: &'a [Entry], need: &Need) -> Vec<&'a Entry> {
+    if need.extend {
+        // Those known to extend, then those no probe has answered for.
+        let mut order: Vec<&Entry> = on.iter().filter(|e| e.inpaint == Some(true)).collect();
+        order.extend(on.iter().filter(|e| e.inpaint.is_none()));
+        return order;
+    }
     let known: Vec<&Entry> = on
         .iter()
         .filter(|e| e.caps.as_ref().is_some_and(|c| meets_need(c, need)))
@@ -307,6 +325,8 @@ fn args_of(request: &ImageRequest) -> ImageArgs {
         loras: request.loras.clone(),
         seamless: request.seamless,
         edit: request.edit.clone(),
+        mask: None,
+        inpaint: None,
     }
 }
 
@@ -339,7 +359,12 @@ async fn unable(entry: &Entry, need: &Need, env: &Env) -> Option<(String, ImageC
         Some(caps) => caps.clone(),
         None => live_capabilities(entry, env).await,
     };
-    (!meets_need(&caps, need)).then(|| (format!("{} {}.", entry.name, cannot(need, &caps)), caps))
+    let can = if need.extend {
+        entry.inpaint.unwrap_or_else(|| inpaints(entry))
+    } else {
+        meets_need(&caps, need)
+    };
+    (!can).then(|| (format!("{} {}.", entry.name, cannot(need, &caps)), caps))
 }
 
 /// Make `args` on the model it names, or on the first in `all` that can and
@@ -461,6 +486,17 @@ pub fn can_edit(all: &[Entry]) -> bool {
         .cloned()
         .collect();
     !capable_for(&on, &Need::edit(1)).is_empty()
+}
+
+/// What `entry`'s backend says about extending (`capabilities().inpaint`):
+/// the bundled engine with any model it knows, and ComfyUI with a workflow
+/// that has an inpaint binding.
+fn inpaints(entry: &Entry) -> bool {
+    match entry.backend.as_str() {
+        super::image_local::LOCAL => super::image_local::inpaints(entry),
+        super::image_comfy::COMFYUI => super::image_comfy::inpaints(entry),
+        _ => false,
+    }
 }
 
 /// A drawn picture as the core reads it: PNG bytes, with the size from
@@ -1023,5 +1059,42 @@ mod tests {
             as_png(b"nope".to_vec()).unwrap_err().kind,
             ImageErrorKind::Rejected
         );
+    }
+
+    #[test]
+    fn an_extend_goes_to_the_models_that_grow_pictures() {
+        let with = |name: &str, backend: &str, inpaint: Option<bool>| Entry {
+            inpaint,
+            ..entry(name, backend, "ming")
+        };
+        let on = [
+            with("Unprobed", "comfyui", None),
+            with("No", "llama-toolchest", Some(false)),
+            with("Yes", "local", Some(true)),
+        ];
+        let need = Need {
+            extend: true,
+            ..Need::default()
+        };
+        let names: Vec<&str> = capable_for(&on, &need)
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        assert_eq!(names, ["Yes", "Unprobed"]);
+        assert_eq!(none_can_say(&need, []), NO_EXTEND);
+        assert_eq!(
+            cannot(&need, &ImageCapabilities::default()),
+            "can't grow a picture past its edges"
+        );
+        // The bundled engine extends with a model it knows; ComfyUI with a
+        // bundled workflow; a server that only edits does not.
+        assert!(inpaints(&entry("L", "local", "ming")));
+        assert!(!inpaints(&entry("L", "local", "something")));
+        assert!(inpaints(&entry(
+            "C",
+            "comfyui",
+            "flux-2-klein-4b.safetensors"
+        )));
+        assert!(!inpaints(&entry("T", "llama-toolchest", "flux")));
     }
 }
