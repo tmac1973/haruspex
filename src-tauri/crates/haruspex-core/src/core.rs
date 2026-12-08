@@ -384,8 +384,12 @@ impl HaruspexCore {
                     .as_ref()
                     .is_some_and(|defs| defs.iter().any(|d| d.function.name == name))
         };
+        // A Code session that chose its own helpers has those.
+        let chosen = (config.profile == crate::tools::ToolModeProfile::Code)
+            .then(|| crate::tools::settings_gates::session_helpers(&self.db, &config.session_id))
+            .flatten();
         off.extend(
-            code_helpers_switched_off(&self.db, named)
+            code_helpers_switched_off(&self.db, chosen.as_deref(), named)
                 .into_iter()
                 .map(String::from),
         );
