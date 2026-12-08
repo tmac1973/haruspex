@@ -95,6 +95,8 @@ pub struct Target {
 /// One upscaler in Settings → Image generation → Upscalers (`imageUpscalers`).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Upscaler {
+    /// Its id in the list.
+    pub id: String,
     pub name: String,
     pub url: String,
     pub key_id: String,
@@ -124,6 +126,7 @@ pub fn read_upscalers(saved: Option<&Value>) -> Vec<Upscaler> {
         .into_iter()
         .flatten()
         .map(|entry| Upscaler {
+            id: text(entry, "id"),
             name: text(entry, "name"),
             url: text(entry, "url"),
             key_id: text(entry, "keyId"),
@@ -136,7 +139,12 @@ pub fn read_upscalers(saved: Option<&Value>) -> Vec<Upscaler> {
 
 /// The upscalers that are on, with their API keys read.
 async fn upscalers_with_keys(db: &Database) -> Vec<Upscaler> {
-    let mut on: Vec<Upscaler> = read_upscalers(setting(db, "imageUpscalers").as_ref())
+    upscalers_on(db, "imageUpscalers").await
+}
+
+/// The upscalers in the `key` list that are on, with their API keys read.
+pub(super) async fn upscalers_on(db: &Database, key: &str) -> Vec<Upscaler> {
+    let mut on: Vec<Upscaler> = read_upscalers(setting(db, key).as_ref())
         .into_iter()
         .filter(|u| !u.disabled)
         .collect();
