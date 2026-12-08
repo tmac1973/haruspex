@@ -184,6 +184,14 @@ pub struct SubtaskCard {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub apply: Option<SubtaskApplyCard>,
+    /// It runs on after the turn that started it.
+    #[serde(default)]
+    pub background: bool,
+    /// A background subtask's result once it has ended, for the notification
+    /// turn that hands it to the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notice: Option<String>,
 }
 
 /// What became of a writing subtask's changes.

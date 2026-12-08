@@ -57,6 +57,8 @@ export interface SubtaskState {
 	costUsd?: number;
 	/** A writing subtask's changes, once it has ended. */
 	apply?: SubtaskApplyState;
+	/** It runs on after the turn that started it. */
+	background?: boolean;
 }
 
 /** What separates a subtask's session id from its parent's (core's `SUBTASK_SESSION_MARK`). */
@@ -112,7 +114,8 @@ export function withCard(prev: SubtaskState | undefined, card: SubtaskCard): Sub
 		endedAt: card.endedAt,
 		...(prev?.tokens !== undefined ? { tokens: prev.tokens } : {}),
 		...(prev?.costUsd !== undefined ? { costUsd: prev.costUsd } : {}),
-		...(applyOf(card) ? { apply: applyOf(card) } : {})
+		...(applyOf(card) ? { apply: applyOf(card) } : {}),
+		...(card.background ? { background: true } : {})
 	};
 }
 

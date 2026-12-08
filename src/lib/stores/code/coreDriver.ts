@@ -38,7 +38,7 @@ import {
 	type CoreTurnEnding
 } from '#lib/stores/code/coreOutcome.ts';
 import { roundPlacer } from '#lib/stores/code/coreRounds.ts';
-import { addSubtaskCost, applySubtaskEvent } from '#lib/stores/code/coreSubtasks.ts';
+import { addSubtaskCost, applySessionSubtaskEvent } from '#lib/stores/code/coreSubtasks.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
 import { compactBeforeCoreTurn, type CompactionHooks } from '#lib/stores/code/coreCompaction.ts';
 import { BG_TOOLS, imagesOf, type CodeSessionHost } from '#lib/stores/code/types.ts';
@@ -51,23 +51,47 @@ import { sleep } from '#lib/utils/async.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
 /**
- * Keep the session's subtask cards in step with core while a turn runs: each
- * card's head, its own steps, and its model calls in the session's totals.
+ * Keep a session's subtask cards in step with core for as long as it is
+ * open here: each card's head, its own steps, and its model calls in the
+ * session's totals. A background subtask outlives its turn, so its card may
+ * be on a saved message; its result waits in `subtaskNotices` for a turn.
  */
-function followSubtasks(host: CodeSessionHost): () => void {
+export function followSessionSubtasks(host: CodeSessionHost): () => void {
 	return registerCoreEventListener((event) => {
-		const effect = applySubtaskEvent(host.searchSteps, host.id, event);
+		const effect = applySessionSubtaskEvent(host, host.id, event);
 		if (!effect) return;
-		host.searchSteps = effect.steps;
-		if (!effect.usage || !effect.session) return;
-		// Priced as the session prices it, so the card and the header agree.
-		const before = host.totals.costUsd;
-		host.countCall(effect.usage, true);
-		const after = host.totals.costUsd;
-		if (after !== null) {
-			host.searchSteps = addSubtaskCost(host.searchSteps, effect.session, after - (before ?? 0));
+		if (effect.searchSteps) host.searchSteps = effect.searchSteps;
+		if (effect.messageSteps) host.messageSteps = effect.messageSteps;
+		if (effect.usage && effect.session) {
+			// Priced as the session prices it, so the card and the header agree.
+			const before = host.totals.costUsd;
+			host.countCall(effect.usage, true);
+			const after = host.totals.costUsd;
+			if (after !== null) addCost(host, effect.session, after - (before ?? 0));
+		}
+		// A saved message changed: keep it, as a turn's end would.
+		if (effect.messageSteps && !host.busy) void host.persist().catch(() => {});
+		if (effect.notice) {
+			host.subtaskNotices.push(effect.notice);
+			void host.flushWatchNotifications();
 		}
 	});
+}
+
+/** `usd` more on the card of the subtask running as `session`, wherever it is. */
+function addCost(host: CodeSessionHost, session: string, usd: number): void {
+	const live = addSubtaskCost(host.searchSteps, session, usd);
+	if (live !== host.searchSteps) {
+		host.searchSteps = live;
+		return;
+	}
+	for (const [key, steps] of Object.entries(host.messageSteps)) {
+		const saved = addSubtaskCost(steps, session, usd);
+		if (saved !== steps) {
+			host.messageSteps = { ...host.messageSteps, [key]: saved };
+			return;
+		}
+	}
 }
 
 /** The TOOLS lines of the session's helpers whose tools this turn is offered. */
@@ -305,7 +329,6 @@ export async function runLiveCoreCodeTurn(
 	const unregisterCheckpoint = registerSessionCheckpointHandler(host.id, (event, withdrawn) =>
 		host.checkpointGate.prompt(event, signal, withdrawn)
 	);
-	const unregisterSubtasks = followSubtasks(host);
 	const steps = stepSync(host, hooks, tracking);
 	const rounds = roundPlacer(host);
 	let turnId: string | null = null;
@@ -340,7 +363,6 @@ export async function runLiveCoreCodeTurn(
 		ending = signal.aborted ? { how: 'aborted' } : { how: 'error', message: errMessage(e) };
 	} finally {
 		unregisterCheckpoint();
-		unregisterSubtasks();
 		hosted.end();
 	}
 	await steps.settled();

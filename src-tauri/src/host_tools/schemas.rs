@@ -365,6 +365,10 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
                     "label": {
                         "type": "string",
                         "description": "A few words naming the task, shown to the user."
+                    },
+                    "background": {
+                        "type": "boolean",
+                        "description": "Return at once and let it run on; you'll get a notification turn with its report when it finishes. For work you don't need before answering. Default false: wait for its report."
                     }
                 },
                 "required": ["task"]

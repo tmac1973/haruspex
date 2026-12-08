@@ -107,6 +107,8 @@ export interface CodeSessionHost {
 	mcpServers: string[] | null;
 	messages: ChatMessage[];
 	messageSteps: Record<number, SearchStep[]>;
+	/** Finished background subtasks' results, waiting for a notification turn. */
+	subtaskNotices: string[];
 	messageStats: Record<number, MessageStats>;
 	messageStops: Record<number, AgentStopReason>;
 	messageHistorySent: Record<number, string[]>;
