@@ -22,8 +22,8 @@ use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
 use haruspex_core::tools::{
-    ExternalToolDelegate, HeadlessInteractionDelegate, ModelImage, NativeTool, ToolDefinition,
-    ToolExecContext, ToolMeta, ToolOutput, ToolRegistry,
+    ExternalToolDelegate, HeadlessInteractionDelegate, ModelImage, NativeTool, StepTask,
+    ToolDefinition, ToolExecContext, ToolMeta, ToolOutput, ToolRegistry,
 };
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
@@ -170,6 +170,10 @@ impl ExternalToolDelegate for HostingDelegate {
                 label: "camera Porch".into(),
                 data_url: PICTURE.into(),
             }],
+            task: Some(Box::new(StepTask {
+                task_id: "video-1".into(),
+                label: "Making Porch".into(),
+            })),
             ..ToolOutput::ok("looked from the window")
         })
     }
@@ -262,6 +266,24 @@ async fn a_hosted_tool_replaces_the_registrys_and_runs_in_the_delegate() {
     assert_eq!(ran, [("look".to_string(), json!({ "at": "porch" }))]);
     assert_eq!(tool_result(&run.requests[1]), "looked from the window");
     assert_eq!(run.result.final_answer, "Seen.");
+}
+
+#[tokio::test]
+async fn a_task_the_call_started_is_kept_on_its_step_as_a_card() {
+    let run = run_turn(true, |_| {}).await;
+
+    let step = run
+        .result
+        .tool_steps
+        .iter()
+        .find(|s| s.tool_name == "look")
+        .unwrap();
+    let artifacts = serde_json::to_value(step.artifacts.as_ref().unwrap()).unwrap();
+    // The window's `{ kind: 'task' }` artifact, which `TaskCard` follows.
+    assert_eq!(
+        artifacts,
+        json!([{ "kind": "task", "taskId": "video-1", "label": "Making Porch" }])
+    );
 }
 
 #[tokio::test]

@@ -257,7 +257,12 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 				}))
 			: [];
 	const extArtifacts = !isRunning ? (takeExternalStepArtifacts(step.toolName) ?? []) : [];
-	const combined = [...extArtifacts, ...imageArtifacts];
+	// A task core started, whose card follows it: first, as a hosted tool's is.
+	const taskArtifacts =
+		!isRunning && step.task
+			? [{ kind: 'task' as const, taskId: step.task.taskId, label: step.task.label }]
+			: [];
+	const combined = [...taskArtifacts, ...extArtifacts, ...imageArtifacts];
 	const artifacts = combined.length > 0 ? combined : undefined;
 	const next: SearchStep = {
 		id: step.stepId,

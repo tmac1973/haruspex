@@ -466,15 +466,37 @@ impl AgentTurnConfig {
     }
 }
 
-/// Persisted visual artifact on a tool step (matches frontend `Artifact` image variant).
+/// Persisted artifact on a tool step (matches the frontend `Artifact`): a
+/// picture (`kind: "image"`, with `mime` and `dataUrl`), or a background task
+/// the step follows (`kind: "task"`, with `taskId` and `label`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedArtifact {
     pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mime: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data_url: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl PersistedArtifact {
+    /// The card for a background task a step started.
+    pub fn task(task: &crate::events::StepTask) -> Self {
+        Self {
+            kind: "task".into(),
+            mime: String::new(),
+            data_url: String::new(),
+            alt: None,
+            task_id: Some(task.task_id.clone()),
+            label: Some(task.label.clone()),
+        }
+    }
 }
 
 /// Persisted tool-execution step matching the frontend `SearchStep` schema.

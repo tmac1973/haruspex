@@ -12,7 +12,7 @@
 //! What differs, because nobody is there: the call waits for the clip and
 //! answers with it. There is no background task and no notice turn.
 
-use haruspex_core::job_video::{VideoError, VideoErrorKind, VideoUpdate};
+use haruspex_core::job_video::{VideoError, VideoErrorKind, VideoResult, VideoUpdate};
 use haruspex_core::tools::{ToolExecContext, ToolModeProfile, ToolOutput};
 use serde_json::{json, Value};
 
@@ -488,44 +488,117 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         scale: up.limits.scale,
         seed: parsed.seed,
     };
-    let quiet = |_: VideoUpdate| {};
-    let run = Run {
-        owner: &owner,
-        on: &quiet,
-        cancel: &ctx.cancel,
-        env: &env,
+    let served = served_by(&up.entry);
+    let server = server_of(&up.entry);
+    let name = up.entry.name.clone();
+    let background =
+        super::video_task::owner_key(&owner).zip(super::video_task::registry(&media.app));
+    let Some((key, tasks)) = background else {
+        // Nobody to tell how a background upscale ended: wait for it.
+        let quiet = |_: VideoUpdate| {};
+        let run = Run {
+            owner: &owner,
+            on: &quiet,
+            cancel: &ctx.cancel,
+            env: &env,
+        };
+        return match make(media, &server, &name, &request, target.as_ref(), run).await {
+            Ok((made, notes, saved)) => ToolOutput::ok(answer_with(
+                &made,
+                &served,
+                &title,
+                (saved.as_deref(), &notes),
+                Some((clip.width, clip.height)),
+            )),
+            Err(e) => failed(format!("Could not upscale it: {}", e.message)),
+        };
     };
-    let made = match upscale(&server_of(&up.entry), &request, run).await {
-        Ok(made) => made,
-        Err(e) if e.kind == VideoErrorKind::Cancelled => {
-            return failed(format!("Could not upscale it: {}", e.message))
+    let spec = json!({
+        "op": "upscale",
+        "request": {
+            "title": request.title,
+            "input": request.input,
+            "upscaler": request.upscaler,
+            "scale": request.scale,
+            "seed": request.seed,
+        },
+        "notes": [],
+        "conversationId": owner.conversation_id,
+        "codeSessionId": owner.code_session_id,
+        "entryId": up.entry.id,
+    });
+    let (size, scale, upscaler) = (
+        (clip.width, clip.height),
+        request.scale,
+        request.upscaler.clone(),
+    );
+    let media = media.clone();
+    let label = format!("Upscaling {title}");
+    let task = super::video_task::start(&tasks, &key, &label, spec, move |task| async move {
+        let listen = |update: VideoUpdate| task.listen(update);
+        let run = Run {
+            owner: &owner,
+            on: &listen,
+            cancel: &task.cancel,
+            env: &env,
+        };
+        let (made, notes, saved) =
+            make(&media, &server, &name, &request, target.as_ref(), run).await?;
+        Ok(super::video_task::ClipResult {
+            made: &made,
+            title: &request.title,
+            served_by: &served,
+            notes: &notes,
+            saved: saved.as_deref(),
+            upscaled_from: Some((request.input.width, request.input.height)),
         }
+        .to_json())
+    });
+    let text = super::video_task::upscale_started_text(&task.id, size, scale, &upscaler);
+    super::video_task::started_output(&task, text)
+}
+
+/// Make the clip larger on `server`, put its sound back under it and save
+/// it (`runVideoJob` for an upscale): the clip, what was said on the way,
+/// and how saving went. A failure is named after the upscaler.
+async fn make(
+    media: &HeadlessMedia,
+    server: &Server,
+    name: &str,
+    request: &UpscaleRequest,
+    target: Option<&super::SaveTarget>,
+    run: Run<'_>,
+) -> Result<(VideoResult, Vec<String>, Option<String>), VideoError> {
+    let made = match upscale(server, request, run).await {
+        Ok(made) => made,
+        Err(e) if e.kind == VideoErrorKind::Cancelled => return Err(e),
         Err(e) => {
-            return failed(format!(
-                "Could not upscale it: {}: {}",
-                up.entry.name, e.message
-            ))
+            return Err(VideoError {
+                message: format!("{name}: {}", e.message),
+                ..e
+            })
         }
     };
     let mut notes = Vec::new();
-    let made = if clip.has_audio {
-        let (with, note) = with_speech(made, (&clip.hash, "The sound"), &title, &env, &owner).await;
+    let made = if request.input.has_audio {
+        let (with, note) = with_speech(
+            made,
+            (&request.input.hash, "The sound"),
+            &request.title,
+            run.env,
+            run.owner,
+        )
+        .await;
         notes.extend(note);
         with
     } else {
         made
     };
-    let saved = match &target {
+    let saved = match target {
         Some(target) => Some(save_cached_audio(media, target, &made.hash).await),
         None => None,
     };
-    ToolOutput::ok(answer_with(
-        &made,
-        &served_by(&up.entry),
-        &title,
-        (saved.as_deref(), &notes),
-        Some((clip.width, clip.height)),
-    ))
+    Ok((made, notes, saved))
 }
 
 /// "llama-toolchest at compute:3000": the upscaler as a video model

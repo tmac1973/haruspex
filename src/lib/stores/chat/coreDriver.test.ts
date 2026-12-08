@@ -142,6 +142,21 @@ describe('applyCoreToolStep', () => {
 			unregisterTool(name);
 		}
 	});
+
+	it('shows the card of a task core started once the step is done', async () => {
+		const { applyCoreToolStep } = await import('#lib/stores/chat/coreDriver.ts');
+		const step = {
+			stepId: 'v',
+			toolName: 'generate_video',
+			status: 'running',
+			label: 'video: kite',
+			detail: null,
+			task: { taskId: 'video-1', label: 'Making Kite' }
+		};
+		expect(applyCoreToolStep([], step)[0].artifacts).toBeUndefined();
+		const done = applyCoreToolStep([], { ...step, status: 'done', detail: 'Started.' });
+		expect(done[0].artifacts).toEqual([{ kind: 'task', taskId: 'video-1', label: 'Making Kite' }]);
+	});
 });
 
 describe('a recall step while the answer streams', () => {

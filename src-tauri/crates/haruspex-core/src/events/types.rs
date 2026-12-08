@@ -46,6 +46,10 @@ pub enum CoreEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional = nullable, type = "unknown")]
         args: Option<Value>,
+        /// A background task the call started, which the step follows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        task: Option<StepTask>,
     },
     /// Loop recovery / self-check nudge notice.
     Nudge {
@@ -249,4 +253,13 @@ pub struct SequencedEvent {
     #[ts(type = "number")]
     pub seq: u64,
     pub event: CoreEvent,
+}
+
+/// A background task a step shows, by its id in the task registry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct StepTask {
+    pub task_id: String,
+    pub label: String,
 }

@@ -71,6 +71,10 @@ pub struct ToolOutput {
     /// it and puts the archive id in place of [`RECALL_ID_SLOT`] in `content`.
     #[serde(skip)]
     pub keep_whole: Option<Box<(String, String)>>,
+    /// A background task the call started, shown on its step as a card
+    /// that follows it (the window's `{ kind: 'task' }` artifact).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<Box<crate::events::StepTask>>,
 }
 
 /// Where a result that keeps its whole text names the id that reads it back.
@@ -102,6 +106,7 @@ impl ToolOutput {
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
             keep_whole: None,
+            task: None,
         }
     }
 
@@ -114,6 +119,7 @@ impl ToolOutput {
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
             keep_whole: None,
+            task: None,
         }
     }
 

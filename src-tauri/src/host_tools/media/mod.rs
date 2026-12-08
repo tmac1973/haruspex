@@ -41,6 +41,7 @@ pub mod speech;
 pub mod video;
 pub mod video_comfy;
 pub mod video_openrouter;
+pub mod video_task;
 pub mod video_toolchest;
 pub mod video_upscale;
 
@@ -60,6 +61,7 @@ use tauri::AppHandle;
 use crate::fs_tools::path::{refuse_if_exists, resolve_in_workdir, workdir_path_for_write};
 
 /// The generation tools the host runs when no window is there to.
+#[derive(Clone)]
 pub struct HeadlessMedia {
     app: AppHandle,
     db: Database,

@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use tokio::sync::broadcast;
 
-pub use types::{ChecklistEntry, CoreEvent, SequencedEvent, SubtaskApplyCard, SubtaskCard};
+pub use types::{
+    ChecklistEntry, CoreEvent, SequencedEvent, StepTask, SubtaskApplyCard, SubtaskCard,
+};
 
 /// Default bounded broadcast ring capacity.
 pub const DEFAULT_BUS_CAPACITY: usize = 2_048;

@@ -840,6 +840,7 @@ fn recall_step_event(
         detail: None,
         images: None,
         args: step.args,
+        task: None,
     }
 }
 
