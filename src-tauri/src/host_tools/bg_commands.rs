@@ -170,6 +170,7 @@ mod tests {
             .await
             .unwrap();
         let ctx = ToolExecContext {
+            descriptor: None,
             user_images: Vec::new(),
             session_id: "s1".into(),
             turn_id: "t1".into(),

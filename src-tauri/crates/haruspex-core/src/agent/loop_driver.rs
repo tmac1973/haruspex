@@ -254,6 +254,7 @@ pub async fn run_agent_loop(
     let mut ended_by_caller = false;
 
     let exec_ctx = ToolExecContext {
+        descriptor: Some(config.descriptor.clone()),
         user_images,
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),

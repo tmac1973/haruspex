@@ -502,6 +502,7 @@ mod tests {
 
     fn ctx() -> ToolExecContext {
         ToolExecContext {
+            descriptor: None,
             user_images: Vec::new(),
             session_id: "web-test".into(),
             turn_id: "t1".into(),

@@ -144,6 +144,7 @@ impl InteractionDelegate for User {
 
 fn ctx(user: Arc<User>, db: Option<Arc<Database>>, workdir: Option<&Path>) -> ToolExecContext {
     ToolExecContext {
+        descriptor: None,
         user_images: Vec::new(),
         session_id: "s".into(),
         turn_id: "t".into(),

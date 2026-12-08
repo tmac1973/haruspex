@@ -540,6 +540,7 @@ impl PipelineContext {
     /// itself rather than through a model turn.
     pub fn tool_exec_ctx(&self, step_tag: &str) -> ToolExecContext {
         ToolExecContext {
+            descriptor: Some(self.descriptor.clone()),
             user_images: Vec::new(),
             session_id: format!("job-{}-run-{}", self.job.id, self.run_id),
             turn_id: format!("job-{}-run-{}-{step_tag}", self.job.id, self.run_id),
@@ -637,29 +638,7 @@ pub fn sampling_policy(model_advanced: Option<&str>) -> SamplingSource {
     }
 }
 
-/// The response cap when no setting names one (`AGENT_LOOP_MAX_TOKENS`).
-const DEFAULT_RESPONSE_TOKENS: u32 = 8192;
-/// The most a large window lets a response grow to on its own.
-const RESPONSE_FLOOR_MAX: u32 = 32_768;
-
-/// The most a job turn's response may run to: Settings → Inference's cap, or
-/// an eighth of the model's window where that is more (up to
-/// [`RESPONSE_FLOOR_MAX`]), and never over half the window. Mirrors
-/// `resolveMaxResponseTokens` in `loop/context.ts` with
-/// `scaleResponseToContext`, which every job turn sets.
-pub fn job_response_cap(inference: Option<&Value>, context_size: u32) -> u32 {
-    let from_settings = inference
-        .and_then(|v| v.get("maxResponseTokens"))
-        .and_then(Value::as_u64)
-        .filter(|n| *n > 0)
-        .map(|n| n.min(u64::from(u32::MAX)) as u32)
-        .unwrap_or(DEFAULT_RESPONSE_TOKENS);
-    if context_size == 0 {
-        return from_settings;
-    }
-    let floor = RESPONSE_FLOOR_MAX.min(context_size / 8);
-    from_settings.max(floor).min(context_size / 2)
-}
+pub use crate::agent::response_room::scaled_response_cap as job_response_cap;
 
 /// What one turn spent, as a step's stored stats.
 pub fn step_stats_from_turn(res: &AgentTurnResult, total_ms: i64) -> StepStats {
