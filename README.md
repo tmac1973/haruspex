@@ -1,3 +1,5 @@
+<p align="center"><img src="src-tauri/icons/source/haruspex-icon.svg" alt="" width="128" height="128"></p>
+
 # Haruspex
 
 |                                                                                                                                                     |                                                                                                                                             |
@@ -382,7 +384,7 @@ The AUR job skips a release older than the newest published one, and the website
 
 ## Credits
 
-The Haruspex application icon comes from a photograph of the **Piacenza Bronze Liver** by **Lokilech**, from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Piacenza_Bronzeleber.jpg), used under the [Creative Commons Attribution-ShareAlike 3.0 Unported](https://creativecommons.org/licenses/by-sa/3.0/) licence. See [`NOTICE.md`](./NOTICE.md) for details.
+The Haruspex logo is the project's own artwork and shares the project's licence. Releases before 0.3.0 used an icon made from a photograph of the **Piacenza Bronze Liver** by **Lokilech** ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Piacenza_Bronzeleber.jpg), CC BY-SA 3.0). See [`NOTICE.md`](./NOTICE.md).
 
 ## License
 
