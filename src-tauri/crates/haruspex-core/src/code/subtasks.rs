@@ -317,6 +317,17 @@ pub struct SubtaskRun {
     pub stopped: bool,
 }
 
+/// The session a subtask's turn runs as: its own, named after its parent's.
+/// Under the parent's own id its events were the parent turn's: its text
+/// ran into the parent's, its steps listed as the parent's, and its end
+/// ended the parent's turn in the window.
+pub fn subtask_session_id(parent: &str) -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("{parent}{SUBTASK_SESSION_MARK}{}", &id[..12])
+}
+
+pub use crate::tools::settings_gates::{subtask_parent, SUBTASK_SESSION_MARK};
+
 /// Run one read subtask to its report.
 pub async fn run_read_subtask(
     core: &HaruspexCore,
@@ -453,7 +464,7 @@ pub async fn execute_delegate(
     };
     let run = run_read_subtask(
         core,
-        &ctx.session_id,
+        &subtask_session_id(&ctx.session_id),
         descriptor,
         workdir,
         &task,
@@ -544,6 +555,17 @@ mod tests {
         let label = subtask_label(&json!({ "task": long }));
         assert_eq!(label.chars().count(), 60);
         assert!(label.ends_with('…'));
+    }
+
+    #[test]
+    fn a_subtask_runs_as_a_session_of_its_own_named_after_its_parent() {
+        let a = subtask_session_id("code-1");
+        let b = subtask_session_id("code-1");
+        assert_ne!(a, "code-1");
+        assert_ne!(a, b);
+        assert!(a.starts_with("code-1#subtask-"));
+        assert_eq!(subtask_parent(&a), Some("code-1"));
+        assert_eq!(subtask_parent("code-1"), None);
     }
 
     #[test]

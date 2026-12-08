@@ -882,3 +882,61 @@ async fn a_read_subtask_cannot_write_is_told_to_report_and_its_report_is_cut() {
         .report
         .contains("[Report cut at 4,000 of 4,213 characters."));
 }
+
+#[tokio::test]
+async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
+    let (base_url, _) =
+        spawn_mock_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let mut rx = core.events.subscribe();
+    let ctx = haruspex_core::tools::ToolExecContext {
+        session_id: "code-1".into(),
+        turn_id: "code-turn-1".into(),
+        profile: haruspex_core::tools::ToolModeProfile::Code,
+        pty_session: None,
+        deep_research: false,
+        read_only: false,
+        workdir: Some(dir.path().to_path_buf()),
+        db: Some(db),
+        bus: core.events.clone(),
+        redactor: core.redactor.clone(),
+        screen: core.screen.clone(),
+        interaction: Arc::new(haruspex_core::tools::HeadlessInteractionDelegate),
+        external: None,
+        cancel: CancellationToken::new(),
+        user_images: Vec::new(),
+        descriptor: Some(mock_descriptor(base_url)),
+    };
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "find who opens the pool", "label": "Pool" }),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(
+        out.content,
+        "src/db.rs:42 opens the pool; nothing else does."
+    );
+
+    let mut completes = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::TurnComplete { session_id, .. } = ev.event {
+            completes.push(session_id);
+        }
+    }
+    assert_eq!(completes.len(), 1);
+    assert_ne!(
+        completes[0], "code-1",
+        "the subtask ended its parent's turn"
+    );
+    assert_eq!(
+        haruspex_core::code::subtasks::subtask_parent(&completes[0]),
+        Some("code-1")
+    );
+}
