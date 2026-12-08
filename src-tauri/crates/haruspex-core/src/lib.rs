@@ -44,6 +44,7 @@ pub mod secrets;
 pub mod services;
 pub mod settings;
 pub mod shell;
+pub mod subtask_worktree;
 pub mod sync_util;
 pub mod text_util;
 pub mod time_util;

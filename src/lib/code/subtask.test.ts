@@ -42,6 +42,21 @@ describe('withCard', () => {
 		expect('tokens' in withCard(undefined, card)).toBe(false);
 	});
 
+	it('takes a writer’s changes from core, and nothing it doesn’t know', () => {
+		const s = withCard(undefined, {
+			...card,
+			mode: 'write',
+			status: 'approval',
+			apply: { status: 'conflict', files: ['a.ts'], worktree: '/w' }
+		});
+		expect(s).toMatchObject({ mode: 'write', status: 'approval' });
+		expect(subtaskActive(s)).toBe(true);
+		expect(s.apply).toEqual({ status: 'conflict', files: ['a.ts'], worktree: '/w' });
+		expect(withCard(undefined, { ...card, apply: { status: 'odd', files: [] } }).apply).toBe(
+			undefined
+		);
+	});
+
 	it('reads an unknown status as running and an unknown mode as read', () => {
 		const s = withCard(undefined, { ...card, status: 'weird', mode: 'odd' });
 		expect(s.status).toBe('running');

@@ -554,8 +554,9 @@ impl CodeTurnService {
         // toward it for a message of several numbered asks.
         if !denied_tools.contains("delegate") && self.core.tools.has_tool("delegate") {
             system_prompt.push_str("\n\n");
-            system_prompt.push_str(crate::code::subtasks::SUBTASKS_PROMPT_SECTION);
-            if let Some(hint) = crate::code::subtasks::delegation_hint(&req.content) {
+            let write = crate::code::subtasks::offers_write(&self.core.db, req.read_only);
+            system_prompt.push_str(&crate::code::subtasks::subtasks_prompt_section(write));
+            if let Some(hint) = crate::code::subtasks::delegation_hint(&req.content, write) {
                 system_prompt.push_str("\n\n");
                 system_prompt.push_str(&hint);
             }

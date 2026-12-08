@@ -2,13 +2,14 @@
 	/**
 	 * A `delegate` call's subtask: its label, status and time, a stop button
 	 * while it runs, its tokens and cost, the child's own steps, its newest step
-	 * picture, and its report. Finished cards
+	 * picture, what became of a writer's changes, and its report. Finished cards
 	 * fold their steps away. `compact` (the web client) shows the head and the
 	 * report only.
 	 */
 	import type { Snippet } from 'svelte';
 	import { stepPicture, subtaskActive, type SubtaskState } from '#lib/code/subtask.ts';
 	import { formatCommandDuration } from '#lib/code/commandResult.ts';
+	import { copyText } from '#lib/utils/copyText.ts';
 	import { renderMarkdown } from '#lib/markdown.ts';
 	import { formatCost } from '#lib/code/usageTotals.ts';
 	import { formatTokens } from '#lib/utils/format.ts';
@@ -31,6 +32,7 @@
 	const STATUS: Record<SubtaskState['status'], string> = {
 		queued: 'waiting for a slot',
 		running: 'running',
+		approval: 'waiting for your approval',
 		done: 'done',
 		stopped: 'stopped',
 		failed: 'failed'
@@ -59,6 +61,37 @@
 
 	/** The newest step's picture. */
 	const picture = $derived(subtask.steps.map(stepPicture).findLast((src) => src !== null) ?? null);
+
+	/** One line on what became of a writing subtask's changes. */
+	const applyLine = $derived.by(() => {
+		const a = subtask.apply;
+		if (!a) return null;
+		const n = a.files.length;
+		const files = `${n} file${n === 1 ? '' : 's'}`;
+		switch (a.status) {
+			case 'none':
+				return 'Changed no files';
+			case 'applied':
+				return `Applied ${files}`;
+			case 'conflict':
+				return `Didn't apply: conflict in ${a.files.join(', ')}`;
+			case 'discarded':
+				return 'Not applied';
+			case 'kept':
+				return a.message ? `Not applied (${a.message})` : `Not applied; kept in ${a.worktree}`;
+		}
+	});
+
+	let copied = $state(false);
+	async function copyPath(path: string) {
+		try {
+			await copyText(path);
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			copied = false;
+		}
+	}
 
 	let stepsOpen = $state<boolean | null>(null);
 	/** Open while it runs, folded once it ends, unless the user chose. */
@@ -91,6 +124,29 @@
 	{/if}
 	{#if picture && !compact}
 		<img class="picture" src={picture} alt={subtask.label} data-testid="subtask-picture" />
+	{/if}
+	{#if applyLine}
+		<div class="apply {subtask.apply?.status}" data-testid="subtask-apply">
+			{#if subtask.apply?.status === 'applied' && subtask.apply.files.length && !compact}
+				<details>
+					<summary>{applyLine}</summary>
+					<ul>
+						{#each subtask.apply.files as file (file)}<li><code>{file}</code></li>{/each}
+					</ul>
+				</details>
+			{:else}
+				<span>{applyLine}</span>
+				{#if subtask.apply?.worktree && !compact}
+					<button
+						class="toggle copy"
+						title="Copy the path of its copy of the project"
+						onclick={() => void copyPath(subtask.apply?.worktree ?? '')}
+					>
+						{copied ? 'Copied' : 'Copy path'}
+					</button>
+				{/if}
+			{/if}
+		</div>
 	{/if}
 	{#if subtask.status === 'failed' && subtask.error}
 		<div class="error">{subtask.error}</div>
@@ -193,6 +249,36 @@
 		padding: 0 10px 4px 18px;
 		border-left: 2px solid var(--border);
 		margin: 0 10px 6px;
+	}
+
+	.apply {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 2px 10px 6px;
+		color: var(--text-secondary);
+	}
+
+	.apply.applied {
+		color: var(--success);
+	}
+
+	.apply.conflict {
+		color: var(--warning);
+	}
+
+	.apply ul {
+		margin: 4px 0 0;
+		padding-left: 1.4em;
+		color: var(--text-primary);
+	}
+
+	.apply summary {
+		cursor: pointer;
+	}
+
+	.toggle.copy {
+		margin: 0;
 	}
 
 	.error {

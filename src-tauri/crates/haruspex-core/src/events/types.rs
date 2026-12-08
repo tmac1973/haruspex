@@ -169,7 +169,8 @@ pub struct SubtaskCard {
     pub task: String,
     /// `read`, or `write` for one working in its own copy.
     pub mode: String,
-    /// `queued` (waiting for a slot), `running`, `done`, `stopped` or `failed`.
+    /// `queued` (waiting for a slot), `running`, `approval` (a command of
+    /// its waits for the user), `done`, `stopped` or `failed`.
     pub status: String,
     #[ts(optional = nullable)]
     pub report: Option<String>,
@@ -179,6 +180,30 @@ pub struct SubtaskCard {
     pub started_at: Option<i64>,
     #[ts(type = "number | null")]
     pub ended_at: Option<i64>,
+    /// What became of a writing subtask's changes, once it has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub apply: Option<SubtaskApplyCard>,
+}
+
+/// What became of a writing subtask's changes.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ts_rs::TS)]
+#[ts(export)]
+pub struct SubtaskApplyCard {
+    /// `none` (it changed nothing), `applied`, `conflict` (they clash with the
+    /// folder's; its copy is kept), `discarded` (it stopped or failed) or
+    /// `kept` (they couldn't be applied; its copy is kept).
+    pub status: String,
+    /// The files its changes touch, relative to the repository.
+    pub files: Vec<String>,
+    /// Its kept copy of the project, for a conflict or `kept`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree: Option<String>,
+    /// Git's account of a conflict, or why they weren't applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
 }
 
 /// One line of a running step's live checklist.

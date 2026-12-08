@@ -530,6 +530,9 @@ pub fn run() {
                 core_arc.set_job_worktree_host(std::sync::Arc::new(
                     code_tools::job_worktree::AppJobWorktreeHost,
                 ));
+                core_arc.set_subtask_worktree_host(std::sync::Arc::new(
+                    code_tools::subtask_git::AppSubtaskWorktreeHost,
+                ));
                 core_arc.set_notifier(std::sync::Arc::new(notifier::AppNotifier(
                     app.handle().clone(),
                 )));

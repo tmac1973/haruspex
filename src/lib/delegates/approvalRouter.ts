@@ -225,7 +225,7 @@ async function routeCommandApproval(
 		askCommandApproval({
 			command: str(payload, 'detail') || str(payload, 'title', 'Run command'),
 			reasons,
-			requester: requesterOf(sessionId),
+			requester: requesterOf(sessionId, payload),
 			sessionId,
 			signal
 		})
@@ -253,13 +253,18 @@ async function waitingOnUser<T>(sessionId: string | null, asking: Promise<T>): P
 
 /**
  * Who is asking, as the dialog names them: the Code session or Shell tab
- * whose turn this window started (`beginHostedTurn`). Core's request names
- * only the kind of thing it asks about, so a turn this window did not start
- * gets no name.
+ * whose turn this window started (`beginHostedTurn`), and the subtask when
+ * a writing subtask asks. Core's request names only the kind of thing it
+ * asks about, so a turn this window did not start gets no name.
  */
-function requesterOf(sessionId: string | null): string | null {
-	if (!sessionId) return null;
-	return hostedTurnContext(sessionId)?.requester?.() || null;
+export function requesterOf(
+	sessionId: string | null,
+	payload: Record<string, unknown> = {}
+): string | null {
+	const session = sessionId ? hostedTurnContext(sessionId)?.requester?.() || null : null;
+	// A writing subtask's command is asked as its parent's, naming it.
+	const subtask = str(record(payload.payload), 'subtask');
+	return subtask ? `${session ?? 'Code'} · subtask "${subtask}"` : session;
 }
 
 /** Why core is asking about a command (`payload.reasons`), as the approval dialog lists them. */

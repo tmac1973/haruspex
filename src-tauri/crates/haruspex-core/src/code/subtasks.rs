@@ -21,6 +21,10 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::{AgentTurnConfig, ChatMessage};
+use crate::code::subtask_write::{
+    apply_text, bring_back, git_folder, host_folder, leaves_files, worktree_refusal, ApplyTarget,
+    SubtaskWorktree, SubtaskWorktreeHost, WritingSubtask, NO_CHANGE_NUDGE,
+};
 use crate::code_writes::read_only_command::is_read_only_command;
 use crate::core::HaruspexCore;
 use crate::events::{CoreEvent, SubtaskCard};
@@ -143,10 +147,9 @@ pub fn refusal(args: &Value, ctx: &ToolExecContext) -> Option<String> {
     match args.get("mode").and_then(Value::as_str) {
         None | Some("read") => {}
         Some("write") => {
-            return Some(
-                "Writing subtasks are not available yet: use mode \"read\", or make the change yourself."
-                    .into(),
-            )
+            if let Some(why) = write_refusal(ctx) {
+                return Some(why.into());
+            }
         }
         Some(_) => return Some("mode must be \"read\" or \"write\".".into()),
     }
@@ -154,6 +157,33 @@ pub fn refusal(args: &Value, ctx: &ToolExecContext) -> Option<String> {
         return Some("Background subtasks are not available here; leave background off.".into());
     }
     None
+}
+
+/// Why mode write isn't on offer to this turn, or None when it is.
+fn write_refusal(ctx: &ToolExecContext) -> Option<&'static str> {
+    // A job's turns run as `job-<id>-run-<run>`.
+    if ctx.session_id.starts_with("job-") && ctx.session_id.contains("-run-") {
+        return Some(
+            "A job's subtasks only read: use mode \"read\", and make the change yourself.",
+        );
+    }
+    if ctx.read_only {
+        return Some("This session is read-only: use mode \"read\".");
+    }
+    let write = ctx
+        .db
+        .as_deref()
+        .and_then(|db| code_setting(db, "codeSubtasks"))
+        .is_some_and(|v| v.as_str() == Some("write"));
+    (!write).then_some(
+        "Write subtasks are off (Settings → Code → Subtasks): use mode \"read\", or make the change yourself.",
+    )
+}
+
+/// Whether this turn's `delegate` offers mode write (Settings → Code →
+/// Subtasks → Read and write, in a session that may write).
+pub fn offers_write(db: &crate::db::Database, read_only: bool) -> bool {
+    !read_only && code_setting(db, "codeSubtasks").is_some_and(|v| v.as_str() == Some("write"))
 }
 
 /// Counts the subtasks each turn started, for [`SUBTASKS_PER_TURN`]. Keeps
@@ -253,6 +283,26 @@ impl InteractionDelegate for ReadOnlySubtask {
 /// A read subtask's system prompt: the parent's task, its rules, a report at
 /// the end.
 pub fn read_subtask_prompt(root: &str, task: &str, timeout_secs: u64) -> String {
+    subtask_prompt(root, task, timeout_secs, None)
+}
+
+/// A subtask's system prompt. `write`: it writes in its own copy of the
+/// project, sharing these dependency folders with the original.
+pub fn subtask_prompt(
+    root: &str,
+    task: &str,
+    timeout_secs: u64,
+    write: Option<&[String]>,
+) -> String {
+    let rules = match write {
+        None => "You may read, not write: no file writes or edits. run_command runs only commands that read (ls, cat, grep, sed -n, git log, git diff…); anything else is refused, tests, builds and installs included. Name the ones worth running in the report instead.".to_string(),
+        Some(linked) => crate::code::subtask_write::write_rules(linked),
+    };
+    let verify = if write.is_some() {
+        "\n- After changing files, run the project's own build or tests for what you changed and fix what breaks. Nothing may keep running after you finish, so no background commands."
+    } else {
+        ""
+    };
     format!(
         "You are a subtask of Haruspex's coding agent, working in a project folder. Another agent handed you one task; do that task and nothing else. Nobody will answer questions: decide for yourself, and say in the report what you assumed.
 
@@ -261,10 +311,10 @@ YOUR TASK:
 
 SESSION:
 Project folder: {root}
-You may read, not write: no file writes or edits. run_command runs only commands that read (ls, cat, grep, sed -n, git log, git diff…); anything else is refused, tests, builds and installs included. Name the ones worth running in the report instead. Commands run one at a time in the project folder without a terminal, time out after {timeout_secs}s, and a `cd` does not carry over between calls. Paths for file tools are relative to the project folder.
+{rules} Commands run one at a time in the project folder without a terminal, time out after {timeout_secs}s, and a `cd` does not carry over between calls. Paths for file tools are relative to the project folder.
 
 HOW TO WORK:
-- Search first (code_grep, code_glob), then read only the slices you need (fs_read_text).
+- Search first (code_grep, code_glob), then read only the slices you need (fs_read_text).{verify}
 - Stop once the task is done; don't go beyond it.
 
 REPORT:
@@ -277,8 +327,26 @@ pub const SUBTASKS_PROMPT_SECTION: &str = "SUBTASKS:
 - delegate — hand a self-contained part of the request to a helper agent. It starts with an empty context in this folder and returns a short report (paths and line numbers, not file contents). It cannot see this conversation or ask the user anything.
 - mode read: it reads, searches and runs read-only commands. Use it for independent parts that need many files read: \"find every caller of X and how they handle errors\", \"work out how the tests mock Y\". Not for one file you could read yourself, or for work that depends on another part's answer.
 - When a request has several independent parts, delegate them in your FIRST response, before reading files yourself: the subtasks run at the same time and keep your own context small. Do the parts that depend on their answers after they report.
-- Write each task in full: what to find out, where to start, and what the report must contain.
+- Write each task in full: what to find out or change, where to start, and what the report must contain.
 - Several delegate calls in one response run at the same time where the server allows it; at most 8 per turn.";
+
+/// The section's line on mode write, for a turn that offers it.
+pub const SUBTASKS_WRITE_LINE: &str = "- mode write: it makes a change in its own copy of the project, made from this folder as it is now, and can build and test there. When it finishes, its changes are applied to this folder for you; the result lists the files, or the conflict and the patch if they clash with changes made meanwhile. Give writers changes that touch different files from each other and from what you are editing, and check the applied files afterwards.";
+
+/// The Code prompt's section on `delegate`, with mode write when offered.
+pub fn subtasks_prompt_section(write: bool) -> String {
+    if !write {
+        return SUBTASKS_PROMPT_SECTION.to_string();
+    }
+    // After the line on mode read.
+    let mut lines: Vec<&str> = SUBTASKS_PROMPT_SECTION.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.starts_with("- mode read"))
+        .map_or(lines.len(), |i| i + 1);
+    lines.insert(at, SUBTASKS_WRITE_LINE);
+    lines.join("\n")
+}
 
 /// The fewest numbered asks in one message that earn a hint to delegate.
 pub const DELEGATION_HINT_MIN_ASKS: usize = 3;
@@ -286,7 +354,7 @@ pub const DELEGATION_HINT_MIN_ASKS: usize = 3;
 /// A note for a turn whose message lists several numbered asks ("1." or
 /// "2)" at the start of a line), pointing at `delegate`: models that ignore
 /// the SUBTASKS section follow a note about the message itself.
-pub fn delegation_hint(text: &str) -> Option<String> {
+pub fn delegation_hint(text: &str, write: bool) -> Option<String> {
     let asks = text
         .lines()
         .filter(|line| {
@@ -301,9 +369,14 @@ pub fn delegation_hint(text: &str) -> Option<String> {
                 && rest.any(|c| !c.is_whitespace())
         })
         .count();
+    let write = if write {
+        " Changes that touch different files can go to writing subtasks (mode write)."
+    } else {
+        ""
+    };
     (asks >= DELEGATION_HINT_MIN_ASKS).then(|| {
         format!(
-            "This message lists {asks} separate asks. Where they are independent of each other, hand each to a subtask with delegate in one response, so they run at the same time, instead of working through them yourself one after another."
+            "This message lists {asks} separate asks. Where they are independent of each other, hand each to a subtask with delegate in one response, so they run at the same time, instead of working through them yourself one after another.{write}"
         )
     })
 }
@@ -338,6 +411,42 @@ pub async fn run_read_subtask(
     task: &str,
     cancel: CancellationToken,
 ) -> Result<SubtaskRun, String> {
+    run_subtask_child(core, session_id, descriptor, workdir, task, cancel, None).await
+}
+
+/// What a writing subtask's child needs beyond a reader's.
+pub struct WriteChild<'a> {
+    /// The dependency folders its copy shares with the original.
+    pub linked: Vec<String>,
+    /// Its commands' approvals: the parent's user's (`WritingSubtask`).
+    pub interaction: Arc<dyn InteractionDelegate>,
+    /// Its copy, to see whether it changed anything.
+    pub host: &'a dyn SubtaskWorktreeHost,
+    pub worktree: &'a SubtaskWorktree,
+    pub wsl: Option<&'a str>,
+}
+
+impl WriteChild<'_> {
+    /// Whether it has changed a file yet; yes when that can't be told.
+    async fn changed(&self) -> bool {
+        self.host
+            .diff(&self.worktree.path, &self.worktree.base, self.wsl)
+            .await
+            .map_or(true, |p| !p.patch.trim().is_empty())
+    }
+}
+
+/// Run one subtask in `workdir` to its report: a reader, or with `write` a
+/// writer in its own copy.
+pub async fn run_subtask_child(
+    core: &HaruspexCore,
+    session_id: &str,
+    descriptor: BackendDescriptor,
+    workdir: PathBuf,
+    task: &str,
+    cancel: CancellationToken,
+    write: Option<WriteChild<'_>>,
+) -> Result<SubtaskRun, String> {
     let turn_id = format!("subtask-{}", uuid::Uuid::new_v4());
     let rounds = subtask_max_rounds(&core.db);
     let timeout = code_setting(&core.db, "codeRunCommandTimeoutSecs")
@@ -346,34 +455,48 @@ pub async fn run_read_subtask(
     let context_size = descriptor.context_size;
     let mut cfg = AgentTurnConfig::new(session_id, turn_id, descriptor);
     cfg.profile = ToolModeProfile::Code;
-    cfg.read_only = true;
+    cfg.read_only = write.is_none();
     cfg.workdir = Some(workdir.clone());
     cfg.max_iterations = Some(rounds);
     // Its report comes after many files are read, often with reasoning
-    // first: the global response cap (8K by default) cut it off.
+    // first: the global response cap (8K by default) cut it off. A writer
+    // also writes whole modules in one call.
     let inference = get_section_value(&core.db, crate::settings::SettingsSection::Inference)
         .ok()
         .flatten();
     cfg.max_response_tokens =
         crate::agent::response_room::scaled_response_cap(inference.as_ref(), context_size);
-    for tool in [
-        "fs_write_text",
-        "fs_edit_text",
-        "fs_delete",
-        "delegate",
-        "delegate_3d",
-    ] {
-        cfg.denied_tools.insert(tool.into());
+    let denied: &[&str] = if write.is_some() {
+        &["delegate", "delegate_3d"]
+    } else {
+        &[
+            "fs_write_text",
+            "fs_edit_text",
+            "fs_delete",
+            "delegate",
+            "delegate_3d",
+        ]
+    };
+    for tool in denied {
+        cfg.denied_tools.insert((*tool).into());
     }
     // Nobody is at a sub-agent to approve a call: no MCP tools.
     cfg.mcp_allowlist = Some(Default::default());
 
-    let system = read_subtask_prompt(&workdir.to_string_lossy(), task, timeout);
+    let system = subtask_prompt(
+        &workdir.to_string_lossy(),
+        task,
+        timeout,
+        write.as_ref().map(|w| w.linked.as_slice()),
+    );
     let messages = vec![
         ChatMessage::system(system),
         ChatMessage::user(task.to_string()),
     ];
-    let interaction: Arc<dyn InteractionDelegate> = Arc::new(ReadOnlySubtask);
+    let interaction: Arc<dyn InteractionDelegate> = match &write {
+        Some(w) => w.interaction.clone(),
+        None => Arc::new(ReadOnlySubtask),
+    };
     let first = core
         .run_agent_turn(
             cfg.clone(),
@@ -387,8 +510,18 @@ pub async fn run_read_subtask(
         return Ok(stopped(first.ok().map(|r| r.final_answer)));
     }
     let first = first.map_err(|e| e.to_string())?;
-    // One more go for a subtask that ended with no report.
-    let done = match stopped_short(&first.final_answer) {
+    // One more go for a subtask that ended before finishing: a writer that
+    // changed nothing (unless its task said to), or any with no report.
+    let unchanged = match &write {
+        Some(w) if !leaves_files(task) => !w.changed().await,
+        _ => false,
+    };
+    let nudge = if unchanged {
+        Some(NO_CHANGE_NUDGE)
+    } else {
+        stopped_short(&first.final_answer)
+    };
+    let done = match nudge {
         None => first,
         Some(nudge) => {
             let mut messages = first.messages;
@@ -425,8 +558,64 @@ fn stopped(said: Option<String>) -> SubtaskRun {
     }
 }
 
-/// The `delegate` tool: a read subtask on the turn's own model, as the tool
-/// result its parent reads.
+/// A subtask's card, published to its parent's session as it changes.
+struct CardPublisher {
+    bus: crate::events::EventBus,
+    session_id: String,
+    turn_id: String,
+    card: Mutex<SubtaskCard>,
+}
+
+impl CardPublisher {
+    fn update(&self, change: impl FnOnce(&mut SubtaskCard)) {
+        let card = {
+            let mut card = self.card.lock_or_recover();
+            change(&mut card);
+            card.clone()
+        };
+        self.bus.publish(CoreEvent::SubtaskUpdate {
+            session_id: self.session_id.clone(),
+            turn_id: self.turn_id.clone(),
+            step_id: card.id.clone(),
+            subtask: card,
+        });
+    }
+}
+
+/// A writer's copy of the folder, made before it starts.
+struct WriterCopy {
+    host: Arc<dyn SubtaskWorktreeHost>,
+    worktree: SubtaskWorktree,
+    wsl: Option<String>,
+    /// The session's folder, as git names it.
+    folder: String,
+}
+
+/// A copy of the session's folder for a writer, or what to tell the parent.
+async fn writer_copy(
+    core: &HaruspexCore,
+    ctx: &ToolExecContext,
+    workdir: &std::path::Path,
+) -> Result<WriterCopy, String> {
+    let Some(host) = core.subtask_worktree_host() else {
+        return Err("Write subtasks are not available here: use mode \"read\", or make the change yourself.".into());
+    };
+    let (wsl, folder) = git_folder(workdir);
+    let worktree = host
+        .create(&folder, &ctx.session_id, wsl.as_deref())
+        .await
+        .map_err(|e| worktree_refusal(&e))?;
+    Ok(WriterCopy {
+        host,
+        worktree,
+        wsl,
+        folder,
+    })
+}
+
+/// The `delegate` tool: a subtask on the turn's own model, reading the
+/// session's folder or writing in its own copy, as the tool result its
+/// parent reads.
 pub async fn execute_delegate(
     core: &HaruspexCore,
     args: &Value,
@@ -435,7 +624,25 @@ pub async fn execute_delegate(
     if let Some(why) = refusal(args, ctx) {
         return ToolOutput::err(format!("Error: {why}"));
     }
+    let Some(workdir) = ctx.workdir.clone() else {
+        return ToolOutput::err("Error: No project folder set.");
+    };
+    let write = args.get("mode").and_then(Value::as_str) == Some("write");
+    let copy = if write {
+        match writer_copy(core, ctx, &workdir).await {
+            Ok(copy) => Some(copy),
+            Err(why) => return ToolOutput::err(format!("Error: {why}")),
+        }
+    } else {
+        None
+    };
     if !turn_counts().lock_or_recover().take(&ctx.turn_id) {
+        if let Some(copy) = &copy {
+            let _ = copy
+                .host
+                .discard(&copy.worktree.path, copy.wsl.as_deref())
+                .await;
+        }
         return ToolOutput::err(format!(
             "Error: This turn has already started {SUBTASKS_PER_TURN} subtasks, the most it may. Do the rest yourself."
         ));
@@ -450,32 +657,27 @@ pub async fn execute_delegate(
     let descriptor = ctx.descriptor.clone().unwrap_or_else(|| {
         crate::inference::resolve_descriptor_from_db(&core.db, core.secrets.as_ref())
     });
-    let Some(workdir) = ctx.workdir.clone() else {
-        return ToolOutput::err("Error: No project folder set.");
-    };
     let session = subtask_session_id(&ctx.session_id);
     let id = crate::agent::iteration::current_tool_call_id().unwrap_or_else(|| session.clone());
-    let mut card = SubtaskCard {
-        id: id.clone(),
-        session: session.clone(),
-        label: label.clone(),
-        task: task.clone(),
-        mode: "read".into(),
-        status: "queued".into(),
-        report: None,
-        error: None,
-        started_at: None,
-        ended_at: None,
-    };
-    let publish = |card: &SubtaskCard| {
-        ctx.bus.publish(CoreEvent::SubtaskUpdate {
-            session_id: ctx.session_id.clone(),
-            turn_id: ctx.turn_id.clone(),
-            step_id: id.clone(),
-            subtask: card.clone(),
-        });
-    };
-    publish(&card);
+    let card = Arc::new(CardPublisher {
+        bus: ctx.bus.clone(),
+        session_id: ctx.session_id.clone(),
+        turn_id: ctx.turn_id.clone(),
+        card: Mutex::new(SubtaskCard {
+            id: id.clone(),
+            session: session.clone(),
+            label: label.clone(),
+            task: task.clone(),
+            mode: if write { "write" } else { "read" }.into(),
+            status: "queued".into(),
+            report: None,
+            error: None,
+            started_at: None,
+            ended_at: None,
+            apply: None,
+        }),
+    });
+    card.update(|_| {});
     // Its own stop, which the turn's Stop also pulls (`cancel_subtask`).
     let stop = ctx.cancel.child_token();
     let _running = Running::register(&id, stop.clone());
@@ -486,30 +688,88 @@ pub async fn execute_delegate(
             Err(_) => return ToolOutput::err("Error: the subtask could not start."),
         },
         () = stop.cancelled() => {
-            card.status = "stopped".into();
-            card.ended_at = Some(crate::time_util::now_ms());
-            publish(&card);
+            if let Some(copy) = &copy {
+                let _ = copy.host.discard(&copy.worktree.path, copy.wsl.as_deref()).await;
+            }
+            card.update(|c| {
+                c.status = "stopped".into();
+                c.ended_at = Some(crate::time_util::now_ms());
+            });
             return ToolOutput::err(format!("Subtask \"{label}\" was stopped before it started."));
         }
     };
-    card.status = "running".into();
-    card.started_at = Some(crate::time_util::now_ms());
-    publish(&card);
-    let run = run_read_subtask(core, &session, descriptor, workdir, &task, stop).await;
-    card.ended_at = Some(crate::time_util::now_ms());
-    let out = match run {
+    card.update(|c| {
+        c.status = "running".into();
+        c.started_at = Some(crate::time_util::now_ms());
+    });
+    let child = copy.as_ref().map(|copy| {
+        let waiting_card = card.clone();
+        WriteChild {
+            linked: copy.worktree.linked.clone(),
+            interaction: Arc::new(WritingSubtask {
+                parent: ctx.interaction.clone(),
+                parent_session: ctx.session_id.clone(),
+                label: label.clone(),
+                waiting: Arc::new(move |waiting| {
+                    waiting_card.update(|c| {
+                        c.status = if waiting { "approval" } else { "running" }.into();
+                    });
+                }),
+            }),
+            host: copy.host.as_ref(),
+            worktree: &copy.worktree,
+            wsl: copy.wsl.as_deref(),
+        }
+    });
+    let child_dir = match &copy {
+        Some(copy) => host_folder(&copy.worktree.root, copy.wsl.as_deref()),
+        None => workdir,
+    };
+    let run = run_subtask_child(
+        core,
+        &session,
+        descriptor,
+        child_dir,
+        &task,
+        stop.clone(),
+        child,
+    )
+    .await;
+    let finished = matches!(&run, Ok(run) if !run.stopped);
+    let changes = match &copy {
+        Some(copy) => {
+            let target = ApplyTarget {
+                host: copy.host.as_ref(),
+                session_id: &ctx.session_id,
+                folder: &copy.folder,
+                wsl: copy.wsl.as_deref(),
+                guard: crate::agent::iteration::current_write_guard(),
+                stop: stop.clone(),
+            };
+            let back = bring_back(&target, &copy.worktree, finished).await;
+            let text = apply_text(&back);
+            card.update(|c| c.apply = Some(back.card));
+            text
+        }
+        None => String::new(),
+    };
+    let ended = crate::time_util::now_ms();
+    match run {
         Ok(run) => {
-            card.status = if run.stopped { "stopped" } else { "done" }.into();
-            card.report = (!run.report.is_empty()).then(|| run.report.clone());
+            card.update(|c| {
+                c.ended_at = Some(ended);
+                c.status = if run.stopped { "stopped" } else { "done" }.into();
+                c.report = (!run.report.is_empty()).then(|| run.report.clone());
+            });
             let mut out = if run.stopped {
                 let said = if run.report.is_empty() {
                     String::new()
                 } else {
                     format!(" What it had written:\n\n{}", run.report)
                 };
-                ToolOutput::err(format!("Subtask \"{label}\" was stopped.{said}"))
+                ToolOutput::err(format!("Subtask \"{label}\" was stopped.{said}{changes}"))
             } else {
-                ToolOutput::ok(run.report)
+                ToolOutput::ok(format!("{}{changes}", run.report))
             };
             if let Some(whole) = run.whole {
                 out.keep_whole = Some(Box::new((format!("delegate({label})"), whole)));
@@ -517,13 +777,14 @@ pub async fn execute_delegate(
             out
         }
         Err(e) => {
-            card.status = "failed".into();
-            card.error = Some(e.clone());
-            ToolOutput::err(format!("Error in subtask \"{label}\": {e}"))
+            card.update(|c| {
+                c.ended_at = Some(ended);
+                c.status = "failed".into();
+                c.error = Some(e.clone());
+            });
+            ToolOutput::err(format!("Error in subtask \"{label}\": {e}{changes}"))
         }
-    };
-    publish(&card);
-    out
+    }
 }
 
 /// The stop handles of running subtasks, by their call id.
@@ -704,12 +965,41 @@ mod tests {
     }
 
     #[test]
+    fn mode_write_is_described_only_when_offered() {
+        assert_eq!(subtasks_prompt_section(false), SUBTASKS_PROMPT_SECTION);
+        let write = subtasks_prompt_section(true);
+        let lines: Vec<&str> = write.lines().collect();
+        let read = lines
+            .iter()
+            .position(|l| l.starts_with("- mode read"))
+            .unwrap();
+        assert_eq!(lines[read + 1], SUBTASKS_WRITE_LINE);
+        let three = "1. a\n2. b\n3. c";
+        assert!(delegation_hint(three, true)
+            .unwrap()
+            .ends_with("can go to writing subtasks (mode write)."));
+        assert!(!delegation_hint(three, false)
+            .unwrap()
+            .contains("mode write"));
+    }
+
+    #[test]
+    fn a_writer_is_told_it_works_in_its_own_copy() {
+        let read = read_subtask_prompt("/p", "t", 30);
+        assert!(read.contains("You may read, not write"));
+        let write = subtask_prompt("/w", "t", 30, Some(&["node_modules".to_string()]));
+        assert!(write.contains("This folder is your own copy of the project"));
+        assert!(write.contains("run the project's own build or tests"));
+        assert!(!write.contains("You may read, not write"));
+    }
+
+    #[test]
     fn three_numbered_asks_earn_a_hint() {
         let three = "Please:\n1. fix the parser\n2) add a test\n3. update the docs";
-        let hint = delegation_hint(three).unwrap();
+        let hint = delegation_hint(three, false).unwrap();
         assert!(hint.starts_with("This message lists 3 separate asks."));
-        assert!(delegation_hint("1. one\n2. two").is_none());
-        assert!(delegation_hint("Version 1.2 and 3.4 and 5.6").is_none());
+        assert!(delegation_hint("1. one\n2. two", false).is_none());
+        assert!(delegation_hint("Version 1.2 and 3.4 and 5.6", false).is_none());
     }
 
     async fn decide(kind: &str, command: &str, reasons: usize) -> ApprovalDecision {
