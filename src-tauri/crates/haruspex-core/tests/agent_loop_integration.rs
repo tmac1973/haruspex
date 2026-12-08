@@ -856,3 +856,76 @@ async fn a_tool_switched_off_in_settings_is_not_offered_and_does_not_run() {
     assert!(results.contains("not permitted"), "got: {results}");
     assert!(!results.contains("PYTHON RAN"));
 }
+
+struct KeepWholeTool;
+
+#[async_trait]
+impl NativeTool for KeepWholeTool {
+    fn definition(&self) -> ToolDefinition {
+        ToolDefinition::function("long_report", "stub", json!({ "type": "object" }))
+    }
+
+    fn meta(&self) -> ToolMeta {
+        ToolMeta {
+            name: "long_report".into(),
+            family: "core".into(),
+            deferred_on_lean: false,
+            covering_skill: None,
+            parallel_safe: false,
+        }
+    }
+
+    async fn execute(&self, _args: Value, _ctx: &ToolExecContext) -> ToolOutput {
+        let mut out = ToolOutput::ok(format!(
+            "the start… [recall_result with id \"{}\" reads it all]",
+            haruspex_core::tools::delegates::RECALL_ID_SLOT
+        ));
+        out.keep_whole = Some(Box::new((
+            "delegate(callers)".into(),
+            "the whole report".into(),
+        )));
+        out
+    }
+}
+
+#[tokio::test]
+async fn a_result_that_keeps_its_whole_text_names_the_id_that_reads_it_back() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+        0 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c1", "long_report", json!({}))]),
+        ),
+        1 => (
+            StatusCode::OK,
+            sse_tool_calls(&[("c2", "recall_result", json!({ "id": "r1" }))]),
+        ),
+        _ => (StatusCode::OK, sse_text(&["Read it."])),
+    })
+    .await;
+    let mut reg = default_tool_registry();
+    reg.register_native(Arc::new(KeepWholeTool));
+    let (_dir, core) = make_core(Some(reg));
+    let res = core
+        .run_agent_turn(
+            AgentTurnConfig::new(
+                "s9",
+                "t9",
+                test_descriptor(base_url, ModelCapabilityTier::Medium),
+            ),
+            vec![ChatMessage::user("go")],
+            Arc::new(HeadlessInteractionDelegate),
+            None,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.final_answer, "Read it.");
+    let texts: Vec<String> = res.messages.iter().map(|m| m.text()).collect();
+    assert!(texts
+        .iter()
+        .any(|t| t == "the start… [recall_result with id \"r1\" reads it all]"));
+    assert!(texts
+        .iter()
+        .any(|t| t.contains("[Recalled result r1 (delegate(callers))]\nthe whole report")));
+    drop(recorded);
+}

@@ -812,3 +812,73 @@ async fn a_wsl_session_works_in_its_distro_through_the_share() {
     let ran = tool_reply(3);
     assert!(ran.contains("need the app to run them"), "{ran}");
 }
+
+#[tokio::test]
+async fn a_read_subtask_cannot_write_is_told_to_report_and_its_report_is_cut() {
+    let long_report = format!("src/lib.rs:1 {}", "x".repeat(4_200));
+    let report = long_report.clone();
+    let (base_url, recorded) = spawn_mock_llm(move |idx, _| match idx {
+        0 => sse_tool(
+            "w1",
+            "fs_write_text",
+            json!({ "path": "notes.txt", "content": "hi" }),
+        ),
+        1 => sse_text("Done."),
+        _ => sse_text(&report),
+    })
+    .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        dir.path().join("models"),
+    )));
+    let run = haruspex_core::code::subtasks::run_read_subtask(
+        &core,
+        "code-1",
+        mock_descriptor(base_url),
+        dir.path().to_path_buf(),
+        "find the callers of open_pool",
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        !dir.path().join("notes.txt").exists(),
+        "a read subtask wrote"
+    );
+    let calls = recorded.lock().unwrap().clone();
+    assert_eq!(calls.len(), 3);
+    // Offered no tool that writes.
+    let offered: Vec<String> = calls[0]["tools"]
+        .as_array()
+        .map(|t| {
+            t.iter()
+                .filter_map(|d| d["function"]["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    for gone in ["fs_write_text", "fs_edit_text", "delegate"] {
+        assert!(!offered.contains(&gone.to_string()), "{gone} offered");
+    }
+    let system = calls[0]["messages"][0]["content"].as_str().unwrap();
+    assert!(system.contains("YOUR TASK:\nfind the callers of open_pool"));
+    // "Done." is no report: it was asked once more.
+    let last = calls[2]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        last["content"].as_str().unwrap(),
+        haruspex_core::code::subtasks::NO_REPORT_NUDGE
+    );
+    assert!(!run.stopped);
+    assert_eq!(run.whole.as_deref(), Some(long_report.as_str()));
+    assert!(run
+        .report
+        .contains("[Report cut at 4,000 of 4,213 characters."));
+}

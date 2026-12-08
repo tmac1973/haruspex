@@ -550,6 +550,16 @@ impl CodeTurnService {
             system_prompt.push_str("\n\n");
             system_prompt.push_str(&extra);
         }
+        // Settings → Code → Subtasks: what `delegate` is for, and a nudge
+        // toward it for a message of several numbered asks.
+        if !denied_tools.contains("delegate") && self.core.tools.has_tool("delegate") {
+            system_prompt.push_str("\n\n");
+            system_prompt.push_str(crate::code::subtasks::SUBTASKS_PROMPT_SECTION);
+            if let Some(hint) = crate::code::subtasks::delegation_hint(&req.content) {
+                system_prompt.push_str("\n\n");
+                system_prompt.push_str(&hint);
+            }
+        }
         if req.read_only {
             system_prompt.push_str(
                 "\n\nThis session is READ-ONLY: it shares its folder with another session, so you cannot write or edit files. Read, search and research; when a change is wanted, describe it (or show the diff) instead of making it. Every run_command needs the user's approval.",

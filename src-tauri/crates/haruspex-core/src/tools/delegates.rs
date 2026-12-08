@@ -66,7 +66,15 @@ pub struct ToolOutput {
     /// True when a web read was externally blocked (403/paywall) so stuckness ignores it.
     #[serde(default)]
     pub is_blocked_web_read: bool,
+    /// A longer text the turn keeps for `recall_result`, with its label: a
+    /// subtask's whole report when `content` holds a cut one. The loop stores
+    /// it and puts the archive id in place of [`RECALL_ID_SLOT`] in `content`.
+    #[serde(skip)]
+    pub keep_whole: Option<Box<(String, String)>>,
 }
+
+/// Where a result that keeps its whole text names the id that reads it back.
+pub const RECALL_ID_SLOT: &str = "{recall_id}";
 
 /// What a tool's result says where a picture it returned goes to the model.
 /// The window's hosted tools write the same words (`agent/tools/mcp.ts`).
@@ -93,6 +101,7 @@ impl ToolOutput {
             model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
+            keep_whole: None,
         }
     }
 
@@ -104,6 +113,7 @@ impl ToolOutput {
             model_images: Vec::new(),
             fetched_image_urls: Vec::new(),
             is_blocked_web_read: false,
+            keep_whole: None,
         }
     }
 

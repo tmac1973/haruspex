@@ -16,6 +16,7 @@ use crate::tools::{HeadlessInteractionDelegate, NoopScreenCaptureService};
 
 fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolExecContext {
     ToolExecContext {
+        descriptor: None,
         user_images: Vec::new(),
         session_id: session.into(),
         turn_id: "t1".into(),

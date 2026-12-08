@@ -54,6 +54,30 @@ impl ResponseRoom {
     }
 }
 
+/// The response cap when no setting names one (`AGENT_LOOP_MAX_TOKENS`).
+const DEFAULT_RESPONSE_TOKENS: u32 = 8192;
+/// The most a large window lets a response grow to on its own.
+const SCALED_RESPONSE_MAX: u32 = 32_768;
+
+/// The most a job or subtask turn's response may run to: Settings → Inference's cap, or
+/// an eighth of the model's window where that is more (up to
+/// [`SCALED_RESPONSE_MAX`]), and never over half the window. Mirrors
+/// `resolveMaxResponseTokens` in `loop/context.ts` with
+/// `scaleResponseToContext`, which every job turn sets.
+pub fn scaled_response_cap(inference: Option<&serde_json::Value>, context_size: u32) -> u32 {
+    let from_settings = inference
+        .and_then(|v| v.get("maxResponseTokens"))
+        .and_then(serde_json::Value::as_u64)
+        .filter(|n| *n > 0)
+        .map(|n| n.min(u64::from(u32::MAX)) as u32)
+        .unwrap_or(DEFAULT_RESPONSE_TOKENS);
+    if context_size == 0 {
+        return from_settings;
+    }
+    let floor = SCALED_RESPONSE_MAX.min(context_size / 8);
+    from_settings.max(floor).min(context_size / 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

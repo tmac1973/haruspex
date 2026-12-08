@@ -19,11 +19,7 @@ pub mod shell_interactive;
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
-use haruspex_core::agent::AgentTurnConfig;
-use haruspex_core::tools::{
-    HeadlessInteractionDelegate, HostToolBridge, ToolDefinition, ToolExecContext, ToolMeta,
-    ToolModeProfile, ToolOutput,
-};
+use haruspex_core::tools::{HostToolBridge, ToolDefinition, ToolExecContext, ToolMeta, ToolOutput};
 use haruspex_core::HaruspexCore;
 use serde_json::{json, Value};
 
@@ -102,52 +98,12 @@ impl TauriHostToolBridge {
             .ok_or_else(|| "Error: this tool requires an active workspace directory".into())
     }
 
+    /// `delegate`: a read subtask on the turn's own model (`code::subtasks`).
     async fn run_delegate(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
-        const SYSTEM_PROMPT: &str = "You are a focused Haruspex sub-agent. Complete the delegated subtask thoroughly using available tools and return a concise, verified report.";
-        let Some(task) = args
-            .get("task")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return ToolOutput::err("Error: missing required argument 'task'");
-        };
         let Some(core) = self.core.upgrade() else {
             return ToolOutput::err("Error: core runtime unavailable");
         };
-        let descriptor =
-            haruspex_core::inference::resolve_descriptor_from_db(&core.db, core.secrets.as_ref());
-        let turn_id = format!("delegate-{}", uuid::Uuid::new_v4());
-        let mut cfg = AgentTurnConfig::new(ctx.session_id.clone(), turn_id, descriptor);
-        cfg.profile = ToolModeProfile::Code;
-        cfg.workdir = ctx.workdir.clone();
-        cfg.max_iterations = Some(
-            args.get("max_iterations")
-                .and_then(Value::as_u64)
-                .map(|v| (v as u32).clamp(1, 20))
-                .unwrap_or(8),
-        );
-        // Prevent unbounded recursion.
-        cfg.denied_tools.insert("delegate".into());
-
-        // No `ctx.external` for the sub-agent: that delegate is bound to the
-        // turn that called us, and the tools it hosts ask the user things or
-        // open windows, which a subtask never does. `None` leaves it the
-        // WebView any unbound turn gets.
-        match core
-            .run_ephemeral(
-                cfg,
-                SYSTEM_PROMPT.to_string(),
-                task.to_string(),
-                Arc::new(HeadlessInteractionDelegate),
-                None,
-                ctx.cancel.clone(),
-            )
-            .await
-        {
-            Ok(res) => ToolOutput::ok(res.final_answer),
-            Err(e) => ToolOutput::err(format!("Error in delegated subtask: {e}")),
-        }
+        haruspex_core::code::subtasks::execute_delegate(&core, &args, ctx).await
     }
 }
 

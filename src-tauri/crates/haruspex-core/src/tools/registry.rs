@@ -74,6 +74,9 @@ pub struct ToolExecContext {
     /// the message carries them (data URLs): what an image tool's
     /// "attached" names (`ToolContext.userImages`).
     pub user_images: Vec<String>,
+    /// The model the turn runs on, for a tool that starts a sub-agent on the
+    /// same one (`delegate`). None outside a model turn.
+    pub descriptor: Option<crate::inference::BackendDescriptor>,
 }
 
 /// Metadata controlling how a tool is exposed across capability tiers and modes.

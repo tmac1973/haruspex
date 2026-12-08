@@ -349,18 +349,30 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
         // --- Sub-agent delegation & 3D / Asset helpers ---
         entry(
             "delegate",
-            "Delegate a self-contained read/research/analysis subtask to a focused sub-agent and return its report.",
+            "Hand a self-contained task to a subtask: a helper agent that starts with an empty context and returns a report of at most 4,000 characters. It cannot see this conversation or ask the user anything, so write the task in full. Several delegate calls in one response run at the same time where the server allows.",
             json!({
                 "type": "object",
                 "properties": {
-                    "task": { "type": "string", "description": "Clear subtask brief" },
-                    "max_iterations": { "type": "integer" }
+                    "task": {
+                        "type": "string",
+                        "description": "The whole task: what to find out, where to start looking, and what the report must contain."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["read"],
+                        "description": "read: the subtask reads and searches the project, and runs only commands that read."
+                    },
+                    "label": {
+                        "type": "string",
+                        "description": "A few words naming the task, shown to the user."
+                    }
                 },
                 "required": ["task"]
             }),
             "core",
             true,
-            false,
+            // Several in one response run side by side (up to 4 per session).
+            true,
         ),
     ]
 }

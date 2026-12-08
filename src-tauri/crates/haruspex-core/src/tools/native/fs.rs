@@ -416,6 +416,7 @@ pub(crate) mod tests {
 
     pub(crate) fn ctx_for(dir: &Path) -> ToolExecContext {
         ToolExecContext {
+            descriptor: None,
             user_images: Vec::new(),
             session_id: "fs-test".into(),
             turn_id: "t1".into(),

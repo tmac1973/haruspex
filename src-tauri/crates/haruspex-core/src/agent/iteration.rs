@@ -322,6 +322,15 @@ pub async fn execute_tool_batch(
     let mut model_images = Vec::new();
     let vision = config.descriptor.vision;
     for (call, mut out) in calls.iter().zip(raw_outputs) {
+        // A cut result whose whole text the turn keeps: archived here, and
+        // its id named where the result says how to read it back.
+        if let Some(kept) = out.keep_whole.take() {
+            let (label, whole) = *kept;
+            let id = state.archive.store(label, whole);
+            out.content = out
+                .content
+                .replace(crate::tools::delegates::RECALL_ID_SLOT, &id);
+        }
         // A model that can't see gets no pictures (below), so a result that
         // promises one says it was left out.
         if !vision && !out.model_images.is_empty() {
@@ -455,6 +464,7 @@ mod camera_gate_tests {
 
     fn exec_ctx(db: Arc<Database>) -> ToolExecContext {
         ToolExecContext {
+            descriptor: None,
             user_images: Vec::new(),
             session_id: "s".into(),
             turn_id: "t".into(),
