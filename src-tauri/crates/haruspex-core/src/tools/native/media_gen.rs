@@ -245,13 +245,17 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
         ),
         media_tool(
             "upscale_video",
-            "Upscale an existing generated video clip to higher resolution.",
+            "Make a video clip larger and sharper, two or four times, with a video upscaler in Settings → Video generation → Upscalers: a clip made in this conversation or a video file in the working folder. Short clips only (a few seconds; the answer says when one is too long). Keeps the sound. It takes minutes, and the answer comes with the clip.",
             json!({
                 "type": "object",
                 "properties": {
-                    "video": { "type": "string", "description": "Video source: haruspex-video:// URL or relative file path." },
-                    "path": { "type": "string" },
-                    "overwrite": { "type": "boolean" }
+                    "video": { "type": "string", "description": "The clip: a haruspex-video:// URL from this conversation, or a video file in the working folder (MP4, WebM, MOV, AVI…)." },
+                    "scale": { "type": "integer", "enum": [2, 4], "description": "How many times larger. Default the smallest there is, usually 2." },
+                    "model": { "type": "string", "description": "The upscaler, by its name in Settings, such as relayvsr-x2 or seedvr2-3b. Leave out to use the first in the list at the scale that takes the clip." },
+                    "seed": { "type": "integer", "description": "Reuse the seed of an earlier song to change one thing and keep the rest. Omit for a new one." },
+                    "title": { "type": "string", "description": "A short title for the player and the file." },
+                    "path": { "type": "string", "description": "Also save it here, in the working folder, ending .webm." },
+                    "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." }
                 },
                 "required": ["video"]
             }),

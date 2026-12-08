@@ -1163,7 +1163,7 @@ pub async fn video_still_extract(
 
 /// A clip ready for a video upscaler: MJPEG AVI in the audio cache, and
 /// what the upscaler checks it against.
-#[derive(serde::Serialize, ts_rs::TS)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct UpscaleInput {
@@ -1240,11 +1240,32 @@ pub async fn video_upscale_input(
     code_session_id: Option<String>,
     settings: super::project::VideoSettings,
 ) -> Result<UpscaleInput, String> {
-    let (file, shown) = match (hash.as_deref(), path.as_deref()) {
-        (Some(h), _) => (cached_clip(&app, h)?, "the clip".to_string()),
+    let dir = crate::audio_cache::cache_dir(&app)?;
+    upscale_input_in(
+        &db,
+        &dir,
+        working_dir.as_deref().map(Path::new),
+        (path.as_deref(), hash.as_deref()),
+        (conversation_id.as_deref(), code_session_id.as_deref()),
+        &settings.overrides,
+    )
+    .await
+}
+
+/// [`video_upscale_input`] with the cache passed in, for a caller in Rust.
+pub(crate) async fn upscale_input_in(
+    db: &crate::db::Database,
+    dir: &Path,
+    working_dir: Option<&Path>,
+    (path, hash): (Option<&str>, Option<&str>),
+    (conversation_id, code_session_id): (Option<&str>, Option<&str>),
+    overrides: &BinaryOverrides,
+) -> Result<UpscaleInput, String> {
+    let (file, shown) = match (hash, path) {
+        (Some(h), _) => (cached_clip_in(db, dir, h)?.1, "the clip".to_string()),
         (None, Some(p)) => {
-            let dir = working_dir.ok_or("There is no working folder to read the clip from.")?;
-            let file = crate::fs_tools::resolve_in_workdir(Path::new(&dir), p)?;
+            let folder = working_dir.ok_or("There is no working folder to read the clip from.")?;
+            let file = crate::fs_tools::resolve_in_workdir(folder, p)?;
             if !file.is_file() {
                 return Err(format!("No file named {} in the working folder.", p.trim()));
             }
@@ -1252,7 +1273,7 @@ pub async fn video_upscale_input(
         }
         (None, None) => return Err("Name a clip: its path or its haruspex-video:// URL.".into()),
     };
-    let found = binaries::resolve(&settings.overrides).await;
+    let found = binaries::resolve(overrides).await;
     let ffprobe = found.require(Tool::Ffprobe)?.to_string();
     let ffmpeg = found.require(Tool::Ffmpeg)?.to_string();
     let info = probe::probe_file(&ffprobe, &file, shown.clone()).await?;
@@ -1272,7 +1293,6 @@ pub async fn video_upscale_input(
     } else {
         (video.width, video.height)
     };
-    let dir = crate::audio_cache::cache_dir(&app)?;
     let temp = dir.join(crate::audio_cache::commands::temp_name());
     if let Err(e) = ffmpeg_run(
         &ffmpeg,
@@ -1285,14 +1305,14 @@ pub async fn video_upscale_input(
         return Err(e);
     }
     let stored = crate::audio_cache::commands::store_file(
-        &db,
-        &dir,
+        db,
+        dir,
         &temp,
         "video/x-msvideo",
         None,
         None,
-        conversation_id.as_deref(),
-        code_session_id.as_deref(),
+        conversation_id,
+        code_session_id,
     )
     .await?;
     Ok(UpscaleInput {

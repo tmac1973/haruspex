@@ -113,7 +113,7 @@ impl Entry {
 }
 
 /// A URL's host and port, or `None` when it names none.
-fn host_of(url: &str) -> Option<String> {
+pub(super) fn host_of(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url.trim()).ok()?;
     let host = parsed.host_str()?;
     Some(match parsed.port() {
@@ -685,7 +685,7 @@ pub struct VideoArgs {
 }
 
 /// The `seed` argument (`parseSeed`): none, the seed, or what is wrong.
-fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
+pub(super) fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
     let wrong = || format!("seed must be a whole number from 0 to {MAX_SEED}.");
     let seed = match raw {
         None | Some(Value::Null) => return Ok(None),
@@ -707,7 +707,7 @@ fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
 }
 
 /// A seed for a clip that asked for none.
-fn random_seed() -> u64 {
+pub(super) fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
@@ -818,6 +818,17 @@ pub fn answer(
     saved: Option<&str>,
     notes: &[String],
 ) -> String {
+    answer_with(made, served_by, title, (saved, notes), None)
+}
+
+/// [`answer`], or for a clip made larger, from the size it was before.
+pub(super) fn answer_with(
+    made: &VideoResult,
+    served_by: &str,
+    title: &str,
+    (saved, notes): (Option<&str>, &[String]),
+    upscaled_from: Option<(u32, u32)>,
+) -> String {
     let sound = if made.has_audio {
         ", with sound"
     } else {
@@ -832,15 +843,19 @@ pub fn answer(
         .cost_usd
         .map(|c| format!(", cost {}", super::image_openrouter::format_usd(c)))
         .unwrap_or_default();
-    let mut lines = vec![
-        format!(
-            "Video ready ({}×{}, {} s, {}, seed {}{sound}{backend}{cost}).",
-            made.width,
-            made.height,
-            clip_seconds(made.frames, made.fps),
-            made.model,
-            made.seed
+    let seconds = clip_seconds(made.frames, made.fps);
+    let first = match upscaled_from {
+        Some((w, h)) => format!(
+            "Upscaled clip ready ({w}×{h} → {}×{}, {seconds} s, {}{sound}{backend}{cost}).",
+            made.width, made.height, made.model
         ),
+        None => format!(
+            "Video ready ({}×{}, {seconds} s, {}, seed {}{sound}{backend}{cost}).",
+            made.width, made.height, made.model, made.seed
+        ),
+    };
+    let mut lines = vec![
+        first,
         format!("Put ![{title}]({}) in your answer.", made.url),
         saved.unwrap_or(NOT_SAVED_LINE).to_string(),
     ];
@@ -1002,9 +1017,9 @@ async fn kept_speech(
 /// A speaking clip with its speech under it, as Opus (`withSpeech`): the
 /// server's own file may carry the speech as PCM, or no sound at all. Kept
 /// as made, with a note, when that fails.
-async fn with_speech(
+pub(super) async fn with_speech(
     made: VideoResult,
-    audio: &CachedFile,
+    (audio, what): (&str, &str),
     title: &str,
     env: &Env,
     owner: &Owner,
@@ -1013,7 +1028,7 @@ async fn with_speech(
         &env.db,
         &env.audio_dir,
         &made.hash,
-        &audio.hash,
+        audio,
         Some(title.to_string()),
         (
             owner.conversation_id.as_deref(),
@@ -1035,7 +1050,7 @@ async fn with_speech(
         ),
         Err(e) => (
             made,
-            Some(format!("The speech could not be put under the clip: {e}")),
+            Some(format!("{what} could not be put under the clip: {e}")),
         ),
     }
 }
@@ -1163,7 +1178,7 @@ async fn make(
     let mut notes: Vec<String> = fit.note.into_iter().collect();
     let mut made = passed.made;
     if let Some(audio) = &request.audio {
-        let (with, note) = with_speech(made, audio, &title, env, owner).await;
+        let (with, note) = with_speech(made, (&audio.hash, "The speech"), &title, env, owner).await;
         made = with;
         notes.extend(note);
     }

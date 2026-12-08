@@ -11,11 +11,12 @@
 //! - `generate_image`, on llama-toolchest, Lemonade, the bundled engine,
 //!   OpenRouter and ComfyUI, `edit_image` on those that edit, and
 //!   `upscale_image` on an upscaler or an image model that upscales;
-//! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI.
+//! - `generate_video`, on llama-toolchest, OpenRouter and ComfyUI, and
+//!   `upscale_video` on a llama-toolchest video upscaler.
 //!
 //! [`HeadlessMedia::tools`] is the one place that says which. A tool not
 //! listed there is not offered without a window, and a call to it says the
-//! window is needed. Upscaling clips is not here: see `docs/guide/tray.md`.
+//! window is needed.
 //!
 //! The same image backends draw a job's pictures in the core
 //! ([`job_images`]), with what a job adds: a negative prompt, a sampler,
@@ -40,6 +41,7 @@ pub mod video;
 pub mod video_comfy;
 pub mod video_openrouter;
 pub mod video_toolchest;
+pub mod video_upscale;
 
 use std::path::PathBuf;
 
@@ -79,6 +81,8 @@ pub struct MediaSetup {
     /// An image upscaler is on, or an image model here that may upscale
     /// (`anyEntryCan('upscale')`).
     pub upscale: bool,
+    /// A video upscaler is on in Settings → Video generation → Upscalers.
+    pub video_upscale: bool,
 }
 
 impl MediaSetup {
@@ -101,6 +105,9 @@ impl MediaSetup {
         if self.video_backends.iter().any(|b| video::runs_here(b)) {
             tools.push("generate_video");
         }
+        if self.video_upscale {
+            tools.push("upscale_video");
+        }
         tools
     }
 }
@@ -119,6 +126,7 @@ impl HeadlessMedia {
                 setting(&self.db, "imageModels").as_ref(),
             )),
             upscale: image_upscale::can_upscale(&self.db),
+            video_upscale: video_upscale::can_upscale(&self.db),
         }
     }
 
@@ -164,6 +172,7 @@ impl HeadlessMedia {
             "generate_image" => image::run(self, args, ctx).await,
             "edit_image" => image_edit::run(self, args, ctx).await,
             "upscale_image" => image_upscale::run(self, args, ctx).await,
+            "upscale_video" => video_upscale::run(self, args, ctx).await,
             "generate_video" => video::run(self, args, ctx).await,
             _ => return None,
         })
@@ -626,6 +635,16 @@ mod tests {
         };
         assert_eq!(setup.tools(), ["generate_speech", "upscale_image"]);
         assert!(generation_tool("upscale_image").is_some());
+    }
+
+    #[test]
+    fn clips_are_upscaled_here_when_a_video_upscaler_is_on() {
+        let setup = MediaSetup {
+            video_upscale: true,
+            ..MediaSetup::default()
+        };
+        assert_eq!(setup.tools(), ["generate_speech", "upscale_video"]);
+        assert!(generation_tool("upscale_video").is_some());
     }
 
     #[test]

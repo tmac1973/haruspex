@@ -45,6 +45,32 @@ fn job_route(id: &str) -> String {
     format!("{JOBS_ROUTE}/{}", urlencoding::encode(id))
 }
 
+/// Where a video upscaler's jobs are sent.
+const UPSCALE_JOBS_ROUTE: &str = "/v1/videos/upscale/jobs";
+/// A clip may be up to 512 MiB; its upload has ten minutes.
+const UPSCALE_UPLOAD_TIMEOUT_MS: u64 = 600_000;
+
+fn upscale_job_route(id: &str) -> String {
+    format!("{UPSCALE_JOBS_ROUTE}/{}", urlencoding::encode(id))
+}
+
+/// A clip's job or an upscale's: where it is asked after, and how it reads.
+#[derive(Clone, Copy)]
+struct JobKind {
+    route: fn(&str) -> String,
+    read: fn(&Value) -> Option<Job>,
+}
+
+const CLIP_JOB: JobKind = JobKind {
+    route: job_route,
+    read: read_job,
+};
+
+const UPSCALE_JOB: JobKind = JobKind {
+    route: upscale_job_route,
+    read: read_upscale_job,
+};
+
 /// Toolchest's refusals of a speaking clip, said plainly (`SPEAKING_CODES`).
 fn speaking_refusal(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -141,7 +167,10 @@ where
     }
 }
 
-async fn json_call(call: ComfyCall, cancel: &CancellationToken) -> Result<Value, VideoError> {
+pub(super) async fn json_call(
+    call: ComfyCall,
+    cancel: &CancellationToken,
+) -> Result<Value, VideoError> {
     stoppable(call, cancel, crate::toolchest::toolchest_json).await
 }
 
@@ -420,6 +449,36 @@ pub fn read_job(v: &Value) -> Option<Job> {
     })
 }
 
+/// A video upscale job, read into the same shape (`readUpscaleJob`): its
+/// progress counts `completed` of `total` windows.
+pub fn read_upscale_job(v: &Value) -> Option<Job> {
+    let mut job = read_job(v)?;
+    let count = |key: &str| {
+        v.pointer(&format!("/progress/{key}"))
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite() && *n >= 0.0)
+            .map_or(0, |n| n.min(f64::from(u32::MAX)) as u32)
+    };
+    job.step = count("completed");
+    job.total_steps = count("total");
+    Some(job)
+}
+
+/// A job that ended without a clip, as an error (`settleJob`).
+fn settle(job: &Job) -> Result<(), VideoError> {
+    match job.status.as_str() {
+        "cancelled" => Err(VideoError::cancelled()),
+        "failed" => Err(VideoError::new(
+            VideoErrorKind::Rejected,
+            format!(
+                "llama-toolchest: {}",
+                job.error.as_deref().unwrap_or("the job failed")
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// How a job is doing, as the window shows it (`videoProgressOf`).
 pub fn progress_of(job: &Job) -> VideoProgress {
     if job.status == "queued" || job.phase == "queued" {
@@ -498,8 +557,8 @@ pub fn job_files(req: &VideoRequest) -> Vec<UploadFile> {
 }
 
 /// Ask the server to drop a job, without waiting on the answer.
-fn remove_job(server: &Server, id: &str) {
-    let call = server.request("DELETE", &job_route(id), None);
+fn remove_job(server: &Server, kind: JobKind, id: &str) {
+    let call = server.request("DELETE", &(kind.route)(id), None);
     tokio::spawn(async move {
         let _ = crate::toolchest::toolchest_json(call).await;
     });
@@ -508,6 +567,7 @@ fn remove_job(server: &Server, id: &str) {
 /// Follow `job` until it ends, telling `on` how it is doing. A stop deletes it.
 async fn follow_job(
     server: &Server,
+    kind: JobKind,
     mut job: Job,
     on: Listen<'_>,
     cancel: &CancellationToken,
@@ -518,15 +578,15 @@ async fn follow_job(
         on(VideoUpdate::Progress(progress_of(&job)));
         tokio::select! {
             _ = cancel.cancelled() => {
-                remove_job(server, &job.id);
+                remove_job(server, kind, &job.id);
                 return Err(VideoError::cancelled());
             }
             _ = tokio::time::sleep(every) => {}
         }
-        let path = job_route(&job.id);
+        let path = (kind.route)(&job.id);
         match crate::toolchest::toolchest_json(server.request("GET", &path, None)).await {
             Ok(v) => {
-                if let Some(next) = read_job(&v) {
+                if let Some(next) = (kind.read)(&v) {
                     job = next;
                 }
                 failed_polls = 0;
@@ -567,20 +627,8 @@ async fn finish(
         cancel,
         env,
     } = run;
-    let job = follow_job(server, created, on, cancel, env.poll).await?;
-    match job.status.as_str() {
-        "cancelled" => return Err(VideoError::cancelled()),
-        "failed" => {
-            return Err(VideoError::new(
-                VideoErrorKind::Rejected,
-                format!(
-                    "llama-toolchest: {}",
-                    job.error.as_deref().unwrap_or("the job failed")
-                ),
-            ))
-        }
-        _ => {}
-    }
+    let job = follow_job(server, CLIP_JOB, created, on, cancel, env.poll).await?;
+    settle(&job)?;
     // A continuation's `video.url` is the whole video so far; its new part is the segment.
     let path = if req.continue_from.is_some() {
         job.segment_url.clone()
@@ -631,7 +679,7 @@ async fn finish(
     }
     // A kept clip stays on the server until the clip that continues it is made.
     if !req.keep {
-        remove_job(server, &job.id);
+        remove_job(server, CLIP_JOB, &job.id);
     }
     let pick = |made: u32, asked: u32| if made > 0 { made } else { asked };
     let frames = if req.continue_from.is_some() {
@@ -712,6 +760,100 @@ pub(super) async fn generate(
     (run.on)(VideoUpdate::Handed(handle.clone()));
     let made = finish(&server, created, &entry.name, req, run).await?;
     Ok((made, Some(handle)))
+}
+
+/// A clip to make larger (`VideoUpscaleRequest`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpscaleRequest {
+    pub title: String,
+    pub input: crate::video::commands::UpscaleInput,
+    /// The upscaler instance on the server.
+    pub upscaler: String,
+    pub scale: u32,
+    pub seed: u64,
+}
+
+/// The upscale job's text fields (`buildUpscaleBody`).
+pub fn upscale_body(req: &UpscaleRequest) -> Value {
+    json!({ "model": req.upscaler, "output_format": "webm", "seed": req.seed })
+}
+
+/// Send `req` to its upscaler on `server`, follow the job to its end and
+/// keep the clip (`upscaleOn`, `finishUpscale`). The clip comes back with no
+/// sound: the caller puts the original's back.
+pub(super) async fn upscale(
+    server: &Server,
+    req: &UpscaleRequest,
+    run: Run<'_>,
+) -> Result<VideoResult, VideoError> {
+    let Run {
+        owner,
+        on,
+        cancel,
+        env,
+    } = run;
+    let file = UploadFile {
+        field: "video".to_string(),
+        filename: "clip.avi".to_string(),
+        hash: Some(req.input.hash.clone()),
+        cache: Some(UploadCache::Audio),
+        bytes: None,
+    };
+    let parts = crate::comfy::resolve_uploads(&env.db, &env.audio_dir, &env.image_dir, vec![file])
+        .map_err(|e| video_error(e, UPSCALE_JOBS_ROUTE))?;
+    let mut call = server.request("POST", UPSCALE_JOBS_ROUTE, Some(upscale_body(req)));
+    call.timeout_ms = UPSCALE_UPLOAD_TIMEOUT_MS;
+    let created = stoppable(call, cancel, |call| {
+        crate::comfy::upload_json(call, crate::toolchest::TOOLCHEST, parts, FormShape::Fields)
+    })
+    .await?;
+    let created = read_upscale_job(&created)
+        .ok_or_else(|| VideoError::new(VideoErrorKind::Rejected, "llama-toolchest made no job."))?;
+    let job = follow_job(server, UPSCALE_JOB, created, on, cancel, env.poll).await?;
+    settle(&job)?;
+    let Some(path) = job.video_url.clone() else {
+        return Err(VideoError::new(
+            VideoErrorKind::Rejected,
+            "llama-toolchest gave no video.",
+        ));
+    };
+    on(VideoUpdate::Progress(VideoProgress::phase(
+        VideoPhase::Saving,
+    )));
+    let url = format!("{}{path}", server.base_url.trim_end_matches('/'));
+    let title = Some(req.title.clone()).filter(|t| !t.is_empty());
+    let stored = tokio::select! {
+        _ = cancel.cancelled() => return Err(VideoError::cancelled()),
+        stored = crate::audio_cache::commands::store_url_in(
+            &env.db,
+            &env.audio_dir,
+            &url,
+            &server.api_key,
+            Some(&job.mime),
+            title,
+            owner.conversation_id.as_deref(),
+            owner.code_session_id.as_deref(),
+        ) => stored,
+    }
+    .map_err(|e| VideoError::new(VideoErrorKind::Rejected, e))?;
+    remove_job(server, UPSCALE_JOB, &job.id);
+    let pick = |made: u32, asked: u32| if made > 0 { made } else { asked };
+    Ok(VideoResult {
+        url: cache_url_of(&stored.hash),
+        hash: stored.hash,
+        mime: stored.mime,
+        width: pick(job.width, req.input.width * req.scale),
+        height: pick(job.height, req.input.height * req.scale),
+        frames: pick(job.frames, req.input.frames),
+        fps: req.input.fps,
+        seed: req.seed,
+        model: req.upscaler.clone(),
+        has_audio: false,
+        cost_usd: None,
+        kept: false,
+        continued: false,
+        held: None,
+    })
 }
 
 /// Follow a job an earlier run sent, on the server its handle names
@@ -819,72 +961,73 @@ pub(super) mod fake {
         json!({ "id": id, "status": "succeeded", "phase": "done", "video": video })
     }
 
+    async fn post_job(
+        State(fake): State<Fake>,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> (StatusCode, Json<Value>) {
+        let ctype = headers
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let text = String::from_utf8_lossy(&body).into_owned();
+        fake.posted.lock().unwrap().push((ctype, text));
+        match fake.refuse.lock().unwrap().take() {
+            Some((status, body)) => (status, Json(body)),
+            None => (
+                StatusCode::OK,
+                Json(json!({ "id": "j1", "status": "queued", "queue_position": 1 })),
+            ),
+        }
+    }
+
+    async fn poll_job(State(fake): State<Fake>) -> Json<Value> {
+        let polls = fake.polls.lock().unwrap().clone();
+        let mut asked = fake.asked.lock().unwrap();
+        let job = polls[(*asked).min(polls.len() - 1)].clone();
+        *asked += 1;
+        Json(job)
+    }
+
+    async fn delete_job(State(fake): State<Fake>, Path(id): Path<String>) -> StatusCode {
+        fake.deleted.lock().unwrap().push(id);
+        StatusCode::NO_CONTENT
+    }
+
+    async fn job_file(
+        State(fake): State<Fake>,
+        Path((_, file)): Path<(String, String)>,
+    ) -> ([(axum::http::HeaderName, &'static str); 1], Vec<u8>) {
+        fake.fetched.lock().unwrap().push(file.clone());
+        (
+            [(axum::http::header::CONTENT_TYPE, "video/webm")],
+            format!("WEBM {file}").into_bytes(),
+        )
+    }
+
+    /// Serves clip jobs under `/v1/videos/jobs` and upscale jobs under
+    /// `/v1/videos/upscale/jobs`, alike.
     pub async fn serve(fake: Fake) -> String {
-        let app = axum::Router::new()
-            .route(
-                "/v1/models",
-                get(|State(fake): State<Fake>| async move {
-                    let listed = fake.models.lock().unwrap().clone();
-                    let data = if listed.is_empty() {
-                        instances()
-                    } else {
-                        listed
-                    };
-                    Json(json!({ "data": data }))
-                }),
-            )
-            .route(
-                "/v1/videos/jobs",
-                axum::routing::post(
-                    |State(fake): State<Fake>, headers: HeaderMap, body: Bytes| async move {
-                        let ctype = headers
-                            .get("content-type")
-                            .and_then(|v| v.to_str().ok())
-                            .unwrap_or("")
-                            .to_string();
-                        let text = String::from_utf8_lossy(&body).into_owned();
-                        fake.posted.lock().unwrap().push((ctype, text));
-                        match fake.refuse.lock().unwrap().take() {
-                            Some((status, body)) => (status, Json(body)),
-                            None => (
-                                StatusCode::OK,
-                                Json(
-                                    json!({ "id": "j1", "status": "queued", "queue_position": 1 }),
-                                ),
-                            ),
-                        }
-                    },
-                ),
-            )
-            .route(
-                "/v1/videos/jobs/{id}",
-                get(|State(fake): State<Fake>| async move {
-                    let polls = fake.polls.lock().unwrap().clone();
-                    let mut asked = fake.asked.lock().unwrap();
-                    let job = polls[(*asked).min(polls.len() - 1)].clone();
-                    *asked += 1;
-                    Json(job)
-                })
-                .delete(
-                    |State(fake): State<Fake>, Path(id): Path<String>| async move {
-                        fake.deleted.lock().unwrap().push(id);
-                        StatusCode::NO_CONTENT
-                    },
-                ),
-            )
-            .route(
-                "/v1/videos/jobs/{id}/{file}",
-                get(
-                    |State(fake): State<Fake>, Path((_, file)): Path<(String, String)>| async move {
-                        fake.fetched.lock().unwrap().push(file.clone());
-                        (
-                            [(axum::http::header::CONTENT_TYPE, "video/webm")],
-                            format!("WEBM {file}").into_bytes(),
-                        )
-                    },
-                ),
-            )
-            .with_state(fake);
+        let mut app = axum::Router::new().route(
+            "/v1/models",
+            get(|State(fake): State<Fake>| async move {
+                let listed = fake.models.lock().unwrap().clone();
+                let data = if listed.is_empty() {
+                    instances()
+                } else {
+                    listed
+                };
+                Json(json!({ "data": data }))
+            }),
+        );
+        for jobs in ["/v1/videos/jobs", "/v1/videos/upscale/jobs"] {
+            app = app
+                .route(jobs, axum::routing::post(post_job))
+                .route(&format!("{jobs}/{{id}}"), get(poll_job).delete(delete_job))
+                .route(&format!("{jobs}/{{id}}/{{file}}"), get(job_file));
+        }
+        let app = app.with_state(fake);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
