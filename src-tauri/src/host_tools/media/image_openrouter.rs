@@ -622,6 +622,7 @@ mod tests {
             local: None,
             openrouter_base: base.into(),
             db: None,
+            events: None,
         }
     }
 

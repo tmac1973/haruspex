@@ -576,6 +576,7 @@ mod tests {
             local: None,
             openrouter_base: openrouter_base.to_string(),
             db: None,
+            events: None,
         }
     }
 

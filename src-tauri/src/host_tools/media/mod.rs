@@ -26,6 +26,7 @@
 
 pub mod comfy_graph;
 pub mod image;
+pub mod image_caps;
 pub mod image_comfy;
 pub mod image_edit;
 pub mod image_lemonade;
