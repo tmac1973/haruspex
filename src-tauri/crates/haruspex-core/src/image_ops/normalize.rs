@@ -419,12 +419,13 @@ pub fn normalize(
         despeckle(&mut work, p.crop.min_island_fraction);
         work = crop_to_content(&work, p.crop.margin)?;
     }
+    // The backdrop is gone by now, keyed or the image's own alpha, so a
+    // key-coloured pixel still standing is the art's (see `chroma_key`).
+    // Leaving it out of the palette snapped it to a far entry and counted it
+    // off-style: a sprite with magenta in it failed `palette_distance`
+    // against its own palette.
     let palette = if p.palette.is_empty() {
-        extract_palette(
-            &work,
-            p.palette_size,
-            Some((p.background.color, p.background.tolerance)),
-        )
+        extract_palette(&work, p.palette_size, None)
     } else {
         p.palette.clone()
     };
@@ -838,6 +839,62 @@ mod tests {
             let [r, g, b, _] = p.0;
             assert!(!(r > 200 && g < 60 && b > 200), "key survived: {:?}", p.0);
         }
+    }
+
+    /// A 512 px sprite on its own transparent backdrop, one band per colour.
+    fn banded(colours: &[[u8; 3]]) -> RgbaImage {
+        let mut img = RgbaImage::new(512, 512);
+        let band = 384 / colours.len() as u32;
+        for (i, c) in colours.iter().enumerate() {
+            let y0 = 64 + band * i as u32;
+            block(
+                &mut img,
+                64,
+                y0,
+                447,
+                y0 + band - 1,
+                [c[0], c[1], c[2], 255],
+            );
+        }
+        img
+    }
+
+    #[test]
+    fn a_sprite_in_saturated_colours_is_on_its_own_palette() {
+        // The check that failed: four saturated colours, two magentas among
+        // them, measured 0.50 against an empty palette while four greens
+        // passed. The image carries its own alpha, so nothing was keyed, yet
+        // the key's neighbours were left out of the palette it was snapped to.
+        let img = banded(&[[255, 0, 0], [255, 0, 255], [235, 15, 235], [0, 200, 255]]);
+        let (out, stats) =
+            normalize(&img, &NormalizeProfile::default(), AssetKind::Sprite).unwrap();
+        assert_eq!(stats.keyed, Some(false));
+        assert!(stats.palette_distance < 0.01, "{}", stats.palette_distance);
+        let max = NormalizeProfile::default().checks.palette_distance_max;
+        assert!(stats.palette_distance <= max);
+        // And the magenta is still the art's, not snapped to red or blue.
+        assert!(out
+            .pixels()
+            .any(|p| p.0[3] == 255 && p.0[0] > 200 && p.0[1] < 60 && p.0[2] > 200));
+    }
+
+    #[test]
+    fn four_greens_still_pass() {
+        let img = banded(&[[0, 255, 0], [0, 180, 0], [60, 220, 60], [0, 120, 0]]);
+        let (_, stats) = normalize(&img, &NormalizeProfile::default(), AssetKind::Sprite).unwrap();
+        assert!(stats.palette_distance < 0.01, "{}", stats.palette_distance);
+    }
+
+    #[test]
+    fn a_key_coloured_detail_inside_a_keyed_sprite_is_on_the_palette() {
+        // Keying keeps an enclosed detail in the key colour (see
+        // `chroma_key`), so the palette has to describe it too.
+        let mut img = keyed(64, 64);
+        block(&mut img, 16, 16, 47, 47, [200, 170, 40, 255]);
+        block(&mut img, 28, 28, 35, 35, rgba(KEY));
+        let (_, stats) = normalize(&img, &NormalizeProfile::default(), AssetKind::Sprite).unwrap();
+        assert_eq!(stats.keyed, Some(true));
+        assert!(stats.palette_distance < 0.01, "{}", stats.palette_distance);
     }
 
     #[test]
