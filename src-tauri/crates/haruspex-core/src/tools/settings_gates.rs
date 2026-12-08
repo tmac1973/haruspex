@@ -88,21 +88,39 @@ pub fn tools_without_a_backend(db: &Database) -> Vec<&'static str> {
 pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d")];
 
 /// The Code helpers' tools whose helper is off (it is until switched on),
-/// bar those the turn names itself (`named`): a job's.
-pub fn code_helpers_switched_off(db: &Database, named: impl Fn(&str) -> bool) -> Vec<&'static str> {
+/// bar those the turn names itself (`named`): a job's. A Code session that
+/// chose its own helpers (`session`, the ids it stored) has those, whatever
+/// Settings says (`sessionHelpers`).
+pub fn code_helpers_switched_off(
+    db: &Database,
+    session: Option<&[String]>,
+    named: impl Fn(&str) -> bool,
+) -> Vec<&'static str> {
     let helpers = setting(db, "codeHelpers");
     CODE_HELPER_TOOLS
         .iter()
         .filter(|(tool, helper)| {
-            let on = helpers
-                .as_ref()
-                .and_then(|h| h.get(*helper))
-                .and_then(Value::as_bool)
-                == Some(true);
+            let on = match session {
+                Some(chosen) => chosen.iter().any(|id| id == helper),
+                None => {
+                    helpers
+                        .as_ref()
+                        .and_then(|h| h.get(*helper))
+                        .and_then(Value::as_bool)
+                        == Some(true)
+                }
+            };
             !on && !named(tool)
         })
         .map(|(tool, _)| *tool)
         .collect()
+}
+
+/// The helpers a Code session chose for itself (its `helpers` column, a JSON
+/// list of ids); `None` when it chose none and follows Settings.
+pub fn session_helpers(db: &Database, session_id: &str) -> Option<Vec<String>> {
+    let stored = db.load_code_session(session_id).ok()?.helpers?;
+    serde_json::from_str(&stored).ok()
 }
 
 /// The tool families switched off in Settings right now.
@@ -153,13 +171,55 @@ mod tests {
         let code_turn = |_: &str| false;
         let job_naming_it = |name: &str| name == "check_3d";
         // Off until switched on.
-        assert_eq!(code_helpers_switched_off(&db, code_turn), ["check_3d"]);
-        assert!(code_helpers_switched_off(&db, job_naming_it).is_empty());
+        assert_eq!(
+            code_helpers_switched_off(&db, None, code_turn),
+            ["check_3d"]
+        );
+        assert!(code_helpers_switched_off(&db, None, job_naming_it).is_empty());
         save(&db, "codeHelpers", json!({ "3d": false }));
-        assert_eq!(code_helpers_switched_off(&db, code_turn), ["check_3d"]);
-        assert!(code_helpers_switched_off(&db, job_naming_it).is_empty());
+        assert_eq!(
+            code_helpers_switched_off(&db, None, code_turn),
+            ["check_3d"]
+        );
+        assert!(code_helpers_switched_off(&db, None, job_naming_it).is_empty());
         save(&db, "codeHelpers", json!({ "3d": true }));
-        assert!(code_helpers_switched_off(&db, code_turn).is_empty());
+        assert!(code_helpers_switched_off(&db, None, code_turn).is_empty());
+    }
+
+    #[test]
+    fn a_code_session_that_chose_its_helpers_has_those_whatever_settings_says() {
+        let (_dir, db) = db();
+        let code_turn = |_: &str| false;
+        let chose = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Off in Settings, on in the session.
+        assert!(code_helpers_switched_off(&db, Some(&chose(&["3d"])), code_turn).is_empty());
+        // On in Settings, left out by the session.
+        save(&db, "codeHelpers", json!({ "3d": true }));
+        assert_eq!(
+            code_helpers_switched_off(&db, Some(&chose(&[])), code_turn),
+            ["check_3d"]
+        );
+    }
+
+    #[test]
+    fn a_sessions_own_helpers_are_read_from_its_row() {
+        let (_dir, db) = db();
+        let root = tempfile::tempdir().unwrap();
+        let id = db
+            .create_code_session(&root.path().to_string_lossy(), None, None)
+            .unwrap()
+            .id;
+        assert_eq!(session_helpers(&db, &id), None);
+        assert_eq!(session_helpers(&db, "nope"), None);
+        db.update_code_session_meta(
+            &id,
+            &crate::db::CodeSessionMetaPatch {
+                helpers: Some(Some(r#"["3d"]"#.to_string())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(session_helpers(&db, &id), Some(vec!["3d".to_string()]));
     }
 
     #[test]
