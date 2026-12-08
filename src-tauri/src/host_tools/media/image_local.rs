@@ -605,6 +605,7 @@ mod tests {
             local: None,
             openrouter_base: String::new(),
             db: None,
+            events: None,
         }
     }
 

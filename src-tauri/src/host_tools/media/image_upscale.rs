@@ -46,7 +46,7 @@ const TOOLCHEST_ROUTE: &str = "/v1/images/upscale";
 const TOOLCHEST_TIMEOUT_MS: u64 = 900_000;
 
 /// Lemonade's Real-ESRGAN, which `/api/v1/images/upscale` runs on sd-cpp.
-const LEMONADE_UPSCALER: &str = "RealESRGAN-x4plus";
+pub(super) const LEMONADE_UPSCALER: &str = "RealESRGAN-x4plus";
 const LEMONADE_ROUTE: &str = "/api/v1/images/upscale";
 const LEMONADE_TIMEOUT_MS: u64 = 900_000;
 
@@ -181,6 +181,17 @@ pub fn can_upscale(db: &Database) -> bool {
 pub struct ListedUpscaler {
     pub id: String,
     pub state: String,
+    /// How many times larger it makes a picture, when the server says.
+    pub scale: Option<serde_json::Number>,
+}
+
+impl ListedUpscaler {
+    /// What a probe keeps on its entry (`upscalerCaps` for a picture):
+    /// its scale, ×4 when the server doesn't say, and no clip limits.
+    pub fn caps(&self) -> Value {
+        let scale = self.scale.clone().map_or_else(|| json!(4), Value::Number);
+        json!({ "scale": scale, "limits": null })
+    }
 }
 
 /// The image upscalers in a `/v1/models` answer (`upscalersIn`).
@@ -203,6 +214,11 @@ pub fn upscalers_in(listed: &Value) -> Vec<ListedUpscaler> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("unknown")
                 .to_string(),
+            // A positive number only (`num`).
+            scale: m.pointer("/meta/scale").and_then(|v| match v {
+                Value::Number(n) if n.as_f64().is_some_and(|f| f > 0.0) => Some(n.clone()),
+                _ => None,
+            }),
         })
         .filter(|u| !u.id.is_empty())
         .collect()
@@ -238,10 +254,12 @@ fn answered(answer: &Value, key: &str, server: &str) -> Result<Vec<u8>, Miss> {
 
 /// `upscaler`'s instance, read fresh from its server since it may have been
 /// stopped or removed since the last read (`readyUpscaler`); or why not.
+/// What it learns is kept on the entry, as a probe keeps it.
 async fn ready_upscaler(
     upscaler: &Upscaler,
     server: &Server,
     cancel: &CancellationToken,
+    env: &Env,
 ) -> Result<String, Miss> {
     let unconfigured = |m: String| Miss::pass(m).of_kind(ImageErrorKind::Unconfigured);
     if server.base_url.is_empty() {
@@ -276,6 +294,16 @@ async fn ready_upscaler(
             found.state
         )));
     }
+    if let Some(db) = env.db.as_ref() {
+        let caps = found.caps();
+        super::save_caps(
+            db,
+            env.events.as_ref(),
+            ("imageUpscalers", &upscaler.id),
+            caps.clone(),
+            |kept| *kept == caps,
+        );
+    }
     Ok(found.id)
 }
 
@@ -284,12 +312,13 @@ async fn on_upscaler(
     upscaler: &Upscaler,
     rgb_b64: &str,
     cancel: &CancellationToken,
+    env: &Env,
 ) -> Result<Upscaled, Miss> {
     let server = Server {
         base_url: upscaler.url.trim().to_string(),
         api_key: upscaler.api_key.clone(),
     };
-    let id = ready_upscaler(upscaler, &server, cancel).await?;
+    let id = ready_upscaler(upscaler, &server, cancel, env).await?;
     let mut call = server.request(
         "POST",
         TOOLCHEST_ROUTE,
@@ -463,12 +492,18 @@ async fn on_model(
     cancel: &CancellationToken,
     env: &Env,
 ) -> Result<Upscaled, Miss> {
-    match entry.backend.as_str() {
+    let done = match entry.backend.as_str() {
         super::image_local::LOCAL => on_local(entry, rgb, env).await,
         super::image_lemonade::LEMONADE => on_lemonade(entry, rgb_b64, cancel).await,
         super::image_comfy::COMFYUI => on_comfy(entry, rgb, cancel, env).await,
         _ => Err(cannot(entry)),
+    };
+    // Its server answered, upscaling or saying it can't: keep what it can
+    // do, as the window's probe does, so the next call knows.
+    if done.is_ok() || matches!(&done, Err(miss) if is_cannot(entry, miss)) {
+        super::image_caps::keep(entry, env).await;
     }
+    done
 }
 
 /// The image models to try, in order (`capableEntries` for an upscale):
@@ -569,7 +604,7 @@ async fn upscale(
     let want = named.trim().to_lowercase();
     if !want.is_empty() {
         if let Some(upscaler) = upscalers.iter().find(|u| u.name.to_lowercase() == want) {
-            return on_upscaler(upscaler, &rgb_b64, cancel)
+            return on_upscaler(upscaler, &rgb_b64, cancel, env)
                 .await
                 .map_err(|miss| miss.message);
         }
@@ -577,7 +612,7 @@ async fn upscale(
     let mut reasons = Vec::new();
     if want.is_empty() {
         for upscaler in upscalers {
-            match on_upscaler(upscaler, &rgb_b64, cancel).await {
+            match on_upscaler(upscaler, &rgb_b64, cancel, env).await {
                 Ok(done) => return Ok(done),
                 Err(miss) if miss.kind == ImageErrorKind::Cancelled => return Err(miss.message),
                 Err(miss) => reasons.push(format!(
@@ -788,7 +823,8 @@ mod tests {
             upscalers_in(&listed),
             [ListedUpscaler {
                 id: "esrgan".into(),
-                state: "stopped".into()
+                state: "stopped".into(),
+                scale: None
             }]
         );
         assert!(unusable("failed") && !unusable("stopped"));
@@ -928,6 +964,7 @@ mod tests {
             local: engine.map(|e| e as Arc<dyn super::super::image_local::LocalEngine>),
             openrouter_base: String::new(),
             db: None,
+            events: None,
         }
     }
 
@@ -1008,6 +1045,117 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(named, "esrgan is failed — check it in llama-toolchest.");
+    }
+
+    /// A database holding Settings → Image generation's lists, and a bus a
+    /// window would hear on.
+    fn kept_env(
+        engine: Option<Arc<Engine>>,
+        saved: Value,
+    ) -> (Env, haruspex_core::events::EventReceiver) {
+        use haruspex_core::settings::{put_section_value, section_for_app_key};
+        let db = Database::open_in_memory();
+        put_section_value(&db, section_for_app_key("imageModels"), &saved).unwrap();
+        let bus = haruspex_core::events::EventBus::default();
+        let heard = bus.subscribe();
+        let mut env = env(engine);
+        env.db = Some(db);
+        env.events = Some(bus);
+        (env, heard)
+    }
+
+    fn kept(env: &Env, key: &str) -> Vec<Value> {
+        super::super::setting(env.db.as_ref().unwrap(), key)
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn an_upscaler_that_answers_keeps_its_scale_in_settings_once() {
+        let fake = Toolchest::default();
+        *fake.state.lock().unwrap() = "running".into();
+        let url = toolchest(fake.clone()).await;
+        let (env, mut heard) = kept_env(
+            None,
+            json!({ "imageModels": [], "imageUpscalers": [
+                { "id": "u1", "name": "Big", "url": url, "model": "esrgan" }
+            ] }),
+        );
+        let big = Upscaler {
+            id: "u1".into(),
+            ..upscaler("Big", &url)
+        };
+        let cancel = CancellationToken::new();
+        upscale(
+            std::slice::from_ref(&big),
+            &[],
+            "",
+            &sprite(),
+            &cancel,
+            &env,
+        )
+        .await
+        .unwrap();
+        let list = kept(&env, "imageUpscalers");
+        assert_eq!(list[0]["caps"], json!({ "scale": 4, "limits": null }));
+        let at = list[0]["capsAt"].as_i64().unwrap();
+        assert!(matches!(
+            heard.try_recv().unwrap().event,
+            haruspex_core::events::CoreEvent::SettingsChanged { .. }
+        ));
+        // The same answer again writes nothing.
+        upscale(&[big], &[], "", &sprite(), &cancel, &env)
+            .await
+            .unwrap();
+        assert_eq!(kept(&env, "imageUpscalers")[0]["capsAt"].as_i64(), Some(at));
+        assert!(heard.try_recv().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_image_model_keeps_whether_it_upscales_once_it_has_answered() {
+        let saved = json!({ "imageModels": [
+            { "id": "m1", "name": "Ming", "backend": "local", "model": "ming" }
+        ] });
+        let ming = Entry {
+            id: "m1".into(),
+            model: "ming".into(),
+            ..model("Ming", "local", None)
+        };
+        let cancel = CancellationToken::new();
+
+        // An engine with an upscaler: it upscales, and keeps that it can.
+        let engine = Arc::new(Engine {
+            upscaler: true,
+            ..Engine::default()
+        });
+        let (env, _heard) = kept_env(Some(engine), saved.clone());
+        upscale(
+            &[],
+            std::slice::from_ref(&ming),
+            "",
+            &sprite(),
+            &cancel,
+            &env,
+        )
+        .await
+        .unwrap();
+        let caps = &kept(&env, "imageModels")[0]["caps"];
+        assert_eq!(caps["upscale"], json!(true));
+        assert_eq!(caps["inpaint"], json!(true));
+        assert_eq!(caps["transparency"], json!(true));
+
+        // One without: it says it can't, and keeps that, so the next call
+        // knows without asking.
+        let (env, _heard) = kept_env(Some(Arc::new(Engine::default())), saved);
+        let said = upscale(&[], &[ming], "", &sprite(), &cancel, &env)
+            .await
+            .unwrap_err();
+        assert_eq!(said, NO_UPSCALE);
+        let list = kept(&env, "imageModels");
+        assert_eq!(list[0]["caps"]["upscale"], json!(false));
+        let again = super::super::image::read_entries(Some(&Value::Array(list)));
+        assert_eq!(again[0].upscale, Some(false));
+        assert!(!model_upscales(&again[0]));
     }
 
     #[tokio::test]

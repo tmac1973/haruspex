@@ -79,6 +79,8 @@ pub fn runs_here(backend: &str) -> bool {
 /// One image model of Settings → Image generation (`ImageModelEntry`).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Entry {
+    /// Its id in the list, which a probe's answer is kept under.
+    pub id: String,
     pub name: String,
     pub backend: String,
     pub url: String,
@@ -120,6 +122,7 @@ pub fn read_entries(saved: Option<&Value>) -> Vec<Entry> {
         .into_iter()
         .flatten()
         .map(|entry| Entry {
+            id: text(entry, "id"),
             name: text(entry, "name"),
             backend: text(entry, "backend"),
             url: text(entry, "url"),
@@ -1155,9 +1158,11 @@ pub struct Env {
     pub local: Option<std::sync::Arc<dyn super::image_local::LocalEngine>>,
     /// OpenRouter's API (`image_openrouter::OPENROUTER_BASE`, or a test's).
     pub openrouter_base: String,
-    /// Where what paid pictures cost is counted (`generation_spend`); `None`
-    /// in a test.
+    /// Where what paid pictures cost is counted (`generation_spend`), and
+    /// what a model can do is kept; `None` in a test.
     pub db: Option<Database>,
+    /// Where a window hears that Settings changed; `None` in a test.
+    pub events: Option<haruspex_core::events::EventBus>,
 }
 
 /// Draw on `entry`, one of `models_on` that are on, if it can be run here.
@@ -1229,6 +1234,9 @@ pub(super) async fn try_on_drawn(
     if models_on > 1 && entry.name != drawn.made.model {
         drawn.made.notes.push(format!("Made with {}.", entry.name));
     }
+    // It answered, so what it says it can do is worth keeping, as the
+    // window's probe keeps it.
+    super::image_caps::keep(entry, env).await;
     Ok(drawn)
 }
 
@@ -1293,6 +1301,7 @@ pub(super) async fn entries_with_keys(db: &Database) -> Vec<Entry> {
 /// What a drawing in the app waits on: the real intervals, Settings →
 /// Network's proxy, and the app's bundled engine.
 pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
+    use tauri::Manager;
     Env {
         poll: POLL,
         retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
@@ -1302,6 +1311,9 @@ pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
         ))),
         openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
         db: Some(db.clone()),
+        events: app
+            .try_state::<haruspex_core::events::EventBus>()
+            .map(|bus| bus.inner().clone()),
     }
 }
 
@@ -1524,6 +1536,7 @@ mod tests {
             local: None,
             openrouter_base: String::new(),
             db: None,
+            events: None,
         }
     }
 
@@ -2241,6 +2254,78 @@ mod tests {
             both.starts_with("No image model answered: Ming ("),
             "{both}"
         );
+    }
+
+    #[tokio::test]
+    async fn the_model_that_drew_keeps_what_it_can_do_in_settings_once() {
+        use haruspex_core::settings::{put_section_value, section_for_app_key};
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done(), done()];
+        let url = serve(fake.clone()).await;
+        let down = dead().await;
+        let db = Database::open_in_memory();
+        let saved = json!({ "imageModels": [
+            { "id": "d", "name": "Down", "backend": TOOLCHEST, "url": down },
+            { "id": "m", "name": "Ming", "backend": TOOLCHEST, "url": url }
+        ] });
+        put_section_value(&db, section_for_app_key("imageModels"), &saved).unwrap();
+        let bus = haruspex_core::events::EventBus::default();
+        let mut heard = bus.subscribe();
+        let env = Env {
+            db: Some(db.clone()),
+            events: Some(bus),
+            ..fast()
+        };
+        let entries = [
+            Entry {
+                id: "d".into(),
+                ..toolchest("Down", &down)
+            },
+            Entry {
+                id: "m".into(),
+                ..toolchest("Ming", &url)
+            },
+        ];
+        let call = args(json!({}));
+        let cancel = CancellationToken::new();
+        route(&entries, &call, 7, &cancel, &env).await.unwrap();
+
+        let kept = || {
+            setting(&db, "imageModels")
+                .and_then(|v| v.as_array().cloned())
+                .unwrap()
+        };
+        let list = kept();
+        // The one away keeps nothing; the one that drew, the window's shape.
+        assert!(list[0].get("caps").is_none());
+        let caps = &list[1]["caps"];
+        assert_eq!(caps["upscale"], json!(false));
+        assert!(caps.get("inpaint").is_none(), "{caps}");
+        for key in [
+            "transparency",
+            "seamlessTiling",
+            "loras",
+            "maxLoras",
+            "edit",
+            "maxEditImages",
+        ] {
+            assert!(caps.get(key).is_some(), "{key} in {caps}");
+        }
+        let at = list[1]["capsAt"].as_i64().unwrap();
+        assert!(matches!(
+            heard.try_recv().unwrap().event,
+            haruspex_core::events::CoreEvent::SettingsChanged { .. }
+        ));
+        // Read back, the entry knows it can't upscale.
+        assert_eq!(
+            read_entries(Some(&Value::Array(list)))[1].upscale,
+            Some(false)
+        );
+
+        // The same answer again writes nothing.
+        route(&entries, &call, 7, &cancel, &env).await.unwrap();
+        assert_eq!(kept()[1]["capsAt"].as_i64(), Some(at));
+        assert!(heard.try_recv().is_none());
     }
 
     #[tokio::test]
