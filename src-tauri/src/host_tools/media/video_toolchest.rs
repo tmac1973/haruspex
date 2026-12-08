@@ -926,6 +926,7 @@ pub(super) mod fake {
                 image_dir: image.to_path_buf(),
                 overrides: Default::default(),
                 openrouter_base: String::new(),
+                events: None,
             },
             owner: Owner {
                 conversation_id: Some("chat-1".to_string()),

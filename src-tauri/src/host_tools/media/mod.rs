@@ -44,7 +44,9 @@ pub mod video_toolchest;
 use std::path::PathBuf;
 
 use haruspex_core::db::Database;
-use haruspex_core::settings::{get_section_value, section_for_app_key};
+use haruspex_core::events::{CoreEvent, EventBus};
+use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
+use haruspex_core::time_util::now_ms;
 use haruspex_core::tools::native::media_gen::generation_tool;
 use haruspex_core::tools::{
     ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
@@ -174,6 +176,54 @@ pub(crate) fn setting(db: &Database, key: &str) -> Option<Value> {
         .ok()
         .flatten()
         .and_then(|section| section.get(key).cloned())
+}
+
+/// Keep what a probe said entry `id` of the `key` list can do
+/// (`entryStore.saveCaps`): its `caps`, and `capsAt` for when. Nothing is
+/// written when `same` says the kept caps already are these, or no entry has
+/// that id. A window that is open hears of it through `events`, and reads the
+/// section again.
+pub(crate) fn save_caps(
+    db: &Database,
+    events: Option<&EventBus>,
+    (key, id): (&str, &str),
+    caps: Value,
+    same: impl Fn(&Value) -> bool,
+) {
+    let section = section_for_app_key(key);
+    let mut saved = match get_section_value(db, section) {
+        Ok(Some(Value::Object(saved))) => saved,
+        Ok(_) => return,
+        Err(e) => {
+            log::warn!("could not read {key} to keep what a model can do: {e}");
+            return;
+        }
+    };
+    let Some(entry) = saved
+        .get_mut(key)
+        .and_then(Value::as_array_mut)
+        .and_then(|list| {
+            list.iter_mut()
+                .find(|e| e.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if entry.get("caps").is_some_and(&same) {
+        return;
+    }
+    entry.insert("caps".to_string(), caps);
+    entry.insert("capsAt".to_string(), Value::from(now_ms()));
+    if let Err(e) = put_section_value(db, section, &Value::Object(saved)) {
+        log::warn!("could not keep what a model can do in {key}: {e}");
+        return;
+    }
+    if let Some(events) = events {
+        events.publish(CoreEvent::SettingsChanged {
+            section: section.as_str().to_string(),
+        });
+    }
 }
 
 /// A text setting, trimmed; empty when it was never saved.
