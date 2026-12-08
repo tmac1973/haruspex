@@ -33,9 +33,9 @@ Each device with a token has its own permissions: **Read** (list and follow sess
 
 ## Use it from a browser
 
-The page lists your Code sessions, the open ones first. Pick one to follow it as it runs, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes (edit the file first if you like) and whether to use a repo's instructions. **New session** starts one in a folder on this computer, in a new worktree if you tick it; on Windows, pick This PC or a WSL distro first.
+The page lists your Code sessions, the open ones first. Pick one to follow it, send messages, steer or stop a turn, and answer what a turn asks: commands, the agent's questions, MCP tools, skill writes (edit the file first if you like) and whether to use a repo's instructions. **New session** starts one in a folder on this computer, in a new worktree if you tick it; on Windows, pick This PC or a WSL distro first.
 
-Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). File names in a session are links: click one to read the file (it can't be edited from the page). Images attached to messages show as thumbnails, and pictures the model put in an answer show as they do here; click one for full size.
+Attach pictures with 📎 or a paste, up to 8 a message. `/name` runs a skill, and `/compact`, `/skills` and `/new` work as in the Code tab (see `code-sessions`). File names in a session are links: click one to read the file (not edit it). Pictures in messages show as they do here; click one for full size. A picture, song or clip made in the background shows its card, with Stop; its chat or session hears when it ends.
 
 **Home**, first in the switch atop the list, shows this computer's Home band and cards, read-only (see `home`); tap a Code session to open it. **Notebooks** reads, searches and edits your notebooks (see `notebooks`).
 
@@ -65,5 +65,5 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 
 - Traffic is encrypted. Checking the fingerprint on the first visit is what tells you it's this computer you reached.
 - Tokens are stored only as hashes, so Haruspex can't show one again.
-- Ten wrong tokens in a minute from one address blocks that address for the rest of the minute.
+- Ten wrong tokens in a minute from one address block it for the rest of that minute.
 - Web pages on other sites can't use it, even from a trusted computer: requests must come from the page itself and name this computer.

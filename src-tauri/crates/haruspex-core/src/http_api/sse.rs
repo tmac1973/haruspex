@@ -33,6 +33,7 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
             | CoreEvent::SettingsChanged { .. }
             | CoreEvent::NotebookChanged { .. }
             | CoreEvent::MemoryChanged {}
+            | CoreEvent::TaskChanged { .. }
             | CoreEvent::ShellOutput { .. }
             | CoreEvent::ShellExit { .. } => false,
         },
@@ -124,4 +125,24 @@ fn async_stream(
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_background_task_reaches_the_owner_and_no_guest() {
+        let ev = CoreEvent::TaskChanged {
+            task: serde_json::json!({ "id": "t1", "owner": "chat:c1" }),
+        };
+        assert!(event_visible_to_role(&ev, &Role::owner_all()));
+        let guest = Role::Guest {
+            conversation_id: "c1".into(),
+            allowed_tools: vec![],
+            guest_id: None,
+            name: None,
+        };
+        assert!(!event_visible_to_role(&ev, &guest));
+    }
 }

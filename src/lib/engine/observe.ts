@@ -8,7 +8,6 @@
  * lines in Rust as the log file is redacted. The queue and the tasks live in
  * Rust and every window sees the same, so the main window answers those.
  */
-import { invoke } from '@tauri-apps/api/core';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { listen } from '@tauri-apps/api/event';
 import { debugLogsSince } from '#lib/debugLog.ts';
@@ -48,18 +47,18 @@ export async function dispatchObserve(op: ObserveOp, label: string): Promise<unk
 		case 'inference.queue':
 			return rpc.inference_queue_snapshot();
 		case 'tasks.list': {
-			const all = await invoke<BackgroundTask[]>('task_list');
+			const all = await rpc.task_list({});
 			return all.filter((t) => !op.owner || t.owner === op.owner).map(taskOut);
 		}
 		case 'tasks.get': {
-			const found = (await invoke<BackgroundTask[]>('task_list')).find((t) => t.id === op.taskId);
+			const found = (await rpc.task_list({})).find((t) => t.id === op.taskId);
 			if (!found) throw new Error(`no task ${op.taskId}`);
 			return taskOut(found);
 		}
 		case 'tasks.cancel': {
-			const known = await invoke<BackgroundTask[]>('task_list');
+			const known = await rpc.task_list({});
 			if (!known.some((t) => t.id === op.taskId)) throw new Error(`no task ${op.taskId}`);
-			return { cancelling: await invoke<boolean>('task_cancel', { id: op.taskId }) };
+			return { cancelling: await rpc.task_cancel({ id: op.taskId }) };
 		}
 		default:
 			throw new Error(`unknown operation ${(op as { type?: string }).type}`);

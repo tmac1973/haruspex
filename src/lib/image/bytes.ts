@@ -4,6 +4,7 @@
  * pictures as data URLs and by the callers that read the cache directly.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime, mediaUrl } from '#lib/ipc/transport.ts';
 import { bytesToBase64 } from '#lib/utils/base64.ts';
 
 /** The type a picture's first bytes say it is; PNG when they say nothing. */
@@ -15,9 +16,17 @@ export function mimeOf(bytes: Uint8Array): string {
 	return 'image/png';
 }
 
-/** A cached picture's bytes, by its hash. Rejects when it is not in the cache. */
+/**
+ * A cached picture's bytes, by its hash. Rejects when it is not in the cache.
+ * A browser on Remote control reads it from the computer Haruspex runs on.
+ */
 export async function readCachedImage(hash: string): Promise<Uint8Array> {
-	return new Uint8Array(await invoke<ArrayBuffer>('image_read_bytes', { hash }));
+	if (isTauriRuntime()) {
+		return new Uint8Array(await invoke<ArrayBuffer>('image_read_bytes', { hash }));
+	}
+	const res = await fetch(mediaUrl('img', hash), { credentials: 'same-origin' });
+	if (!res.ok) throw new Error(`No picture ${hash} (${res.status})`);
+	return new Uint8Array(await res.arrayBuffer());
 }
 
 /** `bytes` as a `data:` URL of the type they say they are. */

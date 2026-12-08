@@ -414,10 +414,18 @@ pub fn run() {
             {
                 use tauri::Emitter;
                 let (changed, cancel) = (app.handle().clone(), app.handle().clone());
+                // A browser on Remote control follows them over core's events.
+                let bus = app
+                    .state::<haruspex_core::events::EventBus>()
+                    .inner()
+                    .clone();
                 app.manage(tasks::BackgroundTasks::new(
                     Some(app.state::<Database>().inner().clone()),
                     std::sync::Arc::new(move |t| {
                         let _ = changed.emit("task://changed", t);
+                        if let Ok(task) = serde_json::to_value(t) {
+                            bus.publish(haruspex_core::events::CoreEvent::TaskChanged { task });
+                        }
                     }),
                     std::sync::Arc::new(move |id| {
                         let _ = cancel.emit("task://cancel", id);

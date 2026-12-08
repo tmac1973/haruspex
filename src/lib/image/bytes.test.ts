@@ -6,6 +6,7 @@ vi.mock('@tauri-apps/api/core', async () =>
 
 import { invoke } from '@tauri-apps/api/core';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { imageDataUrl, isFullyOpaque, mimeOf, readCachedImage } from './bytes.ts';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
@@ -36,6 +37,24 @@ describe('readCachedImage', () => {
 	it('rejects when the picture is gone', async () => {
 		vi.mocked(invoke).mockRejectedValue(new Error('not found'));
 		await expect(readCachedImage('abc')).rejects.toThrow('not found');
+	});
+
+	it('reads it from the computer Haruspex runs on in a browser', async () => {
+		__setTransportRuntimeForTest('browser');
+		const fetch = vi.fn(async () => new Response(PNG));
+		vi.stubGlobal('fetch', fetch);
+		try {
+			expect(await readCachedImage('abc')).toEqual(PNG);
+			expect(fetch).toHaveBeenCalledWith('/api/v1/media/images/abc', {
+				credentials: 'same-origin'
+			});
+			expect(invoke).not.toHaveBeenCalled();
+			fetch.mockResolvedValueOnce(new Response('', { status: 404 }));
+			await expect(readCachedImage('gone')).rejects.toThrow('No picture gone (404)');
+		} finally {
+			vi.unstubAllGlobals();
+			__setTransportRuntimeForTest(null);
+		}
 	});
 });
 

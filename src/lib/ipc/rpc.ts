@@ -6,6 +6,7 @@ import { IPC } from '#lib/ipc/commands.ts';
 import { callRpc, isTauriRuntime, UnsupportedInBrowserError } from '#lib/ipc/transport.ts';
 import type { ActiveJobRun } from '#lib/ipc/gen/ActiveJobRun.ts';
 import type { BackendDescriptor } from '#lib/ipc/gen/BackendDescriptor.ts';
+import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';
 import type { BgProcess } from '#lib/ipc/gen/BgProcess.ts';
 import type { ChatConversationIdArgs } from '#lib/ipc/gen/ChatConversationIdArgs.ts';
 import type { ChatSendTurnArgs } from '#lib/ipc/gen/ChatSendTurnArgs.ts';
@@ -79,6 +80,9 @@ import type { ShellSessionIdArgs } from '#lib/ipc/gen/ShellSessionIdArgs.ts';
 import type { ShellSteerTurnArgs } from '#lib/ipc/gen/ShellSteerTurnArgs.ts';
 import type { ShellTurnAck } from '#lib/ipc/gen/ShellTurnAck.ts';
 import type { StreamChunk } from '#lib/ipc/gen/StreamChunk.ts';
+import type { TaskIdArgs } from '#lib/ipc/gen/TaskIdArgs.ts';
+import type { TaskListArgs } from '#lib/ipc/gen/TaskListArgs.ts';
+import type { TaskOwnerArgs } from '#lib/ipc/gen/TaskOwnerArgs.ts';
 import type { TicketDto } from '#lib/ipc/gen/TicketDto.ts';
 
 export const rpc = {
@@ -299,5 +303,14 @@ export const rpc = {
 	},
 	shell_steer_turn(args: ShellSteerTurnArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.shell_steer_turn, { ...args });
+	},
+	task_cancel(args: TaskIdArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.task_cancel, { ...args });
+	},
+	task_list(args: TaskListArgs): Promise<Array<BackgroundTask>> {
+		return callRpc<Array<BackgroundTask>>(IPC.task_list, { ...args });
+	},
+	task_take_notices(args: TaskOwnerArgs): Promise<Array<BackgroundTask>> {
+		return callRpc<Array<BackgroundTask>>(IPC.task_take_notices, { ...args });
 	},
 } as const;
