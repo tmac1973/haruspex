@@ -1,4 +1,6 @@
 import { rpc } from '#lib/ipc/rpc.ts';
+import { followSessionSubtasks } from '#lib/stores/code/coreDriver.ts';
+import { activeBackgroundSubtasks } from '#lib/stores/code/coreSubtasks.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
@@ -93,6 +95,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	mcpServers = $state<string[] | null>(null);
 	messages = $state<ChatMessage[]>([]);
 	messageSteps = $state<Record<number, SearchStep[]>>({});
+	subtaskNotices: string[] = [];
 	messageStats = $state<Record<number, MessageStats>>({});
 	messageStops = $state<Record<number, AgentStopReason>>({});
 	messageHistorySent = $state<Record<number, string[]>>({});
@@ -145,6 +148,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 	private readonly unwatch: () => void;
 	private readonly unwatchShell: () => void;
 	private readonly unwatchTasks: () => void;
+	private readonly unfollowSubtasks: () => void;
 
 	constructor(record: CodeSessionRecord) {
 		this.pr = new SessionPr(record.id);
@@ -181,6 +185,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.unwatchTasks = setTaskHandler(`code:${this.id}`, () => {
 			void this.flushWatchNotifications();
 		});
+		this.unfollowSubtasks = followSessionSubtasks(this);
 		void initTasks()
 			.then(() => this.flushWatchNotifications())
 			.catch((e: unknown) => console.warn('code: could not deliver waiting notices:', e));
@@ -255,7 +260,12 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 
 	stopBackground = (id: string): Promise<void> => stopSessionBackground(this, id);
 
-	/** Stop one of this turn's subtasks; its card turns to stopped when core ends it. */
+	/** Stop the background subtasks still running, when the session closes. */
+	stopBackgroundSubtasks = (): void => {
+		for (const id of activeBackgroundSubtasks(this)) this.stopSubtask(id);
+	};
+
+	/** Stop one of this session's subtasks; its card turns to stopped when core ends it. */
 	stopSubtask = (id: string): void => {
 		void rpc.code_cancel_subtask({ subtaskId: id }).catch((e: unknown) => {
 			console.warn('[code] stopping a subtask failed:', e);
@@ -400,6 +410,7 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 		this.unwatch();
 		this.unwatchShell();
 		this.unwatchTasks();
+		this.unfollowSubtasks();
 		this.pr.dispose();
 		clearCodeWatches(this.id);
 		resetSessionApproval(codeApprovalKey(this.id));

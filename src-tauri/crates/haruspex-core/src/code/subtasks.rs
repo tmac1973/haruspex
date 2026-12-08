@@ -153,16 +153,22 @@ pub fn refusal(args: &Value, ctx: &ToolExecContext) -> Option<String> {
         }
         Some(_) => return Some("mode must be \"read\" or \"write\".".into()),
     }
-    if args.get("background").and_then(Value::as_bool) == Some(true) {
+    if args.get("background").and_then(Value::as_bool) == Some(true)
+        && (ctx.profile != ToolModeProfile::Code || is_job_turn(&ctx.session_id))
+    {
         return Some("Background subtasks are not available here; leave background off.".into());
     }
     None
 }
 
+/// A job's turns run as `job-<id>-run-<run>`.
+fn is_job_turn(session_id: &str) -> bool {
+    session_id.starts_with("job-") && session_id.contains("-run-")
+}
+
 /// Why mode write isn't on offer to this turn, or None when it is.
 fn write_refusal(ctx: &ToolExecContext) -> Option<&'static str> {
-    // A job's turns run as `job-<id>-run-<run>`.
-    if ctx.session_id.starts_with("job-") && ctx.session_id.contains("-run-") {
+    if is_job_turn(&ctx.session_id) {
         return Some(
             "A job's subtasks only read: use mode \"read\", and make the change yourself.",
         );
@@ -328,7 +334,8 @@ pub const SUBTASKS_PROMPT_SECTION: &str = "SUBTASKS:
 - mode read: it reads, searches and runs read-only commands. Use it for independent parts that need many files read: \"find every caller of X and how they handle errors\", \"work out how the tests mock Y\". Not for one file you could read yourself, or for work that depends on another part's answer.
 - When a request has several independent parts, delegate them in your FIRST response, before reading files yourself: the subtasks run at the same time and keep your own context small. Do the parts that depend on their answers after they report.
 - Write each task in full: what to find out or change, where to start, and what the report must contain.
-- Several delegate calls in one response run at the same time where the server allows it; at most 8 per turn.";
+- Several delegate calls in one response run at the same time where the server allows it; at most 8 per turn.
+- background: true returns at once and the subtask runs on after your answer; its report arrives in a notification turn. Use it for work you don't need before answering; don't wait or poll for it.";
 
 /// The section's line on mode write, for a turn that offers it.
 pub const SUBTASKS_WRITE_LINE: &str = "- mode write: it makes a change in its own copy of the project, made from this folder as it is now, and can build and test there. When it finishes, its changes are applied to this folder for you; the result lists the files, or the conflict and the patch if they clash with changes made meanwhile. Give writers changes that touch different files from each other and from what you are editing, and check the applied files afterwards.";
@@ -593,7 +600,7 @@ struct WriterCopy {
 
 /// A copy of the session's folder for a writer, or what to tell the parent.
 async fn writer_copy(
-    core: &HaruspexCore,
+    core: &Arc<HaruspexCore>,
     ctx: &ToolExecContext,
     workdir: &std::path::Path,
 ) -> Result<WriterCopy, String> {
@@ -613,11 +620,54 @@ async fn writer_copy(
     })
 }
 
+/// The most background subtasks one session runs at once.
+pub const BACKGROUND_SUBTASKS_RUNNING: usize = 4;
+
+/// One session's background subtasks' slots: apart from its turns' own.
+fn background_slots(session_id: &str) -> Arc<Semaphore> {
+    static SLOTS: OnceLock<Mutex<HashMap<String, Arc<Semaphore>>>> = OnceLock::new();
+    let mut map = SLOTS.get_or_init(Default::default).lock_or_recover();
+    map.retain(|_, s| Arc::strong_count(s) > 1);
+    map.entry(session_id.to_string())
+        .or_insert_with(|| Arc::new(Semaphore::new(BACKGROUND_SUBTASKS_RUNNING)))
+        .clone()
+}
+
+/// A subtask `delegate` accepted, with all it needs to run on its own.
+struct SubtaskJob {
+    core: Arc<HaruspexCore>,
+    /// The parent's session.
+    session_id: String,
+    /// The subtask's own session.
+    session: String,
+    label: String,
+    task: String,
+    descriptor: BackendDescriptor,
+    workdir: PathBuf,
+    interaction: Arc<dyn InteractionDelegate>,
+    copy: Option<WriterCopy>,
+    card: Arc<CardPublisher>,
+    stop: CancellationToken,
+    /// The parent turn's write guard; none in the background, which takes
+    /// the folder for its apply alone.
+    guard: Option<Arc<crate::code_writes::TurnWriteGuard>>,
+    slots: Arc<Semaphore>,
+    background: bool,
+}
+
+/// What a finished subtask hands its parent.
+struct SubtaskEnd {
+    text: String,
+    failed: bool,
+    whole: Option<String>,
+}
+
 /// The `delegate` tool: a subtask on the turn's own model, reading the
 /// session's folder or writing in its own copy, as the tool result its
-/// parent reads.
+/// parent reads. With `background` it runs on after the call returns, and its
+/// result reaches the session as the card's `notice` when it ends.
 pub async fn execute_delegate(
-    core: &HaruspexCore,
+    core: &Arc<HaruspexCore>,
     args: &Value,
     ctx: &ToolExecContext,
 ) -> ToolOutput {
@@ -628,6 +678,7 @@ pub async fn execute_delegate(
         return ToolOutput::err("Error: No project folder set.");
     };
     let write = args.get("mode").and_then(Value::as_str) == Some("write");
+    let background = args.get("background").and_then(Value::as_bool) == Some(true);
     let copy = if write {
         match writer_copy(core, ctx, &workdir).await {
             Ok(copy) => Some(copy),
@@ -675,17 +726,92 @@ pub async fn execute_delegate(
             started_at: None,
             ended_at: None,
             apply: None,
+            background,
+            notice: None,
         }),
     });
     card.update(|_| {});
-    // Its own stop, which the turn's Stop also pulls (`cancel_subtask`).
-    let stop = ctx.cancel.child_token();
+    // Its own stop. The turn's Stop pulls a blocking one too; a background
+    // one runs on after the turn, so only its card's Stop (or closing the
+    // session) ends it.
+    let stop = if background {
+        CancellationToken::new()
+    } else {
+        ctx.cancel.child_token()
+    };
+    let job = SubtaskJob {
+        core: core.clone(),
+        session_id: ctx.session_id.clone(),
+        session,
+        label: label.clone(),
+        task,
+        descriptor,
+        workdir,
+        interaction: ctx.interaction.clone(),
+        copy,
+        card: card.clone(),
+        stop,
+        guard: if background {
+            None
+        } else {
+            crate::agent::iteration::current_write_guard()
+        },
+        slots: if background {
+            background_slots(&ctx.session_id)
+        } else {
+            session_slots(&ctx.session_id)
+        },
+        background,
+    };
+    if background {
+        tokio::spawn(async move {
+            let end = run_job(job).await;
+            card.update(|c| c.notice = Some(end.text));
+        });
+        return ToolOutput::ok(format!(
+            "Started subtask \"{label}\" in the background (id {id}). You'll get a notification turn with its report when it finishes — do NOT wait or poll for it; carry on, or finish your answer."
+        ));
+    }
+    let end = run_job(job).await;
+    let mut out = if end.failed {
+        ToolOutput::err(end.text)
+    } else {
+        ToolOutput::ok(end.text)
+    };
+    if let Some(whole) = end.whole {
+        out.keep_whole = Some(Box::new((format!("delegate({label})"), whole)));
+    }
+    out
+}
+
+/// Run a subtask from its slot to its end, keeping its card current.
+async fn run_job(job: SubtaskJob) -> SubtaskEnd {
+    let SubtaskJob {
+        core,
+        session_id,
+        session,
+        label,
+        task,
+        descriptor,
+        workdir,
+        interaction,
+        copy,
+        card,
+        stop,
+        guard,
+        slots,
+        background,
+    } = job;
+    let id = card.card.lock_or_recover().id.clone();
     let _running = Running::register(&id, stop.clone());
-    let slots = session_slots(&ctx.session_id);
     let _slot = tokio::select! {
         permit = slots.acquire_owned() => match permit {
             Ok(p) => p,
-            Err(_) => return ToolOutput::err("Error: the subtask could not start."),
+            Err(_) => return SubtaskEnd {
+                text: "Error: the subtask could not start.".into(),
+                failed: true,
+                whole: None,
+            },
         },
         () = stop.cancelled() => {
             if let Some(copy) = &copy {
@@ -695,7 +821,12 @@ pub async fn execute_delegate(
                 c.status = "stopped".into();
                 c.ended_at = Some(crate::time_util::now_ms());
             });
-            return ToolOutput::err(format!("Subtask \"{label}\" was stopped before it started."));
+            let text = if background {
+                format!("Subtask \"{label}\" was stopped by the user before it started; do not start it again.")
+            } else {
+                format!("Subtask \"{label}\" was stopped before it started.")
+            };
+            return SubtaskEnd { text, failed: true, whole: None };
         }
     };
     card.update(|c| {
@@ -707,8 +838,8 @@ pub async fn execute_delegate(
         WriteChild {
             linked: copy.worktree.linked.clone(),
             interaction: Arc::new(WritingSubtask {
-                parent: ctx.interaction.clone(),
-                parent_session: ctx.session_id.clone(),
+                parent: interaction.clone(),
+                parent_session: session_id.clone(),
                 label: label.clone(),
                 waiting: Arc::new(move |waiting| {
                     waiting_card.update(|c| {
@@ -726,7 +857,7 @@ pub async fn execute_delegate(
         None => workdir,
     };
     let run = run_subtask_child(
-        core,
+        &core,
         &session,
         descriptor,
         child_dir,
@@ -738,15 +869,33 @@ pub async fn execute_delegate(
     let finished = matches!(&run, Ok(run) if !run.stopped);
     let changes = match &copy {
         Some(copy) => {
+            // In the background the turn that started it may be over: the
+            // apply takes the folder under the subtask's own name, and gives
+            // it back after.
+            let own = guard.is_none().then(|| {
+                Arc::new(crate::code_writes::TurnWriteGuard::new(
+                    core.code_write_host(),
+                    crate::code_writes::TurnWriteGuardOptions {
+                        session_id: session.clone(),
+                        title: label.clone(),
+                        owner: "core".into(),
+                        folder: host_folder(&copy.folder, copy.wsl.as_deref()),
+                        turn_at: None,
+                    },
+                ))
+            });
             let target = ApplyTarget {
                 host: copy.host.as_ref(),
-                session_id: &ctx.session_id,
+                session_id: &session_id,
                 folder: &copy.folder,
                 wsl: copy.wsl.as_deref(),
-                guard: crate::agent::iteration::current_write_guard(),
+                guard: guard.clone().or_else(|| own.clone()),
                 stop: stop.clone(),
             };
             let back = bring_back(&target, &copy.worktree, finished).await;
+            if let Some(own) = own {
+                own.finish().await;
+            }
             let text = apply_text(&back);
             card.update(|c| c.apply = Some(back.card));
             text
@@ -761,20 +910,30 @@ pub async fn execute_delegate(
                 c.status = if run.stopped { "stopped" } else { "done" }.into();
                 c.report = (!run.report.is_empty()).then(|| run.report.clone());
             });
-            let mut out = if run.stopped {
+            let text = if run.stopped {
                 let said = if run.report.is_empty() {
                     String::new()
                 } else {
                     format!(" What it had written:\n\n{}", run.report)
                 };
-                ToolOutput::err(format!("Subtask \"{label}\" was stopped.{said}{changes}"))
+                let who = if background {
+                    " by the user; do not start it again"
+                } else {
+                    ""
+                };
+                format!("Subtask \"{label}\" was stopped{who}.{said}{changes}")
+            } else if background {
+                format!("Subtask \"{label}\" (done):\n\n{}{changes}", run.report)
             } else {
-                ToolOutput::ok(format!("{}{changes}", run.report))
+                format!("{}{changes}", run.report)
             };
-            if let Some(whole) = run.whole {
-                out.keep_whole = Some(Box::new((format!("delegate({label})"), whole)));
+            SubtaskEnd {
+                text,
+                failed: run.stopped,
+                // A background report reaches the parent in a new turn,
+                // where nothing keeps the whole: it stays cut.
+                whole: if background { None } else { run.whole },
             }
-            out
         }
         Err(e) => {
             card.update(|c| {
@@ -782,7 +941,11 @@ pub async fn execute_delegate(
                 c.status = "failed".into();
                 c.error = Some(e.clone());
             });
-            ToolOutput::err(format!("Error in subtask \"{label}\": {e}{changes}"))
+            SubtaskEnd {
+                text: format!("Error in subtask \"{label}\": {e}{changes}"),
+                failed: true,
+                whole: None,
+            }
         }
     }
 }

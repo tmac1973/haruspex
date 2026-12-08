@@ -11,6 +11,7 @@ import {
 	peekCompletedCodeWatches
 } from '#lib/shell/backgroundWatch.ts';
 import { takeNotices } from '#lib/tasks/notices.ts';
+import { buildSubtaskNotification } from '#lib/code/subtaskNotice.ts';
 import { hasPendingNotices } from '#lib/tasks/store.svelte.ts';
 import { folderExists, updateCodeSessionMeta } from '#lib/code/db.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
@@ -158,6 +159,11 @@ export async function sendToSession(
 /** Deliver waiting watched commands, background tasks, and PR auto-fix events. */
 export async function flushWatchNotificationsOn(host: CodeSessionHost): Promise<void> {
 	if (host.busy || host.closed || host.flushing || host.folderMissing || host.noticesHeld) return;
+	if (host.subtaskNotices.length > 0) {
+		const notices = host.subtaskNotices.splice(0);
+		await runSessionTurn(host, { role: 'user', content: buildSubtaskNotification(notices) });
+		return;
+	}
 	const completed = peekCompletedCodeWatches(host.id);
 	if (completed.length === 0) {
 		if (await flushTaskNoticesOn(host)) return;

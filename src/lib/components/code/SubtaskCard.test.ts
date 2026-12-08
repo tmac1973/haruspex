@@ -166,3 +166,13 @@ describe('SubtaskCard for a writing subtask', () => {
 		expect(screen.getByTestId('subtask-apply').textContent).toContain('Changed no files');
 	});
 });
+
+describe('SubtaskCard in the background', () => {
+	it('says it runs in the background', () => {
+		const { unmount } = render(SubtaskCard, { subtask: { ...base, background: true } });
+		screen.getByText('Background subtask');
+		unmount();
+		render(SubtaskCard, { subtask: { ...base, mode: 'write', background: true } });
+		screen.getByText('Background writing subtask');
+	});
+});

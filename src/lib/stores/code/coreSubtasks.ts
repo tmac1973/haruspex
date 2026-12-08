@@ -7,6 +7,7 @@ import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import {
 	latestPictureOnly,
+	subtaskActive,
 	subtaskParent,
 	withCard,
 	type SubtaskState
@@ -83,4 +84,54 @@ export function applySubtaskEvent(
 /** `steps` with `usd` more on the card of the subtask running as `session`. */
 export function addSubtaskCost(steps: SearchStep[], session: string, usd: number): SearchStep[] {
 	return onSubtask(steps, session, (s) => ({ ...s, costUsd: (s.costUsd ?? 0) + usd })) ?? steps;
+}
+
+/** What a subtask event changed in a whole session: its live turn or a saved message. */
+export interface SessionSubtaskEffect {
+	searchSteps?: SearchStep[];
+	messageSteps?: Record<number, SearchStep[]>;
+	usage?: SubtaskEventEffect['usage'];
+	session?: string;
+	/** A background subtask ended: what to hand the agent. */
+	notice?: string;
+}
+
+/**
+ * What `event` changes in session `sessionId`: the turn that is running, or,
+ * for a background subtask that outlived its turn, the saved message that
+ * holds its card. Null when it is none of the session's subtasks' events.
+ */
+export function applySessionSubtaskEvent(
+	view: { searchSteps: SearchStep[]; messageSteps: Record<number, SearchStep[]> },
+	sessionId: string,
+	event: CoreEvent
+): SessionSubtaskEffect | null {
+	const notice =
+		event.type === 'subtaskUpdate' && event.session_id === sessionId
+			? (event.subtask.notice ?? undefined)
+			: undefined;
+	const live = applySubtaskEvent(view.searchSteps, sessionId, event);
+	if (live) return { searchSteps: live.steps, usage: live.usage, session: live.session, notice };
+	for (const [key, steps] of Object.entries(view.messageSteps)) {
+		const saved = applySubtaskEvent(steps, sessionId, event);
+		if (saved) {
+			return {
+				messageSteps: { ...view.messageSteps, [key]: saved.steps },
+				usage: saved.usage,
+				session: saved.session,
+				notice
+			};
+		}
+	}
+	return notice ? { notice } : null;
+}
+
+/** The ids of the session's background subtasks that still run, for closing it. */
+export function activeBackgroundSubtasks(view: {
+	searchSteps: SearchStep[];
+	messageSteps: Record<number, SearchStep[]>;
+}): string[] {
+	return [view.searchSteps, ...Object.values(view.messageSteps)]
+		.flat()
+		.flatMap((s) => (s.subtask?.background && subtaskActive(s.subtask) ? [s.subtask.id] : []));
 }

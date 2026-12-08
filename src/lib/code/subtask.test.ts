@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SubtaskCard } from '#lib/ipc/gen/SubtaskCard.ts';
+import { buildSubtaskNotification, isSubtaskNotification } from './subtaskNotice.ts';
 import {
 	latestPictureOnly,
 	stepPicture,
@@ -18,7 +19,8 @@ const card: SubtaskCard = {
 	report: null,
 	error: null,
 	startedAt: 1,
-	endedAt: null
+	endedAt: null,
+	background: false
 };
 
 describe('subtaskParent', () => {
@@ -86,5 +88,18 @@ describe('latestPictureOnly', () => {
 		expect(out[0].artifacts).toEqual([task]);
 		expect(stepPicture(out[1])).toBe('B');
 		expect(stepPicture(out[0])).toBeNull();
+	});
+});
+
+describe('buildSubtaskNotification', () => {
+	it('opens with the fixed line the transcript knows it by', () => {
+		const one = buildSubtaskNotification(['Subtask "a" (done):\n\nr']);
+		expect(one).toBe(
+			'A subtask you started in the background has finished.\n\nSubtask "a" (done):\n\nr'
+		);
+		expect(isSubtaskNotification(one)).toBe(true);
+		const two = buildSubtaskNotification(['x', 'y']);
+		expect(two.startsWith('2 subtasks you started in the background have finished.')).toBe(true);
+		expect(isSubtaskNotification(two)).toBe(true);
 	});
 });

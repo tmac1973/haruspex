@@ -1296,3 +1296,107 @@ async fn mode_write_is_refused_where_it_isnt_offered() {
         .starts_with("Error: Write subtasks are off (Settings → Code → Subtasks)"));
     assert!(git.snapshots.lock().unwrap().is_empty(), "no copy was made");
 }
+
+/// The cards published for `code-1` until one carries a notice, or 10 s.
+async fn until_notice(
+    rx: &mut haruspex_core::events::EventReceiver,
+) -> Vec<haruspex_core::events::SubtaskCard> {
+    let mut cards = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+            Ok(Some(ev)) => {
+                if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+                    let done = subtask.notice.is_some();
+                    cards.push(subtask);
+                    if done {
+                        return cards;
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+    panic!("no notice came: {cards:?}");
+}
+
+#[tokio::test]
+async fn a_background_subtask_returns_at_once_and_outlives_its_turn() {
+    let (base_url, _) =
+        spawn_mock_llm(|_, _| sse_text("src/db.rs:42 opens the pool; nothing else does.")).await;
+    let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
+    let mut rx = core.events.subscribe();
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "find who opens the pool", "label": "Pool", "background": true }),
+        &ctx,
+    )
+    .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out
+        .content
+        .starts_with("Started subtask \"Pool\" in the background"));
+    // The turn ends; the subtask runs on.
+    ctx.cancel.cancel();
+    let cards = until_notice(&mut rx).await;
+    assert!(cards.iter().all(|c| c.background));
+    let last = cards.last().unwrap();
+    assert_eq!(last.status, "done");
+    assert_eq!(
+        last.notice.as_deref(),
+        Some("Subtask \"Pool\" (done):\n\nsrc/db.rs:42 opens the pool; nothing else does.")
+    );
+}
+
+#[tokio::test]
+async fn a_background_subtask_stops_only_from_its_card() {
+    // A model that never answers: the subtask runs until it is stopped.
+    let (base_url, _) = spawn_mock_llm(|_, _| {
+        std::thread::sleep(Duration::from_secs(30));
+        sse_text("late")
+    })
+    .await;
+    let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
+    let mut rx = core.events.subscribe();
+    let _ = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "find who opens the pool", "label": "Pool", "background": true }),
+        &ctx,
+    )
+    .await;
+    let mut id = None;
+    while id.is_none() {
+        if let Some(ev) = rx.recv().await {
+            if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+                if subtask.status == "running" {
+                    id = Some(subtask.id);
+                }
+            }
+        }
+    }
+    assert!(haruspex_core::code::subtasks::stop_subtask(&id.unwrap()));
+    let last = until_notice(&mut rx).await.pop().unwrap();
+    assert_eq!(last.status, "stopped");
+    assert_eq!(
+        last.notice.as_deref(),
+        Some("Subtask \"Pool\" was stopped by the user; do not start it again.")
+    );
+}
+
+#[tokio::test]
+async fn background_is_refused_outside_a_code_session() {
+    let (base_url, _) = spawn_mock_llm(writer_script).await;
+    let (_dir, core, _git, _folder, mut ctx) = writing_setup(base_url);
+    ctx.session_id = "job-3-run-9".into();
+    let out = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "look", "background": true }),
+        &ctx,
+    )
+    .await;
+    assert_eq!(
+        out.content,
+        "Error: Background subtasks are not available here; leave background off."
+    );
+}

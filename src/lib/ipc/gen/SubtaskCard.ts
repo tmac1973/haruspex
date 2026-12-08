@@ -25,4 +25,13 @@ status: string, report?: string | null, error?: string | null, startedAt: number
 /**
  * What became of a writing subtask's changes, once it has ended.
  */
-apply?: SubtaskApplyCard, };
+apply?: SubtaskApplyCard, 
+/**
+ * It runs on after the turn that started it.
+ */
+background: boolean, 
+/**
+ * A background subtask's result once it has ended, for the notification
+ * turn that hands it to the agent.
+ */
+notice?: string, };

@@ -39,7 +39,7 @@ Up to 4 run at once, and the agent starts at most 8 per turn.
 
 ## Let subtasks run in the background
 
-The agent can also start a subtask in the background, for work it doesn't need before answering. Its answer doesn't wait: the subtask runs on, its card marked **Background**, and when it finishes its report arrives as a new turn, shown as **Subtask finished**, which the agent answers. With one stream it starts once the agent's turn ends. Up to 4 run at once per session. A session with background subtasks running can't move to another window until they end.
+The agent can also start a subtask in the background, for work it doesn't need before answering. Its answer doesn't wait: the subtask runs on, its card marked **Background**, and when it finishes its report arrives as a new turn, shown as **Subtask finished**, which the agent answers. Up to 4 run at once per session. They keep running when the session moves to another window. A report that arrives while no window has the session open is lost.
 
 ## Stop subtasks
 

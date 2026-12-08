@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import type { SubtaskCard } from '#lib/ipc/gen/SubtaskCard.ts';
-import { addSubtaskCost, applySubtaskEvent } from './coreSubtasks.ts';
+import {
+	activeBackgroundSubtasks,
+	addSubtaskCost,
+	applySessionSubtaskEvent,
+	applySubtaskEvent
+} from './coreSubtasks.ts';
 
 const PARENT = 'code-7';
 const CHILD = `${PARENT}#subtask-0123456789ab`;
@@ -17,7 +22,8 @@ const card: SubtaskCard = {
 	report: null,
 	error: null,
 	startedAt: null,
-	endedAt: null
+	endedAt: null,
+	background: false
 };
 
 const delegateStep: SearchStep = {
@@ -32,7 +38,7 @@ function update(c: Partial<SubtaskCard>, session = PARENT): CoreEvent {
 		type: 'subtaskUpdate',
 		session_id: session,
 		turn_id: 't1',
-		step_id: 'call_1',
+		step_id: c.id ?? 'call_1',
 		subtask: { ...card, ...c }
 	};
 }
@@ -140,5 +146,47 @@ describe('applySubtaskEvent', () => {
 		expect(steps[0].subtask?.costUsd).toBe(0.75);
 		expect(steps[1].subtask).toBeUndefined();
 		expect(addSubtaskCost(steps, 'code-7#subtask-ffffffffffff', 1)).toBe(steps);
+	});
+});
+
+describe('applySessionSubtaskEvent', () => {
+	it('follows a background subtask onto the saved message that holds its card', () => {
+		const saved = withCardOn([delegateStep]);
+		const view = { searchSteps: [], messageSteps: { 3: saved } };
+		const effect = applySessionSubtaskEvent(view, PARENT, childStep('c1', 'done'));
+		expect(effect?.searchSteps).toBeUndefined();
+		expect(effect?.messageSteps?.[3][0].subtask?.steps.map((s) => s.id)).toEqual(['c1']);
+	});
+
+	it('prefers the running turn, and hands on a finished one’s notice', () => {
+		const live = withCardOn([delegateStep]);
+		const view = { searchSteps: live, messageSteps: {} };
+		const effect = applySessionSubtaskEvent(
+			view,
+			PARENT,
+			update({ status: 'done', background: true, notice: 'Subtask "foo callers" (done): r' })
+		);
+		expect(effect?.searchSteps?.[0].subtask?.status).toBe('done');
+		expect(effect?.notice).toBe('Subtask "foo callers" (done): r');
+		expect(applySessionSubtaskEvent(view, 'code-8', update({ notice: 'x' }))).toBeNull();
+	});
+
+	it('lists the background subtasks still running, for closing the session', () => {
+		const running = applySubtaskEvent(
+			[delegateStep],
+			PARENT,
+			update({ status: 'running', background: true })
+		)!.steps;
+		const done = applySubtaskEvent(
+			[{ ...delegateStep, id: 'call_2' }],
+			PARENT,
+			update({ id: 'call_2', status: 'done', background: true })
+		)!.steps;
+		expect(
+			activeBackgroundSubtasks({ searchSteps: withCardOn([delegateStep]), messageSteps: {} })
+		).toEqual([]);
+		expect(
+			activeBackgroundSubtasks({ searchSteps: [], messageSteps: { 1: running, 2: done } })
+		).toEqual(['call_1']);
 	});
 });

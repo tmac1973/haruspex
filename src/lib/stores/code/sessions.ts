@@ -142,6 +142,7 @@ export async function closeSession(id: string): Promise<void> {
 	if (getActiveSessionId() === id) {
 		setActiveId((sessions[idx] ?? sessions[idx - 1] ?? null)?.id ?? null);
 	}
+	session.stopBackgroundSubtasks();
 	await session.dispose();
 	await rpc.code_bg_stop_owner({ owner: id }).catch((e: unknown) => {
 		logDebug('code', 'stopping background processes failed', { id, error: errMessage(e) });
