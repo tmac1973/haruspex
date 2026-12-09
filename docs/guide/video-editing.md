@@ -19,6 +19,8 @@ While **Let the assistant edit videos** is on, the bundled `ffmpeg`, `ffprobe` a
 
 The video tools work on the conversation's working folder and nothing outside it. In Chat, click the folder icon in the chat box; in the Code tab it is the session's folder. Shell tabs, jobs and subtasks don't get the video tools.
 
+With the window closed (see `tray`), a chat or Code session you use from a browser can still list a clip's shots, see frames, save a still and make a thumbnail. Rendering and transcribing still need the window.
+
 The folder can be:
 
 - **A series folder**, with one subfolder per episode, such as `videos/ep010/raw/` and `videos/intro001/intro.mp4`. Name the episode when you ask: "what's in ep010?"

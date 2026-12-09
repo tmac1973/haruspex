@@ -42,6 +42,7 @@ pub mod music;
 pub mod speech;
 pub mod video;
 pub mod video_comfy;
+pub mod video_look;
 pub mod video_openrouter;
 pub mod video_task;
 pub mod video_toolchest;

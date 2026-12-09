@@ -654,13 +654,15 @@ pub const CODE_HELPER_FAMILY: &str = "code_helper";
 /// research families; Chat and Job turns never get the terminal. A job's model
 /// makes no pictures, songs or speech (the window offers it none, and the
 /// `speech` guide page says so); a pipeline that draws calls the tool itself.
+/// The video editing tools are for a chat or a Code session, as the window
+/// offers them; a Video sequence job calls what it needs itself.
 /// Code helpers are for Code turns and jobs.
 fn profile_allows_family(profile: ToolModeProfile, family: &str) -> bool {
     match profile {
         ToolModeProfile::Guest => matches!(family, "web" | "docs" | "core" | "deferred"),
         ToolModeProfile::Chat => !matches!(family, "shell" | CODE_HELPER_FAMILY),
-        ToolModeProfile::Job => !matches!(family, "shell" | "media"),
-        ToolModeProfile::Shell => family != CODE_HELPER_FAMILY,
+        ToolModeProfile::Job => !matches!(family, "shell" | "media" | "video"),
+        ToolModeProfile::Shell => !matches!(family, CODE_HELPER_FAMILY | "video"),
         ToolModeProfile::Code => true,
     }
 }
@@ -809,6 +811,16 @@ pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn video_editing_is_for_a_chat_or_a_code_session() {
+        use super::{profile_allows_family, ToolModeProfile};
+        assert!(profile_allows_family(ToolModeProfile::Chat, "video"));
+        assert!(profile_allows_family(ToolModeProfile::Code, "video"));
+        assert!(!profile_allows_family(ToolModeProfile::Job, "video"));
+        assert!(!profile_allows_family(ToolModeProfile::Shell, "video"));
+        assert!(!profile_allows_family(ToolModeProfile::Guest, "video"));
+    }
+
     use super::*;
     use crate::tools::EXTERNAL_TOOL_NAMES;
 
