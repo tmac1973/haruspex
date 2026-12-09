@@ -12,7 +12,8 @@
 //! design, no broken icon, and no retry the user could meaningfully make.
 
 use super::{
-    cache_dir, evict_to_cap, fetch, hash_bytes, row_for, sweep_orphans, write_bytes, ImageRequest,
+    cache_dir, evict_to_cap, fetch, hash_bytes, link_best_effort, row_for, store_generated,
+    sweep_orphans, write_bytes, ImageRequest,
 };
 use crate::db::{Database, ImageRow};
 use crate::proxy::ProxyConfig;
@@ -400,62 +401,6 @@ pub async fn image_store_upscaled(
     })
 }
 
-/// [`image_store_bytes`], with what it needs passed in, so it can be tested.
-pub fn store_generated(
-    db: &Database,
-    dir: &std::path::Path,
-    bytes: &[u8],
-    mime: String,
-    width: u32,
-    height: u32,
-    conversation_id: Option<&str>,
-) -> Result<String, String> {
-    check_storable(bytes)?;
-    let hash = hash_bytes(bytes);
-
-    // Identical bytes are the same image. Writing is already idempotent; this
-    // keeps the row's timestamps honest too. Linked first: the same picture
-    // drawn into a second conversation belongs to both.
-    if let Some(row) = db.image_by_hash(&hash)? {
-        write_bytes(dir, &hash, bytes)?;
-        db.touch_images(std::slice::from_ref(&row.hash))?;
-        link_best_effort(db, conversation_id, &hash);
-        return Ok(hash);
-    }
-
-    write_bytes(dir, &hash, bytes)?;
-    db.insert_image(&ImageRow {
-        hash: hash.clone(),
-        source_url: format!("haruspex-generated:{hash}"),
-        source: "generated".into(),
-        mime,
-        width,
-        height,
-        bytes: bytes.len() as i64,
-        license: None,
-        attribution: None,
-        description_url: None,
-        embeddable: true,
-        created_at: 0,
-        last_used_at: 0,
-    })?;
-    link_best_effort(db, conversation_id, &hash);
-    evict_to_cap(db, dir)?;
-    debug!("stored generated image {hash}");
-    Ok(hash)
-}
-
-/// Link an image to a conversation, logging rather than failing: a chat that
-/// is not saved yet has no row to link to, and the image is linked again when
-/// its message is shown (`image_rehydrate_local`).
-fn link_best_effort(db: &Database, conversation_id: Option<&str>, hash: &str) {
-    if let Some(id) = conversation_id {
-        if let Err(e) = db.link_image(id, hash) {
-            debug!("could not link generated image {hash} to {id} yet: {e}");
-        }
-    }
-}
-
 /// The images a conversation's messages show by hash, linked to it.
 ///
 /// A generated image's message holds its `haruspex-img` URL, not a source URL,
@@ -546,56 +491,6 @@ pub async fn image_save_as(
 ) -> Result<(), String> {
     let from = cached_path(&db, &cache_dir(&app)?, &hash)?;
     crate::blob_cache::save_as(&from, std::path::Path::new(&path), "picture")
-}
-
-/// The guards on [`image_store_bytes`], split out because the command itself
-/// needs an `AppHandle` and a `Database` and so cannot be unit tested.
-///
-/// An empty body is refused rather than stored: it would hash, write a
-/// zero-byte file, and serve a broken image forever, which is worse than a
-/// visible error at the point of failure. The limit is the one for pictures we
-/// made ([`super::MAX_GENERATED_BYTES`]), which an upscaled one needs.
-pub fn check_storable(bytes: &[u8]) -> Result<(), String> {
-    if bytes.is_empty() {
-        return Err("Refusing to store an empty image.".into());
-    }
-    if bytes.len() as u64 > super::MAX_GENERATED_BYTES {
-        return Err(format!(
-            "Image is {} bytes, over the {} byte cache limit.",
-            bytes.len(),
-            super::MAX_GENERATED_BYTES
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod store_tests {
-    use super::*;
-
-    #[test]
-    fn refuses_an_empty_body() {
-        let err = check_storable(&[]).unwrap_err();
-        assert!(err.contains("empty"), "{err}");
-    }
-
-    #[test]
-    fn refuses_a_body_over_the_cache_ceiling() {
-        let too_big = vec![0u8; (super::super::MAX_GENERATED_BYTES + 1) as usize];
-        let err = check_storable(&too_big).unwrap_err();
-        assert!(err.contains("over the"), "{err}");
-    }
-
-    #[test]
-    fn accepts_a_body_exactly_at_the_ceiling() {
-        let exact = vec![0u8; super::super::MAX_GENERATED_BYTES as usize];
-        assert!(check_storable(&exact).is_ok());
-    }
-
-    #[test]
-    fn accepts_an_ordinary_png() {
-        assert!(check_storable(&[137, 80, 78, 71]).is_ok());
-    }
 }
 
 #[cfg(test)]

@@ -9,8 +9,8 @@
 //!   http://haruspex-audio.localhost/<hash>     Windows
 //! ```
 
+use super::cache_dir;
 use super::range::{self, Slice};
-use super::{audio_path, cache_dir};
 use crate::blob_cache::is_valid_hash;
 use crate::db::Database;
 use crate::protocol_util::empty;
@@ -76,27 +76,11 @@ pub fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// One cached file's type and path, by an already validated hash, marked as
 /// played. Also what Settings → Remote control's page is served from.
 pub fn locate(app: &AppHandle, hash: &str) -> Result<(String, PathBuf), StatusCode> {
-    let db = app.state::<Database>();
-    let row = match db.audio_by_hash(hash) {
-        Ok(Some(row)) => row,
-        Ok(None) => return Err(StatusCode::NOT_FOUND),
-        Err(e) => {
-            warn!("audio lookup failed for {}: {}", hash, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
     let dir = cache_dir(app).map_err(|e| {
         warn!("audio cache dir unavailable: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    let path = audio_path(&dir, hash);
-    if !path.is_file() {
-        return Err(StatusCode::NOT_FOUND);
-    }
-    if let Err(e) = db.touch_audio(hash) {
-        warn!("failed to touch audio {}: {}", hash, e);
-    }
-    Ok((row.mime, path))
+    super::locate_in(&app.state::<Database>(), &dir, hash)
 }
 
 /// The last path segment, if it is exactly a hash. The path-traversal guard.

@@ -2,7 +2,7 @@ pub use haruspex_core::{
     db, file_util, gguf, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
 };
 pub use haruspex_services::{
-    command_scope, env_util, loopback, net_util, process_util, server_util,
+    command_scope, env_util, http_util, loopback, net_util, process_util, server_util,
 };
 
 mod ace;
@@ -33,7 +33,6 @@ mod fs_tools;
 mod hardware;
 mod host_tools;
 mod host_util;
-mod http_util;
 mod image_cache;
 mod image_engine;
 mod image_gen;

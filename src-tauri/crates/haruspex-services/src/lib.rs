@@ -13,11 +13,14 @@ pub mod blob_cache;
 pub mod command_scope;
 pub mod email;
 pub mod env_util;
+pub mod http_util;
+pub mod image_cache;
 pub mod links;
 pub mod loopback;
 pub mod mcp;
 pub mod media_env;
 pub mod net_util;
+pub mod notebook_files;
 pub mod orphans;
 pub mod owner;
 pub mod process_util;
@@ -27,6 +30,7 @@ pub mod secrets;
 pub mod server_util;
 pub mod shell;
 pub mod sidecar_util;
+pub mod voices;
 
 #[cfg(test)]
 mod test_util;

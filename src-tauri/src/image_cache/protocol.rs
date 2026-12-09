@@ -19,9 +19,10 @@
 //! host-plus-path shape for the same reason. Parsing the last path segment
 //! works unchanged across both platform forms.
 
-use super::{cache_dir, image_path, is_valid_hash};
+use super::cache_dir;
 use crate::db::Database;
 use crate::protocol_util::empty;
+pub use haruspex_services::image_cache::{hash_from_path, hash_from_url};
 use log::warn;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
@@ -42,44 +43,11 @@ pub fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
 /// One cached image's type and bytes, by an already validated hash. Also
 /// what Settings → Remote control's page is served from (`owner/`).
 pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
-    let db = app.state::<Database>();
-    let row = match db.image_by_hash(hash) {
-        Ok(Some(row)) => row,
-        Ok(None) => return Err(StatusCode::NOT_FOUND),
-        Err(e) => {
-            warn!("image lookup failed for {}: {}", hash, e);
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
-
     let dir = cache_dir(app).map_err(|e| {
         warn!("image cache dir unavailable: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-
-    // A row without its file: the sweep will collect it on next launch.
-    // Until then this is simply an image that does not render.
-    let bytes = std::fs::read(image_path(&dir, hash)).map_err(|e| {
-        warn!("cached image file missing for {}: {}", hash, e);
-        StatusCode::NOT_FOUND
-    })?;
-
-    // Display counts as use. Without this, eviction would rank an image
-    // fetched once and viewed daily below one fetched yesterday and never
-    // looked at. Failure here is not worth failing the response over.
-    if let Err(e) = db.touch_images(&[hash.to_string()]) {
-        warn!("failed to touch image {}: {}", hash, e);
-    }
-    Ok((row.mime, bytes))
-}
-
-/// The hash in one of our own image URLs, in either platform's form, or
-/// `None` for any other URL.
-pub fn hash_from_url(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("haruspex-img://localhost/")
-        .or_else(|| url.strip_prefix("http://haruspex-img.localhost/"))?;
-    is_valid_hash(rest).then(|| rest.to_string())
+    super::load_in(&app.state::<Database>(), &dir, hash)
 }
 
 /// Lets every webview display `haruspex-img:` URLs from a page served over
@@ -115,79 +83,4 @@ pub fn webview_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             let _ = webview;
         })
         .build()
-}
-
-/// Pull the hash out of a request path, rejecting anything that is not exactly
-/// 64 lowercase hex characters.
-///
-/// This is the path-traversal guard. Because the shape is checked before the
-/// value is ever joined to the cache directory, `..`, separators and absolute
-/// paths cannot survive it — so the caller may treat the result as a safe
-/// filename with no further sanitising.
-fn hash_from_path(path: &str) -> Option<String> {
-    let candidate = path.rsplit('/').next()?;
-    is_valid_hash(candidate).then(|| candidate.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepts_a_real_hash_in_either_platform_url_shape() {
-        let hash = "0123456789abcdef".repeat(4);
-        // Linux/macOS: haruspex-img://localhost/<hash>
-        assert_eq!(hash_from_path(&format!("/{hash}")), Some(hash.clone()));
-        // Windows: http://haruspex-img.localhost/<hash> — same path.
-        assert_eq!(
-            hash_from_path(&format!("/{hash}")).as_deref(),
-            Some(hash.as_str())
-        );
-    }
-
-    #[test]
-    fn reads_the_hash_from_our_own_urls_only() {
-        let hash = "ab".repeat(32);
-        assert_eq!(
-            hash_from_url(&format!("haruspex-img://localhost/{hash}")),
-            Some(hash.clone())
-        );
-        assert_eq!(
-            hash_from_url(&format!("http://haruspex-img.localhost/{hash}")),
-            Some(hash.clone())
-        );
-        assert_eq!(hash_from_url(&format!("https://example.com/{hash}")), None);
-        assert_eq!(hash_from_url("haruspex-img://localhost/../secret"), None);
-    }
-
-    #[test]
-    fn rejects_traversal_and_malformed_hashes() {
-        for path in [
-            "/../../etc/passwd",
-            "/..%2f..%2fetc%2fpasswd",
-            "/",
-            "",
-            "/short",
-            // Uppercase is not the shape we emit; refusing it keeps exactly
-            // one spelling of any given path.
-            &format!("/{}", "A".repeat(64)),
-            &format!("/{}", "a".repeat(63)),
-            &format!("/{}", "a".repeat(65)),
-            &format!("/{}", "g".repeat(64)),
-        ] {
-            assert_eq!(hash_from_path(path), None, "should reject {path:?}");
-        }
-    }
-
-    /// A path with extra segments still resolves to its last one, and that
-    /// segment is validated — so a nested path cannot smuggle anything past.
-    #[test]
-    fn only_the_final_segment_is_considered_and_it_is_still_validated() {
-        let hash = "a".repeat(64);
-        assert_eq!(
-            hash_from_path(&format!("/anything/else/{hash}")),
-            Some(hash)
-        );
-        assert_eq!(hash_from_path("/deadbeef/../../secret"), None);
-    }
 }

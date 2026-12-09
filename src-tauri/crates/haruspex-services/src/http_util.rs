@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 /// Shared LAN/localhost HTTP client with no proxy and a 10s connect timeout.
-pub(crate) fn lan_client() -> &'static reqwest::Client {
+pub fn lan_client() -> &'static reqwest::Client {
     static C: OnceLock<reqwest::Client> = OnceLock::new();
     C.get_or_init(|| {
         reqwest::Client::builder()

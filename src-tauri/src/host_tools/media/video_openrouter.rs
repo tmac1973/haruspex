@@ -1530,7 +1530,7 @@ mod tests {
         *fake.polls.lock().unwrap() = vec![done(0.4)];
         let base = serve(fake.clone()).await;
         let c = caches_at(&base);
-        let picture = crate::image_cache::commands::store_generated(
+        let picture = crate::image_cache::store_generated(
             &c.env.db,
             &c.env.image_dir,
             &png(),
@@ -1605,7 +1605,7 @@ mod tests {
             assert_eq!((e.kind, e.status), (kind, Some(status)), "{e}");
         }
         // Reference pictures refused with a 400 may be why: the next model is tried.
-        let picture = crate::image_cache::commands::store_generated(
+        let picture = crate::image_cache::store_generated(
             &c.env.db,
             &c.env.image_dir,
             &png(),

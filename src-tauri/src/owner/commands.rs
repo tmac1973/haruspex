@@ -10,7 +10,7 @@ use super::clients::{OwnerClient, Scope};
 use super::identity::InstanceIdentity;
 use super::server;
 use super::trust::{OwnerAccess, TrustedHost};
-use super::{AppAudio, AppDispatch, AppImages, OwnerApi};
+use super::{AppDispatch, OwnerApi};
 use crate::engine::{EngineHub, EVENT_ENABLED};
 use crate::sync_util::LockExt;
 
@@ -209,6 +209,7 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
         return Ok(status(&api));
     };
     let tls = super::tls::server_config(&identity)?;
+    let media = Arc::new(super::data_media(app)?);
     let mut core_api_state = haruspex_core::http_api::HttpApiState::new(
         app.state::<Arc<haruspex_core::HaruspexCore>>()
             .inner()
@@ -239,8 +240,8 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
             crate::shell::shell_io(app),
         ),
     ))
-    .with_media(Arc::new(super::AppCoreMedia(app.clone())))
-    .with_uploads(Arc::new(super::AppUploads(app.clone())))
+    .with_media(media.clone())
+    .with_uploads(media.clone())
     .with_host_rpc(Arc::new(super::host_rpc::AppHostRpc(app.clone())))
     .with_speech(Arc::new(super::speech::AppSpeech(app.clone())))
     .with_secure_cookies(true);
@@ -249,8 +250,8 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
     }
     let services = server::Services {
         dispatch: Arc::new(AppDispatch(app.clone())),
-        images: Arc::new(AppImages(app.clone())),
-        audio: Arc::new(AppAudio(app.clone())),
+        images: media.clone(),
+        audio: media,
         clients: api.clients()?,
         pairing: api.pairing.clone(),
         web_root: super::web_root(app),

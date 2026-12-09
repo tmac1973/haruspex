@@ -1520,7 +1520,7 @@ mod tests {
         let seen: Shared = Arc::new(Mutex::new(Seen::default()));
         let base = server(seen.clone()).await;
         let c = caches();
-        let picture = crate::image_cache::commands::store_generated(
+        let picture = crate::image_cache::store_generated(
             &c.env.db,
             &c.env.image_dir,
             &png(),
@@ -1570,7 +1570,7 @@ mod tests {
         let seen: Shared = Arc::new(Mutex::new(Seen::default()));
         let base = server(seen.clone()).await;
         let c = caches();
-        let picture = crate::image_cache::commands::store_generated(
+        let picture = crate::image_cache::store_generated(
             &c.env.db,
             &c.env.image_dir,
             &png(),

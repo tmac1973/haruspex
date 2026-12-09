@@ -7,7 +7,8 @@ pub mod host_rpc;
 pub mod speech;
 pub mod staging;
 
-pub use haruspex_services::owner::{clients, identity, pairing, server, tls, trust};
+pub use haruspex_services::owner::{clients, identity, media, pairing, server, tls, trust};
+use media::DataMedia;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -16,14 +17,13 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tokio::sync::broadcast;
 
-use crate::db::{Database, ImageRow};
+use crate::db::Database;
 use crate::engine::EngineHub;
-use crate::image_cache::protocol;
 use crate::sync_util::LockExt;
 use clients::Clients;
 use identity::InstanceIdentity;
 use pairing::PairingCodes;
-use server::{Audio, BoxFuture, Dispatch, Images, Running, StoredImage};
+use server::{BoxFuture, Dispatch, Running};
 use trust::Trust;
 
 /// Managed state: the running server, if any, and the devices.
@@ -212,89 +212,21 @@ pub fn unified_spa_dir(app: &AppHandle) -> Option<PathBuf> {
     web_root(app)
 }
 
-/// Real media resolver backing `/api/v1/media/{images,audio,notebook-files,voices,staged}/{id}`
-/// on `haruspex-core::http_api`.
-pub struct AppCoreMedia(pub AppHandle);
-
-impl haruspex_core::http_api::MediaResolver for AppCoreMedia {
-    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
-        match kind {
-            "images" => protocol::load(&self.0, id)
-                .ok()
-                .map(|(mime, bytes)| (bytes, mime)),
-            "audio" => crate::audio_cache::protocol::locate(&self.0, id)
-                .ok()
-                .and_then(|(mime, path)| std::fs::read(path).ok().map(|b| (b, mime))),
-            "notebook-files" => crate::notebook_files::protocol::load(&self.0, id)
-                .ok()
-                .map(|(mime, bytes)| (bytes, mime)),
-            "voices" => crate::voices::voices_dir(&self.0)
-                .and_then(|root| crate::voices::reference_path(&root, id))
-                .ok()
-                .and_then(|path| std::fs::read(path).ok())
-                .map(|bytes| (bytes, "audio/wav".to_string())),
-            "staged" => staging::dir(&self.0)
-                .and_then(|dir| staging::path_in(&dir, id))
-                .ok()
-                .and_then(|path| std::fs::read(path).ok())
-                .map(|bytes| (bytes, staging::mime_for(id).to_string())),
-            _ => None,
-        }
-    }
-}
-
-/// Files a browser uploads to `/api/v1/upload/{kind}` on `haruspex-core::http_api`:
-/// `notebook-file` keeps one for a picture or file card; `notebook-sheets`
-/// reads a spreadsheet's sheets for an import; `staged` keeps one for a
-/// host command to read next (`host_rpc.rs`).
-pub struct AppUploads(pub AppHandle);
-
-impl haruspex_core::http_api::UploadResolver for AppUploads {
-    fn upload(
-        &self,
-        kind: &str,
-        name: &str,
-        mime: &str,
-        bytes: Vec<u8>,
-    ) -> Option<Result<serde_json::Value, String>> {
-        match kind {
-            "notebook-file" => Some(to_json(keep_notebook_file(&self.0, name, mime, &bytes))),
-            "notebook-sheets" => Some(to_json(
-                crate::notebook_files::transfer::read_sheets_from_bytes(bytes),
-            )),
-            "staged" => Some(to_json(
-                staging::dir(&self.0)
-                    .and_then(|dir| staging::put_in(&dir, name, &bytes))
-                    .map(|id| serde_json::json!({ "id": id })),
-            )),
-            _ => None,
-        }
-    }
-}
-
-fn to_json<T: serde::Serialize>(v: Result<T, String>) -> Result<serde_json::Value, String> {
-    v.and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
-}
-
-fn keep_notebook_file(
-    app: &AppHandle,
-    name: &str,
-    mime: &str,
-    bytes: &[u8],
-) -> Result<crate::notebook_files::StoredFile, String> {
-    let dir = crate::notebook_files::dir(app)?;
-    let hash = crate::notebook_files::store_bytes(&dir, bytes)?;
-    let mime = if mime.trim().is_empty() {
-        crate::notebook_files::mime_for_name(name).to_string()
-    } else {
-        mime.to_string()
-    };
-    Ok(crate::notebook_files::StoredFile {
-        hash,
-        name: name.to_string(),
-        mime,
-        size: bytes.len() as u64,
-    })
+/// The app's files for the owner API: the caches, notebook files, saved
+/// voices and staged transfers (`haruspex_services::owner::media`).
+pub fn data_media(app: &AppHandle) -> Result<DataMedia, String> {
+    let paths = app.path();
+    let data = paths
+        .app_data_dir()
+        .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
+    let cache = paths
+        .app_cache_dir()
+        .map_err(|e| format!("No cache folder: {e}"))?;
+    Ok(DataMedia::new(
+        app.state::<Database>().inner().clone(),
+        data,
+        cache,
+    ))
 }
 
 /// Where the built web client is: the bundled `web-client/` resource, or in
@@ -347,72 +279,6 @@ fn redact_tail(answer: &mut Value, known: &[String]) {
                 *line = Value::String(crate::text_util::strip_url_queries(&text));
             }
         }
-    }
-}
-
-/// The audio cache, for the server's audio route.
-struct AppAudio(AppHandle);
-
-impl Audio for AppAudio {
-    fn file(&self, hash: &str) -> Option<(String, PathBuf)> {
-        crate::audio_cache::protocol::locate(&self.0, hash).ok()
-    }
-}
-
-/// The image cache, for the server's image routes.
-struct AppImages(AppHandle);
-
-impl Images for AppImages {
-    fn lookup(&self, urls: &[String]) -> Vec<(String, ImageRow)> {
-        let db = self.0.state::<Database>();
-        urls.iter()
-            .filter_map(|url| {
-                let row = match protocol::hash_from_url(url) {
-                    Some(hash) => db.image_by_hash(&hash),
-                    None => db.image_by_source_url(url),
-                };
-                row.ok().flatten().map(|row| (url.clone(), row))
-            })
-            .collect()
-    }
-
-    /// A cached picture, or else a notebook's kept file (its pictures and
-    /// attachments) up to 25 MB.
-    fn bytes(&self, hash: &str) -> Option<(String, Vec<u8>)> {
-        protocol::load(&self.0, hash).ok().or_else(|| {
-            crate::notebook_files::protocol::load(&self.0, hash)
-                .ok()
-                .filter(|(_, b)| b.len() <= crate::notebook_files::MAX_SHARED_BYTES)
-        })
-    }
-
-    /// Kept as the app keeps a picture it drew: nothing was borrowed, and the
-    /// message that carries it links it to its conversation.
-    fn store(&self, bytes: Vec<u8>) -> Result<StoredImage, String> {
-        let image = crate::image_cache::fetch::verify_bytes(bytes, "")?;
-        if !crate::image_cache::fetch::is_accepted_mime(&image.mime) {
-            return Err(format!(
-                "{} can't be attached: send a PNG, JPEG, WebP or GIF",
-                image.mime
-            ));
-        }
-        let db = self.0.state::<Database>();
-        let dir = crate::image_cache::cache_dir(&self.0)?;
-        let hash = crate::image_cache::commands::store_generated(
-            &db,
-            &dir,
-            &image.bytes,
-            image.mime.clone(),
-            image.width,
-            image.height,
-            None,
-        )?;
-        Ok(StoredImage {
-            hash,
-            mime: image.mime,
-            width: image.width,
-            height: image.height,
-        })
     }
 }
 

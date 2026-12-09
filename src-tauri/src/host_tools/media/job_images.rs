@@ -101,7 +101,7 @@ impl JobImageHost for AppJobImages {
             .ok()?;
         let (db, png) = (self.db.clone(), png.to_vec());
         let stored = tokio::task::spawn_blocking(move || {
-            crate::image_cache::commands::store_generated(
+            crate::image_cache::store_generated(
                 &db,
                 &dir,
                 &png,

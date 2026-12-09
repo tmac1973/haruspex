@@ -5,8 +5,10 @@
 
 pub mod clients;
 pub mod identity;
+pub mod media;
 pub mod pairing;
 pub mod server;
+pub mod staging;
 pub mod tls;
 pub mod tls_listen;
 pub mod trust;
