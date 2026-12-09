@@ -8,11 +8,16 @@ pub use haruspex_core::{db, file_util, sync_util, text_util, time_util};
 
 pub mod email;
 pub mod env_util;
+pub mod links;
+pub mod loopback;
+pub mod mcp;
 pub mod net_util;
 pub mod orphans;
 pub mod process_util;
 pub mod proxy;
+pub mod runtimes;
 pub mod secrets;
+pub mod sidecar_util;
 
 #[cfg(test)]
 mod test_util;

@@ -30,6 +30,10 @@ use log::info;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(test)]
+use super::catalog::is_contained_relative;
+use super::catalog::is_plain_filename;
 use tokio::sync::Mutex;
 
 use super::catalog::{resolve_env, Acquisition, CatalogEntry};
@@ -496,15 +500,6 @@ async fn place_setup_file_in(dir: &Path, source: &Path, filename: &str) -> Resul
     Ok(())
 }
 
-/// One path component, no separators, no `..`, no root.
-pub(super) fn is_plain_filename(name: &str) -> bool {
-    if name.is_empty() || name == "." || name == ".." {
-        return false;
-    }
-    let path = Path::new(name);
-    path.components().count() == 1 && path.file_name().is_some_and(|f| f == name)
-}
-
 /// The fields of a `SetupStep::Addon`, borrowed for the install call.
 ///
 /// A struct rather than five positional `&str` parameters: that is exactly the
@@ -546,21 +541,6 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// A relative path that cannot climb out of the directory it is joined to.
-///
-/// Every component must be a plain name: no root, no prefix, no `..`, and no
-/// `.`. An addon's `installPath` is joined to a directory the *user* picked, so
-/// a catalog that said `../../..` would be writing wherever it liked on their
-/// machine.
-pub(super) fn is_contained_relative(path: &str) -> bool {
-    if path.is_empty() {
-        return false;
-    }
-    Path::new(path)
-        .components()
-        .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// Remove a server's directory. Missing is success — uninstall is idempotent,

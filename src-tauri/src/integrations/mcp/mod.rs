@@ -18,20 +18,10 @@
 //!   application is running.
 //! - [`commands`] is the only place any of this meets Tauri.
 
-pub mod catalog;
-pub mod client;
+pub use haruspex_services::mcp::*;
+
 pub mod commands;
-pub mod companion;
-pub mod core_bridge;
-pub mod http;
 pub mod install;
-pub mod manifest;
-pub mod oauth;
-pub(crate) use crate::orphans;
-pub mod process;
-pub mod server_config;
-pub mod types;
 pub mod update;
 
 pub use install::McpInstaller;
-pub use process::McpSupervisor;

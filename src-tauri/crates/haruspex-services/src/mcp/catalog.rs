@@ -24,8 +24,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-use super::install::{is_contained_relative, is_plain_filename};
+use std::path::Path;
 
 /// The whole bundled file.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -375,7 +374,7 @@ impl CatalogEntry {
 /// installed app, but the parse happens against this copy: a resource that
 /// failed to install would otherwise leave the app with no catalog at all, and
 /// the file is small.
-const BUNDLED_CATALOG: &str = include_str!("../../../resources/mcp-catalog.json");
+const BUNDLED_CATALOG: &str = include_str!("../../../../resources/mcp-catalog.json");
 
 /// Parse and validate the bundled catalog.
 pub fn load() -> Result<Catalog, String> {
@@ -644,6 +643,30 @@ impl Catalog {
     pub fn entry(&self, id: &str) -> Option<&CatalogEntry> {
         self.entries.iter().find(|e| e.id == id)
     }
+}
+
+/// One path component, no separators, no `..`, no root.
+pub fn is_plain_filename(name: &str) -> bool {
+    if name.is_empty() || name == "." || name == ".." {
+        return false;
+    }
+    let path = Path::new(name);
+    path.components().count() == 1 && path.file_name().is_some_and(|f| f == name)
+}
+
+/// A relative path that cannot climb out of the directory it is joined to.
+///
+/// Every component must be a plain name: no root, no prefix, no `..`, and no
+/// `.`. An addon's `installPath` is joined to a directory the *user* picked, so
+/// a catalog that said `../../..` would be writing wherever it liked on their
+/// machine.
+pub fn is_contained_relative(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 #[cfg(test)]

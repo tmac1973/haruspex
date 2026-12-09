@@ -11,15 +11,18 @@ haruspex-core = { path = "../haruspex-core" }
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 async-trait = "0.1.92"
 base64 = "0.23"
+chrono = "0.4.45"
 futures-util = "0.3.32"
 ipnet = "2.11"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 log = { version = "0.4", features = ["std"] }
 mail-parser = "1.0"
+rmcp = { version = "3.5.1", features = ["auth", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 reqwest = { version = "0.13.2", default-features = false, features = ["cookies", "http2", "json", "multipart", "query", "rustls", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 scraper = "0.29"
 serde = { version = "1.0", features = ["derive"] }
+uuid = { version = "1.28", features = ["v4"] }
 sysinfo = "0.40.1"
 time = "0.3"
 tokio-rustls = "0.26"
@@ -36,7 +39,7 @@ serde_json = "1.0"
 # from the stores, one crate per platform; each is listed under its target
 # below.
 keyring-core = "1"
-tokio = { version = "1.50.0", features = ["time", "rt", "sync", "macros", "process", "io-util", "net"] }
+tokio = { version = "1.50.0", features = ["time", "rt", "sync", "macros", "process", "io-util", "net", "fs"] }
 
 # Secret Service (GNOME Keyring, KWallet) over zbus; crypto-rust keeps OpenSSL
 # out.
@@ -65,3 +68,4 @@ test-util = []
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1.50.0", features = ["test-util"] }
+axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
