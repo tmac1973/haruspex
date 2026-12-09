@@ -8,20 +8,27 @@ description = "Tauri-free services for Haruspex that need the operating system (
 
 [dependencies]
 haruspex-core = { path = "../haruspex-core" }
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 async-trait = "0.1.92"
 base64 = "0.23"
 futures-util = "0.3.32"
 ipnet = "2.11"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 log = { version = "0.4", features = ["std"] }
+mail-parser = "1.0"
 reqwest = { version = "0.13.2", default-features = false, features = ["cookies", "http2", "json", "multipart", "query", "rustls", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 scraper = "0.29"
 serde = { version = "1.0", features = ["derive"] }
 sysinfo = "0.40.1"
+time = "0.3"
+tokio-rustls = "0.26"
 # Drives a browser over the DevTools protocol for browser-assisted search.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 ts-rs = { version = "12.0.1", features = ["serde-compat", "no-serde-warnings"] }
 url = "2.5.8"
 urlencoding = "2.1.3"
+webpki-roots = "1.0"
 # AEAD for the encrypted-file secret store used where no system keychain works.
 ring = "0.17"
 serde_json = "1.0"

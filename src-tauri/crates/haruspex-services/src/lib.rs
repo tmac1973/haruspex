@@ -6,6 +6,7 @@
 
 pub use haruspex_core::{db, file_util, sync_util, text_util, time_util};
 
+pub mod email;
 pub mod env_util;
 pub mod net_util;
 pub mod orphans;
