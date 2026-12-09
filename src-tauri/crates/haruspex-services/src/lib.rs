@@ -29,6 +29,7 @@ pub mod runtimes;
 pub mod secrets;
 pub mod server_util;
 pub mod shell;
+pub mod sidecar_process;
 pub mod sidecar_util;
 pub mod voices;
 

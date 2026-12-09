@@ -27,6 +27,7 @@ reqwest = { version = "0.13.2", default-features = false, features = ["cookies",
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 scraper = "0.29"
 serde = { version = "1.0", features = ["derive"] }
+shared_child = "1.1"
 sha2 = "0.11.0"
 uuid = { version = "1.28", features = ["v4"] }
 sysinfo = "0.40.1"
@@ -57,9 +58,10 @@ zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypt
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.183"
 
-# DPAPI for the secret store's file key (`secrets::dpapi`).
+# DPAPI for the secret store's file key (`secrets::dpapi`), and the job object
+# that ends the sidecars with the app (`sidecar_process`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_System_JobObjects", "Win32_System_Threading"] }
 windows-native-keyring-store = { version = "1", default-features = false }
 
 # The login Keychain.

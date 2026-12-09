@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use tauri_plugin_shell::ShellExt;
 
 use crate::fs_tools::{resolve_in_workdir, workdir_path};
 
@@ -10,7 +9,6 @@ use crate::fs_tools::{resolve_in_workdir, workdir_path};
 /// best-effort and must never block a successful write.
 #[tauri::command]
 pub async fn fs_lint_python(
-    app: tauri::AppHandle,
     workdir: String,
     rel_path: String,
 ) -> Result<Vec<LintDiagnostic>, String> {
@@ -18,7 +16,7 @@ pub async fn fs_lint_python(
     let abs = resolve_in_workdir(&workdir, &rel_path)?;
 
     let path = abs.to_string_lossy();
-    let stdout = run_ruff(&app, &["--select=E9,F", path.as_ref()]).await;
+    let stdout = run_ruff(&["--select=E9,F", path.as_ref()]).await;
     Ok(stdout
         .map(|raw| parse_ruff_diagnostics(&raw))
         .unwrap_or_default())
@@ -27,19 +25,18 @@ pub async fn fs_lint_python(
 /// Run `ruff check` with JSON output plus `args`, and return its stdout.
 /// `None` when the sidecar is missing or would not run; both callers then
 /// report no diagnostics, since lint is advisory.
-async fn run_ruff(app: &tauri::AppHandle, args: &[&str]) -> Option<Vec<u8>> {
-    let sidecar = match app.shell().sidecar("haruspex-ruff") {
+async fn run_ruff(args: &[&str]) -> Option<Vec<u8>> {
+    let mut sidecar = match crate::sidecar_process::sidecar_command("haruspex-ruff") {
         Ok(cmd) => cmd,
         Err(e) => {
             log::debug!("ruff sidecar unavailable: {}", e);
             return None;
         }
     };
-    let output = sidecar
+    sidecar
         .args(["check", "--output-format=json", "--exit-zero", "--isolated"])
-        .args(args)
-        .output()
-        .await;
+        .args(args);
+    let output = tokio::process::Command::from(sidecar).output().await;
     match output {
         Ok(out) => Some(out.stdout),
         Err(e) => {
@@ -165,7 +162,6 @@ fn parse_ruff_diagnostics(raw: &[u8]) -> Vec<LintDiagnostic> {
 /// lint is advisory and must never block a run.
 #[tauri::command]
 pub async fn lint_python_source(
-    app: tauri::AppHandle,
     code: String,
     builtins: Vec<String>,
 ) -> Result<Vec<LintDiagnostic>, String> {
@@ -180,7 +176,7 @@ pub async fn lint_python_source(
     let select = format!("--select={}", SANDBOX_LINT_SELECT);
     let path = tmp.to_string_lossy();
 
-    let output = run_ruff(&app, &[&select, "--config", &config_arg, path.as_ref()]).await;
+    let output = run_ruff(&[&select, "--config", &config_arg, path.as_ref()]).await;
 
     let _ = tokio::fs::remove_file(&tmp).await;
 
