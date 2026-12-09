@@ -502,7 +502,8 @@ pub fn run() {
                     .with_check3d(
                         app.handle().clone(),
                         app.state::<Database>().inner().clone(),
-                    ),
+                    )
+                    .with_office(app.handle().clone()),
                 );
                 host_bridge.warm_up();
                 // The 3D judge runs in the main window while it is open, and in

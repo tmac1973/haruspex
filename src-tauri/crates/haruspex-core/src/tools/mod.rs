@@ -17,9 +17,9 @@ pub use delegates::{
     MEDIA_GEN_TOOL_NAMES,
 };
 pub use registry::{
-    register_default_external_schemas, BackgroundStarted, CommandHost, CommandOutcome,
-    CommandSandbox, HostToolBridge, McpToolBridge, NativeTool, SandboxProbe, ShellPtyExecutor,
-    ToolDefinition, ToolExecContext, ToolFunctionDef, ToolMeta, ToolModeProfile, ToolPolicy,
-    ToolRegistry, CODE_HELPER_FAMILY,
+    default_external_schema, register_default_external_schemas, BackgroundStarted, CommandHost,
+    CommandOutcome, CommandSandbox, HostToolBridge, McpToolBridge, NativeTool, SandboxProbe,
+    ShellPtyExecutor, ToolDefinition, ToolExecContext, ToolFunctionDef, ToolMeta, ToolModeProfile,
+    ToolPolicy, ToolRegistry, CODE_HELPER_FAMILY,
 };
 pub use tokio_util::sync::CancellationToken;

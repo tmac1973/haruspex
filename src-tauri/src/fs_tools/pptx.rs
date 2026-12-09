@@ -40,12 +40,24 @@ pub async fn fs_write_pptx(request: tauri::ipc::Request<'_>) -> Result<(), Strin
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("The deck must be sent as raw bytes.".into());
     };
-    let workdir = workdir_path_for_write(&header(&request, "x-workdir")?)?;
+    let workdir = header(&request, "x-workdir")?;
     let rel_path = header(&request, "x-rel-path")?;
     let overwrite = header(&request, "x-overwrite").ok().map(|v| v == "true");
-    check_deck(&rel_path, bytes)?;
-    let resolved = resolve_in_workdir(&workdir, &rel_path)?;
-    refuse_if_exists(&resolved, overwrite, &rel_path)?;
+    write_deck(&workdir, &rel_path, bytes, overwrite).await
+}
+
+/// Write a built deck, as `fs_write_pptx` does: also for one built with no
+/// window (`host_tools::office`).
+pub async fn write_deck(
+    workdir: &str,
+    rel_path: &str,
+    bytes: &[u8],
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let workdir = workdir_path_for_write(workdir)?;
+    check_deck(rel_path, bytes)?;
+    let resolved = resolve_in_workdir(&workdir, rel_path)?;
+    refuse_if_exists(&resolved, overwrite, rel_path)?;
     write_bytes_to_workdir(&resolved, bytes).await
 }
 

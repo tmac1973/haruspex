@@ -35,7 +35,7 @@ static/plotly/
 static/bokeh/
 
 # three + the modelling kit for check_3d (scripts/build-three-kit.mjs), and
-# check_3d's headless runner (scripts/build-check3d-runner.mjs)
+# check_3d's headless runner and the office builder (scripts/build-*.mjs)
 static/helpers/
 
 # third-party licence texts for Settings → About → Licences (built by scripts/build-licences.mjs)

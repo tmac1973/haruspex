@@ -63,13 +63,42 @@ async fn write_built(request: tauri::ipc::Request<'_>, format: &Format) -> Resul
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("The document must be sent as raw bytes.".into());
     };
-    let workdir = workdir_path_for_write(&header(&request, "x-workdir")?)?;
+    let workdir = header(&request, "x-workdir")?;
     let rel_path = header(&request, "x-rel-path")?;
     let overwrite = header(&request, "x-overwrite").ok().map(|v| v == "true");
-    check(format, &rel_path, bytes)?;
-    let resolved = resolve_in_workdir(&workdir, &rel_path)?;
-    refuse_if_exists(&resolved, overwrite, &rel_path)?;
+    write_at(format, &workdir, &rel_path, bytes, overwrite).await
+}
+
+async fn write_at(
+    format: &Format,
+    workdir: &str,
+    rel_path: &str,
+    bytes: &[u8],
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let workdir = workdir_path_for_write(workdir)?;
+    check(format, rel_path, bytes)?;
+    let resolved = resolve_in_workdir(&workdir, rel_path)?;
+    refuse_if_exists(&resolved, overwrite, rel_path)?;
     write_bytes_to_workdir(&resolved, bytes).await
+}
+
+/// Write a document built with no window (`host_tools::office`), by the same
+/// checks: `ext` is `pdf`, `docx` or `odt`.
+pub async fn write_document(
+    ext: &str,
+    workdir: &str,
+    rel_path: &str,
+    bytes: &[u8],
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    let format = match ext {
+        "pdf" => &PDF,
+        "docx" => &DOCX,
+        "odt" => &ODT,
+        _ => return Err(format!("{rel_path} is not a document this writes.")),
+    };
+    write_at(format, workdir, rel_path, bytes, overwrite).await
 }
 
 #[tauri::command]

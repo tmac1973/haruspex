@@ -19,7 +19,7 @@ import {
 } from '#lib/stores/settings.ts';
 import type { FetchedPage } from '#lib/ipc/gen/FetchedPage.ts';
 import { resolveBackendDescriptor } from '#lib/inference/descriptor.ts';
-import { errMessage } from '#lib/utils/error.ts';
+import { invokeFailure } from '#lib/agent/tools/_invokeError.ts';
 import { stripThinkBlocks } from '#lib/markdown.ts';
 import { toolError, type ToolContext } from '#lib/agent/tools/types.ts';
 import type { SaveTarget } from '#lib/agent/tools/_saveGenerated.ts';
@@ -192,33 +192,12 @@ export function heldByDelegate(
 	return heldFileRefusal(key, label);
 }
 
-/** What Rust says when a path leaves the folder the file tools are confined to. */
-const OUTSIDE_FOLDER = 'path escapes working directory';
-
 /**
- * The model's next step after `OUTSIDE_FOLDER`. On its own the error left a
- * model to try relative paths and Python before telling the user anything
- * (#687): it is a boundary, so say so, and say what the user can do about it.
- * A job has no user to tell, and a model there looped on putting its own
- * probe scripts and logs in /tmp (#1116), so it says where those go too: the
- * scratch folder (`scratch.ts`).
- */
-const OUTSIDE_FOLDER_HINT =
-	'File tools only reach the working directory and what is inside it, so another spelling of the path will not get there either. ' +
-	"A file of your own, such as a probe script, a command's captured output or a commit message, goes in the scratch folder your instructions name, by its absolute path: leave it there, the app clears it. " +
-	"For a file of the user's, tell the user: they can copy the file into the working directory, or choose a folder that contains it (in Chat, the folder icon in the chat box; in the Code tab, a session on that folder). " +
-	'In a job run, with no one to ask, carry on without it.';
-
-/**
- * Format a tool error as `<command> failed: <reason>`. Pulls `e.message`
- * when available so DOMException / Error instances surface a clean
- * string instead of `[object Object]`. The result is the JSON-encoded
- * error envelope the model expects.
+ * Format a tool error as `<command> failed: <reason>`, as the JSON-encoded
+ * error envelope the model expects (`#lib/agent/tools/_invokeError.ts`).
  */
 export function toolInvokeError(command: string, e: unknown): string {
-	const reason = errMessage(e);
-	const hint = reason.includes(OUTSIDE_FOLDER) ? `. ${OUTSIDE_FOLDER_HINT}` : '';
-	return toolError(`${command} failed: ${reason}${hint}`);
+	return toolError(invokeFailure(command, e));
 }
 
 /**

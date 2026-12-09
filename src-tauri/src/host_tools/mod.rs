@@ -13,6 +13,7 @@ pub mod check3d;
 pub mod command_host;
 pub mod dav_camera;
 pub mod media;
+pub mod office;
 pub mod schemas;
 pub mod shell_interactive;
 
@@ -38,6 +39,8 @@ pub struct TauriHostToolBridge {
     media: Option<media::HeadlessMedia>,
     /// `check_3d` in a headless browser when no window is there to run it.
     check3d: Option<Arc<check3d::HeadlessCheck3d>>,
+    /// The office writers on the bundled Node when no window is there.
+    office: Option<office::HeadlessOffice>,
 }
 
 impl TauriHostToolBridge {
@@ -54,12 +57,20 @@ impl TauriHostToolBridge {
             tasks,
             media: None,
             check3d: None,
+            office: None,
         }
     }
 
     /// Also make speech and music when no window is open (see [`media`]).
     pub fn with_media(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
         self.media = Some(media::HeadlessMedia::new(app, db));
+        self
+    }
+
+    /// Also build documents, spreadsheets and decks when no window is open
+    /// (see [`office`]).
+    pub fn with_office(mut self, app: tauri::AppHandle) -> Self {
+        self.office = Some(office::HeadlessOffice::new(app));
         self
     }
 
@@ -126,6 +137,9 @@ impl HostToolBridge for TauriHostToolBridge {
         if let Some(check3d) = &self.check3d {
             tools.extend(check3d.definitions());
         }
+        if let Some(office) = &self.office {
+            tools.extend(office.definitions());
+        }
         tools
     }
 
@@ -138,6 +152,11 @@ impl HostToolBridge for TauriHostToolBridge {
         }
         if let Some(media) = &self.media {
             if let Some(out) = media.execute(name, &args, ctx).await {
+                return Some(out);
+            }
+        }
+        if let Some(office) = &self.office {
+            if let Some(out) = office.execute(name, &args, ctx).await {
                 return Some(out);
             }
         }

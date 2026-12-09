@@ -710,6 +710,14 @@ pub async fn forward_to_external(
 
 /// Register the standard Desktop-only external WebView-hosted tool schemas
 /// (`fs_write_document`, `fs_write_spreadsheet`, `fs_write_slides`).
+/// The Desktop window's schema for `name`, for a host that also runs it
+/// when no window is open (the office writers on the bundled Node).
+pub fn default_external_schema(name: &str) -> Option<(ToolDefinition, ToolMeta)> {
+    let mut registry = ToolRegistry::new();
+    register_default_external_schemas(&mut registry);
+    registry.external_schemas.remove(name)
+}
+
 pub fn register_default_external_schemas(registry: &mut ToolRegistry) {
     registry.register_external_schema(
         ToolDefinition::function(
