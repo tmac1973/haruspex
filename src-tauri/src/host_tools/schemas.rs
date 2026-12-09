@@ -180,66 +180,6 @@ pub fn all_host_tool_definitions() -> Vec<(ToolDefinition, ToolMeta)> {
             true,
             false,
         ),
-        // --- Video & Audio editing/analysis ---
-        entry(
-            "video_probe",
-            "Probe video clips in an episode folder or a specific clip file.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "episode": { "type": "string" },
-                    "path": { "type": "string" }
-                }
-            }),
-            "video",
-            true,
-            true,
-        ),
-        entry(
-            "video_project_read",
-            "Inspect the timeline summary of a video editing project.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "episode": { "type": "string" },
-                    "project": { "type": "string" }
-                }
-            }),
-            "video",
-            true,
-            true,
-        ),
-        entry(
-            "video_cut",
-            "Build or replace a video project's main timeline from a cut spec.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "episode": { "type": "string" },
-                    "spec": { "type": "object" }
-                },
-                "required": ["spec"]
-            }),
-            "video",
-            true,
-            false,
-        ),
-        entry(
-            "video_edit",
-            "Apply a timeline edit operation (trim, remove, move) to a video project.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "episode": { "type": "string" },
-                    "project": { "type": "string" },
-                    "op": { "type": "object" }
-                },
-                "required": ["op"]
-            }),
-            "video",
-            true,
-            false,
-        ),
         // --- Interactive Shell PTY, Background Commands & Tasks ---
         entry(
             "shell_read",
