@@ -40,6 +40,26 @@
 					"type": "toml",
 					"path": "src-tauri/Cargo.lock",
 					"jsonpath": "$.package[?(@.name.value=='haruspex')].version"
+				},
+				{
+					"type": "toml",
+					"path": "src-tauri/crates/haruspex-core/Cargo.toml",
+					"jsonpath": "$.package.version"
+				},
+				{
+					"type": "toml",
+					"path": "src-tauri/Cargo.lock",
+					"jsonpath": "$.package[?(@.name.value=='haruspex-core')].version"
+				},
+				{
+					"type": "toml",
+					"path": "src-tauri/crates/haruspex-services/Cargo.toml",
+					"jsonpath": "$.package.version"
+				},
+				{
+					"type": "toml",
+					"path": "src-tauri/Cargo.lock",
+					"jsonpath": "$.package[?(@.name.value=='haruspex-services')].version"
 				}
 			]
 		}

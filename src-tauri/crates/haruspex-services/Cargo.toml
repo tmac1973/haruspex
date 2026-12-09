@@ -1,6 +1,6 @@
 [package]
 name = "haruspex-services"
-version = "0.1.0"
+version = "0.2.28"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -10,6 +10,7 @@ description = "Tauri-free services for Haruspex that need the operating system (
 haruspex-core = { path = "../haruspex-core" }
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 async-trait = "0.1.92"
+axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
 chrono = "0.4.45"
 futures-util = "0.3.32"
@@ -18,11 +19,13 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1-rustl
 log = { version = "0.4", features = ["std"] }
 mail-parser = "1.0"
 portable-pty = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 rmcp = { version = "3.5.1", features = ["auth", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 reqwest = { version = "0.13.2", default-features = false, features = ["cookies", "http2", "json", "multipart", "query", "rustls", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
 scraper = "0.29"
 serde = { version = "1.0", features = ["derive"] }
+sha2 = "0.11.0"
 uuid = { version = "1.28", features = ["v4"] }
 sysinfo = "0.40.1"
 time = "0.3"
@@ -69,4 +72,3 @@ test-util = []
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1.50.0", features = ["test-util"] }
-axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }

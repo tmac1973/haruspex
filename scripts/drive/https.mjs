@@ -1,6 +1,6 @@
 /**
  * `fetch` for the owner API, which serves HTTPS with a certificate it made
- * itself (src-tauri/src/owner/tls.rs). Node's own fetch can't be told to
+ * itself (src-tauri/crates/haruspex-services/src/owner/tls.rs). Node's own fetch can't be told to
  * trust one certificate, so this speaks node:https with `ca` set to it:
  * verification stays on, and only that certificate passes.
  */

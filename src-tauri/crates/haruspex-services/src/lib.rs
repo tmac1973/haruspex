@@ -4,8 +4,12 @@
 //! implements them there, with plain constructors, so a process with no
 //! window can build the same core the desktop app builds.
 
-pub use haruspex_core::{db, file_util, model_fit, sync_util, text_util, time_util};
+pub use haruspex_core::{
+    db, file_util, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
+};
 
+pub mod audio_cache;
+pub mod blob_cache;
 pub mod command_scope;
 pub mod email;
 pub mod env_util;
@@ -15,12 +19,39 @@ pub mod mcp;
 pub mod media_env;
 pub mod net_util;
 pub mod orphans;
+pub mod owner;
 pub mod process_util;
 pub mod proxy;
 pub mod runtimes;
 pub mod secrets;
+pub mod server_util;
 pub mod shell;
 pub mod sidecar_util;
 
 #[cfg(test)]
 mod test_util;
+
+#[cfg(test)]
+mod version_tests {
+    /// The health endpoint and the MCP handshake report this crate's
+    /// version as the app's, so release-please bumps all three crates
+    /// together (`release-please-config.json`).
+    #[test]
+    fn this_crate_and_core_carry_the_app_version() {
+        let version_of = |path: &str| {
+            let text = std::fs::read_to_string(path).unwrap();
+            text.lines()
+                .find_map(|l| l.strip_prefix("version = \""))
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap()
+                .to_string()
+        };
+        let root = env!("CARGO_MANIFEST_DIR");
+        let app = version_of(&format!("{root}/../../Cargo.toml"));
+        assert_eq!(env!("CARGO_PKG_VERSION"), app);
+        assert_eq!(
+            version_of(&format!("{root}/../haruspex-core/Cargo.toml")),
+            app
+        );
+    }
+}

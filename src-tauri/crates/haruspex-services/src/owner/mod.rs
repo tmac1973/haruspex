@@ -1,0 +1,12 @@
+//! The owner API's server: the HTTPS listener, its certificate, the paired
+//! devices and their tokens, pairing codes, and who may connect without a
+//! token. The desktop app wires it to its caches and its window
+//! (`src-tauri/src/owner/`); a server binary can wire the same pieces.
+
+pub mod clients;
+pub mod identity;
+pub mod pairing;
+pub mod server;
+pub mod tls;
+pub mod tls_listen;
+pub mod trust;

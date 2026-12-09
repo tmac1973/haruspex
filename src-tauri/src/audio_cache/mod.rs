@@ -21,7 +21,7 @@
 
 pub mod commands;
 pub mod protocol;
-pub mod range;
+pub use haruspex_services::audio_cache::range;
 
 use crate::blob_cache;
 use crate::db::{AudioRow, Database};
