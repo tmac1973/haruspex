@@ -106,9 +106,16 @@ pub async fn slides_preview_pdf(
     workdir: String,
     rel_path: String,
 ) -> Result<tauri::ipc::Response, String> {
-    check_deck_path(&rel_path)?;
-    let workdir = workdir_path(&workdir)?;
-    let deck = resolve_in_workdir(&workdir, &rel_path)?;
+    deck_pdf(&app, &workdir, &rel_path)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+/// [`slides_preview_pdf`], for a caller in Rust: the PDF's bytes.
+pub async fn deck_pdf(app: &AppHandle, workdir: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+    check_deck_path(rel_path)?;
+    let workdir = workdir_path(workdir)?;
+    let deck = resolve_in_workdir(&workdir, rel_path)?;
     if !deck.is_file() {
         return Err(format!("Not a file: {rel_path}"));
     }
@@ -120,8 +127,7 @@ pub async fn slides_preview_pdf(
     let profile = cache.join("libreoffice-profile");
     let out_dir = ScratchDir::new(cache.join(format!("slides-preview-{}", uuid::Uuid::new_v4())))?;
     let _turn = CONVERTING.lock().await;
-    let pdf = convert(&soffice, &deck, &out_dir.0, &profile).await?;
-    Ok(tauri::ipc::Response::new(pdf))
+    convert(&soffice, &deck, &out_dir.0, &profile).await
 }
 
 /// A folder for one conversion's output, removed when it goes out of scope.
