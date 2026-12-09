@@ -6,6 +6,7 @@
 //! folder. A turn no window started (from a browser over Remote control) gets
 //! these instead, by the same rules, with the same words, on Settings →
 //! Video editing as stored. A window that is attached answers them itself.
+//! The same rules cover reading and cutting a project ([`super::video_project`]).
 
 use haruspex_core::db::Database;
 use haruspex_core::tools::{
@@ -14,6 +15,8 @@ use haruspex_core::tools::{
 use serde_json::{json, Value};
 
 use super::job_media::video_settings;
+use super::video_args::{episode, number, parse_time, text};
+use super::video_report::format_time;
 use crate::video::commands::{
     self as video, ContactSheet, FrameRequest, StillRequest, ThumbnailWritten,
 };
@@ -49,7 +52,9 @@ impl HeadlessVideo {
 
     /// Their schemas, the window's.
     pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
-        definitions()
+        let mut tools = definitions();
+        tools.extend(super::video_project::definitions());
+        tools
     }
 
     /// Run `name` here, or `None` to leave it to the window (whenever one is
@@ -61,7 +66,7 @@ impl HeadlessVideo {
         args: &Value,
         ctx: &ToolExecContext,
     ) -> Option<ToolOutput> {
-        if !TOOLS.contains(&name) {
+        if !TOOLS.contains(&name) && !super::video_project::TOOLS.contains(&name) {
             return None;
         }
         if ctx.external.as_ref().is_some_and(|ext| ext.supports(name)) {
@@ -81,6 +86,22 @@ impl HeadlessVideo {
                 "Error: this tool requires an active workspace directory",
             ));
         };
+        if super::video_project::TOOLS.contains(&name) {
+            let settings = video_settings(&self.db);
+            if name == "video_render" {
+                let (chat, code) = super::owner_of(ctx);
+                let owner = super::background::owner_key(chat.as_deref(), code.as_deref())
+                    .unwrap_or_default();
+                let encoder = super::text_setting(&self.db, "videoEncoder");
+                return Some(
+                    super::video_project::render(
+                        &self.app, args, &workdir, owner, encoder, settings,
+                    )
+                    .await,
+                );
+            }
+            return Some(super::video_project::execute(name, args, &workdir, settings).await);
+        }
         let look = Look {
             workdir,
             vision: ctx.descriptor.as_ref().is_none_or(|d| d.vision),
@@ -304,7 +325,7 @@ struct Look {
 }
 
 /// A refusal as the window words one: `{"error": …}`.
-fn refused(message: &str) -> ToolOutput {
+pub(super) fn refused(message: &str) -> ToolOutput {
     ToolOutput::err(json!({ "error": message }).to_string())
 }
 
@@ -345,72 +366,6 @@ fn frames_answer(sheet: &ContactSheet, label: &str) -> ToolOutput {
         &format!("frames of {label}"),
         sheet.data_url.clone(),
     )
-}
-
-fn text(args: &Value, key: &str) -> Option<String> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-}
-
-fn episode(args: &Value) -> String {
-    args.get("episode")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
-/// A finite number, or one written as text (`parsedFiniteOrNull`).
-fn number(v: Option<&Value>) -> Option<f64> {
-    match v? {
-        Value::Number(n) => n.as_f64().filter(|n| n.is_finite()),
-        Value::String(s) => s.trim().parse::<f64>().ok().filter(|n| n.is_finite()),
-        _ => None,
-    }
-}
-
-/// `75`, `"1:15"`, `"1:15.5"` or `"0:01:15"` as seconds (`parseTime`).
-pub fn parse_time(v: &Value) -> Option<f64> {
-    if let Some(n) = number(Some(v)) {
-        return Some(n);
-    }
-    let s = v.as_str()?.trim();
-    let parts: Vec<&str> = s.split(':').collect();
-    if !(2..=3).contains(&parts.len()) {
-        return None;
-    }
-    let (last, rest) = parts.split_last()?;
-    let whole = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
-    let (secs, frac) = match last.split_once('.') {
-        Some((s, f)) if whole(f) => (s, Some(f)),
-        Some(_) => return None,
-        None => (*last, None),
-    };
-    if !whole(rest[0]) || rest[1..].iter().any(|p| !whole(p) || p.len() > 2) {
-        return None;
-    }
-    if !whole(secs) || secs.len() > 2 {
-        return None;
-    }
-    let mut total = 0.0;
-    for p in rest {
-        total = total * 60.0 + p.parse::<f64>().ok()?;
-    }
-    let last: f64 = match frac {
-        Some(f) => format!("{secs}.{f}").parse().ok()?,
-        None => secs.parse().ok()?,
-    };
-    Some(total * 60.0 + last)
-}
-
-/// `1:02.5`: minutes, seconds and a tenth (`formatTime`).
-pub fn format_time(secs: f64) -> String {
-    let tenths = (secs * 10.0).round().max(0.0) as u64;
-    let m = tenths / 600;
-    let s = (tenths % 600) as f64 / 10.0;
-    format!("{m}:{s:04.1}")
 }
 
 fn times(v: Option<&Value>) -> Option<Vec<f64>> {
