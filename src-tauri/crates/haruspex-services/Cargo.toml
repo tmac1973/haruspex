@@ -1,0 +1,41 @@
+[package]
+name = "haruspex-services"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "GPL-3.0-or-later"
+description = "Tauri-free services for Haruspex that need the operating system (secret store, web research, email, MCP, shell), shared by the desktop app and a server"
+
+[dependencies]
+haruspex-core = { path = "../haruspex-core" }
+log = { version = "0.4", features = ["std"] }
+# AEAD for the encrypted-file secret store used where no system keychain works.
+ring = "0.17"
+serde_json = "1.0"
+# The system keychain (src/secrets.rs). keyring 4 split the API (keyring-core)
+# from the stores, one crate per platform; each is listed under its target
+# below.
+keyring-core = "1"
+tokio = { version = "1.50.0", features = ["rt", "macros"] }
+
+# Secret Service (GNOME Keyring, KWallet) over zbus; crypto-rust keeps OpenSSL
+# out.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
+
+# Credential Manager. `search` (on by default) only adds regex for listing
+# credentials, which we never do.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1", default-features = false }
+
+# The login Keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+[features]
+# Test helpers (`secrets::seed_for_test`) for the tests of crates that use
+# this one.
+test-util = []
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/haruspex-core"]
+members = ["crates/haruspex-core", "crates/haruspex-services"]
 
 [package]
 name = "haruspex"
@@ -21,6 +21,7 @@ serde_json = "1.0"
 
 [dependencies]
 haruspex-core = { path = "crates/haruspex-core" }
+haruspex-services = { path = "crates/haruspex-services" }
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 log = { version = "0.4", features = ["std"] }
@@ -142,21 +143,12 @@ ical = "0.11.0"
 rrule = "0.14.0"
 chrono = "0.4.45"
 chrono-tz = "0.10.4"
-# AEAD for the encrypted-file secret store used where no system keychain
-# works. Already in the tree through rustls; listed so it is ours to call.
+# Google sign-in's PKCE digest and random verifier. Already in the tree
+# through rustls; listed so it is ours to call.
 ring = "0.17"
-# The system keychain (src/secrets.rs). keyring 4 split the API (keyring-core)
-# from the stores, one crate per platform; each is listed under its target
-# below.
-keyring-core = "1"
 # fs_delete moves a file the agent made to the system trash, so it can come back.
 trash = "5.3.0"
 mdns-sd = { version = "0.22", default-features = false, features = ["logging"] }
-
-# Secret Service (GNOME Keyring, KWallet) over zbus, which on Linux is already
-# in the tree on tokio through ashpd; crypto-rust keeps OpenSSL out.
-[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
 
 # Screen capture (Phase 09), split by platform so no platform pays for
 # another's dependencies.
@@ -185,9 +177,6 @@ v4l = "0.14"
 # (`sidecar_process`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Cryptography", "Win32_Security_Isolation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading"] }
-# Credential Manager for src/secrets.rs. `search` (on by default) only adds
-# regex for listing credentials, which we never do.
-windows-native-keyring-store = { version = "1", default-features = false }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 xcap = "0.9"
@@ -201,8 +190,6 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 # runs it. The versions are wry's own.
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSView", "NSWindow"] }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView"] }
-# The login Keychain for src/secrets.rs.
-apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [features]
 # Devtools are always enabled in debug builds (`tauri dev`); pass
@@ -210,6 +197,7 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 devtools = ["tauri/devtools"]
 
 [dev-dependencies]
+haruspex-services = { path = "crates/haruspex-services", features = ["test-util"] }
 # Unique, self-removing scratch directories for tests; see src/test_util.rs.
 tempfile = "3"
 # A paused clock, so a test of a polling wait does not take the wait.
