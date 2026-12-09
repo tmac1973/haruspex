@@ -219,14 +219,16 @@ export function landscapeNote(tables: string[]): string {
 }
 
 /**
- * The PDF of `markdown`, its pictures read from `workdir`. Throws a message
+ * The PDF of `markdown`, its pictures read from `workdir`; `convert` turns a
+ * GIF into a PNG (a canvas in the window). Throws a message
  * the model can act on when a picture can't be read: nothing is written.
  */
 export async function pdfFromMarkdown(
 	workdir: string,
 	markdown: string,
-	options: DocumentOptions = DEFAULT_OPTIONS
+	options: DocumentOptions = DEFAULT_OPTIONS,
+	convert: ImageConverter = gifToPng
 ): Promise<BuiltPdf> {
 	const images = await loadImages(workdir, imagePaths(lex(markdown)));
-	return buildPdf(markdown, images, gifToPng, options);
+	return buildPdf(markdown, images, convert, options);
 }
