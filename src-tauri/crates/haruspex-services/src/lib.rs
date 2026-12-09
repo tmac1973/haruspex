@@ -31,7 +31,10 @@ pub mod server_util;
 pub mod shell;
 pub mod sidecar_process;
 pub mod sidecar_util;
+pub mod tts;
 pub mod voices;
+pub mod wav;
+pub mod whisper;
 
 #[cfg(test)]
 mod test_util;

@@ -240,7 +240,14 @@ pub(crate) async fn lease_server(
         let loaded = LOADED.lock_or_recover().clone();
         let running = whisper.0.is_running().await;
         if !running || (others == 0 && loaded.as_deref() != Some(model)) {
-            whisper.0.start(app, &model.to_string_lossy(), None).await?;
+            whisper
+                .0
+                .start(
+                    &crate::sidecar_util::sidecar_host(app),
+                    &model.to_string_lossy(),
+                    None,
+                )
+                .await?;
             *LOADED.lock_or_recover() = Some(model.to_path_buf());
         }
     }

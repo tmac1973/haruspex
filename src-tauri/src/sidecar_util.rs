@@ -3,11 +3,9 @@
 
 pub use haruspex_services::sidecar_util::*;
 
-use crate::sidecar_process::{sidecar_registry, SidecarChild};
+use crate::sidecar_process::sidecar_registry;
 use std::path::PathBuf;
-use std::sync::Arc;
 use tauri::{AppHandle, Manager};
-use tokio::sync::Mutex;
 
 /// The app's resource folder and sidecar registry, for spawning a sidecar.
 pub fn sidecar_host(app: &AppHandle) -> SidecarHost {
@@ -29,16 +27,4 @@ pub fn with_library_paths(cmd: &mut std::process::Command, app: &AppHandle) {
         cmd,
         app.path().resource_dir().ok().as_deref(),
     );
-}
-
-/// [`haruspex_services::sidecar_util::start_sidecar`] with the app's folders.
-pub async fn start_sidecar(
-    app: &AppHandle,
-    spec: SidecarStart,
-    child: &Mutex<Option<SidecarChild>>,
-    status: &Arc<Mutex<SidecarStatus>>,
-    log: &LogBuffer,
-) -> Result<(), String> {
-    haruspex_services::sidecar_util::start_sidecar(&sidecar_host(app), spec, child, status, log)
-        .await
 }

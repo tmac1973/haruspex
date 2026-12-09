@@ -4,10 +4,9 @@
 
 pub mod commands;
 pub mod host_rpc;
-pub mod speech;
 pub mod staging;
 
-pub use haruspex_services::owner::{clients, identity, media, pairing, server, tls, trust};
+pub use haruspex_services::owner::{clients, identity, media, pairing, server, speech, tls, trust};
 use media::DataMedia;
 
 use std::path::PathBuf;

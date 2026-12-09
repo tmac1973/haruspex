@@ -8,6 +8,7 @@ pub mod identity;
 pub mod media;
 pub mod pairing;
 pub mod server;
+pub mod speech;
 pub mod staging;
 pub mod tls;
 pub mod tls_listen;
