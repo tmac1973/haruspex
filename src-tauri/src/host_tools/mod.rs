@@ -41,6 +41,8 @@ pub struct TauriHostToolBridge {
     check3d: Option<Arc<check3d::HeadlessCheck3d>>,
     /// The office writers on the bundled Node when no window is there.
     office: Option<office::HeadlessOffice>,
+    /// Looking at footage when no window is there.
+    video: Option<media::video_look::HeadlessVideo>,
 }
 
 impl TauriHostToolBridge {
@@ -58,11 +60,16 @@ impl TauriHostToolBridge {
             media: None,
             check3d: None,
             office: None,
+            video: None,
         }
     }
 
     /// Also make speech and music when no window is open (see [`media`]).
     pub fn with_media(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
+        self.video = Some(media::video_look::HeadlessVideo::new(
+            app.clone(),
+            db.clone(),
+        ));
         self.media = Some(media::HeadlessMedia::new(app, db));
         self
     }
@@ -140,6 +147,9 @@ impl HostToolBridge for TauriHostToolBridge {
         if let Some(office) = &self.office {
             tools.extend(office.definitions());
         }
+        if let Some(video) = &self.video {
+            tools.extend(video.definitions());
+        }
         tools
     }
 
@@ -157,6 +167,11 @@ impl HostToolBridge for TauriHostToolBridge {
         }
         if let Some(office) = &self.office {
             if let Some(out) = office.execute(name, &args, ctx).await {
+                return Some(out);
+            }
+        }
+        if let Some(video) = &self.video {
+            if let Some(out) = video.execute(name, &args, ctx).await {
                 return Some(out);
             }
         }

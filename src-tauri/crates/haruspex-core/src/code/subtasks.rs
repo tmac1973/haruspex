@@ -493,6 +493,9 @@ pub async fn run_subtask_child(
     for tool in denied {
         cfg.denied_tools.insert((*tool).into());
     }
+    // Like the window's: subtasks don't get the video tools.
+    cfg.denied_tools
+        .extend(core.tools.names_in_families(&["video"]));
     // Nobody is at a sub-agent to approve a call: no MCP tools.
     cfg.mcp_allowlist = Some(Default::default());
 
