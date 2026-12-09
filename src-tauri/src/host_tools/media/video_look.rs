@@ -6,7 +6,8 @@
 //! folder. A turn no window started (from a browser over Remote control) gets
 //! these instead, by the same rules, with the same words, on Settings →
 //! Video editing as stored. A window that is attached answers them itself.
-//! The same rules cover reading and cutting a project ([`super::video_project`]).
+//! The same rules cover reading, cutting and rendering a project
+//! ([`super::video_project`]) and its speech ([`super::video_speech`]).
 
 use haruspex_core::db::Database;
 use haruspex_core::tools::{
@@ -54,6 +55,7 @@ impl HeadlessVideo {
     pub fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
         let mut tools = definitions();
         tools.extend(super::video_project::definitions());
+        tools.extend(super::video_speech::definitions());
         tools
     }
 
@@ -66,7 +68,8 @@ impl HeadlessVideo {
         args: &Value,
         ctx: &ToolExecContext,
     ) -> Option<ToolOutput> {
-        if !TOOLS.contains(&name) && !super::video_project::TOOLS.contains(&name) {
+        let speech = super::video_speech::TOOLS.contains(&name);
+        if !TOOLS.contains(&name) && !super::video_project::TOOLS.contains(&name) && !speech {
             return None;
         }
         if ctx.external.as_ref().is_some_and(|ext| ext.supports(name)) {
@@ -86,6 +89,15 @@ impl HeadlessVideo {
                 "Error: this tool requires an active workspace directory",
             ));
         };
+        if speech {
+            let run = super::video_speech::Run {
+                app: &self.app,
+                workdir: &workdir,
+                settings: video_settings(&self.db),
+                cancel: &ctx.cancel,
+            };
+            return Some(super::video_speech::execute(name, args, run).await);
+        }
         if super::video_project::TOOLS.contains(&name) {
             let settings = video_settings(&self.db);
             if name == "video_render" {

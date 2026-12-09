@@ -155,13 +155,24 @@ static TRANSCRIBING: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, super::transcribe::Cancel>>,
 > = std::sync::LazyLock::new(Default::default);
 
+/// Where a transcription says how far it has got.
+pub type TranscribeProgressFn =
+    std::sync::Arc<dyn Fn(super::transcribe::TranscribeProgress) + Send + Sync>;
+
+/// A progress channel as a [`TranscribeProgressFn`].
+fn to_channel(
+    channel: tauri::ipc::Channel<super::transcribe::TranscribeProgress>,
+) -> TranscribeProgressFn {
+    std::sync::Arc::new(move |p| {
+        let _ = channel.send(p);
+    })
+}
+
 /// Transcribe an episode's clips (or the ones named) with timestamps.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn video_transcribe(
     app: tauri::AppHandle,
-    whisper: tauri::State<'_, crate::whisper::VideoWhisper>,
-    models: tauri::State<'_, crate::models::ModelManager>,
     working_dir: String,
     episode: String,
     clips: Vec<String>,
@@ -170,15 +181,50 @@ pub async fn video_transcribe(
     job: String,
     on_progress: tauri::ipc::Channel<super::transcribe::TranscribeProgress>,
 ) -> Result<Vec<super::transcribe::Transcript>, String> {
+    let episode = EpisodeClips {
+        working_dir,
+        episode,
+        clips,
+    };
+    transcribe_episode(
+        &app,
+        episode,
+        refresh,
+        settings,
+        job,
+        to_channel(on_progress),
+    )
+    .await
+}
+
+/// The clips `video_transcribe` is asked for.
+pub struct EpisodeClips {
+    pub working_dir: String,
+    pub episode: String,
+    /// Just these; empty for every clip with sound.
+    pub clips: Vec<String>,
+}
+
+/// [`video_transcribe`], for a caller in Rust. `job` names it for
+/// [`video_transcribe_cancel`].
+pub async fn transcribe_episode(
+    app: &tauri::AppHandle,
+    which: EpisodeClips,
+    refresh: bool,
+    settings: super::project::VideoSettings,
+    job: String,
+    progress: TranscribeProgressFn,
+) -> Result<Vec<super::transcribe::Transcript>, String> {
     use super::transcribe;
+    use tauri::Manager;
     let found = binaries::resolve(&settings.overrides).await;
     let ffprobe = found.require(Tool::Ffprobe)?.to_string();
-    let episode_dir = paths::resolve_episode(&working_dir, &episode)?;
+    let episode_dir = paths::resolve_episode(&which.working_dir, &which.episode)?;
     let list = transcribe::clips_to_transcribe(
         &ffprobe,
-        &working_dir,
-        &episode,
-        &clips,
+        &which.working_dir,
+        &which.episode,
+        &which.clips,
         &settings.intro,
         &settings.outro,
     )
@@ -187,15 +233,15 @@ pub async fn video_transcribe(
         return Err("There is no clip with sound to transcribe.".into());
     }
     let run = Transcription {
-        app: &app,
-        whisper: &whisper,
-        models: &models,
+        app,
+        whisper: &app.state::<crate::whisper::VideoWhisper>(),
+        models: &app.state::<crate::models::ModelManager>(),
         ffmpeg: found.require(Tool::Ffmpeg)?,
         dir: &episode_dir,
         refresh,
         language: None,
     };
-    run.all(&list, job, on_progress).await
+    run.all(&list, job, progress).await
 }
 
 /// Transcribe any sound or video file in the working folder, with each
@@ -204,8 +250,6 @@ pub async fn video_transcribe(
 #[allow(clippy::too_many_arguments)]
 pub async fn audio_transcribe(
     app: tauri::AppHandle,
-    whisper: tauri::State<'_, crate::whisper::VideoWhisper>,
-    models: tauri::State<'_, crate::models::ModelManager>,
     working_dir: String,
     path: String,
     language: Option<String>,
@@ -214,6 +258,37 @@ pub async fn audio_transcribe(
     job: String,
     on_progress: tauri::ipc::Channel<super::transcribe::TranscribeProgress>,
 ) -> Result<super::transcribe::Transcript, String> {
+    let file = AudioFile {
+        working_dir,
+        path,
+        language,
+    };
+    transcribe_file(&app, file, refresh, overrides, job, to_channel(on_progress)).await
+}
+
+/// The file `audio_transcribe` is asked for.
+pub struct AudioFile {
+    pub working_dir: String,
+    pub path: String,
+    /// A language code; none or "auto" to detect it.
+    pub language: Option<String>,
+}
+
+/// [`audio_transcribe`], for a caller in Rust.
+pub async fn transcribe_file(
+    app: &tauri::AppHandle,
+    which: AudioFile,
+    refresh: bool,
+    overrides: BinaryOverrides,
+    job: String,
+    progress: TranscribeProgressFn,
+) -> Result<super::transcribe::Transcript, String> {
+    use tauri::Manager;
+    let AudioFile {
+        working_dir,
+        path,
+        language,
+    } = which;
     let file = paths::resolve_media(&working_dir, &path, "", "")?;
     if !file.is_file() {
         return Err(format!(
@@ -232,15 +307,15 @@ pub async fn audio_transcribe(
         .map(|l| l.trim().to_lowercase())
         .filter(|l| !l.is_empty() && l != "auto");
     let run = Transcription {
-        app: &app,
-        whisper: &whisper,
-        models: &models,
+        app,
+        whisper: &app.state::<crate::whisper::VideoWhisper>(),
+        models: &app.state::<crate::models::ModelManager>(),
         ffmpeg: found.require(Tool::Ffmpeg)?,
         dir: &root,
         refresh,
         language: language.as_deref(),
     };
-    let mut out = run.all(&[(file, info)], job, on_progress).await?;
+    let mut out = run.all(&[(file, info)], job, progress).await?;
     out.pop().ok_or_else(|| "Nothing was transcribed.".into())
 }
 
@@ -262,7 +337,7 @@ impl Transcription<'_> {
         &self,
         list: &[(std::path::PathBuf, probe::ClipInfo)],
         job: String,
-        on_progress: tauri::ipc::Channel<super::transcribe::TranscribeProgress>,
+        on_progress: TranscribeProgressFn,
     ) -> Result<Vec<super::transcribe::Transcript>, String> {
         use super::transcribe;
         let model = transcribe::model_for(self.models.models_dir())
@@ -288,7 +363,7 @@ impl Transcription<'_> {
         list: &[(std::path::PathBuf, probe::ClipInfo)],
         model: &std::path::Path,
         cancel: &super::transcribe::Cancel,
-        on_progress: &tauri::ipc::Channel<super::transcribe::TranscribeProgress>,
+        on_progress: &TranscribeProgressFn,
     ) -> Result<Vec<super::transcribe::Transcript>, String> {
         use super::transcribe;
         let needed = list.iter().any(|(file, _)| {
@@ -306,7 +381,7 @@ impl Transcription<'_> {
             let channel = on_progress.clone();
             let (clip, total) = (info.path.clone(), info.duration_secs);
             let progress = move |done: f64| {
-                let _ = channel.send(transcribe::TranscribeProgress {
+                channel(transcribe::TranscribeProgress {
                     clip: clip.clone(),
                     done_secs: done,
                     total_secs: total,
