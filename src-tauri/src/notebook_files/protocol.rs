@@ -5,7 +5,6 @@
 use crate::blob_cache::is_valid_hash;
 use crate::db::Database;
 use crate::protocol_util::empty;
-use log::warn;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
 
@@ -28,16 +27,6 @@ pub fn handle(app: &AppHandle, request: Request<Vec<u8>>) -> Response<Vec<u8>> {
 
 /// A kept file's type and bytes, by an already validated hash.
 pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
-    let db = app.state::<Database>();
-    let mime = match db.notebook_file_mime(hash) {
-        Ok(Some(m)) => m,
-        Ok(None) => return Err(StatusCode::NOT_FOUND),
-        Err(e) => {
-            warn!("notebook file lookup failed for {hash}: {e}");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
-    };
     let dir = super::dir(app).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let bytes = std::fs::read(dir.join(hash)).map_err(|_| StatusCode::NOT_FOUND)?;
-    Ok((mime, bytes))
+    super::load_in(&app.state::<Database>(), &dir, hash)
 }

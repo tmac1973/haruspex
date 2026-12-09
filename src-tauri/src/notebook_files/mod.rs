@@ -19,8 +19,9 @@ use tauri::AppHandle;
 // with no window keeps files in the same folder.
 pub use haruspex_core::notebook_files::{
     is_runnable, mime_for_name, path_of, safe_name, store_bytes, store_named_path, StoredFile,
-    MAX_FILE_BYTES, MAX_SHARED_BYTES,
+    MAX_FILE_BYTES,
 };
+pub use haruspex_services::notebook_files::{load_in, sweep};
 
 pub fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
@@ -29,12 +30,6 @@ pub fn dir(app: &AppHandle) -> Result<PathBuf, String> {
         .app_data_dir()
         .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
     haruspex_core::notebook_files::dir(&data)
-}
-
-/// Remove files nothing refers to any more. Run after the Trash purge.
-pub fn sweep(db: &Database, dir: &std::path::Path) -> Result<(), String> {
-    blob_cache::remove_strays(dir, &db.notebook_referenced_hashes()?, "notebook file");
-    Ok(())
 }
 
 /// Keep a file sent as the raw body, named by the `x-name` header, typed by

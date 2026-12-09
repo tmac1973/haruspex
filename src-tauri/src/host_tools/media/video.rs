@@ -891,7 +891,7 @@ fn keep_picture(
         Some(hash) => hash,
         None => {
             let mime = format.map_or("image/png", |f| f.to_mime_type()).to_string();
-            let hash = crate::image_cache::commands::store_generated(
+            let hash = crate::image_cache::store_generated(
                 &env.db,
                 &env.image_dir,
                 &bytes,

@@ -1426,7 +1426,7 @@ pub(super) fn keep_picture(
     (width, height): (u32, u32),
     (conversation_id, code_session_id): (Option<String>, Option<String>),
 ) -> Result<String, String> {
-    let hash = crate::image_cache::commands::store_generated(
+    let hash = crate::image_cache::store_generated(
         db,
         dir,
         bytes,

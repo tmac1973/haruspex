@@ -1352,7 +1352,7 @@ mod tests {
         *fake.polls.lock().unwrap() = vec![done("j1", json!({ "frames": 50, "fps": 16 }))];
         let base = serve(fake.clone()).await;
         let c = caches();
-        let picture = crate::image_cache::commands::store_generated(
+        let picture = crate::image_cache::store_generated(
             &c.env.db,
             &c.env.image_dir,
             &png(),

@@ -39,29 +39,14 @@ pub struct SavedVoice {
     pub consented_at: i64,
 }
 
+pub use haruspex_services::voices::{reference_path, voice_dir};
+
 pub(crate) fn voices_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
     app.path()
         .app_data_dir()
-        .map(|d| d.join("voices"))
+        .map(|d| haruspex_services::voices::voices_dir_in(&d))
         .map_err(|e| format!("No app data folder: {e}"))
-}
-
-/// A voice's folder, refusing an id that could leave `voices/`.
-fn voice_dir(root: &Path, id: &str) -> Result<PathBuf, String> {
-    let ok = !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !ok {
-        return Err(format!("No saved voice {id}."));
-    }
-    Ok(root.join(id))
-}
-
-/// The reference clip of the voice `id`.
-pub fn reference_path(root: &Path, id: &str) -> Result<PathBuf, String> {
-    Ok(voice_dir(root, id)?.join("reference.wav"))
 }
 
 /// Every saved voice, by name.

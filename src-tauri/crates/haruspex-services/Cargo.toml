@@ -12,8 +12,10 @@ async-imap = { version = "0.12", default-features = false, features = ["runtime-
 async-trait = "0.1.92"
 axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
+calamine = "0.39"
 chrono = "0.4.45"
 futures-util = "0.3.32"
+image = "0.25"
 ipnet = "2.11"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 log = { version = "0.4", features = ["std"] }
@@ -70,5 +72,6 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 test-util = []
 
 [dev-dependencies]
+rust_xlsxwriter = "0.104"
 tempfile = "3"
 tokio = { version = "1.50.0", features = ["test-util"] }
