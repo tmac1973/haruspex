@@ -7,6 +7,7 @@
 pub mod binaries;
 pub mod check;
 pub mod commands;
+pub mod edits;
 pub mod encode;
 pub mod format;
 pub mod frames;
