@@ -2,17 +2,12 @@
 //! HTTP (plan/archive/remote-api phase 3). Off unless Settings → Remote control turns
 //! it on. See `server.rs` for the wire, `clients.rs` for devices and tokens.
 
-pub mod clients;
 pub mod commands;
 pub mod host_rpc;
-pub mod identity;
-pub mod pairing;
-pub mod server;
 pub mod speech;
 pub mod staging;
-pub mod tls;
-pub mod tls_listen;
-pub mod trust;
+
+pub use haruspex_services::owner::{clients, identity, pairing, server, tls, trust};
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

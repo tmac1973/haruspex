@@ -226,7 +226,8 @@ impl Clients {
         Ok(Self::with(None, Some(db), clients))
     }
 
-    #[cfg(test)]
+    /// A device list kept only in memory, for tests here and in the app.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn in_memory() -> Self {
         Self::with(None, None, Vec::new())
     }

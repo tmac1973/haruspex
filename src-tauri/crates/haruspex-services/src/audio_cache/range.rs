@@ -28,7 +28,7 @@ pub enum Slice {
 /// The inclusive byte span a `Range` header asks for, `Ok(None)` for no
 /// usable range (absent, not `bytes=`, several ranges, malformed), or
 /// `Err(())` when it names nothing inside a file of `total` bytes.
-pub fn parse(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
+fn parse(header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
     let Some(spec) = header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
         return Ok(None);
     };

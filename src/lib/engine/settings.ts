@@ -2,7 +2,7 @@
  * Settings, for clients other than the Settings panel: read them, and change
  * the ones a test or a remote setup needs, without stopping the app to edit
  * its store. Main window only, and only for a device with the `settings`
- * scope (`src-tauri/src/owner/clients.rs`).
+ * scope (`src-tauri/crates/haruspex-services/src/owner/clients.rs`).
  *
  * Secrets never cross: a read blanks them and says where, and a patch that
  * names one is refused. So are the settings that decide who reaches this

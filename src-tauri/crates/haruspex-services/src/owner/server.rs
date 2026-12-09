@@ -426,7 +426,7 @@ fn refuse(status: StatusCode, message: &str) -> Response {
 
 /// A browser page on another site calling in: its `Origin` names somewhere
 /// other than the `Host` it is calling.
-pub(crate) fn cross_site(headers: &HeaderMap) -> bool {
+pub fn cross_site(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) else {
         return false;
     };
@@ -677,7 +677,7 @@ fn safe_relative(path: &str) -> Option<PathBuf> {
 
 /// A file's `Content-Type` by its extension. The Code tab's preview server
 /// (`crate::preview`) serves with it too.
-pub(crate) fn content_type(file: &FsPath) -> &'static str {
+pub fn content_type(file: &FsPath) -> &'static str {
     let ext = file
         .extension()
         .and_then(|e| e.to_str())
@@ -1048,7 +1048,7 @@ fn sse(event: &Value) -> Event {
 /// `Referrer-Policy: no-referrer` on every page and answer this server or the
 /// guest-chat server sends. A link that carried a token or pairing code in
 /// its URL must not hand it to whatever site a page links out to.
-pub(crate) async fn no_referrer(mut res: axum::response::Response) -> axum::response::Response {
+pub async fn no_referrer(mut res: axum::response::Response) -> axum::response::Response {
     res.headers_mut().insert(
         axum::http::header::REFERRER_POLICY,
         axum::http::HeaderValue::from_static("no-referrer"),
