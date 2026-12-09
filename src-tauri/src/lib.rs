@@ -1,7 +1,7 @@
 pub use haruspex_core::{
     db, file_util, gguf, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
 };
-pub use haruspex_services::{env_util, net_util, process_util};
+pub use haruspex_services::{env_util, loopback, net_util, process_util};
 
 mod ace;
 mod agent_feedback;
@@ -46,7 +46,6 @@ mod jobs_commands;
 mod lemonade;
 mod links;
 mod lint;
-mod loopback;
 mod media_commands;
 mod media_env;
 mod media_http;

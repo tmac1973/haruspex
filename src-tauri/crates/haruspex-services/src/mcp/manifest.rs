@@ -292,7 +292,7 @@ fn top_level_names(dir: &Path) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrations::mcp::catalog::{self, BlockedVersion, CommandSpec};
+    use crate::mcp::catalog::{self, BlockedVersion, CommandSpec};
     use std::collections::BTreeMap;
 
     fn entry(acquisition: Acquisition) -> CatalogEntry {

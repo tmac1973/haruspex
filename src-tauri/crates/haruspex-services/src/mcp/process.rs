@@ -45,8 +45,8 @@ use tokio::sync::Mutex;
 
 use super::client::McpSession;
 use super::companion::CompanionStatus;
-use super::orphans::{self, RunningServer};
 use super::types::{McpCallOutcome, McpConnectionInfo, McpProtocolEra, McpToolDescriptor};
+use crate::orphans::{self, RunningServer};
 use crate::sidecar_util::{new_log_buffer, push_log, LogBuffer, SidecarStatus};
 use std::path::Path;
 
@@ -487,7 +487,7 @@ impl McpSupervisor {
         cmd.args(&config.args);
         // Windows: otherwise the server gets a console window of its own,
         // open on the user's screen for as long as the server runs.
-        crate::shell::platform::apply_no_window(cmd.as_std_mut());
+        crate::process_util::apply_no_window(cmd.as_std_mut());
         // Cleared, not inherited: an MCP server must behave the same on the
         // user's machine as on ours, and the ambient environment is where that
         // guarantee goes to die. The catalog supplies what a server needs.
@@ -769,7 +769,7 @@ fn spawn_stderr_reader(
     exited: Arc<AtomicBool>,
     secrets: Arc<Vec<String>>,
 ) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
         loop {
             match lines.next_line().await {
@@ -833,7 +833,7 @@ fn os_essential_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String
 /// variable named like one holds (`GITHUB_TOKEN`, `API_KEY`, a resolved
 /// `$secret.*`). Used to scrub stderr, setup output, and crash tails before
 /// they reach Settings, the webview, or the app log.
-pub(super) fn secret_values(env: &[(String, String)]) -> Vec<String> {
+pub fn secret_values(env: &[(String, String)]) -> Vec<String> {
     const MARKERS: &[&str] = &[
         "TOKEN",
         "KEY",
@@ -936,7 +936,7 @@ mod tests {
         assert!(!shown.contains("sk-supersecret"), "{shown}");
         assert!(!shown.contains("tok-hidden"), "{shown}");
     }
-    use crate::integrations::mcp::types::McpProtocolEra;
+    use crate::mcp::types::McpProtocolEra;
     use std::time::Duration;
 
     /// Locate a fixture script, or `None` when the bundled Node is a CI
@@ -954,8 +954,9 @@ mod tests {
             eprintln!("skipping: no usable bundled node (run ./scripts/fetch-node.sh)");
             return None;
         }
+        // The app crate's fixtures, shared with its own tests.
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests")
+            .join("../../tests")
             .join("fixtures")
             .join(script);
         assert!(path.is_file(), "fixture missing at {}", path.display());

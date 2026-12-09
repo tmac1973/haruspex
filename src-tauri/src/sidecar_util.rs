@@ -7,11 +7,11 @@
 //! the UI. This module owns those primitives so the three sidecar files
 //! consume one canonical implementation each.
 
+pub use haruspex_services::sidecar_util::*;
+
 use crate::process_util::{kill_pid, Signal};
 use crate::sidecar_process::{sidecar_registry, spawn_sidecar, SidecarChild};
 use log::{error, info, log, warn, Level};
-use serde::Serialize;
-use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -66,72 +66,6 @@ pub mod timing {
     /// big KV cache can take minutes to load (an 18 GB 35B with a 64K context
     /// took over a minute right after a model switch), so this is generous.
     pub const HEALTH_POLL_TIMEOUT_SLOW: Duration = Duration::from_secs(10 * 60);
-}
-
-/// Maximum entries kept in a sidecar's in-memory log ring buffer.
-/// Constant rather than parameter because every consumer agreed on
-/// 1000 before this consolidation.
-pub const LOG_RING_BUFFER_SIZE: usize = 1000;
-
-/// Unified lifecycle state for every sidecar.
-///
-/// Serialized with `#[serde(tag = "type", content = "message")]` so the
-/// frontend can pattern-match by `payload.type === "Ready"` for unit
-/// variants and `payload.type === "Error"` + `payload.message` for the
-/// failure variant. `MicButton.svelte` and `llamaServer.svelte.ts` consume
-/// this shape directly.
-#[derive(Clone, Debug, Serialize, PartialEq, Eq, ts_rs::TS)]
-#[ts(export)]
-#[serde(tag = "type", content = "message")]
-pub enum SidecarStatus {
-    Stopped,
-    Starting,
-    Ready,
-    Error(String),
-}
-
-pub type LogBuffer = Arc<Mutex<VecDeque<String>>>;
-
-pub fn new_log_buffer() -> LogBuffer {
-    Arc::new(Mutex::new(VecDeque::with_capacity(LOG_RING_BUFFER_SIZE)))
-}
-
-/// Snapshot a sidecar's log ring buffer for the UI's log viewer.
-pub async fn snapshot_logs(buf: &LogBuffer) -> Vec<String> {
-    buf.lock().await.iter().cloned().collect()
-}
-
-/// Clear a sidecar's log ring buffer.
-pub async fn clear_logs(buf: &LogBuffer) {
-    buf.lock().await.clear();
-}
-
-/// Strip ANSI escape sequences (color codes, cursor moves) from a log
-/// line so the UI's log viewer doesn't render `[31m...[0m` literally.
-pub fn strip_ansi(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '\x1b' {
-            for esc_c in chars.by_ref() {
-                if esc_c.is_ascii_alphabetic() {
-                    break;
-                }
-            }
-        } else {
-            result.push(c);
-        }
-    }
-    result
-}
-
-/// Append a log line to the ring buffer, evicting the oldest entry when
-/// at capacity. ANSI is stripped on the way in.
-pub fn push_log(buffer: &mut VecDeque<String>, line: &str) {
-    if buffer.len() >= LOG_RING_BUFFER_SIZE {
-        buffer.pop_front();
-    }
-    buffer.push_back(strip_ansi(line));
 }
 
 /// Build a reqwest::Client with a uniform timeout. The builder only

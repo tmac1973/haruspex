@@ -955,7 +955,7 @@ mod tests {
     #[test]
     fn the_client_metadata_document_names_itself_and_a_public_native_client() {
         let doc: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../site/oauth/client.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../../site/oauth/client.json")).unwrap();
         assert_eq!(doc["client_id"], CLIENT_METADATA_URL);
         assert_eq!(doc["client_name"], CLIENT_NAME);
         assert_eq!(doc["token_endpoint_auth_method"], "none");
