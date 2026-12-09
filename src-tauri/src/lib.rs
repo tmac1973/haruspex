@@ -60,6 +60,7 @@ mod notifier;
 mod orphans;
 mod owner;
 mod peers;
+mod pixel_digits;
 mod power;
 mod preview;
 mod print;

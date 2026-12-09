@@ -10,6 +10,7 @@ pub mod images;
 pub mod odf;
 pub mod odp;
 pub mod path;
+pub mod pdf_pages;
 pub mod pdf_read;
 pub mod pptx;
 pub mod preview;

@@ -54,7 +54,7 @@ pub fn init_pdfium(roots: &[PathBuf]) {
 
 /// The shared PDFium instance, or `None` before init or when the library
 /// failed to load.
-fn pdfium() -> Option<&'static Pdfium> {
+pub(crate) fn pdfium() -> Option<&'static Pdfium> {
     PDFIUM.get().and_then(Option::as_ref)
 }
 
@@ -312,7 +312,13 @@ mod tests {
         if !lib.exists() {
             return;
         }
-        if let Err(e) = Pdfium::bind_to_library(&lib) {
+        // Another test may have bound it already, which it could only do
+        // with the symbols matching.
+        let bound = Pdfium::bind_to_library(&lib);
+        if let Err(e) = bound.map(|_| ()).or_else(|e| match e {
+            pdfium_render::prelude::PdfiumError::PdfiumLibraryBindingsAlreadyInitialized => Ok(()),
+            e => Err(e),
+        }) {
             panic!(
                 "{} doesn't match the pdfium-render feature: {e}",
                 lib.display()

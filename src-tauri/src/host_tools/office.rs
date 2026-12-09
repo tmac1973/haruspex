@@ -14,9 +14,13 @@
 //! PNG (`gif_to_png`: Node has no canvas); then it sends what it built. Rust
 //! writes the file with the window's own writers, so the same checks apply.
 //!
+//! A model that can see is shown what it wrote, as in the window: a PDF's
+//! pages, or a deck's slides as LibreOffice draws them, as numbered sheets
+//! drawn by PDFium ([`crate::fs_tools::pdf_pages`]).
+//!
 //! What the window does that this doesn't: ask before replacing a file (a
-//! write here replaces it, as `fs_write_text` does with no window), refuse a
-//! second write of a path in one turn, and show a preview.
+//! write here replaces it, as `fs_write_text` does with no window), and
+//! refuse a second write of a path in one turn.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -87,11 +91,96 @@ enum FromBuilder {
 #[derive(Clone)]
 pub struct HeadlessOffice {
     app: tauri::AppHandle,
+    /// Writes of each path in each turn, as `(turn, path)`: how many
+    /// rewrites a preview still offers.
+    writes: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(String, String), u32>>>,
 }
 
 impl HeadlessOffice {
     pub fn new(app: tauri::AppHandle) -> Self {
-        Self { app }
+        Self {
+            app,
+            writes: Default::default(),
+        }
+    }
+
+    /// Count a write of `path` in the turn; the rewrites it has had, this one
+    /// included. Only the newest turns are kept.
+    fn count_write(&self, turn: &str, path: &str) -> u32 {
+        use crate::sync_util::LockExt;
+        let mut writes = self.writes.lock_or_recover();
+        if writes.len() > 256 {
+            writes.retain(|(t, _), _| t == turn);
+        }
+        let n = writes
+            .entry((turn.to_string(), path.to_string()))
+            .or_insert(0);
+        *n += 1;
+        *n - 1
+    }
+
+    /// After a PDF or deck is written: when the model can see, hand it the
+    /// pages as sheets and say so (`attachPdfPreview`, `attachPreview`).
+    /// Otherwise, or when drawing fails, the answer is left as it was.
+    async fn preview(
+        &self,
+        mut out: ToolOutput,
+        written: Written,
+        ctx: &ToolExecContext,
+    ) -> ToolOutput {
+        use crate::fs_tools::pdf_pages::{DOCUMENT_SHEETS, SLIDE_SHEETS};
+        let rewrites = self.count_write(&ctx.turn_id, &written.path);
+        if ctx.descriptor.as_ref().is_some_and(|d| !d.vision) {
+            return out;
+        }
+        let deck = matches!(written.ext.as_str(), "pptx" | "odp");
+        let pdf = match (deck, written.pdf) {
+            (false, Some(pdf)) => pdf,
+            (true, _) => {
+                let wd = written.workdir.to_string_lossy().into_owned();
+                match crate::fs_tools::preview::deck_pdf(&self.app, &wd, &written.path).await {
+                    Ok(pdf) => pdf,
+                    Err(e) => {
+                        log::debug!("No slide preview: {e}");
+                        return out;
+                    }
+                }
+            }
+            _ => return out,
+        };
+        let layout = if deck { SLIDE_SHEETS } else { DOCUMENT_SHEETS };
+        let drawn = tauri::async_runtime::spawn_blocking(move || {
+            let pdfium = crate::fs_tools::pdf_read::pdfium().ok_or("PDFium isn't available")?;
+            crate::fs_tools::pdf_pages::render_sheets(pdfium, &pdf, layout)
+        })
+        .await;
+        let (sheets, shown, total) = match drawn {
+            Ok(Ok(drawn)) => drawn,
+            Ok(Err(e)) => {
+                log::warn!("Preview failed: {e}");
+                return out;
+            }
+            Err(e) => {
+                log::warn!("Preview failed: {e}");
+                return out;
+            }
+        };
+        let text = if deck {
+            deck_preview_text(shown, total, &written.path, rewrites < MAX_DECK_REWRITES)
+        } else {
+            pdf_preview_text(shown, total, &written.path, rewrites < MAX_DRAFT_REWRITES)
+        };
+        out.content.push_str(&text);
+        out.model_images = sheets
+            .iter()
+            .enumerate()
+            .map(|(i, data_url)| haruspex_core::tools::ModelImage {
+                label: format!("{}#sheet{}", written.path, i + 1),
+                data_url: data_url.clone(),
+            })
+            .collect();
+        out.images = sheets;
+        out
     }
 
     /// Node and the builder, when both are here.
@@ -145,7 +234,10 @@ impl HeadlessOffice {
         });
         let built = run_builder(&node, &script, &request, &workdir, &ctx.cancel).await;
         Some(match built {
-            Ok(built) => write(name, built, &workdir, ctx).await,
+            Ok(built) => match write(name, built, &workdir, ctx).await {
+                (out, Some(written)) => self.preview(out, written, ctx).await,
+                (out, None) => out,
+            },
             Err(e) => error_output(&format!("{name} failed: {e}")),
         })
     }
@@ -319,11 +411,71 @@ fn pages_note(pages: Option<u32>) -> String {
     }
 }
 
+/// Rewrites one document may have in a turn (`MAX_DRAFT_REWRITES`), and one
+/// deck (`MAX_REWRITES`).
+const MAX_DRAFT_REWRITES: u32 = 3;
+const MAX_DECK_REWRITES: u32 = 2;
+
+/// A file written, for its preview: a PDF's bytes, or a deck to draw.
+struct Written {
+    path: String,
+    ext: String,
+    workdir: PathBuf,
+    pdf: Option<Vec<u8>>,
+}
+
+/// What the answer says alongside a PDF's sheets (`pdfPreviewText`).
+fn pdf_preview_text(shown: usize, total: usize, path: &str, can_rewrite: bool) -> String {
+    let which = if shown < total {
+        format!("pages 1–{shown} of {total}")
+    } else if total == 1 {
+        "its page".into()
+    } else {
+        format!("all {total} pages")
+    };
+    let fix = if can_rewrite {
+        format!("If something needs fixing, write the whole document again to \"{path}\", keeping its first line or most of its lines.")
+    } else {
+        "It has been rewritten as many times as it can be this turn, so tell the user what still needs fixing.".into()
+    };
+    format!(
+        "\nThe sheets show {which} as printed, numbered. Check for a heading alone at the foot \
+         of a page, a table too narrow to read, a picture missing or too small, and a page \
+         left mostly empty. If the user asked for a length, check the page count. {fix} \
+         If they look right, say so briefly."
+    )
+}
+
+/// What the answer says alongside a deck's sheets (`previewText`).
+fn deck_preview_text(shown: usize, total: usize, path: &str, can_rewrite: bool) -> String {
+    let which = if shown < total {
+        format!("slides 1–{shown} of {total}")
+    } else {
+        format!("all {total} slides")
+    };
+    let fix = if can_rewrite {
+        format!("If one needs fixing, write the whole deck again to \"{path}\", keeping the slides that are fine.")
+    } else {
+        "It has been rewritten as many times as it can be this turn, so tell the user what still needs fixing.".into()
+    };
+    format!(
+        "\nThe sheets show {which} as LibreOffice draws them, numbered. Check each for text \
+         that runs off the slide or over a picture, a chart or table too small to read, and \
+         colours that don't read. {fix} If they look right, say so briefly."
+    )
+}
+
 /// Write what the builder built with the window's writers, replacing a file
-/// that is there, and answer as the window does.
-async fn write(tool: &str, built: Built, workdir: &Path, ctx: &ToolExecContext) -> ToolOutput {
+/// that is there, and answer as the window does; with what was written, for
+/// its preview.
+async fn write(
+    tool: &str,
+    built: Built,
+    workdir: &Path,
+    ctx: &ToolExecContext,
+) -> (ToolOutput, Option<Written>) {
     let (path, ext, bytes, pages, sheets, slides, orientation, notes) = match built {
-        Built::Refused { error } => return error_output(&error),
+        Built::Refused { error } => return (error_output(&error), None),
         Built::File {
             path,
             ext,
@@ -337,8 +489,9 @@ async fn write(tool: &str, built: Built, workdir: &Path, ctx: &ToolExecContext) 
     };
     let target = match resolve_in_workdir(workdir, &path) {
         Ok(p) => p,
-        Err(e) => return error_output(&format!("{tool} failed: {e}")),
+        Err(e) => return (error_output(&format!("{tool} failed: {e}")), None),
     };
+    let mut pdf = None;
     let wd = workdir.to_string_lossy().into_owned();
     let overwrite = Some(true);
     let writing = async {
@@ -361,6 +514,9 @@ async fn write(tool: &str, built: Built, workdir: &Path, ctx: &ToolExecContext) 
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(bytes)
                     .map_err(|e| e.to_string())?;
+                if ext == "pdf" {
+                    pdf = Some(bytes.clone());
+                }
                 if ext == "pptx" {
                     crate::fs_tools::pptx::write_deck(&wd, &path, &bytes, overwrite).await
                 } else {
@@ -383,9 +539,15 @@ async fn write(tool: &str, built: Built, workdir: &Path, ctx: &ToolExecContext) 
                 out.push('\n');
                 out.push_str(note);
             }
-            ToolOutput::ok(out)
+            let written = Written {
+                path,
+                ext,
+                workdir: workdir.to_path_buf(),
+                pdf,
+            };
+            (ToolOutput::ok(out), Some(written))
         }
-        Err(e) => error_output(&format!("{tool} failed: {e}")),
+        Err(e) => (error_output(&format!("{tool} failed: {e}")), None),
     }
 }
 
@@ -515,7 +677,7 @@ lines.on('line', (line) => {
             let built = run_builder(&node, &script, &req, wd, &CancellationToken::new())
                 .await
                 .unwrap();
-            let out = write(tool, built, wd, &c).await;
+            let (out, _) = write(tool, built, wd, &c).await;
             assert_eq!(out.content, said);
             let path = args["path"].as_str().unwrap();
             assert!(
@@ -527,7 +689,7 @@ lines.on('line', (line) => {
         let built = run_builder(&node, &script, &req, wd, &CancellationToken::new())
             .await
             .unwrap();
-        let out = write("fs_write_document", built, wd, &c).await;
+        let (out, _) = write("fs_write_document", built, wd, &c).await;
         assert!(out.is_error);
         assert!(
             out.content.contains("For .md or .txt use fs_write_text."),
@@ -578,6 +740,19 @@ lines.on('line', (line) => {
     }
 
     #[test]
+    fn previews_are_said_as_the_window_says_them() {
+        let one = pdf_preview_text(1, 1, "r.pdf", true);
+        assert!(one.starts_with("\nThe sheets show its page as printed, numbered."));
+        assert!(one.contains("write the whole document again to \"r.pdf\""));
+        let some = pdf_preview_text(8, 12, "r.pdf", false);
+        assert!(some.contains("pages 1–8 of 12"));
+        assert!(some.contains("rewritten as many times as it can be this turn"));
+        let deck = deck_preview_text(9, 9, "d.pptx", true);
+        assert!(deck.contains("all 9 slides as LibreOffice draws them"));
+        assert!(deck.contains("write the whole deck again to \"d.pptx\""));
+    }
+
+    #[test]
     fn pages_are_said_as_the_window_says_them() {
         assert_eq!(pages_note(None), "");
         assert_eq!(pages_note(Some(1)), " (1 page)");
@@ -618,8 +793,14 @@ lines.on('line', (line) => {
             "path": "r.pdf", "ext": "pdf", "bytes": pdf, "pages": 2, "notes": ["A note."]
         }))
         .unwrap();
-        let out = write("fs_write_document", built, tmp.path(), &c).await;
+        let (out, written) = write("fs_write_document", built, tmp.path(), &c).await;
         assert!(!out.is_error, "{}", out.content);
+        let written = written.unwrap();
+        assert_eq!(
+            (written.path.as_str(), written.ext.as_str()),
+            ("r.pdf", "pdf")
+        );
+        assert_eq!(written.pdf.as_deref(), Some(&b"%PDF-1.7\n"[..]));
         assert_eq!(out.content, "Wrote: r.pdf (2 pages)\nA note.");
         assert_eq!(
             std::fs::read(tmp.path().join("r.pdf")).unwrap(),
@@ -630,7 +811,7 @@ lines.on('line', (line) => {
             "path": "s.xlsx", "ext": "xlsx", "sheets": [{ "name": "A", "rows": [["n"], ["1"]] }], "notes": []
         }))
         .unwrap();
-        let out = write("fs_write_spreadsheet", sheets, tmp.path(), &c).await;
+        let (out, _) = write("fs_write_spreadsheet", sheets, tmp.path(), &c).await;
         assert_eq!(out.content, "Wrote: s.xlsx");
         assert!(tmp.path().join("s.xlsx").is_file());
 
@@ -638,8 +819,8 @@ lines.on('line', (line) => {
             "path": "x.pdf", "ext": "pdf", "bytes": base64::engine::general_purpose::STANDARD.encode(b"hello"), "notes": []
         }))
         .unwrap();
-        let out = write("fs_write_document", not_pdf, tmp.path(), &c).await;
-        assert!(out.is_error);
+        let (out, none) = write("fs_write_document", not_pdf, tmp.path(), &c).await;
+        assert!(out.is_error && none.is_none());
         assert_eq!(
             out.content,
             json!({ "error": "fs_write_document failed: The document is not a PDF." }).to_string()
@@ -647,7 +828,7 @@ lines.on('line', (line) => {
 
         let refused: Built =
             serde_json::from_value(json!({ "error": "Sheet 1 has no rows." })).unwrap();
-        let out = write("fs_write_spreadsheet", refused, tmp.path(), &c).await;
+        let (out, _) = write("fs_write_spreadsheet", refused, tmp.path(), &c).await;
         assert_eq!(
             out.content,
             json!({ "error": "Sheet 1 has no rows." }).to_string()

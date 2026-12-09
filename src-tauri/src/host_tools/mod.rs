@@ -14,6 +14,7 @@ pub mod command_host;
 pub mod dav_camera;
 pub mod media;
 pub mod office;
+pub mod pdf_pages;
 pub mod schemas;
 pub mod shell_interactive;
 
@@ -138,6 +139,7 @@ impl TauriHostToolBridge {
 impl HostToolBridge for TauriHostToolBridge {
     fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
         let mut tools = schemas::all_host_tool_definitions();
+        tools.extend(pdf_pages::definitions());
         if let Some(media) = &self.media {
             tools.extend(media.definitions());
         }
@@ -158,6 +160,9 @@ impl HostToolBridge for TauriHostToolBridge {
             return Some(out);
         }
         if let Some(out) = self.shell.execute(name, &args, ctx).await {
+            return Some(out);
+        }
+        if let Some(out) = pdf_pages::execute(name, &args, ctx).await {
             return Some(out);
         }
         if let Some(media) = &self.media {
