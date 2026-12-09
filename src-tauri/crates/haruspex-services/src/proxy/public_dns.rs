@@ -17,13 +17,13 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 
 use crate::net_util;
 
-pub(crate) struct PublicOnly {
+pub struct PublicOnly {
     /// The configured proxy's host name, which may well be on the LAN.
     proxy_host: Option<String>,
 }
 
 impl PublicOnly {
-    pub(crate) fn new(proxy_host: Option<String>) -> Self {
+    pub fn new(proxy_host: Option<String>) -> Self {
         Self { proxy_host }
     }
 }
@@ -58,7 +58,7 @@ fn refuse_non_public(host: &str, addrs: &[SocketAddr]) -> Result<(), String> {
 }
 
 /// The host a proxy URL names, when it names one rather than an address.
-pub(crate) fn proxy_host(proxy_url: &str) -> Option<String> {
+pub fn proxy_host(proxy_url: &str) -> Option<String> {
     match reqwest::Url::parse(proxy_url).ok()?.host()? {
         url::Host::Domain(d) => Some(d.to_ascii_lowercase()),
         _ => None,

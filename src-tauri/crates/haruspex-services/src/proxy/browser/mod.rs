@@ -11,12 +11,12 @@
 //! five DevTools methods needed to open a tab and read its settled DOM. No
 //! search knowledge lives here; `proxy::search` supplies the URLs and parsers.
 
-pub(crate) mod cdp;
-pub(crate) mod detect;
-pub(crate) mod process;
+pub mod cdp;
+pub mod detect;
+pub mod process;
 pub(super) mod search;
 
-pub(crate) use detect::{detect, DetectedBrowser};
+pub use detect::{detect, DetectedBrowser};
 
 #[cfg(test)]
 mod integration {

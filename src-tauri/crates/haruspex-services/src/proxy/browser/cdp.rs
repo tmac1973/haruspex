@@ -23,7 +23,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(300);
 /// the caller can fall back from, not as a stuck search.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
-pub(crate) struct CdpConnection {
+pub struct CdpConnection {
     socket: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
@@ -36,7 +36,7 @@ impl CdpConnection {
     /// The `Origin` header is deliberately absent: Chrome rejects handshakes
     /// carrying one unless it was launched with `--remote-allow-origins`, and
     /// `tungstenite` does not add it for a plain URL request.
-    pub(crate) async fn connect(ws_url: &str) -> Result<Self, String> {
+    pub async fn connect(ws_url: &str) -> Result<Self, String> {
         let request = ws_url
             .into_client_request()
             .map_err(|e| format!("bad DevTools URL {ws_url}: {e}"))?;
@@ -52,13 +52,13 @@ impl CdpConnection {
     /// interleaves unsolicited events (`Page.*`, `Network.*`) with replies, and
     /// reading the next frame blindly would return an event as if it were the
     /// answer.
-    pub(crate) async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.call_within(method, params, REQUEST_TIMEOUT).await
     }
 
     /// [`Self::call`] with its own time limit, for a command that runs long
     /// (a script that renders a model).
-    pub(crate) async fn call_within(
+    pub async fn call_within(
         &mut self,
         method: &str,
         params: Value,
@@ -136,7 +136,7 @@ pub(super) struct RenderOutcome {
 }
 
 /// The browser's own DevTools WebSocket URL.
-pub(crate) async fn browser_socket_url(port: u16) -> Result<String, String> {
+pub async fn browser_socket_url(port: u16) -> Result<String, String> {
     let version: Value = reqwest::get(format!("http://127.0.0.1:{port}/json/version"))
         .await
         .map_err(|e| format!("browser not answering: {e}"))?
@@ -151,7 +151,7 @@ pub(crate) async fn browser_socket_url(port: u16) -> Result<String, String> {
 }
 
 /// One open tab, to run scripts in.
-pub(crate) struct CdpTab {
+pub struct CdpTab {
     browser: CdpConnection,
     page: CdpConnection,
     target_id: String,
@@ -159,7 +159,7 @@ pub(crate) struct CdpTab {
 
 impl CdpTab {
     /// Open `url` in a fresh tab and attach to it.
-    pub(crate) async fn open(port: u16, url: &str, timeout: Duration) -> Result<Self, String> {
+    pub async fn open(port: u16, url: &str, timeout: Duration) -> Result<Self, String> {
         let mut browser = CdpConnection::connect(&browser_socket_url(port).await?).await?;
         let target = browser
             .call("Target.createTarget", json!({ "url": url }))
@@ -192,11 +192,7 @@ impl CdpTab {
     /// Evaluate `expression`, waiting for the promise it returns, and give
     /// back its value as JSON. A script that throws is an `Err` with its
     /// message.
-    pub(crate) async fn evaluate(
-        &mut self,
-        expression: &str,
-        timeout: Duration,
-    ) -> Result<Value, String> {
+    pub async fn evaluate(&mut self, expression: &str, timeout: Duration) -> Result<Value, String> {
         let reply = self
             .page
             .call_within(
@@ -213,7 +209,7 @@ impl CdpTab {
     }
 
     /// Close the tab.
-    pub(crate) async fn close(mut self) {
+    pub async fn close(mut self) {
         let _ = self
             .browser
             .call("Target.closeTarget", json!({ "targetId": self.target_id }))

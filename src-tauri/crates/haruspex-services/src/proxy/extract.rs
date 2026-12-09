@@ -15,7 +15,7 @@ use std::net::IpAddr;
 /// The most page text kept, in bytes. The tools cut it again to fit the
 /// model's context (see `web.ts`); this only bounds memory and the cache.
 const MAX_FETCH_LENGTH: usize = 400_000;
-pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+pub const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 /// Equivalent fetch targets for a reddit URL, best first — or None for
 /// non-reddit URLs.
@@ -299,7 +299,7 @@ pub(super) async fn fetch_and_extract(
     })
 }
 
-pub(crate) fn validate_url(url: &str) -> Result<(), String> {
+pub fn validate_url(url: &str) -> Result<(), String> {
     let parsed = url::Url::parse(url).map_err(|_| "Invalid URL".to_string())?;
     validate_parsed_url(&parsed)
 }
@@ -308,7 +308,7 @@ pub(crate) fn validate_url(url: &str) -> Result<(), String> {
 /// `url::Host` (not `host_str`) matters for IPv6: `host_str` returns the
 /// bracketed form (`[::1]`), which doesn't parse as an `IpAddr` and would
 /// sail past a string-based check.
-pub(crate) fn validate_parsed_url(parsed: &url::Url) -> Result<(), String> {
+pub fn validate_parsed_url(parsed: &url::Url) -> Result<(), String> {
     match parsed.scheme() {
         "http" | "https" => {}
         scheme => return Err(format!("Unsupported URL scheme: {}", scheme)),
@@ -343,7 +343,7 @@ pub(crate) fn validate_parsed_url(parsed: &url::Url) -> Result<(), String> {
 /// the private network would be read as if it came from the original
 /// target. Every client that fetches untrusted external URLs must use
 /// this instead of `Policy::limited`.
-pub(crate) fn validating_redirect_policy() -> reqwest::redirect::Policy {
+pub fn validating_redirect_policy() -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() > 5 {
             return attempt.error("too many redirects");
@@ -359,7 +359,7 @@ pub(crate) fn validating_redirect_policy() -> reqwest::redirect::Policy {
 /// timeout plus the SSRF-[`validating_redirect_policy`]. Centralized so the
 /// redirect guard — what stops a 30x from bouncing a fetch to an internal
 /// address — can't be omitted by one call site.
-pub(crate) fn build_fetch_client(proxy: Option<&ProxyConfig>) -> Result<reqwest::Client, String> {
+pub fn build_fetch_client(proxy: Option<&ProxyConfig>) -> Result<reqwest::Client, String> {
     apply_proxy(
         reqwest::Client::builder()
             .timeout(FETCH_TIMEOUT)
@@ -373,7 +373,7 @@ pub(crate) fn build_fetch_client(proxy: Option<&ProxyConfig>) -> Result<reqwest:
 
 /// The resolver that keeps a fetch of a model-chosen URL off this computer
 /// and the LAN, letting through only the configured proxy's own name.
-pub(crate) fn public_only_resolver(proxy: Option<&ProxyConfig>) -> PublicOnly {
+pub fn public_only_resolver(proxy: Option<&ProxyConfig>) -> PublicOnly {
     let host = proxy
         .filter(|p| p.mode == "manual")
         .and_then(|p| super::public_dns::proxy_host(p.url.trim()));
@@ -383,7 +383,7 @@ pub(crate) fn public_only_resolver(proxy: Option<&ProxyConfig>) -> PublicOnly {
 /// A reqwest error with its root cause: reqwest's own message stops at
 /// "error sending request", and the cause (a refused address, a TLS failure)
 /// is what says why.
-pub(crate) fn with_cause(e: &reqwest::Error) -> String {
+pub fn with_cause(e: &reqwest::Error) -> String {
     let mut root = None;
     let mut next = std::error::Error::source(e);
     while let Some(cause) = next {

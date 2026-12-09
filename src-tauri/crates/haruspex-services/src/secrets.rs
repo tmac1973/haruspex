@@ -338,7 +338,7 @@ fn unwrap_key(path: &Path, stored: Vec<u8>) -> Result<Vec<u8>, String> {
 /// DPAPI (`CryptProtectData`), scoped to the current user: only this user's
 /// login can unwrap what it wraps, and a copy of the disk can't.
 #[cfg(windows)]
-pub(crate) mod dpapi {
+pub mod dpapi {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,

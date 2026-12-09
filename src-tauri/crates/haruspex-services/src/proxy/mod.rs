@@ -8,7 +8,7 @@
 //! that now require JS execution). This file holds the Tauri commands and
 //! orchestration only.
 
-pub(crate) mod browser;
+pub mod browser;
 mod bypass;
 mod child_env;
 mod config;
@@ -24,16 +24,17 @@ pub mod stats;
 use log::{info, warn};
 use serde::Serialize;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Instant;
-use tauri::Emitter;
 
 pub use bypass::ProxyUse;
-pub(crate) use bypass::{apply_proxy, apply_proxy_with};
-pub(crate) use child_env::proxy_env;
+pub use bypass::{apply_proxy, apply_proxy_with};
+pub use child_env::proxy_env;
 pub use config::ProxyConfig;
 use config::RATE_LIMIT_INTERVAL;
 use extract::fetch_and_extract;
-pub(crate) use extract::{
+pub use extract::FetchedPage;
+pub use extract::{
     build_fetch_client, public_only_resolver, validate_url, validating_redirect_policy, with_cause,
     USER_AGENT,
 };
@@ -41,7 +42,6 @@ use search::{search_auto, search_brave, search_duckduckgo, search_searxng};
 pub use state::ProxyState;
 use stats::{
     record_engine_result, record_global_both, GlobalCounter, SearchFailure, SearchStats, StatSink,
-    StatSinkHandle,
 };
 
 #[derive(Clone, Debug, Serialize, ts_rs::TS)]
@@ -75,32 +75,80 @@ where
 /// Where the Brave Search key is kept in the secret store.
 const BRAVE_KEY: &str = "brave:key";
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn proxy_search(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, ProxyState>,
-    stats: tauri::State<'_, SearchStats>,
-    sink: tauri::State<'_, StatSinkHandle>,
-    session: tauri::State<'_, browser::search::BrowserSessionHandle>,
-    query: String,
-    provider: Option<String>,
-    api_key: Option<String>,
-    instance_url: Option<String>,
-    recency: Option<String>,
-    deep_research: Option<bool>,
-    proxy: Option<ProxyConfig>,
-    // Settings override for the browser executable; detection runs when None.
-    browser_path: Option<String>,
+/// What lives as long as the app and every search shares: the caches and
+/// rate limits, the session's and the database's counters, and the browser
+/// that browser-assisted search drives. The desktop app keeps one as state;
+/// a server builds its own.
+#[derive(Clone)]
+pub struct WebHandles {
+    pub state: Arc<ProxyState>,
+    pub stats: Arc<SearchStats>,
+    pub sink: Arc<dyn StatSink>,
+    pub session: BrowserSessionHandle,
+}
+
+impl WebHandles {
+    /// Fresh caches and counters over `sink`, with a browser session whose
+    /// idle timer runs on `rt`.
+    pub fn new(sink: Arc<dyn StatSink>, rt: &tokio::runtime::Handle) -> Self {
+        Self {
+            state: Arc::new(ProxyState::new()),
+            stats: Arc::new(SearchStats::new()),
+            sink,
+            session: browser_session(rt),
+        }
+    }
+}
+
+/// Browser-assisted search began or stopped standing in for the plain
+/// rotation. Told once per change, so the window shows one notice.
+#[derive(Clone, Debug)]
+pub enum FallbackChange {
+    Began(BrowserFallbackState),
+    Cleared,
+}
+
+/// One search, as the window's `proxy_search` command takes it.
+#[derive(Clone, Debug, Default)]
+pub struct SearchRequest {
+    pub query: String,
+    pub provider: Option<String>,
+    pub api_key: Option<String>,
+    pub instance_url: Option<String>,
+    pub recency: Option<String>,
+    pub deep_research: Option<bool>,
+    pub proxy: Option<ProxyConfig>,
+    /// Settings override for the browser executable; detection runs when
+    /// None.
+    pub browser_path: Option<String>,
+}
+
+/// Run one search with `web`'s caches and counters. `on_fallback` hears when
+/// browser search starts or stops falling back.
+pub async fn search(
+    web: &WebHandles,
+    req: SearchRequest,
+    on_fallback: &(dyn Fn(FallbackChange) + Send + Sync),
 ) -> Result<Vec<SearchResult>, String> {
-    let sink: &dyn StatSink = sink.0.as_ref();
-    record_global_both(&stats, sink, GlobalCounter::Query);
+    let SearchRequest {
+        query,
+        provider,
+        api_key,
+        instance_url,
+        recency,
+        deep_research,
+        proxy,
+        browser_path,
+    } = req;
+    let (state, stats, session) = (&*web.state, &*web.stats, &web.session);
+    let sink: &dyn StatSink = web.sink.as_ref();
+    record_global_both(stats, sink, GlobalCounter::Query);
 
     // Check cache
     let cache_key = format!("{}:{}", query, recency.as_deref().unwrap_or("any"));
     if let Some(cached) = state.get_cached_search(&cache_key) {
         info!("Search cache hit");
-        record_global_both(&stats, sink, GlobalCounter::CacheHit);
+        record_global_both(stats, sink, GlobalCounter::CacheHit);
         return Ok(cached);
     }
 
@@ -123,7 +171,7 @@ pub async fn proxy_search(
             }
             info!("Searching Brave (recency: {})", recency);
             timed_search(
-                &stats,
+                stats,
                 sink,
                 "brave",
                 search_brave(&query, key, recency, proxy_ref),
@@ -144,7 +192,7 @@ pub async fn proxy_search(
                 recency
             );
             timed_search(
-                &stats,
+                stats,
                 sink,
                 "searxng",
                 search_searxng(&query, url, recency, proxy_ref),
@@ -154,9 +202,9 @@ pub async fn proxy_search(
         "browser" => {
             info!("Browser-assisted search (recency: {})", recency);
             match browser::search::search_via_browser(
-                &session,
-                &state,
-                &stats,
+                session,
+                state,
+                stats,
                 sink,
                 &query,
                 recency,
@@ -167,7 +215,7 @@ pub async fn proxy_search(
             {
                 Ok(result) => {
                     if state.clear_browser_fallback() {
-                        let _ = app.emit("browser-search-fallback-cleared", ());
+                        on_fallback(FallbackChange::Cleared);
                     }
                     result?
                 }
@@ -186,19 +234,16 @@ pub async fn proxy_search(
                             unavailable.searched.join(", ")
                         }
                     );
-                    record_global_both(&stats, sink, GlobalCounter::BrowserFallback);
+                    record_global_both(stats, sink, GlobalCounter::BrowserFallback);
                     if state.begin_browser_fallback(&unavailable.reason) {
-                        let _ = app.emit(
-                            "browser-search-fallback",
-                            BrowserFallbackState {
-                                reason: unavailable.reason.clone(),
-                                searched: unavailable.searched.clone(),
-                            },
-                        );
+                        on_fallback(FallbackChange::Began(BrowserFallbackState {
+                            reason: unavailable.reason.clone(),
+                            searched: unavailable.searched.clone(),
+                        }));
                     }
                     search_auto(
-                        &state,
-                        &stats,
+                        state,
+                        stats,
                         sink,
                         &query,
                         recency,
@@ -217,8 +262,8 @@ pub async fn proxy_search(
                 deep_research
             );
             search_auto(
-                &state,
-                &stats,
+                state,
+                stats,
                 sink,
                 &query,
                 recency,
@@ -233,7 +278,7 @@ pub async fn proxy_search(
                 .await;
             info!("Searching DDG (recency: {})", recency);
             timed_search(
-                &stats,
+                stats,
                 sink,
                 "duckduckgo",
                 search_duckduckgo(&query, recency, proxy_ref),
@@ -250,10 +295,10 @@ pub async fn proxy_search(
     Ok(results)
 }
 
-/// The shared browser handle registered as Tauri state. Constructing it does
-/// not launch anything — the browser starts on the first browser-mode search
-/// and quits after an idle period.
-pub fn browser_session() -> BrowserSessionHandle {
+/// The shared browser handle. Constructing it does not launch anything — the
+/// browser starts on the first browser-mode search and quits after an idle
+/// period, timed on `rt`.
+pub fn browser_session(rt: &tokio::runtime::Handle) -> BrowserSessionHandle {
     // Collect browsers and profiles a previous run left behind. Nothing else
     // ever will, and each is hundreds of megabytes. Off the startup path: it
     // reads every process's command line.
@@ -262,7 +307,7 @@ pub fn browser_session() -> BrowserSessionHandle {
         browser::process::sweep_stale_profiles();
     });
     let session = std::sync::Arc::new(browser::search::BrowserSession::new());
-    browser::search::close_when_idle(&session);
+    browser::search::close_when_idle(&session, rt);
     session
 }
 
@@ -292,24 +337,16 @@ pub struct CombinedSearchStats {
 /// How many days the Stats tab's per-day table covers.
 const DAILY_STATS_DAYS: u32 = 14;
 
-#[tauri::command]
-pub fn get_search_stats(
-    stats: tauri::State<'_, SearchStats>,
-    sink: tauri::State<'_, StatSinkHandle>,
-) -> Result<CombinedSearchStats, String> {
-    let session = stats.snapshot();
-    let lifetime = sink.0.lifetime_snapshot()?;
-    let daily = sink.0.daily_snapshot(DAILY_STATS_DAYS)?;
+/// The session's, the database's and the last fortnight's search counters.
+pub fn search_stats(web: &WebHandles) -> Result<CombinedSearchStats, String> {
+    let session = web.stats.snapshot();
+    let lifetime = web.sink.lifetime_snapshot()?;
+    let daily = web.sink.daily_snapshot(DAILY_STATS_DAYS)?;
     Ok(CombinedSearchStats {
         session,
         lifetime,
         daily,
     })
-}
-
-#[tauri::command]
-pub fn reset_lifetime_search_stats(sink: tauri::State<'_, StatSinkHandle>) -> Result<(), String> {
-    sink.0.reset_lifetime()
 }
 
 /// Look for a Chromium-family browser to drive for browser-assisted search.
@@ -322,11 +359,10 @@ pub fn reset_lifetime_search_stats(sink: tauri::State<'_, StatSinkHandle>) -> Re
 /// Runs the search on a blocking thread: it stats a dozen paths and executes
 /// `--version` on the hits, which is filesystem and process work, not async
 /// work, and doing it on the async runtime would stall other egress.
-#[tauri::command]
 pub async fn detect_browser(
     override_path: Option<String>,
 ) -> Result<browser::DetectedBrowser, browser::detect::BrowserDetectionFailure> {
-    tauri::async_runtime::spawn_blocking(move || browser::detect(override_path.as_deref()))
+    tokio::task::spawn_blocking(move || browser::detect(override_path.as_deref()))
         .await
         .unwrap_or_else(|e| {
             Err(browser::detect::BrowserDetectionFailure {
@@ -336,9 +372,9 @@ pub async fn detect_browser(
         })
 }
 
-#[tauri::command]
-pub async fn proxy_fetch(
-    state: tauri::State<'_, ProxyState>,
+/// Fetch a page and extract its text, through `state`'s cache.
+pub async fn fetch_page(
+    state: &ProxyState,
     url: String,
     caller: Option<String>,
     proxy: Option<ProxyConfig>,
@@ -370,21 +406,25 @@ pub async fn proxy_fetch(
 }
 
 /// Implementation of `haruspex_core::tools::native::web::WebResearchService`
-/// backed by `proxy`'s existing search engines, page extractor, and caches.
-/// Holds `db` directly so headless callers work without `AppHandle`.
+/// backed by `proxy`'s search engines, page extractor, and caches. It reads
+/// Settings → Network and the search settings from `db` on every call.
 pub struct ProxyWebResearchService {
     db: crate::db::Database,
-    app: Option<tauri::AppHandle>,
+    web: WebHandles,
+    on_fallback: Arc<dyn Fn(FallbackChange) + Send + Sync>,
 }
 
 impl ProxyWebResearchService {
-    pub fn new(db: crate::db::Database, app: tauri::AppHandle) -> Self {
-        Self { db, app: Some(app) }
-    }
-
-    #[allow(dead_code)]
-    pub fn headless(db: crate::db::Database) -> Self {
-        Self { db, app: None }
+    pub fn new(
+        db: crate::db::Database,
+        web: WebHandles,
+        on_fallback: Arc<dyn Fn(FallbackChange) + Send + Sync>,
+    ) -> Self {
+        Self {
+            db,
+            web,
+            on_fallback,
+        }
     }
 
     /// The proxy web research goes through, read from Settings → Network.
@@ -455,34 +495,21 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
             .map(|s| s.to_string());
         let proxy_cfg = integrations.as_ref().and_then(search_proxy_from_settings);
 
-        let results = if let Some(app) = &self.app {
-            use tauri::Manager;
-            let state = app.state::<ProxyState>();
-            let stats = app.state::<SearchStats>();
-            let sink = app.state::<StatSinkHandle>();
-            let session = app.state::<browser::search::BrowserSessionHandle>();
-            proxy_search(
-                app.clone(),
-                state,
-                stats,
-                sink,
-                session,
-                query.to_string(),
+        let results = search(
+            &self.web,
+            SearchRequest {
+                query: query.to_string(),
                 provider,
-                None,
+                api_key: None,
                 instance_url,
-                recency.map(|s| s.to_string()).or(default_recency),
-                Some(deep),
-                proxy_cfg,
+                recency: recency.map(|s| s.to_string()).or(default_recency),
+                deep_research: Some(deep),
+                proxy: proxy_cfg,
                 browser_path,
-            )
-            .await?
-        } else {
-            let eff_recency = recency.or(default_recency.as_deref());
-            search_duckduckgo(query, eff_recency.unwrap_or("any"), proxy_cfg.as_ref())
-                .await
-                .map_err(|e| e.message)?
-        };
+            },
+            self.on_fallback.as_ref(),
+        )
+        .await?;
 
         Ok(results
             .into_iter()
@@ -500,13 +527,13 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
     ) -> Result<haruspex_core::tools::native::web::WebFetchedPage, String> {
         let proxy_cfg = self.search_proxy();
 
-        let page = if let Some(app) = &self.app {
-            use tauri::Manager;
-            let state = app.state::<ProxyState>();
-            proxy_fetch(state, url.to_string(), Some("fetch_url".into()), proxy_cfg).await?
-        } else {
-            fetch_and_extract(url, proxy_cfg.as_ref()).await?
-        };
+        let page = fetch_page(
+            &self.web.state,
+            url.to_string(),
+            Some("fetch_url".into()),
+            proxy_cfg,
+        )
+        .await?;
         Ok(haruspex_core::tools::native::web::WebFetchedPage {
             url: url.to_string(),
             title: None,
@@ -526,13 +553,13 @@ impl haruspex_core::tools::native::web::WebResearchService for ProxyWebResearchS
         .and_then(|v| v.get("proxy").cloned())
         .and_then(|v| serde_json::from_value::<ProxyConfig>(v).ok());
 
-        let page = if let Some(app) = &self.app {
-            use tauri::Manager;
-            let state = app.state::<ProxyState>();
-            proxy_fetch(state, url.to_string(), Some("job-feed".into()), proxy_cfg).await?
-        } else {
-            fetch_and_extract(url, proxy_cfg.as_ref()).await?
-        };
+        let page = fetch_page(
+            &self.web.state,
+            url.to_string(),
+            Some("job-feed".into()),
+            proxy_cfg,
+        )
+        .await?;
         Ok(page.text)
     }
 

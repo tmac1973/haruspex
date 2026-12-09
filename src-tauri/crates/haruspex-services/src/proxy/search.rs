@@ -481,7 +481,7 @@ fn finish_scrape(
 
 /// Brave's time filter for a recency: past day, week, month or year, and
 /// nothing for any other.
-pub(crate) fn brave_time_filter(recency: &str) -> &'static str {
+pub fn brave_time_filter(recency: &str) -> &'static str {
     match recency {
         "day" => "&tf=pd",
         "week" => "&tf=pw",

@@ -20,7 +20,7 @@ use serde::Serialize;
 use crate::app_log;
 use crate::db::Database;
 use crate::proxy::stats::LifetimeStatsSnapshot;
-use crate::proxy::stats::{SearchStats, SessionStatsSnapshot};
+use crate::proxy::stats::SessionStatsSnapshot;
 use crate::server::LlamaServer;
 use crate::tts::TtsEngine;
 use crate::whisper::WhisperServer;
@@ -56,10 +56,10 @@ pub async fn get_diagnostics(
     image_engine: tauri::State<'_, crate::image_engine::ImageEngine>,
     whisper: tauri::State<'_, WhisperServer>,
     tts: tauri::State<'_, TtsEngine>,
-    search_stats: tauri::State<'_, SearchStats>,
+    web: tauri::State<'_, crate::proxy::WebHandles>,
     db: tauri::State<'_, Database>,
 ) -> Result<Diagnostics, ()> {
-    let session = search_stats.snapshot();
+    let session = web.stats.snapshot();
     let lifetime = db.lifetime_stats_snapshot().unwrap_or_default();
     Ok(Diagnostics {
         app_version: env!("CARGO_PKG_VERSION").to_string(),

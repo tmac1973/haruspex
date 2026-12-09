@@ -2,7 +2,7 @@
 //! left by the fetcher, plus known paywall fingerprints embedded in
 //! the page HTML itself.
 
-pub(crate) const PAYWALL_SENTINEL: &str = "[[HARUSPEX_PAYWALL_SIGNAL]]";
+pub const PAYWALL_SENTINEL: &str = "[[HARUSPEX_PAYWALL_SIGNAL]]";
 
 pub(super) fn detect_paywall_signal(html: &str) -> Option<&'static str> {
     let lowered = html.to_lowercase();

@@ -3154,14 +3154,28 @@ name = "haruspex-services"
 version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
+ "async-trait",
+ "base64 0.23.1",
+ "futures-util",
  "haruspex-core",
+ "ipnet",
  "keyring-core",
+ "libc",
  "log",
+ "reqwest 0.13.5",
  "ring",
+ "scraper",
+ "serde",
  "serde_json",
+ "sysinfo",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
+ "ts-rs",
+ "url",
+ "urlencoding",
  "windows-native-keyring-store",
+ "windows-sys 0.61.2",
  "zbus-secret-service-keyring-store",
 ]
 

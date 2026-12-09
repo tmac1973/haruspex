@@ -4,8 +4,13 @@
 //! implements them there, with plain constructors, so a process with no
 //! window can build the same core the desktop app builds.
 
-pub use haruspex_core::{file_util, sync_util};
+pub use haruspex_core::{db, file_util, sync_util, text_util, time_util};
 
+pub mod env_util;
+pub mod net_util;
+pub mod orphans;
+pub mod process_util;
+pub mod proxy;
 pub mod secrets;
 
 #[cfg(test)]
