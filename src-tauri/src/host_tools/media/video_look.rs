@@ -7,7 +7,8 @@
 //! these instead, by the same rules, with the same words, on Settings →
 //! Video editing as stored. A window that is attached answers them itself.
 //! The same rules cover reading, cutting and rendering a project
-//! ([`super::video_project`]) and its speech ([`super::video_speech`]).
+//! ([`super::video_project`]), its speech ([`super::video_speech`]) and
+//! speech edits and saved voices ([`super::video_speech_edits`]).
 
 use haruspex_core::db::Database;
 use haruspex_core::tools::{
@@ -56,6 +57,7 @@ impl HeadlessVideo {
         let mut tools = definitions();
         tools.extend(super::video_project::definitions());
         tools.extend(super::video_speech::definitions());
+        tools.extend(super::video_speech_edits::definitions());
         tools
     }
 
@@ -69,7 +71,9 @@ impl HeadlessVideo {
         ctx: &ToolExecContext,
     ) -> Option<ToolOutput> {
         let speech = super::video_speech::TOOLS.contains(&name);
-        if !TOOLS.contains(&name) && !super::video_project::TOOLS.contains(&name) && !speech {
+        let edits = super::video_speech_edits::TOOLS.contains(&name);
+        let project = super::video_project::TOOLS.contains(&name);
+        if !TOOLS.contains(&name) && !project && !speech && !edits {
             return None;
         }
         if ctx.external.as_ref().is_some_and(|ext| ext.supports(name)) {
@@ -89,6 +93,15 @@ impl HeadlessVideo {
                 "Error: this tool requires an active workspace directory",
             ));
         };
+        if edits {
+            let run = super::video_speech_edits::Run {
+                app: &self.app,
+                workdir: &workdir,
+                settings: video_settings(&self.db),
+                ctx,
+            };
+            return Some(super::video_speech_edits::execute(name, args, run).await);
+        }
         if speech {
             let run = super::video_speech::Run {
                 app: &self.app,
@@ -98,7 +111,7 @@ impl HeadlessVideo {
             };
             return Some(super::video_speech::execute(name, args, run).await);
         }
-        if super::video_project::TOOLS.contains(&name) {
+        if project {
             let settings = video_settings(&self.db);
             if name == "video_render" {
                 let (chat, code) = super::owner_of(ctx);
