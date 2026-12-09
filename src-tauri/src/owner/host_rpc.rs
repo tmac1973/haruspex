@@ -320,6 +320,17 @@ struct ConversationMemory {
     enabled: bool,
 }
 
+#[derive(Deserialize)]
+struct TaskOwner {
+    #[serde(default)]
+    owner: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TaskOwned {
+    owner: String,
+}
+
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
     ("voice_set_ref_text", HostRpcAccess::Drive),
@@ -400,6 +411,11 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // Settings → Inference → OpenRouter's Test key, and the image and video
     // models' probes: the key's status, with the saved key.
     ("openrouter_key_status", HostRpcAccess::Drive),
+    // Background tasks: their cards, Stop, and the notices a chat or Code
+    // session takes when it opens in the browser.
+    ("task_list", HostRpcAccess::Read),
+    ("task_cancel", HostRpcAccess::Drive),
+    ("task_take_notices", HostRpcAccess::Drive),
 ];
 
 impl HostRpc for AppHostRpc {
@@ -412,6 +428,12 @@ impl HostRpc for AppHostRpc {
         let cmd = cmd.to_string();
         Box::pin(async move { call(app, &cmd, args).await })
     }
+}
+
+/// The background task registry, managed once the app has set up.
+fn tasks(app: &AppHandle) -> Result<tauri::State<'_, crate::tasks::BackgroundTasks>, String> {
+    app.try_state::<crate::tasks::BackgroundTasks>()
+        .ok_or_else(|| "Background tasks aren't ready yet.".to_string())
 }
 
 /// Settings → Network's proxy as stored: what a download a browser asks for
@@ -479,6 +501,18 @@ async fn llama_server_action(app: AppHandle, action: &str) -> Result<Value, Stri
 
 async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
     match cmd {
+        "task_list" => {
+            let a: TaskOwner = parse(args)?;
+            to_json(tasks(&app)?.list(a.owner.as_deref()))
+        }
+        "task_cancel" => {
+            let a: CallId = parse(args)?;
+            to_json(tasks(&app)?.cancel(&a.id))
+        }
+        "task_take_notices" => {
+            let a: TaskOwned = parse(args)?;
+            to_json(tasks(&app)?.take_notices(&a.owner))
+        }
         "list_models" => to_json(
             app.state::<crate::models::ModelManager>()
                 .list_models()

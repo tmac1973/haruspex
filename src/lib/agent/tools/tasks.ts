@@ -4,7 +4,7 @@
  * when the turn's owner has one (`registry.ts`, the `tasks` category); a
  * task's end arrives as a notice turn, so these are for when the user asks.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { registerTool } from '#lib/agent/tools/registry.ts';
 import { toolError, toolResult, type ToolContext } from '#lib/agent/tools/types.ts';
 import { taskOwner } from '#lib/tasks/notices.ts';
@@ -70,7 +70,7 @@ async function cancel(args: Record<string, unknown>, ctx: ToolContext) {
 			return toolResult('The user kept the task going.');
 		}
 	}
-	const stopped = await invoke<boolean>('task_cancel', { id }).catch(() => false);
+	const stopped = await rpc.task_cancel({ id }).catch(() => false);
 	return toolResult(stopped ? `Cancelled ${t.label}.` : 'That task is not running.');
 }
 

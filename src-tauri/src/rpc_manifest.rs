@@ -11,6 +11,7 @@ use crate::code_tools::background::BgProcess;
 use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
+use crate::tasks::BackgroundTask;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
@@ -688,6 +689,34 @@ pub struct CoreResetPythonArgs {
     pub session_id: String,
 }
 
+/// Arguments for `task_list`: every task, or one owner's.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct TaskListArgs {
+    #[ts(optional = nullable)]
+    pub owner: Option<String>,
+}
+
+/// Arguments for `task_cancel`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct TaskIdArgs {
+    pub id: String,
+}
+
+/// Arguments for `task_take_notices`: the owner (`chat:<id>`, `code:<id>`).
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct TaskOwnerArgs {
+    pub owner: String,
+}
+
 typed_commands! {
     inference_acquire(InferenceAcquireArgs) -> TicketDto;
     inference_cancel(InferenceCancelArgs) -> ();
@@ -752,6 +781,9 @@ typed_commands! {
     core_reset_python(CoreResetPythonArgs) -> ();
     home_snapshot() -> HomeDashboardSnapshot;
     host_folder_list(HostFolderListArgs) -> HostFolderListing;
+    task_list(TaskListArgs) -> Vec<BackgroundTask>;
+    task_cancel(TaskIdArgs) -> bool;
+    task_take_notices(TaskOwnerArgs) -> Vec<BackgroundTask>;
     shell_send_turn(ShellSendTurnArgs) -> ShellTurnAck;
     shell_steer_turn(ShellSteerTurnArgs) -> bool;
     shell_cancel_turn(ShellSessionIdArgs) -> bool;

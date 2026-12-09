@@ -1,9 +1,10 @@
 /**
  * The background tasks, as the registry (`src-tauri/src/tasks`) holds them,
- * mirrored from its `task://changed` events in every window: for the task
+ * mirrored from its `task://changed` events in every window, and from core's
+ * `taskChanged` events in a browser (`#lib/tasks/watch.ts`): for the task
  * cards, the tools, and the notices owners are waiting on.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { listen } from '@tauri-apps/api/event';
 import { noteEnded } from '#lib/tasks/notices.ts';
@@ -46,7 +47,7 @@ export function upsertTask(t: BackgroundTask): void {
 
 /** Read the whole list again (a card for a task this window hasn't seen). */
 export async function refreshTasks(): Promise<void> {
-	const known = await invoke<BackgroundTask[] | null>('task_list').catch(() => null);
+	const known = await rpc.task_list({}).catch(() => null);
 	// Anything but a list (no registry, as in a test with invoke stubbed) is no tasks.
 	if (!Array.isArray(known)) return;
 	for (const t of known) tasks[t.id] = t;
@@ -54,7 +55,7 @@ export async function refreshTasks(): Promise<void> {
 
 /** Ask the registry to cancel a pending or running background task. */
 export async function cancelTask(id: string): Promise<void> {
-	await invoke('task_cancel', { id });
+	await rpc.task_cancel({ id });
 }
 
 /**
@@ -64,13 +65,12 @@ export async function cancelTask(id: string): Promise<void> {
  * caller gets the same promise, which settles once the list is in.
  */
 export function initTasks(): Promise<void> {
-	// Background tasks run, and report, on the computer Haruspex runs on; a
-	// browser (Remote control) has no Tauri events to follow them by.
-	if (!isTauriRuntime()) return Promise.resolve();
 	loaded ??= (async () => {
-		await listen<BackgroundTask>('task://changed', (e) => upsertTask(e.payload)).catch(
-			(e: unknown) => console.warn('Could not listen for background task events:', errMessage(e))
-		);
+		// A browser (Remote control) has no Tauri events: core's follow them.
+		if (isTauriRuntime())
+			await listen<BackgroundTask>('task://changed', (e) => upsertTask(e.payload)).catch(
+				(e: unknown) => console.warn('Could not listen for background task events:', errMessage(e))
+			);
 		await refreshTasks();
 	})().catch((e) => {
 		loaded = null;

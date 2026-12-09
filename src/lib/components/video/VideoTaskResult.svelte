@@ -8,6 +8,7 @@
 	import { cannotPlay, openMediaRoot } from '#lib/media/mediaRoot.ts';
 	import { splitFilePath } from '#lib/editor/openFiles.ts';
 	import { invoke } from '@tauri-apps/api/core';
+	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import type { IpcCommand } from '#lib/ipc/commands.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import { describeCheck } from '#lib/tasks/noticeText.ts';
@@ -67,22 +68,25 @@
 	<p class="detail" title={render.absPath}>
 		{render.path}{render.check ? ` · ${describeCheck(render.check)}` : ''}
 	</p>
-	<div class="actions">
-		<button
-			class="btn"
-			type="button"
-			onclick={() => run('task_open', { id: task.id, folder: false })}
-		>
-			Open
-		</button>
-		<button
-			class="btn"
-			type="button"
-			onclick={() => run('task_open', { id: task.id, folder: true })}
-		>
-			Show in folder
-		</button>
-	</div>
+	<!-- Open and Show in folder act on the computer Haruspex runs on. -->
+	{#if isTauriRuntime()}
+		<div class="actions">
+			<button
+				class="btn"
+				type="button"
+				onclick={() => run('task_open', { id: task.id, folder: false })}
+			>
+				Open
+			</button>
+			<button
+				class="btn"
+				type="button"
+				onclick={() => run('task_open', { id: task.id, folder: true })}
+			>
+				Show in folder
+			</button>
+		</div>
+	{/if}
 {/if}
 {#if error}<p class="detail bad">{error}</p>{/if}
 

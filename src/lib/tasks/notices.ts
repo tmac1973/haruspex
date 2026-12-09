@@ -12,9 +12,9 @@
  * Deliberately free of store imports, like `#lib/shell/backgroundWatch.ts`,
  * so the stores can import it.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
+import { imageDataUrl, readCachedImage } from '#lib/image/bytes.ts';
 import { joinNotices } from '#lib/tasks/noticeText.ts';
-import { pngDataUrl } from '#lib/utils/base64.ts';
 
 /** The most pictures one notice turn shows the model. */
 const MAX_NOTICE_IMAGES = 6;
@@ -58,9 +58,7 @@ export function noteEnded(t: BackgroundTask): void {
  * there are none (another window, or an earlier take, had them).
  */
 export async function takeNotices(owner: string): Promise<{ text: string; images: string[] }> {
-	const tasks = await invoke<BackgroundTask[] | null>('task_take_notices', { owner }).catch(
-		() => null
-	);
+	const tasks = await rpc.task_take_notices({ owner }).catch(() => null);
 	const notice = joinNotices(Array.isArray(tasks) ? tasks : []);
 	return { text: notice.text, images: await asDataUrls(notice.images) };
 }
@@ -70,8 +68,7 @@ async function asDataUrls(hashes: string[]): Promise<string[]> {
 	const out: string[] = [];
 	for (const hash of hashes.slice(0, MAX_NOTICE_IMAGES)) {
 		try {
-			const bytes = await invoke<ArrayBuffer>('image_read_bytes', { hash });
-			out.push(pngDataUrl(new Uint8Array(bytes)));
+			out.push(imageDataUrl(await readCachedImage(hash)));
 		} catch {
 			// Swept from the cache; the notice still says where it was.
 		}

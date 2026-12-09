@@ -152,6 +152,13 @@ pub enum CoreEvent {
         #[serde(default)]
         stage: String,
     },
+    /// A background task (a clip, a picture, a song, a render) was created
+    /// or changed in the desktop's registry, as a `BackgroundTask`, so a
+    /// browser on Remote control can follow its card.
+    TaskChanged {
+        #[ts(type = "unknown")]
+        task: Value,
+    },
     /// A settings section was updated in SQLite `app_settings`.
     SettingsChanged { section: String },
     /// Interactive Shell PTY output bytes (base64-encoded), Owner-only.
