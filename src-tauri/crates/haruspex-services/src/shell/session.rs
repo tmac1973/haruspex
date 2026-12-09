@@ -8,7 +8,6 @@ use base64::engine::general_purpose;
 use base64::Engine;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
 
 use super::context::SessionContext;
 use super::integration::{CapturedRegion, Integration};
@@ -17,15 +16,35 @@ use crate::command_scope::{self, TerminalScope};
 
 pub type SessionId = u32;
 
-#[derive(Serialize, Clone)]
-struct OutputEvent {
-    session_id: SessionId,
-    base64: String,
+/// The terminal printed something, as base64.
+#[derive(Serialize, Clone, Debug)]
+pub struct OutputEvent {
+    pub session_id: SessionId,
+    pub base64: String,
 }
 
-#[derive(Serialize, Clone)]
-struct ExitEvent {
-    session_id: SessionId,
+/// The terminal's shell exited.
+#[derive(Serialize, Clone, Debug)]
+pub struct ExitEvent {
+    pub session_id: SessionId,
+}
+
+/// Where a terminal's output and exit go: the window's events and core's
+/// event bus in the desktop app, core's bus alone in a server.
+#[derive(Clone, Debug)]
+pub enum ShellEvent {
+    Output(OutputEvent),
+    Exit(ExitEvent),
+}
+
+/// What a terminal needs from the process hosting it: somewhere to send its
+/// output and exit (`sink` returns false once nobody can hear it, and the
+/// reader stops), and the app's resource folder, for the shell-integration
+/// scripts.
+#[derive(Clone)]
+pub struct ShellIo {
+    pub sink: std::sync::Arc<dyn Fn(ShellEvent) -> bool + Send + Sync>,
+    pub resource_dir: Option<std::path::PathBuf>,
 }
 
 /// Buffers PTY output until the frontend has wired up its `shell://output`
@@ -126,7 +145,7 @@ impl Session {
     // geometry); bundling them into a struct would just move the noise.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn(
-        app: AppHandle,
+        io: ShellIo,
         id: SessionId,
         shell: &str,
         cwd: &str,
@@ -222,7 +241,7 @@ impl Session {
         }));
         let scrollback = Arc::new(Mutex::new(ScrollbackRing::new()));
         spawn_reader_thread(
-            app,
+            io,
             id,
             reader,
             integration.clone(),
@@ -256,25 +275,17 @@ impl Session {
     /// Signal that the frontend has attached its output listener and reply
     /// path. Flushes any output buffered during the spawn→attach gap, then
     /// switches the reader thread to live emission. Idempotent.
-    pub fn mark_ready(&self, app: &AppHandle, id: SessionId) {
+    pub fn mark_ready(&self, io: &ShellIo, id: SessionId) {
         let mut r = self.replay.lock_or_recover();
         if r.ready {
             return;
         }
         if !r.buffer.is_empty() {
             let b64 = general_purpose::STANDARD.encode(&r.buffer);
-            let evt = OutputEvent {
+            let _ = (io.sink)(ShellEvent::Output(OutputEvent {
                 session_id: id,
-                base64: b64.clone(),
-            };
-            let _ = app.emit("shell://output", evt);
-            if let Some(core) = app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>() {
-                core.events
-                    .publish(haruspex_core::events::CoreEvent::ShellOutput {
-                        session_id: id.to_string(),
-                        base64: b64,
-                    });
-            }
+                base64: b64,
+            }));
             r.buffer.clear();
         }
         r.ready = true;
@@ -427,7 +438,7 @@ fn prompt_seen(integration: &Mutex<Integration>) -> bool {
 }
 
 fn spawn_reader_thread(
-    app: AppHandle,
+    io: ShellIo,
     id: SessionId,
     mut reader: Box<dyn Read + Send>,
     integration: Arc<Mutex<Integration>>,
@@ -460,20 +471,11 @@ fn spawn_reader_thread(
                         continue;
                     }
                     let b64 = general_purpose::STANDARD.encode(&buf[..n]);
-                    let evt = OutputEvent {
+                    let heard = (io.sink)(ShellEvent::Output(OutputEvent {
                         session_id: id,
-                        base64: b64.clone(),
-                    };
-                    if let Some(core) =
-                        app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
-                    {
-                        core.events
-                            .publish(haruspex_core::events::CoreEvent::ShellOutput {
-                                session_id: id.to_string(),
-                                base64: b64,
-                            });
-                    }
-                    if app.emit("shell://output", evt).is_err() {
+                        base64: b64,
+                    }));
+                    if !heard {
                         break;
                     }
                 }
@@ -483,13 +485,7 @@ fn spawn_reader_thread(
                 }
             }
         }
-        if let Some(core) = app.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>() {
-            core.events
-                .publish(haruspex_core::events::CoreEvent::ShellExit {
-                    session_id: id.to_string(),
-                });
-        }
-        let _ = app.emit("shell://exit", ExitEvent { session_id: id });
+        let _ = (io.sink)(ShellEvent::Exit(ExitEvent { session_id: id }));
     });
 }
 
