@@ -1,4 +1,5 @@
-//! Bridges `haruspex_core::http_api::ShellPtyBridge` to the host Tauri [`ShellManager`].
+//! Bridges `haruspex_core::http_api::ShellPtyBridge` and `ShellPtyExecutor`
+//! to a [`ShellManager`].
 
 use std::time::{Duration, Instant};
 
@@ -7,28 +8,21 @@ use haruspex_core::http_api::ShellPtyBridge;
 use haruspex_core::tools::{CancellationToken, ShellPtyExecutor};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::AppHandle;
 
 use super::context::read_recent_history;
-use super::{catalog, kind, platform, SessionId, ShellContextResponse, ShellManager};
+use super::{catalog, kind, platform, SessionId, ShellContextResponse, ShellIo, ShellManager};
 use crate::sync_util::LockExt;
 
-pub struct TauriShellPtyBridge {
+/// Terminals for the HTTP API and for `run_command`, over `shell`, with
+/// output and exits sent through `io`.
+pub struct ShellPtyBridgeImpl {
     shell: ShellManager,
-    app: Option<AppHandle>,
+    io: ShellIo,
 }
 
-impl TauriShellPtyBridge {
-    pub fn new(shell: ShellManager, app: AppHandle) -> Self {
-        Self {
-            shell,
-            app: Some(app),
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn headless(shell: ShellManager) -> Self {
-        Self { shell, app: None }
+impl ShellPtyBridgeImpl {
+    pub fn new(shell: ShellManager, io: ShellIo) -> Self {
+        Self { shell, io }
     }
 }
 
@@ -106,20 +100,16 @@ fn default_limit() -> usize {
     20
 }
 
-impl ShellPtyBridge for TauriShellPtyBridge {
+impl ShellPtyBridge for ShellPtyBridgeImpl {
     fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String> {
         let state = &self.shell;
         let val = match cmd {
             "shell_platform_supported" => json!(platform::platform_supported()),
             "shell_list_shells" => json!(catalog::enumerate_shells()),
             "shell_spawn" => {
-                let app = self
-                    .app
-                    .clone()
-                    .ok_or_else(|| "PTY spawn requires Tauri AppHandle".to_string())?;
                 let a: SpawnArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 let res = state.spawn_session(
-                    app,
+                    self.io.clone(),
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -130,14 +120,10 @@ impl ShellPtyBridge for TauriShellPtyBridge {
                 json!(res)
             }
             "shell_restart" => {
-                let app = self
-                    .app
-                    .clone()
-                    .ok_or_else(|| "PTY restart requires Tauri AppHandle".to_string())?;
                 let a: RestartArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 state.sessions.lock_or_recover().remove(&a.session_id);
                 let res = state.spawn_session(
-                    app,
+                    self.io.clone(),
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -154,12 +140,10 @@ impl ShellPtyBridge for TauriShellPtyBridge {
             }
             "shell_mark_ready" => {
                 let a: SessionIdArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                if let Some(app) = &self.app {
-                    state.with_session(a.session_id, |s| {
-                        s.mark_ready(app, a.session_id);
-                        Ok(())
-                    })?;
-                }
+                state.with_session(a.session_id, |s| {
+                    s.mark_ready(&self.io, a.session_id);
+                    Ok(())
+                })?;
                 Value::Null
             }
             "shell_resize" => {
@@ -259,7 +243,7 @@ fn format_rejected_line(said: &str, is_fish: bool) -> String {
 }
 
 #[async_trait]
-impl ShellPtyExecutor for TauriShellPtyBridge {
+impl ShellPtyExecutor for ShellPtyBridgeImpl {
     async fn run_in_pty(
         &self,
         pty_session_id: u32,

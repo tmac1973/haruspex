@@ -1225,7 +1225,7 @@ mod tests {
         // PROMPT_COMMAND twice: the wrap must be back, and only once.
         let hook = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/resources/shell-integration/haruspex.bash"
+            "/../../resources/shell-integration/haruspex.bash"
         );
         let script = format!(
             "rebuild() {{ PS1='$ '; }}; PROMPT_COMMAND=rebuild; . '{hook}'; \
@@ -1251,7 +1251,7 @@ mod tests {
         // prompts over: the wrap must be there, and only once.
         let hook = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/resources/shell-integration/haruspex.zsh"
+            "/../../resources/shell-integration/haruspex.zsh"
         );
         let script = format!(
             "theme() {{ PROMPT='$ '; precmd_functions=(${{precmd_functions:#theme}} theme); }}; \

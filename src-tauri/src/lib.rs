@@ -1,7 +1,7 @@
 pub use haruspex_core::{
     db, file_util, gguf, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
 };
-pub use haruspex_services::{env_util, loopback, net_util, process_util};
+pub use haruspex_services::{command_scope, env_util, loopback, net_util, process_util};
 
 mod ace;
 mod agent_feedback;
@@ -23,7 +23,6 @@ mod comfy;
 mod comfy_models;
 mod command_sandbox;
 // Plain data everywhere, so it is tested everywhere; used on Windows.
-mod command_scope;
 mod db_commands;
 mod desktop;
 mod engine;
@@ -480,9 +479,9 @@ pub fn run() {
             app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
                 .tools
                 .set_shell_pty_executor(std::sync::Arc::new(
-                    shell::remote_bridge::TauriShellPtyBridge::new(
+                    shell::remote_bridge::ShellPtyBridgeImpl::new(
                         app.state::<ShellManager>().inner().clone(),
-                        app.handle().clone(),
+                        shell::shell_io(app.handle()),
                     ),
                 ));
             {

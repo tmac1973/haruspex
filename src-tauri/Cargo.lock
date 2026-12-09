@@ -3167,6 +3167,7 @@ dependencies = [
  "libc",
  "log",
  "mail-parser",
+ "portable-pty",
  "reqwest 0.13.5",
  "ring",
  "rmcp",

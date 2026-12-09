@@ -234,9 +234,9 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
             .clone(),
     )
     .with_shell_pty(Arc::new(
-        crate::shell::remote_bridge::TauriShellPtyBridge::new(
+        crate::shell::remote_bridge::ShellPtyBridgeImpl::new(
             app.state::<crate::shell::ShellManager>().inner().clone(),
-            app.clone(),
+            crate::shell::shell_io(app),
         ),
     ))
     .with_media(Arc::new(super::AppCoreMedia(app.clone())))

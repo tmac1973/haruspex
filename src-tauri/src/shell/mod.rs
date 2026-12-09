@@ -1,216 +1,46 @@
-pub(crate) mod catalog;
-mod context;
-mod integration;
-// `kind` is also used by code_tools (the one-shot run_command shell routing).
-pub(crate) mod kind;
-// `platform` and `wsl_distros` are also used by code_tools (WSL sessions).
-pub(crate) mod platform;
-mod pty;
-pub(crate) mod remote_bridge;
-mod session;
-mod winps;
-mod wsl;
+//! Terminals live in `haruspex-services` (see its `shell` module), so a
+//! server with no window runs them the same way. This module re-exports it
+//! and adds the window's commands, which send a terminal's output both to
+//! the window (`shell://output`, `shell://exit`) and to core's event bus.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
+pub use haruspex_services::shell::*;
 
 use crate::sync_util::LockExt;
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
-
-pub(crate) use catalog::wsl_distros;
-use context::{read_recent_history, SessionContext};
-pub use integration::CapturedRegion;
-use session::Session;
-pub use session::SessionId;
-
-#[derive(Clone, Default)]
-pub struct ShellManager {
-    sessions: std::sync::Arc<Mutex<HashMap<SessionId, Session>>>,
-    next_id: std::sync::Arc<AtomicU32>,
-    /// Chat threads handed off across windows during shell-tab detach /
-    /// re-attach, keyed by PTY session id. In-memory only (a detached chat
-    /// survives the move but not an app restart) — see plan Phase 3.
-    chat_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
-    /// Serialized terminal grid snapshot (xterm SerializeAddon output) handed
-    /// off alongside the chat, so the adopting window repaints history cleanly
-    /// rather than replaying the raw byte stream (which reflows badly at a
-    /// different window width). Keyed by PTY session id; consumed once.
-    scrollback_stash: std::sync::Arc<Mutex<HashMap<SessionId, String>>>,
-}
-
-impl ShellManager {
-    pub fn new() -> Self {
-        Self::default()
+/// How a terminal started from this app reports: to the window and to core's
+/// event bus (for a browser on Remote control). Output stops being read once
+/// the window can't take it.
+pub fn shell_io(app: &AppHandle) -> ShellIo {
+    let handle = app.clone();
+    ShellIo {
+        sink: std::sync::Arc::new(move |event| {
+            let core = handle.try_state::<std::sync::Arc<haruspex_core::HaruspexCore>>();
+            match event {
+                ShellEvent::Output(evt) => {
+                    if let Some(core) = &core {
+                        core.events
+                            .publish(haruspex_core::events::CoreEvent::ShellOutput {
+                                session_id: evt.session_id.to_string(),
+                                base64: evt.base64.clone(),
+                            });
+                    }
+                    handle.emit("shell://output", evt).is_ok()
+                }
+                ShellEvent::Exit(evt) => {
+                    if let Some(core) = &core {
+                        core.events
+                            .publish(haruspex_core::events::CoreEvent::ShellExit {
+                                session_id: evt.session_id.to_string(),
+                            });
+                    }
+                    let _ = handle.emit("shell://exit", evt);
+                    true
+                }
+            }
+        }),
+        resource_dir: app.path().resource_dir().ok(),
     }
-
-    pub fn write_input(&self, session_id: SessionId, data: &[u8]) -> Result<(), String> {
-        self.with_session(session_id, |s| s.write(data))
-    }
-
-    /// The session's most recent command: the one still running if there is
-    /// one, else the last to finish. `None` before anything has run.
-    pub fn last_region(&self, session_id: SessionId) -> Result<Option<CapturedRegion>, String> {
-        self.with_session(session_id, |s| {
-            Ok(s.capture_recent_commands_with_pending(1, 0).pop())
-        })
-    }
-
-    /// How many commands the session has finished since it started.
-    pub fn completed_total(&self, session_id: SessionId) -> Result<u64, String> {
-        self.with_session(session_id, |s| Ok(s.completed_command_total()))
-    }
-
-    fn alloc_id(&self) -> SessionId {
-        self.next_id.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    /// Allocate an id, resolve the spawn target, start a `Session`, register it,
-    /// and return the spawn result. Shared by `shell_spawn` and `shell_restart`
-    /// (which only differs by first dropping the old session) so the 9-arg
-    /// `Session::spawn` call lives in one place. `cwd_override` is the Chat
-    /// tab's working directory on the "Open in shell" path; None means $HOME.
-    #[allow(clippy::too_many_arguments)]
-    fn spawn_session(
-        &self,
-        app: AppHandle,
-        cols: u16,
-        rows: u16,
-        shell_override: Option<String>,
-        selection: Option<kind::ShellSelection>,
-        cwd_override: Option<String>,
-        memory_limit_percent: Option<u8>,
-    ) -> Result<ShellSpawnResult, String> {
-        let id = self.alloc_id();
-        let (program, mut base_args, wsl_distro) = resolve_spawn_target(selection, shell_override);
-        // A WSL tab opened at a Linux folder (a Code session's): the distro
-        // starts there; the host can't stat it, so its own cwd is the default.
-        let linux_cwd = wsl_cwd(wsl_distro.as_deref(), cwd_override.as_deref());
-        if let Some(dir) = linux_cwd {
-            base_args.extend(["--cd".to_string(), dir.to_string()]);
-        }
-        let cwd = match linux_cwd {
-            Some(_) => pty::resolve_cwd(),
-            None => pty::resolve_cwd_with_override(cwd_override.as_deref()),
-        };
-        let integration_dir = integration_dir(&app);
-        let session = Session::spawn(
-            app,
-            id,
-            &program,
-            &cwd,
-            integration_dir.as_deref(),
-            &base_args,
-            wsl_distro.as_deref(),
-            cols,
-            rows,
-            memory_limit_percent.and_then(crate::command_scope::limit_bytes),
-        )?;
-        let context = session.context.clone();
-        self.sessions.lock_or_recover().insert(id, session);
-        Ok(ShellSpawnResult {
-            session_id: id,
-            context,
-        })
-    }
-
-    /// Run `f` against the session for `id` under the sessions lock. Shared
-    /// by every read-only command; mutating commands (`shell_spawn`,
-    /// `shell_kill`, `shell_restart`) keep their own locking path.
-    fn with_session<T>(
-        &self,
-        id: SessionId,
-        f: impl FnOnce(&Session) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let sessions = self.sessions.lock_or_recover();
-        let session = sessions
-            .get(&id)
-            .ok_or_else(|| "shell session not found".to_string())?;
-        f(session)
-    }
-
-    pub fn shutdown_all(&self) {
-        self.sessions.lock_or_recover().clear();
-    }
-}
-
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct ShellSpawnResult {
-    pub session_id: SessionId,
-    pub context: SessionContext,
-}
-
-fn integration_dir(app: &AppHandle) -> Option<PathBuf> {
-    // In dev the source tree is authoritative and always current. A staged
-    // resource copy under target/ can be stale — e.g. it has the older
-    // bash/zsh hooks but not a newly-added haruspex.ps1 — and would otherwise
-    // shadow the source dir, so check the source FIRST in debug builds.
-    #[cfg(debug_assertions)]
-    {
-        let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("resources")
-            .join("shell-integration");
-        if dev.is_dir() {
-            return Some(dev);
-        }
-    }
-    let resource_dir = app.path().resource_dir().ok()?;
-    let candidate = resource_dir.join("resources/shell-integration");
-    if candidate.is_dir() {
-        return Some(candidate);
-    }
-    // Tauri 2 sometimes flattens the resource layout; try the leaf name too.
-    let candidate = resource_dir.join("shell-integration");
-    if candidate.is_dir() {
-        return Some(candidate);
-    }
-    // Fallback: the source tree path relative to the manifest dir (also covers
-    // any release edge case where the bundled resources aren't found).
-    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("resources")
-        .join("shell-integration");
-    if dev.is_dir() {
-        return Some(dev);
-    }
-    None
-}
-
-/// Resolve a spawn request to `(program, leading-args, wsl_distro)`. A
-/// `selection` from the picker (Windows) wins; otherwise fall back to the legacy
-/// `shell_override` string path (Linux/macOS), which takes no base args.
-/// `wsl_distro` is `Some` only for a WSL selection, so context capture can probe
-/// inside the distro.
-fn resolve_spawn_target(
-    selection: Option<kind::ShellSelection>,
-    shell_override: Option<String>,
-) -> (String, Vec<String>, Option<String>) {
-    match selection {
-        Some(sel) => {
-            let distro = match &sel {
-                kind::ShellSelection::Wsl { distro } => Some(distro.clone()),
-                _ => None,
-            };
-            let spec = sel.to_spec();
-            (spec.program, spec.args, distro)
-        }
-        None => (
-            pty::resolve_shell_with_override(shell_override.as_deref()),
-            Vec::new(),
-            None,
-        ),
-    }
-}
-
-/// The Linux folder a WSL tab should start in: `cwd` when the tab runs in a
-/// distro and `cwd` is a Linux path. None otherwise (a host folder, or none).
-fn wsl_cwd<'a>(wsl_distro: Option<&str>, cwd: Option<&'a str>) -> Option<&'a str> {
-    wsl_distro?;
-    cwd.map(str::trim).filter(|c| c.starts_with('/'))
 }
 
 // Over clippy's limit for the same reason as `shell_restart` below.
@@ -228,7 +58,7 @@ pub fn shell_spawn(
     memory_limit_percent: Option<u8>,
 ) -> Result<ShellSpawnResult, String> {
     state.spawn_session(
-        app,
+        shell_io(&app),
         cols,
         rows,
         shell_override,
@@ -258,7 +88,7 @@ pub fn shell_mark_ready(
     session_id: SessionId,
 ) -> Result<(), String> {
     state.with_session(session_id, |session| {
-        session.mark_ready(&app, session_id);
+        session.mark_ready(&shell_io(&app), session_id);
         Ok(())
     })
 }
@@ -308,7 +138,7 @@ pub fn shell_restart(
         sessions.remove(&session_id);
     }
     state.spawn_session(
-        app,
+        shell_io(&app),
         cols,
         rows,
         shell_override,
@@ -316,17 +146,6 @@ pub fn shell_restart(
         cwd,
         memory_limit_percent,
     )
-}
-
-/// A terminal's memory ceiling and its count of processes killed for going
-/// over it. The agent reads the count before and after a command it runs.
-#[derive(Serialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ShellMemoryStatus {
-    pub limit_mb: u32,
-    #[ts(type = "number")]
-    pub oom_kills: u64,
 }
 
 /// None for a terminal without a ceiling, or when the count can't be read.
@@ -343,40 +162,6 @@ pub fn shell_memory_status(
                 oom_kills: kills,
             }))
     })
-}
-
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-pub struct ShellContextResponse {
-    pub context: SessionContext,
-    pub current_cwd: Option<String>,
-    /// Number of OSC 133 markers seen in the session ring so far.
-    /// 0 means the shell-integration script almost certainly didn't
-    /// load — the badge in the sidebar surfaces this to the user.
-    #[ts(type = "number")]
-    pub marker_count: usize,
-    /// Number of complete B→C→D cycles available to the auto-attach.
-    /// Distinct from marker_count because A+B pairs (prompt redraws
-    /// without a following command) inflate marker_count but don't
-    /// contribute to captures. When this is 0 but marker_count > 0,
-    /// the integration is loaded but the user hasn't run anything
-    /// yet in this session — the badge calls that out.
-    #[ts(type = "number")]
-    pub completed_commands: usize,
-    /// Monotonic lifetime count of completed commands — never caps when the
-    /// marker ring saturates. The Run auto-submit polls this to detect the
-    /// command it launched finishing (marker_count can't, once saturated).
-    #[ts(type = "number")]
-    pub completed_total: u64,
-    /// Monotonic lifetime count of ALL markers, for the same reason. A prompt
-    /// redraw emits A+B and no D, so `completed_total` can't see it; the
-    /// nested-shell hook check in run_command watches this instead.
-    #[ts(type = "number")]
-    pub marker_total: u64,
-    /// Absolute end offset of the terminal output seen so far. Taken before a
-    /// write and passed to `shell_output_since` to read what followed it.
-    #[ts(type = "number")]
-    pub output_total: u64,
 }
 
 #[tauri::command]
@@ -461,7 +246,7 @@ pub fn shell_integration_hook(app: AppHandle, shell: String) -> Option<String> {
         "zsh" => "haruspex.zsh",
         _ => return None,
     };
-    let path = integration_dir(&app)?.join(file);
+    let path = integration_dir(app.path().resource_dir().ok().as_deref())?.join(file);
     path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
@@ -547,20 +332,4 @@ pub fn shell_list_shells() -> Vec<catalog::ShellCatalogEntry> {
 #[tauri::command]
 pub fn shell_platform_supported() -> bool {
     platform::platform_supported()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::wsl_cwd;
-
-    #[test]
-    fn only_a_wsl_tab_starts_in_a_linux_folder() {
-        assert_eq!(
-            wsl_cwd(Some("Ubuntu"), Some("/home/tim/p")),
-            Some("/home/tim/p")
-        );
-        assert_eq!(wsl_cwd(Some("Ubuntu"), Some(r"C:\Users\tim")), None);
-        assert_eq!(wsl_cwd(Some("Ubuntu"), None), None);
-        assert_eq!(wsl_cwd(None, Some("/home/tim/p")), None);
-    }
 }
