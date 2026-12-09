@@ -47,6 +47,7 @@ pub mod video_look;
 pub mod video_openrouter;
 pub mod video_project;
 pub mod video_report;
+pub mod video_speech;
 pub mod video_task;
 pub mod video_toolchest;
 pub mod video_upscale;
