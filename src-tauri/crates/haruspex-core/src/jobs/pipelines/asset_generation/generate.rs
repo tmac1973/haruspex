@@ -863,7 +863,6 @@ mod tests {
 
     /// The first drawing finishes only once the second has.
     struct Gated {
-        calls: Mutex<u64>,
         second_done: Notify,
         finished: Mutex<Vec<u64>>,
     }
@@ -878,14 +877,12 @@ mod tests {
         }
         async fn generate(
             &self,
-            _: &ImageRequest,
+            req: &ImageRequest,
             _: &CancellationToken,
         ) -> Result<ImageResult, ImageError> {
-            let mine = {
-                let mut c = self.calls.lock_or_recover();
-                *c += 1;
-                *c - 1
-            };
+            // Which entry this is, from its prompt: the two calls may start
+            // in either order, so counting them would swap the seeds.
+            let mine = u64::from(req.prompt.contains("thing 1"));
             if mine == 0 {
                 self.second_done.notified().await;
             }
@@ -901,7 +898,6 @@ mod tests {
     async fn returns_results_in_entry_order_despite_out_of_order_completion() {
         // Two runs of the same spec must produce the same report.
         let gated = Gated {
-            calls: Mutex::new(0),
             second_done: Notify::new(),
             finished: Mutex::new(Vec::new()),
         };
