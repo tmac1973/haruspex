@@ -350,7 +350,7 @@ pub fn reply_context(original: &NormalizedMessage, own: &str) -> ReplyContext {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrations::email::provider::EmailProvider;
+    use crate::email::provider::EmailProvider;
 
     fn sample_account() -> EmailAccount {
         EmailAccount {

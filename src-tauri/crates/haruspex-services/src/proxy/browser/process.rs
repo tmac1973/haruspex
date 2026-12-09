@@ -23,7 +23,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// Prefix for the throwaway profile directory. Also the marker used to sweep
 /// browsers left behind by a crash — matching on this rather than on the
 /// process name is what keeps the user's own Chrome untouched.
-pub(crate) const PROFILE_PREFIX: &str = "haruspex-browser-";
+pub const PROFILE_PREFIX: &str = "haruspex-browser-";
 
 /// Makes two profiles started in the same nanosecond different.
 static PROFILE_COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -40,7 +40,7 @@ static PROFILE_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// A tab opened by CDP can count as hidden, and a hidden page's timers and
 /// animation frames are throttled; the three `disable-*background*` flags
 /// keep a render from stalling for that.
-pub(crate) const WEBGL_ARGS: &[&str] = &[
+pub const WEBGL_ARGS: &[&str] = &[
     "--use-angle=swiftshader",
     "--enable-unsafe-swiftshader",
     "--ignore-gpu-blocklist",
@@ -56,11 +56,11 @@ pub(crate) const WEBGL_ARGS: &[&str] = &[
 
 /// A running headless browser, owned by the caller. Dropping it kills the
 /// process and removes the profile.
-pub(crate) struct BrowserProcess {
+pub struct BrowserProcess {
     child: Option<Child>,
     profile_dir: PathBuf,
     /// Debugging port the browser actually bound (never assumed).
-    pub(crate) port: u16,
+    pub port: u16,
     /// Set once `close()` has run, so `Drop` does not repeat the work.
     closed: bool,
 }
@@ -101,7 +101,7 @@ pub(super) fn user_agent_for(version_line: &str) -> String {
 ///
 /// Chrome already reaches loopback directly unless told `<-loopback>`, which
 /// matches the carve-out `apply_proxy` makes.
-pub(crate) fn proxy_args(proxy: Option<&ProxyConfig>) -> Result<Vec<String>, String> {
+pub fn proxy_args(proxy: Option<&ProxyConfig>) -> Result<Vec<String>, String> {
     let Some(cfg) = proxy.filter(|c| c.mode == "manual" && !c.url.trim().is_empty()) else {
         return Ok(Vec::new());
     };
@@ -163,7 +163,7 @@ impl BrowserProcess {
 
     /// Launch `browser` headless to draw WebGL ([`WEBGL_ARGS`]), and wait
     /// until its debugging port answers.
-    pub(crate) fn launch_for_webgl(browser: &DetectedBrowser) -> Result<Self, String> {
+    pub fn launch_for_webgl(browser: &DetectedBrowser) -> Result<Self, String> {
         let args: Vec<String> = WEBGL_ARGS.iter().map(|a| a.to_string()).collect();
         Self::spawn(browser, &args)
     }
@@ -251,7 +251,7 @@ impl BrowserProcess {
     /// its own tree (zygotes, renderers, GPU process) the way a user quitting
     /// it would. `Drop` keeps the kill as a backstop for the case where the
     /// browser is already unreachable.
-    pub(crate) async fn close(&mut self) {
+    pub async fn close(&mut self) {
         let closed = self.request_close().await;
         if let Err(e) = &closed {
             warn!("browser search: graceful close failed ({e}) — falling back to kill");
@@ -411,7 +411,7 @@ fn is_orphan(
 ///
 /// Matches on the profile folder in the command line, never on the program:
 /// the user's own Chrome is never a candidate.
-pub(crate) fn sweep_orphaned_browsers() {
+pub fn sweep_orphaned_browsers() {
     let Ok(mut sys) = sysinfo::System::new() else {
         return;
     };
@@ -485,7 +485,7 @@ fn orphaned_browsers(sys: &sysinfo::System) -> Vec<(String, Vec<sysinfo::Pid>)> 
 ///
 /// Matches on the profile-name prefix, never on process name: the user's own
 /// Chrome must never be a candidate for cleanup.
-pub(crate) fn sweep_stale_profiles() {
+pub fn sweep_stale_profiles() {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
         return;
     };

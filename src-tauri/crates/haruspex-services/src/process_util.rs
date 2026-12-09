@@ -19,7 +19,7 @@ pub fn apply_no_window(cmd: &mut std::process::Command) {
 pub fn apply_no_window(_cmd: &mut std::process::Command) {}
 
 /// An executable's file name on this platform.
-pub(crate) fn exe_name(stem: &str) -> String {
+pub fn exe_name(stem: &str) -> String {
     if cfg!(windows) {
         format!("{stem}.exe")
     } else {
@@ -28,7 +28,7 @@ pub(crate) fn exe_name(stem: &str) -> String {
 }
 
 /// Whether `path` is a file this user may run.
-pub(crate) fn is_executable(path: &std::path::Path) -> bool {
+pub fn is_executable(path: &std::path::Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
@@ -44,7 +44,7 @@ pub(crate) fn is_executable(path: &std::path::Path) -> bool {
 }
 
 /// The first directory in `dirs` holding an executable `name`.
-pub(crate) fn which_in(
+pub fn which_in(
     dirs: impl IntoIterator<Item = std::path::PathBuf>,
     name: &str,
 ) -> Option<std::path::PathBuf> {
@@ -56,13 +56,13 @@ pub(crate) fn which_in(
 
 /// The first of `names` found in `dirs`. Every directory is searched for one
 /// name before the next name is tried.
-pub(crate) fn which_any(dirs: &[std::path::PathBuf], names: &[&str]) -> Option<std::path::PathBuf> {
+pub fn which_any(dirs: &[std::path::PathBuf], names: &[&str]) -> Option<std::path::PathBuf> {
     names
         .iter()
         .find_map(|name| which_in(dirs.iter().cloned(), name))
 }
 
-pub(crate) fn path_dirs() -> Vec<std::path::PathBuf> {
+pub fn path_dirs() -> Vec<std::path::PathBuf> {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default()

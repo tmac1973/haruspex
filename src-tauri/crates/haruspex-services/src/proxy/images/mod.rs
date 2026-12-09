@@ -47,7 +47,6 @@ pub struct PageImage {
 /// manufacturer product shots or other page-hosted imagery and embed
 /// them in a generated presentation. See the tool description for the
 /// licensing caveat (results are NOT guaranteed to be free-to-use).
-#[tauri::command]
 pub async fn proxy_fetch_url_images(
     url: String,
     proxy: Option<ProxyConfig>,
@@ -236,7 +235,6 @@ pub struct ImageSearchResult {
 /// search. When nothing comes back and a source failed, the failure is the
 /// answer: an empty list reads as "no such images", and a model told that
 /// searched "warehouse" four times over while the providers were unreachable.
-#[tauri::command]
 pub async fn proxy_image_search(
     query: String,
     max_results: Option<usize>,
@@ -342,7 +340,7 @@ fn interleave(lists: Vec<Vec<ImageSearchResult>>, limit: usize) -> Vec<ImageSear
 /// tool result, the eligibility check refuses it, and the image silently never
 /// appears. Removing them here means the tool result, the model's copy, the
 /// eligibility key and the cached row are all the same string.
-pub(crate) fn strip_tracking_params(raw: &str) -> String {
+pub fn strip_tracking_params(raw: &str) -> String {
     let Ok(mut url) = url::Url::parse(raw) else {
         return raw.to_string();
     };
@@ -391,7 +389,7 @@ const DECORATIVE_MARKERS: &[&str] = &[
 ///
 /// Nothing is downloaded here. The URL is only surfaced; it is fetched later,
 /// and only if the model actually cites it.
-pub(crate) fn extract_hero_image(html: &str, base_url: &url::Url) -> Option<String> {
+pub fn extract_hero_image(html: &str, base_url: &url::Url) -> Option<String> {
     let doc = Html::parse_document(html);
 
     let candidates = [

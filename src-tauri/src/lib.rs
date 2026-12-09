@@ -1,6 +1,7 @@
 pub use haruspex_core::{
     db, file_util, gguf, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
 };
+pub use haruspex_services::{env_util, net_util, process_util};
 
 mod ace;
 mod agent_feedback;
@@ -26,7 +27,6 @@ mod command_scope;
 mod db_commands;
 mod desktop;
 mod engine;
-mod env_util;
 mod feedback;
 mod fs_tools;
 mod hardware;
@@ -53,7 +53,6 @@ mod media_http;
 mod memory;
 mod models;
 mod net_commands;
-mod net_util;
 mod notebook_files;
 mod notebook_links;
 mod notifier;
@@ -64,7 +63,6 @@ mod pixel_digits;
 mod power;
 mod preview;
 mod print;
-mod process_util;
 mod protocol_util;
 mod proxy;
 #[cfg(any(windows, test))]
@@ -103,8 +101,6 @@ use inference_queue::InferenceQueue;
 use integrations::mcp::{McpInstaller, McpSupervisor};
 use models::ModelManager;
 use power::PowerInhibitor;
-use proxy::stats::{SearchStats, StatSinkHandle};
-use proxy::ProxyState;
 use server::LlamaServer;
 use shell::ShellManager;
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -280,6 +276,14 @@ pub fn run() {
             > = std::sync::Arc::new(
                 haruspex_core::tools::native::python::UvPythonSandboxRunner::new(python_cfg),
             );
+            // Search caches, counters and the one browser for the app's life:
+            // launched on demand by browser-assisted search and dropped when
+            // idle, so nothing is running unless that mode is in use.
+            let web = proxy::WebHandles::new(
+                std::sync::Arc::new(database.clone()),
+                tauri::async_runtime::handle().inner(),
+            );
+            app.manage(web.clone());
             let core_facade = std::sync::Arc::new(haruspex_core::HaruspexCore::new(
                 haruspex_core::HaruspexCoreConfig {
                     db: std::sync::Arc::new(database.clone()),
@@ -296,7 +300,8 @@ pub fn run() {
                     web_research: Some(std::sync::Arc::new(
                         proxy::ProxyWebResearchService::new(
                             database.clone(),
-                            app.handle().clone(),
+                            web.clone(),
+                            proxy::fallback_events(app.handle().clone()),
                         ),
                     )),
                     email: Some(std::sync::Arc::new(
@@ -381,7 +386,6 @@ pub fn run() {
             // The proxy records search stats through the StatSink trait
             // (audit A3); Database is a cloneable handle to one shared
             // connection, so both managed states hit the same SQLite file.
-            app.manage(StatSinkHandle(std::sync::Arc::new(database.clone())));
             app.manage(database);
             // The PR watcher's GitHub client, for Code sessions (#1391).
             app.manage(code_tools::github_pr::pr_api_factory(app.handle().clone()));
@@ -766,12 +770,6 @@ pub fn run() {
         .manage(image_engine::ImageEngine::new())
         .manage(McpInstaller::new())
         .manage(InferenceQueue::new())
-        .manage(ProxyState::new())
-        // One browser for the app's life: launched on demand by
-        // browser-assisted search and dropped when idle, so nothing is
-        // running unless that mode is in use.
-        .manage(proxy::browser_session())
-        .manage(SearchStats::new())
         .manage(AudioRecorder::new())
         .manage(audio::MicLock::default())
         .manage(voice_listen::VoiceListener::new())
@@ -871,8 +869,8 @@ pub fn run() {
             remote::remote_link_qr,
             remote::remote_sessions,
             remote::remote_disconnect,
-            proxy::images::proxy_image_search,
-            proxy::images::proxy_fetch_url_images,
+            proxy::proxy_image_search,
+            proxy::proxy_fetch_url_images,
             image_cache::commands::image_resolve,
             image_cache::commands::image_sweep,
             image_cache::commands::image_store_bytes,
@@ -1484,7 +1482,7 @@ pub fn run() {
                 // port. Its Drop would handle it, but managed state is not
                 // guaranteed to drop at process exit, so it is stopped here
                 // alongside the sidecars.
-                let browser = app.state::<proxy::BrowserSessionHandle>();
+                let browser = app.state::<proxy::WebHandles>().session.clone();
                 // Let the machine sleep again if a run was still holding the
                 // inhibit when the window closed.
                 app.state::<std::sync::Arc<PowerInhibitor>>().shutdown();

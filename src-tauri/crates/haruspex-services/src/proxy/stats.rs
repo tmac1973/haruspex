@@ -75,13 +75,9 @@ pub struct RecordedOutcome {
     pub position: Option<AutoPosition>,
 }
 
-/// Managed-state wrapper so Tauri commands can inject the sink without
-/// naming the concrete implementation.
-pub struct StatSinkHandle(pub std::sync::Arc<dyn StatSink>);
-
 /// Which global counter to bump in `record_global_both`.
 #[derive(Clone, Copy)]
-pub(crate) enum GlobalCounter {
+pub enum GlobalCounter {
     Query,
     CacheHit,
     AllEnginesFailed,
@@ -137,7 +133,7 @@ pub(super) fn record_outcome_both(
 /// failure) into a `RecordedOutcome` and persist it through both stores.
 /// Empty results (Ok with no items) are recorded as a `Empty` failure
 /// for stats purposes even though the engine technically succeeded.
-pub(crate) fn record_engine_result(
+pub fn record_engine_result(
     stats: &SearchStats,
     sink: &dyn StatSink,
     engine: &str,
@@ -165,7 +161,7 @@ pub(crate) fn record_engine_result(
     record_outcome_both(stats, sink, engine, &outcome);
 }
 
-pub(crate) fn record_global_both(stats: &SearchStats, sink: &dyn StatSink, counter: GlobalCounter) {
+pub fn record_global_both(stats: &SearchStats, sink: &dyn StatSink, counter: GlobalCounter) {
     match counter {
         GlobalCounter::Query => stats.record_query(),
         GlobalCounter::CacheHit => stats.record_cache_hit(),

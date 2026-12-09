@@ -42,13 +42,13 @@ const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
 /// Startpage belongs here and nowhere else — and browser mode must not inherit
 /// a removal made for plain-HTTP reasons, which is exactly how it would lose
 /// the engine it exists to provide.
-pub(crate) struct BrowserEngine {
+pub struct BrowserEngine {
     /// Stats key, already suffixed. Browser and plain attempts for the same
     /// engine have different success rates, and averaging them would blind the
     /// per-engine table that has diagnosed every search problem so far.
-    pub(crate) stats_key: &'static str,
-    pub(crate) url: fn(&str, &str) -> String,
-    pub(crate) parse: fn(&str) -> Result<Vec<SearchResult>, String>,
+    pub stats_key: &'static str,
+    pub url: fn(&str, &str) -> String,
+    pub parse: fn(&str) -> Result<Vec<SearchResult>, String>,
 }
 
 fn encode(query: &str) -> String {
@@ -76,7 +76,7 @@ fn encode(query: &str) -> String {
 /// this table returned real results for the same query on the same runs. A
 /// real browser is no cure, so this is not one of the removals browser mode
 /// exists to overrule.
-pub(crate) const BROWSER_ENGINES: &[BrowserEngine] = &[
+pub const BROWSER_ENGINES: &[BrowserEngine] = &[
     BrowserEngine {
         stats_key: "startpage/browser",
         url: |q, _| format!("https://www.startpage.com/sp/search?query={}", encode(q)),
@@ -143,7 +143,7 @@ fn settle_grace(html: &str) -> Duration {
 /// Shared across searches so a burst pays the launch cost once. Up to
 /// [`MAX_TABS`] renders run in it at once; the mutex covers only choosing,
 /// launching and retiring the browser, never a render.
-pub(crate) struct BrowserSession {
+pub struct BrowserSession {
     slots: Mutex<Slots>,
     tabs: Semaphore,
 }
@@ -211,7 +211,7 @@ async fn close_all(browsers: Vec<WarmBrowser>) {
 }
 
 impl BrowserSession {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
@@ -313,7 +313,7 @@ impl BrowserSession {
     }
 
     /// Release the browser (app shutdown, or the user turning the mode off).
-    pub(crate) async fn shutdown(&self) {
+    pub async fn shutdown(&self) {
         let all = {
             let mut slots = self.slots.lock().await;
             slots.retire_current();
@@ -324,11 +324,11 @@ impl BrowserSession {
 }
 
 /// Why browser mode could not run, in words a user can act on.
-pub(crate) struct BrowserUnavailable {
-    pub(crate) reason: String,
+pub struct BrowserUnavailable {
+    pub reason: String,
     /// Where detection looked, when that was the problem — the difference
     /// between a complaint and a fixable one.
-    pub(crate) searched: Vec<String>,
+    pub searched: Vec<String>,
 }
 
 /// The engines to try, in order: the rotation from `offset`, with any that
@@ -352,7 +352,7 @@ fn try_order(offset: usize, recently_empty: impl Fn(&str) -> bool) -> Vec<&'stat
 /// failures are handled here exactly as they are over HTTP: cool the engine
 /// down and try the next.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn search_via_browser(
+pub async fn search_via_browser(
     session: &BrowserSession,
     state: &ProxyState,
     stats: &SearchStats,
@@ -475,16 +475,16 @@ pub(crate) async fn search_via_browser(
     }))
 }
 
-/// Shared handle so the Tauri layer can own one session for the app's life.
-pub(crate) type BrowserSessionHandle = Arc<BrowserSession>;
+/// Shared handle so the app can own one session for its life.
+pub type BrowserSessionHandle = Arc<BrowserSession>;
 
 /// Close the session's browser once it has been idle for [`IDLE_SHUTDOWN`].
 /// Without this the idle check ran only when the next search came, so a
 /// browser used once stayed up, holding about a gigabyte, until then. Ends
 /// when the session is dropped.
-pub(crate) fn close_when_idle(session: &BrowserSessionHandle) {
+pub fn close_when_idle(session: &BrowserSessionHandle, rt: &tokio::runtime::Handle) {
     let session = Arc::downgrade(session);
-    tauri::async_runtime::spawn(async move {
+    rt.spawn(async move {
         let mut tick = tokio::time::interval(IDLE_SHUTDOWN / 4);
         loop {
             tick.tick().await;

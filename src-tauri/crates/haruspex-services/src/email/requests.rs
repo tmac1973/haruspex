@@ -280,7 +280,7 @@ fn request_terms(address: &str, phrase: &str) -> String {
 /// For the inbox watcher's first look: whether the Inbox holds a request
 /// candidate that arrived since `since_ms`. A handled request has been moved
 /// out of the Inbox, so one still there is new, or waiting for its Sent copy.
-pub(super) async fn any_candidate(
+pub async fn any_candidate(
     session: &mut ImapSession,
     account: &EmailAccount,
     phrase: &str,
@@ -306,7 +306,7 @@ pub(super) async fn any_candidate(
 
 /// What the inbox watcher found since its last look.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Arrivals {
+pub struct Arrivals {
     /// The UID to look from next time.
     pub next: u32,
     /// Whether one of the new messages is a request candidate.
@@ -325,7 +325,7 @@ fn at_or_above(found: impl IntoIterator<Item = u32>, next: u32) -> Vec<u32> {
 /// For the inbox watcher: whether any message in the selected Inbox at or
 /// above UID `next` is a request candidate, checked as exactly as a scan
 /// checks it. Only a hint; the job's run decides. Nothing is marked read.
-pub(super) async fn arrivals(
+pub async fn arrivals(
     session: &mut ImapSession,
     account: &EmailAccount,
     phrase: &str,

@@ -119,7 +119,7 @@ fn commons_extmetadata_string(extmeta: &serde_json::Value, key: &str) -> String 
 /// `ordered_titles` preserves the result order from the search step — the
 /// Commons API returns `pages` as an unordered map keyed by pageid, so we
 /// re-project through the original title order for deterministic output.
-pub(crate) fn parse_commons_imageinfo(
+pub fn parse_commons_imageinfo(
     info_resp: &serde_json::Value,
     ordered_titles: &[String],
 ) -> Vec<ImageSearchResult> {

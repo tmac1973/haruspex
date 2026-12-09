@@ -3028,7 +3028,6 @@ dependencies = [
 name = "haruspex"
 version = "0.2.28"
 dependencies = [
- "apple-native-keyring-store",
  "arboard",
  "ashpd",
  "async-imap",
@@ -3046,6 +3045,7 @@ dependencies = [
  "globset",
  "grep",
  "haruspex-core",
+ "haruspex-services",
  "hound",
  "ical",
  "if-addrs",
@@ -3053,7 +3053,6 @@ dependencies = [
  "image",
  "ipnet",
  "keepawake",
- "keyring-core",
  "lettre",
  "libc",
  "log",
@@ -3109,11 +3108,9 @@ dependencies = [
  "v4l",
  "webkit2gtk",
  "webpki-roots",
- "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "xcap",
  "xcb",
- "zbus-secret-service-keyring-store",
  "zip",
 ]
 
@@ -3150,6 +3147,43 @@ dependencies = [
  "url",
  "uuid",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "haruspex-services"
+version = "0.1.0"
+dependencies = [
+ "apple-native-keyring-store",
+ "async-imap",
+ "async-trait",
+ "base64 0.23.1",
+ "futures-util",
+ "haruspex-core",
+ "ipnet",
+ "keyring-core",
+ "lettre",
+ "libc",
+ "log",
+ "mail-parser",
+ "reqwest 0.13.5",
+ "ring",
+ "rustls",
+ "scraper",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "ts-rs",
+ "url",
+ "urlencoding",
+ "webpki-roots",
+ "windows-native-keyring-store",
+ "windows-sys 0.61.2",
+ "zbus-secret-service-keyring-store",
 ]
 
 [[package]]

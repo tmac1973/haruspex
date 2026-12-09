@@ -97,7 +97,7 @@ pub enum ProxyUse {
 /// Whether `apply_proxy` would send a request for `target` through the proxy.
 /// For a caller that needs to know who resolves the host: through a proxy it
 /// is the proxy, not us.
-pub(crate) fn routes_through_proxy(proxy: Option<&ProxyConfig>, target: &reqwest::Url) -> bool {
+pub fn routes_through_proxy(proxy: Option<&ProxyConfig>, target: &reqwest::Url) -> bool {
     let Some(cfg) = proxy else { return false };
     if cfg.mode != "manual" || cfg.url.trim().is_empty() {
         return false;
@@ -106,7 +106,7 @@ pub(crate) fn routes_through_proxy(proxy: Option<&ProxyConfig>, target: &reqwest
     !loopback && !should_bypass(target, &parse_bypass_list(&cfg.bypass))
 }
 
-pub(crate) fn apply_proxy(
+pub fn apply_proxy(
     builder: reqwest::ClientBuilder,
     proxy: Option<&ProxyConfig>,
 ) -> Result<reqwest::ClientBuilder, String> {
@@ -114,7 +114,7 @@ pub(crate) fn apply_proxy(
 }
 
 /// [`apply_proxy`], with an explicit override.
-pub(crate) fn apply_proxy_with(
+pub fn apply_proxy_with(
     builder: reqwest::ClientBuilder,
     proxy: Option<&ProxyConfig>,
     mode: ProxyUse,
