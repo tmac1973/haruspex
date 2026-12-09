@@ -91,7 +91,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "transparent": { "type": "boolean", "description": "Transparent background for isolated objects. Default false." },
                     "path": { "type": "string", "description": "Optional relative path in the working folder ending in .png." },
                     "overwrite": { "type": "boolean", "description": "Replace existing file. Default false." },
-                    "background": { "type": "boolean", "description": "Run in background and deliver via notification." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for a batch or anything slow. The answer says it started, and the picture arrives later as a notification. Default false." },
                     "model": { "type": "string", "description": "Optional configured image model name." }
                 },
                 "required": ["prompt"]
@@ -111,6 +111,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "extend": { "type": "object", "description": "Make the picture larger, painting the new part: how far to grow each side, as a fraction of its size. {\"left\":0.5,\"right\":0.5} makes it twice as wide. The picture is kept, blended into the new part at the join. With extend, look at the picture first, then make the prompt describe the whole picture as it shows it, its sky, light and colours too (\"a country road through green fields in golden evening haze\"), not a change: the new part is drawn from those words. Only some backends can.", "properties": { "left": { "type": "number" }, "right": { "type": "number" }, "top": { "type": "number" }, "bottom": { "type": "number" } } },
                     "path": { "type": "string", "description": "Also save it here, in the working folder, ending .png." },
                     "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for a batch or anything slow. The answer says it started, and the picture arrives later as a notification. Default false." },
                     "model": { "type": "string", "description": "Optional configured image model name." }
                 },
                 "required": ["image", "prompt"]
@@ -127,6 +128,7 @@ fn generation_tools() -> Vec<(ToolDefinition, ToolMeta)> {
                     "scale": { "type": "integer", "enum": [2, 4], "description": "How many times larger. Default 4." },
                     "path": { "type": "string", "description": "Also save it here, in the working folder, ending .png." },
                     "overwrite": { "type": "boolean", "description": "Replace an existing file. Default false." },
+                    "background": { "type": "boolean", "description": "Run it in the background: for a batch or anything slow. The answer says it started, and the picture arrives later as a notification. Default false." },
                     "model": { "type": "string", "description": "Optional configured upscaler or image model name." }
                 },
                 "required": ["image"]

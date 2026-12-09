@@ -20,7 +20,7 @@
 use haruspex_core::image_ops::mask::{MaskArea, MaskExtend};
 use haruspex_core::job_images::EditPicture;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::image::{
     app_env, deliver, entries_with_keys, random_seed, runs_here, Entry, ImageArgs, Inpaint, Made,
@@ -313,70 +313,93 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         inpaint: None,
     };
     let env = app_env(&media.app, &media.db);
-    if mask.any() {
-        return edit_masked(media, ctx, call, mask, &all, &env, target.as_ref()).await;
+    let alt = alt_of(&prompt);
+    if let Some(place) = super::image_task::place(media, args, ctx) {
+        let job = json!({
+            "op": "draw",
+            "request": { "prompt": prompt, "width": width, "height": height, "seed": null },
+            "alt": alt,
+            "verb": "Edited",
+        });
+        let spec = super::image_task::spec(job, target.as_ref(), ctx, &call.model);
+        let label = format!("Editing: {}", prompt.chars().take(60).collect::<String>());
+        return super::image_task::start(
+            media,
+            ctx,
+            place,
+            (&label, spec),
+            target,
+            move |run| async move {
+                let (made, size) = make(call, mask, &all, &env, &run.cancel).await?;
+                Ok(super::image_task::Finished::drawn(
+                    made, size, &alt, "Edited",
+                ))
+            },
+        );
     }
-    let made: Made = match route_drawn(&all, &call, random_seed(), &ctx.cancel, &env).await {
-        Ok((drawn, _)) => drawn.made,
-        Err(e) => return failed(format!("Could not edit it: {}", e.message)),
-    };
+    match make(call, mask, &all, &env, &ctx.cancel).await {
+        Ok((made, size)) => deliver(media, ctx, &made, size, &alt, "Edited", target.as_ref()).await,
+        Err(e) => failed(format!("Could not edit it: {e}")),
+    }
+}
+
+/// The edit, held to the mask when it has one; the picture and its size.
+async fn make(
+    call: ImageArgs,
+    mask: MaskRequest,
+    all: &[Entry],
+    env: &super::image::Env,
+    cancel: &haruspex_core::inference::CancellationToken,
+) -> Result<(Made, (u32, u32)), String> {
+    if mask.any() {
+        return edit_masked(call, mask, all, env, cancel).await;
+    }
+    let (width, height) = (call.width, call.height);
+    let made: Made = route_drawn(all, &call, random_seed(), cancel, env)
+        .await
+        .map_err(|e| e.message)?
+        .0
+        .made;
     // The size it came back at, which a backend may round.
     let size = image::ImageReader::new(std::io::Cursor::new(&made.bytes))
         .with_guessed_format()
         .ok()
         .and_then(|r| r.into_dimensions().ok())
         .unwrap_or((width, height));
-    deliver(
-        media,
-        ctx,
-        &made,
-        size,
-        &alt_of(&prompt),
-        "Edited",
-        target.as_ref(),
-    )
-    .await
+    Ok((made, size))
 }
 
 /// An edit held to a mask: only part of the picture changes (`editMasked`).
 async fn edit_masked(
-    media: &HeadlessMedia,
-    ctx: &ToolExecContext,
     call: ImageArgs,
     mask: MaskRequest,
     all: &[Entry],
     env: &super::image::Env,
-    target: Option<&super::SaveTarget>,
-) -> ToolOutput {
+    cancel: &haruspex_core::inference::CancellationToken,
+) -> Result<(Made, (u32, u32)), String> {
     let source = call.edit[0].bytes.clone();
-    let prepared = match tokio::task::spawn_blocking(move || prepare(&source, mask)).await {
-        Ok(Ok(prepared)) => prepared,
-        Ok(Err(e)) => return failed(format!("Could not edit it: {e}")),
-        Err(e) => return failed(format!("Could not edit it: {e}")),
-    };
-    let alt = alt_of(&call.prompt);
+    let prepared = tokio::task::spawn_blocking(move || prepare(&source, mask))
+        .await
+        .map_err(|e| e.to_string())??;
     let call = masked_args(call, mask, &prepared);
-    let mut made: Made = match route_drawn(all, &call, random_seed(), &ctx.cancel, env).await {
-        Ok((drawn, _)) => drawn.made,
-        Err(e) => return failed(format!("Could not edit it: {}", e.message)),
-    };
+    let mut made: Made = route_drawn(all, &call, random_seed(), cancel, env)
+        .await
+        .map_err(|e| e.message)?
+        .0
+        .made;
     let size = (prepared.width, prepared.height);
     let edited = std::mem::take(&mut made.bytes);
-    let finished = tokio::task::spawn_blocking(move || finish(&edited, &prepared))
+    let (bytes, change) = tokio::task::spawn_blocking(move || finish(&edited, &prepared))
         .await
         .map_err(|e| e.to_string())
-        .and_then(|done| done);
-    let (bytes, change) = match finished {
-        Ok(done) => done,
-        Err(e) => return failed(format!("Could not edit it: {e}")),
-    };
+        .and_then(|done| done)?;
     made.bytes = bytes;
     // A model shown a picture that didn't change still tends to describe the
     // change it asked for (#703), so say so when the masked part barely moved.
     if change < UNCHANGED {
         made.notes.push(UNCHANGED_NOTE.to_string());
     }
-    deliver(media, ctx, &made, size, &alt, "Edited", target).await
+    Ok((made, size))
 }
 
 #[cfg(test)]

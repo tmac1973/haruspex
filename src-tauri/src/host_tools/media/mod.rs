@@ -24,6 +24,7 @@
 //! too ([`job_video`]), with what a job adds: keeping a clip on the server
 //! and continuing it.
 
+pub mod background;
 pub mod comfy_graph;
 pub mod image;
 pub mod image_caps;
@@ -32,6 +33,7 @@ pub mod image_edit;
 pub mod image_lemonade;
 pub mod image_local;
 pub mod image_openrouter;
+pub mod image_task;
 pub mod image_upscale;
 pub mod job_images;
 pub mod job_media;

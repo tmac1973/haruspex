@@ -1173,8 +1173,7 @@ async fn make(
         target,
         notes,
     };
-    let background =
-        super::video_task::owner_key(owner).zip(super::video_task::registry(&media.app));
+    let background = super::video_task::place(&media.app, owner);
     let Some((key, tasks)) = background else {
         // Nobody to tell how a background clip ended: wait for it.
         let quiet = |_: VideoUpdate| {};
@@ -1202,7 +1201,7 @@ async fn make(
     let text_notes = clip.notes.clone();
     let (media, on, env, owner) = (media.clone(), on.to_vec(), env.clone(), owner.clone());
     let task = super::video_task::start(&tasks, &key, &label, spec, move |task| async move {
-        let listen = |update: VideoUpdate| task.listen(update);
+        let listen = |update: VideoUpdate| super::video_task::listen(&task, update);
         let run = Run {
             owner: &owner,
             on: &listen,

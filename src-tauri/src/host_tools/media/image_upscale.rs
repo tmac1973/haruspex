@@ -699,37 +699,73 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let upscalers = upscalers_with_keys(&media.db).await;
     let models = entries_with_keys(&media.db).await;
     let env = app_env(&media.app, &media.db);
-    let named = trimmed(args.get("model"));
-    let upscaled = match upscale(&upscalers, &models, named, &source.bytes, &ctx.cancel, &env).await
-    {
-        Ok(upscaled) => upscaled,
-        Err(e) => return failed(format!("Could not upscale it: {e}")),
+    let named = trimmed(args.get("model")).to_string();
+    if let Some(place) = super::image_task::place(media, args, ctx) {
+        let source_hash = match keep_picture(
+            &media.db,
+            &image_dir,
+            &source.bytes,
+            (source.width, source.height),
+            owner_of(ctx),
+        ) {
+            Ok(hash) => hash,
+            Err(e) => return failed(format!("Could not upscale it: {e}")),
+        };
+        let job = json!({
+            "op": "upscale",
+            "sourceHash": source_hash,
+            "width": size.width,
+            "height": size.height,
+            "note": size.note,
+        });
+        let spec = super::image_task::spec(job, target.as_ref(), ctx, &named);
+        return super::image_task::start(
+            media,
+            ctx,
+            place,
+            ("Upscaling a picture", spec),
+            target,
+            move |run| async move {
+                let (bytes, finished, served_by) = make(
+                    &upscalers,
+                    &models,
+                    &named,
+                    source.bytes,
+                    &size,
+                    &run.cancel,
+                    &env,
+                )
+                .await?;
+                Ok(super::image_task::Finished {
+                    op: "upscale",
+                    bytes,
+                    size: finished,
+                    model: None,
+                    seed: None,
+                    served_by,
+                    cost_usd: None,
+                    alt: "upscaled picture".into(),
+                    verb: "Upscaled".into(),
+                    notes: size.note.into_iter().collect(),
+                })
+            },
+        );
+    }
+    let made = make(
+        &upscalers,
+        &models,
+        &named,
+        source.bytes,
+        &size,
+        &ctx.cancel,
+        &env,
+    )
+    .await;
+    let (png, (width, height), served_by) = match made {
+        Ok(made) => made,
+        Err(e) => return failed(e),
     };
-
-    let (width, height) = (size.width, size.height);
-    let source_bytes = source.bytes;
-    let finished = tokio::task::spawn_blocking(move || {
-        haruspex_core::image_ops::upscale::finish_upscale(
-            &upscaled.bytes,
-            &source_bytes,
-            width,
-            height,
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())
-    .and_then(|done| done);
-    let finished = match finished {
-        Ok(finished) => finished,
-        Err(e) => return failed(format!("Could not upscale it: {e}")),
-    };
-    let hash = match keep_picture(
-        &media.db,
-        &image_dir,
-        &finished.png,
-        (finished.width, finished.height),
-        owner_of(ctx),
-    ) {
+    let hash = match keep_picture(&media.db, &image_dir, &png, (width, height), owner_of(ctx)) {
         Ok(hash) => hash,
         Err(_) => return failed("The picture was upscaled but could not be stored."),
     };
@@ -741,11 +777,41 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         None => None,
     };
     ToolOutput::ok(answer(
-        (finished.width, finished.height),
+        (width, height),
         &cache_url("haruspex-img", &hash),
-        &upscaled.served_by,
+        &served_by,
         saved.as_deref(),
         size.note.as_deref(),
+    ))
+}
+
+/// The picture made larger and brought to its finished size, with its
+/// alpha back (`upscaleForTool` and `image_store_upscaled`): the PNG, its
+/// size, and the backend that upscaled it.
+async fn make(
+    upscalers: &[Upscaler],
+    models: &[Entry],
+    named: &str,
+    source: Vec<u8>,
+    size: &Target,
+    cancel: &CancellationToken,
+    env: &Env,
+) -> Result<(Vec<u8>, (u32, u32), String), String> {
+    let upscaled = upscale(upscalers, models, named, &source, cancel, env)
+        .await
+        .map_err(|e| format!("Could not upscale it: {e}"))?;
+    let (width, height) = (size.width, size.height);
+    let finished = tokio::task::spawn_blocking(move || {
+        haruspex_core::image_ops::upscale::finish_upscale(&upscaled.bytes, &source, width, height)
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|done| done)
+    .map_err(|e| format!("Could not upscale it: {e}"))?;
+    Ok((
+        finished.png,
+        (finished.width, finished.height),
+        upscaled.served_by,
     ))
 }
 
