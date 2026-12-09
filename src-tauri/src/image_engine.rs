@@ -22,11 +22,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::sidecar_process::{sidecar_registry, spawn_sidecar, SidecarChild};
+use crate::sidecar_process::{program_command, sidecar_registry, spawn_sidecar, SidecarChild};
 use log::{info, warn, Level};
 use tauri::async_runtime::Mutex;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_shell::ShellExt;
 
 use crate::sidecar_util::{
     base_url, http_client_with_bearer, kill_child, kill_process_on_port, library_path_env,
@@ -475,14 +474,10 @@ impl ImageEngine {
         // the wrong library.
         let (lib_var, lib_path) = library_path_env(vec![libs.to_string_lossy().to_string()]);
 
-        let mut cmd = app
-            .shell()
-            .command(exe.to_string_lossy().to_string())
-            .env(lib_var, lib_path)
-            .current_dir(libs)
-            .args(args);
+        let mut cmd = program_command(exe);
+        cmd.env(lib_var, lib_path).current_dir(libs).args(args);
         if let Some(ids) = vk {
-            cmd = cmd.env("GGML_VK_VISIBLE_DEVICES", ids);
+            cmd.env("GGML_VK_VISIBLE_DEVICES", ids);
         }
 
         let (rx, child) = spawn_sidecar(cmd, "sd-server", sidecar_registry(app))
@@ -536,7 +531,7 @@ impl ImageEngine {
 
 /// Where the bundled `sd-server` binary is on disk.
 ///
-/// `ShellExt::sidecar` builds a command but does not expose the path, and this
+/// `sidecar_command` builds a command for the staged copy only, and this
 /// engine needs the path itself in order to copy the binary next to its
 /// libraries.
 ///

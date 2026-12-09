@@ -6,9 +6,9 @@
 //! `plan/archive/integrations-expansion/phase-01-bundled-runtimes.md`. `uv` provisions
 //! its own CPython on demand, so Python itself is not bundled.
 //!
-//! **Why paths rather than `app.shell().sidecar(...)`.** `lint.rs` runs ruff
-//! through the Tauri shell plugin because all it wants is the output. MCP needs
-//! a long-lived child whose stdin/stdout *are* the protocol transport, spawned
+//! **Why paths rather than `sidecar_process::sidecar_command`.** That builds a
+//! piped command for a sidecar we spawn and read ourselves. MCP needs a
+//! long-lived child whose stdin/stdout *are* the protocol transport, spawned
 //! by rmcp from a `tokio::process::Command`, so this module hands back real
 //! filesystem paths instead.
 //!

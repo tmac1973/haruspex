@@ -1,4 +1,6 @@
-use crate::sidecar_process::{sidecar_registry, spawn_sidecar, SidecarChild};
+use crate::sidecar_process::{
+    sidecar_command, sidecar_registry, spawn_sidecar, SidecarChild, SidecarEvent,
+};
 use log::{error, info, warn};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -6,7 +8,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-use tauri_plugin_shell::ShellExt;
 use tokio::sync::Mutex;
 
 use crate::sidecar_util::{
@@ -622,45 +623,31 @@ impl LlamaServer {
     fn spawn_llama(
         app: &AppHandle,
         args: &[String],
-    ) -> Result<
-        (
-            tauri::async_runtime::Receiver<tauri_plugin_shell::process::CommandEvent>,
-            SidecarChild,
-        ),
-        String,
-    > {
-        let cmd = app
-            .shell()
-            .sidecar("haruspex-llama-server")
-            .map_err(|e| format!("Failed to create sidecar command: {}", e))?
-            .args(args)
-            .env(API_KEY_ENV, api_key());
-        spawn_sidecar(
-            sidecar_util::with_library_paths(cmd, app),
-            "llama-server",
-            sidecar_registry(app),
-        )
+    ) -> Result<(tokio::sync::mpsc::Receiver<SidecarEvent>, SidecarChild), String> {
+        let mut cmd = sidecar_command("haruspex-llama-server")
+            .map_err(|e| format!("Failed to create sidecar command: {}", e))?;
+        cmd.args(args).env(API_KEY_ENV, api_key());
+        sidecar_util::with_library_paths(&mut cmd, app);
+        spawn_sidecar(cmd, "llama-server", sidecar_registry(app))
     }
 
     fn spawn_output_reader(
         inner: Arc<Mutex<ServerInner>>,
         app: AppHandle,
         model_path: String,
-        mut rx: tauri::async_runtime::Receiver<tauri_plugin_shell::process::CommandEvent>,
+        mut rx: tokio::sync::mpsc::Receiver<SidecarEvent>,
         generation: u64,
     ) {
         tauri::async_runtime::spawn(async move {
-            use tauri_plugin_shell::process::CommandEvent;
-
             while let Some(event) = rx.recv().await {
                 match event {
-                    CommandEvent::Stdout(line) => {
+                    SidecarEvent::Stdout(line) => {
                         let line_str = String::from_utf8_lossy(&line).to_string();
                         info!("llama-server: {}", line_str);
                         let mut state = inner.lock().await;
                         push_log(&mut state.log_buffer, &line_str);
                     }
-                    CommandEvent::Stderr(line) => {
+                    SidecarEvent::Stderr(line) => {
                         let line_str = String::from_utf8_lossy(&line).to_string();
                         log::log!(
                             log_classifier::stderr_level(&line_str),
@@ -671,26 +658,25 @@ impl LlamaServer {
                         push_log(&mut state.log_buffer, &format!("[stderr] {}", line_str));
                         state.note_stderr_signal(&line_str);
                     }
-                    CommandEvent::Terminated(payload) => {
+                    SidecarEvent::Terminated { code, signal } => {
                         Self::handle_termination(
                             &inner,
                             &app,
                             &model_path,
                             generation,
-                            payload.code,
-                            payload.signal,
+                            code,
+                            signal,
                         )
                         .await;
                         // The process is gone; this reader's rx is spent. Any
                         // recovery path has already spawned a fresh reader.
                         return;
                     }
-                    CommandEvent::Error(err) => {
+                    SidecarEvent::Error(err) => {
                         error!("llama-server error: {}", err);
                         let mut state = inner.lock().await;
                         push_log(&mut state.log_buffer, &format!("[error] {}", err));
                     }
-                    _ => {}
                 }
             }
         });

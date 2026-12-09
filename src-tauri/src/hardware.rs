@@ -390,25 +390,20 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 async fn run_vulkan_probe(app: &tauri::AppHandle) -> Option<Vec<VulkanDevice>> {
-    use tauri_plugin_shell::process::CommandEvent;
-    use tauri_plugin_shell::ShellExt;
-    let cmd = app
-        .shell()
-        .sidecar("haruspex-llama-server")
-        .ok()?
-        .args(["--verbose", "--list-devices"]);
-    let (mut rx, child) = crate::sidecar_util::with_library_paths(cmd, app)
-        .spawn()
-        .ok()?;
+    use crate::sidecar_process::{sidecar_command, spawn_sidecar, SidecarEvent};
+    let mut cmd = sidecar_command("haruspex-llama-server").ok()?;
+    cmd.args(["--verbose", "--list-devices"]);
+    crate::sidecar_util::with_library_paths(&mut cmd, app);
+    let (mut rx, child) = spawn_sidecar(cmd, "llama-server-probe", None).ok()?;
     let read = async {
         let mut text = String::new();
         while let Some(event) = rx.recv().await {
             match event {
-                CommandEvent::Stdout(line) | CommandEvent::Stderr(line) => {
+                SidecarEvent::Stdout(line) | SidecarEvent::Stderr(line) => {
                     text.push_str(&String::from_utf8_lossy(&line));
                     text.push('\n');
                 }
-                CommandEvent::Terminated(_) => break,
+                SidecarEvent::Terminated { .. } => break,
                 _ => {}
             }
         }
