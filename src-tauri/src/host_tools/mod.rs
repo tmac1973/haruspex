@@ -79,13 +79,13 @@ impl TauriHostToolBridge {
     /// Also build documents, spreadsheets and decks when no window is open
     /// (see [`office`]).
     pub fn with_office(mut self, app: tauri::AppHandle) -> Self {
-        self.office = Some(office::HeadlessOffice::new(app));
+        self.office = Some(office::HeadlessOffice::new(office::office_host(&app)));
         self
     }
 
     /// Also run `check_3d` when no window is open (see [`check3d`]).
     pub fn with_check3d(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
-        self.check3d = Some(Arc::new(check3d::HeadlessCheck3d::new(app, db)));
+        self.check3d = Some(Arc::new(check3d::headless(app, db)));
         self
     }
 

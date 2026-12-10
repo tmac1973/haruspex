@@ -2,8 +2,9 @@
 // Build static/helpers/office-builder.mjs: the office writers' builders
 // (src/lib/office/nodeEntry.ts) as one ES module for the bundled Node, which
 // core runs to make a document, spreadsheet or deck when no window is open
-// (src-tauri/src/host_tools/office.rs). `@tauri-apps/api/core` becomes the
-// builder's line to Rust (src/lib/office/nodeHost.ts).
+// (src-tauri/crates/haruspex-services/src/host_tools/office.rs).
+// `@tauri-apps/api/core` becomes the builder's line to Rust
+// (src/lib/office/nodeHost.ts).
 // Skipped when the output is newer than every source it can include.
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';

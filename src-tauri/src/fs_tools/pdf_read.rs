@@ -1,6 +1,4 @@
-//! `haruspex_services::fs_tools::pdf_read`, with its Tauri commands.
-
-pub use haruspex_services::fs_tools::pdf_read::*;
+//! The Tauri commands of `haruspex_services::fs_tools::pdf_read`.
 
 #[tauri::command]
 pub async fn fs_read_pdf(workdir: String, rel_path: String) -> Result<String, String> {

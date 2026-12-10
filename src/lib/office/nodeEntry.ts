@@ -1,7 +1,8 @@
 /**
  * The office builder core runs in the bundled Node when no window is open
- * (`src-tauri/src/host_tools/office.rs`). It reads one request, builds the
- * file as the window would (`build.ts`), sends it back and exits. Bundled to
+ * (`src-tauri/crates/haruspex-services/src/host_tools/office.rs`). It reads
+ * one request, builds the file as the window would (`build.ts`), sends it
+ * back and exits. Bundled to
  * `static/helpers/office-builder.mjs` by `scripts/build-office-builder.mjs`.
  */
 import { buildOffice, type OfficeRequest } from '#lib/office/build.ts';
