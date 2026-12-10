@@ -19,6 +19,7 @@
 
 pub mod fetch;
 pub mod license;
+pub mod store;
 
 use crate::blob_cache;
 use crate::db::{Database, ImageRow};

@@ -1,7 +1,7 @@
 # Do the model downloads still exist upstream, at the size and sha256 the
 # app declares? Two suites: the LLM catalog in haruspex-core with the image
-# and upscaler downloads the bundled engine and Lemonade share in
-# haruspex-services, and the ComfyUI and whisper downloads in the app crate.
+# downloads (bundled engine, Lemonade, ComfyUI) and the upscaler in
+# haruspex-services, and the whisper downloads in the app crate.
 #
 # Every URL names a Hugging Face commit, so a re-upload under the same name
 # no longer breaks a shipped release (#1649, #1654). A failure here means a
@@ -41,7 +41,7 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Check the LLM catalog and the bundled engine's image downloads
+      - name: Check the LLM catalog and the image downloads
         id: core
         continue-on-error: true
         shell: bash
@@ -77,7 +77,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/ci-placeholder-sidecars.sh
 
-      - name: Check ComfyUI image and whisper downloads
+      - name: Check the whisper downloads
         if: ${{ !cancelled() }}
         id: app
         continue-on-error: true
@@ -116,8 +116,8 @@ jobs:
           {
             echo "The nightly registry check failed on $(date -u +%F): $RUN_URL"
             echo
-            [ "$CORE" = failure ] && section 'LLM catalog and bundled image engine (haruspex-core, haruspex-services)' core.log
-            [ "$APP" = failure ] && section 'ComfyUI image and whisper downloads (app crate)' app.log
+            [ "$CORE" = failure ] && section 'LLM catalog and image downloads (haruspex-core, haruspex-services)' core.log
+            [ "$APP" = failure ] && section 'Whisper downloads (app crate)' app.log
             echo 'Run them locally from `src-tauri/` with `cargo test -p haruspex-core -p haruspex-services --lib -- --ignored registry_urls` and `cargo test -p haruspex --lib -- --ignored registry_urls`.'
           } > body.md
           number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \

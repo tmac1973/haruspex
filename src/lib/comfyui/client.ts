@@ -1,7 +1,7 @@
 /**
  * The ComfyUI HTTP and WebSocket surface.
  *
- * In the app every call goes through Rust (`src-tauri/src/comfy.rs`). A
+ * In the app every call goes through Rust (`src-tauri/crates/haruspex-services/src/comfy.rs`). A
  * request from the webview carries an `Origin`, which ComfyUI's origin check
  * rejects on loopback and a remote server answers without CORS headers — so a
  * stock ComfyUI failed with "Load failed" unless it was started with
