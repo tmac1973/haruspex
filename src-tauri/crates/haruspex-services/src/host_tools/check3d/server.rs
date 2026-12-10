@@ -32,28 +32,28 @@ use crate::sync_util::LockExt;
 
 /// What the window's tool says when the session only reads
 /// (`READ_ONLY_REFUSAL` in `src/lib/agent/tools/_codeTabProfile.ts`).
-pub(crate) const READ_ONLY_REFUSAL: &str = "This session is read-only: it shares its folder with another session, so it can't write or edit files. Describe the change instead; the user can fork the session into its own worktree to make it.";
+pub const READ_ONLY_REFUSAL: &str = "This session is read-only: it shares its folder with another session, so it can't write or edit files. Describe the change instead; the user can fork the session into its own worktree to make it.";
 
 /// The header that carries the call's token.
-pub(crate) const TOKEN_HEADER: &str = "x-hx-token";
+pub const TOKEN_HEADER: &str = "x-hx-token";
 
 /// The scripts the page and its frames load, by name.
-pub(crate) const HELPER_SCRIPTS: &[&str] = &["three-kit.js", "check3d-runner.js"];
+pub const HELPER_SCRIPTS: &[&str] = &["three-kit.js", "check3d-runner.js"];
 
 /// Room for a GLB with its textures, or a frame with its sources inlined.
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// The app's built frontend scripts (`static/helpers/`).
-pub(crate) trait HelperAssets: Send + Sync {
+pub trait HelperAssets: Send + Sync {
     /// The bytes of `name` (one of [`HELPER_SCRIPTS`]), if the app has it.
     fn get(&self, name: &str) -> Option<Vec<u8>>;
 }
 
 /// Gets each stage of the call, as the page reports it.
-pub(crate) type ProgressSink = Arc<dyn Fn(&str) + Send + Sync>;
+pub type ProgressSink = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// What one call's server may do.
-pub(crate) struct ServerConfig {
+pub struct ServerConfig {
     /// The turn's working folder; `None` refuses every read and write.
     pub workdir: Option<PathBuf>,
     /// The session only reads: every write is refused.
@@ -70,14 +70,14 @@ struct Shared {
 }
 
 /// One running server. Dropping it stops the server and forgets its frames.
-pub(crate) struct Check3dServer {
+pub struct Check3dServer {
     shared: Arc<Shared>,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Check3dServer {
     /// Bind `127.0.0.1:0` and serve.
-    pub(crate) async fn start(config: ServerConfig) -> Result<Self, String> {
+    pub async fn start(config: ServerConfig) -> Result<Self, String> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .map_err(|e| format!("could not open the 3D page's server: {e}"))?;
@@ -99,23 +99,23 @@ impl Check3dServer {
     }
 
     /// The page to open, with the token in its URL.
-    pub(crate) fn page_url(&self) -> String {
+    pub fn page_url(&self) -> String {
         format!("{}/check3d?t={}", self.shared.origin, self.shared.token)
     }
 
     /// Forget the frames registered so far: a page that makes many calls
     /// (the models judge) would otherwise keep every build module it ran.
-    pub(crate) fn clear_frames(&self) {
+    pub fn clear_frames(&self) {
         self.shared.frames.lock_or_recover().clear();
     }
 
     #[cfg(test)]
-    pub(crate) fn origin(&self) -> &str {
+    pub fn origin(&self) -> &str {
         &self.shared.origin
     }
 
     #[cfg(test)]
-    pub(crate) fn token(&self) -> &str {
+    pub fn token(&self) -> &str {
         &self.shared.token
     }
 }
@@ -230,7 +230,7 @@ async fn helper(State(shared): State<Arc<Shared>>, Path(name): Path<String>) -> 
 /// The window's frames get `artifact_csp` (`artifact_frame.rs`); this is that
 /// policy with this origin's kit in place of the app's origins, and with no
 /// `https:` sources, since a build module loads nothing from the web.
-pub(crate) fn frame_csp(origin: &str) -> String {
+pub fn frame_csp(origin: &str) -> String {
     format!(
         "default-src 'none'; \
          script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: data: \

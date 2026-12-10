@@ -77,7 +77,7 @@ impl Drop for Session {
 }
 
 /// [`ModelJudge`] in a headless browser, for one run's working folder.
-pub(crate) struct HeadlessModelJudge {
+pub struct HeadlessModelJudge {
     workdir: PathBuf,
     cancel: CancellationToken,
     runner: Box<dyn PageRunner>,
@@ -87,7 +87,7 @@ pub(crate) struct HeadlessModelJudge {
 }
 
 impl HeadlessModelJudge {
-    pub(crate) fn new(
+    pub fn new(
         workdir: PathBuf,
         cancel: CancellationToken,
         runner: Box<dyn PageRunner>,
@@ -377,7 +377,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn check3d_judge_live_judges_a_box() {
-        let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../static/helpers");
+        let static_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../static/helpers");
         for name in super::super::server::HELPER_SCRIPTS {
             assert!(
                 static_dir.join(name).exists(),

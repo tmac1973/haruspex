@@ -11,12 +11,12 @@ use crate::proxy::browser::cdp::CdpTab;
 use crate::proxy::browser::process::BrowserProcess;
 use crate::proxy::browser::DetectedBrowser;
 
-pub(crate) struct ChromeRunner {
+pub struct ChromeRunner {
     browser: DetectedBrowser,
 }
 
 impl ChromeRunner {
-    pub(crate) fn new(browser: DetectedBrowser) -> Self {
+    pub fn new(browser: DetectedBrowser) -> Self {
         Self { browser }
     }
 }
