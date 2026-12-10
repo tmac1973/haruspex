@@ -28,7 +28,7 @@ const BASE64_BINARY: &str = "http://docs.oasis-open.org/wss/2004/01/oasis-200401
 
 /// A WS-Security UsernameToken, its password sent only as a digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct UsernameToken {
+pub struct UsernameToken {
     pub username: String,
     /// Base64 of SHA-1(nonce + created + password).
     pub digest: String,
@@ -74,7 +74,7 @@ impl UsernameToken {
 
 /// WS-Security's PasswordDigest: Base64(SHA-1(nonce + created + password)),
 /// over the nonce's raw bytes.
-pub(crate) fn password_digest(nonce: &[u8], created: &str, password: &str) -> String {
+pub fn password_digest(nonce: &[u8], created: &str, password: &str) -> String {
     use sha1::{Digest, Sha1};
     let mut h = Sha1::new();
     h.update(nonce);
@@ -85,7 +85,7 @@ pub(crate) fn password_digest(nonce: &[u8], created: &str, password: &str) -> St
 
 /// A SOAP 1.2 envelope around `body` (elements using the `tds`, `trt`,
 /// `tptz` and `tt` prefixes), signed with `token` when there is one.
-pub(crate) fn envelope(body: &str, token: Option<&UsernameToken>) -> String {
+pub fn envelope(body: &str, token: Option<&UsernameToken>) -> String {
     let header = token.map(UsernameToken::header).unwrap_or_default();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?><s:Envelope {NAMESPACES}>{header}<s:Body>{body}</s:Body></s:Envelope>"#
@@ -93,12 +93,12 @@ pub(crate) fn envelope(body: &str, token: Option<&UsernameToken>) -> String {
 }
 
 /// Escape text for element content or an attribute value.
-pub(crate) use crate::text_util::escape_xml as escape;
+pub use crate::text_util::escape_xml as escape;
 
 /// An `Authorization: Digest …` value answering `challenge` (a
 /// `WWW-Authenticate` header), or `None` when it isn't a digest challenge
 /// this understands. `uri` is the request's path and query.
-pub(crate) fn digest_authorization(
+pub fn digest_authorization(
     challenge: &str,
     method: &str,
     uri: &str,
@@ -200,7 +200,7 @@ fn auth_params(s: &str) -> Vec<(String, String)> {
 
 /// One element of a parsed response, named by its local name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Element {
+pub struct Element {
     pub name: String,
     pub attrs: Vec<(String, String)>,
     pub children: Vec<Element>,
@@ -248,7 +248,7 @@ impl Element {
 }
 
 /// Parse a document into its root element.
-pub(crate) fn parse(xml: &str) -> Result<Element, String> {
+pub fn parse(xml: &str) -> Result<Element, String> {
     let mut reader = Reader::from_str(xml);
     let mut stack: Vec<Element> = Vec::new();
     let mut root = None;
@@ -324,7 +324,7 @@ fn local_name(raw: impl AsRef<[u8]>) -> String {
 }
 
 /// The reason in a SOAP fault, when `root` is one.
-pub(crate) fn fault(root: &Element) -> Option<String> {
+pub fn fault(root: &Element) -> Option<String> {
     let fault = root.find("Fault")?;
     let reason = fault
         .find("Reason")
@@ -349,7 +349,7 @@ pub(crate) fn fault(root: &Element) -> Option<String> {
 }
 
 /// The body's first element, the response itself.
-pub(crate) fn body(root: &Element) -> Option<&Element> {
+pub fn body(root: &Element) -> Option<&Element> {
     root.find("Body").and_then(|b| b.children.first())
 }
 

@@ -29,7 +29,7 @@ const NO_OVERLAP_VIEWS: f32 = 1.0;
 const HOLD_MS: i64 = 5 * 60 * 1000;
 
 /// Measure the camera's pan. Takes about a minute on a D1.
-pub(crate) async fn calibrate(cfg: &CameraConfig, ffmpeg: &str) -> Result<PtzCalibration, String> {
+pub async fn calibrate(cfg: &CameraConfig, ffmpeg: &str) -> Result<PtzCalibration, String> {
     let Route::Onvif(endpoint) = route(cfg)? else {
         return Err("Only a network camera with ONVIF pan/tilt is calibrated.".into());
     };
@@ -156,7 +156,7 @@ async fn walk(
 
 /// How far one pulse moves the picture, in pictures `size` pixels across:
 /// the middle of the shifts that lined up well.
-pub(crate) fn per_pulse(shifts: &[(i32, f64)], size: usize) -> f32 {
+pub fn per_pulse(shifts: &[(i32, f64)], size: usize) -> f32 {
     let mut good: Vec<f32> = shifts
         .iter()
         .filter(|(s, r)| *s > 0 && *r >= TRUSTED)

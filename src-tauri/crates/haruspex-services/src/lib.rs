@@ -11,9 +11,11 @@ pub use haruspex_core::{
 pub mod ace;
 pub mod audio_cache;
 pub mod blob_cache;
+pub mod camera;
 pub mod comfy;
 pub mod comfy_models;
 pub mod command_scope;
+pub mod dav;
 pub mod email;
 pub mod env_util;
 pub mod fs_tools;

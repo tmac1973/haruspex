@@ -1,7 +1,6 @@
 use crate::sync_util::LockExt;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat as CpalSampleFormat};
-pub use haruspex_services::wav::{wav_data_start, wav_fix_sizes};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use log::{error, info, warn};
 use std::io::Cursor;
@@ -369,8 +368,6 @@ pub(crate) fn encode_wav(samples: &[f32], sample_rate: u32) -> Result<Vec<u8>, S
     Ok(cursor.into_inner())
 }
 
-pub(crate) use haruspex_services::wav::wav_from_pcm16;
-
 // Tauri commands
 
 #[tauri::command]
@@ -439,7 +436,10 @@ mod tests {
         // The hand-written header is what hound writes for the same samples.
         let samples = [0.0f32, 0.5, -0.5, 0.25];
         let from_hound = encode_wav(&samples, 24_000).unwrap();
-        assert_eq!(wav_from_pcm16(&from_hound[44..], 24_000), from_hound);
+        assert_eq!(
+            haruspex_services::wav::wav_from_pcm16(&from_hound[44..], 24_000),
+            from_hound
+        );
     }
 
     #[test]

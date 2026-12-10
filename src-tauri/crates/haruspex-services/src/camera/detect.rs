@@ -16,7 +16,7 @@ use super::MotionSensitivity;
 
 /// Picture changes are ignored for this long after the camera stops turning,
 /// while the scene filter catches up with the new view.
-pub(crate) const AFTER_TURN_MS: i64 = 4_000;
+pub const AFTER_TURN_MS: i64 = 4_000;
 
 /// Until when (epoch ms) each camera's picture changes are ignored, by id.
 static HELD: LazyLock<Mutex<HashMap<String, i64>>> = LazyLock::new(Default::default);
@@ -27,12 +27,12 @@ fn held() -> std::sync::MutexGuard<'static, HashMap<String, i64>> {
 
 /// Ignore the camera's picture changes until `until` (epoch ms), replacing any
 /// earlier hold.
-pub(crate) fn hold_motion(camera_id: &str, until: i64) {
+pub fn hold_motion(camera_id: &str, until: i64) {
     held().insert(camera_id.to_string(), until);
 }
 
 /// Whether the camera's picture changes are being ignored at `now`.
-pub(crate) fn motion_held(camera_id: &str, now: i64) -> bool {
+pub fn motion_held(camera_id: &str, now: i64) -> bool {
     let mut map = held();
     match map.get(camera_id) {
         Some(&until) if now < until => true,
@@ -46,12 +46,12 @@ pub(crate) fn motion_held(camera_id: &str, now: i64) -> bool {
 
 /// How much sound each level line covers: the watcher resamples to 16 kHz and
 /// cuts it into frames of 1600 samples.
-pub(crate) const LEVEL_FRAME_MS: u32 = 100;
+pub const LEVEL_FRAME_MS: u32 = 100;
 /// Samples per level frame, at 16 kHz.
-pub(crate) const LEVEL_FRAME_SAMPLES: u32 = 1600;
+pub const LEVEL_FRAME_SAMPLES: u32 = 1600;
 
 /// The scene-change score a frame must pass to count as motion.
-pub(crate) fn scene_threshold(s: MotionSensitivity) -> f64 {
+pub fn scene_threshold(s: MotionSensitivity) -> f64 {
     match s {
         MotionSensitivity::Low => 0.08,
         MotionSensitivity::Medium => 0.04,
@@ -61,7 +61,7 @@ pub(crate) fn scene_threshold(s: MotionSensitivity) -> f64 {
 
 /// One line of ffmpeg's metadata output that matters.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Reading {
+pub enum Reading {
     /// A frame that changed enough, with its scene score.
     Scene(f64),
     /// One level frame's loudness, RMS in dBFS; silence is -120.
@@ -70,7 +70,7 @@ pub(crate) enum Reading {
 
 /// The reading on `line`, if it is one; the frame headers between them are
 /// skipped.
-pub(crate) fn parse_line(line: &str) -> Option<Reading> {
+pub fn parse_line(line: &str) -> Option<Reading> {
     let (key, value) = line.trim().split_once('=')?;
     let number = || {
         let v: f64 = value.trim().parse().ok()?;
@@ -86,7 +86,7 @@ pub(crate) fn parse_line(line: &str) -> Option<Reading> {
 
 /// What set an event off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Trigger {
+pub enum Trigger {
     Motion,
     Sound,
     Both,
@@ -104,7 +104,7 @@ impl Trigger {
 
 /// How long things take, in ms. Tests shorten them.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Timings {
+pub struct Timings {
     /// An event closes after this long with no trigger.
     pub quiet_ms: i64,
     /// An event closes at this length however busy it is.
@@ -128,7 +128,7 @@ impl Default for Timings {
 
 /// An event that has closed. Times are epoch ms.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Closed {
+pub struct Closed {
     pub started_at: i64,
     pub ended_at: i64,
     pub trigger: Trigger,
@@ -136,7 +136,7 @@ pub(crate) struct Closed {
 
 /// What a reading or a tick did.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Step {
+pub enum Step {
     Nothing,
     /// An event opened at this time (epoch ms).
     Opened(i64),
@@ -154,7 +154,7 @@ struct Open {
 /// The trigger state machine for one camera. Every call takes the time now
 /// (epoch ms), so tests can drive it with made-up times.
 #[derive(Debug)]
-pub(crate) struct Detector {
+pub struct Detector {
     timings: Timings,
     threshold_db: f64,
     /// Level frames over the threshold in a row.

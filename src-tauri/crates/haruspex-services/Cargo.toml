@@ -20,6 +20,14 @@ rust_xlsxwriter = "0.104"
 unicode-normalization = "0.1"
 zip = "9.0"
 chrono = "0.4.45"
+chrono-tz = "0.10.4"
+# ONVIF cameras: WS-Security's password digest is SHA-1, and discovery sends
+# its multicast probe out of each network interface in turn.
+sha1 = "0.11.0"
+if-addrs = "0.15.0"
+socket2 = "0.6.5"
+ical = "0.11.0"
+rrule = "0.14.0"
 futures-util = "0.3.32"
 image = "0.25"
 ipnet = "2.11"
@@ -54,6 +62,12 @@ serde_json = "1.0"
 # below.
 keyring-core = "1"
 tokio = { version = "1.50.0", features = ["time", "rt", "sync", "macros", "process", "io-util", "net", "fs"] }
+
+# Lists USB webcams for Settings → Cameras (`camera::usb`): VIDIOC_QUERYCAP
+# tells a capture node from a webcam's metadata node; its controls aim a UVC
+# pan/tilt webcam (`camera::uvc`).
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l = "0.14"
 
 # Secret Service (GNOME Keyring, KWallet) over zbus; crypto-rust keeps OpenSSL
 # out.

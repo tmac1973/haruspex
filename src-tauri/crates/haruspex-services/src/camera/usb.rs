@@ -147,7 +147,7 @@ const SNAPSHOT_MIN_FPS: f32 = 15.0;
 
 /// The picture a snapshot asks a webcam for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SnapshotMode {
+pub struct SnapshotMode {
     pub width: u32,
     pub height: u32,
     /// MJPEG rather than the webcam's raw picture.
@@ -160,7 +160,7 @@ pub(crate) struct SnapshotMode {
 /// BRIO and a Microsoft LifeCam Studio among them). `tool` is ffmpeg or
 /// ffprobe, which lists a Windows webcam's options; Linux asks the device.
 #[cfg(target_os = "linux")]
-pub(crate) async fn snapshot_mode(_tool: &str, device: &str) -> Option<SnapshotMode> {
+pub async fn snapshot_mode(_tool: &str, device: &str) -> Option<SnapshotMode> {
     use v4l::framesize::FrameSizeEnum;
     use v4l::video::Capture;
     let device = v4l::Device::with_path(device).ok()?;
@@ -186,7 +186,7 @@ pub(crate) async fn snapshot_mode(_tool: &str, device: &str) -> Option<SnapshotM
 }
 
 #[cfg(windows)]
-pub(crate) async fn snapshot_mode(tool: &str, device: &str) -> Option<SnapshotMode> {
+pub async fn snapshot_mode(tool: &str, device: &str) -> Option<SnapshotMode> {
     let video = format!("video={device}");
     let text = ffmpeg_listing(
         tool,
@@ -197,7 +197,7 @@ pub(crate) async fn snapshot_mode(tool: &str, device: &str) -> Option<SnapshotMo
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-pub(crate) async fn snapshot_mode(_tool: &str, _device: &str) -> Option<SnapshotMode> {
+pub async fn snapshot_mode(_tool: &str, _device: &str) -> Option<SnapshotMode> {
     None
 }
 
@@ -205,7 +205,7 @@ pub(crate) async fn snapshot_mode(_tool: &str, _device: &str) -> Option<Snapshot
 /// it is MJPEG.
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct DshowOption {
+pub struct DshowOption {
     pub width: u32,
     pub height: u32,
     pub max_fps: f32,
@@ -216,7 +216,7 @@ pub(crate) struct DshowOption {
 /// `vcodec=mjpeg  min s=1920x1080 fps=5 max s=1920x1080 fps=30` or
 /// `pixel_format=yuyv422  min s=640x480 fps=7.5 max s=640x480 fps=30`.
 #[cfg(any(windows, test))]
-pub(crate) fn parse_dshow_options(text: &str) -> Vec<DshowOption> {
+pub fn parse_dshow_options(text: &str) -> Vec<DshowOption> {
     text.lines()
         .filter_map(|line| {
             let mjpeg = line.contains("vcodec=mjpeg");
@@ -240,7 +240,7 @@ pub(crate) fn parse_dshow_options(text: &str) -> Vec<DshowOption> {
 /// The widest MJPEG option up to 1920 across that runs at 15 fps or more,
 /// else the widest such raw one.
 #[cfg(any(windows, test))]
-pub(crate) fn pick_dshow_mode(options: &[DshowOption]) -> Option<SnapshotMode> {
+pub fn pick_dshow_mode(options: &[DshowOption]) -> Option<SnapshotMode> {
     let widest = |mjpeg: bool| {
         let sizes: Vec<(u32, u32)> = options
             .iter()
@@ -258,13 +258,13 @@ pub(crate) fn pick_dshow_mode(options: &[DshowOption]) -> Option<SnapshotMode> {
 
 /// The widest of `sizes` no wider than `max`, the taller on a tie.
 #[cfg(any(target_os = "linux", windows, test))]
-pub(crate) fn widest_up_to(sizes: &[(u32, u32)], max: u32) -> Option<(u32, u32)> {
+pub fn widest_up_to(sizes: &[(u32, u32)], max: u32) -> Option<(u32, u32)> {
     sizes.iter().copied().filter(|(w, _)| *w <= max).max()
 }
 
 /// `ffmpeg -sources pulse`: one source per line as `id [description] (note)`,
 /// the default starred. Monitors of outputs are not microphones.
-pub(crate) fn parse_pulse_sources(text: &str) -> Vec<(String, String)> {
+pub fn parse_pulse_sources(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|line| {
             let line = line.trim().trim_start_matches('*').trim();
@@ -281,7 +281,7 @@ pub(crate) fn parse_pulse_sources(text: &str) -> Vec<(String, String)> {
 /// ffmpeg's `[AVFoundation indev @ …] [0] FaceTime HD Camera` lines, under
 /// a video and an audio heading. A video device is given by name, a mic by
 /// index. Screen captures are not cameras.
-pub(crate) fn parse_avfoundation(text: &str) -> (Named, Named) {
+pub fn parse_avfoundation(text: &str) -> (Named, Named) {
     let (mut video, mut audio) = (Vec::new(), Vec::new());
     let mut in_audio = None;
     for line in text.lines() {
@@ -315,7 +315,7 @@ pub(crate) fn parse_avfoundation(text: &str) -> (Named, Named) {
 /// ffmpeg's DirectShow listing: `"Name" (video)` / `"Name" (audio)` in newer
 /// builds, quoted names under a "DirectShow video/audio devices" heading in
 /// older ones. Alternative names are skipped.
-pub(crate) fn parse_dshow(text: &str) -> (Named, Named) {
+pub fn parse_dshow(text: &str) -> (Named, Named) {
     let (mut video, mut audio) = (Vec::new(), Vec::new());
     let mut section = None;
     for line in text.lines() {
@@ -386,7 +386,7 @@ fn words(name: &str) -> Vec<String> {
 }
 
 /// The microphone whose name shares a telling word with the webcam's.
-pub(crate) fn matching_mic(video_name: &str, audio: &[(String, String)]) -> Option<String> {
+pub fn matching_mic(video_name: &str, audio: &[(String, String)]) -> Option<String> {
     let wanted = words(video_name);
     audio
         .iter()

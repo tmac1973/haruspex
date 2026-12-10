@@ -19,6 +19,7 @@ use super::{shared, ActiveHours, CameraConfig, CameraSource, Credentials};
 use crate::db::{Database, NewCameraEvent};
 use crate::sync_util::LockExt;
 use crate::video::binaries::{resolve_tool, BinaryOverrides, Tool};
+use crate::video::transcribe::Transcriber;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -41,7 +42,7 @@ const CHECK_EVERY: Duration = Duration::from_millis(500);
 /// The thumbnail is taken this long into an event.
 const THUMB_AFTER_MS: i64 = 1_000;
 /// The widest an event's thumbnail is kept.
-pub(crate) const THUMB_WIDTH: u32 = 640;
+pub const THUMB_WIDTH: u32 = 640;
 /// How much sound from before an event opened is kept with it, at least: the
 /// start of what set it off. Sound is kept in segments, so up to one more.
 const PRE_ROLL: Duration = Duration::from_secs(3);
@@ -52,7 +53,7 @@ const STDERR_TAIL: usize = 4096;
 
 /// Where a watcher reads from.
 #[derive(Clone)]
-pub(crate) enum Input {
+pub enum Input {
     /// A network camera: `watch_args` is the input the watcher reads and
     /// `record_args` is the one an event is recorded from, keeping any
     /// credentialed `0o600` ffconcat files alive in `_files`.
@@ -183,7 +184,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 /// The watcher's ffmpeg options: scene scores and sound levels to stdout as
 /// metadata lines, the sound as segments into `dir` and, for a webcam, the
 /// latest picture there too.
-pub(crate) fn watch_args(input: &Input, audio: bool, scene: f64, dir: &Path) -> Vec<String> {
+pub fn watch_args(input: &Input, audio: bool, scene: f64, dir: &Path) -> Vec<String> {
     let (mut args, v, a) = input.args();
     args.splice(0..0, strings(&["-nostdin", "-y"]));
     let shared = input.shared();
@@ -239,7 +240,7 @@ pub(crate) fn watch_args(input: &Input, audio: bool, scene: f64, dir: &Path) -> 
 
 /// The event picture's ffmpeg options: one full picture a second in, to
 /// `jpg`. The sound comes from the watcher's own segments.
-pub(crate) fn record_args(input: Vec<String>, jpg: &Path) -> Vec<String> {
+pub fn record_args(input: Vec<String>, jpg: &Path) -> Vec<String> {
     // No -nostdin: `q` on stdin is how it is stopped.
     let mut args = strings(&["-y"]);
     args.extend(input);
@@ -260,7 +261,7 @@ pub(crate) fn record_args(input: Vec<String>, jpg: &Path) -> Vec<String> {
 }
 
 /// An event that has closed, with what was recorded of it.
-pub(crate) struct ClosedEvent {
+pub struct ClosedEvent {
     pub camera_id: String,
     pub closed: Closed,
     /// 16 kHz mono WAV, when there was sound to record.
@@ -270,7 +271,7 @@ pub(crate) struct ClosedEvent {
 
 /// What one watcher needs to run.
 #[derive(Clone)]
-pub(crate) struct WatchSpec {
+pub struct WatchSpec {
     pub camera_id: String,
     pub input: Input,
     pub creds: Arc<Credentials>,
@@ -416,7 +417,7 @@ async fn sound_since(spec: &WatchSpec, since: SystemTime) -> Option<Vec<u8>> {
 
 /// How one ffmpeg run ended.
 #[derive(Debug, PartialEq)]
-pub(crate) enum RunEnd {
+pub enum RunEnd {
     /// Asked to stop.
     Stopped,
     /// ffmpeg exited; why, in words for the user.
@@ -425,7 +426,7 @@ pub(crate) enum RunEnd {
 
 /// Run the watcher's ffmpeg once, until it exits or `stop` is set, sending
 /// each closed event to `events`. `healthy` is called on the first reading.
-pub(crate) async fn run_once(
+pub async fn run_once(
     spec: &WatchSpec,
     ffmpeg: &str,
     audio: bool,
@@ -547,7 +548,7 @@ async fn send(
 
 /// Run a watcher until `stop` is set: ffmpeg, restarted with a growing wait
 /// when it exits. `status` hears each error, and `None` once it reads again.
-pub(crate) async fn run(
+pub async fn run(
     spec: WatchSpec,
     overrides: BinaryOverrides,
     mut stop: watch::Receiver<bool>,
@@ -603,7 +604,7 @@ fn minutes(hhmm: &str) -> Option<u32> {
 
 /// Whether `now` (minutes past local midnight) is within the active hours;
 /// an end before the start runs past midnight, and equal times are all day.
-pub(crate) fn within_hours(hours: &ActiveHours, now: u32) -> Result<bool, String> {
+pub fn within_hours(hours: &ActiveHours, now: u32) -> Result<bool, String> {
     let (Some(start), Some(end)) = (minutes(&hours.start), minutes(&hours.end)) else {
         return Err(format!(
             "The active hours {}–{} aren't times; set them again in Settings → Cameras.",
@@ -619,7 +620,7 @@ pub(crate) fn within_hours(hours: &ActiveHours, now: u32) -> Result<bool, String
 
 /// Whether a camera's watcher should be running at `now` (minutes past local
 /// midnight).
-pub(crate) fn should_run(cfg: &CameraConfig, now: u32) -> Result<bool, String> {
+pub fn should_run(cfg: &CameraConfig, now: u32) -> Result<bool, String> {
     if !cfg.watcher.enabled {
         return Ok(false);
     }
@@ -630,7 +631,7 @@ pub(crate) fn should_run(cfg: &CameraConfig, now: u32) -> Result<bool, String> {
 }
 
 /// A camera id as a folder name.
-pub(crate) fn folder_name(id: &str) -> String {
+pub fn folder_name(id: &str) -> String {
     let safe: String = id
         .chars()
         .map(|c| {
@@ -650,7 +651,7 @@ pub(crate) fn folder_name(id: &str) -> String {
 
 /// Log a closed event: insert the row, then write its thumbnail to
 /// `<events_dir>/<camera_id>/<id>.jpg` and record where. Returns the id.
-pub(crate) fn store_event(
+pub fn store_event(
     db: &Database,
     events_dir: &Path,
     event: &NewCameraEvent,
@@ -673,14 +674,14 @@ pub(crate) fn store_event(
 
 /// Delete the events that started more than `days` before `now` (epoch ms),
 /// and their thumbnails; how many thumbnails went.
-pub(crate) fn purge_old(db: &Database, days: u32, now: i64) -> Result<usize, String> {
+pub fn purge_old(db: &Database, days: u32, now: i64) -> Result<usize, String> {
     let cutoff = now - i64::from(days.max(1)) * 86_400_000;
     let thumbs = db.purge_camera_events_before(cutoff)?;
     Ok(remove_files(&thumbs))
 }
 
 /// Delete thumbnail files; how many were deleted.
-pub(crate) fn remove_files(paths: &[String]) -> usize {
+pub fn remove_files(paths: &[String]) -> usize {
     paths
         .iter()
         .filter(|p| std::fs::remove_file(p).is_ok())
@@ -688,7 +689,7 @@ pub(crate) fn remove_files(paths: &[String]) -> usize {
 }
 
 /// Whisper's notes for no speech (`[BLANK_AUDIO]`, `(wind blowing)`) left out.
-pub(crate) fn clean_transcript<'a>(segments: impl IntoIterator<Item = &'a str>) -> String {
+pub fn clean_transcript<'a>(segments: impl IntoIterator<Item = &'a str>) -> String {
     let kept: Vec<&str> = segments
         .into_iter()
         .map(str::trim)
@@ -727,7 +728,7 @@ struct Running {
     config: CameraConfig,
     overrides: BinaryOverrides,
     stop: watch::Sender<bool>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Default)]
@@ -751,6 +752,20 @@ impl State {
     }
 }
 
+/// Sends an event and its payload to a window.
+pub type EmitFn = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+/// What the watchers run on: the database, the data folder their events
+/// are kept in, whisper for what was said, and where a window hears that the
+/// watchers or their events changed (`camera://watchers`, `camera://event`).
+#[derive(Clone)]
+pub struct WatcherHost {
+    pub db: Database,
+    pub data_dir: Option<PathBuf>,
+    pub transcriber: Transcriber,
+    pub emit: EmitFn,
+}
+
 /// The running watchers, managed as app state.
 #[derive(Clone, Default)]
 pub struct WatcherRegistry {
@@ -766,16 +781,17 @@ impl WatcherRegistry {
         self.lock().status()
     }
 
-    fn emit(&self, app: &tauri::AppHandle) {
-        use tauri::Emitter;
-        let _ = app.emit("camera://watchers", self.status());
+    fn emit(&self, host: &WatcherHost) {
+        if let Ok(status) = serde_json::to_value(self.status()) {
+            (host.emit)("camera://watchers", status);
+        }
     }
 
     /// Take new settings, delete old events, and start or stop watchers to
     /// match; the first call starts the schedule.
     pub async fn set(
         &self,
-        app: &tauri::AppHandle,
+        host: &WatcherHost,
         configs: Vec<CameraConfig>,
         retention_days: u32,
         overrides: BinaryOverrides,
@@ -787,18 +803,18 @@ impl WatcherRegistry {
             s.overrides = overrides;
             !std::mem::replace(&mut s.ticking, true)
         };
-        self.purge(app).await;
-        self.reconcile(app).await;
+        self.purge(host).await;
+        self.reconcile(host).await;
         if start_ticking {
-            let (this, app) = (self.clone(), app.clone());
-            tauri::async_runtime::spawn(async move {
+            let (this, host) = (self.clone(), host.clone());
+            tokio::spawn(async move {
                 let mut last_purge = Instant::now();
                 loop {
                     tokio::time::sleep(TICK).await;
-                    this.reconcile(&app).await;
+                    this.reconcile(&host).await;
                     if last_purge.elapsed() >= PURGE_EVERY {
                         last_purge = Instant::now();
-                        this.purge(&app).await;
+                        this.purge(&host).await;
                     }
                 }
             });
@@ -806,10 +822,9 @@ impl WatcherRegistry {
         self.status()
     }
 
-    async fn purge(&self, app: &tauri::AppHandle) {
-        use tauri::Manager;
+    async fn purge(&self, host: &WatcherHost) {
         let days = self.lock().retention_days;
-        let db = app.state::<Database>().inner().clone();
+        let db = host.db.clone();
         let now = crate::time_util::now_ms();
         let done = tokio::task::spawn_blocking(move || purge_old(&db, days, now)).await;
         if let Ok(Err(e)) = done {
@@ -818,7 +833,7 @@ impl WatcherRegistry {
     }
 
     /// Start and stop watchers to match the settings and the time of day.
-    async fn reconcile(&self, app: &tauri::AppHandle) {
+    async fn reconcile(&self, host: &WatcherHost) {
         use chrono::Timelike;
         let now = chrono::Local::now();
         let minute = now.hour() * 60 + now.minute();
@@ -866,16 +881,15 @@ impl WatcherRegistry {
         }
         let (before, starting) = changed;
         for cfg in starting {
-            self.start(app, cfg);
+            self.start(host, cfg);
         }
         if self.status() != before {
-            self.emit(app);
+            self.emit(host);
         }
     }
 
-    fn start(&self, app: &tauri::AppHandle, cfg: CameraConfig) {
-        use tauri::Manager;
-        let Ok(data) = app.path().app_data_dir() else {
+    fn start(&self, host: &WatcherHost, cfg: CameraConfig) {
+        let Some(data) = host.data_dir.clone() else {
             return;
         };
         // Held until the watcher is listed, so its first error isn't lost.
@@ -886,7 +900,7 @@ impl WatcherRegistry {
         let threshold = cfg.watcher.sound_threshold_db;
         let id = cfg.id.clone();
         let status: Arc<dyn Fn(Option<String>) + Send + Sync> = {
-            let (this, app, id) = (self.clone(), app.clone(), id.clone());
+            let (this, host, id) = (self.clone(), host.clone(), id.clone());
             Arc::new(move |error: Option<String>| {
                 let changed = {
                     let mut s = this.lock();
@@ -899,17 +913,17 @@ impl WatcherRegistry {
                     }
                 };
                 if changed {
-                    this.emit(&app);
+                    this.emit(&host);
                 }
             })
         };
         // Events are logged in order, after the watcher is stopped too.
         {
-            let app = app.clone();
+            let host = host.clone();
             let events_dir = data.join("camera_events");
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 while let Some(event) = events_rx.recv().await {
-                    log_event(&app, &events_dir, event, threshold).await;
+                    log_event(&host, &events_dir, event, threshold).await;
                 }
             });
         }
@@ -918,7 +932,7 @@ impl WatcherRegistry {
             let dir = data.join("camera_watch").join(folder_name(&cfg.id));
             let overrides = overrides.clone();
             let status = status.clone();
-            tauri::async_runtime::spawn(async move {
+            tokio::spawn(async move {
                 let (input, creds) = match Input::for_camera(&cfg).await {
                     Ok(found) => found,
                     Err(e) => {
@@ -965,7 +979,7 @@ impl WatcherRegistry {
         // Each gets a moment to keep an open event; then its ffmpeg goes
         // with it (kill on drop).
         let waits = tasks.into_iter().map(|task| async move {
-            let abort = task.inner().abort_handle();
+            let abort = task.abort_handle();
             if tokio::time::timeout(Duration::from_secs(3), task)
                 .await
                 .is_err()
@@ -978,17 +992,18 @@ impl WatcherRegistry {
 }
 
 /// Transcribe a closed event, log it, and say so with `camera://event`.
-async fn log_event(app: &tauri::AppHandle, events_dir: &Path, event: ClosedEvent, threshold: f64) {
-    use tauri::{Emitter, Manager};
+async fn log_event(host: &WatcherHost, events_dir: &Path, event: ClosedEvent, threshold: f64) {
     let level_db = event.wav.as_deref().map_or(-120.0, capture::level_db);
     // Motion in a quiet room has nothing to say, and whisper invents words
     // for silence.
     let speech = event.closed.trigger != Trigger::Motion || level_db >= threshold;
     let transcript = match event.wav {
-        Some(wav) if speech => transcribe(app, wav).await.unwrap_or_else(|e| {
-            log::warn!("camera {}: transcribing failed: {e}", event.camera_id);
-            String::new()
-        }),
+        Some(wav) if speech => transcribe(&host.transcriber, wav)
+            .await
+            .unwrap_or_else(|e| {
+                log::warn!("camera {}: transcribing failed: {e}", event.camera_id);
+                String::new()
+            }),
         _ => String::new(),
     };
     let thumb = match event.jpeg {
@@ -1006,19 +1021,19 @@ async fn log_event(app: &tauri::AppHandle, events_dir: &Path, event: ClosedEvent
         level_db,
         transcript,
     };
-    let db = app.state::<Database>().inner().clone();
+    let db = host.db.clone();
     let dir = events_dir.to_path_buf();
     let stored =
         tokio::task::spawn_blocking(move || store_event(&db, &dir, &row, thumb.as_deref())).await;
     match stored {
         Ok(Ok(id)) => {
-            let _ = app.emit(
-                "camera://event",
-                CameraEventNotice {
-                    id,
-                    camera_id: event.camera_id,
-                },
-            );
+            let notice = CameraEventNotice {
+                id,
+                camera_id: event.camera_id,
+            };
+            if let Ok(notice) = serde_json::to_value(notice) {
+                (host.emit)("camera://event", notice);
+            }
         }
         Ok(Err(e)) => log::warn!("camera {}: {e}", event.camera_id),
         Err(e) => log::warn!("camera {}: logging the event failed: {e}", event.camera_id),
@@ -1026,15 +1041,13 @@ async fn log_event(app: &tauri::AppHandle, events_dir: &Path, event: ClosedEvent
 }
 
 /// What was said in `wav`, through the video whisper-server.
-async fn transcribe(app: &tauri::AppHandle, wav: Vec<u8>) -> Result<String, String> {
-    use crate::video::lease_whisper as lease_server;
+async fn transcribe(transcriber: &Transcriber, wav: Vec<u8>) -> Result<String, String> {
     use crate::video::transcribe::{language_for, model_for};
-    use tauri::Manager;
-    let model = model_for(app.state::<crate::models::ModelManager>().models_dir())
+    let model = model_for(&transcriber.models_dir)
         .ok_or("No speech model is installed. Settings → Audio downloads one.")?;
-    let _lease = lease_server(app, &model).await?;
-    let (segments, _) = app
-        .state::<crate::whisper::VideoWhisper>()
+    let _lease = transcriber.lease(&model).await?;
+    let (segments, _) = transcriber
+        .whisper
         .0
         .transcribe_segments(wav, language_for(&model))
         .await?;

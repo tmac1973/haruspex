@@ -14,11 +14,11 @@ pub const MAX_LISTEN_SECS: u32 = 30;
 const GRAB_TIMEOUT: Duration = Duration::from_secs(15);
 /// ffmpeg's RTSP socket timeout, in microseconds.
 const RTSP_TIMEOUT_US: &str = "10000000";
-pub(crate) const NO_MICROPHONE: &str = "This camera has no microphone.";
+pub const NO_MICROPHONE: &str = "This camera has no microphone.";
 
 /// The OS a USB device is read on; it decides ffmpeg's input device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Platform {
+pub enum Platform {
     Linux,
     Mac,
     Windows,
@@ -43,7 +43,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 /// A private (`0o600` on Unix) temporary `ffconcat` file holding an RTSP URL
 /// with credentials so the password never appears in `/proc/<pid>/cmdline`.
 /// Removed automatically when dropped.
-pub(crate) struct PrivateInputFile(std::path::PathBuf);
+pub struct PrivateInputFile(std::path::PathBuf);
 
 impl Drop for PrivateInputFile {
     fn drop(&mut self) {
@@ -60,7 +60,7 @@ fn ffconcat_escape(url: &str) -> String {
 }
 
 /// ffmpeg's input options for an RTSP stream without credentials.
-pub(crate) fn rtsp_input(url: &str) -> Vec<String> {
+pub fn rtsp_input(url: &str) -> Vec<String> {
     strings(&[
         "-rtsp_transport",
         "tcp",
@@ -75,9 +75,7 @@ pub(crate) fn rtsp_input(url: &str) -> Vec<String> {
 /// writes an owner-only (`0o600`) temporary `ffconcat` file instead of passing
 /// the URL in `argv`, so local users cannot read camera passwords from
 /// `/proc/<pid>/cmdline`. Keep the returned guard alive until the child exits.
-pub(crate) fn rtsp_input_private(
-    url: &str,
-) -> Result<(Vec<String>, Option<PrivateInputFile>), String> {
+pub fn rtsp_input_private(url: &str) -> Result<(Vec<String>, Option<PrivateInputFile>), String> {
     if !has_url_credentials(url) {
         return Ok((rtsp_input(url), None));
     }
@@ -106,7 +104,7 @@ pub(crate) fn rtsp_input_private(
 
 /// ffmpeg's input options for a webcam's picture, in `mode` when given
 /// (Linux and Windows; see `usb::snapshot_mode`).
-pub(crate) fn usb_video_input(
+pub fn usb_video_input(
     platform: Platform,
     device: &str,
     mode: Option<SnapshotMode>,
@@ -141,7 +139,7 @@ pub(crate) fn usb_video_input(
 /// ffmpeg's input options for a webcam's microphone. On Linux an ALSA device
 /// (`hw:1,0`, `plughw:…`) goes through ALSA, anything else through PulseAudio
 /// (PipeWire answers for it).
-pub(crate) fn usb_audio_input(platform: Platform, device: &str) -> Vec<String> {
+pub fn usb_audio_input(platform: Platform, device: &str) -> Vec<String> {
     match platform {
         Platform::Linux => {
             let alsa = ["hw:", "plughw:", "default:", "sysdefault:"]
@@ -157,7 +155,7 @@ pub(crate) fn usb_audio_input(platform: Platform, device: &str) -> Vec<String> {
 
 /// The options that turn the first input's picture into one JPEG on stdout,
 /// after skipping `skip` frames.
-pub(crate) fn snapshot_output(max_width: u32, skip: u32) -> Vec<String> {
+pub fn snapshot_output(max_width: u32, skip: u32) -> Vec<String> {
     strings(&[
         "-frames:v",
         "1",
@@ -175,7 +173,7 @@ pub(crate) fn snapshot_output(max_width: u32, skip: u32) -> Vec<String> {
 
 /// The options that turn the first input's sound into `seconds` of 16 kHz
 /// mono WAV on stdout, as `video::transcribe::audio_wav` makes it.
-pub(crate) fn audio_output(seconds: u32) -> Vec<String> {
+pub fn audio_output(seconds: u32) -> Vec<String> {
     strings(&[
         "-t",
         &seconds.to_string(),
@@ -197,7 +195,7 @@ pub(crate) fn audio_output(seconds: u32) -> Vec<String> {
 }
 
 /// A camera's input to ffmpeg, and the credentials to blank out of errors.
-pub(crate) struct Input {
+pub struct Input {
     pub args: Vec<String>,
     pub creds: Credentials,
     _input_file: Option<PrivateInputFile>,
@@ -205,7 +203,7 @@ pub(crate) struct Input {
 
 /// The picture's input for `cfg`. `tool` is the ffmpeg or ffprobe that will
 /// read it, which lists a Windows webcam's sizes.
-pub(crate) async fn video_input(tool: &str, cfg: &CameraConfig) -> Result<Input, String> {
+pub async fn video_input(tool: &str, cfg: &CameraConfig) -> Result<Input, String> {
     let creds = Credentials::for_source(&cfg.source).await?;
     let (args, input_file) = match &cfg.source {
         CameraSource::Rtsp { url, .. } => rtsp_input_private(&creds.inject(url))?,
@@ -225,7 +223,7 @@ pub(crate) async fn video_input(tool: &str, cfg: &CameraConfig) -> Result<Input,
 }
 
 /// The sound's input for `cfg`, or the no-microphone error.
-pub(crate) async fn audio_input(tool: &str, cfg: &CameraConfig) -> Result<Input, String> {
+pub async fn audio_input(tool: &str, cfg: &CameraConfig) -> Result<Input, String> {
     match &cfg.source {
         CameraSource::Rtsp { .. } => video_input(tool, cfg).await,
         CameraSource::Usb { audio_device, .. } => {
@@ -244,7 +242,7 @@ pub(crate) async fn audio_input(tool: &str, cfg: &CameraConfig) -> Result<Input,
 
 /// A short reason from ffmpeg's errors, in words the user can act on, with
 /// the password blanked out.
-pub(crate) fn explain(stderr: &str, creds: &Credentials) -> String {
+pub fn explain(stderr: &str, creds: &Credentials) -> String {
     let lower = stderr.to_lowercase();
     let known = [
         // Whole phrases: ffmpeg's `[rtsp @ 0x5640401…]` tags hold digits too.
@@ -353,12 +351,12 @@ pub async fn snapshot(ffmpeg: &str, cfg: &CameraConfig, max_width: u32) -> Resul
 }
 
 /// Width and height of a [`fingerprint`].
-pub(crate) const FINGERPRINT_W: usize = 64;
-pub(crate) const FINGERPRINT_H: usize = 36;
+pub const FINGERPRINT_W: usize = 64;
+pub const FINGERPRINT_H: usize = 36;
 
 /// A tiny greyscale copy of a camera's picture: enough to tell whether the
 /// view changed.
-pub(crate) async fn fingerprint(ffmpeg: &str, cfg: &CameraConfig) -> Result<Vec<u8>, String> {
+pub async fn fingerprint(ffmpeg: &str, cfg: &CameraConfig) -> Result<Vec<u8>, String> {
     gray_frame(ffmpeg, cfg, FINGERPRINT_W, FINGERPRINT_H).await
 }
 
@@ -382,7 +380,7 @@ fn skip_frames(n: u32) -> String {
 /// A camera's picture as `w` × `h` greyscale bytes, row by row. A network
 /// camera's from its main stream: a D1's substream is slower to give its
 /// first frame (2.1 s against 1.35 s).
-pub(crate) async fn gray_frame(
+pub async fn gray_frame(
     ffmpeg: &str,
     cfg: &CameraConfig,
     w: usize,
@@ -422,14 +420,14 @@ pub(crate) async fn gray_frame(
 /// a plain difference, so the camera adjusting its exposure between them
 /// doesn't count as a change. On a Cinnado D1 a turn that hit the end of its
 /// travel scored 0.975 or more, every real turn 0.38 or less.
-pub(crate) fn same_view(a: &[u8], b: &[u8]) -> bool {
+pub fn same_view(a: &[u8], b: &[u8]) -> bool {
     correlation(a, b) >= SAME_VIEW
 }
 
 /// The correlation of two [`fingerprint`]s, -1 to 1. Fingerprints of
 /// different sizes score -1. A flat picture (a lens cap, a blank wall)
 /// scores 1 against another equally bright one and 0 otherwise.
-pub(crate) fn correlation(a: &[u8], b: &[u8]) -> f64 {
+pub fn correlation(a: &[u8], b: &[u8]) -> f64 {
     if a.len() != b.len() || a.is_empty() {
         return -1.0;
     }
@@ -454,7 +452,7 @@ const SAME_VIEW: f64 = 0.95;
 /// How far the view moved up or down between two greyscale pictures `w`
 /// wide: [`horizontal_shift`] on the pictures turned on their side, so
 /// positive when the scene moved up, that is the camera tilted down.
-pub(crate) fn vertical_shift(a: &[u8], b: &[u8], w: usize) -> (i32, f64) {
+pub fn vertical_shift(a: &[u8], b: &[u8], w: usize) -> (i32, f64) {
     if w == 0 || a.len() != b.len() || !a.len().is_multiple_of(w) {
         return (0, 0.0);
     }
@@ -468,7 +466,7 @@ pub(crate) fn vertical_shift(a: &[u8], b: &[u8], w: usize) -> (i32, f64) {
 /// left, that is the camera turned right) and how well they line up there
 /// (correlation, 1 is perfect). Only shifts that leave a quarter of the
 /// picture overlapping are tried.
-pub(crate) fn horizontal_shift(a: &[u8], b: &[u8], w: usize) -> (i32, f64) {
+pub fn horizontal_shift(a: &[u8], b: &[u8], w: usize) -> (i32, f64) {
     if w == 0 || a.len() != b.len() || !a.len().is_multiple_of(w) {
         return (0, 0.0);
     }
@@ -554,7 +552,7 @@ pub async fn probe(ffprobe: &str, cfg: &CameraConfig) -> Result<CameraCaps, Stri
 }
 
 /// The first picture's size and codec, and whether there is any sound.
-pub(crate) fn parse_probe(json: &str) -> Result<CameraCaps, String> {
+pub fn parse_probe(json: &str) -> Result<CameraCaps, String> {
     let v: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("ffprobe's answer did not parse: {e}"))?;
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
@@ -573,14 +571,14 @@ pub(crate) fn parse_probe(json: &str) -> Result<CameraCaps, String> {
 
 /// Fill in the RIFF and data sizes, which ffmpeg can't go back and write on a
 /// pipe.
-pub(crate) fn fix_wav_sizes(wav: &mut [u8]) -> Result<(), String> {
-    crate::audio::wav_fix_sizes(wav)
+pub fn fix_wav_sizes(wav: &mut [u8]) -> Result<(), String> {
+    crate::wav::wav_fix_sizes(wav)
         .ok_or_else(|| "The sound from the camera was not a WAV file.".to_string())
 }
 
 /// How loud 16-bit PCM WAV is overall, in dBFS (RMS). Silence is -120.
-pub(crate) fn level_db(wav: &[u8]) -> f64 {
-    let Some(data) = crate::audio::wav_data_start(wav) else {
+pub fn level_db(wav: &[u8]) -> f64 {
+    let Some(data) = crate::wav::wav_data_start(wav) else {
         return -120.0;
     };
     let samples: Vec<f64> = wav[data..]
@@ -874,7 +872,7 @@ mod tests {
         };
         let wav = record_audio("/no/ffmpeg", &cfg, 1).await.unwrap();
         writer.await.unwrap();
-        assert_eq!(crate::audio::wav_data_start(&wav), Some(44));
+        assert_eq!(crate::wav::wav_data_start(&wav), Some(44));
         assert_eq!(wav.len(), 44 + 32_000);
         let no_mic = CameraConfig {
             id: "watched-usb".into(),
@@ -973,7 +971,7 @@ mod tests {
         )
         .await;
         fix_wav_sizes(&mut wav).unwrap();
-        let data = crate::audio::wav_data_start(&wav).unwrap();
+        let data = crate::wav::wav_data_start(&wav).unwrap();
         // fmt: mono, 16 kHz, 16-bit.
         assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 1);
         assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 16_000);

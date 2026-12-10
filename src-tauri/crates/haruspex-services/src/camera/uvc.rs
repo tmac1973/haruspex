@@ -49,7 +49,7 @@ fn open(path: &str) -> Result<v4l::Device, String> {
 }
 
 /// Whether the webcam at `path` can pan or tilt.
-pub(crate) fn supported(path: &str) -> bool {
+pub fn supported(path: &str) -> bool {
     open(path)
         .map(|d| {
             let a = axes(&d);
@@ -59,7 +59,7 @@ pub(crate) fn supported(path: &str) -> bool {
 }
 
 /// Turn the webcam by (pan, tilt) degrees, or to the middle for `None`.
-pub(crate) fn aim(path: &str, turn: Option<(f64, f64)>) -> Result<CameraAimResult, String> {
+pub fn aim(path: &str, turn: Option<(f64, f64)>) -> Result<CameraAimResult, String> {
     let device = open(path)?;
     let Axes { pan, tilt } = axes(&device);
     if pan.is_none() && tilt.is_none() {
