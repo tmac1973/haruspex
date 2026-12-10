@@ -96,7 +96,6 @@ use audio::AudioRecorder;
 use db::Database;
 use inference_queue::InferenceQueue;
 use integrations::mcp::{McpInstaller, McpSupervisor};
-use models::ModelManager;
 use power::PowerInhibitor;
 use server::LlamaServer;
 use shell::ShellManager;
@@ -225,7 +224,7 @@ pub fn run() {
             inference_commands::spawn_event_bus_bridge(app.handle().clone(), event_bus.clone());
             app.manage(event_bus.clone());
             app.manage(inference_commands::InferenceRuntime::new());
-            let model_manager = ModelManager::with_bus(app.handle(), event_bus.clone())?;
+            let model_manager = models::manager(app.handle(), event_bus.clone())?;
             let models_dir = model_manager.models_dir().to_path_buf();
             app.manage(model_manager);
             let core_redactor = haruspex_core::secrets::SecretRedactor::new();

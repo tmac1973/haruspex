@@ -50,7 +50,12 @@ pub async fn image_model_download(
         })
         .collect();
     state
-        .download_set(&app, &format!("image:{id}"), proxy, &files)
+        .download_set(
+            &crate::models::progress(&app),
+            &format!("image:{id}"),
+            proxy,
+            &files,
+        )
         .await?;
     remove_stale(&dir, &entry);
     Ok(())
@@ -99,7 +104,12 @@ pub async fn image_upscaler_download(
         sha256: UPSCALER.sha256,
     };
     state
-        .download_set(&app, "image:upscaler", proxy, std::slice::from_ref(&file))
+        .download_set(
+            &crate::models::progress(&app),
+            "image:upscaler",
+            proxy,
+            std::slice::from_ref(&file),
+        )
         .await
 }
 

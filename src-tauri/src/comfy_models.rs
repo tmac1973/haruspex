@@ -61,7 +61,12 @@ pub async fn comfy_install_direct(
         })
         .collect::<Result<Vec<VerifiedFile>, String>>()?;
     state
-        .download_set(&app, &format!("comfy:{family}"), proxy, &files)
+        .download_set(
+            &crate::models::progress(&app),
+            &format!("comfy:{family}"),
+            proxy,
+            &files,
+        )
         .await?;
     Ok(todo.into_iter().map(|f| f.filename.clone()).collect())
 }
