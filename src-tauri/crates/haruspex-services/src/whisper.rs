@@ -51,9 +51,12 @@ fn server_args(port: u16, model_path: &str, vad_model_path: Option<&str>) -> Vec
     args
 }
 
+/// The whisper model the video tools and the cameras prefer: turbo.
+pub const WHISPER_VIDEO_MODEL: &str = "ggml-large-v3-turbo.bin";
+
 /// The whisper-server the video tools transcribe footage with: its own port
 /// and model, so voice input keeps working while it runs.
-pub struct VideoWhisper(pub WhisperServer);
+pub struct VideoWhisper(pub Arc<WhisperServer>);
 
 /// One stretch of speech, in seconds from the start of the audio sent.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
@@ -163,7 +166,7 @@ impl WhisperServer {
 
     /// The video tools' instance.
     pub fn video() -> VideoWhisper {
-        VideoWhisper(Self::on(ports::WHISPER_VIDEO, "whisper-video"))
+        VideoWhisper(Arc::new(Self::on(ports::WHISPER_VIDEO, "whisper-video")))
     }
 
     fn on(port: u16, id: &'static str) -> Self {

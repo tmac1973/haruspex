@@ -158,7 +158,7 @@ fn not_found(tool: Tool) -> String {
 
 #[cfg(test)]
 use crate::process_util::{exe_name, which_in};
-pub(crate) use crate::process_util::{path_dirs, which_any};
+pub use crate::process_util::{path_dirs, which_any};
 
 /// Where Shotcut and Kdenlive installs keep their binaries, beyond PATH.
 /// Flatpak and Snap installs aren't here: their melt only runs inside the

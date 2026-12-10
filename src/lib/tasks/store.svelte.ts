@@ -1,5 +1,5 @@
 /**
- * The background tasks, as the registry (`src-tauri/src/tasks`) holds them,
+ * The background tasks, as the registry (`haruspex_services::tasks`) holds them,
  * mirrored from its `task://changed` events in every window, and from core's
  * `taskChanged` events in a browser (`#lib/tasks/watch.ts`): for the task
  * cards, the tools, and the notices owners are waiting on.

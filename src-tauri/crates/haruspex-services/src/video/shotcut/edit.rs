@@ -75,7 +75,7 @@ enum FadeIn {
 }
 
 /// A chain's whole length in frames, from its `length` property.
-pub(super) fn chain_length(doc: &Doc, chain: &str) -> Option<i64> {
+pub fn chain_length(doc: &Doc, chain: &str) -> Option<i64> {
     let c = doc.chain(chain)?;
     doc.tree
         .property(c, "length")
@@ -298,7 +298,7 @@ fn layout(
     Ok(laid)
 }
 
-pub(super) fn tc(fps: &Fps, frames: i64) -> String {
+pub fn tc(fps: &Fps, frames: i64) -> String {
     fps.timecode(frames.max(0))
 }
 
@@ -315,23 +315,23 @@ const SHOTCUT_FILTER_STYLE: crate::video::mlt::filters::FilterStyle =
     };
 
 /// Haruspex's Gain / Volume filter, as Shotcut writes its own.
-pub(super) fn gain_filter(id: &str, gain_db: f64) -> String {
+pub fn gain_filter(id: &str, gain_db: f64) -> String {
     gain_filter_for(id, gain_db, None)
 }
 
 /// The gain filter, keeping the loudness it aims at when that isn't -14 LUFS.
-pub(super) fn gain_filter_for(id: &str, gain_db: f64, lufs: Option<f64>) -> String {
+pub fn gain_filter_for(id: &str, gain_db: f64, lufs: Option<f64>) -> String {
     crate::video::mlt::filters::gain_filter(&SHOTCUT_FILTER_STYLE, id, gain_db, lufs)
 }
 
 /// Haruspex's crop for a fit, as Shotcut writes its Crop: Source filter;
 /// nothing for letterbox.
-pub(super) fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
+pub fn fit_filter(id: &str, fit: Fit, width: u32, height: u32) -> String {
     crate::video::mlt::filters::fit_filter(&SHOTCUT_FILTER_STYLE, id, fit, width, height)
 }
 
 /// Haruspex's gain-range filters, as Shotcut writes a keyframed Gain / Volume.
-pub(super) fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &Fps) -> String {
+pub fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &Fps) -> String {
     crate::video::mlt::filters::range_filters(
         &SHOTCUT_FILTER_STYLE,
         || {
@@ -346,12 +346,12 @@ pub(super) fn range_filters(next_filter: &mut i64, ranges: &[GainRange], fps: &F
 /// Haruspex's Limiter: `avfilter.alimiter` holding peaks at -1.5 dB, the same
 /// as in Kdenlive projects. Shotcut's own Limiter is a LADSPA plugin melt
 /// here doesn't have, so Shotcut keeps this one but doesn't list it.
-pub(super) fn limiter_filter(id: &str) -> String {
+pub fn limiter_filter(id: &str) -> String {
     crate::video::mlt::filters::limiter_filter(&SHOTCUT_FILTER_STYLE, id)
 }
 
 /// A chain for new media, as Shotcut writes one.
-pub(super) fn new_chain(fps: &Fps, id: &str, m: &Media) -> String {
+pub fn new_chain(fps: &Fps, id: &str, m: &Media) -> String {
     let caption = m.resource.rsplit('/').next().unwrap_or(&m.resource);
     let index = |i: Option<u32>| i.map_or("-1".to_string(), |i| i.to_string());
     format!(
@@ -378,7 +378,7 @@ pub(super) fn new_chain(fps: &Fps, id: &str, m: &Media) -> String {
 
 /// Rename every `id="…"` inside a copied element: the chain to `chain`, its
 /// filters to new filter ids.
-pub(super) fn copy_chain(text: &str, old_id: &str, chain: &str, next_filter: &mut i64) -> String {
+pub fn copy_chain(text: &str, old_id: &str, chain: &str, next_filter: &mut i64) -> String {
     let mut out = text.replacen(
         &format!("id=\"{}\"", escape(old_id)),
         &format!("id=\"{chain}\""),
@@ -823,7 +823,7 @@ pub fn apply(doc: &Doc, wanted: &[Placement]) -> Result<Edited, String> {
 }
 
 /// Make the main tractor and the black background `total` frames long.
-pub(super) fn set_length(doc: &Doc, splices: &mut Splices, total: i64) {
+pub fn set_length(doc: &Doc, splices: &mut Splices, total: i64) {
     let fps = doc.fps;
     let last = tc(&fps, total - 1);
     set_or_add_attrs(

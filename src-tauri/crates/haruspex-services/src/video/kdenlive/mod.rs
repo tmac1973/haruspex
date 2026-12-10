@@ -29,7 +29,7 @@ use std::path::Path;
 
 /// An empty project saved by Kdenlive 26.08.2: two audio and two video tracks,
 /// with placeholders for the profile and the ids.
-const TEMPLATE: &str = include_str!("../../../resources/video/empty-26.08.kdenlive");
+const TEMPLATE: &str = include_str!("../../../../../resources/video/empty-26.08.kdenlive");
 
 /// A new, empty project.
 pub fn template_text(preset: &str, root: &Path) -> Result<String, String> {

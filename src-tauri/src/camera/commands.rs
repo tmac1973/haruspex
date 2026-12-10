@@ -60,7 +60,8 @@ pub async fn camera_listen(
     overrides: BinaryOverrides,
 ) -> Result<CameraListenResult, String> {
     reference::record_aim(&config.id, crate::time_util::now_ms());
-    use crate::video::transcribe::{language_for, lease_server, model_for};
+    use crate::video::lease_whisper as lease_server;
+    use crate::video::transcribe::{language_for, model_for};
     let ffmpeg = resolve_tool(Tool::Ffmpeg, &overrides).await?;
     // Found before recording, so a missing model doesn't waste the clip.
     let model = if transcribe {
