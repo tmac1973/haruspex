@@ -348,7 +348,7 @@ pub async fn download_whisper_model(
     Ok(final_path.to_string_lossy().to_string())
 }
 
-pub const WHISPER_VIDEO_MODEL: &str = "ggml-large-v3-turbo.bin";
+pub use haruspex_services::whisper::WHISPER_VIDEO_MODEL;
 
 #[tauri::command]
 pub fn whisper_video_model_path(state: tauri::State<'_, ModelManager>) -> Option<String> {

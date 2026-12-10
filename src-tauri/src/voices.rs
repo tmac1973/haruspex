@@ -194,7 +194,7 @@ async fn transcribe(app: &tauri::AppHandle, bin: &str, wav: &Path) -> Result<Str
         ],
     )
     .await?;
-    let _lease = transcribe::lease_server(app, &model).await?;
+    let _lease = crate::video::lease_whisper(app, &model).await?;
     let whisper = app.state::<crate::whisper::VideoWhisper>();
     let (segments, _) = whisper
         .0

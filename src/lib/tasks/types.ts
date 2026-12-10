@@ -1,5 +1,5 @@
 /**
- * Background tasks as the registry (`src-tauri/src/tasks`) holds them, and
+ * Background tasks as the registry (`haruspex_services::tasks`) holds them, and
  * the per-kind shapes of their `result`.
  */
 import type { BackgroundTask } from '#lib/ipc/gen/BackgroundTask.ts';

@@ -15,8 +15,9 @@
 
 use super::silence::{self, SilenceRange};
 use super::{paths, probe};
+use crate::sidecar_util::SidecarHost;
 use crate::sync_util::LockExt;
-use crate::whisper::{Segment, VideoWhisper, Word};
+use crate::whisper::{Segment, VideoWhisper, WhisperServer, Word};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -70,7 +71,7 @@ struct Cached {
 /// The model the video tools transcribe with: turbo if downloaded.
 pub fn model_for(models_dir: &Path) -> Option<PathBuf> {
     let dir = models_dir.join("whisper");
-    [crate::models::WHISPER_VIDEO_MODEL, "ggml-base.en.bin"]
+    [crate::whisper::WHISPER_VIDEO_MODEL, "ggml-base.en.bin"]
         .iter()
         .map(|m| dir.join(m))
         .find(|p| p.exists())
@@ -79,7 +80,7 @@ pub fn model_for(models_dir: &Path) -> Option<PathBuf> {
 fn is_turbo(model: &Path) -> bool {
     model
         .file_name()
-        .is_some_and(|n| n == crate::models::WHISPER_VIDEO_MODEL)
+        .is_some_and(|n| n == crate::whisper::WHISPER_VIDEO_MODEL)
 }
 
 /// A short, stable key for a clip as it is now.
@@ -212,13 +213,13 @@ static STARTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// and the cameras. While any lease is held the server stays up; dropping the
 /// last one schedules the idle stop, so one user never stops it under another.
 pub struct WhisperLease {
-    app: tauri::AppHandle,
+    server: Arc<WhisperServer>,
 }
 
 impl Drop for WhisperLease {
     fn drop(&mut self) {
         if LEASES.fetch_sub(1, Ordering::SeqCst) == 1 {
-            schedule_idle_stop(self.app.clone());
+            schedule_idle_stop(self.server.clone());
         }
     }
 }
@@ -226,15 +227,16 @@ impl Drop for WhisperLease {
 /// Start the video whisper-server with `model` if it isn't up, and hold it
 /// until the lease is dropped. A server already running for another lease
 /// keeps the model it has rather than restarting under that user.
-pub(crate) async fn lease_server(
-    app: &tauri::AppHandle,
+pub async fn lease_server(
+    host: &SidecarHost,
+    whisper: &VideoWhisper,
     model: &Path,
 ) -> Result<WhisperLease, String> {
-    use tauri::Manager;
     let others = LEASES.fetch_add(1, Ordering::SeqCst);
     GENERATION.fetch_add(1, Ordering::SeqCst);
-    let lease = WhisperLease { app: app.clone() };
-    let whisper = app.state::<VideoWhisper>();
+    let lease = WhisperLease {
+        server: whisper.0.clone(),
+    };
     {
         let _one = STARTING.lock().await;
         let loaded = LOADED.lock_or_recover().clone();
@@ -242,11 +244,7 @@ pub(crate) async fn lease_server(
         if !running || (others == 0 && loaded.as_deref() != Some(model)) {
             whisper
                 .0
-                .start(
-                    &crate::sidecar_util::sidecar_host(app),
-                    &model.to_string_lossy(),
-                    None,
-                )
+                .start(host, &model.to_string_lossy(), None)
                 .await?;
             *LOADED.lock_or_recover() = Some(model.to_path_buf());
         }
@@ -256,7 +254,7 @@ pub(crate) async fn lease_server(
 }
 
 /// The language to ask whisper for: turbo detects it, base.en is English only.
-pub(crate) fn language_for(model: &Path) -> &'static str {
+pub fn language_for(model: &Path) -> &'static str {
     if is_turbo(model) {
         "auto"
     } else {
@@ -265,13 +263,12 @@ pub(crate) fn language_for(model: &Path) -> &'static str {
 }
 
 /// Stop the video whisper-server once it has been idle a while.
-fn schedule_idle_stop(app: tauri::AppHandle) {
+fn schedule_idle_stop(server: Arc<WhisperServer>) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         tokio::time::sleep(IDLE_STOP).await;
         if GENERATION.load(Ordering::SeqCst) == generation && LEASES.load(Ordering::SeqCst) == 0 {
-            use tauri::Manager;
-            let _ = app.state::<VideoWhisper>().0.stop().await;
+            let _ = server.stop().await;
             *LOADED.lock_or_recover() = None;
         }
     });
@@ -573,7 +570,8 @@ mod tests {
         std::fs::write(dir.join("whisper/ggml-base.en.bin"), b"").unwrap();
         assert!(model_for(&dir).unwrap().ends_with("ggml-base.en.bin"));
         std::fs::write(
-            dir.join("whisper").join(crate::models::WHISPER_VIDEO_MODEL),
+            dir.join("whisper")
+                .join(crate::whisper::WHISPER_VIDEO_MODEL),
             b"",
         )
         .unwrap();
@@ -711,7 +709,7 @@ mod tests {
                 PathBuf::from(std::env::var("HOME").unwrap())
                     .join(".local/share/com.haruspex.app/models/whisper/ggml-base.en.bin")
             });
-        let bins = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries");
+        let bins = crate::sidecar_util::source_root().join("binaries");
         let server = std::env::var_os("HARUSPEX_WHISPER_SERVER")
             .map(PathBuf::from)
             .or_else(|| {

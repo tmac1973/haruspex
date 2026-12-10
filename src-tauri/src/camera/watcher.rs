@@ -1027,7 +1027,8 @@ async fn log_event(app: &tauri::AppHandle, events_dir: &Path, event: ClosedEvent
 
 /// What was said in `wav`, through the video whisper-server.
 async fn transcribe(app: &tauri::AppHandle, wav: Vec<u8>) -> Result<String, String> {
-    use crate::video::transcribe::{language_for, lease_server, model_for};
+    use crate::video::lease_whisper as lease_server;
+    use crate::video::transcribe::{language_for, model_for};
     use tauri::Manager;
     let model = model_for(app.state::<crate::models::ModelManager>().models_dir())
         .ok_or("No speech model is installed. Settings → Audio downloads one.")?;

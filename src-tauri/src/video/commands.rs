@@ -371,7 +371,7 @@ impl Transcription<'_> {
         });
         // Held to the end; dropping it schedules the idle stop.
         let _lease = if needed {
-            Some(transcribe::lease_server(self.app, model).await?)
+            Some(super::lease_whisper(self.app, model).await?)
         } else {
             None
         };
@@ -1972,8 +1972,9 @@ mod tests {
     fn fixture_episode() -> (TestDir, f64) {
         let (dir, _ep, project) = episode();
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("src/video/kdenlive/fixtures/intro-plus-obs.kdenlive"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "crates/haruspex-services/src/video/kdenlive/fixtures/intro-plus-obs.kdenlive",
+            ),
             &project,
         )
         .unwrap();

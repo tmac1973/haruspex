@@ -64,6 +64,8 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// A length in frames, not a count: there is no empty one.
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> i64 {
         self.out_frame - self.in_frame + 1
     }
@@ -104,6 +106,8 @@ pub struct Item {
 }
 
 impl Item {
+    /// A length in frames, not a count: there is no empty one.
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> i64 {
         self.out_frame - self.in_frame + 1
     }

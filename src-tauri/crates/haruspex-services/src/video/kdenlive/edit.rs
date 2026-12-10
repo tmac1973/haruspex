@@ -348,7 +348,7 @@ fn limiter_filter(id: &str) -> String {
 
 /// What to write for a clip's sound: its gain and, when its peaks need one,
 /// a limiter, with the ids they get.
-pub(super) struct GainWrite {
+pub struct GainWrite {
     pub db: f64,
     pub volume_id: String,
     pub limiter_id: Option<String>,
@@ -417,13 +417,7 @@ fn mix_transition(
 }
 
 /// Set a `<property>`'s value, if it differs.
-pub(super) fn set_property(
-    doc: &Doc,
-    splices: &mut Splices,
-    owner: usize,
-    name: &str,
-    value: &str,
-) {
+pub fn set_property(doc: &Doc, splices: &mut Splices, owner: usize, name: &str, value: &str) {
     if let Some(p) = doc.tree.property_node(owner, name) {
         if doc.tree.node(p).text != value {
             splices.replace(
@@ -438,13 +432,13 @@ pub(super) fn set_property(
     }
 }
 
-pub(super) fn new_uuid() -> String {
+pub fn new_uuid() -> String {
     format!("{{{}}}", uuid::Uuid::new_v4())
 }
 
 /// A chain for new media, as Kdenlive writes one. `track` is `Some(audio?)`
 /// for a timeline instance, `None` for the bin clip.
-pub(super) fn chain_text(
+pub fn chain_text(
     fps: Fps,
     id: &str,
     kdenlive_id: &str,
@@ -502,10 +496,10 @@ pub(super) fn chain_text(
 }
 
 /// One playlist's wanted contents: `(start, entry text, original entry)`.
-pub(super) type Lane = Vec<(i64, i64, String, Option<usize>, i64, i64)>;
+pub type Lane = Vec<(i64, i64, String, Option<usize>, i64, i64)>;
 
 /// Rewrite a playlist's clips, or leave it alone when nothing about them changed.
-pub(super) fn rewrite_playlist(
+pub fn rewrite_playlist(
     doc: &Doc,
     splices: &mut Splices,
     playlist: usize,
@@ -577,7 +571,7 @@ pub(super) fn rewrite_playlist(
 /// `fit` (on the picture only, with its filter's id) replaces Haruspex's crop
 /// the same way: letterbox removes it.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn entry_text(
+pub fn entry_text(
     doc: &Doc,
     fps: Fps,
     in_frame: i64,
@@ -667,7 +661,7 @@ pub(super) fn entry_text(
 }
 
 /// Kdenlive's groups layout: four-space indents, a newline after the list.
-pub(super) fn groups_text(groups: &serde_json::Value) -> String {
+pub fn groups_text(groups: &serde_json::Value) -> String {
     use serde::Serialize;
     let list = groups.as_array().map_or(0, Vec::len);
     if list == 0 {
@@ -684,7 +678,7 @@ pub(super) fn groups_text(groups: &serde_json::Value) -> String {
 
 /// Move main-track leaves to their clips' new positions, drop leaves of
 /// removed clips, and drop groups left with one member.
-pub(super) fn remap_groups(
+pub fn remap_groups(
     value: &mut serde_json::Value,
     moves: &HashMap<(usize, i64), Option<i64>>,
 ) -> bool {
@@ -1168,7 +1162,7 @@ pub fn current(doc: &Doc) -> Vec<Placement> {
 }
 
 /// Bin clips for new media, added once per file.
-pub(super) struct BinAdds {
+pub struct BinAdds {
     bin: Vec<super::doc::BinClip>,
     added: HashMap<String, (String, String)>,
     chains: String,
@@ -1238,7 +1232,7 @@ impl BinAdds {
 
 /// Make the sequence, the project tractor and the black track cover `total`
 /// frames.
-pub(super) fn set_sequence_length(doc: &Doc, splices: &mut Splices, total: i64) {
+pub fn set_sequence_length(doc: &Doc, splices: &mut Splices, total: i64) {
     let fps = doc.fps;
     let last = |end: i64| fps.timecode((end - 1).max(0));
     set_attrs(&doc.tree, splices, doc.sequence, &[("out", last(total))]);

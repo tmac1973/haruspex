@@ -271,7 +271,7 @@ pub async fn start_render(
     let stderr = child.stderr.take();
     let worker = tasks.clone();
     let working_dir = req.working_dir.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let started = Instant::now();
         let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
         let reader = {

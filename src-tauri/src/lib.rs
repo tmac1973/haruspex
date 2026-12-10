@@ -58,7 +58,6 @@ mod notifier;
 mod orphans;
 mod owner;
 mod peers;
-use haruspex_services::pixel_digits;
 mod power;
 mod preview;
 mod print;
