@@ -243,7 +243,11 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
     .with_media(media.clone())
     .with_uploads(media.clone())
     .with_host_rpc(Arc::new(super::host_rpc::AppHostRpc(app.clone())))
-    .with_speech(Arc::new(super::speech::AppSpeech(app.clone())))
+    .with_speech(Arc::new(super::speech::KokoSpeech {
+        koko: app.state::<crate::tts::TtsEngine>().koko(),
+        host: crate::sidecar_util::sidecar_host(app),
+        data_dir: app.path().app_data_dir().ok(),
+    }))
     .with_secure_cookies(true);
     if let Some(spa_dir) = super::unified_spa_dir(app) {
         core_api_state = core_api_state.with_spa_dir(spa_dir);
