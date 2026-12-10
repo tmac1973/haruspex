@@ -1,7 +1,7 @@
 /**
  * Keeping track of the files a conversation, Code session or job run made,
  * so `fs_delete` and `fs_move` may remove or move them again
- * (`src-tauri/src/fs_tools/created.rs`).
+ * (`src-tauri/crates/haruspex-services/src/fs_tools/created.rs`).
  *
  * Every write the agent makes into the working folder goes through
  * `trackWrite`: a file it creates is recorded with a hash of what it wrote,

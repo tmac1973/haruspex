@@ -13,6 +13,11 @@ async-trait = "0.1.92"
 axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.23"
 calamine = "0.39"
+pdf-extract = "0.12"
+pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfium_7763", "image_latest", "thread_safe"] }
+rust_xlsxwriter = "0.104"
+unicode-normalization = "0.1"
+zip = "9.0"
 chrono = "0.4.45"
 futures-util = "0.3.32"
 image = "0.25"
@@ -74,6 +79,5 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 test-util = []
 
 [dev-dependencies]
-rust_xlsxwriter = "0.104"
 tempfile = "3"
-tokio = { version = "1.50.0", features = ["test-util"] }
+tokio = { version = "1.50.0", features = ["test-util", "rt-multi-thread"] }

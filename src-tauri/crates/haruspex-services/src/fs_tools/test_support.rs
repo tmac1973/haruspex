@@ -7,7 +7,7 @@ use std::io::Read;
 /// Open `bytes` as a zip and assert the ODF first-entry-stored-mimetype
 /// invariants: (1) the first entry is named `mimetype`, (2) it uses Stored
 /// (uncompressed) compression, (3) its contents equal `expected_mime`.
-pub(crate) fn assert_odf_mimetype(bytes: &[u8], expected_mime: &str) {
+pub fn assert_odf_mimetype(bytes: &[u8], expected_mime: &str) {
     let cursor = std::io::Cursor::new(bytes);
     let mut zip = zip::ZipArchive::new(cursor).expect("valid zip");
     let mut first = zip.by_index(0).expect("at least one entry");
@@ -27,7 +27,7 @@ pub(crate) fn assert_odf_mimetype(bytes: &[u8], expected_mime: &str) {
 }
 
 /// Read an entire zip entry as a UTF-8 string.
-pub(crate) fn read_zip_entry(bytes: &[u8], name: &str) -> String {
+pub fn read_zip_entry(bytes: &[u8], name: &str) -> String {
     let cursor = std::io::Cursor::new(bytes);
     let mut zip = zip::ZipArchive::new(cursor).expect("valid zip");
     let mut entry = zip
@@ -39,7 +39,7 @@ pub(crate) fn read_zip_entry(bytes: &[u8], name: &str) -> String {
 }
 
 /// Read a zip entry's raw bytes (for verifying binary parts verbatim).
-pub(crate) fn read_zip_entry_bytes(bytes: &[u8], name: &str) -> Vec<u8> {
+pub fn read_zip_entry_bytes(bytes: &[u8], name: &str) -> Vec<u8> {
     let cursor = std::io::Cursor::new(bytes);
     let mut zip = zip::ZipArchive::new(cursor).expect("valid zip");
     let mut entry = zip

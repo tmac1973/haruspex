@@ -3168,6 +3168,8 @@ dependencies = [
  "libc",
  "log",
  "mail-parser",
+ "pdf-extract",
+ "pdfium-render",
  "portable-pty",
  "rcgen",
  "reqwest 0.13.5",
@@ -3187,6 +3189,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "ts-rs",
+ "unicode-normalization",
  "url",
  "urlencoding",
  "uuid",
@@ -3194,6 +3197,7 @@ dependencies = [
  "windows-native-keyring-store",
  "windows-sys 0.61.2",
  "zbus-secret-service-keyring-store",
+ "zip",
 ]
 
 [[package]]

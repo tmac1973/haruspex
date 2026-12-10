@@ -1,6 +1,6 @@
 //! XML escaping for the deck (ODP) and spreadsheet (XLSX) writers.
 
-pub(super) use crate::text_util::escape_xml;
+pub use crate::text_util::escape_xml;
 
 #[cfg(test)]
 mod tests {
