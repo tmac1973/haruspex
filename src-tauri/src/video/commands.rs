@@ -1972,8 +1972,9 @@ mod tests {
     fn fixture_episode() -> (TestDir, f64) {
         let (dir, _ep, project) = episode();
         fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("crates/haruspex-services/src/video/kdenlive/fixtures/intro-plus-obs.kdenlive"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                "crates/haruspex-services/src/video/kdenlive/fixtures/intro-plus-obs.kdenlive",
+            ),
             &project,
         )
         .unwrap();
