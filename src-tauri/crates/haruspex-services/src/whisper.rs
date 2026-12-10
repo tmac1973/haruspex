@@ -56,6 +56,7 @@ pub const WHISPER_VIDEO_MODEL: &str = "ggml-large-v3-turbo.bin";
 
 /// The whisper-server the video tools transcribe footage with: its own port
 /// and model, so voice input keeps working while it runs.
+#[derive(Clone)]
 pub struct VideoWhisper(pub Arc<WhisperServer>);
 
 /// One stretch of speech, in seconds from the start of the audio sent.

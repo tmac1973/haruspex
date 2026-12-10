@@ -48,24 +48,4 @@ impl From<&TestDir> for PathBuf {
     }
 }
 
-/// A system program for a test to run, cleaned of an AppImage's environment
-/// as the app's own spawns are, so the real-tool tests can run inside one.
-pub fn host_command(program: &str) -> std::process::Command {
-    let mut cmd = std::process::Command::new(program);
-    crate::env_util::sanitize_appimage_env(&mut cmd);
-    cmd
-}
-
-/// Whether `program` is on PATH and answers `-version`, for a real-tool test
-/// to skip on a machine without it (the Windows and macOS runners have no
-/// ffmpeg).
-pub fn host_has(program: &str) -> bool {
-    host_command(program)
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 pub use haruspex_services::registry_check::{assert_pins_a_revision, hf_drift};

@@ -447,6 +447,172 @@ impl WavWriter {
     }
 }
 
+/// Speech made into the audio cache, for the player and `generate_speech`.
+#[derive(Clone, Debug, serde::Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct StoredSpeech {
+    pub hash: String,
+    pub mime: String,
+    #[ts(type = "number")]
+    pub bytes: u64,
+    pub seconds: f64,
+}
+
+/// The slowest and fastest `speed` koko is asked for.
+const SPEED_RANGE: (f32, f32) = (0.5, 2.0);
+
+/// Speak `text` into a WAV in the audio cache, linked to the chat or Code
+/// session that asked. Starts koko if it isn't running.
+#[allow(clippy::too_many_arguments)]
+pub async fn synthesize_to_cache(
+    koko: &KokoServer,
+    sidecars: &crate::sidecar_util::SidecarHost,
+    data_dir: Option<&Path>,
+    db: &haruspex_core::db::Database,
+    dir: &Path,
+    text: String,
+    voice: String,
+    speed: Option<f32>,
+    title: Option<String>,
+    conversation_id: Option<String>,
+    code_session_id: Option<String>,
+) -> Result<StoredSpeech, String> {
+    koko.start_and_wait(sidecars, data_dir).await?;
+    let temp = dir.join(crate::audio_cache::store::temp_name());
+    let speed = speed.unwrap_or(1.0).clamp(SPEED_RANGE.0, SPEED_RANGE.1);
+    let seconds = koko.synthesize_to_file(&text, &voice, speed, &temp).await?;
+    let stored = crate::audio_cache::store::store_file(
+        db,
+        dir,
+        &temp,
+        "audio/wav",
+        title,
+        Some((seconds * 1000.0).round() as i64),
+        conversation_id.as_deref(),
+        code_session_id.as_deref(),
+    )
+    .await?;
+    Ok(StoredSpeech {
+        hash: stored.hash,
+        mime: stored.mime,
+        bytes: stored.bytes,
+        seconds,
+    })
+}
+
+/// The `atempo` chain for `factor`: each step within 0.5–2, as ffmpeg's
+/// filter wants, so any pace is reached with the pitch kept.
+pub fn atempo_chain(factor: f64) -> Result<String, String> {
+    if !factor.is_finite() || !(0.1..=10.0).contains(&factor) {
+        return Err(format!("A speed of {factor} is out of reach; use 0.1–10."));
+    }
+    let mut left = factor;
+    let mut steps = Vec::new();
+    while left < 0.5 {
+        steps.push("atempo=0.5".to_string());
+        left /= 0.5;
+    }
+    while left > 2.0 {
+        steps.push("atempo=2.0".to_string());
+        left /= 2.0;
+    }
+    steps.push(format!("atempo={left:.6}"));
+    Ok(steps.join(","))
+}
+
+/// A cached WAV played `factor` times as fast (0.8 is slower and 1.25 times
+/// as long), pitch kept, into a new cache entry: the pace for an engine that
+/// can't speak at another speed itself.
+#[allow(clippy::too_many_arguments)]
+pub async fn stretch_cached(
+    db: &haruspex_core::db::Database,
+    dir: &Path,
+    hash: String,
+    factor: f64,
+    title: Option<String>,
+    conversation_id: Option<String>,
+    code_session_id: Option<String>,
+    overrides: crate::video::binaries::BinaryOverrides,
+) -> Result<StoredSpeech, String> {
+    let chain = atempo_chain(factor)?;
+    let src = crate::audio_cache::store::cached_path(db, dir, &hash)?;
+    let found = crate::video::binaries::resolve(&overrides).await;
+    let ffmpeg = found.require(crate::video::binaries::Tool::Ffmpeg)?;
+    let temp = dir.join(crate::audio_cache::store::temp_name());
+    stretch_file(ffmpeg, &src, &chain, &temp).await?;
+    let wav = std::fs::read(&temp).map_err(|e| format!("Can't read the audio: {e}"))?;
+    let seconds = crate::wav::wav_seconds(&wav);
+    let stored = crate::audio_cache::store::store_file(
+        db,
+        dir,
+        &temp,
+        "audio/wav",
+        title,
+        Some((seconds * 1000.0).round() as i64),
+        conversation_id.as_deref(),
+        code_session_id.as_deref(),
+    )
+    .await?;
+    Ok(StoredSpeech {
+        hash: stored.hash,
+        mime: stored.mime,
+        bytes: stored.bytes,
+        seconds,
+    })
+}
+
+/// A sound file in the working folder played `factor` times as fast, pitch
+/// kept, into another there: a replacement take fitted to the gap it fills.
+/// Returns the new file's length in seconds.
+pub async fn audio_stretch_file(
+    working_dir: String,
+    from: String,
+    to: String,
+    factor: f64,
+    overrides: crate::video::binaries::BinaryOverrides,
+) -> Result<f64, String> {
+    let chain = atempo_chain(factor)?;
+    let root = std::path::Path::new(&working_dir);
+    let src = crate::fs_tools::resolve_in_workdir(root, &from)?;
+    let out = crate::fs_tools::resolve_in_workdir(root, &to)?;
+    if !out.to_string_lossy().to_ascii_lowercase().ends_with(".wav") {
+        return Err("The stretched file must be a .wav.".into());
+    }
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Can't make {}: {e}", dir.display()))?;
+    }
+    let found = crate::video::binaries::resolve(&overrides).await;
+    let ffmpeg = found.require(crate::video::binaries::Tool::Ffmpeg)?;
+    stretch_file(ffmpeg, &src, &chain, &out).await?;
+    let wav = std::fs::read(&out).map_err(|e| format!("Can't read the audio: {e}"))?;
+    Ok(crate::wav::wav_seconds(&wav))
+}
+
+async fn stretch_file(ffmpeg: &str, src: &Path, chain: &str, out: &Path) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    cmd.args(["-nostdin", "-hide_banner", "-v", "error", "-y", "-i"])
+        .arg(src)
+        .args(["-af", chain, "-c:a", "pcm_s16le", "-map_metadata", "-1"])
+        .args(["-fflags", "+bitexact", "-f", "wav"])
+        .arg(out)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    crate::video::prepare_child(&mut cmd);
+    let done = tokio::time::timeout(Duration::from_secs(600), cmd.output())
+        .await
+        .map_err(|_| "Changing the pace took too long".to_string())?
+        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    if !done.status.success() {
+        let _ = std::fs::remove_file(out);
+        let err = String::from_utf8_lossy(&done.stderr);
+        return Err(format!(
+            "Changing the pace failed: {}",
+            err.lines().next().unwrap_or("ffmpeg failed")
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -579,5 +745,51 @@ mod tests {
             resolve_koko_path(&[], &Some(blocker), "data", "v.bin"),
             None
         );
+    }
+
+    #[test]
+    fn atempo_chains_stay_within_half_to_double() {
+        assert_eq!(atempo_chain(0.8).unwrap(), "atempo=0.800000");
+        assert_eq!(atempo_chain(0.3).unwrap(), "atempo=0.5,atempo=0.600000");
+        assert_eq!(
+            atempo_chain(5.0).unwrap(),
+            "atempo=2.0,atempo=2.0,atempo=1.250000"
+        );
+        assert!(atempo_chain(0.0).is_err());
+        assert!(atempo_chain(f64::NAN).is_err());
+    }
+
+    /// 0.8 makes a WAV 1.25 times as long, within 10 ms. Needs ffmpeg on PATH.
+    #[tokio::test]
+    #[ignore = "needs ffmpeg"]
+    async fn stretching_by_0_8_makes_it_a_quarter_longer() {
+        let dir = crate::test_util::temp_dir("tts_stretch");
+        let src = dir.join("in.wav");
+        let ok = tokio::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=300:d=4",
+                "-ar",
+                "24000",
+            ])
+            .args(["-ac", "1", "-c:a", "pcm_s16le", "-map_metadata", "-1"])
+            .args(["-fflags", "+bitexact"])
+            .arg(&src)
+            .status()
+            .await
+            .unwrap();
+        assert!(ok.success());
+        let out = dir.join("out.wav");
+        stretch_file("ffmpeg", &src, &atempo_chain(0.8).unwrap(), &out)
+            .await
+            .unwrap();
+        let before = crate::wav::wav_seconds(&std::fs::read(&src).unwrap());
+        let after = crate::wav::wav_seconds(&std::fs::read(&out).unwrap());
+        assert!((after - before * 1.25).abs() < 0.01, "{before} -> {after}");
     }
 }

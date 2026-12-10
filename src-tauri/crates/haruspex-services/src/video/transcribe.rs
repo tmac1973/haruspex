@@ -224,6 +224,22 @@ impl Drop for WhisperLease {
     }
 }
 
+/// What a transcription runs whisper with: the sidecar host, the video
+/// tools' whisper server and the folder the speech models are in.
+#[derive(Clone)]
+pub struct Transcriber {
+    pub sidecars: crate::sidecar_util::SidecarHost,
+    pub whisper: crate::whisper::VideoWhisper,
+    pub models_dir: std::path::PathBuf,
+}
+
+impl Transcriber {
+    /// [`lease_server`] on this host's server.
+    pub async fn lease(&self, model: &std::path::Path) -> Result<WhisperLease, String> {
+        lease_server(&self.sidecars, &self.whisper, model).await
+    }
+}
+
 /// Start the video whisper-server with `model` if it isn't up, and hold it
 /// until the lease is dropped. A server already running for another lease
 /// keeps the model it has rather than restarting under that user.
