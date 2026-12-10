@@ -83,7 +83,7 @@ impl Log for AppLogger {
             return;
         }
 
-        let ts = chrono_now();
+        let ts = timestamp();
         let level_tag = match record.level() {
             Level::Error => "ERROR",
             Level::Warn => "WARN ",
@@ -127,29 +127,9 @@ fn mirror_line(out: &mut impl std::io::Write, line: &str) {
     let _ = writeln!(out, "{line}");
 }
 
-/// Log-consistent timestamp (`YYYY-MM-DD HH:MM:SS`) for other modules that
-/// want to stamp their own output the same way the app log does — e.g. the
-/// llama-server crash telemetry file.
+/// Log-consistent timestamp (`YYYY-MM-DD HH:MM:SS`, UTC).
 pub fn timestamp() -> String {
-    chrono_now()
-}
-
-/// Minimal timestamp without pulling in the chrono crate.
-/// Format: YYYY-MM-DD HH:MM:SS in local time.
-fn chrono_now() -> String {
-    let secs = crate::time_util::now_secs_u64();
-
-    // Naive epoch → Y/M/D/H/M/S conversion (UTC). Close enough for a log
-    // timestamp; we don't want to pull chrono just for this.
-    let days = secs / 86_400;
-    let time_of_day = secs % 86_400;
-    let h = time_of_day / 3600;
-    let m = (time_of_day % 3600) / 60;
-    let s = time_of_day % 60;
-
-    // Days from 1970-01-01 → Y/M/D (shared calendar math).
-    let (y, mo, d) = crate::time_util::days_to_ymd(days as i64);
-    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, mo, d, h, m, s)
+    crate::time_util::log_timestamp()
 }
 
 /// Initialize the global logger. Call once at app startup, before any

@@ -27,6 +27,7 @@ pub mod process_util;
 pub mod proxy;
 pub mod runtimes;
 pub mod secrets;
+pub mod server;
 pub mod server_util;
 pub mod shell;
 pub mod sidecar_process;

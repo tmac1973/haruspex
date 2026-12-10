@@ -1,25 +1,58 @@
-use crate::sidecar_process::{
-    sidecar_command, sidecar_registry, spawn_sidecar, SidecarChild, SidecarEvent,
-};
+use crate::sidecar_process::{sidecar_command, spawn_sidecar, SidecarChild, SidecarEvent};
 use log::{error, info, warn};
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 
+use crate::db::Database;
 use crate::sidecar_util::{
-    self, kill_process_on_port, ports, push_log, strip_ansi, wait_for_port_release, SidecarStatus,
-    LOG_RING_BUFFER_SIZE,
+    self, kill_process_on_port, ports, push_log, strip_ansi, wait_for_port_release, SidecarHost,
+    SidecarStatus, LOG_RING_BUFFER_SIZE,
 };
 
-mod crash_telemetry;
+pub mod crash_telemetry;
 mod log_classifier;
-mod start_options;
+pub mod start_options;
 use log_classifier::{classify, LogSignal};
 pub use start_options::{StartOptions, StartRequest};
+
+/// What running llama-server needs from the process that runs it: the
+/// desktop app with its window, or a server with none.
+pub trait LlamaHost: Send + Sync {
+    /// Where the sidecar's libraries are and where its spawn is recorded.
+    fn sidecars(&self) -> SidecarHost;
+    /// The folder the crash log is kept in.
+    fn crash_log_dir(&self) -> Option<PathBuf>;
+    /// Tell the page (if any) about a status change or a fallback.
+    fn emit(&self, event: &str, payload: serde_json::Value);
+    /// The vision projector installed beside `model`, if any.
+    fn find_mmproj(&self, model: &Path) -> Option<PathBuf>;
+    /// The MTP drafter installed beside `model`, if any.
+    fn find_mtp_draft(&self, model: &Path) -> Option<PathBuf>;
+    /// The model Settings names as active (`preferred`), else any installed one.
+    fn active_model_path(&self, preferred: Option<&str>) -> Option<String>;
+    /// The origin of the page that talks to llama-server straight from the
+    /// browser engine, which CORS lets in; `None` leaves CORS open.
+    fn page_origin(&self) -> Option<String>;
+    /// Whether a page is open to save the Inference settings a fallback
+    /// settles on itself.
+    fn page_open(&self) -> bool;
+    /// The database the Inference settings are kept in.
+    fn db(&self) -> Option<Database>;
+}
+
+/// The host a running server reports to; cloned into its background tasks.
+pub type Host = Arc<dyn LlamaHost>;
+
+fn emit<T: Serialize>(host: &Host, event: &str, payload: &T) {
+    match serde_json::to_value(payload) {
+        Ok(value) => host.emit(event, value),
+        Err(e) => warn!("Could not send {event}: {e}"),
+    }
+}
 
 /// Lifecycle state of the llama-server sidecar. Type alias onto
 /// `SidecarStatus` so all three sidecars share one wire shape.
@@ -103,7 +136,7 @@ impl Default for ServerConfig {
             // Placeholder for the pre-start `LlamaServer::new()` state only;
             // every real `start_server` overrides this with the caller's
             // value. Matches `MIN_CONTEXT` / `DEFAULT_CONTEXT_SIZE`.
-            ctx_size: crate::models::MIN_CONTEXT,
+            ctx_size: haruspex_core::models::MIN_CONTEXT,
             n_gpu_layers: Some(ALL_GPU_LAYERS),
             cache_ram_mib: CACHE_RAM_MAX_MIB,
             flash_attn: true,
@@ -112,7 +145,9 @@ impl Default for ServerConfig {
             mtp_draft_path: None,
             mmproj_on_cpu: false,
             cors_origin: None,
-            kv_cache_quant: crate::models::KvCacheQuant::Q8_0.as_str().to_string(),
+            kv_cache_quant: haruspex_core::models::KvCacheQuant::Q8_0
+                .as_str()
+                .to_string(),
             extra_args: Vec::new(),
         }
     }
@@ -121,7 +156,8 @@ impl Default for ServerConfig {
 impl ServerConfig {
     pub fn build_args(&self, model_path: &str) -> Vec<String> {
         let kv_quant =
-            crate::models::KvCacheQuant::from_str_lossy(Some(&self.kv_cache_quant)).as_str();
+            haruspex_core::models::KvCacheQuant::from_str_lossy(Some(&self.kv_cache_quant))
+                .as_str();
         let mut args = vec![
             "--model".to_string(),
             model_path.to_string(),
@@ -285,46 +321,12 @@ fn cors_args(origin: Option<&str>) -> Vec<String> {
 /// `http://localhost:1420` in dev, `tauri://localhost` packaged on Linux and
 /// macOS, `http://tauri.localhost` on Windows. Built by hand because the `url`
 /// crate calls the origin of a non-special scheme like `tauri:` opaque.
-fn webview_origin(url: &url::Url) -> Option<String> {
+pub fn webview_origin(url: &url::Url) -> Option<String> {
     let host = url.host_str()?;
     Some(match url.port() {
         Some(port) => format!("{}://{host}:{port}", url.scheme()),
         None => format!("{}://{host}", url.scheme()),
     })
-}
-
-/// The main webview's origin: read from the window when there is one, and
-/// worked out from the app's configuration when there is not (a start into
-/// the tray), so the server answers the page that opens later and no other.
-fn main_webview_origin(app: &AppHandle) -> Option<String> {
-    use tauri::Manager;
-    let from_window = app
-        .get_webview_window("main")
-        .and_then(|w| w.url().ok())
-        .and_then(|u| webview_origin(&u));
-    let origin = from_window.or_else(|| expected_webview_origin(app));
-    if origin.is_none() {
-        warn!("Could not work out the main window's origin; llama-server CORS stays open");
-    }
-    origin
-}
-
-/// The origin the main window's page will have, for when no window is open
-/// to ask: the dev server's in `tauri dev`, the platform's own in a built app.
-fn expected_webview_origin(app: &AppHandle) -> Option<String> {
-    let config = app.config();
-    if tauri::is_dev() {
-        return config.build.dev_url.as_ref().and_then(webview_origin);
-    }
-    let https = config
-        .app
-        .windows
-        .iter()
-        .find(|w| w.label == "main")
-        .or_else(|| config.app.windows.first())
-        .is_some_and(|w| w.use_https_scheme);
-    let on_windows = cfg!(any(windows, target_os = "android"));
-    Some(start_options::packaged_origin(on_windows, https).to_string())
 }
 
 struct ServerInner {
@@ -447,7 +449,7 @@ impl ServerInner {
 /// already at (or below) the ladder floor. Custom sizes that fall between
 /// rungs back down to the nearest rung underneath them.
 fn next_lower_ctx(ctx: u32) -> Option<u32> {
-    crate::models::CONTEXT_LADDER
+    haruspex_core::models::CONTEXT_LADDER
         .iter()
         .rev()
         .find(|&&rung| rung < ctx)
@@ -456,6 +458,12 @@ fn next_lower_ctx(ctx: u32) -> Option<u32> {
 
 pub struct LlamaServer {
     inner: Arc<Mutex<ServerInner>>,
+}
+
+impl Default for LlamaServer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl LlamaServer {
@@ -483,17 +491,17 @@ impl LlamaServer {
         }
     }
 
-    async fn set_status(&self, status: ServerStatus, app: &AppHandle) {
+    async fn set_status(&self, status: ServerStatus, host: &Host) {
         let mut inner = self.inner.lock().await;
         if inner.status != status {
             inner.status = status.clone();
-            let _ = app.emit("server-status-changed", &status);
+            emit(host, "server-status-changed", &status);
         }
     }
 
     pub async fn start(
         &self,
-        app: &AppHandle,
+        host: &Host,
         model_path: &str,
         config: Option<ServerConfig>,
     ) -> Result<(), String> {
@@ -506,15 +514,17 @@ impl LlamaServer {
         // previous hot-reload). Someone else's server there is left alone,
         // and the start fails saying whose it is.
         if let Err(msg) =
-            kill_process_on_port(config.port, "llama-server", sidecar_registry(app)).await
+            kill_process_on_port(config.port, "llama-server", host.sidecars().registry).await
         {
-            self.set_status(ServerStatus::Error(msg.clone()), app).await;
+            self.set_status(ServerStatus::Error(msg.clone()), host)
+                .await;
             return Err(msg);
         }
 
         if !Path::new(model_path).exists() {
             let msg = format!("Model file not found: {}", model_path);
-            self.set_status(ServerStatus::Error(msg.clone()), app).await;
+            self.set_status(ServerStatus::Error(msg.clone()), host)
+                .await;
             return Err(msg);
         }
 
@@ -537,15 +547,15 @@ impl LlamaServer {
         // again. The frontend store wipes its own copy on `startServer()`,
         // but we also emit the cleared state so any other listener (or a
         // late `get_cpu_fallback_state` poll) sees the truth.
-        let _ = app.emit("gpu-fallback-cleared", ());
+        emit(host, "gpu-fallback-cleared", &());
 
-        self.spawn_and_monitor(app, model_path).await
+        self.spawn_and_monitor(host, model_path).await
     }
 
-    async fn spawn_and_monitor(&self, app: &AppHandle, model_path: &str) -> Result<(), String> {
-        self.set_status(ServerStatus::Starting, app).await;
+    async fn spawn_and_monitor(&self, host: &Host, model_path: &str) -> Result<(), String> {
+        self.set_status(ServerStatus::Starting, host).await;
 
-        let args = Self::build_llama_args(app, &self.inner, model_path).await;
+        let args = Self::build_llama_args(host, &self.inner, model_path).await;
         let extra = self.inner.lock().await.config.extra_args.clone();
 
         info!(
@@ -553,7 +563,7 @@ impl LlamaServer {
             args_for_log(&args, &extra)
         );
 
-        let (rx, child) = Self::spawn_llama(app, &args)?;
+        let (rx, child) = Self::spawn_llama(host, &args)?;
 
         let gen = {
             let mut inner = self.inner.lock().await;
@@ -566,14 +576,14 @@ impl LlamaServer {
         // Spawn stdout/stderr reader
         Self::spawn_output_reader(
             self.inner.clone(),
-            app.clone(),
+            host.clone(),
             model_path.to_string(),
             rx,
             gen,
         );
 
         // Spawn health poller
-        Self::spawn_health_poller(self.inner.clone(), app.clone(), gen);
+        Self::spawn_health_poller(self.inner.clone(), host.clone(), gen);
 
         Ok(())
     }
@@ -594,15 +604,11 @@ impl LlamaServer {
     /// args plus `--mmproj` when the model has a multimodal projector. Shared
     /// by the initial spawn and both respawn paths (CPU fallback, auto-restart).
     async fn build_llama_args(
-        app: &AppHandle,
+        host: &Host,
         inner: &Arc<Mutex<ServerInner>>,
         model_path: &str,
     ) -> Vec<String> {
-        let mmproj_path = {
-            use tauri::Manager;
-            app.try_state::<crate::models::ModelManager>()
-                .and_then(|mgr| mgr.find_mmproj_for_model(std::path::Path::new(model_path)))
-        };
+        let mmproj_path = host.find_mmproj(Path::new(model_path));
         let state = inner.lock().await;
         let mut args = state.config.build_args(model_path);
         if let Some(path) = mmproj_path.as_ref() {
@@ -621,24 +627,25 @@ impl LlamaServer {
     /// paths applied. Returns the event stream + child handle. Shared by the
     /// initial spawn and both respawn paths.
     fn spawn_llama(
-        app: &AppHandle,
+        host: &Host,
         args: &[String],
     ) -> Result<(tokio::sync::mpsc::Receiver<SidecarEvent>, SidecarChild), String> {
         let mut cmd = sidecar_command("haruspex-llama-server")
             .map_err(|e| format!("Failed to create sidecar command: {}", e))?;
         cmd.args(args).env(API_KEY_ENV, api_key());
-        sidecar_util::with_library_paths(&mut cmd, app);
-        spawn_sidecar(cmd, "llama-server", sidecar_registry(app))
+        let sidecars = host.sidecars();
+        sidecar_util::with_library_paths(&mut cmd, sidecars.resource_dir.as_deref());
+        spawn_sidecar(cmd, "llama-server", sidecars.registry)
     }
 
     fn spawn_output_reader(
         inner: Arc<Mutex<ServerInner>>,
-        app: AppHandle,
+        host: Host,
         model_path: String,
         mut rx: tokio::sync::mpsc::Receiver<SidecarEvent>,
         generation: u64,
     ) {
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             while let Some(event) = rx.recv().await {
                 match event {
                     SidecarEvent::Stdout(line) => {
@@ -661,7 +668,7 @@ impl LlamaServer {
                     SidecarEvent::Terminated { code, signal } => {
                         Self::handle_termination(
                             &inner,
-                            &app,
+                            &host,
                             &model_path,
                             generation,
                             code,
@@ -687,7 +694,7 @@ impl LlamaServer {
     /// (CPU fallback, auto-restart) or report a terminal error.
     async fn handle_termination(
         inner: &Arc<Mutex<ServerInner>>,
-        app: &AppHandle,
+        host: &Host,
         model_path: &str,
         generation: u64,
         code: Option<i32>,
@@ -715,7 +722,7 @@ impl LlamaServer {
         if let Some(report) =
             Self::capture_crash_report(inner, code, signal, generation, model_path).await
         {
-            crash_telemetry::record(app, &report);
+            crash_telemetry::record(host.crash_log_dir().as_deref(), &report);
         }
 
         // Speculative decoding blamed? Drop that flag first. It is the one
@@ -725,7 +732,7 @@ impl LlamaServer {
         // throughput. Also catches the memory case at the ladder floor, where
         // there is no smaller context left to try.
         if let Some(reason) = Self::take_mtp_fallback(inner).await {
-            Self::respawn_without_mtp(inner, app, model_path, reason).await;
+            Self::respawn_without_mtp(inner, host, model_path, reason).await;
             return;
         }
 
@@ -733,12 +740,12 @@ impl LlamaServer {
         // on the same device before considering the CPU fallback — a smaller
         // KV cache on the GPU beats the full context on the CPU.
         if let Some(backoff) = Self::take_ctx_backoff(inner).await {
-            Self::respawn_ctx_backoff(inner, app, model_path, backoff).await;
+            Self::respawn_ctx_backoff(inner, host, model_path, backoff).await;
             return;
         }
 
         if Self::take_gpu_fallback(inner).await {
-            Self::respawn_cpu_fallback(inner, app, model_path).await;
+            Self::respawn_cpu_fallback(inner, host, model_path).await;
             return;
         }
 
@@ -754,7 +761,7 @@ impl LlamaServer {
             (ready, allowed)
         };
         if can_auto_restart {
-            Self::respawn_auto_restart(inner, app, model_path).await;
+            Self::respawn_auto_restart(inner, host, model_path).await;
             return;
         }
         if was_ready {
@@ -768,7 +775,7 @@ impl LlamaServer {
                 "Server crashed repeatedly — automatic restart paused. Check Logs or restart manually."
                     .to_string(),
             );
-            let _ = app.emit("server-status-changed", &state.status);
+            emit(host, "server-status-changed", &state.status);
             return;
         }
 
@@ -776,7 +783,7 @@ impl LlamaServer {
         let mut state = inner.lock().await;
         if state.status != ServerStatus::Stopped {
             state.status = ServerStatus::Error(format!("Server exited with code {}", exit_code));
-            let _ = app.emit("server-status-changed", &state.status);
+            emit(host, "server-status-changed", &state.status);
         }
     }
 
@@ -863,7 +870,7 @@ impl LlamaServer {
     /// walked in sequence, and each attempt reloads the model from scratch.
     async fn respawn_ctx_backoff(
         inner: &Arc<Mutex<ServerInner>>,
-        app: &AppHandle,
+        host: &Host,
         model_path: &str,
         backoff: ContextBackoffState,
     ) {
@@ -871,10 +878,10 @@ impl LlamaServer {
             "context size {} failed to allocate ({}) — retrying with {}",
             backoff.from, backoff.reason, backoff.to
         );
-        let _ = app.emit("context-backoff", &backoff);
-        save_context_size_without_a_page(app, backoff.from, backoff.to);
-        let args = Self::build_llama_args(app, inner, model_path).await;
-        match Self::spawn_llama(app, &args) {
+        emit(host, "context-backoff", &backoff);
+        save_context_size_without_a_page(host, backoff.from, backoff.to);
+        let args = Self::build_llama_args(host, inner, model_path).await;
+        match Self::spawn_llama(host, &args) {
             Ok((new_rx, new_child)) => {
                 let gen = {
                     let mut state = inner.lock().await;
@@ -885,19 +892,19 @@ impl LlamaServer {
                 };
                 Self::spawn_output_reader(
                     inner.clone(),
-                    app.clone(),
+                    host.clone(),
                     model_path.to_string(),
                     new_rx,
                     gen,
                 );
-                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
+                Self::spawn_health_poller(inner.clone(), host.clone(), gen);
             }
             Err(e) => {
                 error!("Context-backoff respawn failed: {}", e);
                 let mut state = inner.lock().await;
                 state.status =
                     ServerStatus::Error(format!("Context-backoff respawn failed: {}", e));
-                let _ = app.emit("server-status-changed", &state.status);
+                emit(host, "server-status-changed", &state.status);
             }
         }
     }
@@ -949,13 +956,13 @@ impl LlamaServer {
     /// scratch, so the retry needs its own reader and health-poll window.
     async fn respawn_without_mtp(
         inner: &Arc<Mutex<ServerInner>>,
-        app: &AppHandle,
+        host: &Host,
         model_path: &str,
         reason: String,
     ) {
         warn!("multi-token prediction failed ({reason}) — retrying without it");
-        let args = Self::build_llama_args(app, inner, model_path).await;
-        match Self::spawn_llama(app, &args) {
+        let args = Self::build_llama_args(host, inner, model_path).await;
+        match Self::spawn_llama(host, &args) {
             Ok((new_rx, new_child)) => {
                 let gen = {
                     let mut state = inner.lock().await;
@@ -964,22 +971,22 @@ impl LlamaServer {
                     state.generation += 1;
                     state.generation
                 };
-                let _ = app.emit("mtp-fallback-active", &reason);
-                save_setting_without_a_page(app, "mtpEnabled", serde_json::Value::Bool(false));
+                emit(host, "mtp-fallback-active", &reason);
+                save_setting_without_a_page(host, "mtpEnabled", serde_json::Value::Bool(false));
                 Self::spawn_output_reader(
                     inner.clone(),
-                    app.clone(),
+                    host.clone(),
                     model_path.to_string(),
                     new_rx,
                     gen,
                 );
-                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
+                Self::spawn_health_poller(inner.clone(), host.clone(), gen);
             }
             Err(e) => {
                 error!("MTP fallback respawn failed: {}", e);
                 let mut state = inner.lock().await;
                 state.status = ServerStatus::Error(format!("MTP fallback respawn failed: {}", e));
-                let _ = app.emit("server-status-changed", &state.status);
+                emit(host, "server-status-changed", &state.status);
             }
         }
     }
@@ -1008,14 +1015,10 @@ impl LlamaServer {
     /// the captured reason to the UI banner. Bumps generation and starts a fresh
     /// health poller so the CPU load gets a full timeout window rather than
     /// sharing the exhausted GPU attempt's poller.
-    async fn respawn_cpu_fallback(
-        inner: &Arc<Mutex<ServerInner>>,
-        app: &AppHandle,
-        model_path: &str,
-    ) {
+    async fn respawn_cpu_fallback(inner: &Arc<Mutex<ServerInner>>, host: &Host, model_path: &str) {
         warn!("Attempting CPU fallback (--n-gpu-layers 0)");
-        let args = Self::build_llama_args(app, inner, model_path).await;
-        match Self::spawn_llama(app, &args) {
+        let args = Self::build_llama_args(host, inner, model_path).await;
+        match Self::spawn_llama(host, &args) {
             Ok((new_rx, new_child)) => {
                 let (fallback_state, gen) = {
                     let mut state = inner.lock().await;
@@ -1031,21 +1034,21 @@ impl LlamaServer {
                     });
                     (GpuFallbackState { reason }, state.generation)
                 };
-                let _ = app.emit("gpu-fallback-active", &fallback_state);
+                emit(host, "gpu-fallback-active", &fallback_state);
                 Self::spawn_output_reader(
                     inner.clone(),
-                    app.clone(),
+                    host.clone(),
                     model_path.to_string(),
                     new_rx,
                     gen,
                 );
-                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
+                Self::spawn_health_poller(inner.clone(), host.clone(), gen);
             }
             Err(e) => {
                 error!("CPU fallback failed: {}", e);
                 let mut state = inner.lock().await;
                 state.status = ServerStatus::Error(format!("CPU fallback failed: {}", e));
-                let _ = app.emit("server-status-changed", &state.status);
+                emit(host, "server-status-changed", &state.status);
             }
         }
     }
@@ -1053,19 +1056,15 @@ impl LlamaServer {
     /// Respawn after a mid-operation crash while `Ready`. Moves status back to
     /// `Starting`, bumps generation, and restarts both the reader and the
     /// health poller for the new process.
-    async fn respawn_auto_restart(
-        inner: &Arc<Mutex<ServerInner>>,
-        app: &AppHandle,
-        model_path: &str,
-    ) {
+    async fn respawn_auto_restart(inner: &Arc<Mutex<ServerInner>>, host: &Host, model_path: &str) {
         warn!("llama-server crashed while Ready — attempting auto-restart");
         {
             let mut state = inner.lock().await;
             state.status = ServerStatus::Starting;
-            let _ = app.emit("server-status-changed", &state.status);
+            emit(host, "server-status-changed", &state.status);
         }
-        let args = Self::build_llama_args(app, inner, model_path).await;
-        match Self::spawn_llama(app, &args) {
+        let args = Self::build_llama_args(host, inner, model_path).await;
+        match Self::spawn_llama(host, &args) {
             Ok((new_rx, new_child)) => {
                 let gen = {
                     let mut state = inner.lock().await;
@@ -1076,24 +1075,24 @@ impl LlamaServer {
                 };
                 Self::spawn_output_reader(
                     inner.clone(),
-                    app.clone(),
+                    host.clone(),
                     model_path.to_string(),
                     new_rx,
                     gen,
                 );
-                Self::spawn_health_poller(inner.clone(), app.clone(), gen);
+                Self::spawn_health_poller(inner.clone(), host.clone(), gen);
             }
             Err(e) => {
                 error!("Auto-restart failed: {}", e);
                 let mut state = inner.lock().await;
                 state.status = ServerStatus::Error(format!("Auto-restart failed: {}", e));
-                let _ = app.emit("server-status-changed", &state.status);
+                emit(host, "server-status-changed", &state.status);
             }
         }
     }
 
-    fn spawn_health_poller(inner: Arc<Mutex<ServerInner>>, app: AppHandle, generation: u64) {
-        tauri::async_runtime::spawn(async move {
+    fn spawn_health_poller(inner: Arc<Mutex<ServerInner>>, host: Host, generation: u64) {
+        tokio::spawn(async move {
             let (port, requested_ctx) = {
                 let state = inner.lock().await;
                 (state.config.port, state.config.ctx_size)
@@ -1123,7 +1122,7 @@ impl LlamaServer {
             // llama.cpp `--fit` run, the server can silently shrink `n_ctx`
             // below what we asked for without failing health.
             let actual_ctx = if ok {
-                probe_actual_ctx(port, &get_llama_api_key()).await
+                probe_actual_ctx(port, api_key()).await
             } else {
                 None
             };
@@ -1144,10 +1143,11 @@ impl LlamaServer {
                             if let Some(requested) = state.requested.as_mut() {
                                 requested.options.ctx_size = actual;
                             }
-                            save_context_size_without_a_page(&app, requested_ctx, actual);
-                            let _ = app.emit(
+                            save_context_size_without_a_page(&host, requested_ctx, actual);
+                            emit(
+                                &host,
                                 "context-reconciled",
-                                ContextBackoffState {
+                                &ContextBackoffState {
                                     from: requested_ctx,
                                     to: actual,
                                     reason: "llama-server reduced context to fit available memory."
@@ -1157,7 +1157,7 @@ impl LlamaServer {
                         }
                     }
                     state.status = ServerStatus::Ready;
-                    let _ = app.emit("server-status-changed", &ServerStatus::Ready);
+                    emit(&host, "server-status-changed", &ServerStatus::Ready);
                 }
             } else if state.status == ServerStatus::Starting {
                 let msg = format!(
@@ -1166,7 +1166,7 @@ impl LlamaServer {
                 );
                 error!("{}", msg);
                 state.status = ServerStatus::Error(msg.clone());
-                let _ = app.emit("server-status-changed", &ServerStatus::Error(msg));
+                emit(&host, "server-status-changed", &ServerStatus::Error(msg));
             }
         });
     }
@@ -1197,11 +1197,11 @@ impl LlamaServer {
 
     /// Emit the server's status, and its CPU fallback if it is in one, as if
     /// they had just changed.
-    async fn announce(&self, app: &AppHandle) {
+    async fn announce(&self, host: &Host) {
         let status = self.get_status().await;
-        let _ = app.emit("server-status-changed", &status);
+        emit(host, "server-status-changed", &status);
         if let Some(fallback) = self.get_cpu_fallback_state().await {
-            let _ = app.emit("gpu-fallback-active", &fallback);
+            emit(host, "gpu-fallback-active", &fallback);
         }
     }
 
@@ -1256,47 +1256,6 @@ async fn probe_actual_ctx(port: u16, api_key: &str) -> Option<u32> {
         .and_then(|n| u32::try_from(n).ok())
 }
 
-// Tauri commands
-
-// Each optional flag is its own IPC argument so the TS side can name them.
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub async fn start_server(
-    app: AppHandle,
-    state: tauri::State<'_, LlamaServer>,
-    model_path: String,
-    // Required: the TS caller always resolves this to `DEFAULT_CONTEXT_SIZE`
-    // before invoking, so there's a single user-facing default (audit X4).
-    ctx_size: u32,
-    extra_args: Option<Vec<String>>,
-    // The user's `mtpEnabled` preference. `None` (first-run setup, which
-    // doesn't read settings) means "no objection" — the model's own capability
-    // decides, which is the same answer the default preference gives.
-    mtp: Option<bool>,
-    // The user's "keep the vision projector in system RAM" preference.
-    // `None` (first-run setup) means the default: projector on the GPU.
-    mmproj_on_cpu: Option<bool>,
-    // The user's "let models use system RAM" preference. `None` means off:
-    // every layer pinned to VRAM.
-    ram_offload: Option<bool>,
-    // Concurrent streams, 1-4. `None` means 1.
-    parallel: Option<u32>,
-    // KV-cache quantization (`"q4_0"`, `"q8_0"`, `"f16"`). `None` means `"q8_0"`.
-    kv_cache_quant: Option<String>,
-) -> Result<(), String> {
-    let defaults = StartOptions::default();
-    let options = StartOptions {
-        ctx_size,
-        extra_args: extra_args.unwrap_or_default(),
-        mtp: mtp.unwrap_or(defaults.mtp),
-        mmproj_on_cpu: mmproj_on_cpu.unwrap_or(defaults.mmproj_on_cpu),
-        ram_offload: ram_offload.unwrap_or(defaults.ram_offload),
-        parallel: parallel.unwrap_or(defaults.parallel),
-        kv_cache_quant: kv_cache_quant.unwrap_or(defaults.kv_cache_quant),
-    };
-    start_with_options(&app, &state, model_path, options).await
-}
-
 /// Start the server on `model_path` with the user's `options`, unless it is
 /// already up, or coming up, for exactly that: then nothing is restarted.
 ///
@@ -1306,7 +1265,7 @@ pub async fn start_server(
 /// Inference → Restart Server, a model switch), so it is never taken for a
 /// repeat.
 pub async fn start_with_options(
-    app: &AppHandle,
+    host: &Host,
     state: &LlamaServer,
     model_path: String,
     options: StartOptions,
@@ -1314,18 +1273,18 @@ pub async fn start_with_options(
     let request = StartRequest {
         model_path,
         options,
-        cors_origin: main_webview_origin(app),
+        cors_origin: host.page_origin(),
     };
     if state.is_running_as(&request).await {
         info!("llama-server is already running with these options; not restarting it");
         // The page that asked has set itself to "starting" and cleared its
         // CPU-fallback banner, as it does before every start. Nothing will
         // change to correct it, so say again how things stand.
-        state.announce(app).await;
+        state.announce(host).await;
         return Ok(());
     }
-    let config = server_config_for(app, &request);
-    state.start(app, &request.model_path, Some(config)).await?;
+    let config = server_config_for(host, &request);
+    state.start(host, &request.model_path, Some(config)).await?;
     state.set_requested(request).await;
     Ok(())
 }
@@ -1333,7 +1292,7 @@ pub async fn start_with_options(
 /// The server configuration a request comes to on this computer, with this
 /// model: what the user asked for, less what the model or the files on disk
 /// can't do.
-fn server_config_for(app: &AppHandle, request: &StartRequest) -> ServerConfig {
+fn server_config_for(host: &Host, request: &StartRequest) -> ServerConfig {
     let StartRequest {
         model_path,
         options,
@@ -1346,16 +1305,13 @@ fn server_config_for(app: &AppHandle, request: &StartRequest) -> ServerConfig {
     // A sibling drafter is only usable once it's actually on disk; without
     // the file, `--spec-type draft-mtp` would fail the start and burn a
     // fallback retry, so treat a missing drafter as "no MTP" up front.
-    let draft_path = {
-        use tauri::Manager;
-        app.try_state::<crate::models::ModelManager>()
-            .and_then(|mgr| mgr.find_mtp_draft_for_model(Path::new(model_path)))
-            .map(|p| p.to_string_lossy().to_string())
-    };
-    let mtp_usable = match crate::models::mtp_source_for(&filename) {
-        crate::models::MtpSource::None => false,
-        crate::models::MtpSource::Bundled => true,
-        crate::models::MtpSource::Sibling {
+    let draft_path = host
+        .find_mtp_draft(Path::new(model_path))
+        .map(|p| p.to_string_lossy().to_string());
+    let mtp_usable = match haruspex_core::models::mtp_source_for(&filename) {
+        haruspex_core::models::MtpSource::None => false,
+        haruspex_core::models::MtpSource::Bundled => true,
+        haruspex_core::models::MtpSource::Sibling {
             filename: draft, ..
         } => {
             if draft_path.is_none() {
@@ -1387,11 +1343,13 @@ fn server_config_for(app: &AppHandle, request: &StartRequest) -> ServerConfig {
         } else {
             Some(ALL_GPU_LAYERS)
         },
-        cache_ram_mib: cache_ram_mib(crate::hardware::total_ram_bytes(), offloaded_bytes),
+        cache_ram_mib: cache_ram_mib(crate::model_fit::total_ram_bytes(), offloaded_bytes),
         parallel: options.parallel.clamp(1, MAX_PARALLEL),
-        kv_cache_quant: crate::models::KvCacheQuant::from_str_lossy(Some(&options.kv_cache_quant))
-            .as_str()
-            .to_string(),
+        kv_cache_quant: haruspex_core::models::KvCacheQuant::from_str_lossy(Some(
+            &options.kv_cache_quant,
+        ))
+        .as_str()
+        .to_string(),
         mtp: mtp_on,
         mtp_draft_path: if mtp_on { draft_path } else { None },
         mmproj_on_cpu: options.mmproj_on_cpu,
@@ -1408,13 +1366,12 @@ fn server_config_for(app: &AppHandle, request: &StartRequest) -> ServerConfig {
 /// start into the tray no page is listening, and without this the window that
 /// opens later would ask for the setting that failed and restart a server
 /// that works.
-fn save_setting_without_a_page(app: &AppHandle, key: &str, value: serde_json::Value) {
+fn save_setting_without_a_page(host: &Host, key: &str, value: serde_json::Value) {
     use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
-    use tauri::Manager;
-    if app.get_webview_window("main").is_some() {
+    if host.page_open() {
         return;
     }
-    let Some(db) = app.try_state::<crate::db::Database>() else {
+    let Some(db) = host.db() else {
         return;
     };
     let mut inference = match get_section_value(&db, SettingsSection::Inference) {
@@ -1437,22 +1394,21 @@ fn save_setting_without_a_page(app: &AppHandle, key: &str, value: serde_json::Va
 
 /// [`save_setting_without_a_page`] for a context size the server came down
 /// to. As the page does, only when Settings still holds the size that failed.
-fn save_context_size_without_a_page(app: &AppHandle, from: u32, to: u32) {
+fn save_context_size_without_a_page(host: &Host, from: u32, to: u32) {
     use haruspex_core::settings::{get_section_value, SettingsSection};
-    use tauri::Manager;
-    let Some(db) = app.try_state::<crate::db::Database>() else {
+    let Some(db) = host.db() else {
         return;
     };
     let saved = get_section_value(&db, SettingsSection::Inference)
         .ok()
         .flatten();
     if StartOptions::from_settings(saved.as_ref()).ctx_size == from {
-        save_setting_without_a_page(app, "contextSize", serde_json::Value::from(to));
+        save_setting_without_a_page(host, "contextSize", serde_json::Value::from(to));
     }
 }
 
 /// Most concurrent streams Settings offers, and ceiling for the host-RAM prompt cache.
-pub(crate) use crate::model_fit::{CACHE_RAM_MAX_MIB, MAX_PARALLEL};
+pub use crate::model_fit::{CACHE_RAM_MAX_MIB, MAX_PARALLEL};
 
 /// `--n-gpu-layers` value that keeps every layer in VRAM.
 const ALL_GPU_LAYERS: i32 = 99;
@@ -1466,38 +1422,27 @@ const CACHE_RAM_HEADROOM_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 /// left after the weights and [`CACHE_RAM_HEADROOM_BYTES`], capped at
 /// [`CACHE_RAM_MAX_MIB`]. 0 disables the cache, which is what a machine
 /// already short of RAM wants.
-pub(crate) fn cache_ram_mib(total_ram: u64, offloaded_bytes: u64) -> u32 {
+pub fn cache_ram_mib(total_ram: u64, offloaded_bytes: u64) -> u32 {
     let spare = total_ram.saturating_sub(offloaded_bytes + CACHE_RAM_HEADROOM_BYTES);
     ((spare / 4) / (1024 * 1024)).min(CACHE_RAM_MAX_MIB as u64) as u32
 }
 
 /// The key the webview sends to llama-server as `Authorization: Bearer`.
 /// See `api_key`.
-#[tauri::command]
-pub fn get_llama_api_key() -> String {
-    api_key().to_string()
-}
-
-#[tauri::command]
-pub async fn stop_server(state: tauri::State<'_, LlamaServer>) -> Result<(), String> {
-    state.stop().await
-}
-
-#[tauri::command]
-pub async fn get_server_status(state: tauri::State<'_, LlamaServer>) -> Result<ServerStatus, ()> {
-    Ok(state.get_status().await)
-}
-
-/// Start the local model server from Rust, for a start into the tray: no page
-/// is there to do it, and jobs and remote turns need a model at once.
+/// Start the local model server with no page to do it, for a start into the
+/// tray: jobs and remote turns need a model at once.
 ///
 /// It starts what the page would: the model Settings names as active (else
 /// any installed one), with the options from Settings → Inference. Nothing
-/// starts when inference is remote or no model is installed.
-pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db::Database) {
-    use tauri::Manager;
+/// starts when inference is remote, no model is installed, or the server is
+/// already running.
+pub async fn auto_start_local_server_if_configured(
+    host: &Host,
+    server: &LlamaServer,
+    db: &Database,
+) {
     let inference = haruspex_core::settings::get_section_value(
-        &db,
+        db,
         haruspex_core::settings::SettingsSection::Inference,
     )
     .ok()
@@ -1505,22 +1450,16 @@ pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db
     if !start_options::uses_local_server(inference.as_ref()) {
         return;
     }
-    let Some(server) = app.try_state::<LlamaServer>() else {
-        return;
-    };
     if !matches!(server.get_status().await, ServerStatus::Stopped) {
         return;
     }
-    let Some(models) = app.try_state::<crate::models::ModelManager>() else {
-        return;
-    };
     let preferred = start_options::active_model_filename(inference.as_ref());
-    let Some(model_path) = models.active_model_path(preferred) else {
+    let Some(model_path) = host.active_model_path(preferred) else {
         return;
     };
     info!("Starting llama-server with no window open, on {model_path}");
     let options = StartOptions::from_settings(inference.as_ref());
-    if let Err(e) = start_with_options(&app, &server, model_path, options).await {
+    if let Err(e) = start_with_options(host, server, model_path, options).await {
         warn!("llama-server did not start with no window open: {e}");
     }
 }
@@ -1531,10 +1470,10 @@ pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db
 /// server's own status events. The model's path, or `None` when none is
 /// installed.
 pub async fn restart_from_settings(
-    app: &AppHandle,
-    db: &crate::db::Database,
+    host: &Host,
+    server: &LlamaServer,
+    db: &Database,
 ) -> Result<Option<String>, String> {
-    use tauri::Manager;
     let inference = haruspex_core::settings::get_section_value(
         db,
         haruspex_core::settings::SettingsSection::Inference,
@@ -1544,46 +1483,14 @@ pub async fn restart_from_settings(
             "Settings → Inference uses a remote server: switch it to Local first.".to_string(),
         );
     }
-    let server = app.state::<LlamaServer>();
-    let models = app.state::<crate::models::ModelManager>();
     let preferred = start_options::active_model_filename(inference.as_ref());
-    let Some(model_path) = models.active_model_path(preferred) else {
+    let Some(model_path) = host.active_model_path(preferred) else {
         return Ok(None);
     };
     server.stop().await?;
     let options = StartOptions::from_settings(inference.as_ref());
-    start_with_options(app, &server, model_path.clone(), options).await?;
+    start_with_options(host, server, model_path.clone(), options).await?;
     Ok(Some(model_path))
-}
-
-#[tauri::command]
-pub async fn get_server_logs(state: tauri::State<'_, LlamaServer>) -> Result<Vec<String>, ()> {
-    Ok(state.get_logs().await)
-}
-
-#[tauri::command]
-pub async fn clear_server_logs(state: tauri::State<'_, LlamaServer>) -> Result<(), ()> {
-    state.clear_logs().await;
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn get_cpu_fallback_state(
-    state: tauri::State<'_, LlamaServer>,
-) -> Result<Option<GpuFallbackState>, ()> {
-    Ok(state.get_cpu_fallback_state().await)
-}
-
-/// Read the persisted llama-server crash log (empty string if none yet).
-#[tauri::command]
-pub fn get_llama_crash_log(app: AppHandle) -> String {
-    crash_telemetry::read(&app)
-}
-
-/// Delete the persisted crash log.
-#[tauri::command]
-pub fn clear_llama_crash_log(app: AppHandle) {
-    crash_telemetry::clear(&app);
 }
 
 #[cfg(test)]
@@ -1729,7 +1636,7 @@ mod tests {
     /// harsher CPU fallback.
     #[tokio::test]
     async fn mtp_fallback_covers_the_context_ladder_floor() {
-        let inner = starting_with_mtp(crate::models::MIN_CONTEXT);
+        let inner = starting_with_mtp(haruspex_core::models::MIN_CONTEXT);
         {
             let mut state = inner.lock().await;
             state.ctx_alloc_error_detected = true;
@@ -1750,7 +1657,7 @@ mod tests {
     /// that is how one bad start turns into a CPU fallback nobody asked for.
     #[tokio::test]
     async fn mtp_fallback_clears_sibling_signals() {
-        let inner = starting_with_mtp(crate::models::MIN_CONTEXT);
+        let inner = starting_with_mtp(haruspex_core::models::MIN_CONTEXT);
         {
             let mut state = inner.lock().await;
             state.mtp_error_detected = true;
@@ -1782,7 +1689,7 @@ mod tests {
     fn default_config_values() {
         let config = ServerConfig::default();
         assert_eq!(config.port, 8765);
-        assert_eq!(config.ctx_size, crate::models::MIN_CONTEXT);
+        assert_eq!(config.ctx_size, haruspex_core::models::MIN_CONTEXT);
         assert_eq!(config.n_gpu_layers, Some(99));
         assert!(config.flash_attn);
         assert!(config.extra_args.is_empty());
@@ -1798,7 +1705,7 @@ mod tests {
         assert!(args.contains(&"--port".to_string()));
         assert!(args.contains(&"8765".to_string()));
         assert!(args.contains(&"--ctx-size".to_string()));
-        assert!(args.contains(&crate::models::MIN_CONTEXT.to_string()));
+        assert!(args.contains(&haruspex_core::models::MIN_CONTEXT.to_string()));
         assert!(args.contains(&"--n-gpu-layers".to_string()));
         assert!(args.contains(&"99".to_string()));
         assert!(args.contains(&"--flash-attn".to_string()));
