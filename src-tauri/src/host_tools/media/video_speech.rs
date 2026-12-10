@@ -107,8 +107,9 @@ async fn transcribe(args: &Value, run: &Run<'_>) -> Result<String, String> {
     };
     let refresh = args.get("refresh").and_then(Value::as_bool) == Some(true);
     let settings = run.settings.clone();
+    let transcriber = crate::video::transcriber(run.app);
     let list = stoppable(run.cancel, |job| {
-        video::transcribe_episode(run.app, which, refresh, settings, job, no_progress())
+        video::transcribe_episode(&transcriber, which, refresh, settings, job, no_progress())
     })
     .await?;
     Ok(answer(&list, stretch, args))
@@ -125,8 +126,9 @@ async fn transcribe_audio(args: &Value, run: &Run<'_>) -> Result<String, String>
     };
     let refresh = args.get("refresh").and_then(Value::as_bool) == Some(true);
     let overrides = run.settings.overrides.clone();
+    let transcriber = crate::video::transcriber(run.app);
     let t = stoppable(run.cancel, |job| {
-        video::transcribe_file(run.app, which, refresh, overrides, job, no_progress())
+        video::transcribe_file(&transcriber, which, refresh, overrides, job, no_progress())
     })
     .await?;
     Ok(answer(&[t], stretch, args))

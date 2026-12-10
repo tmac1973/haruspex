@@ -13,6 +13,7 @@ pub mod frames;
 pub mod kdenlive;
 pub mod loudness;
 pub mod mlt;
+pub mod ops;
 pub mod paths;
 pub mod probe;
 pub mod project;

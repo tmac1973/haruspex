@@ -26,6 +26,7 @@ pub mod links;
 pub mod loopback;
 pub mod mcp;
 pub mod media_env;
+pub mod media_files;
 pub mod net_util;
 pub mod notebook_files;
 pub mod orphans;
