@@ -1364,6 +1364,21 @@ pub fn video_thumbnail_from_image(
     write_thumbnail(&working_dir, &target, jpeg)
 }
 
+/// libx264 and the hardware encoders melt can use here, tried in
+/// `cache_dir/video-encoder-test` (the temp folder when there is none).
+pub async fn encoders_test(
+    overrides: BinaryOverrides,
+    cache_dir: Option<std::path::PathBuf>,
+) -> Result<Vec<super::encode::EncoderOption>, String> {
+    let found = binaries::resolve(&overrides).await;
+    let melt = found.require(Tool::Melt)?;
+    let ffmpeg = binaries::hardware_probe_ffmpeg(&overrides).await;
+    let scratch = cache_dir
+        .unwrap_or_else(|| std::env::temp_dir().join("haruspex"))
+        .join("video-encoder-test");
+    Ok(super::encode::test_encoders(ffmpeg.as_deref(), melt, &scratch).await)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

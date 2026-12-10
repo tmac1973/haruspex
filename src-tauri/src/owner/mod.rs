@@ -4,7 +4,6 @@
 
 pub mod commands;
 pub mod host_rpc;
-pub mod staging;
 
 pub use haruspex_services::owner::{clients, identity, media, pairing, server, speech, tls, trust};
 use media::DataMedia;

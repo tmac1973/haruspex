@@ -9,7 +9,6 @@ use crate::db::notebooks::{
 };
 use crate::db::*;
 use crate::db_commands::on_pool;
-use serde::Serialize;
 
 type Db<'a> = tauri::State<'a, Database>;
 
@@ -307,50 +306,17 @@ pub async fn notebook_embed_pending(
     state: Db<'_>,
     limit: i64,
 ) -> Result<i64, String> {
-    let db = state.inner().clone();
-    let dir = embed_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        if !crate::memory::embedder::model_present(&dir) {
-            return Err("The embedding model isn't downloaded.".to_string());
-        }
-        let embed = |t: &[String]| crate::memory::embedder::embed(&dir, t);
-        db.notebook_embed_pending(
-            &embed,
-            crate::memory::embedder::EMBEDDING_MODEL_NAME,
-            limit.clamp(1, 64) as usize,
-        )
-        .map(|n| n as i64)
-    })
-    .await
-    .map_err(|e| format!("embed task panicked: {e}"))?
+    haruspex_services::notebook_files::embed_pending(&state, embed_dir(&app)?, limit).await
 }
 
-/// Semantic search's state, for Settings → Notebooks.
-#[derive(Clone, Debug, Serialize, ts_rs::TS)]
-#[ts(export)]
-pub struct NotebookSemanticStatus {
-    pub model_present: bool,
-    #[ts(type = "number")]
-    pub pending: i64,
-}
+pub use haruspex_services::notebook_files::NotebookSemanticStatus;
 
 #[tauri::command]
 pub async fn notebook_semantic_status(
     app: tauri::AppHandle,
     state: Db<'_>,
 ) -> Result<NotebookSemanticStatus, String> {
-    let db = state.inner().clone();
-    let dir = embed_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(NotebookSemanticStatus {
-            model_present: crate::memory::embedder::model_present(&dir),
-            pending: db
-                .notebook_embed_pending_count(crate::memory::embedder::EMBEDDING_MODEL_NAME)?
-                as i64,
-        })
-    })
-    .await
-    .map_err(|e| format!("status task panicked: {e}"))?
+    haruspex_services::notebook_files::semantic_status(&state, embed_dir(&app)?).await
 }
 
 /// The folder a notebook's agent chat works in when the user picked none;

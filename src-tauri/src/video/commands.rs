@@ -107,15 +107,7 @@ pub async fn video_encoders_test(
     overrides: BinaryOverrides,
 ) -> Result<Vec<super::encode::EncoderOption>, String> {
     use tauri::Manager;
-    let found = binaries::resolve(&overrides).await;
-    let melt = found.require(Tool::Melt)?;
-    let ffmpeg = binaries::hardware_probe_ffmpeg(&overrides).await;
-    let scratch = app
-        .path()
-        .app_cache_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("haruspex"))
-        .join("video-encoder-test");
-    Ok(super::encode::test_encoders(ffmpeg.as_deref(), melt, &scratch).await)
+    encoders_test(overrides, app.path().app_cache_dir().ok()).await
 }
 
 /// Transcribe an episode's clips (or the ones named) with timestamps.
