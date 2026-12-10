@@ -134,7 +134,7 @@ fn refusal(status: u16, body: &str, path: &str) -> VideoError {
 }
 
 /// A failed call to `path` as a video error (`fromBackendError`).
-pub(super) fn video_error(e: ComfyError, path: &str) -> VideoError {
+pub fn video_error(e: ComfyError, path: &str) -> VideoError {
     match e {
         ComfyError::Cancelled => VideoError::cancelled(),
         ComfyError::Unreachable { message } => {
@@ -167,10 +167,7 @@ where
     }
 }
 
-pub(super) async fn json_call(
-    call: ComfyCall,
-    cancel: &CancellationToken,
-) -> Result<Value, VideoError> {
+pub async fn json_call(call: ComfyCall, cancel: &CancellationToken) -> Result<Value, VideoError> {
     stoppable(call, cancel, crate::toolchest::toolchest_json).await
 }
 
@@ -361,7 +358,7 @@ async fn ready_instance(entry: &Entry, cancel: &CancellationToken) -> Result<Ins
 }
 
 /// What `entry`'s instance can do now (`capabilities()`).
-pub(super) async fn capabilities(
+pub async fn capabilities(
     entry: &Entry,
     cancel: &CancellationToken,
 ) -> Result<VideoCaps, VideoError> {
@@ -652,7 +649,7 @@ async fn finish(
     let url = format!("{}{path}", server.base_url.trim_end_matches('/'));
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
-        stored = crate::audio_cache::commands::store_url_in(
+        stored = crate::audio_cache::store::store_url_in(
             &env.db,
             &env.audio_dir,
             &url,
@@ -666,7 +663,7 @@ async fn finish(
     .map_err(|e| VideoError::new(VideoErrorKind::Rejected, e))?;
     let mut stored = stored;
     if stored.mime == AVI {
-        stored = crate::video::commands::cache_webm_in(
+        stored = crate::video::ops::cache_webm_in(
             &env.db,
             &env.audio_dir,
             &stored.hash,
@@ -718,7 +715,7 @@ async fn finish(
 }
 
 /// Make one clip on `entry`'s instance (`generate`).
-pub(super) async fn generate(
+pub async fn generate(
     entry: &Entry,
     req: &VideoRequest,
     run: Run<'_>,
@@ -766,7 +763,7 @@ pub(super) async fn generate(
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpscaleRequest {
     pub title: String,
-    pub input: crate::video::commands::UpscaleInput,
+    pub input: crate::video::ops::UpscaleInput,
     /// The upscaler instance on the server.
     pub upscaler: String,
     pub scale: u32,
@@ -781,7 +778,7 @@ pub fn upscale_body(req: &UpscaleRequest) -> Value {
 /// Send `req` to its upscaler on `server`, follow the job to its end and
 /// keep the clip (`upscaleOn`, `finishUpscale`). The clip comes back with no
 /// sound: the caller puts the original's back.
-pub(super) async fn upscale(
+pub async fn upscale(
     server: &Server,
     req: &UpscaleRequest,
     run: Run<'_>,
@@ -824,7 +821,7 @@ pub(super) async fn upscale(
     let title = Some(req.title.clone()).filter(|t| !t.is_empty());
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
-        stored = crate::audio_cache::commands::store_url_in(
+        stored = crate::audio_cache::store::store_url_in(
             &env.db,
             &env.audio_dir,
             &url,
@@ -858,7 +855,7 @@ pub(super) async fn upscale(
 
 /// Follow a job an earlier run sent, on the server its handle names
 /// (`resume`). `entry` is the model it was sent for, when it still is.
-pub(super) async fn resume(
+pub async fn resume(
     entry: Option<&Entry>,
     handle: &VideoJobHandle,
     api_key: &str,
@@ -881,7 +878,7 @@ pub(super) async fn resume(
 }
 
 /// Let go of a kept clip on the server its handle names. Never fails.
-pub(super) async fn release(handle: &VideoJobHandle, api_key: &str) {
+pub async fn release(handle: &VideoJobHandle, api_key: &str) {
     let server = Server {
         base_url: handle.base_url.clone(),
         api_key: api_key.to_string(),
@@ -895,7 +892,7 @@ pub(super) async fn release(handle: &VideoJobHandle, api_key: &str) {
 /// A fake llama-toolchest server with video instances, for this module's
 /// tests and the router's.
 #[cfg(test)]
-pub(super) mod fake {
+pub mod fake {
     use std::sync::{Arc, Mutex};
 
     use axum::body::Bytes;
@@ -906,7 +903,7 @@ pub(super) mod fake {
     use serde_json::{json, Value};
 
     use super::super::video::{Entry, Env, Owner};
-    use crate::db::Database;
+    use haruspex_core::db::Database;
 
     /// What the server answers, and what it was sent.
     #[derive(Clone, Default)]
@@ -1308,8 +1305,7 @@ mod tests {
         assert!(!made.kept && !made.continued);
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::commands::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash)
-                .unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
         assert_eq!(bytes, b"WEBM video");
         let handle = handle.unwrap();
         assert_eq!((handle.id.as_str(), handle.model.as_str()), ("j1", "ti2v"));
@@ -1362,7 +1358,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let speech = crate::audio_cache::commands::store_bytes(
+        let speech = crate::audio_cache::store::store_bytes(
             &c.env.db,
             &c.env.audio_dir,
             b"RIFF fake speech",

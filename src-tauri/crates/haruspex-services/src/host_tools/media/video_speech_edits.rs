@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 use super::video_args::{parse_time, text};
 use super::video_look::refused;
 use super::video_report::format_time;
-use crate::video::commands as video;
+use super::MediaHost;
 use crate::video::edits::{self, Mapped, Placed, Plan, SpeechEdits};
 use crate::video::format::ProjectSummary;
+use crate::video::ops as video;
 use crate::video::project::{ProjectOp, VideoSettings};
 
 /// The tools this module runs.
@@ -28,7 +29,7 @@ const CANCEL: &str = "Cancel";
 
 /// What a call runs with.
 pub struct Run<'a> {
-    pub app: &'a tauri::AppHandle,
+    pub host: &'a MediaHost,
     pub workdir: &'a str,
     pub settings: VideoSettings,
     pub ctx: &'a ToolExecContext,
@@ -351,8 +352,9 @@ async fn voice_from_clip(args: &Value, run: &Run<'_>) -> Result<String, String> 
             "Not saved: the user did not confirm it is their voice or one they may use.".into(),
         );
     }
-    let voice = crate::voices::voice_add_clip(
-        run.app.clone(),
+    let voice = crate::voices::add_clip(
+        &run.host.transcriber,
+        &run.host.voices_root()?,
         run.workdir.into(),
         path,
         from,

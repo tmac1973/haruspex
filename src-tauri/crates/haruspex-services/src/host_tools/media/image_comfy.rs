@@ -57,7 +57,7 @@ const NO_INPAINT_WORKFLOW: &str =
 const EDIT_IS_OPAQUE: &str = "An edit cannot make transparent images, so the background is solid.";
 
 /// One call to the server, with its key.
-pub(super) fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
+pub fn call(server: &Server, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
     ComfyCall {
         base_url: server.base_url.clone(),
         api_key: server.api_key.clone(),
@@ -84,7 +84,7 @@ fn miss_of(e: ComfyError, path: &str) -> Miss {
 }
 
 /// The server's GET answers, for the graph module's lookups.
-pub(super) struct Lister<'a>(pub &'a Server);
+pub struct Lister<'a>(pub &'a Server);
 
 #[async_trait::async_trait]
 impl ComfyLister for Lister<'_> {
@@ -154,7 +154,7 @@ async fn ready(entry: &Entry, server: &Server) -> Result<Vec<Template>, Miss> {
 
 /// The prompt ids the server is running and has waiting, or `None` when it
 /// can't say (`queueState`).
-pub(super) async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> {
+pub async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> {
     let q = crate::comfy::comfy_json(call(server, "GET", "/queue", None))
         .await
         .ok()?;
@@ -172,7 +172,7 @@ pub(super) async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<Str
 /// Stop our prompt and nothing else (`cancelPrompt`): off the queue while it
 /// waits, interrupted by its id while it runs, untouched when the queue can't
 /// be read. Best effort: the run is ending either way.
-pub(super) async fn cancel_prompt(server: &Server, prompt_id: &str) {
+pub async fn cancel_prompt(server: &Server, prompt_id: &str) {
     let Some((running, pending)) = queue_state(server).await else {
         return;
     };
@@ -187,7 +187,7 @@ pub(super) async fn cancel_prompt(server: &Server, prompt_id: &str) {
 }
 
 /// `/view` for one saved file (`viewPath`).
-pub(super) fn view_path(file: &OutputImage) -> String {
+pub fn view_path(file: &OutputImage) -> String {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("filename", &file.filename)
         .append_pair("subfolder", &file.subfolder)
@@ -204,7 +204,7 @@ pub(super) fn view_path(file: &OutputImage) -> String {
 }
 
 /// Queue `graph`, follow it to the end, and fetch what `output_node` saved.
-pub(super) async fn run(
+pub async fn run(
     server: &Server,
     graph: Value,
     output_node: &str,
@@ -276,7 +276,7 @@ async fn upload(
 }
 
 /// [`upload`] under `prefix`, as `haruspex-upscale` for an upscale.
-pub(super) async fn upload_as(
+pub async fn upload_as(
     server: &Server,
     picture: &EditPicture,
     prefix: &str,
@@ -343,7 +343,7 @@ async fn edit_template<'a>(
 }
 
 /// "ComfyUI at asmodean:8188" (`imageServedBy`).
-pub(super) fn served_by(server: &Server) -> String {
+pub fn served_by(server: &Server) -> String {
     let host = server.host();
     if host.is_empty() || host.to_lowercase().contains("comfyui") {
         "ComfyUI".to_string()

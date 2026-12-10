@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use super::video_args::{episode, number, parse_time, text};
 use super::video_look::refused;
 use super::video_report::{format_duration, format_time};
-use crate::video::commands::{self as video, AudioFile, EpisodeClips};
+use super::MediaHost;
+use crate::video::ops::{self as video, AudioFile, EpisodeClips};
 use crate::video::project::VideoSettings;
 use crate::video::subtitles::Chapter;
 use crate::video::transcribe::Transcript;
@@ -32,7 +33,7 @@ pub const WORD_CAP: usize = 600;
 
 /// What a call runs with.
 pub struct Run<'a> {
-    pub app: &'a tauri::AppHandle,
+    pub host: &'a MediaHost,
     pub workdir: &'a str,
     pub settings: VideoSettings,
     pub cancel: &'a CancellationToken,
@@ -73,7 +74,7 @@ async fn stoppable<T, F: std::future::Future<Output = T>>(
     let job = job_id();
     let stop = {
         let (job, cancel) = (job.clone(), cancel.clone());
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             cancel.cancelled().await;
             video::video_transcribe_cancel(job);
         })
@@ -107,9 +108,9 @@ async fn transcribe(args: &Value, run: &Run<'_>) -> Result<String, String> {
     };
     let refresh = args.get("refresh").and_then(Value::as_bool) == Some(true);
     let settings = run.settings.clone();
-    let transcriber = crate::video::transcriber(run.app);
+    let transcriber = &run.host.transcriber;
     let list = stoppable(run.cancel, |job| {
-        video::transcribe_episode(&transcriber, which, refresh, settings, job, no_progress())
+        video::transcribe_episode(transcriber, which, refresh, settings, job, no_progress())
     })
     .await?;
     Ok(answer(&list, stretch, args))
@@ -126,9 +127,9 @@ async fn transcribe_audio(args: &Value, run: &Run<'_>) -> Result<String, String>
     };
     let refresh = args.get("refresh").and_then(Value::as_bool) == Some(true);
     let overrides = run.settings.overrides.clone();
-    let transcriber = crate::video::transcriber(run.app);
+    let transcriber = &run.host.transcriber;
     let t = stoppable(run.cancel, |job| {
-        video::transcribe_file(&transcriber, which, refresh, overrides, job, no_progress())
+        video::transcribe_file(transcriber, which, refresh, overrides, job, no_progress())
     })
     .await?;
     Ok(answer(&[t], stretch, args))

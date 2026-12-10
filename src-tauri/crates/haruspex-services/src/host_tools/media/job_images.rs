@@ -25,26 +25,26 @@ use haruspex_core::job_images::{
     CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
     ImageResult, JobImageHost,
 };
-use tauri::AppHandle;
 
 use super::image::{
     app_env, entries_with_keys, order_for, place_of, random_seed, read_entries, runs_here,
     try_on_drawn, Drawn, Entry, Env, ImageArgs, Miss, NOT_SET_UP, TOOLCHEST,
 };
 use super::setting;
+use super::MediaHost;
 
 /// What `noneCanSay` says when no model can draw the request.
 const NONE_CAN_DRAW: &str = "No image model in Settings → Image generation can draw this.";
 
 /// The app's image models, as a job draws on them.
 pub struct AppJobImages {
-    app: AppHandle,
+    host: MediaHost,
     db: Database,
 }
 
 impl AppJobImages {
-    pub fn new(app: AppHandle, db: Database) -> Self {
-        Self { app, db }
+    pub fn new(host: MediaHost, db: Database) -> Self {
+        Self { host, db }
     }
 }
 
@@ -61,7 +61,7 @@ impl JobImageHost for AppJobImages {
 
     async fn capabilities(&self) -> ImageCapabilities {
         let all = entries_with_keys(&self.db).await;
-        let env = app_env(&self.app, &self.db);
+        let env = app_env(&self.host, &self.db);
         match drawing_entry(&all) {
             Some(entry) => capabilities_for(&entry, &env).await,
             None => ImageCapabilities::default(),
@@ -74,7 +74,7 @@ impl JobImageHost for AppJobImages {
         cancel: &CancellationToken,
     ) -> Result<ImageResult, ImageError> {
         let all = entries_with_keys(&self.db).await;
-        let env = app_env(&self.app, &self.db);
+        let env = app_env(&self.host, &self.db);
         generate_on(&all, request, cancel, &env).await
     }
 
@@ -96,7 +96,9 @@ impl JobImageHost for AppJobImages {
 
     /// In the image cache, as `image_store_bytes` keeps a generated picture.
     async fn store_image(&self, png: &[u8], width: u32, height: u32) -> Option<String> {
-        let dir = crate::image_cache::cache_dir(&self.app)
+        let dir = self
+            .host
+            .image_dir()
             .map_err(|e| log::warn!("job image: no image cache: {e}"))
             .ok()?;
         let (db, png) = (self.db.clone(), png.to_vec());
@@ -544,8 +546,8 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
 }
 
 /// The host as the core takes it.
-pub fn host(app: AppHandle, db: Database) -> Arc<dyn JobImageHost> {
-    Arc::new(AppJobImages::new(app, db))
+pub fn host(host: MediaHost, db: Database) -> Arc<dyn JobImageHost> {
+    Arc::new(AppJobImages::new(host, db))
 }
 
 #[cfg(test)]

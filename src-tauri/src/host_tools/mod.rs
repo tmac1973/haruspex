@@ -67,11 +67,12 @@ impl TauriHostToolBridge {
 
     /// Also make speech and music when no window is open (see [`media`]).
     pub fn with_media(mut self, app: tauri::AppHandle, db: haruspex_core::db::Database) -> Self {
+        let host = media::media_host(&app);
         self.video = Some(media::video_look::HeadlessVideo::new(
-            app.clone(),
+            host.clone(),
             db.clone(),
         ));
-        self.media = Some(media::HeadlessMedia::new(app, db));
+        self.media = Some(media::HeadlessMedia::new(host, db));
         self
     }
 

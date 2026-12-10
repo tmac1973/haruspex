@@ -805,7 +805,7 @@ fn key_of(key: &str) -> Result<&str, VideoError> {
 }
 
 /// What `entry`'s model can do at its tier (`capabilities()`).
-pub(super) async fn capabilities(
+pub async fn capabilities(
     entry: &Entry,
     env: &Env,
     cancel: &CancellationToken,
@@ -864,7 +864,7 @@ fn check(entry: &Entry, m: &VideoModel, req: &VideoRequest) -> Result<(), VideoE
 
 /// A picture from the image cache as a data URL (`dataUrlOf`).
 fn data_url_of(image: &CachedFile, env: &Env) -> Result<String, VideoError> {
-    let bytes = crate::image_cache::commands::read_cached(&env.db, &env.image_dir, &image.hash)
+    let bytes = crate::image_cache::store::read_cached(&env.db, &env.image_dir, &image.hash)
         .map_err(|_| rejected(format!("{} is no longer in the image cache.", image.name)))?;
     let mime = image::guess_format(&bytes).map_or("image/png", |f| f.to_mime_type());
     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -944,7 +944,7 @@ async fn keep(
     id: &str,
     req: &VideoRequest,
     run: Run<'_>,
-) -> Result<crate::audio_cache::commands::StoredAudio, VideoError> {
+) -> Result<crate::audio_cache::store::StoredAudio, VideoError> {
     let client = client(env, DOWNLOAD_TIMEOUT)?;
     let url = format!(
         "{}/v1/videos/{}/content?index=0",
@@ -975,7 +975,7 @@ async fn keep(
         run.owner.code_session_id.as_deref(),
     );
     let not_kept = |e: String| rejected(format!("The clip could not be kept: {e}"));
-    crate::audio_cache::commands::store_bytes_titled(
+    crate::audio_cache::store::store_bytes_titled(
         &env.db,
         &env.audio_dir,
         &bytes,
@@ -1039,7 +1039,7 @@ async fn finish(
 }
 
 /// Send one clip and follow it to its end (`generateWith`).
-pub(super) async fn generate(
+pub async fn generate(
     entry: &Entry,
     req: &VideoRequest,
     run: Run<'_>,
@@ -1099,7 +1099,7 @@ pub(super) async fn generate(
 
 /// Follow a job an earlier run sent (`resume`). `entry` is the model it was
 /// sent for, when it still is.
-pub(super) async fn resume(
+pub async fn resume(
     entry: Option<&Entry>,
     handle: &VideoJobHandle,
     api_key: &str,
@@ -1115,7 +1115,7 @@ pub(super) async fn resume(
 
 /// OpenRouter keeps no clip for a later one to continue, so there is nothing
 /// to let go of.
-pub(super) async fn release(handle: &VideoJobHandle, _api_key: &str) {
+pub async fn release(handle: &VideoJobHandle, _api_key: &str) {
     log::debug!("openrouter keeps no clip to release ({})", handle.id);
 }
 
@@ -1479,8 +1479,7 @@ mod tests {
         assert_eq!((made.width, made.height), (1280, 720));
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::commands::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash)
-                .unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
         assert_eq!(bytes, b"CLIP gen-1");
         let handle = handle.unwrap();
         assert_eq!(

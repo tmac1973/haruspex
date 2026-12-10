@@ -19,7 +19,8 @@ use serde_json::{json, Value};
 use super::job_media::video_settings;
 use super::video_args::{episode, number, parse_time, text};
 use super::video_report::format_time;
-use crate::video::commands::{
+use super::MediaHost;
+use crate::video::ops::{
     self as video, ContactSheet, FrameRequest, StillRequest, ThumbnailWritten,
 };
 
@@ -43,13 +44,13 @@ const TEXT_ARGS: &[&str] = &["title", "text", "caption", "overlay"];
 /// The look tools, for turns with no window.
 #[derive(Clone)]
 pub struct HeadlessVideo {
-    app: tauri::AppHandle,
+    host: MediaHost,
     db: Database,
 }
 
 impl HeadlessVideo {
-    pub fn new(app: tauri::AppHandle, db: Database) -> Self {
-        Self { app, db }
+    pub fn new(host: MediaHost, db: Database) -> Self {
+        Self { host, db }
     }
 
     /// Their schemas, the window's.
@@ -95,7 +96,7 @@ impl HeadlessVideo {
         };
         if edits {
             let run = super::video_speech_edits::Run {
-                app: &self.app,
+                host: &self.host,
                 workdir: &workdir,
                 settings: video_settings(&self.db),
                 ctx,
@@ -104,7 +105,7 @@ impl HeadlessVideo {
         }
         if speech {
             let run = super::video_speech::Run {
-                app: &self.app,
+                host: &self.host,
                 workdir: &workdir,
                 settings: video_settings(&self.db),
                 cancel: &ctx.cancel,
@@ -120,7 +121,7 @@ impl HeadlessVideo {
                 let encoder = super::text_setting(&self.db, "videoEncoder");
                 return Some(
                     super::video_project::render(
-                        &self.app, args, &workdir, owner, encoder, settings,
+                        &self.host, args, &workdir, owner, encoder, settings,
                     )
                     .await,
                 );
@@ -211,12 +212,12 @@ impl HeadlessVideo {
             "time" => format!("at {}", format_time(request.at_secs.unwrap_or(0.0))),
             other => other.to_string(),
         };
-        let made = video::video_still_extract(
-            self.app.clone(),
+        let made = video::still_extract(
             look.workdir.clone(),
             episode(args),
             request,
             video_settings(&self.db),
+            |hash| video::cached_clip(&self.db, self.host.audio_dir(), hash),
         )
         .await;
         let made = match made {
@@ -322,7 +323,7 @@ impl HeadlessVideo {
             mask: None,
             inpaint: None,
         };
-        let env = super::image::app_env(&self.app, &self.db);
+        let env = super::image::app_env(&self.host, &self.db);
         let made = super::image::route(
             &entries,
             &image_args,
@@ -350,7 +351,7 @@ struct Look {
 }
 
 /// A refusal as the window words one: `{"error": …}`.
-pub(super) fn refused(message: &str) -> ToolOutput {
+pub fn refused(message: &str) -> ToolOutput {
     ToolOutput::err(json!({ "error": message }).to_string())
 }
 

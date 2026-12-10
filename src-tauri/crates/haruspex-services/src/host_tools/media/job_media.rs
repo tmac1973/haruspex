@@ -22,10 +22,10 @@ use haruspex_core::job_media::{
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
 
 use super::music::{make_job_song, ready_instance_tasks, Server, POLL, TOOLCHEST};
 use super::speech::{engine_of, speak_for, SpeechArgs};
+use super::MediaHost;
 use super::{api_key, setting, text_setting};
 use crate::video::binaries::BinaryOverrides;
 use crate::video::project::VideoSettings;
@@ -70,7 +70,7 @@ pub fn music_place(db: &Database) -> MusicPlace {
 
 /// The app's music and speech, as a job reaches them.
 pub struct AppJobSound {
-    app: AppHandle,
+    host: MediaHost,
     db: Database,
 }
 
@@ -100,7 +100,7 @@ impl AppJobSound {
 /// How long a cached song is: a WAV's header, else ffprobe; `None` when
 /// neither can tell (`measuredSong`).
 async fn measured(db: &Database, dir: &std::path::Path, hash: &str) -> Option<f64> {
-    let path = crate::audio_cache::commands::cached_path(db, dir, hash).ok()?;
+    let path = crate::audio_cache::store::cached_path(db, dir, hash).ok()?;
     let bytes = std::fs::read(&path).ok()?;
     if bytes.starts_with(b"RIFF") {
         let secs = crate::speech_server::wav_seconds(&bytes);
@@ -137,7 +137,7 @@ impl JobSoundHost for AppJobSound {
     ) -> Result<Sound, String> {
         self.needs_here()?;
         let (server, chosen) = self.server().await;
-        let dir = crate::audio_cache::cache_dir(&self.app)?;
+        let dir = self.host.audio_dir()?;
         let (hash, said) =
             make_job_song(&server, &chosen, request, (&self.db, &dir), cancel, POLL).await?;
         // The server says the length it planned; the file says the truth.
@@ -166,7 +166,7 @@ impl JobSoundHost for AppJobSound {
         };
         let engine = engine_of(&self.db);
         let spoken = speak_for(
-            &self.app,
+            &self.host,
             &self.db,
             &args,
             engine,
@@ -182,7 +182,7 @@ impl JobSoundHost for AppJobSound {
 
 /// The app's video and audio commands, as a job runs them.
 pub struct AppJobMedia {
-    app: AppHandle,
+    host: MediaHost,
     db: Database,
 }
 
@@ -234,8 +234,8 @@ enum Call {
         overrides: BinaryOverrides,
     },
     EnsureEpisode(Folder),
-    Frames(WithSettings<crate::video::commands::FrameRequest>),
-    Still(WithSettings<crate::video::commands::StillRequest>),
+    Frames(WithSettings<crate::video::ops::FrameRequest>),
+    Still(WithSettings<crate::video::ops::StillRequest>),
     Cut(WithSettings<crate::video::project::CutSpec>),
     Render(crate::video::tasks::RenderRequest),
     TaskList(Option<String>),
@@ -243,7 +243,7 @@ enum Call {
     TaskNotices(String),
     SaveAudio(Save),
     ImportAudio(Import),
-    Join(Join<crate::video::commands::AudioSlice>),
+    Join(Join<crate::video::ops::AudioSlice>),
     Crossfade(Join<String>),
     Silences(Silences),
 }
@@ -374,8 +374,13 @@ fn decode(name: &str, args: &Value) -> Result<Call, String> {
 impl AppJobMedia {
     /// Run a decoded call.
     async fn run(&self, call: Call) -> Result<Value, String> {
-        use crate::video::commands as video;
-        let tasks = || self.app.state::<crate::tasks::BackgroundTasks>();
+        use crate::video::ops as video;
+        let tasks = || {
+            self.host
+                .tasks
+                .clone()
+                .ok_or("Background tasks aren't available while Haruspex is starting.")
+        };
         match call {
             Call::ListDir { workdir, rel_path } => {
                 answer(crate::fs_tools::path::fs_list_dir(workdir, rel_path).await?)
@@ -391,39 +396,37 @@ impl AppJobMedia {
                 answer(video::video_frames(a.working_dir, a.episode, a.request, a.settings).await?)
             }
             Call::Still(a) => answer(
-                video::video_still_extract(
-                    self.app.clone(),
-                    a.working_dir,
-                    a.episode,
-                    a.request,
-                    a.settings,
-                )
+                video::still_extract(a.working_dir, a.episode, a.request, a.settings, |hash| {
+                    video::cached_clip(&self.db, self.host.audio_dir(), hash)
+                })
                 .await?,
             ),
             Call::Cut(a) => answer(
                 video::video_project_cut(a.working_dir, a.episode, a.request, a.settings).await?,
             ),
             Call::Render(request) => {
-                let videos = self.app.state::<crate::video::tasks::VideoTasks>();
-                answer(video::video_render_start(tasks(), videos, request).await?)
+                let videos = self
+                    .host
+                    .video_tasks
+                    .clone()
+                    .ok_or("Rendering isn't available while Haruspex is starting.")?;
+                answer(video::video_render_start(&tasks()?, &videos, request).await?)
             }
-            Call::TaskList(owner) => answer(crate::tasks::commands::task_list(tasks(), owner)),
-            Call::TaskCancel(id) => answer(crate::tasks::commands::task_cancel(tasks(), id)),
-            Call::TaskNotices(owner) => {
-                answer(crate::tasks::commands::task_take_notices(tasks(), owner))
-            }
+            Call::TaskList(owner) => answer(tasks()?.list(owner.as_deref())),
+            Call::TaskCancel(id) => answer(tasks()?.cancel(&id)),
+            Call::TaskNotices(owner) => answer(tasks()?.take_notices(&owner)),
             Call::SaveAudio(a) => {
-                let dir = crate::audio_cache::cache_dir(&self.app)?;
+                let dir = self.host.audio_dir()?;
                 let to = crate::fs_tools::resolve_in_workdir(
                     std::path::Path::new(&a.workdir),
                     &a.rel_path,
                 )?;
-                crate::audio_cache::commands::save_in_folder(&self.db, &dir, &a.hash, &to)?;
+                crate::audio_cache::store::save_in_folder(&self.db, &dir, &a.hash, &to)?;
                 Ok(Value::Null)
             }
             Call::ImportAudio(a) => {
-                let dir = crate::audio_cache::cache_dir(&self.app)?;
-                let stored = crate::media_commands::import_audio_in(
+                let dir = self.host.audio_dir()?;
+                let stored = crate::media_files::import_audio_in(
                     &self.db,
                     &dir,
                     &a.working_dir,
@@ -479,13 +482,13 @@ impl JobMediaHost for AppJobMedia {
 }
 
 /// The hosts as the core takes them.
-pub fn hosts(app: AppHandle, db: Database) -> (Arc<dyn JobSoundHost>, Arc<dyn JobMediaHost>) {
+pub fn hosts(host: MediaHost, db: Database) -> (Arc<dyn JobSoundHost>, Arc<dyn JobMediaHost>) {
     (
         Arc::new(AppJobSound {
-            app: app.clone(),
+            host: host.clone(),
             db: db.clone(),
         }),
-        Arc::new(AppJobMedia { app, db }),
+        Arc::new(AppJobMedia { host, db }),
     )
 }
 
@@ -672,7 +675,7 @@ mod tests {
 
     #[test]
     fn every_command_a_job_may_run_is_one_the_window_registers() {
-        let registered = include_str!("../../lib.rs");
+        let registered = include_str!("../../../../../src/lib.rs");
         for name in MEDIA_COMMANDS {
             assert!(
                 registered.contains(name),

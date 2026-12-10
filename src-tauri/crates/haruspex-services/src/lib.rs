@@ -17,6 +17,7 @@ pub mod command_scope;
 pub mod email;
 pub mod env_util;
 pub mod fs_tools;
+pub mod host_tools;
 pub mod http_util;
 pub mod image_cache;
 pub mod image_engine;

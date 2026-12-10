@@ -31,7 +31,7 @@ use super::{
     api_key, cache_url, failed, owner_of, prepare_save, read_picture, save_image_in, saved_line,
     setting, trimmed, HeadlessMedia,
 };
-use crate::db::Database;
+use haruspex_core::db::Database;
 
 /// The longest edge a result may have: a 16 MP picture stays inside the cache.
 pub const MAX_EDGE: u32 = 4096;
@@ -46,7 +46,7 @@ const TOOLCHEST_ROUTE: &str = "/v1/images/upscale";
 const TOOLCHEST_TIMEOUT_MS: u64 = 900_000;
 
 /// Lemonade's Real-ESRGAN, which `/api/v1/images/upscale` runs on sd-cpp.
-pub(super) const LEMONADE_UPSCALER: &str = "RealESRGAN-x4plus";
+pub const LEMONADE_UPSCALER: &str = "RealESRGAN-x4plus";
 const LEMONADE_ROUTE: &str = "/api/v1/images/upscale";
 const LEMONADE_TIMEOUT_MS: u64 = 900_000;
 
@@ -143,7 +143,7 @@ async fn upscalers_with_keys(db: &Database) -> Vec<Upscaler> {
 }
 
 /// The upscalers in the `key` list that are on, with their API keys read.
-pub(super) async fn upscalers_on(db: &Database, key: &str) -> Vec<Upscaler> {
+pub async fn upscalers_on(db: &Database, key: &str) -> Vec<Upscaler> {
     let mut on: Vec<Upscaler> = read_upscalers(setting(db, key).as_ref())
         .into_iter()
         .filter(|u| !u.disabled)
@@ -664,7 +664,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     } else {
         4
     };
-    let image_dir = match crate::image_cache::cache_dir(&media.app) {
+    let image_dir = match media.host.image_dir() {
         Ok(dir) => dir,
         Err(e) => return failed(format!("Could not upscale it: {e}")),
     };
@@ -698,7 +698,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
     let upscalers = upscalers_with_keys(&media.db).await;
     let models = entries_with_keys(&media.db).await;
-    let env = app_env(&media.app, &media.db);
+    let env = app_env(&media.host, &media.db);
     let named = trimmed(args.get("model")).to_string();
     if let Some(place) = super::image_task::place(media, args, ctx) {
         let source_hash = match keep_picture(

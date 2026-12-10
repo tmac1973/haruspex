@@ -547,15 +547,15 @@ pub fn run() {
                     app.handle().clone(),
                 )));
                 core_arc.set_job_images(host_tools::media::job_images::host(
-                    app.handle().clone(),
+                    host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
                 ));
                 core_arc.set_job_video(host_tools::media::job_video::host(
-                    app.handle().clone(),
+                    host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
                 ));
                 let (sound, media) = host_tools::media::job_media::hosts(
-                    app.handle().clone(),
+                    host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
                 );
                 core_arc.set_job_sound(sound);

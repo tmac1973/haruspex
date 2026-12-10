@@ -10,13 +10,13 @@
 use haruspex_core::tools::native::media_gen::{KOKORO_VOICES, SPEECH_MAX_CHARS, SPEECH_MAX_LINES};
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::Value;
-use tauri::Manager;
 
+use super::MediaHost;
 use super::{
     api_key, cache_url, failed, minutes_and_seconds, owner_of, prepare_save, save_cached_audio,
     text_setting, trimmed, HeadlessMedia, SaveTarget,
 };
-use crate::db::Database;
+use haruspex_core::db::Database;
 
 const MIN_SPEED: f64 = 0.5;
 const MAX_SPEED: f64 = 2.0;
@@ -319,7 +319,7 @@ pub fn answer(args: &SpeechArgs, made: &Spoken, url: &str, saved: Option<&str>) 
 }
 
 /// The engine Settings → Audio → Speech engine picks.
-pub(super) fn engine_of(db: &Database) -> Engine {
+pub fn engine_of(db: &Database) -> Engine {
     if text_setting(db, "speechBackendKind") == "llama-server" {
         Engine::Server
     } else {
@@ -334,9 +334,9 @@ async fn speak(
     engine: Engine,
     ctx: &ToolExecContext,
 ) -> Result<Spoken, String> {
-    let overrides = super::super::dav_camera::video_binary_overrides(ctx);
+    let overrides = super::video_binary_overrides(ctx);
     speak_for(
-        &media.app,
+        &media.host,
         &media.db,
         args,
         engine,
@@ -348,8 +348,8 @@ async fn speak(
 
 /// [`speak`] for a chat or Code session `owner`, or none (a job's line),
 /// stretching with the video tools `overrides` names.
-pub(super) async fn speak_for(
-    app: &tauri::AppHandle,
+pub async fn speak_for(
+    host: &MediaHost,
     db: &Database,
     args: &SpeechArgs,
     engine: Engine,
@@ -366,10 +366,12 @@ pub(super) async fn speak_for(
                 saved
             }
         });
-        let made = crate::tts::tts_synthesize_to_cache(
-            app.clone(),
-            app.state::<crate::tts::TtsEngine>(),
-            app.state::<Database>(),
+        let made = crate::tts::synthesize_to_cache(
+            &host.koko,
+            &host.sidecars,
+            host.data_dir.as_deref().ok(),
+            db,
+            &host.audio_dir()?,
             args.text.clone(),
             voice,
             Some(args.speed as f32),
@@ -391,9 +393,9 @@ pub(super) async fn speak_for(
         return Err("No speech model is chosen — Settings → Audio → Speech engine.".into());
     }
     let key = api_key(db, &text_setting(db, "speechServerApiKeyId")).await;
-    let made = crate::speech_server::speech_server_synthesize(
-        app.clone(),
-        app.state::<Database>(),
+    let made = crate::speech_server::synthesize_to_cache(
+        host.data_dir.as_deref().map_err(Clone::clone),
+        db,
         text_setting(db, "speechServerBaseUrl"),
         key,
         model,
@@ -414,9 +416,9 @@ pub(super) async fn speak_for(
     };
     // The server can't change pace, so a speed other than 1 is applied after.
     if (args.speed - 1.0).abs() > 0.001 {
-        let stretched = crate::tts::audio_stretch(
-            app.clone(),
-            app.state::<Database>(),
+        let stretched = crate::tts::stretch_cached(
+            db,
+            &host.audio_dir()?,
             spoken.hash.clone(),
             args.speed,
             title,
@@ -461,7 +463,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         saved if saved.is_empty() => DEFAULT_VOICE.to_string(),
         saved => saved,
     };
-    let saved: Vec<String> = match (engine, crate::voices::root(&media.app)) {
+    let saved: Vec<String> = match (engine, media.host.voices_root()) {
         (Engine::Server, Ok(root)) => crate::voices::list(&root)
             .into_iter()
             .map(|voice| voice.name)

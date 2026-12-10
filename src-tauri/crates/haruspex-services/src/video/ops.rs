@@ -851,6 +851,77 @@ pub struct StillWritten {
     pub preview_data_url: String,
 }
 
+/// A generated clip in the audio cache at `dir`, by its hash.
+pub fn cached_clip(
+    db: &crate::db::Database,
+    dir: Result<std::path::PathBuf, String>,
+    hash: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !crate::blob_cache::is_valid_hash(hash) {
+        return Err("That is not a generated clip's hash.".into());
+    }
+    let dir = dir.map_err(|e| {
+        log::warn!("audio cache dir unavailable: {}", e);
+        "That clip is no longer in the cache.".to_string()
+    })?;
+    crate::audio_cache::locate_in(db, &dir, hash)
+        .map(|(_, path)| path)
+        .map_err(|_| "That clip is no longer in the cache.".to_string())
+}
+
+/// Take one full-size frame of a clip (the true last frame, the first, or one
+/// at a time) as a PNG in the episode folder.
+/// `clip` finds a generated clip in the audio cache by its hash.
+pub async fn still_extract(
+    working_dir: String,
+    episode: String,
+    request: StillRequest,
+    settings: super::project::VideoSettings,
+    clip: impl FnOnce(&str) -> Result<std::path::PathBuf, String>,
+) -> Result<StillWritten, String> {
+    use super::frames::{self, StillAt};
+    use base64::Engine;
+    let found = binaries::resolve(&settings.overrides).await;
+    let ffmpeg = found.require(Tool::Ffmpeg)?.to_string();
+    let (file, stem) = match (request.path.as_deref(), request.video_hash.as_deref()) {
+        (Some(p), None) => {
+            let f = paths::resolve_media(&working_dir, p, &settings.intro, &settings.outro)?;
+            let stem = f
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("clip")
+                .to_string();
+            (f, stem)
+        }
+        (None, Some(h)) => (clip(h)?, format!("clip-{}", &h[..12])),
+        _ => return Err("Give a clip's path or a generated clip, not both.".into()),
+    };
+    let (at, tag) = match (request.which.as_str(), request.at_secs) {
+        ("last", None) => (StillAt::Last, "last".to_string()),
+        ("first", None) => (StillAt::First, "first".to_string()),
+        ("time", Some(t)) if t.is_finite() && t >= 0.0 => (StillAt::Secs(t), format!("t{t:.2}")),
+        _ => return Err("Give at_secs with which = time, or which = first or last alone.".into()),
+    };
+    let episode_dir = paths::resolve_episode(&working_dir, &episode)?;
+    let out = paths::still_target(
+        &working_dir,
+        &episode_dir,
+        request.out.as_deref(),
+        &format!("{stem}-{tag}.png"),
+    )?;
+    let (width, height) = frames::extract_still(&ffmpeg, &file, at, &out).await?;
+    let jpeg = frames::preview_jpeg(&out, 960)?;
+    Ok(StillWritten {
+        path: paths::display_path(&working_dir, &out),
+        width,
+        height,
+        preview_data_url: format!(
+            "data:image/jpeg;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(jpeg)
+        ),
+    })
+}
+
 /// A cached clip's type and file in the cache in `dir`, by hash.
 pub fn cached_clip_in(
     db: &crate::db::Database,

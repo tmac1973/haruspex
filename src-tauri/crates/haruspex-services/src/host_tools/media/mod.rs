@@ -64,15 +64,84 @@ use haruspex_core::tools::{
     ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
 };
 use serde_json::Value;
-use tauri::AppHandle;
 
 use crate::fs_tools::path::{refuse_if_exists, resolve_in_workdir, workdir_path_for_write};
+
+/// What the media tools run on: the app's folders, task registries,
+/// sidecars and engines. The app builds one from its handle; a server
+/// builds its own.
+#[derive(Clone)]
+pub struct MediaHost {
+    /// The app's data folder, or why there is none.
+    pub data_dir: Result<PathBuf, String>,
+    /// Where a window hears that Settings changed.
+    pub events: Option<EventBus>,
+    /// The background task registry, when there is one.
+    pub tasks: Option<crate::tasks::BackgroundTasks>,
+    /// Renders and other video tasks.
+    pub video_tasks: Option<crate::video::tasks::VideoTasks>,
+    pub sidecars: crate::sidecar_util::SidecarHost,
+    /// The bundled Kokoro.
+    pub koko: std::sync::Arc<crate::tts::KokoServer>,
+    /// Whisper for the video tools and saved voices.
+    pub transcriber: crate::video::transcribe::Transcriber,
+    /// The bundled image engine.
+    pub engine: std::sync::Arc<dyn image_local::LocalEngine>,
+}
+
+impl MediaHost {
+    fn data(&self) -> Result<&std::path::Path, String> {
+        self.data_dir.as_deref().map_err(Clone::clone)
+    }
+
+    /// The picture cache.
+    pub fn image_dir(&self) -> Result<PathBuf, String> {
+        crate::image_cache::cache_dir_in(self.data()?)
+    }
+
+    /// The sound cache.
+    pub fn audio_dir(&self) -> Result<PathBuf, String> {
+        crate::audio_cache::cache_dir_in(self.data()?)
+    }
+
+    /// The saved voices.
+    pub fn voices_root(&self) -> Result<PathBuf, String> {
+        self.data().map(crate::voices::voices_dir_in)
+    }
+}
 
 /// The generation tools the host runs when no window is there to.
 #[derive(Clone)]
 pub struct HeadlessMedia {
-    app: AppHandle,
+    host: MediaHost,
     db: Database,
+}
+
+/// Settings → Video editing's ffmpeg, ffprobe and melt.
+pub fn video_binary_overrides(ctx: &ToolExecContext) -> crate::video::binaries::BinaryOverrides {
+    let Some(db) = ctx.db.as_ref() else {
+        return Default::default();
+    };
+    let val = haruspex_core::settings::get_section_value(
+        db,
+        haruspex_core::settings::SettingsSection::Media,
+    )
+    .ok()
+    .flatten();
+    let get = |k: &str| {
+        val.as_ref()
+            .and_then(|v| v.get(k))
+            .and_then(|s| s.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string()
+    };
+    crate::video::binaries::BinaryOverrides {
+        ffmpeg: get("videoFfmpegPath"),
+        ffprobe: get("videoFfprobePath"),
+        melt: get("videoMeltPath"),
+        ..Default::default()
+    }
 }
 
 /// What Settings says about each kind of media, as far as running it here goes.
@@ -124,8 +193,8 @@ impl MediaSetup {
 }
 
 impl HeadlessMedia {
-    pub fn new(app: AppHandle, db: Database) -> Self {
-        Self { app, db }
+    pub fn new(host: MediaHost, db: Database) -> Self {
+        Self { host, db }
     }
 
     fn setup(&self) -> MediaSetup {
@@ -191,7 +260,7 @@ impl HeadlessMedia {
 }
 
 /// One top-level setting, from the section it is saved in.
-pub(crate) fn setting(db: &Database, key: &str) -> Option<Value> {
+pub fn setting(db: &Database, key: &str) -> Option<Value> {
     get_section_value(db, section_for_app_key(key))
         .ok()
         .flatten()
@@ -203,7 +272,7 @@ pub(crate) fn setting(db: &Database, key: &str) -> Option<Value> {
 /// written when `same` says the kept caps already are these, or no entry has
 /// that id. A window that is open hears of it through `events`, and reads the
 /// section again.
-pub(crate) fn save_caps(
+pub fn save_caps(
     db: &Database,
     events: Option<&EventBus>,
     (key, id): (&str, &str),
@@ -247,7 +316,7 @@ pub(crate) fn save_caps(
 }
 
 /// A text setting, trimmed; empty when it was never saved.
-pub(crate) fn text_setting(db: &Database, key: &str) -> String {
+pub fn text_setting(db: &Database, key: &str) -> String {
     setting(db, key)
         .as_ref()
         .and_then(Value::as_str)
@@ -257,7 +326,7 @@ pub(crate) fn text_setting(db: &Database, key: &str) -> String {
 
 /// The value of the API key Settings → API keys holds under `id`: kept in the
 /// settings on a computer with no secret store, else under `apikey:<id>`.
-pub(crate) async fn api_key(db: &Database, id: &str) -> Option<String> {
+pub async fn api_key(db: &Database, id: &str) -> Option<String> {
     let id = id.trim();
     if id.is_empty() {
         return None;
@@ -284,7 +353,7 @@ pub(crate) async fn api_key(db: &Database, id: &str) -> Option<String> {
 /// The chat or Code session a turn's audio is kept for, as
 /// `(conversation, code session)`: the cache keeps a file as long as its
 /// owner lasts.
-pub(crate) fn owner_of(ctx: &ToolExecContext) -> (Option<String>, Option<String>) {
+pub fn owner_of(ctx: &ToolExecContext) -> (Option<String>, Option<String>) {
     match ctx.profile {
         ToolModeProfile::Code => (None, Some(ctx.session_id.clone())),
         ToolModeProfile::Chat | ToolModeProfile::Guest => (Some(ctx.session_id.clone()), None),
@@ -294,7 +363,7 @@ pub(crate) fn owner_of(ctx: &ToolExecContext) -> (Option<String>, Option<String>
 
 /// The URL of a cached file, in the form this computer's pages use
 /// (`customSchemeBase` in `src/lib/utils/mediaUrl.ts`).
-pub(crate) fn cache_url(scheme: &str, hash: &str) -> String {
+pub fn cache_url(scheme: &str, hash: &str) -> String {
     if cfg!(any(windows, target_os = "android")) {
         format!("http://{scheme}.localhost/{hash}")
     } else {
@@ -303,14 +372,14 @@ pub(crate) fn cache_url(scheme: &str, hash: &str) -> String {
 }
 
 /// A tool's failure, as the model reads it.
-pub(crate) fn failed(message: impl std::fmt::Display) -> ToolOutput {
+pub fn failed(message: impl std::fmt::Display) -> ToolOutput {
     ToolOutput::err(format!("Error: {message}"))
 }
 
 /// Where a `path` argument saves, settled before anything is made, so a bad
 /// path costs no minutes of work.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SaveTarget {
+pub struct SaveTarget {
     pub workdir: String,
     /// As the model gave it.
     pub path: String,
@@ -319,7 +388,7 @@ pub(crate) struct SaveTarget {
 
 /// Settle where `path` saves in the turn's working folder. Nobody is there to
 /// ask about a file that exists, so one is replaced only with `overwrite`.
-pub(crate) fn prepare_save(
+pub fn prepare_save(
     ctx: &ToolExecContext,
     path: &str,
     overwrite: bool,
@@ -342,12 +411,8 @@ pub(crate) fn prepare_save(
 }
 
 /// Copy cached audio to a settled target; the answer's line saying how it went.
-pub(crate) async fn save_cached_audio(
-    media: &HeadlessMedia,
-    target: &SaveTarget,
-    hash: &str,
-) -> String {
-    let written = match crate::audio_cache::cache_dir(&media.app) {
+pub async fn save_cached_audio(media: &HeadlessMedia, target: &SaveTarget, hash: &str) -> String {
+    let written = match media.host.audio_dir() {
         Ok(dir) => save_audio_in(&media.db, &dir, target, hash).await,
         Err(e) => Err(e),
     };
@@ -355,14 +420,14 @@ pub(crate) async fn save_cached_audio(
 }
 
 /// Copy cached audio from the cache in `dir` to a settled target.
-pub(crate) async fn save_audio_in(
+pub async fn save_audio_in(
     db: &Database,
     dir: &std::path::Path,
     target: &SaveTarget,
     hash: &str,
 ) -> Result<(), String> {
     let overwrite = Some(target.overwrite);
-    crate::media_commands::save_cached_audio_in(
+    crate::media_files::save_cached_audio_in(
         db,
         dir,
         hash,
@@ -374,14 +439,14 @@ pub(crate) async fn save_audio_in(
 }
 
 /// Copy a cached picture from the cache in `dir` to a settled target.
-pub(crate) async fn save_image_in(
+pub async fn save_image_in(
     db: &Database,
     dir: &std::path::Path,
     target: &SaveTarget,
     hash: &str,
 ) -> Result<(), String> {
     let overwrite = Some(target.overwrite);
-    crate::media_commands::save_cached_image_in(
+    crate::media_files::save_cached_image_in(
         db,
         dir,
         hash,
@@ -393,7 +458,7 @@ pub(crate) async fn save_image_in(
 }
 
 /// The answer's line saying how a save went (`savedLineOf`).
-pub(crate) fn saved_line(target: &SaveTarget, written: Result<(), String>) -> String {
+pub fn saved_line(target: &SaveTarget, written: Result<(), String>) -> String {
     match written {
         Ok(()) => format!("Wrote {}.", target.path),
         Err(e) => format!(
@@ -427,7 +492,7 @@ fn fit_also(parameters: &mut Value, most: u32) {
 /// A picture a call names (`_imageSource.ts`'s `read`): one the user
 /// attached to the message ("attached", "attached:2"), a `haruspex-img:` URL
 /// from the image cache, or an image file in the working folder.
-pub(crate) struct NamedPicture {
+pub struct NamedPicture {
     /// Its file name, for a form or a graph.
     pub name: String,
     pub bytes: Vec<u8>,
@@ -440,7 +505,7 @@ pub(crate) struct NamedPicture {
 
 /// The picture `reference` names, read and measured; or why it can't be.
 /// `what` names it in a sentence ("image", "also[0]").
-pub(crate) fn read_picture(
+pub fn read_picture(
     reference: &str,
     what: &str,
     ctx: &ToolExecContext,
@@ -454,8 +519,8 @@ pub(crate) fn read_picture(
     let lower = reference.to_lowercase();
     let (name, bytes, cached) = if let Some(n) = attached_number(&lower) {
         read_attached(n, what, &ctx.user_images, db, image_dir)?
-    } else if let Some(hash) = crate::image_cache::protocol::hash_from_url(reference) {
-        let bytes = crate::image_cache::commands::read_cached(db, image_dir, &hash)
+    } else if let Some(hash) = crate::image_cache::hash_from_url(reference) {
+        let bytes = crate::image_cache::store::read_cached(db, image_dir, &hash)
             .map_err(|_| format!("{what} is no longer in the image cache."))?;
         ("image.png".to_string(), bytes, Some(hash))
     } else {
@@ -526,8 +591,8 @@ fn attached_bytes(
     db: &Database,
     image_dir: &std::path::Path,
 ) -> Option<(Vec<u8>, Option<String>)> {
-    if let Some(hash) = crate::image_cache::protocol::hash_from_url(url) {
-        let bytes = crate::image_cache::commands::read_cached(db, image_dir, &hash).ok()?;
+    if let Some(hash) = crate::image_cache::hash_from_url(url) {
+        let bytes = crate::image_cache::store::read_cached(db, image_dir, &hash).ok()?;
         return Some((bytes, Some(hash)));
     }
     let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
@@ -566,12 +631,12 @@ fn read_attached(
     Ok((format!("attached-{n}.png"), bytes, cached))
 }
 
-pub(crate) fn trimmed(value: Option<&Value>) -> &str {
+pub fn trimmed(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).map_or("", str::trim)
 }
 
 /// `1 min 5 s`, or `42 s` under a minute.
-pub(crate) fn minutes_and_seconds(seconds: f64) -> String {
+pub fn minutes_and_seconds(seconds: f64) -> String {
     let s = seconds.round() as u64;
     if s < 60 {
         format!("{s} s")

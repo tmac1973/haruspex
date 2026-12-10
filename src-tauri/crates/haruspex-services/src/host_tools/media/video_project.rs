@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 use super::video_args::{self as args, episode, text, EDIT_OPS, PRESETS};
 use super::video_look::refused;
 use super::video_report as report;
-use crate::video::commands as video;
+use super::MediaHost;
+use crate::video::ops as video;
 use crate::video::project::{ProjectOp, VideoSettings};
 
 /// The tools this module runs.
@@ -27,18 +28,15 @@ pub const TOOLS: &[&str] = &[
 /// Code session, `taskOwner`): the task's card goes on the step, and its
 /// notice waits for the owner when it ends.
 pub async fn render(
-    app: &tauri::AppHandle,
+    host: &MediaHost,
     args: &Value,
     workdir: &str,
     owner: String,
     encoder: String,
     settings: VideoSettings,
 ) -> ToolOutput {
-    use tauri::Manager;
-    let (Some(tasks), Some(videos)) = (
-        super::background::registry(app),
-        app.try_state::<crate::video::tasks::VideoTasks>(),
-    ) else {
+    let (Some(tasks), Some(videos)) = (super::background::registry(host), host.video_tasks.clone())
+    else {
         return refused("Rendering isn't available while Haruspex is starting.");
     };
     let request = crate::video::tasks::RenderRequest {
@@ -49,7 +47,7 @@ pub async fn render(
         encoder,
         settings,
     };
-    match crate::video::tasks::start_render(tasks, videos.inner().clone(), request).await {
+    match crate::video::tasks::start_render(tasks, videos, request).await {
         Ok(task) => {
             let text = format!(
                 "Rendering started (task {}). A message will arrive in this conversation when it \

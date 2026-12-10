@@ -37,7 +37,7 @@ pub trait ComfyLister: Send + Sync {
 
 /// The option list of one loader input (`optionsOf`): a bare list, or
 /// `["COMBO", {options}]` from a node on ComfyUI's newer node API.
-pub(super) async fn options_of(
+pub async fn options_of(
     lister: &dyn ComfyLister,
     class: &str,
     input: &str,
@@ -47,7 +47,7 @@ pub(super) async fn options_of(
 }
 
 /// The option list of one loader input in an `/object_info/<class>` answer.
-pub(super) fn options_in(info: &Value, class: &str, input: &str) -> Vec<String> {
+pub fn options_in(info: &Value, class: &str, input: &str) -> Vec<String> {
     let declared = &info[class]["input"]["required"][input];
     let names = if declared[0] == "COMBO" {
         &declared[1]["options"]
@@ -81,7 +81,7 @@ enum Atom {
 ///
 /// The app crate has no regex engine, and these patterns use only `^`, `$`,
 /// `.*`, `[…]`, `\.` and `?`, so this reads exactly that much.
-pub(super) fn matches(pattern: &str, name: &str) -> bool {
+pub fn matches(pattern: &str, name: &str) -> bool {
     let p = pattern.as_bytes();
     let mut atoms = Vec::new();
     let mut i = 0;
@@ -266,7 +266,7 @@ const NOT_A_COMPANION: [&str; 2] = ["layer", "_pe_"];
 
 /// The first name matching the first pattern that matches anything
 /// (`pickCompanion`).
-pub(super) fn pick_companion(names: &[String], wanted: &[&str]) -> Option<String> {
+pub fn pick_companion(names: &[String], wanted: &[&str]) -> Option<String> {
     let candidates: Vec<&String> = names
         .iter()
         .filter(|n| {
@@ -838,28 +838,31 @@ fn graph(src: &str) -> Value {
     serde_json::from_str(src).expect("a bundled ComfyUI template is JSON (tested)")
 }
 
-const TXT2IMG: &str = include_str!("../../../../src/lib/image/comfyui/templates/txt2img.json");
-const SEAMLESS: &str = include_str!("../../../../src/lib/image/comfyui/templates/seamless.json");
-const MING: &str = include_str!("../../../../src/lib/image/comfyui/templates/ming_t2i.json");
+const TXT2IMG: &str =
+    include_str!("../../../../../../src/lib/image/comfyui/templates/txt2img.json");
+const SEAMLESS: &str =
+    include_str!("../../../../../../src/lib/image/comfyui/templates/seamless.json");
+const MING: &str = include_str!("../../../../../../src/lib/image/comfyui/templates/ming_t2i.json");
 const MING_RGBA: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/ming_t2i_rgba.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/ming_t2i_rgba.json");
 const MING_SEAMLESS: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/ming_t2i_seamless.json");
-const QWEN21: &str = include_str!("../../../../src/lib/image/comfyui/templates/qwen21_t2i.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/ming_t2i_seamless.json");
+const QWEN21: &str =
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen21_t2i.json");
 const QWEN21_TURBO: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/qwen21_turbo_t2i.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen21_turbo_t2i.json");
 const KLEIN: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/flux2_klein_t2i.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/flux2_klein_t2i.json");
 const QWEN_EDIT_DRAW: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/qwen_edit_2511_t2i.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen_edit_2511_t2i.json");
 const QWEN21_EDIT: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/qwen21_edit.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen21_edit.json");
 const QWEN21_TURBO_EDIT: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/qwen21_turbo_edit.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen21_turbo_edit.json");
 const KLEIN_EDIT: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/flux2_klein_edit.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/flux2_klein_edit.json");
 const QWEN_EDIT: &str =
-    include_str!("../../../../src/lib/image/comfyui/templates/qwen_edit_2511_edit.json");
+    include_str!("../../../../../../src/lib/image/comfyui/templates/qwen_edit_2511_edit.json");
 
 /// Every bundled workflow (`TEMPLATES`): the drawing ones, then the edit ones.
 fn bundled() -> &'static [Template] {
@@ -1800,7 +1803,7 @@ pub struct OutputImage {
 const MAX_EXCEPTION_CHARS: usize = 300;
 
 /// The failing node's own error when the prompt failed (`throwIfFailed`).
-pub(super) fn run_failure(run: &Value) -> Option<String> {
+pub fn run_failure(run: &Value) -> Option<String> {
     if run["status"]["status_str"] != "error" {
         return None;
     }
