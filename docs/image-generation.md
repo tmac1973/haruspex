@@ -50,7 +50,7 @@ chat model already comes from one. See
 
 ## The Lemonade backend
 
-`src/lib/image/lemonade/`, with `src-tauri/src/lemonade.rs`. Calls go through
+`src/lib/image/lemonade/`, with services' `lemonade.rs`. Calls go through
 `comfy.rs`'s client from Rust (no `Origin`; the key is a named key from
 Settings → API keys), since Lemonade's `allowed_origins` is empty
 by default. The old `comfy:key` and `lemonade:key` secrets are moved into named
@@ -133,7 +133,7 @@ any prompt.
 ## The llama-toolchest backend
 
 `src/lib/image/toolchest/`, with `src/lib/toolchest/` (shared with music) and
-`src-tauri/src/toolchest.rs`. Calls go through `comfy.rs`'s client like
+services' `toolchest.rs`. Calls go through `comfy.rs`'s client like
 Lemonade's. The key is not a secret of its own: it is a named key from
 Settings → API keys (the entry's `keyId`), resolved in the
 webview and sent inline, because it is usually the key the toolchest's chat

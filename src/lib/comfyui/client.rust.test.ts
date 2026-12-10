@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-/** The app's path: every call goes through Rust (`src-tauri/src/comfy.rs`). */
+/** The app's path: every call goes through Rust (`src-tauri/crates/haruspex-services/src/comfy.rs`). */
 const tauri = vi.hoisted(() => ({
 	invoke: vi.fn(),
 	channels: [] as Array<{ onmessage: (ev: unknown) => void }>

@@ -8,8 +8,11 @@ pub use haruspex_core::{
     db, file_util, hash_util, model_fit, net_auth, sync_util, text_util, time_util, wsl_path,
 };
 
+pub mod ace;
 pub mod audio_cache;
 pub mod blob_cache;
+pub mod comfy;
+pub mod comfy_models;
 pub mod command_scope;
 pub mod email;
 pub mod env_util;
@@ -18,6 +21,7 @@ pub mod http_util;
 pub mod image_cache;
 pub mod image_engine;
 pub mod image_models;
+pub mod lemonade;
 pub mod links;
 pub mod loopback;
 pub mod mcp;
@@ -38,7 +42,9 @@ pub mod server_util;
 pub mod shell;
 pub mod sidecar_process;
 pub mod sidecar_util;
+pub mod speech_server;
 pub mod tasks;
+pub mod toolchest;
 pub mod tts;
 pub mod video;
 pub mod voices;

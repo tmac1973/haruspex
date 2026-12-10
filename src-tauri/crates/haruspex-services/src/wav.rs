@@ -26,3 +26,75 @@ pub fn wav_from_pcm16(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
     wav.extend_from_slice(pcm);
     wav
 }
+
+/// A PCM WAV's length in seconds.
+pub fn wav_seconds(wav: &[u8]) -> f64 {
+    fn u32_at(b: &[u8], i: usize) -> Option<u32> {
+        let s = b.get(i..i + 4)?;
+        Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    }
+    let mut at = 12;
+    let (mut rate, mut block) = (0u32, 0u32);
+    while at + 8 <= wav.len() {
+        let size = u32_at(wav, at + 4).unwrap_or(0);
+        match &wav[at..at + 4] {
+            b"fmt " => {
+                rate = u32_at(wav, at + 12).unwrap_or(0);
+                block = wav
+                    .get(at + 20..at + 22)
+                    .map_or(0, |s| u16::from_le_bytes([s[0], s[1]]) as u32);
+            }
+            b"data" if rate > 0 && block > 0 => {
+                return f64::from(size) / f64::from(rate * block);
+            }
+            _ => {}
+        }
+        at += 8 + size as usize + (size as usize & 1);
+    }
+    0.0
+}
+
+/// Make a WAV's RIFF and `data` sizes match its bytes: a pipe or a streamed
+/// answer leaves them as placeholders. None when it has no `data` chunk.
+pub fn wav_fix_sizes(wav: &mut [u8]) -> Option<()> {
+    let data = wav_data_start(wav)?;
+    let riff = (wav.len() - 8) as u32;
+    let len = (wav.len() - data) as u32;
+    wav[4..8].copy_from_slice(&riff.to_le_bytes());
+    wav[data - 4..data].copy_from_slice(&len.to_le_bytes());
+    Some(())
+}
+
+/// Where a WAV's `data` chunk starts (after its header) in `wav`, or None
+/// when it is not a RIFF/WAVE file or has no `data` chunk.
+pub fn wav_data_start(wav: &[u8]) -> Option<usize> {
+    if wav.len() < 12 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut at = 12;
+    while at + 8 <= wav.len() {
+        let id = &wav[at..at + 4];
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().ok()?) as usize;
+        if id == b"data" {
+            return Some(at + 8);
+        }
+        at = at.checked_add(8 + size + (size & 1))?;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wav_fix_sizes_fills_in_placeholders() {
+        let mut wav = wav_from_pcm16(&[1, 0, 2, 0], 16_000);
+        wav[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        wav[40..44].copy_from_slice(&0u32.to_le_bytes());
+        wav_fix_sizes(&mut wav).unwrap();
+        assert_eq!(wav, wav_from_pcm16(&[1, 0, 2, 0], 16_000));
+        assert_eq!(wav_data_start(&wav), Some(44));
+        assert!(wav_fix_sizes(&mut b"not a wav file".to_vec()).is_none());
+    }
+}

@@ -20,6 +20,7 @@
 //! does not lose it on the next start.
 
 pub mod range;
+pub mod store;
 
 use crate::blob_cache;
 use crate::db::{AudioRow, Database};
