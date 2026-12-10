@@ -2,8 +2,7 @@
 import type { SidecarStatus } from "./SidecarStatus";
 
 /**
- * Status plus which weights are loaded, in one call: the UI shows them on
- * one line and two commands would let them disagree.
+ * The engine's state, the weights it loaded, and whether this host has it.
  */
 export type ImageEngineStatus = { status: SidecarStatus, model: string | null, 
 /**

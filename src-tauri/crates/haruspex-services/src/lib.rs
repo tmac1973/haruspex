@@ -15,6 +15,8 @@ pub mod email;
 pub mod env_util;
 pub mod http_util;
 pub mod image_cache;
+pub mod image_engine;
+pub mod image_models;
 pub mod links;
 pub mod loopback;
 pub mod mcp;
@@ -25,6 +27,8 @@ pub mod orphans;
 pub mod owner;
 pub mod process_util;
 pub mod proxy;
+#[cfg(any(test, feature = "test-util"))]
+pub mod registry_check;
 pub mod runtimes;
 pub mod secrets;
 pub mod server;
