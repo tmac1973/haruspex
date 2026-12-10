@@ -3141,6 +3141,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "haruspex-server"
+version = "0.2.28"
+dependencies = [
+ "async-trait",
+ "haruspex-core",
+ "haruspex-services",
+ "log",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "haruspex-services"
 version = "0.2.28"
 dependencies = [

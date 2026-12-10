@@ -261,6 +261,7 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-core
       - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-services
+      - run: cargo check --locked --manifest-path src-tauri/Cargo.toml -p haruspex-server
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --workspace
       # ts-rs bindings freshness (audit finding X3): the committed

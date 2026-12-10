@@ -1,0 +1,241 @@
+//! `haruspex-server`: Haruspex with no window. It runs the same core and
+//! services as the desktop app and serves the browser client over HTTPS, on
+//! the port and with the access Settings → Remote control saved.
+//!
+//! ```text
+//! haruspex-server [--data-dir DIR] [--resources DIR] [--web DIR]
+//!                 [--port N] [--bind-all] [--pair NAME]
+//! ```
+//!
+//! `--pair NAME` adds a device and prints a link that pairs a browser with
+//! it, valid for 10 minutes.
+
+mod host;
+mod options;
+
+use std::sync::Arc;
+
+use haruspex_core::events::EventBus;
+use haruspex_services::db::Database;
+use haruspex_services::owner::api::{self, OwnerApi};
+use haruspex_services::owner::clients::Scope;
+use host::{Server, ServerHost};
+use options::Options;
+
+fn main() {
+    let options = match Options::parse(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}\n\n{}", options::USAGE);
+            std::process::exit(2);
+        }
+    };
+    if options.help {
+        println!("{}", options::USAGE);
+        return;
+    }
+    haruspex_services::app_log::init();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("a tokio runtime");
+    if let Err(e) = runtime.block_on(run(options)) {
+        log::error!("{e}");
+        eprintln!("haruspex-server: {e}");
+        std::process::exit(1);
+    }
+}
+
+async fn run(options: Options) -> Result<(), String> {
+    let folders = options.folders()?;
+    for dir in [&folders.data, &folders.cache] {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
+    }
+    let (server, owner) = build(folders).await?;
+    let host = ServerHost(server.clone());
+
+    let config = options::owner_config(&server.db, &options);
+    *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
+    let status = api::reconcile(&owner, &host).await?;
+    log::info!(
+        "[server] serving on https://{}:{}/",
+        status.address.as_deref().unwrap_or("127.0.0.1"),
+        status.port.unwrap_or_default()
+    );
+    if let Some(fingerprint) = &status.fingerprint {
+        log::info!("[server] certificate SHA-256 {fingerprint}");
+    }
+    if let Some(name) = &options.pair {
+        let scopes = [Scope::Read, Scope::Drive, Scope::Approve];
+        let created = api::create_client(&owner, name, &scopes)?;
+        println!(
+            "Open https://{}:{}/#pair={} within 10 minutes to pair a browser as \"{name}\".",
+            status
+                .hostname
+                .as_deref()
+                .or(status.address.as_deref())
+                .unwrap_or("127.0.0.1"),
+            status.port.unwrap_or_default(),
+            created.pair_code
+        );
+    }
+
+    // llama-server as Settings → Inference has it, in the background: a
+    // model load can take a minute, and a browser can watch it start.
+    {
+        let host = host.clone();
+        tokio::spawn(async move {
+            let s = &host.0;
+            let llama_host: haruspex_services::server::Host = Arc::new(host.clone());
+            if let Err(e) =
+                haruspex_services::server::restart_from_settings(&llama_host, &s.llama, &s.db).await
+            {
+                log::warn!("[server] llama-server not started: {e}");
+            }
+        });
+    }
+
+    wait_for_stop().await;
+    log::info!("[server] stopping");
+    owner.shutdown().await;
+    let s = &server;
+    s.mcp.stop_all().await;
+    let _ = s.llama.stop().await;
+    let _ = s.whisper.stop().await;
+    let _ = s.video_whisper.0.stop().await;
+    let _ = s.koko.stop().await;
+    s.image_engine.stop().await;
+    s.web.session.shutdown().await;
+    Ok(())
+}
+
+/// Ctrl-C, or SIGTERM from a service manager.
+async fn wait_for_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let Ok(mut term) = signal(SignalKind::terminate()) else {
+            let _ = tokio::signal::ctrl_c().await;
+            return;
+        };
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// The database, core, its turn services and job runner, and every service
+/// the host commands reach, as the desktop app's setup builds them, less the
+/// window.
+async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String> {
+    let data = folders.data.clone();
+    haruspex_services::secrets::init(data.clone());
+    let db = Database::open(&data.join("haruspex.db"))
+        .map_err(|e| format!("Failed to initialize database: {e}"))?;
+    for kind in [
+        haruspex_services::orphans::MCP,
+        haruspex_services::orphans::SIDECARS,
+        haruspex_services::video::tasks::ORPHAN_KIND,
+    ] {
+        haruspex_services::orphans::sweep_in(&data, kind);
+    }
+    let events = EventBus::default();
+    let models = haruspex_services::models::ModelManager::new_in(&data, events.clone());
+    let redactor = haruspex_core::secrets::SecretRedactor::new();
+    haruspex_services::secrets::attach_core_redactor(redactor.clone());
+    let web = haruspex_services::proxy::WebHandles::new(
+        Arc::new(db.clone()),
+        &tokio::runtime::Handle::current(),
+    );
+    let core = Arc::new(haruspex_core::HaruspexCore::new(
+        haruspex_core::HaruspexCoreConfig {
+            db: Arc::new(db.clone()),
+            models_dir: models.models_dir().to_path_buf(),
+            events: events.clone(),
+            queue: Arc::new(haruspex_core::inference_queue::InferenceQueue::new()),
+            secrets: Arc::new(haruspex_services::secrets::AppSecretStore),
+            redactor,
+            screen: Arc::new(haruspex_core::tools::delegates::NoopScreenCaptureService),
+            keep_awake: Arc::new(haruspex_core::keep_awake::NoopKeepAwakeGuard),
+            // Not yet: the desktop runs Python in an operating-system sandbox
+            // that lives in the app crate.
+            python: None,
+            web_research: Some(Arc::new(
+                haruspex_services::proxy::ProxyWebResearchService::new(
+                    db.clone(),
+                    web.clone(),
+                    Arc::new(|_| {}),
+                ),
+            )),
+            email: Some(Arc::new(
+                haruspex_services::email::service::ImapEmailService {
+                    alert_sender: Some(
+                        haruspex_services::camera::commands::camera_alert_send_headless,
+                    ),
+                },
+            )),
+            tools: None,
+        },
+    ));
+    match core.db.recover_orphan_runs() {
+        Ok(n) if n > 0 => log::info!("jobs: {n} unfinished run(s) marked interrupted"),
+        Ok(_) => {}
+        Err(e) => log::warn!("jobs: unfinished runs not recovered: {e}"),
+    }
+    let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
+    let scheduler = Arc::new(haruspex_core::jobs::JobScheduler::new(
+        core.clone(),
+        jobs.clone(),
+    ));
+    scheduler.start();
+    {
+        let core = core.clone();
+        tokio::spawn(async move { core.forget_python_sessions(Vec::new()).await });
+    }
+    let roots: Vec<std::path::PathBuf> = folders.resources.iter().cloned().collect();
+    haruspex_services::fs_tools::init_pdfium(&roots);
+    haruspex_services::fs_tools::scratch::init(&folders.cache);
+    let tasks = {
+        let bus = events.clone();
+        haruspex_services::tasks::BackgroundTasks::new(
+            Some(db.clone()),
+            Arc::new(move |t| {
+                if let Ok(task) = serde_json::to_value(t) {
+                    bus.publish(haruspex_core::events::CoreEvent::TaskChanged { task });
+                }
+            }),
+            // A window's own tasks are the only ones told to stop this way.
+            Arc::new(|_| {}),
+        )
+    };
+    let registry = |kind| haruspex_services::orphans::registry_path_in(&data, kind).ok();
+    let server = Arc::new(Server {
+        chat: Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone())),
+        code: Arc::new(haruspex_core::code::CodeTurnService::new(core.clone())),
+        shell: Arc::new(haruspex_core::shell::ShellTurnService::new(core.clone())),
+        auth: haruspex_core::http_api::AuthConfig::new(),
+        llama: haruspex_services::server::LlamaServer::new(),
+        image_engine: Arc::new(haruspex_services::image_engine::ImageEngine::new()),
+        whisper: haruspex_services::whisper::WhisperServer::new(),
+        video_whisper: haruspex_services::whisper::WhisperServer::video(),
+        koko: Arc::new(haruspex_services::tts::KokoServer::new()),
+        mcp: haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP)),
+        video_tasks: haruspex_services::video::tasks::VideoTasks::new(registry(
+            haruspex_services::video::tasks::ORPHAN_KIND,
+        )),
+        tasks,
+        web,
+        models,
+        jobs,
+        core,
+        events,
+        db: db.clone(),
+        folders,
+    });
+    Ok((server, OwnerApi::from_db(db)))
+}
