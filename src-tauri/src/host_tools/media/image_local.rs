@@ -83,7 +83,13 @@ impl LocalEngine for AppEngine {
         use tauri::Manager;
         let engine = self.0.state::<crate::image_engine::ImageEngine>();
         let models = self.0.state::<crate::models::ModelManager>();
-        engine.start(&self.0, models.models_dir(), model_id).await
+        engine
+            .start(
+                &crate::image_engine::engine_host(&self.0),
+                models.models_dir(),
+                model_id,
+            )
+            .await
     }
 
     async fn request(&self, path: &str, body: String, timeout_ms: u64) -> Result<String, String> {
@@ -107,7 +113,13 @@ impl LocalEngine for AppEngine {
     async fn upscale(&self, png: &[u8], timeout_ms: u64) -> Result<String, String> {
         use tauri::Manager;
         let models = self.0.state::<crate::models::ModelManager>();
-        crate::image_engine::upscale_picture(&self.0, models.models_dir(), png, timeout_ms).await
+        crate::image_engine::upscale_picture(
+            &crate::image_engine::engine_host(&self.0),
+            models.models_dir(),
+            png,
+            timeout_ms,
+        )
+        .await
     }
 }
 

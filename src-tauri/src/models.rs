@@ -15,9 +15,8 @@ use tokio::sync::Mutex;
 use haruspex_core::events::EventBus;
 pub use haruspex_core::models::{
     context_ceiling_for, context_ceiling_for_model, context_if_fits, expert_offload_context,
-    fit_options, imported_model_info, mtp_source_for, ram_offload_budget, recommended_context_for,
-    ActiveDownload, DownloadProgress, FitOptions, KvCacheQuant, ModelInfo, MtpSource, VerifiedFile,
-    CONTEXT_LADDER, MIN_CONTEXT,
+    fit_options, imported_model_info, ram_offload_budget, recommended_context_for, ActiveDownload,
+    DownloadProgress, FitOptions, ModelInfo, VerifiedFile, MIN_CONTEXT,
 };
 
 pub struct ModelManager {

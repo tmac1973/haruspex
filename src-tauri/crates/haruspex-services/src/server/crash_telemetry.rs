@@ -13,10 +13,9 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use log::{error, warn};
-use tauri::{AppHandle, Manager};
 
 /// Cap the crash log so it can't grow without bound. When it crosses this it's
 /// rotated to `<name>.1` (single generation) and a fresh file is started.
@@ -115,19 +114,11 @@ fn highlight(lines: &[String]) -> Option<String> {
     })
 }
 
-fn crash_log_dir(app: &AppHandle) -> Option<PathBuf> {
-    // Prefer the platform log dir; fall back to the app data dir. Both are
-    // user-discoverable and survive a sidecar crash (the main app keeps running).
-    app.path()
-        .app_log_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .ok()
-}
-
-/// Absolute path to the crash log, creating the parent directory if needed.
-pub fn crash_log_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = crash_log_dir(app)?;
-    if fs::create_dir_all(&dir).is_err() {
+/// The crash log in `dir` (the host's log directory), creating the directory
+/// if needed.
+pub fn crash_log_path(dir: Option<&Path>) -> Option<PathBuf> {
+    let dir = dir?;
+    if fs::create_dir_all(dir).is_err() {
         return None;
     }
     Some(dir.join(CRASH_LOG_NAME))
@@ -136,7 +127,7 @@ pub fn crash_log_path(app: &AppHandle) -> Option<PathBuf> {
 /// Append a crash report to the on-disk log and emit a one-line summary into the
 /// app log so it's visible immediately in the App log tab. Best-effort: any I/O
 /// failure is logged and swallowed (telemetry must never destabilise the app).
-pub fn record(app: &AppHandle, report: &CrashReport) {
+pub fn record(dir: Option<&Path>, report: &CrashReport) {
     let sig_desc = match report.signal {
         Some(s) => format!("signal {} ({})", s, signal_name(s)),
         None => "no signal".to_string(),
@@ -165,7 +156,7 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
             .unwrap_or_default(),
     );
 
-    let path = match crash_log_path(app) {
+    let path = match crash_log_path(dir) {
         Some(p) => p,
         None => {
             warn!("crash telemetry: could not resolve a writable log directory");
@@ -181,7 +172,10 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
     }
 
     let mut block = String::new();
-    block.push_str(&format!("===== {} =====\n", crate::app_log::timestamp()));
+    block.push_str(&format!(
+        "===== {} =====\n",
+        crate::time_util::log_timestamp()
+    ));
     block.push_str(&format!("generation : {}\n", report.generation));
     block.push_str(&format!("signal     : {}\n", sig_desc));
     block.push_str(&format!("exit code  : {}\n", code_desc));
@@ -239,8 +233,8 @@ pub fn record(app: &AppHandle, report: &CrashReport) {
 
 /// Read the crash log back (for the UI), redacted against known secrets.
 /// Returns an empty string if it doesn't exist yet.
-pub fn read(app: &AppHandle) -> String {
-    let raw = crash_log_path(app)
+pub fn read(dir: Option<&Path>) -> String {
+    let raw = crash_log_path(dir)
         .and_then(|p| fs::read_to_string(p).ok())
         .unwrap_or_default();
     if raw.is_empty() {
@@ -251,8 +245,8 @@ pub fn read(app: &AppHandle) -> String {
 }
 
 /// Delete the crash log (and its rotated generation).
-pub fn clear(app: &AppHandle) {
-    if let Some(p) = crash_log_path(app) {
+pub fn clear(dir: Option<&Path>) {
+    if let Some(p) = crash_log_path(dir) {
         let _ = fs::remove_file(&p);
         let _ = fs::remove_file(p.with_extension("log.1"));
     }

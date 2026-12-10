@@ -55,9 +55,32 @@ pub fn days_to_ymd(days: i64) -> (i32, u32, u32) {
     (y, m, d)
 }
 
+/// `YYYY-MM-DD HH:MM:SS` (UTC) for log lines: the app log stamps its lines
+/// this way, and the llama-server crash log its reports.
+pub fn log_timestamp() -> String {
+    let secs = now_secs_u64();
+    let time_of_day = secs % 86_400;
+    let (h, m, s) = (
+        time_of_day / 3600,
+        (time_of_day % 3600) / 60,
+        time_of_day % 60,
+    );
+    let (y, mo, d) = days_to_ymd((secs / 86_400) as i64);
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_timestamp_is_date_then_time() {
+        let stamp = log_timestamp();
+        assert_eq!(stamp.len(), 19, "{stamp}");
+        assert_eq!(&stamp[4..5], "-");
+        assert_eq!(&stamp[10..11], " ");
+        assert_eq!(&stamp[13..14], ":");
+    }
 
     #[test]
     fn epoch_is_1970_01_01() {

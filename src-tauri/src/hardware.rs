@@ -153,9 +153,6 @@ fn tier_lookup<T: Copy>(table: &[(u64, T)], vram_mb: u64) -> T {
 }
 
 use crate::model_fit::memory_bytes;
-/// Installed system RAM in bytes. Cheap: reads memory counters only, unlike
-/// [`detect_hardware`], which also probes the GPU.
-pub use crate::model_fit::total_ram_bytes;
 
 /// What the hardware step recommends for one GPU.
 #[derive(Debug, PartialEq)]
@@ -689,7 +686,9 @@ fn detect_gpu() -> GpuInfo {
         available: true,
         name: Some("Apple GPU".to_string()),
         api: Some("Metal".to_string()),
-        vram_mb: Some(metal_working_set_mb(total_ram_bytes() / 1_048_576)),
+        vram_mb: Some(metal_working_set_mb(
+            crate::model_fit::total_ram_bytes() / 1_048_576,
+        )),
         integrated: false, // Apple Silicon is fast enough, don't penalize
     }
 }
