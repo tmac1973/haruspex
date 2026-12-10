@@ -21,6 +21,10 @@ unicode-normalization = "0.1"
 zip = "9.0"
 chrono = "0.4.45"
 chrono-tz = "0.10.4"
+# Memory's on-device embeddings (`memory::embedder`). `onig` is the
+# tokenizer's regex engine, which 7.8 moved into the default features this
+# turns off: without one, `tokenizers` doesn't compile.
+fastembed = { version = "7.8", default-features = false, features = ["hf-hub", "hf-hub-rustls-tls", "ort-download-binaries-rustls-tls", "onig"] }
 # ONVIF cameras: WS-Security's password digest is SHA-1, and discovery sends
 # its multicast probe out of each network interface in turn.
 sha1 = "0.11.0"

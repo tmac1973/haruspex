@@ -476,7 +476,9 @@ async fn download_model(app: AppHandle, model_id: String) -> Result<Value, Strin
     let task = tauri::async_runtime::spawn(async move {
         let _slot = slot;
         let models = task_app.state::<crate::models::ModelManager>();
-        models.download_model(&task_app, &model_id).await
+        models
+            .download_model(&crate::models::progress(&task_app), &model_id)
+            .await
     });
     let path = task
         .await

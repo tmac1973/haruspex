@@ -47,5 +47,3 @@ impl From<&TestDir> for PathBuf {
         dir.path.clone()
     }
 }
-
-pub use haruspex_services::registry_check::{assert_pins_a_revision, hf_drift};
