@@ -268,7 +268,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         }
     };
 
-    let image_dir = match crate::image_cache::cache_dir(&media.app) {
+    let image_dir = match media.host.image_dir() {
         Ok(dir) => dir,
         Err(e) => return failed(format!("Could not edit it: {e}")),
     };
@@ -312,7 +312,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         mask: None,
         inpaint: None,
     };
-    let env = app_env(&media.app, &media.db);
+    let env = app_env(&media.host, &media.db);
     let alt = alt_of(&prompt);
     if let Some(place) = super::image_task::place(media, args, ctx) {
         let job = json!({

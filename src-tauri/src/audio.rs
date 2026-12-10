@@ -1,7 +1,7 @@
 use crate::sync_util::LockExt;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Sample, SampleFormat as CpalSampleFormat};
-pub use haruspex_services::wav::{wav_data_start, wav_fix_sizes, wav_seconds};
+pub use haruspex_services::wav::{wav_data_start, wav_fix_sizes};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use log::{error, info, warn};
 use std::io::Cursor;

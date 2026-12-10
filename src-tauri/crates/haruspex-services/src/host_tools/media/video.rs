@@ -35,17 +35,18 @@ use serde_json::{json, Value};
 use super::video_comfy;
 use super::video_openrouter;
 use super::video_toolchest;
+use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
     trimmed, HeadlessMedia, SaveTarget,
 };
-use crate::db::Database;
 use crate::video::binaries::BinaryOverrides;
+use haruspex_core::db::Database;
 
-pub(super) const SECTION: &str = "Settings → Video generation";
+pub const SECTION: &str = "Settings → Video generation";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 /// How often a job is asked how it is doing.
-pub(super) const POLL: Duration = Duration::from_secs(1);
+pub const POLL: Duration = Duration::from_secs(1);
 /// The most reference pictures one clip takes.
 const MAX_REFERENCES: usize = 3;
 /// The largest seed every engine takes.
@@ -114,7 +115,7 @@ impl Entry {
 }
 
 /// A URL's host and port, or `None` when it names none.
-pub(super) fn host_of(url: &str) -> Option<String> {
+pub fn host_of(url: &str) -> Option<String> {
     let parsed = url::Url::parse(url.trim()).ok()?;
     let host = parsed.host_str()?;
     Some(match parsed.port() {
@@ -181,7 +182,7 @@ pub fn backends_on(db: &Database) -> Vec<String> {
 
 /// The video models that are on, in order, each that runs here with its API
 /// key read.
-pub(super) async fn entries_on(db: &Database) -> Vec<Entry> {
+pub async fn entries_on(db: &Database) -> Vec<Entry> {
     let mut on: Vec<Entry> = read_entries(setting(db, "videoModels").as_ref())
         .into_iter()
         .filter(|e| !e.disabled)
@@ -211,8 +212,7 @@ pub struct Env {
 }
 
 /// The app's caches and Settings → Video editing's tools.
-pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Result<Env, String> {
-    use tauri::Manager;
+pub fn app_env(host: &MediaHost, db: &Database) -> Result<Env, String> {
     let overrides = serde_json::json!({
         "ffmpeg": text_setting(db, "videoFfmpegPath"),
         "ffprobe": text_setting(db, "videoFfprobePath"),
@@ -223,11 +223,11 @@ pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Result<Env, Stri
     Ok(Env {
         poll: POLL,
         db: db.clone(),
-        audio_dir: crate::audio_cache::cache_dir(app)?,
-        image_dir: crate::image_cache::cache_dir(app)?,
+        audio_dir: host.audio_dir()?,
+        image_dir: host.image_dir()?,
         overrides: serde_json::from_value(overrides).unwrap_or_default(),
         openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
-        events: app.try_state::<EventBus>().map(|bus| bus.inner().clone()),
+        events: host.events.clone(),
     })
 }
 
@@ -252,7 +252,7 @@ pub struct Run<'a> {
 }
 
 /// A clip's URL, in the form this computer's pages use (`videoSrc`).
-pub(super) fn cache_url_of(hash: &str) -> String {
+pub fn cache_url_of(hash: &str) -> String {
     cache_url("haruspex-video", hash)
 }
 
@@ -268,13 +268,12 @@ pub struct Shape {
 
 /// What a cached clip really is (`whatWasMade`): a model makes its own
 /// lengths and sizes. `(width, height, frames, fps)` when it can't be probed.
-pub(super) async fn what_was_made(env: &Env, hash: &str, fallback: (u32, u32, u32, f64)) -> Shape {
+pub async fn what_was_made(env: &Env, hash: &str, fallback: (u32, u32, u32, f64)) -> Shape {
     let (width, height, frames, fps) = fallback;
-    let info =
-        crate::video::commands::probe_cached_in(&env.db, &env.audio_dir, hash, &env.overrides)
-            .await
-            .map_err(|e| log::warn!("could not probe a generated clip: {e}"))
-            .ok();
+    let info = crate::video::ops::probe_cached_in(&env.db, &env.audio_dir, hash, &env.overrides)
+        .await
+        .map_err(|e| log::warn!("could not probe a generated clip: {e}"))
+        .ok();
     let has_audio = info.as_ref().is_some_and(|i| !i.audio.is_empty());
     let Some((info, v)) = info.as_ref().and_then(|i| i.video.as_ref().map(|v| (i, v))) else {
         return Shape {
@@ -312,7 +311,7 @@ fn needs_window(backend: &str) -> VideoError {
 
 /// What `entry`'s model can do now, asking its server. A new backend adds
 /// its arm here and in the three below.
-pub(super) async fn capabilities_on(
+pub async fn capabilities_on(
     entry: &Entry,
     env: &Env,
     cancel: &CancellationToken,
@@ -327,7 +326,7 @@ pub(super) async fn capabilities_on(
 
 /// [`capabilities_on`], and what it said kept on `entry` in Settings
 /// (`readyEntry`'s `saveVideoCaps`), so the next call knows without asking.
-pub(super) async fn ready_caps(
+pub async fn ready_caps(
     entry: &Entry,
     env: &Env,
     cancel: &CancellationToken,
@@ -338,7 +337,7 @@ pub(super) async fn ready_caps(
 }
 
 /// Keep `caps` on the video model `id`, unless they are what it has.
-pub(super) fn keep_caps(env: &Env, id: &str, caps: &VideoCaps) {
+pub fn keep_caps(env: &Env, id: &str, caps: &VideoCaps) {
     let Ok(value) = serde_json::to_value(caps) else {
         return;
     };
@@ -358,7 +357,7 @@ pub(super) fn keep_caps(env: &Env, id: &str, caps: &VideoCaps) {
 }
 
 /// Make one clip on `entry`.
-pub(super) async fn generate_on(
+pub async fn generate_on(
     entry: &Entry,
     request: &VideoRequest,
     run: Run<'_>,
@@ -373,7 +372,7 @@ pub(super) async fn generate_on(
 
 /// Follow `handle`'s job to its end. `entry` is the model it was sent for,
 /// when Settings still has it.
-pub(super) async fn resume_on(
+pub async fn resume_on(
     entry: Option<&Entry>,
     handle: &VideoJobHandle,
     request: &VideoRequest,
@@ -394,7 +393,7 @@ pub(super) async fn resume_on(
 }
 
 /// Let go of `handle`'s kept clip. Never fails.
-pub(super) async fn release_on(handle: &VideoJobHandle, env: &Env) {
+pub async fn release_on(handle: &VideoJobHandle, env: &Env) {
     let key = api_key(&env.db, &handle.key_id).await.unwrap_or_default();
     match handle.backend.as_str() {
         video_toolchest::TOOLCHEST => video_toolchest::release(handle, &key).await,
@@ -686,7 +685,7 @@ pub struct VideoArgs {
 }
 
 /// The `seed` argument (`parseSeed`): none, the seed, or what is wrong.
-pub(super) fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
+pub fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
     let wrong = || format!("seed must be a whole number from 0 to {MAX_SEED}.");
     let seed = match raw {
         None | Some(Value::Null) => return Ok(None),
@@ -708,7 +707,7 @@ pub(super) fn parse_seed(raw: Option<&Value>) -> Result<Option<u64>, String> {
 }
 
 /// A seed for a clip that asked for none.
-pub(super) fn random_seed() -> u64 {
+pub fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
@@ -823,7 +822,7 @@ pub fn answer(
 }
 
 /// [`answer`], or for a clip made larger, from the size it was before.
-pub(super) fn answer_with(
+pub fn answer_with(
     made: &VideoResult,
     served_by: &str,
     title: &str,
@@ -981,7 +980,7 @@ async fn kept_speech(
                             .to_string(),
                     );
                 };
-                let stored = crate::media_commands::import_audio_in(
+                let stored = crate::media_files::import_audio_in(
                     &env.db,
                     &env.audio_dir,
                     &workdir.to_string_lossy(),
@@ -1004,7 +1003,7 @@ async fn kept_speech(
             }
         };
         let info =
-            crate::video::commands::probe_cached_in(&env.db, &env.audio_dir, &hash, &env.overrides)
+            crate::video::ops::probe_cached_in(&env.db, &env.audio_dir, &hash, &env.overrides)
                 .await
                 .map_err(|e| format!("Could not read the speech: {e}"))?;
         if info.audio.is_empty() {
@@ -1018,14 +1017,14 @@ async fn kept_speech(
 /// A speaking clip with its speech under it, as Opus (`withSpeech`): the
 /// server's own file may carry the speech as PCM, or no sound at all. Kept
 /// as made, with a note, when that fails.
-pub(super) async fn with_speech(
+pub async fn with_speech(
     made: VideoResult,
     (audio, what): (&str, &str),
     title: &str,
     env: &Env,
     owner: &Owner,
 ) -> (VideoResult, Option<String>) {
-    let muxed = crate::video::commands::mux_audio_in(
+    let muxed = crate::video::ops::mux_audio_in(
         &env.db,
         &env.audio_dir,
         &made.hash,
@@ -1072,7 +1071,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
-    let env = match app_env(&media.app, &media.db) {
+    let env = match app_env(&media.host, &media.db) {
         Ok(env) => env,
         Err(e) => return failed(format!("Could not make it: {e}")),
     };
@@ -1173,7 +1172,7 @@ async fn make(
         target,
         notes,
     };
-    let background = super::video_task::place(&media.app, owner);
+    let background = super::video_task::place(&media.host, owner);
     let Some((key, tasks)) = background else {
         // Nobody to tell how a background clip ended: wait for it.
         let quiet = |_: VideoUpdate| {};

@@ -845,7 +845,7 @@ async fn keep(
     let title = Some(req.title.clone()).filter(|t| !t.is_empty());
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
-        stored = crate::audio_cache::commands::store_url_in(
+        stored = crate::audio_cache::store::store_url_in(
             &env.db,
             &env.audio_dir,
             &url,
@@ -859,7 +859,7 @@ async fn keep(
     .map_err(rejected)?;
     let mut stored = stored;
     if stored.mime == AVI {
-        stored = crate::video::commands::cache_webm_in(
+        stored = crate::video::ops::cache_webm_in(
             &env.db,
             &env.audio_dir,
             &stored.hash,
@@ -921,7 +921,7 @@ fn ready_family(entry: &Entry) -> Result<Family, VideoError> {
 
 /// What `entry`'s model can do: its family's, without asking the server
 /// (`capabilities()`).
-pub(super) async fn capabilities(
+pub async fn capabilities(
     entry: &Entry,
     _env: &Env,
     _cancel: &CancellationToken,
@@ -931,7 +931,7 @@ pub(super) async fn capabilities(
 
 /// Upload what `req` sends, run its family's graph and keep the clip
 /// (`generateOn`).
-pub(super) async fn generate(
+pub async fn generate(
     entry: &Entry,
     req: &VideoRequest,
     run: Run<'_>,
@@ -1051,7 +1051,7 @@ pub(super) async fn generate(
 
 /// Follow a prompt an earlier run sent, on the server its handle names
 /// (`resume`). `entry` is the model it was sent for, when it still is.
-pub(super) async fn resume(
+pub async fn resume(
     entry: Option<&Entry>,
     handle: &VideoJobHandle,
     api_key: &str,
@@ -1108,7 +1108,7 @@ pub(super) async fn resume(
 }
 
 /// ComfyUI keeps nothing for a later clip, so there is nothing to let go of.
-pub(super) async fn release(_handle: &VideoJobHandle, _api_key: &str) {}
+pub async fn release(_handle: &VideoJobHandle, _api_key: &str) {}
 
 #[cfg(test)]
 mod tests {
@@ -1488,8 +1488,7 @@ mod tests {
         assert_eq!((made.seed, made.mime.as_str()), (7, "video/webm"));
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::commands::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash)
-                .unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
         assert_eq!(bytes, b"WEBM clip");
 
         let handle = handle.unwrap();
@@ -1580,7 +1579,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let speech = crate::audio_cache::commands::store_bytes(
+        let speech = crate::audio_cache::store::store_bytes(
             &c.env.db,
             &c.env.audio_dir,
             b"RIFF fake speech",

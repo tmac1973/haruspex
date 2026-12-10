@@ -28,17 +28,18 @@ use haruspex_core::tools::{ModelImage, ToolExecContext, ToolOutput};
 use serde_json::{json, Value};
 
 use super::music::{call_error, served_by, CallError, Server};
+use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
     trimmed, HeadlessMedia,
 };
-use crate::db::Database;
+use haruspex_core::db::Database;
 
 /// The image backend this module speaks to.
 pub const TOOLCHEST: &str = "llama-toolchest";
 
-pub(super) const SECTION: &str = "Settings → Image generation";
-pub(super) const MODELS_ROUTE: &str = "/v1/models";
+pub const SECTION: &str = "Settings → Image generation";
+pub const MODELS_ROUTE: &str = "/v1/models";
 const GENERATE_ROUTE: &str = "/v1/images/generations";
 const JOBS_ROUTE: &str = "/v1/images/jobs";
 /// The blocking edit form, for a build without edit jobs.
@@ -46,7 +47,7 @@ const EDITS_ROUTE: &str = "/v1/images/edits";
 /// The blocking route waits through the queue and the render.
 const SYNC_TIMEOUT_MS: u64 = 900_000;
 /// sd-server fails above about this many characters of parameters.
-pub(super) const MAX_EXTRAS_CHARS: usize = 20_000;
+pub const MAX_EXTRAS_CHARS: usize = 20_000;
 /// The strength Ming's clear canvas is started at (`CLEAR_START_STRENGTH`).
 const CLEAR_START_STRENGTH: &str = "0.9";
 /// How often a job is asked how it is doing.
@@ -54,7 +55,7 @@ const POLL: Duration = Duration::from_secs(1);
 /// Polls that may fail in a row before the job is given up on.
 const MAX_FAILED_POLLS: u32 = 20;
 
-pub(super) const NOT_SET_UP: &str =
+pub const NOT_SET_UP: &str =
     "Image generation is not set up. The user can add an image model in Settings → Image generation.";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
 const BLANK_NOTE: &str = "It came out blank, one flat colour with nothing in it: the model failed even though the server said it was done. Try again with another seed, or another model.";
@@ -298,7 +299,7 @@ pub struct Miss {
 impl Miss {
     /// One to pass over. The window's probe says these, and a failed probe
     /// is `unreachable` there.
-    pub(super) fn pass(message: impl Into<String>) -> Self {
+    pub fn pass(message: impl Into<String>) -> Self {
         Self {
             pass_over: true,
             message: message.into(),
@@ -307,7 +308,7 @@ impl Miss {
     }
 
     /// One that stops the drawing: `rejected`, or `cancelled` for a stop.
-    pub(super) fn stop(message: impl Into<String>) -> Self {
+    pub fn stop(message: impl Into<String>) -> Self {
         let message = message.into();
         let kind = if message == "Cancelled." {
             ImageErrorKind::Cancelled
@@ -322,12 +323,12 @@ impl Miss {
     }
 
     /// The same miss, of another kind.
-    pub(super) fn of_kind(self, kind: ImageErrorKind) -> Self {
+    pub fn of_kind(self, kind: ImageErrorKind) -> Self {
         Self { kind, ..self }
     }
 
     /// A miss for a failed call, of the kind the call's error is.
-    pub(super) fn kind_of(e: &crate::comfy::ComfyError) -> ImageErrorKind {
+    pub fn kind_of(e: &crate::comfy::ComfyError) -> ImageErrorKind {
         use crate::comfy::ComfyError;
         match e {
             ComfyError::Unreachable { .. } => ImageErrorKind::Unreachable,
@@ -340,7 +341,7 @@ impl Miss {
 
 /// A server that could not start the model, not a request it refused
 /// (`couldNotStart`): the next model may fit.
-pub(super) fn could_not_start(message: &str) -> bool {
+pub fn could_not_start(message: &str) -> bool {
     let lower = message.to_lowercase();
     [
         "starting the backend",
@@ -353,7 +354,7 @@ pub(super) fn could_not_start(message: &str) -> bool {
 
 /// A failed call while drawing: a server that is gone is passed over, a
 /// request it refused is not, unless it could not start the model.
-pub(super) fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
+pub fn miss_of(e: crate::comfy::ComfyError, path: &str) -> Miss {
     use crate::comfy::ComfyError;
     let unreachable = matches!(e, ComfyError::Unreachable { .. });
     let kind = Miss::kind_of(&e);
@@ -373,7 +374,7 @@ pub enum Family {
 }
 
 /// Each family's sampler as measured (`FAMILY_SAMPLER`).
-pub(super) fn family_sampler(family: Family) -> SamplerSettings {
+pub fn family_sampler(family: Family) -> SamplerSettings {
     let steps = match family {
         Family::Ming => 12,
         Family::Qwen21 => 8,
@@ -386,7 +387,7 @@ pub(super) fn family_sampler(family: Family) -> SamplerSettings {
 }
 
 /// A number as JavaScript writes it to JSON: whole numbers without `.0`.
-pub(super) fn js_number(x: f64) -> String {
+pub fn js_number(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 9_007_199_254_740_992.0 {
         format!("{}", x as i64)
     } else {
@@ -521,7 +522,7 @@ async fn ready_instance(server: &Server, chosen: &str) -> Result<Instance, Strin
 /// (`buildImageBody`, `buildGeneration`): the same fields in the same order.
 /// A negative prompt is sent trimmed when there is one; with no sampler the
 /// server keeps its own.
-pub(super) fn extras_block(
+pub fn extras_block(
     seed: u64,
     (width, height): (u32, u32),
     negative_prompt: &str,
@@ -616,7 +617,7 @@ fn transparent_start(
 
 /// The prompt and the clear canvas a transparent picture of `family` starts
 /// from (`transparentStart`); the prompt as it came when it is not one.
-pub(super) fn start_for(
+pub fn start_for(
     family: Family,
     args: &ImageArgs,
     transparent: bool,
@@ -742,7 +743,7 @@ async fn follow_job(
 
 /// One call that a stopped turn drops (`comfy_cancel`, as the window does).
 /// `miss` words a failure for the server it went to.
-pub(super) async fn stoppable<T, F>(
+pub async fn stoppable<T, F>(
     mut call: crate::comfy::ComfyCall,
     cancel: &CancellationToken,
     send: fn(crate::comfy::ComfyCall) -> F,
@@ -767,7 +768,7 @@ where
 /// as text parts, the pictures as `image[]` parts, then its `mask`, white
 /// where it may change, as OpenAI's edits route names it (`editUploads`). A
 /// stopped turn drops it; `miss` words a failure.
-pub(super) async fn send_form(
+pub async fn send_form(
     mut call: crate::comfy::ComfyCall,
     pictures: &[EditPicture],
     mask: Option<&[u8]>,
@@ -791,10 +792,7 @@ pub(super) async fn send_form(
 
 /// An edit's file parts (`editUploads`): `image[]` for each picture, then
 /// `mask` when there is one.
-pub(super) fn edit_parts(
-    pictures: &[EditPicture],
-    mask: Option<&[u8]>,
-) -> Vec<crate::comfy::FilePart> {
+pub fn edit_parts(pictures: &[EditPicture], mask: Option<&[u8]>) -> Vec<crate::comfy::FilePart> {
     pictures
         .iter()
         .map(|p| crate::comfy::FilePart {
@@ -812,7 +810,7 @@ pub(super) fn edit_parts(
 
 /// The fields of an edit form (`buildEditFields`): the drawing body's, each
 /// as a text part, with the seed and sampler in the prompt's extras block.
-pub(super) fn edit_fields(body: Value) -> Value {
+pub fn edit_fields(body: Value) -> Value {
     let field = |k: &str| body.get(k).cloned().unwrap_or(Value::Null);
     json!({
         "model": field("model"),
@@ -938,13 +936,13 @@ pub struct Drawn {
 }
 
 /// A seed for a picture, as the window draws one.
-pub(super) fn random_seed() -> u64 {
+pub fn random_seed() -> u64 {
     u64::from(uuid::Uuid::new_v4().as_u128() as u32 >> 1)
 }
 
 /// What the picture shows that the server's "done" does not (`resultNotes`):
 /// a blank frame, or a transparent request with no alpha.
-pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
+pub fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
     let Ok(check) = haruspex_core::image_ops::ops::image_result_check(bytes.to_vec()) else {
         return Vec::new();
     };
@@ -958,8 +956,7 @@ pub(super) fn seen_notes(bytes: &[u8], transparent: bool) -> Vec<String> {
     seen
 }
 
-pub(super) const NON_COMMERCIAL: &str =
-    "The model that drew it is licensed for non-commercial use only.";
+pub const NON_COMMERCIAL: &str = "The model that drew it is licensed for non-commercial use only.";
 
 /// Said of every tiling request to toolchest (`NO_TILING`).
 const NO_TILING: &str = "llama-toolchest cannot make tiling textures, so the edges may not wrap.";
@@ -1058,7 +1055,7 @@ async fn draw_on(
 /// What a toolchest entry's instance can do (`capabilities()`): transparency
 /// when it says `alpha` or is of a family Haruspex knows; never tiling or
 /// LoRAs. Nothing, when the instance can't be found or isn't ready.
-pub(super) async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
+pub async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
     let server = Server {
         base_url: entry.url.clone(),
         api_key: entry.api_key.clone(),
@@ -1075,7 +1072,7 @@ pub(super) async fn toolchest_capabilities(entry: &Entry) -> ImageCapabilities {
 
 /// The catalogue id of the instance `entry` names (`toolchestFamily`), when
 /// its recipe is of a family Haruspex knows. Asks the server.
-pub(super) async fn toolchest_family(entry: &Entry) -> Option<&'static str> {
+pub async fn toolchest_family(entry: &Entry) -> Option<&'static str> {
     let server = Server {
         base_url: entry.url.clone(),
         api_key: entry.api_key.clone(),
@@ -1088,7 +1085,7 @@ pub(super) async fn toolchest_family(entry: &Entry) -> Option<&'static str> {
 }
 
 /// Where an entry is, for an error: its host, or this computer.
-pub(super) fn place_of(entry: &Entry) -> String {
+pub fn place_of(entry: &Entry) -> String {
     if entry.url.is_empty() {
         "this computer".to_string()
     } else {
@@ -1103,7 +1100,7 @@ pub(super) fn place_of(entry: &Entry) -> String {
 /// The entries to try for a drawing, in order: those known to do what it
 /// would like first, then the other known ones, then those no probe has
 /// answered for (`capableEntries`).
-pub(super) fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
+pub fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
     let wanted = |e: &&Entry| e.transparency.is_some_and(|can| can || !transparent);
     let known_not = |e: &&Entry| e.transparency.is_some_and(|can| !can && transparent);
     let unknown = |e: &&Entry| e.transparency.is_none();
@@ -1114,11 +1111,7 @@ pub(super) fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
 }
 
 /// The entry a call named, or why there is none (`routeNamed`).
-pub(super) fn named_entry<'a>(
-    all: &'a [Entry],
-    on: &'a [Entry],
-    name: &str,
-) -> Result<&'a Entry, String> {
+pub fn named_entry<'a>(all: &'a [Entry], on: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
     let want = name.trim().to_lowercase();
     if let Some(entry) = on
         .iter()
@@ -1180,7 +1173,7 @@ async fn try_on(
 }
 
 /// [`try_on`], with what the backend resolved.
-pub(super) async fn try_on_drawn(
+pub async fn try_on_drawn(
     entry: &Entry,
     models_on: usize,
     args: &ImageArgs,
@@ -1287,7 +1280,7 @@ pub async fn route(
 
 /// Every image model in Settings, each one that is on and runs here with
 /// its API key read.
-pub(super) async fn entries_with_keys(db: &Database) -> Vec<Entry> {
+pub async fn entries_with_keys(db: &Database) -> Vec<Entry> {
     let mut all = read_entries(setting(db, "imageModels").as_ref());
     for entry in all
         .iter_mut()
@@ -1300,20 +1293,15 @@ pub(super) async fn entries_with_keys(db: &Database) -> Vec<Entry> {
 
 /// What a drawing in the app waits on: the real intervals, Settings →
 /// Network's proxy, and the app's bundled engine.
-pub(super) fn app_env(app: &tauri::AppHandle, db: &Database) -> Env {
-    use tauri::Manager;
+pub fn app_env(host: &MediaHost, db: &Database) -> Env {
     Env {
         poll: POLL,
         retry_wait: super::image_lemonade::EMPTY_RESULT_RETRY,
         proxy: setting(db, "proxy").and_then(|v| serde_json::from_value(v).ok()),
-        local: Some(std::sync::Arc::new(super::image_local::AppEngine(
-            app.clone(),
-        ))),
+        local: Some(host.engine.clone()),
         openrouter_base: super::image_openrouter::OPENROUTER_BASE.to_string(),
         db: Some(db.clone()),
-        events: app
-            .try_state::<haruspex_core::events::EventBus>()
-            .map(|bus| bus.inner().clone()),
+        events: host.events.clone(),
     }
 }
 
@@ -1364,11 +1352,7 @@ pub const TEST_PROMPT: &str = "a red apple on a plain background";
 /// control: one picture on the saved entry `id`, whether it is on or not,
 /// kept in the image cache (linked to nothing, so the next sweep lets it go).
 /// Its hash.
-pub async fn test_generation(
-    app: &tauri::AppHandle,
-    db: &Database,
-    id: &str,
-) -> Result<String, String> {
+pub async fn test_generation(host: &MediaHost, db: &Database, id: &str) -> Result<String, String> {
     let saved = setting(db, "imageModels");
     let index = saved
         .as_ref()
@@ -1408,8 +1392,8 @@ pub async fn test_generation(
         inpaint: None,
     };
     let cancel = CancellationToken::new();
-    let made = route(&[entry], &args, random_seed(), &cancel, &app_env(app, db)).await?;
-    let cache = crate::image_cache::cache_dir(app)?;
+    let made = route(&[entry], &args, random_seed(), &cancel, &app_env(host, db)).await?;
+    let cache = host.image_dir()?;
     keep_picture(
         db,
         &cache,
@@ -1419,7 +1403,7 @@ pub async fn test_generation(
     )
 }
 
-pub(super) fn keep_picture(
+pub fn keep_picture(
     db: &Database,
     dir: &std::path::Path,
     bytes: &[u8],
@@ -1457,7 +1441,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     };
 
     let all = entries_with_keys(&media.db).await;
-    let env = app_env(&media.app, &media.db);
+    let env = app_env(&media.host, &media.db);
     if let Some(place) = super::image_task::place(media, args, ctx) {
         let alt = alt_of(&parsed.prompt);
         let job = json!({
@@ -1509,7 +1493,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
 /// Keep a made picture in the image cache, save it where the call said, and
 /// answer with it: shown to a model that sees (`answerWithImage`).
-pub(super) async fn deliver(
+pub async fn deliver(
     media: &HeadlessMedia,
     ctx: &ToolExecContext,
     made: &Made,
@@ -1518,7 +1502,7 @@ pub(super) async fn deliver(
     verb: &str,
     target: Option<&super::SaveTarget>,
 ) -> ToolOutput {
-    let cache = match crate::image_cache::cache_dir(&media.app) {
+    let cache = match media.host.image_dir() {
         Ok(cache) => cache,
         Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
     };
@@ -1793,7 +1777,7 @@ mod tests {
 
         let owner = (Some("chat-1".to_string()), None);
         let hash = keep_picture(&db, &cache, &png(), (4, 4), owner).unwrap();
-        let kept = crate::image_cache::commands::read_cached(&db, &cache, &hash).unwrap();
+        let kept = crate::image_cache::store::read_cached(&db, &cache, &hash).unwrap();
         assert_eq!(kept, png());
         // Nothing at all is not kept.
         assert!(keep_picture(&db, &cache, b"", (4, 4), (None, None)).is_err());

@@ -607,11 +607,24 @@ async fn call(app: AppHandle, cmd: &str, args: Value) -> Result<Value, String> {
         "image_test_generation" => {
             let a: CallId = parse(args)?;
             let db = app.state::<Database>().inner().clone();
-            to_json(crate::host_tools::media::image::test_generation(&app, &db, &a.id).await?)
+            to_json(
+                crate::host_tools::media::image::test_generation(
+                    &crate::host_tools::media::media_host(&app),
+                    &db,
+                    &a.id,
+                )
+                .await?,
+            )
         }
         "music_test_generation" => {
             let db = app.state::<Database>().inner().clone();
-            to_json(crate::host_tools::media::music::test_clip(&app, &db).await?)
+            to_json(
+                crate::host_tools::media::music::test_clip(
+                    &crate::host_tools::media::media_host(&app),
+                    &db,
+                )
+                .await?,
+            )
         }
         "openrouter_key_status" => {
             let a: KeyOnly = parse(args)?;

@@ -184,7 +184,7 @@ fn request(server: &Server, method: &str, path: &str, body: Option<Value>) -> Co
     server.request(method, path, body)
 }
 
-pub(super) async fn ask(
+pub async fn ask(
     server: &Server,
     method: &str,
     path: &str,
@@ -201,12 +201,12 @@ pub(super) async fn ask(
 }
 
 /// [`ask`] with a call of the caller's own, as one with a longer time to answer in.
-pub(super) async fn ask_call(call: ComfyCall, cancel: &CancellationToken) -> Result<Value, Miss> {
+pub async fn ask_call(call: ComfyCall, cancel: &CancellationToken) -> Result<Value, Miss> {
     stoppable(call, cancel, lemonade_json, miss_of).await
 }
 
 /// The server's state, from the three calls a probe makes.
-pub(super) async fn server_state(
+pub async fn server_state(
     server: &Server,
     cancel: &CancellationToken,
 ) -> Result<ServerState, Miss> {
@@ -300,7 +300,7 @@ pub fn generation_body_with(
 }
 
 /// "Lemonade at asmodean:13305", or just the name when the host says it.
-pub(super) fn served_by(server: &Server) -> String {
+pub fn served_by(server: &Server) -> String {
     let host = server.host();
     if server.base_url.is_empty() || host.to_lowercase().contains(LEMONADE) {
         LABEL.to_string()

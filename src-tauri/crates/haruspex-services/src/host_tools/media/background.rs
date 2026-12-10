@@ -19,6 +19,7 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{StepTask, ToolOutput};
 use serde_json::Value;
 
+use super::MediaHost;
 use crate::tasks::{BackgroundTask, BackgroundTasks, TaskFollower, TaskKind, TaskPatch, TaskState};
 
 /// The registry's owner for a turn's chat or Code session (`taskOwner`);
@@ -32,20 +33,18 @@ pub fn owner_key(conversation_id: Option<&str>, code_session_id: Option<&str>) -
         .map(|c| format!("chat:{c}"))
 }
 
-/// The app's task registry, when it has one.
-pub fn registry(app: &tauri::AppHandle) -> Option<BackgroundTasks> {
-    use tauri::Manager;
-    app.try_state::<BackgroundTasks>()
-        .map(|t| t.inner().clone())
+/// The host's task registry, when it has one.
+pub fn registry(host: &MediaHost) -> Option<BackgroundTasks> {
+    host.tasks.clone()
 }
 
 /// Where a turn's background work goes: its owner and the registry, when it
 /// has both.
 pub fn place(
-    app: &tauri::AppHandle,
+    host: &MediaHost,
     (conversation_id, code_session_id): (Option<&str>, Option<&str>),
 ) -> Option<(String, BackgroundTasks)> {
-    owner_key(conversation_id, code_session_id).zip(registry(app))
+    owner_key(conversation_id, code_session_id).zip(registry(host))
 }
 
 /// How a task's work failed: why, and whether it was stopped.
@@ -104,9 +103,9 @@ where
         id: task.id.clone(),
     };
     let (tasks, id) = (tasks.clone(), task.id.clone());
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let stopper = cancel.clone();
-        let stop = tauri::async_runtime::spawn(async move {
+        let stop = tokio::spawn(async move {
             if stop_rx.await.is_ok() {
                 stopper.cancel();
             }

@@ -17,12 +17,13 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::{json, Map, Value};
 
+use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
     trimmed, HeadlessMedia, SaveTarget,
 };
 use crate::comfy::{ComfyCall, ComfyError};
-use crate::db::Database;
+use haruspex_core::db::Database;
 use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
@@ -41,7 +42,7 @@ const SHORT_BY_SECONDS: f64 = 2.0;
 /// How long one call to the server may take.
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// How often a job is asked how it is doing.
-pub(super) const POLL: Duration = Duration::from_secs(1);
+pub const POLL: Duration = Duration::from_secs(1);
 /// Polls that may fail in a row before the job is given up on.
 const MAX_FAILED_POLLS: u32 = 20;
 
@@ -99,7 +100,7 @@ pub struct MusicArgs {
 }
 
 /// A title from the caption: its first five words, each capitalised.
-pub(super) fn title_from(text: &str) -> String {
+pub fn title_from(text: &str) -> String {
     text.replace(['[', ']', '(', ')'], "")
         .split(|c: char| c.is_whitespace() || c == ',' || c == '.')
         .filter(|word| !word.is_empty())
@@ -324,7 +325,7 @@ pub struct Server {
 
 impl Server {
     /// The server's host, for a sentence.
-    pub(super) fn host(&self) -> String {
+    pub fn host(&self) -> String {
         url::Url::parse(&self.base_url)
             .ok()
             .and_then(|u| {
@@ -339,7 +340,7 @@ impl Server {
 
 /// Why a call failed, in the words the window uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CallError {
+pub enum CallError {
     Cancelled,
     /// The server answered no, with this status.
     Refused {
@@ -350,7 +351,7 @@ pub(super) enum CallError {
 }
 
 impl CallError {
-    pub(super) fn message(self) -> String {
+    pub fn message(self) -> String {
         match self {
             Self::Cancelled => "Cancelled.".to_string(),
             Self::Refused { message, .. } | Self::Other(message) => message,
@@ -359,7 +360,7 @@ impl CallError {
 }
 
 /// The `error` of a refusal's body: `{"error": {"message", "code"}}`.
-pub(super) fn error_body(body: &str) -> (Option<String>, Option<String>) {
+pub fn error_body(body: &str) -> (Option<String>, Option<String>) {
     let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let text = |v: Option<&Value>| {
         v.and_then(Value::as_str)
@@ -401,7 +402,7 @@ async fn call(
 
 impl Server {
     /// One call to this server, with the usual time to answer in.
-    pub(super) fn request(&self, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
+    pub fn request(&self, method: &str, path: &str, body: Option<Value>) -> ComfyCall {
         ComfyCall {
             base_url: self.base_url.clone(),
             api_key: self.api_key.clone(),
@@ -415,7 +416,7 @@ impl Server {
 }
 
 /// A failed call to `path`, as a [`CallError`].
-pub(super) fn call_error(e: ComfyError, path: &str) -> CallError {
+pub fn call_error(e: ComfyError, path: &str) -> CallError {
     match e {
         ComfyError::Cancelled => CallError::Cancelled,
         ComfyError::Rejected { status, body } => CallError::Refused {
@@ -457,7 +458,7 @@ fn known_tasks(listed: &[String]) -> Vec<String> {
 }
 
 /// [`ready_instance`], with the tasks the instance takes.
-pub(super) async fn ready_instance_tasks(
+pub async fn ready_instance_tasks(
     server: &Server,
     chosen: &str,
 ) -> Result<(String, Vec<String>), String> {
@@ -636,9 +637,8 @@ pub async fn make_job_song(
     let call_of = || server.request("POST", JOBS_ROUTE, Some(body.clone()));
     let created = match &req.repaint {
         Some(repaint) => {
-            let bytes =
-                crate::audio_cache::commands::read_bytes(db, audio_dir, &repaint.source_hash)
-                    .map_err(|_| "That song is no longer in the audio cache.".to_string())?;
+            let bytes = crate::audio_cache::store::read_bytes(db, audio_dir, &repaint.source_hash)
+                .map_err(|_| "That song is no longer in the audio cache.".to_string())?;
             let parts = vec![crate::comfy::FilePart {
                 field: "audio".into(),
                 filename: repaint.source_name.clone(),
@@ -686,7 +686,7 @@ pub async fn make_job_song(
     } else {
         "audio/mpeg"
     };
-    let stored = crate::audio_cache::commands::store_url_in(
+    let stored = crate::audio_cache::store::store_url_in(
         db,
         audio_dir,
         &format!("{}{file}", server.base_url.trim_end_matches('/')),
@@ -702,7 +702,7 @@ pub async fn make_job_song(
 }
 
 /// "llama-toolchest at compute2:3000", or just the name when the host says it.
-pub(super) fn served_by(server: &Server) -> String {
+pub fn served_by(server: &Server) -> String {
     let host = server.host();
     if server.base_url.is_empty() || host.to_lowercase().contains(TOOLCHEST) {
         TOOLCHEST.to_string()
@@ -780,9 +780,9 @@ async fn keep_song(
     job: &Job,
     args: &MusicArgs,
     (conversation_id, code_session_id): (Option<String>, Option<String>),
-) -> Result<crate::audio_cache::commands::StoredAudio, String> {
+) -> Result<crate::audio_cache::store::StoredAudio, String> {
     let file = job.audio_url.as_deref().unwrap_or_default();
-    let stored = crate::audio_cache::commands::store_url_in(
+    let stored = crate::audio_cache::store::store_url_in(
         db,
         dir,
         &format!("{}{file}", server.base_url.trim_end_matches('/')),
@@ -800,7 +800,7 @@ async fn keep_song(
 /// Settings → Music generation's "Make a test clip", for a browser on Remote
 /// control: ten seconds on the saved server, kept in the audio cache linked to
 /// nothing, so it goes after an hour. Its hash.
-pub async fn test_clip(app: &tauri::AppHandle, db: &Database) -> Result<String, String> {
+pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String> {
     if text_setting(db, "musicBackendKind") != "llama-toolchest" {
         return Err(
             "Only a llama-toolchest server can be tested from here; test an ace-server in the Haruspex window."
@@ -825,7 +825,7 @@ pub async fn test_clip(app: &tauri::AppHandle, db: &Database) -> Result<String, 
     let chosen = text_setting(db, "musicToolchestModelId");
     let cancel = CancellationToken::new();
     let (job, _model) = make_song(&server, &chosen, &args, random_seed(), &cancel, POLL).await?;
-    let dir = crate::audio_cache::cache_dir(app)?;
+    let dir = host.audio_dir()?;
     let stored = keep_song(db, &dir, &server, &job, &args, (None, None)).await?;
     Ok(stored.hash)
 }
@@ -851,7 +851,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
     let owner = owner_of(ctx);
     if super::background::asked(args) {
-        let place = super::background::place(&media.app, (owner.0.as_deref(), owner.1.as_deref()));
+        let place = super::background::place(&media.host, (owner.0.as_deref(), owner.1.as_deref()));
         if let Some((key, tasks)) = place {
             return start_task(media, parsed, target, owner, (key, tasks));
         }
@@ -925,14 +925,14 @@ async fn make(
     let (job, model) = make_song(&server, &chosen, parsed, seed, cancel, POLL).await?;
 
     // Kept here, because toolchest forgets a song after a day.
-    let dir = crate::audio_cache::cache_dir(&media.app)?;
+    let dir = media.host.audio_dir()?;
     let stored = keep_song(&media.db, &dir, &server, &job, parsed, owner).await?;
 
     // The server reports the length it planned. A WAV says how long it is.
     let mut notes = parsed.notes.clone();
     let mut seconds = job.duration.unwrap_or(parsed.duration_sec as f64);
     if parsed.format == Format::Wav {
-        let measured = crate::audio_cache::commands::read_bytes(&media.db, &dir, &stored.hash)
+        let measured = crate::audio_cache::store::read_bytes(&media.db, &dir, &stored.hash)
             .ok()
             .map(|wav| crate::speech_server::wav_seconds(&wav))
             .filter(|seconds| *seconds > 0.0);
@@ -1413,7 +1413,7 @@ mod tests {
             .unwrap();
         // The file is in the cache under its hash, fetched with the key.
         assert_eq!((stored.mime.as_str(), stored.bytes), ("audio/mpeg", 2048));
-        let kept = crate::audio_cache::commands::read_bytes(&db, &cache, &stored.hash).unwrap();
+        let kept = crate::audio_cache::store::read_bytes(&db, &cache, &stored.hash).unwrap();
         assert_eq!(kept, vec![7u8; 2048]);
         assert_eq!(
             fake.keys.lock().unwrap().last().map(String::as_str),
@@ -1565,7 +1565,7 @@ mod tests {
         .unwrap();
         assert_eq!(said, Some(30.0));
         assert_eq!(
-            crate::audio_cache::commands::read_bytes(&db, &cache, &hash).unwrap(),
+            crate::audio_cache::store::read_bytes(&db, &cache, &hash).unwrap(),
             vec![7u8; 2048]
         );
         assert_eq!(fake.posted.lock().unwrap()[0]["duration"], 240.0);
@@ -1656,7 +1656,7 @@ mod tests {
         if !out.is_empty() {
             std::fs::create_dir_all(&out).unwrap();
             for (name, h) in [("song", &hash), ("extended", &extended)] {
-                let bytes = crate::audio_cache::commands::read_bytes(&db, &cache, h).unwrap();
+                let bytes = crate::audio_cache::store::read_bytes(&db, &cache, h).unwrap();
                 let to = std::path::Path::new(&out).join(format!("{name}-{}.mp3", &h[..12]));
                 std::fs::write(&to, bytes).unwrap();
                 eprintln!("kept {}", to.display());

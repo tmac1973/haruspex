@@ -23,8 +23,8 @@ use super::video::{
 };
 use super::video_toolchest::{json_call, upscale, UpscaleRequest, TOOLCHEST};
 use super::{failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, HeadlessMedia};
-use crate::db::Database;
-use crate::video::commands::UpscaleInput;
+use crate::video::ops::UpscaleInput;
+use haruspex_core::db::Database;
 
 /// Where the list is, as the answers name it.
 pub const UPSCALERS: &str = "Settings → Video generation → Upscalers";
@@ -424,7 +424,7 @@ async fn clip_of(
     if hash.is_none() && ctx.workdir.is_none() {
         return Err("video must be a clip made in this conversation (its haruspex-video:// URL) here, as there is no working folder.".into());
     }
-    crate::video::commands::upscale_input_in(
+    crate::video::ops::upscale_input_in(
         &env.db,
         &env.audio_dir,
         ctx.workdir.as_deref(),
@@ -445,7 +445,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
-    let env = match app_env(&media.app, &media.db) {
+    let env = match app_env(&media.host, &media.db) {
         Ok(env) => env,
         Err(e) => return failed(format!("Could not upscale it: {e}")),
     };
@@ -491,7 +491,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let served = served_by(&up.entry);
     let server = server_of(&up.entry);
     let name = up.entry.name.clone();
-    let background = super::video_task::place(&media.app, &owner);
+    let background = super::video_task::place(&media.host, &owner);
     let Some((key, tasks)) = background else {
         // Nobody to tell how a background upscale ended: wait for it.
         let quiet = |_: VideoUpdate| {};
@@ -624,7 +624,7 @@ mod tests {
     /// 512×288), seedvr2-3b, seedvr2-7b-sharp (33 frames); and a video model.
     fn fixture() -> Value {
         serde_json::from_str(include_str!(
-            "../../../../src/lib/toolchest/fixtures/models-vupscale.json"
+            "../../../../../../src/lib/toolchest/fixtures/models-vupscale.json"
         ))
         .unwrap()
     }
@@ -939,7 +939,7 @@ mod tests {
         ];
         let base = serve(fake.clone()).await;
         let c = caches();
-        let avi = crate::audio_cache::commands::store_bytes(
+        let avi = crate::audio_cache::store::store_bytes(
             &c.env.db,
             &c.env.audio_dir,
             b"RIFF fake avi",
@@ -1000,7 +1000,7 @@ mod tests {
         ];
         let base = serve(fake.clone()).await;
         let c = caches();
-        let avi = crate::audio_cache::commands::store_bytes(
+        let avi = crate::audio_cache::store::store_bytes(
             &c.env.db,
             &c.env.audio_dir,
             b"RIFF fake avi",

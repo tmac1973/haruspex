@@ -85,8 +85,3 @@ pub fn voice_read_bytes(app: tauri::AppHandle, id: String) -> Result<tauri::ipc:
         .map(tauri::ipc::Response::new)
         .map_err(|_| format!("No saved voice {id}."))
 }
-
-/// The voices folder, for `speech_server.rs`.
-pub fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    voices_dir(app)
-}

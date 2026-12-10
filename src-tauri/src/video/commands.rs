@@ -3,7 +3,6 @@
 pub use haruspex_services::video::ops::*;
 
 use super::binaries::{self, BinaryOverrides, Tool, VideoBinariesStatus};
-use super::paths;
 use super::probe::{self, EpisodeProbe};
 use std::path::Path;
 
@@ -365,47 +364,10 @@ pub async fn video_still_extract(
     request: StillRequest,
     settings: super::project::VideoSettings,
 ) -> Result<StillWritten, String> {
-    use super::frames::{self, StillAt};
-    use base64::Engine;
-    let found = binaries::resolve(&settings.overrides).await;
-    let ffmpeg = found.require(Tool::Ffmpeg)?.to_string();
-    let (file, stem) = match (request.path.as_deref(), request.video_hash.as_deref()) {
-        (Some(p), None) => {
-            let f = paths::resolve_media(&working_dir, p, &settings.intro, &settings.outro)?;
-            let stem = f
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("clip")
-                .to_string();
-            (f, stem)
-        }
-        (None, Some(h)) => (cached_clip(&app, h)?, format!("clip-{}", &h[..12])),
-        _ => return Err("Give a clip's path or a generated clip, not both.".into()),
-    };
-    let (at, tag) = match (request.which.as_str(), request.at_secs) {
-        ("last", None) => (StillAt::Last, "last".to_string()),
-        ("first", None) => (StillAt::First, "first".to_string()),
-        ("time", Some(t)) if t.is_finite() && t >= 0.0 => (StillAt::Secs(t), format!("t{t:.2}")),
-        _ => return Err("Give at_secs with which = time, or which = first or last alone.".into()),
-    };
-    let episode_dir = paths::resolve_episode(&working_dir, &episode)?;
-    let out = paths::still_target(
-        &working_dir,
-        &episode_dir,
-        request.out.as_deref(),
-        &format!("{stem}-{tag}.png"),
-    )?;
-    let (width, height) = frames::extract_still(&ffmpeg, &file, at, &out).await?;
-    let jpeg = frames::preview_jpeg(&out, 960)?;
-    Ok(StillWritten {
-        path: paths::display_path(&working_dir, &out),
-        width,
-        height,
-        preview_data_url: format!(
-            "data:image/jpeg;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(jpeg)
-        ),
+    still_extract(working_dir, episode, request, settings, |hash| {
+        cached_clip(&app, hash)
     })
+    .await
 }
 
 /// A clip for `upscale_video`: a generated one by `hash`, or a file in the
@@ -499,12 +461,12 @@ pub fn video_thumbnail_from_image(
 
 /// A cached clip's file, by an already checked hash.
 fn cached_clip(app: &tauri::AppHandle, hash: &str) -> Result<std::path::PathBuf, String> {
-    if !crate::blob_cache::is_valid_hash(hash) {
-        return Err("That is not a generated clip's hash.".into());
-    }
-    crate::audio_cache::protocol::locate(app, hash)
-        .map(|(_, path)| path)
-        .map_err(|_| "That clip is no longer in the cache.".to_string())
+    use tauri::Manager;
+    haruspex_services::video::ops::cached_clip(
+        &app.state::<crate::db::Database>(),
+        crate::audio_cache::cache_dir(app),
+        hash,
+    )
 }
 
 /// A progress channel as a [`TranscribeProgressFn`].

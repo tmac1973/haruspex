@@ -94,7 +94,7 @@ pub async fn keep(
     owner: &Owner,
     finished: &Finished,
 ) -> Result<Value, String> {
-    let cache = crate::image_cache::cache_dir(&media.app)?;
+    let cache = media.host.image_dir()?;
     let hash = keep_picture(
         &media.db,
         &cache,
@@ -126,7 +126,7 @@ pub fn place(
     }
     let (conversation_id, code_session_id) = owner_of(ctx);
     super::background::place(
-        &media.app,
+        &media.host,
         (conversation_id.as_deref(), code_session_id.as_deref()),
     )
 }

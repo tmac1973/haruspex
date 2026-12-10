@@ -27,12 +27,13 @@ use serde_json::{json, Value};
 pub use super::background::started_output;
 use super::background::{Ended, TaskRun};
 use super::video::Owner;
+use super::MediaHost;
 use crate::tasks::{BackgroundTask, BackgroundTasks, TaskKind, TaskPatch};
 
 /// Where a turn's clip goes: its owner and the registry, when it has both.
-pub fn place(app: &tauri::AppHandle, owner: &Owner) -> Option<(String, BackgroundTasks)> {
+pub fn place(host: &MediaHost, owner: &Owner) -> Option<(String, BackgroundTasks)> {
     super::background::place(
-        app,
+        host,
         (
             owner.conversation_id.as_deref(),
             owner.code_session_id.as_deref(),

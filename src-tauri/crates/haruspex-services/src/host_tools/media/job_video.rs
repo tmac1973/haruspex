@@ -26,33 +26,33 @@ use haruspex_core::job_video::{
     need_of, VideoCaps, VideoError, VideoErrorKind, VideoJobHandle, VideoModel, VideoRequest,
     VideoResult, VideoUpdate,
 };
-use tauri::AppHandle;
 
 use super::setting;
 use super::video::{
     app_env, entries_on, generate_on, generate_passing_on, read_entries, ready_caps, release_on,
     resume_on, route, Entry, Env, Owner, Run,
 };
+use super::MediaHost;
 
 /// The app's video models, as a job makes clips with them.
 pub struct AppJobVideo {
-    app: AppHandle,
+    host: MediaHost,
     db: Database,
 }
 
 impl AppJobVideo {
-    pub fn new(app: AppHandle, db: Database) -> Self {
-        Self { app, db }
+    pub fn new(host: MediaHost, db: Database) -> Self {
+        Self { host, db }
     }
 
     fn env(&self) -> Result<Env, VideoError> {
-        app_env(&self.app, &self.db).map_err(|e| VideoError::new(VideoErrorKind::Unconfigured, e))
+        app_env(&self.host, &self.db).map_err(|e| VideoError::new(VideoErrorKind::Unconfigured, e))
     }
 }
 
 /// The host the core is given.
-pub fn host(app: AppHandle, db: Database) -> Arc<dyn haruspex_core::job_video::JobVideoHost> {
-    Arc::new(AppJobVideo::new(app, db))
+pub fn host(host: MediaHost, db: Database) -> Arc<dyn haruspex_core::job_video::JobVideoHost> {
+    Arc::new(AppJobVideo::new(host, db))
 }
 
 /// The video models that are on, as a job sees them.

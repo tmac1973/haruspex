@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 use crate::camera::CameraConfig;
 use crate::integrations::dav::account::DavAccount;
-use crate::video::binaries::BinaryOverrides;
 
 fn configured_dav_accounts(ctx: &ToolExecContext) -> Vec<DavAccount> {
     let Some(db) = ctx.db.as_ref() else {
@@ -52,26 +51,7 @@ fn configured_cameras(ctx: &ToolExecContext) -> Vec<CameraConfig> {
         .collect()
 }
 
-pub fn video_binary_overrides(ctx: &ToolExecContext) -> BinaryOverrides {
-    let Some(db) = ctx.db.as_ref() else {
-        return BinaryOverrides::default();
-    };
-    let val = get_section_value(db, SettingsSection::Media).ok().flatten();
-    let get = |k: &str| {
-        val.as_ref()
-            .and_then(|v| v.get(k))
-            .and_then(|s| s.as_str())
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string()
-    };
-    BinaryOverrides {
-        ffmpeg: get("videoFfmpegPath"),
-        ffprobe: get("videoFfprobePath"),
-        melt: get("videoMeltPath"),
-        ..Default::default()
-    }
-}
+pub use super::media::video_binary_overrides;
 
 fn pick_camera<'a>(
     cameras: &'a [CameraConfig],

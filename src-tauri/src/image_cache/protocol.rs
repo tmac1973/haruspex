@@ -22,7 +22,7 @@
 use super::cache_dir;
 use crate::db::Database;
 use crate::protocol_util::empty;
-pub use haruspex_services::image_cache::{hash_from_path, hash_from_url};
+pub use haruspex_services::image_cache::hash_from_path;
 use log::warn;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager};
