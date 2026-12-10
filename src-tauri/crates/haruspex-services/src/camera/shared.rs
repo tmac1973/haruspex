@@ -11,13 +11,13 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 
 /// The picture, rewritten each second.
-pub(crate) const LATEST: &str = "latest.jpg";
+pub const LATEST: &str = "latest.jpg";
 /// The sound segments' names, for ffmpeg's segment muxer.
-pub(crate) const SEGMENT_PATTERN: &str = "seg%03d.wav";
-pub(crate) const SEGMENT_SECS: u32 = 2;
+pub const SEGMENT_PATTERN: &str = "seg%03d.wav";
+pub const SEGMENT_SECS: u32 = 2;
 /// Segments kept before names are reused: 80 s, more than the longest event
 /// and its quiet tail.
-pub(crate) const SEGMENT_WRAP: u32 = 40;
+pub const SEGMENT_WRAP: u32 = 40;
 /// The format every segment is in, as `capture::audio_output` makes it.
 const SAMPLE_RATE: u32 = 16_000;
 /// A `latest.jpg` older than this means the watcher isn't getting pictures.
@@ -34,12 +34,12 @@ fn shared() -> std::sync::MutexGuard<'static, HashMap<String, PathBuf>> {
 }
 
 /// The shared-files folder of the camera's running watcher, if one is.
-pub(crate) fn dir_for(camera_id: &str) -> Option<PathBuf> {
+pub fn dir_for(camera_id: &str) -> Option<PathBuf> {
     shared().get(camera_id).cloned()
 }
 
 /// Marks a camera's files as being written while it lives.
-pub(crate) struct SharedGuard {
+pub struct SharedGuard {
     camera_id: String,
 }
 
@@ -50,7 +50,7 @@ impl Drop for SharedGuard {
 }
 
 /// Say that `dir` holds the camera's shared files until the guard drops.
-pub(crate) fn register(camera_id: &str, dir: &Path) -> SharedGuard {
+pub fn register(camera_id: &str, dir: &Path) -> SharedGuard {
     shared().insert(camera_id.to_string(), dir.to_path_buf());
     SharedGuard {
         camera_id: camera_id.to_string(),
@@ -59,7 +59,7 @@ pub(crate) fn register(camera_id: &str, dir: &Path) -> SharedGuard {
 
 /// `latest.jpg` if it is a whole JPEG written in the last few seconds; it is
 /// rewritten in place, so a read can catch it half-written.
-pub(crate) fn read_latest(dir: &Path) -> Option<Vec<u8>> {
+pub fn read_latest(dir: &Path) -> Option<Vec<u8>> {
     let path = dir.join(LATEST);
     let modified = std::fs::metadata(&path).ok()?.modified().ok()?;
     let age = SystemTime::now()
@@ -74,7 +74,7 @@ pub(crate) fn read_latest(dir: &Path) -> Option<Vec<u8>> {
 }
 
 /// The latest picture, waiting a little for one.
-pub(crate) async fn latest_jpeg(dir: &Path) -> Result<Vec<u8>, String> {
+pub async fn latest_jpeg(dir: &Path) -> Result<Vec<u8>, String> {
     let deadline = tokio::time::Instant::now() + PICTURE_WAIT;
     loop {
         let found = {
@@ -97,7 +97,7 @@ pub(crate) async fn latest_jpeg(dir: &Path) -> Result<Vec<u8>, String> {
 }
 
 /// `jpeg` no wider than `max_width`, as JPEG.
-pub(crate) fn fit_jpeg(jpeg: &[u8], max_width: u32) -> Result<Vec<u8>, String> {
+pub fn fit_jpeg(jpeg: &[u8], max_width: u32) -> Result<Vec<u8>, String> {
     let img =
         image::load_from_memory(jpeg).map_err(|e| format!("The picture did not decode: {e}"))?;
     if img.width() <= max_width {
@@ -119,7 +119,7 @@ pub(crate) fn fit_jpeg(jpeg: &[u8], max_width: u32) -> Result<Vec<u8>, String> {
 }
 
 /// One picture from a watched webcam, at most `max_width` wide.
-pub(crate) async fn snapshot(dir: &Path, max_width: u32) -> Result<Vec<u8>, String> {
+pub async fn snapshot(dir: &Path, max_width: u32) -> Result<Vec<u8>, String> {
     let jpeg = latest_jpeg(dir).await?;
     tokio::task::spawn_blocking(move || fit_jpeg(&jpeg, max_width))
         .await
@@ -128,7 +128,7 @@ pub(crate) async fn snapshot(dir: &Path, max_width: u32) -> Result<Vec<u8>, Stri
 
 /// The segments written to at or after `since`, oldest first. Names are
 /// reused, so they are ordered by when they were written.
-pub(crate) fn segments_since(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
+pub fn segments_since(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -148,13 +148,13 @@ pub(crate) fn segments_since(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
 
 /// The 16-bit samples of `paths`' WAV files, one after another. A file that
 /// isn't a WAV (yet) is skipped.
-pub(crate) fn concat_pcm(paths: &[PathBuf]) -> Vec<u8> {
+pub fn concat_pcm(paths: &[PathBuf]) -> Vec<u8> {
     let mut pcm = Vec::new();
     for path in paths {
         let Ok(wav) = std::fs::read(path) else {
             continue;
         };
-        if let Some(at) = crate::audio::wav_data_start(&wav) {
+        if let Some(at) = crate::wav::wav_data_start(&wav) {
             let samples = &wav[at..];
             // A half-written last sample is dropped.
             pcm.extend_from_slice(&samples[..samples.len() & !1]);
@@ -164,12 +164,12 @@ pub(crate) fn concat_pcm(paths: &[PathBuf]) -> Vec<u8> {
 }
 
 /// 16 kHz mono 16-bit PCM as a WAV file.
-pub(crate) fn wav_from_pcm(pcm: &[u8]) -> Vec<u8> {
-    crate::audio::wav_from_pcm16(pcm, SAMPLE_RATE)
+pub fn wav_from_pcm(pcm: &[u8]) -> Vec<u8> {
+    crate::wav::wav_from_pcm16(pcm, SAMPLE_RATE)
 }
 
 /// The last `seconds` of sound in the segments written since `since`.
-pub(crate) fn clip_since(dir: &Path, since: SystemTime, seconds: u32) -> Option<Vec<u8>> {
+pub fn clip_since(dir: &Path, since: SystemTime, seconds: u32) -> Option<Vec<u8>> {
     let pcm = concat_pcm(&segments_since(dir, since));
     if pcm.is_empty() {
         return None;
@@ -180,7 +180,7 @@ pub(crate) fn clip_since(dir: &Path, since: SystemTime, seconds: u32) -> Option<
 
 /// `seconds` of a watched webcam's sound, from now: the watcher writes it
 /// with a second or so of delay, so this waits that much longer.
-pub(crate) async fn record_audio(dir: &Path, seconds: u32) -> Result<Vec<u8>, String> {
+pub async fn record_audio(dir: &Path, seconds: u32) -> Result<Vec<u8>, String> {
     let since = SystemTime::now();
     tokio::time::sleep(Duration::from_secs(u64::from(seconds) + 1)).await;
     let dir = dir.to_path_buf();
@@ -192,11 +192,11 @@ pub(crate) async fn record_audio(dir: &Path, seconds: u32) -> Result<Vec<u8>, St
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use crate::test_util::temp_dir;
 
-    pub(crate) fn tiny_jpeg(width: u32, height: u32) -> Vec<u8> {
+    pub fn tiny_jpeg(width: u32, height: u32) -> Vec<u8> {
         let img = image::RgbImage::from_pixel(width, height, image::Rgb([200, 40, 40]));
         let mut out = std::io::Cursor::new(Vec::new());
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80)

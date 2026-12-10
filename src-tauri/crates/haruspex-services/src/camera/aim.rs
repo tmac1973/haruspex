@@ -96,12 +96,12 @@ pub struct CameraAimResult {
 }
 
 /// The ONVIF speed for every move: half of the camera's fastest.
-pub(crate) const ONVIF_SPEED: f32 = 0.5;
+pub const ONVIF_SPEED: f32 = 0.5;
 /// How long a small, medium and large pan run at [`ONVIF_SPEED`], about 25°/s
 /// on a Cinnado D1. Tilts run for the same share of their smaller angle.
 const ONVIF_SMALL: Duration = Duration::from_millis(400);
 /// One pulse: the shortest turn, which Calibrate measures.
-pub(crate) const ONVIF_PULSE: Duration = ONVIF_SMALL;
+pub const ONVIF_PULSE: Duration = ONVIF_SMALL;
 /// The pause between the pulses of one turn.
 const PULSE_GAP: Duration = Duration::from_millis(300);
 /// What each amount aims for on a calibrated camera, in picture widths.
@@ -113,7 +113,7 @@ const VIEWS: [(AimAmount, f32); 3] = [
 const ONVIF_MEDIUM: Duration = Duration::from_millis(1200);
 const ONVIF_LARGE: Duration = Duration::from_millis(2400);
 /// The wait after an ONVIF camera stops, before a picture is taken.
-pub(crate) const ONVIF_SETTLE: Duration = Duration::from_millis(1500);
+pub const ONVIF_SETTLE: Duration = Duration::from_millis(1500);
 /// The wait after a preset or home move on a camera that can't say whether
 /// it is still moving: a Cinnado D1 on Thingino takes 4 to 5 s to get home.
 const ONVIF_GOTO_UNKNOWN: Duration = Duration::from_secs(5);
@@ -124,13 +124,13 @@ const ONVIF_GOTO_LIMIT: Duration = Duration::from_secs(8);
 const UVC_SETTLE: Duration = Duration::from_secs(1);
 /// UVC pan and tilt are in arc-seconds.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) const ARC_SECONDS_PER_DEGREE: f64 = 3600.0;
+pub const ARC_SECONDS_PER_DEGREE: f64 = 3600.0;
 
-pub(crate) const CANT_MOVE: &str = "This camera can't move.";
-pub(crate) const USB_LINUX_ONLY: &str = "Pan/tilt on a USB webcam works on Linux only.";
+pub const CANT_MOVE: &str = "This camera can't move.";
+pub const USB_LINUX_ONLY: &str = "Pan/tilt on a USB webcam works on Linux only.";
 
 /// Degrees of pan for an amount.
-pub(crate) fn pan_degrees(amount: AimAmount) -> f64 {
+pub fn pan_degrees(amount: AimAmount) -> f64 {
     match amount {
         AimAmount::Small => 10.0,
         AimAmount::Medium => 30.0,
@@ -139,7 +139,7 @@ pub(crate) fn pan_degrees(amount: AimAmount) -> f64 {
 }
 
 /// Degrees of tilt for an amount.
-pub(crate) fn tilt_degrees(amount: AimAmount) -> f64 {
+pub fn tilt_degrees(amount: AimAmount) -> f64 {
     match amount {
         AimAmount::Small => 10.0,
         AimAmount::Medium => 20.0,
@@ -150,7 +150,7 @@ pub(crate) fn tilt_degrees(amount: AimAmount) -> f64 {
 /// The signed turn, in degrees, as (pan, tilt): positive pan is right,
 /// positive tilt is up. `None` for home, which isn't relative.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(crate) fn turn_degrees(direction: AimDirection, amount: AimAmount) -> Option<(f64, f64)> {
+pub fn turn_degrees(direction: AimDirection, amount: AimAmount) -> Option<(f64, f64)> {
     match direction {
         AimDirection::Left => Some((-pan_degrees(amount), 0.0)),
         AimDirection::Right => Some((pan_degrees(amount), 0.0)),
@@ -162,10 +162,7 @@ pub(crate) fn turn_degrees(direction: AimDirection, amount: AimAmount) -> Option
 
 /// An ONVIF continuous move for a direction: the pan and tilt velocities and
 /// how long to run them. `None` for home.
-pub(crate) fn onvif_move(
-    direction: AimDirection,
-    amount: AimAmount,
-) -> Option<(f32, f32, Duration)> {
+pub fn onvif_move(direction: AimDirection, amount: AimAmount) -> Option<(f32, f32, Duration)> {
     let pan_time = match amount {
         AimAmount::Small => ONVIF_SMALL,
         AimAmount::Medium => ONVIF_MEDIUM,
@@ -185,7 +182,7 @@ pub(crate) fn onvif_move(
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 /// One UVC axis: the range the webcam gives, in arc-seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AxisRange {
+pub struct AxisRange {
     pub min: i64,
     pub max: i64,
     pub step: i64,
@@ -213,7 +210,7 @@ impl AxisRange {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 /// Where a UVC axis goes: `current` moved by `degrees`, kept in range; home is
 /// 0. The flag is true when the range stopped it short.
-pub(crate) fn uvc_axis_target(range: AxisRange, current: i64, degrees: Option<f64>) -> (i64, bool) {
+pub fn uvc_axis_target(range: AxisRange, current: i64, degrees: Option<f64>) -> (i64, bool) {
     let wanted = match degrees {
         Some(d) => current.saturating_add((d * ARC_SECONDS_PER_DEGREE).round() as i64),
         None => 0,
@@ -225,7 +222,7 @@ pub(crate) fn uvc_axis_target(range: AxisRange, current: i64, degrees: Option<f6
 }
 
 /// The saved preset with this name, ignoring case and spaces at the ends.
-pub(crate) fn find_preset<'a>(presets: &'a [OnvifPreset], name: &str) -> Option<&'a OnvifPreset> {
+pub fn find_preset<'a>(presets: &'a [OnvifPreset], name: &str) -> Option<&'a OnvifPreset> {
     let wanted = name.trim();
     presets
         .iter()
@@ -234,12 +231,12 @@ pub(crate) fn find_preset<'a>(presets: &'a [OnvifPreset], name: &str) -> Option<
 
 /// How a camera is aimed, worked out from its config before anything moves.
 #[derive(Debug, PartialEq)]
-pub(crate) enum Route<'a> {
+pub enum Route<'a> {
     Onvif(&'a super::OnvifEndpoint),
     Uvc(&'a str),
 }
 
-pub(crate) fn route(config: &CameraConfig) -> Result<Route<'_>, String> {
+pub fn route(config: &CameraConfig) -> Result<Route<'_>, String> {
     match (config.ptz, &config.source) {
         (PtzKind::None, _) => Err(CANT_MOVE.into()),
         (PtzKind::Onvif, CameraSource::Rtsp { .. }) => {
@@ -261,7 +258,7 @@ pub(crate) fn route(config: &CameraConfig) -> Result<Route<'_>, String> {
 /// Aim the camera and wait for it to settle.
 /// `ffmpeg`, when given, is used to check that a network camera's turn moved
 /// its picture: a camera on Thingino can't say where it points.
-pub(crate) async fn aim(
+pub async fn aim(
     config: &CameraConfig,
     aim: &Aim,
     ffmpeg: Option<&str>,
@@ -345,7 +342,7 @@ pub(crate) async fn aim(
 /// and from the bottom of its tilt. Known from when it goes home (or is
 /// calibrated, which ends at the camera's own home) until a turn this can't
 /// count, such as a preset or an uncalibrated move.
-pub(crate) mod position {
+pub mod position {
     use super::{pulses_for, Aim, AimDirection, CameraAimResult};
     use crate::camera::{CameraConfig, PtzCalibration};
     use crate::sync_util::LockExt;
@@ -354,7 +351,7 @@ pub(crate) mod position {
 
     /// Pan and tilt, each `None` while unknown.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub(crate) struct At {
+    pub struct At {
         pub pan: Option<u32>,
         pub tilt: Option<u32>,
     }
@@ -366,11 +363,11 @@ pub(crate) mod position {
     }
 
     /// Where the camera points now, as far as it is known.
-    pub(crate) fn get(camera_id: &str) -> At {
+    pub fn get(camera_id: &str) -> At {
         at().get(camera_id).copied().unwrap_or_default()
     }
 
-    pub(crate) fn set(camera_id: &str, now: Option<At>) {
+    pub fn set(camera_id: &str, now: Option<At>) {
         match now {
             Some(p) => at().insert(camera_id.to_string(), p),
             None => at().remove(camera_id),
@@ -378,7 +375,7 @@ pub(crate) mod position {
     }
 
     /// The camera's own home.
-    pub(crate) fn camera_home(cal: &PtzCalibration) -> At {
+    pub fn camera_home(cal: &PtzCalibration) -> At {
         At {
             pan: cal.home_pulses,
             tilt: cal.tilt.as_ref().map(|t| t.home_pulses),
@@ -387,7 +384,7 @@ pub(crate) mod position {
 
     /// Home as Haruspex keeps it: the camera's own, moved by the offset set
     /// with Set home here, inside the range.
-    pub(crate) fn home(cal: &PtzCalibration) -> At {
+    pub fn home(cal: &PtzCalibration) -> At {
         let own = camera_home(cal);
         let off = cal.home_offset.unwrap_or_default();
         let shift = |p: Option<u32>, by: i32, max: u32| {
@@ -404,7 +401,7 @@ pub(crate) mod position {
     }
 
     /// Where the camera points after `aim` did `done`, and remember it.
-    pub(super) fn after(config: &CameraConfig, aim: &Aim, done: &CameraAimResult) -> Option<At> {
+    pub fn after(config: &CameraConfig, aim: &Aim, done: &CameraAimResult) -> Option<At> {
         let cal = config.calibration.as_ref()?;
         let id = &config.id;
         let now = at().get(id).copied().unwrap_or_default();
@@ -546,17 +543,17 @@ mod last_turn {
         LAST.lock_or_recover()
     }
 
-    pub(super) fn record(camera_id: &str, direction: AimDirection, before: Vec<u8>) {
+    pub fn record(camera_id: &str, direction: AimDirection, before: Vec<u8>) {
         last().insert(camera_id.to_string(), (direction, before));
     }
 
-    pub(super) fn forget(camera_id: &str) {
+    pub fn forget(camera_id: &str) {
         last().remove(camera_id);
     }
 
     /// Whether a turn `direction` ended on the view from before the last turn,
     /// which went the same way.
-    pub(super) fn lands_before(camera_id: &str, direction: AimDirection, after: &[u8]) -> bool {
+    pub fn lands_before(camera_id: &str, direction: AimDirection, after: &[u8]) -> bool {
         last()
             .get(camera_id)
             .is_some_and(|(d, before)| *d == direction && same_view(before, after))
@@ -651,7 +648,7 @@ async fn aim_routed(config: &CameraConfig, aim: &Aim) -> Result<CameraAimResult,
 
 /// The pulses a calibrated camera turns for `amount`: as near its picture
 /// widths as whole pulses get, and at least one.
-pub(crate) fn pulses_for(amount: AimAmount, views_per_pulse: f32) -> u32 {
+pub fn pulses_for(amount: AimAmount, views_per_pulse: f32) -> u32 {
     let target = VIEWS
         .iter()
         .find(|(a, _)| *a == amount)
@@ -782,7 +779,7 @@ async fn preset_token(ptz: &Ptz, saved: &[OnvifPreset], name: &str) -> Result<St
 
 /// Wait for a preset or home move to finish, as far as the camera says, then
 /// let it settle. A camera that doesn't report movement gets a fixed wait.
-pub(crate) async fn settle_after_goto(ptz: &Ptz) {
+pub async fn settle_after_goto(ptz: &Ptz) {
     let started = tokio::time::Instant::now();
     // A camera can still say idle just after the request.
     tokio::time::sleep(Duration::from_millis(300)).await;

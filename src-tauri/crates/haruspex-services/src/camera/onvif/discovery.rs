@@ -14,7 +14,7 @@ const MULTICAST: Ipv4Addr = Ipv4Addr::new(239, 255, 255, 250);
 const PORT: u16 = 3702;
 
 /// How long replies are collected for.
-pub(crate) const PROBE_WAIT: Duration = Duration::from_secs(3);
+pub const PROBE_WAIT: Duration = Duration::from_secs(3);
 
 /// A camera that answered the probe.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -34,7 +34,7 @@ pub struct DiscoveredCamera {
 
 /// One `ProbeMatch`, as sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ProbeMatch {
+pub struct ProbeMatch {
     /// The device's endpoint reference, normally `urn:uuid:…`.
     pub endpoint: String,
     pub xaddrs: Vec<String>,
@@ -151,7 +151,7 @@ async fn collect(
     out
 }
 
-pub(crate) fn probe_message(message_id: &str) -> String {
+pub fn probe_message(message_id: &str) -> String {
     format!(
         concat!(
             r#"<?xml version="1.0" encoding="UTF-8"?>"#,
@@ -170,7 +170,7 @@ pub(crate) fn probe_message(message_id: &str) -> String {
 }
 
 /// The `ProbeMatch`es in one reply; none when it isn't one.
-pub(crate) fn parse_probe_matches(xml: &str) -> Vec<ProbeMatch> {
+pub fn parse_probe_matches(xml: &str) -> Vec<ProbeMatch> {
     let Ok(root) = soap::parse(xml) else {
         return Vec::new();
     };
@@ -197,7 +197,7 @@ pub(crate) fn parse_probe_matches(xml: &str) -> Vec<ProbeMatch> {
 
 /// The cameras in a set of replies, one per device: a device answers once per
 /// interface it hears the probe on, and once per probe.
-pub(crate) fn cameras_from(packets: &[(String, IpAddr)]) -> Vec<DiscoveredCamera> {
+pub fn cameras_from(packets: &[(String, IpAddr)]) -> Vec<DiscoveredCamera> {
     let mut seen: Vec<String> = Vec::new();
     let mut out = Vec::new();
     for (xml, from) in packets {

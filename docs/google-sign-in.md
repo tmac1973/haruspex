@@ -6,11 +6,12 @@ in their browser; they never touch the Google Cloud console.
 
 ## How it works
 
-- **OAuth** (`src-tauri/src/integrations/dav/google.rs`): Google's installed-app
-  flow. Haruspex listens on a random loopback port, opens the consent page with
-  PKCE, and trades the returned code for a refresh token. The refresh token goes
-  straight to the secret store under `dav:<account id>`; the frontend only gets
-  its key. Access tokens are refreshed on demand and cached in memory.
+- **OAuth** (`src-tauri/crates/haruspex-services/src/dav/google.rs`): Google's
+  installed-app flow. Haruspex listens on a random loopback port, opens the
+  consent page with PKCE, and trades the returned code for a refresh token.
+  The refresh token goes straight to the secret store under `dav:<account id>`;
+  the frontend only gets its key. Access tokens are refreshed on demand and
+  cached in memory.
 - **Scopes**: `openid email` (to name the account), `calendar.readonly` and
   `contacts.readonly`. Nothing that can write.
 - **Calendars** come from the Google Calendar API (`google_calendar.rs`), not

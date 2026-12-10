@@ -8,11 +8,11 @@ use crate::camera::{Credentials, OnvifEndpoint, OnvifPreset};
 use std::time::Duration;
 
 /// The longest a [`Ptz::move_by`] runs before it stops.
-pub(crate) const MAX_MOVE: Duration = Duration::from_secs(10);
+pub const MAX_MOVE: Duration = Duration::from_secs(10);
 
 /// Where the camera points and whether it is moving, as far as it says.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct PtzStatus {
+pub struct PtzStatus {
     /// Normalized, -1 to 1, when the camera reports its position.
     pub pan: Option<f32>,
     pub tilt: Option<f32>,
@@ -21,7 +21,7 @@ pub(crate) struct PtzStatus {
 }
 
 /// A camera's pan/tilt service, opened once and called as often as needed.
-pub(crate) struct Ptz {
+pub struct Ptz {
     client: Client,
     url: String,
     profile: String,
@@ -106,7 +106,7 @@ impl Ptz {
 }
 
 /// The presets saved on `profile`.
-pub(crate) async fn presets_at(
+pub async fn presets_at(
     client: &Client,
     url: &str,
     profile: &str,
@@ -125,7 +125,7 @@ fn profile_element(profile: &str) -> String {
     )
 }
 
-pub(crate) fn continuous_move_body(profile: &str, pan: f32, tilt: f32) -> Result<String, String> {
+pub fn continuous_move_body(profile: &str, pan: f32, tilt: f32) -> Result<String, String> {
     if !pan.is_finite() || !tilt.is_finite() {
         return Err("Pan and tilt speeds must be numbers.".into());
     }
@@ -142,14 +142,14 @@ pub(crate) fn continuous_move_body(profile: &str, pan: f32, tilt: f32) -> Result
     ))
 }
 
-pub(crate) fn stop_body(profile: &str) -> String {
+pub fn stop_body(profile: &str) -> String {
     format!(
         "<tptz:Stop>{}<tptz:PanTilt>true</tptz:PanTilt><tptz:Zoom>false</tptz:Zoom></tptz:Stop>",
         profile_element(profile)
     )
 }
 
-pub(crate) fn set_preset_body(profile: &str, name: &str, existing: Option<&str>) -> String {
+pub fn set_preset_body(profile: &str, name: &str, existing: Option<&str>) -> String {
     let token = existing
         .map(|t| format!("<tptz:PresetToken>{}</tptz:PresetToken>", soap::escape(t)))
         .unwrap_or_default();
@@ -161,14 +161,14 @@ pub(crate) fn set_preset_body(profile: &str, name: &str, existing: Option<&str>)
 }
 
 /// The token in a SetPresetResponse; `None` when it has none.
-pub(crate) fn parse_set_preset(reply: &Element) -> Option<String> {
+pub fn parse_set_preset(reply: &Element) -> Option<String> {
     reply
         .find("PresetToken")
         .map(|t| t.text.trim().to_string())
         .filter(|t| !t.is_empty())
 }
 
-pub(crate) fn parse_presets(reply: &Element) -> Vec<OnvifPreset> {
+pub fn parse_presets(reply: &Element) -> Vec<OnvifPreset> {
     reply
         .children_named("Preset")
         .filter_map(|p| {
@@ -179,7 +179,7 @@ pub(crate) fn parse_presets(reply: &Element) -> Vec<OnvifPreset> {
         .collect()
 }
 
-pub(crate) fn parse_status(reply: &Element) -> PtzStatus {
+pub fn parse_status(reply: &Element) -> PtzStatus {
     let status = reply.find("PTZStatus");
     let pan_tilt = status.and_then(|s| s.path(&["Position", "PanTilt"]));
     let coord = |name: &str| pan_tilt.and_then(|p| p.attr(name)?.trim().parse::<f32>().ok());

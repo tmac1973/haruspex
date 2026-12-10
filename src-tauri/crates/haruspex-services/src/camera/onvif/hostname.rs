@@ -14,7 +14,7 @@ const LOOKUP_LIMIT: Duration = Duration::from_secs(2);
 
 /// The name `ip` is known by on the network, when it has one that resolves
 /// back to it.
-pub(crate) async fn name_for(ip: IpAddr) -> Option<String> {
+pub async fn name_for(ip: IpAddr) -> Option<String> {
     let reverse = tokio::task::spawn_blocking(move || reverse_lookup(ip));
     let name = tokio::time::timeout(LOOKUP_LIMIT, reverse)
         .await

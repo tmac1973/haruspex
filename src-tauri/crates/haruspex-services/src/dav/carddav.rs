@@ -165,7 +165,7 @@ pub fn find(contacts: &[Contact], identifier: &str) -> Option<Contact> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrations::dav::vcard::TypedValue;
+    use crate::dav::vcard::TypedValue;
 
     fn contact(uid: &str, name: &str, email: &str, last: &str) -> Contact {
         Contact {
@@ -253,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_listing_names_the_cards_and_not_the_book() {
-        let response = |href: &str| crate::integrations::dav::client::DavResponse {
+        let response = |href: &str| crate::dav::client::DavResponse {
             href: href.into(),
             ..Default::default()
         };

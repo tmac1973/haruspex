@@ -10,9 +10,9 @@
 //! [`Credentials::redact`] before they leave.
 
 pub mod discovery;
-pub(crate) mod hostname;
-pub(crate) mod ptz;
-pub(crate) mod soap;
+pub mod hostname;
+pub mod ptz;
+pub mod soap;
 
 use super::{Credentials, OnvifPreset};
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,7 @@ pub struct OnvifConnection {
 
 /// One media profile, as `GetProfiles` describes it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Profile {
+pub struct Profile {
     pub token: String,
     pub name: String,
     /// `H264`, `H265`, `JPEG`…; empty without a video encoder.
@@ -52,13 +52,13 @@ pub(crate) struct Profile {
 
 /// The service addresses `GetCapabilities` gives.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Services {
+pub struct Services {
     pub media: Option<String>,
     pub ptz: Option<String>,
 }
 
 /// A camera's device service and the credentials to call it with.
-pub(crate) struct Client {
+pub struct Client {
     device_url: String,
     creds: Credentials,
     /// The camera's clock minus ours, for the token's `Created`.
@@ -255,7 +255,7 @@ fn describe_fault(reason: &str, status: reqwest::StatusCode) -> String {
 }
 
 /// Find the camera's streams, the profile to aim it through and its presets.
-pub(crate) async fn connect(xaddr: &str, creds: Credentials) -> Result<OnvifConnection, String> {
+pub async fn connect(xaddr: &str, creds: Credentials) -> Result<OnvifConnection, String> {
     let client = Client::new(xaddr, creds).await?;
     let services = client.services().await?;
     // A camera that lists no media service usually serves it at the device
@@ -306,7 +306,7 @@ async fn stream_uri(client: &Client, media: &str, token: &str) -> Result<String,
 /// A stream address as it should be stored: no `user:pass@` (some cameras
 /// write their credentials into it), and the device's own host when the
 /// camera names an address nobody else can reach (`0.0.0.0`, loopback).
-pub(crate) fn clean_stream_uri(uri: &str, device_url: &str) -> String {
+pub fn clean_stream_uri(uri: &str, device_url: &str) -> String {
     let Ok(mut parsed) = url::Url::parse(uri.trim()) else {
         return uri.trim().to_string();
     };
@@ -332,7 +332,7 @@ pub(crate) fn clean_stream_uri(uri: &str, device_url: &str) -> String {
     parsed.to_string()
 }
 
-pub(crate) fn parse_system_time(reply: &Element) -> Option<chrono::DateTime<chrono::Utc>> {
+pub fn parse_system_time(reply: &Element) -> Option<chrono::DateTime<chrono::Utc>> {
     use chrono::TimeZone;
     let utc = reply.find("UTCDateTime")?;
     let n = |path: &[&str]| -> Option<u32> { utc.text_at(path)?.parse().ok() };
@@ -349,7 +349,7 @@ pub(crate) fn parse_system_time(reply: &Element) -> Option<chrono::DateTime<chro
         .single()
 }
 
-pub(crate) fn parse_capabilities(reply: &Element) -> Services {
+pub fn parse_capabilities(reply: &Element) -> Services {
     let caps = reply.find("Capabilities");
     let xaddr = |service: &str| {
         caps.and_then(|c| c.child(service))
@@ -362,7 +362,7 @@ pub(crate) fn parse_capabilities(reply: &Element) -> Services {
     }
 }
 
-pub(crate) fn parse_profiles(reply: &Element) -> Vec<Profile> {
+pub fn parse_profiles(reply: &Element) -> Vec<Profile> {
     reply
         .children_named("Profiles")
         .filter_map(|p| {
@@ -391,7 +391,7 @@ pub(crate) fn parse_profiles(reply: &Element) -> Vec<Profile> {
 
 /// Which profiles a camera's streams and pan/tilt come from.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Picked<'a> {
+pub struct Picked<'a> {
     pub main: &'a Profile,
     pub sub: &'a Profile,
     /// The profile to aim through: the main one when it has a PTZ
@@ -402,7 +402,7 @@ pub(crate) struct Picked<'a> {
 /// The main stream is the highest-resolution profile and the sub stream the
 /// lowest, H.264 winning a tie (any other codec ffmpeg decodes will do).
 /// Profiles without video (audio or metadata only) are passed over.
-pub(crate) fn pick_profiles(profiles: &[Profile]) -> Option<Picked<'_>> {
+pub fn pick_profiles(profiles: &[Profile]) -> Option<Picked<'_>> {
     let video: Vec<&Profile> = profiles.iter().filter(|p| !p.encoding.is_empty()).collect();
     let candidates = if video.is_empty() {
         profiles.iter().collect()
