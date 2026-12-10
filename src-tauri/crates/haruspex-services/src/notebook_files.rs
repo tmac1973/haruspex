@@ -5,12 +5,14 @@
 
 pub use haruspex_core::notebook_files::*;
 
+pub mod backup;
+
 use crate::blob_cache;
 use crate::db::Database;
 use axum::http::StatusCode;
 use log::warn;
 use serde::Serialize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Rows read from one sheet on import (a table holds 5,000).
 const MAX_IMPORT_ROWS: usize = 5000;
@@ -108,6 +110,55 @@ fn sheets_of<RS: std::io::Read + std::io::Seek>(
         }
     }
     Ok(sheets)
+}
+
+/// Embed up to `limit` changed cards with the model in `embed_dir`; returns
+/// how many still wait.
+pub async fn embed_pending(db: &Database, embed_dir: PathBuf, limit: i64) -> Result<i64, String> {
+    let db = db.clone();
+    let dir = embed_dir;
+    tokio::task::spawn_blocking(move || {
+        if !crate::memory::embedder::model_present(&dir) {
+            return Err("The embedding model isn't downloaded.".to_string());
+        }
+        let embed = |t: &[String]| crate::memory::embedder::embed(&dir, t);
+        db.notebook_embed_pending(
+            &embed,
+            crate::memory::embedder::EMBEDDING_MODEL_NAME,
+            limit.clamp(1, 64) as usize,
+        )
+        .map(|n| n as i64)
+    })
+    .await
+    .map_err(|e| format!("embed task panicked: {e}"))?
+}
+
+/// Semantic search's state, for Settings → Notebooks.
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export)]
+pub struct NotebookSemanticStatus {
+    pub model_present: bool,
+    #[ts(type = "number")]
+    pub pending: i64,
+}
+
+/// Whether the model in `embed_dir` is there, and how many cards wait.
+pub async fn semantic_status(
+    db: &Database,
+    embed_dir: PathBuf,
+) -> Result<NotebookSemanticStatus, String> {
+    let db = db.clone();
+    let dir = embed_dir;
+    tokio::task::spawn_blocking(move || {
+        Ok(NotebookSemanticStatus {
+            model_present: crate::memory::embedder::model_present(&dir),
+            pending: db
+                .notebook_embed_pending_count(crate::memory::embedder::EMBEDDING_MODEL_NAME)?
+                as i64,
+        })
+    })
+    .await
+    .map_err(|e| format!("status task panicked: {e}"))?
 }
 
 #[cfg(test)]

@@ -19,7 +19,6 @@ use tauri::AppHandle;
 // with no window keeps files in the same folder.
 pub use haruspex_core::notebook_files::{
     is_runnable, mime_for_name, path_of, safe_name, store_bytes, store_named_path, StoredFile,
-    MAX_FILE_BYTES,
 };
 pub use haruspex_services::notebook_files::{load_in, sweep};
 

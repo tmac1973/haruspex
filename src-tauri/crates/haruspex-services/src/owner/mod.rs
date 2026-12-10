@@ -4,6 +4,7 @@
 //! (`src-tauri/src/owner/`); a server binary can wire the same pieces.
 
 pub mod clients;
+pub mod host_rpc;
 pub mod identity;
 pub mod media;
 pub mod pairing;

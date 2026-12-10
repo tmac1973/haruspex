@@ -179,15 +179,6 @@ pub async fn auto_start_local_server_if_configured(app: AppHandle, db: crate::db
     .await;
 }
 
-/// [`haruspex_services::server::restart_from_settings`] for the app.
-pub async fn restart_from_settings(
-    app: &AppHandle,
-    db: &crate::db::Database,
-) -> Result<Option<String>, String> {
-    let server = app.state::<LlamaServer>();
-    haruspex_services::server::restart_from_settings(&llama_host(app), &server, db).await
-}
-
 #[tauri::command]
 pub async fn get_server_logs(state: tauri::State<'_, LlamaServer>) -> Result<Vec<String>, ()> {
     Ok(state.get_logs().await)

@@ -242,7 +242,7 @@ pub async fn reconcile(app: &AppHandle) -> Result<OwnerApiStatus, String> {
     ))
     .with_media(media.clone())
     .with_uploads(media.clone())
-    .with_host_rpc(Arc::new(super::host_rpc::AppHostRpc(app.clone())))
+    .with_host_rpc(Arc::new(super::host_rpc::app_host_rpc(app)))
     .with_speech(Arc::new(super::speech::KokoSpeech {
         koko: app.state::<crate::tts::TtsEngine>().koko(),
         host: crate::sidecar_util::sidecar_host(app),
