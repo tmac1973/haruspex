@@ -210,7 +210,6 @@ pub fn render_sheets(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn sheets_are_laid_out_as_the_window_lays_them() {
@@ -244,7 +243,7 @@ mod tests {
     /// need it skip otherwise, as CI has none.
     fn pdfium() -> Option<Pdfium> {
         let lib = Pdfium::pdfium_platform_library_name_at_path(
-            &Path::new(env!("CARGO_MANIFEST_DIR"))
+            &crate::sidecar_util::source_root()
                 .join("binaries")
                 .join("libs"),
         );

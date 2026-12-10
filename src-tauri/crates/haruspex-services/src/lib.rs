@@ -5,7 +5,7 @@
 //! window can build the same core the desktop app builds.
 
 pub use haruspex_core::{
-    db, file_util, hash_util, model_fit, net_auth, sync_util, text_util, time_util,
+    db, file_util, hash_util, model_fit, net_auth, sync_util, text_util, time_util, wsl_path,
 };
 
 pub mod audio_cache;
@@ -13,6 +13,7 @@ pub mod blob_cache;
 pub mod command_scope;
 pub mod email;
 pub mod env_util;
+pub mod fs_tools;
 pub mod http_util;
 pub mod image_cache;
 pub mod image_engine;
@@ -25,6 +26,7 @@ pub mod net_util;
 pub mod notebook_files;
 pub mod orphans;
 pub mod owner;
+pub mod pixel_digits;
 pub mod process_util;
 pub mod proxy;
 #[cfg(any(test, feature = "test-util"))]
