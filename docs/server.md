@@ -29,12 +29,18 @@ without a token (Settings → Remote control → Access), Inference, Image
 generation and the rest. Change them from a paired browser's Settings, with
 a device that has the Settings permission.
 
+It runs `run_python` in the same operating-system sandbox as the app (see
+`docs/windows-python-sandbox.md` for Windows). Python and its packages live
+under the cache folder (`python/`), and the sandbox hides the data folder.
+The server starts itself as the sandbox's helper, so keep the binary where
+it was started from while it runs.
+
 It starts llama-server from Settings → Inference, as the app does. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 ## What it doesn't do yet
 
-- Run Python: the desktop's operating-system sandbox for it lives in the app.
+- `run_command` in a Code session: the command host lives in the app.
 - Terminals in the browser: the Shell tab's live terminal needs the app's
   terminal manager.
 - Anything that needs the desktop window: the window's own Code engine

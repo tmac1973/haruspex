@@ -16,6 +16,7 @@ pub mod blob_cache;
 pub mod camera;
 pub mod comfy;
 pub mod comfy_models;
+pub mod command_sandbox;
 pub mod command_scope;
 pub mod dav;
 pub mod email;
@@ -44,6 +45,8 @@ pub mod owner;
 pub mod pixel_digits;
 pub mod process_util;
 pub mod proxy;
+#[cfg(any(windows, test))]
+pub mod python_container;
 #[cfg(any(test, feature = "test-util"))]
 pub mod registry_check;
 pub mod rerank;

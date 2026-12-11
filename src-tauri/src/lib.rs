@@ -63,8 +63,6 @@ mod preview;
 mod print;
 mod protocol_util;
 mod proxy;
-#[cfg(any(windows, test))]
-mod python_container;
 mod remote;
 mod rerank;
 mod rpc_manifest;
@@ -103,33 +101,11 @@ use tauri::{Manager, RunEvent, WindowEvent};
 use tts::TtsEngine;
 use whisper::WhisperServer;
 
-/// The app's first argument when it starts as the command sandbox's helper
-/// (`command_sandbox.rs`); `main` checks for it before anything else.
-pub const COMMAND_SANDBOX_FLAG: &str = command_sandbox::HELPER_FLAG;
-
-/// Run as the command sandbox's helper: enter the sandbox and exec the
-/// command given after the flag. Never returns.
-#[cfg(target_os = "linux")]
-pub fn command_sandbox_helper() -> ! {
-    command_sandbox::helper_main(std::env::args_os().skip(2).collect())
-}
-
-/// Run as the Windows sandboxes' helper (see `python_container`): `--python`
-/// starts Python in its AppContainer, `--command` a command in the network
-/// sandbox's, and either exits with its code. Never returns.
-#[cfg(windows)]
-pub fn command_sandbox_helper() -> ! {
-    use python_container::Kind;
-    let mut args = std::env::args_os().skip(2);
-    let kind = match args.next().as_deref().and_then(|a| a.to_str()) {
-        Some(flag) if flag == Kind::Python.flag() => Kind::Python,
-        Some(flag) if flag == Kind::Command.flag() => Kind::Command,
-        _ => {
-            eprintln!("Haruspex's sandbox: the helper needs --python or --command.");
-            std::process::exit(125);
-        }
-    };
-    python_container::helper_main(kind, args.collect())
+/// Run as the command sandbox's helper when started as one (see
+/// `haruspex_services::command_sandbox`); `main` calls it before anything
+/// else.
+pub fn command_sandbox_helper_if_asked() {
+    command_sandbox::run_helper_if_asked();
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

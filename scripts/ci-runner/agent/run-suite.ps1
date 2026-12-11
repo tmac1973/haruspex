@@ -129,7 +129,7 @@ try {
             $env:HARUSPEX_APP_EXE = Join-Path $env:CARGO_TARGET_DIR 'debug\haruspex.exe'
             $env:HARUSPEX_TEST_UV = Get-Uv
             Run 'cargo test windows_tests' {
-                cargo test --manifest-path src-tauri/Cargo.toml --lib windows_tests -- --test-threads=1 --nocapture
+                cargo test --manifest-path src-tauri/Cargo.toml -p haruspex-services --lib windows_tests -- --test-threads=1 --nocapture
             }
         }
         'live' { Npm-Script 'e2e:live' }

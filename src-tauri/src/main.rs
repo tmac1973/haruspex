@@ -5,12 +5,7 @@ fn main() {
     // Started by the app itself to run one sandboxed command: nothing else
     // may start first (a new user namespace needs a single thread; on
     // Windows it starts Python in its AppContainer).
-    #[cfg(any(target_os = "linux", windows))]
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new(app_lib::COMMAND_SANDBOX_FLAG))
-    {
-        app_lib::command_sandbox_helper();
-    }
+    app_lib::command_sandbox_helper_if_asked();
 
     // Work around WebKitGTK DMA-BUF rendering bugs (blank/corrupted window)
     // on certain GPU/driver combinations. Safe to set unconditionally on Linux.
