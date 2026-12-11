@@ -56,6 +56,8 @@ async fn run(options: Options) -> Result<(), String> {
     for dir in [&folders.data, &folders.cache] {
         std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
     }
+    // The skills Haruspex ships go into `<data>/skills`, as the app puts them.
+    haruspex_services::skills::seed_shipped_in(&folders.data);
     let (server, owner) = build(folders).await?;
     let host = ServerHost(server.clone());
     tools::wire(&host);

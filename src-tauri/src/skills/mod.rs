@@ -18,8 +18,8 @@
 mod agents_md;
 mod discover;
 pub(crate) mod origin;
-mod parse;
-mod shipped;
+use haruspex_services::skills::parse;
+use haruspex_services::skills::shipped;
 mod write;
 
 use std::fs;
@@ -278,9 +278,9 @@ fn roots(app: &AppHandle, extra_dirs: &[String], project_root: Option<&str>) -> 
 /// `<app data>/skills/`, created so "Open skills folder" always has
 /// somewhere to go.
 fn user_skills_dir(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?.join("skills");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir)
+    Some(haruspex_services::skills::user_skills_dir_in(
+        &app.path().app_data_dir().ok()?,
+    ))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -428,17 +428,15 @@ pub async fn agents_md_save(cwd: String, text: String) -> Result<String, String>
 
 /// `<app data>/shipped-skills.json`: what was last copied in from `shipped`.
 fn shipped_record(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_data_dir().ok()?.join("shipped-skills.json"))
+    Some(haruspex_services::skills::shipped_record_in(
+        &app.path().app_data_dir().ok()?,
+    ))
 }
 
 /// Copy the skills this build ships into the user's folder, at startup.
-/// Problems are logged; a skill that can't be copied never stops the app.
 pub fn seed_shipped(app: &AppHandle) {
-    let (Some(user), Some(record)) = (user_skills_dir(app), shipped_record(app)) else {
-        return;
-    };
-    for e in shipped::seed(&user, &record, shipped::SHIPPED) {
-        log::warn!("shipped skill not copied: {e}");
+    if let Ok(data) = app.path().app_data_dir() {
+        haruspex_services::skills::seed_shipped_in(&data);
     }
 }
 
