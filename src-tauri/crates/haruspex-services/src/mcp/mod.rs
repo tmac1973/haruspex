@@ -4,15 +4,19 @@
 //! adds installs, updates and its commands on top
 //! (`src-tauri/src/integrations/mcp`).
 
+pub mod autostart;
 pub mod catalog;
 pub mod client;
 pub mod companion;
 pub mod core_bridge;
 pub mod http;
+pub mod install;
 pub mod manifest;
 pub mod oauth;
 pub mod process;
 pub mod server_config;
 pub mod types;
+pub mod update;
 
+pub use install::McpInstaller;
 pub use process::McpSupervisor;

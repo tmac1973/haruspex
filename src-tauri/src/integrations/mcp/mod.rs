@@ -22,6 +22,3 @@ pub use haruspex_services::mcp::*;
 
 pub mod commands;
 pub mod install;
-pub mod update;
-
-pub use install::McpInstaller;

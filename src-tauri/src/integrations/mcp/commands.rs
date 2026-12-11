@@ -48,72 +48,19 @@ pub fn spawn_tools_changed_bridge(app: AppHandle) -> tokio::sync::mpsc::Unbounde
     tx
 }
 
-/// Auto-start startable MCP servers directly in Rust from SQLite
-/// `SettingsSection::Integrations` (`integrations.mcp.servers`) so MCP tools
-/// are available in tray/headless mode before any WebView window opens.
+/// Auto-start startable MCP servers from the app's folder; see
+/// [`haruspex_services::mcp::autostart::start_enabled`].
 pub async fn auto_start_enabled_servers(
     app: AppHandle,
     db: crate::db::Database,
     supervisor: McpSupervisor,
     bridge: std::sync::Arc<super::core_bridge::SupervisorMcpBridge>,
 ) {
-    let Some(integrations) = haruspex_core::settings::get_section_value(
-        &db,
-        haruspex_core::settings::SettingsSection::Integrations,
-    )
-    .ok()
-    .flatten() else {
-        return;
-    };
-    let proxy = integrations
-        .get("proxy")
-        .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
-    let Some(servers_val) = integrations
-        .get("integrations")
-        .and_then(|v| v.get("mcp"))
-        .and_then(|v| v.get("servers"))
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-
-    for raw in servers_val {
-        let Ok(config) = serde_json::from_value::<McpServerConfig>(raw.clone()) else {
-            continue;
-        };
-        // As the window starts them: enabled, with the setup finished.
-        if !config.is_startable() {
-            continue;
+    match install::servers_root(&app) {
+        Ok(root) => {
+            haruspex_services::mcp::autostart::start_enabled(&db, &root, &supervisor, &bridge).await
         }
-        let id = config.id.clone();
-        let label = config.label.clone();
-        // Skip if already running or connecting.
-        if matches!(
-            supervisor.status(&id).await,
-            SidecarStatus::Ready | SidecarStatus::Starting
-        ) {
-            continue;
-        }
-        match config.resolved().await {
-            Ok(resolved) => match install::spawn_config_for(&app, &resolved, proxy.as_ref()) {
-                Ok(spawn) => match supervisor.start(spawn).await {
-                    Ok(()) => {
-                        if let Ok(tools) = supervisor.list_tools(&id).await {
-                            bridge.set_server_tools(&id, Some(&label), &tools);
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("[mcp] headless auto-start failed for '{id}': {e}");
-                    }
-                },
-                Err(e) => {
-                    log::warn!("[mcp] headless spawn config skipped for '{id}': {e}");
-                }
-            },
-            Err(e) => {
-                log::warn!("[mcp] headless secret resolution skipped for '{id}': {e}");
-            }
-        }
+        Err(e) => log::warn!("[mcp] headless auto-start skipped: {e}"),
     }
 }
 
@@ -330,7 +277,12 @@ pub async fn mcp_install_server(
         .entry(&entry_id)
         .ok_or_else(|| format!("no catalog entry named '{entry_id}'"))?;
     installer
-        .install(&app, entry, &server_id, proxy.as_ref())
+        .install(
+            &install::install_env(&app)?,
+            entry,
+            &server_id,
+            proxy.as_ref(),
+        )
         .await?;
     Ok(())
 }
@@ -411,7 +363,12 @@ pub async fn mcp_update_stage(
         .entry(&entry_id)
         .ok_or_else(|| format!("no catalog entry named '{entry_id}'"))?;
     installer
-        .stage_update(&app, entry, &server_id, proxy.as_ref())
+        .stage_update(
+            &install::install_env(&app)?,
+            entry,
+            &server_id,
+            proxy.as_ref(),
+        )
         .await
 }
 
@@ -482,7 +439,7 @@ pub async fn mcp_cancel_install(installer: State<'_, McpInstaller>) -> Result<()
 /// separately, and either order has to work.
 #[tauri::command]
 pub async fn mcp_uninstall_server(app: AppHandle, server_id: String) -> Result<(), String> {
-    install::uninstall(&app, &server_id).await
+    install::uninstall(&install::servers_root(&app)?, &server_id).await
 }
 
 /// Where a server's files live, for the file step of guided setup and for a
@@ -503,7 +460,7 @@ pub async fn mcp_place_setup_file(
     filename: String,
 ) -> Result<(), String> {
     install::place_setup_file(
-        &app,
+        &install::servers_root(&app)?,
         &server_id,
         std::path::Path::new(&source_path),
         &filename,
@@ -530,7 +487,7 @@ pub async fn mcp_install_addon(
     let spec = addon_step(&catalog, &entry_id, step_index)?;
     let installed = installer
         .install_addon(
-            &app,
+            &install::install_env(&app)?,
             &spec,
             std::path::Path::new(&target_dir),
             proxy.as_ref(),
