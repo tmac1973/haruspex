@@ -50,9 +50,10 @@ repository's `static/helpers/`.
 
 A job's pictures, clips and music are made as the app makes them with its
 window closed. The MCP servers turned on in Settings → MCP servers start
-with the server, as they do with the app, and turns see their tools;
-memory's embedder and notebooks' scratch folder (`notebook_work/`) live in the
-data folder. A job's notice, which the app shows as a desktop notification,
+with the server, as they do with the app, and turns see their tools. Code
+turns take a folder's lease, save files for Rewind and get worktrees for
+jobs and writing subtasks, as in the app. Memory's embedder and notebooks'
+scratch folder (`notebook_work/`) live in the data folder. A job's notice, which the app shows as a desktop notification,
 goes to the log.
 
 It starts llama-server from Settings → Inference, as the app does. Stop it

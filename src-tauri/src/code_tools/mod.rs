@@ -13,17 +13,16 @@ pub mod background;
 pub mod checkout;
 pub mod checkpoints;
 pub mod claims;
-pub mod core_write_host;
 pub mod folders;
 pub mod git;
 pub mod github_pr;
 pub mod job_worktree;
-pub mod origin;
 pub mod rank;
 pub mod search;
 pub mod subtask_git;
 pub mod wsl;
 
+pub use haruspex_services::code::{origin, write_host};
 pub use haruspex_services::command_run::*;
 
 /// Run `command` once in a fresh shell rooted at `cwd` (see

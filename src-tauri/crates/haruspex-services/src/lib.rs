@@ -14,6 +14,7 @@ pub mod app_log;
 pub mod audio_cache;
 pub mod blob_cache;
 pub mod camera;
+pub mod code;
 pub mod comfy;
 pub mod comfy_models;
 pub mod command_run;

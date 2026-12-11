@@ -343,6 +343,9 @@ mod tests {
         }
         // The MCP servers' tools reach turns too.
         assert!(tools.mcp_bridge().is_some());
+        // Code sessions and jobs get their worktrees.
+        assert!(server.core.job_worktree_host().is_some());
+        assert!(server.core.subtask_worktree_host().is_some());
         // Its data folder is out of an unattended command's reach.
         let targets = tools.command_host().unwrap().protected_targets();
         let data = server.folders.data.to_string_lossy().into_owned();
