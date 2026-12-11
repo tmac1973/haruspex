@@ -1,7 +1,7 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
-import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
+import { startChatLiveSync, syncWorkingDirs } from '#lib/stores/chat/liveSync.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { SkillDoc } from '#lib/ipc/gen/SkillDoc.ts';
 import {
@@ -102,8 +102,10 @@ export async function initChatStore(): Promise<void> {
 	const inWindow = isTauriRuntime();
 	const shared = inWindow ? loadSharedWorkingDir() : null;
 	for (const s of db.summaries) {
-		setWorkingDirState(s.id, s.working_dir === null ? shared : s.working_dir || null);
+		if (s.working_dir === null) setWorkingDirState(s.id, shared);
 	}
+	// The rest as the database has them, noted so live sync sees later changes.
+	syncWorkingDirs(db.summaries);
 	if (inWindow && db.summaries.some((s) => s.working_dir === null)) {
 		void dbAdoptWorkingDir(shared);
 	}

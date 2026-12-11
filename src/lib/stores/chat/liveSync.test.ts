@@ -4,7 +4,8 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 const h = vi.hoisted(() => ({
 	listener: null as ((e: unknown) => void) | null,
 	list: vi.fn(),
-	load: vi.fn()
+	load: vi.fn(),
+	setDir: vi.fn()
 }));
 
 vi.mock('#lib/stores/chat/conversations.ts', () => ({ loadConversationMessages: h.load }));
@@ -15,7 +16,10 @@ vi.mock('#lib/stores/coreEventBridge.svelte.ts', () => ({
 	}
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({ rpc: { db_list_conversations: h.list } }));
-vi.mock('#lib/stores/session.svelte.ts', () => ({ getActiveConversationId: () => 'a' }));
+vi.mock('#lib/stores/session.svelte.ts', () => ({
+	getActiveConversationId: () => 'a',
+	setWorkingDirState: h.setDir
+}));
 vi.mock('#lib/stores/chat/state.svelte.ts', () => {
 	let list: unknown[] = [];
 	return {
@@ -25,7 +29,7 @@ vi.mock('#lib/stores/chat/state.svelte.ts', () => {
 	};
 });
 
-import { mergeConversationSummaries, startChatLiveSync } from './liveSync';
+import { mergeConversationSummaries, startChatLiveSync, syncWorkingDirs } from './liveSync';
 import type { Conversation } from '#lib/stores/chat/state.svelte.ts';
 
 function conversation(id: string): Conversation {
@@ -117,5 +121,35 @@ describe('a turn another client ran', () => {
 		release([summary('a')]);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(h.load).toHaveBeenCalledWith('a', { fresh: true });
+	});
+});
+
+describe('syncWorkingDirs', () => {
+	/**
+	 * A chat made by a browser or the API reached the window only through
+	 * the list, and the window ran its turns (its notice turns too) in the
+	 * default folder instead of the chat's.
+	 */
+	it("takes a chat's folder when it is new here or changed elsewhere", () => {
+		h.setDir.mockReset();
+		syncWorkingDirs([
+			{ id: 'made-elsewhere', working_dir: '/projects/ep' },
+			{ id: 'no-folder', working_dir: '' },
+			{ id: 'legacy', working_dir: null }
+		]);
+		expect(h.setDir.mock.calls).toEqual([
+			['made-elsewhere', '/projects/ep'],
+			['no-folder', null]
+		]);
+
+		// The same list again changes nothing, so a folder picked here and
+		// not yet saved isn't put back.
+		h.setDir.mockReset();
+		syncWorkingDirs([{ id: 'made-elsewhere', working_dir: '/projects/ep' }]);
+		expect(h.setDir).not.toHaveBeenCalled();
+
+		// Another client moved it.
+		syncWorkingDirs([{ id: 'made-elsewhere', working_dir: '/projects/other' }]);
+		expect(h.setDir).toHaveBeenCalledWith('made-elsewhere', '/projects/other');
 	});
 });
