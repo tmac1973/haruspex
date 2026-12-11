@@ -78,9 +78,9 @@ pub struct Sound {
 pub enum MusicPlace {
     /// No music generation is set up.
     None,
-    /// The host makes them (a llama-toolchest server).
+    /// The host makes them (a llama-toolchest server or an ace-server).
     Here,
-    /// Only the window can (an ace-server).
+    /// Only the window can (a music backend the host doesn't know).
     NeedsWindow,
 }
 

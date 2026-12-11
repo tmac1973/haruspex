@@ -3,9 +3,9 @@
 //! behind the pure parts in `sound.rs`, `assemble.rs`, `render.rs` and
 //! `report.rs`.
 //!
-//! Music on an ace-server is the window's alone (`MusicPlace::NeedsWindow`),
-//! so a spec with music fails the Sound stage there instead of leaving it
-//! out.
+//! Music on a server the host can't reach is the window's alone
+//! (`MusicPlace::NeedsWindow`), so a spec with music fails the Sound stage
+//! there instead of leaving it out.
 
 use std::collections::BTreeMap;
 
@@ -34,9 +34,9 @@ use crate::settings::{get_section_value, section_for_app_key};
 
 /// Said when the spec has music and Settings → Music generation is an
 /// ace-server, which only the window reaches.
-pub const MUSIC_NEEDS_WINDOW: &str = "The spec has music, and the ace-server in Settings → \
-     Music generation works only from the Haruspex window. Choose a llama-toolchest server \
-     there, or take the music out of the spec.";
+pub const MUSIC_NEEDS_WINDOW: &str = "The spec has music, and the server in Settings → \
+     Music generation works only from the Haruspex window. Choose a llama-toolchest server or \
+     an ace-server there, or take the music out of the spec.";
 
 /// Settings → Video editing as the stages need it.
 #[derive(Clone, Debug, PartialEq, Eq)]

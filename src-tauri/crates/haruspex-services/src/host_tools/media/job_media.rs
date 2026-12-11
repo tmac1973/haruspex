@@ -2,10 +2,11 @@
 //! [`JobSoundHost`] and [`JobMediaHost`].
 //!
 //! - [`AppJobSound`] makes a song on Settings → Music generation's
-//!   llama-toolchest server (a plain one, or a `repaint` of a cached song,
-//!   which lengthens it), measured as the window's `measuredSong` does, and
-//!   speaks a line with Settings → Audio → Speech engine (`speak.ts`). An
-//!   ace-server is the window's: [`MusicPlace::NeedsWindow`].
+//!   llama-toolchest server or ace-server (a plain one, or a `repaint` of a
+//!   cached song, which lengthens it), measured as the window's
+//!   `measuredSong` does, and speaks a line with Settings → Audio → Speech
+//!   engine (`speak.ts`). A backend Rust doesn't know is the window's:
+//!   [`MusicPlace::NeedsWindow`].
 //! - [`AppJobMedia`] runs one of [`MEDIA_COMMANDS`] with the JSON the
 //!   window's `invoke` sends, filling in `overrides` and `settings` from
 //!   Settings → Video editing (`videoOverrides`, `videoSettings`) when the
@@ -24,6 +25,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::music::{make_job_song, ready_instance_tasks, Server, POLL, TOOLCHEST};
+use super::music_ace::{AceServer, ACE_SERVER};
 use super::speech::{engine_of, speak_for, SpeechArgs};
 use super::MediaHost;
 use super::{api_key, setting, text_setting};
@@ -62,7 +64,7 @@ pub fn video_settings(db: &Database) -> VideoSettings {
 /// Where Settings → Music generation's songs are made.
 pub fn music_place(db: &Database) -> MusicPlace {
     match text_setting(db, "musicBackendKind").as_str() {
-        TOOLCHEST => MusicPlace::Here,
+        TOOLCHEST | ACE_SERVER => MusicPlace::Here,
         "" | "none" => MusicPlace::None,
         _ => MusicPlace::NeedsWindow,
     }
@@ -84,15 +86,19 @@ impl AppJobSound {
         (server, text_setting(&self.db, "musicToolchestModelId"))
     }
 
+    fn on_ace(&self) -> bool {
+        text_setting(&self.db, "musicBackendKind") == ACE_SERVER
+    }
+
     fn needs_here(&self) -> Result<(), String> {
         match music_place(&self.db) {
             MusicPlace::Here => Ok(()),
             MusicPlace::None => {
                 Err("Music generation is not set up — Settings → Music generation.".into())
             }
-            MusicPlace::NeedsWindow => Err(
-                "Music from an ace-server needs the Haruspex window open on this computer.".into(),
-            ),
+            MusicPlace::NeedsWindow => {
+                Err("This music server needs the Haruspex window open on this computer.".into())
+            }
         }
     }
 }
@@ -123,6 +129,13 @@ impl JobSoundHost for AppJobSound {
 
     async fn music_tasks(&self, cancel: &CancellationToken) -> Result<Vec<String>, String> {
         self.needs_here()?;
+        if self.on_ace() {
+            let ace = AceServer::from_settings(&self.db);
+            return tokio::select! {
+                _ = cancel.cancelled() => Err("Cancelled.".into()),
+                got = super::music_ace::ready_tasks(&ace) => got,
+            };
+        }
         let (server, chosen) = self.server().await;
         tokio::select! {
             _ = cancel.cancelled() => Err("Cancelled.".into()),
@@ -136,10 +149,14 @@ impl JobSoundHost for AppJobSound {
         cancel: &CancellationToken,
     ) -> Result<Sound, String> {
         self.needs_here()?;
-        let (server, chosen) = self.server().await;
         let dir = self.host.audio_dir()?;
-        let (hash, said) =
-            make_job_song(&server, &chosen, request, (&self.db, &dir), cancel, POLL).await?;
+        let (hash, said) = if self.on_ace() {
+            let ace = AceServer::from_settings(&self.db);
+            super::music_ace::make_job_song(&ace, request, (&self.db, &dir), cancel, POLL).await?
+        } else {
+            let (server, chosen) = self.server().await;
+            make_job_song(&server, &chosen, request, (&self.db, &dir), cancel, POLL).await?
+        };
         // The server says the length it planned; the file says the truth.
         let secs = measured(&self.db, &dir, &hash)
             .await
@@ -544,9 +561,11 @@ mod tests {
             json!("kdenlive")
         );
         assert_eq!(settings.intro, "intro.mp4");
-        assert_eq!(music_place(&db), MusicPlace::NeedsWindow);
+        assert_eq!(music_place(&db), MusicPlace::Here);
         set(&db, "musicBackendKind", json!("llama-toolchest"));
         assert_eq!(music_place(&db), MusicPlace::Here);
+        set(&db, "musicBackendKind", json!("something-new"));
+        assert_eq!(music_place(&db), MusicPlace::NeedsWindow);
     }
 
     /// Each command's arguments as the job's TypeScript sends them, without

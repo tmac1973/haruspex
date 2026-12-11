@@ -39,6 +39,7 @@ pub mod job_images;
 pub mod job_media;
 pub mod job_video;
 pub mod music;
+pub mod music_ace;
 pub mod speech;
 pub mod video;
 pub mod video_args;
@@ -170,7 +171,7 @@ impl MediaSetup {
     /// the app, and a speech server that is not set up says so when asked.
     pub fn tools(&self) -> Vec<&'static str> {
         let mut tools = vec!["generate_speech"];
-        if self.music_backend == music::TOOLCHEST {
+        if self.music_backend == music::TOOLCHEST || self.music_backend == music_ace::ACE_SERVER {
             tools.push("generate_music");
         }
         if self.image_backends.iter().any(|b| image::runs_here(b)) {
@@ -650,19 +651,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn speech_runs_everywhere_and_music_only_on_a_toolchest_server() {
+    fn speech_runs_everywhere_and_music_on_a_toolchest_or_ace_server() {
         assert_eq!(MediaSetup::default().tools(), ["generate_speech"]);
         let toolchest = MediaSetup {
             music_backend: "llama-toolchest".into(),
             ..MediaSetup::default()
         };
         assert_eq!(toolchest.tools(), ["generate_speech", "generate_music"]);
-        // An ace-server's songs still need the window.
         let ace = MediaSetup {
             music_backend: "ace-server".into(),
             ..MediaSetup::default()
         };
-        assert_eq!(ace.tools(), ["generate_speech"]);
+        assert_eq!(ace.tools(), ["generate_speech", "generate_music"]);
+        let unknown = MediaSetup {
+            music_backend: "something-new".into(),
+            ..MediaSetup::default()
+        };
+        assert_eq!(unknown.tools(), ["generate_speech"]);
     }
 
     #[test]
