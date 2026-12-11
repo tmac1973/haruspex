@@ -683,6 +683,13 @@ pub(crate) fn profile_allows_mcp(profile: ToolModeProfile) -> bool {
 /// WebView takes it back out before the tool sees its arguments.
 pub const FORWARDED_WORKDIR_ARG: &str = "__haruspex_workdir";
 
+/// The argument a forwarded call carries the turn's attachments under, as
+/// `{"images": [data URL…], "audio": [hash…]}` (`ToolExecContext::user_images`
+/// and `user_audio`): what "attached" names in a tool the WebView runs for a
+/// turn it did not start. Left out when there are none; the WebView takes it
+/// back out too.
+pub const FORWARDED_ATTACHED_ARG: &str = "__haruspex_attached";
+
 /// The family of a tool a job type offers its own turns (`draw_texture`; the
 /// window's category `'job'`): offered only to a turn whose tool list names
 /// it, and run only in a job's turn (Job, or Code for a coding job).
@@ -697,11 +704,19 @@ pub async fn forward_to_external(
     mut args: Value,
     ctx: &ToolExecContext,
 ) -> ToolOutput {
-    if let (Some(dir), Some(map)) = (&ctx.workdir, args.as_object_mut()) {
-        map.insert(
-            FORWARDED_WORKDIR_ARG.into(),
-            Value::String(dir.to_string_lossy().into_owned()),
-        );
+    if let Some(map) = args.as_object_mut() {
+        if let Some(dir) = &ctx.workdir {
+            map.insert(
+                FORWARDED_WORKDIR_ARG.into(),
+                Value::String(dir.to_string_lossy().into_owned()),
+            );
+        }
+        if !ctx.user_images.is_empty() || !ctx.user_audio.is_empty() {
+            map.insert(
+                FORWARDED_ATTACHED_ARG.into(),
+                json!({ "images": ctx.user_images, "audio": ctx.user_audio }),
+            );
+        }
     }
     match ext
         .execute(&ctx.session_id, name, args, ctx.cancel.clone())
@@ -850,6 +865,84 @@ mod tests {
             .collect();
         current.sort_unstable();
         assert_eq!(registered, current);
+    }
+
+    /// A window that records the arguments each call reaches it with.
+    #[derive(Default)]
+    struct RecordingWindow(std::sync::Mutex<Vec<Value>>);
+
+    #[async_trait]
+    impl ExternalToolDelegate for RecordingWindow {
+        fn supports(&self, _: &str) -> bool {
+            true
+        }
+
+        async fn execute(
+            &self,
+            _: &str,
+            _: &str,
+            args: Value,
+            _: CancellationToken,
+        ) -> Result<ToolOutput, String> {
+            self.0.lock().unwrap().push(args);
+            Ok(ToolOutput::ok("done"))
+        }
+    }
+
+    fn forwarding_ctx(images: &[&str], audio: &[&str]) -> ToolExecContext {
+        ToolExecContext {
+            descriptor: None,
+            user_images: images.iter().map(|s| s.to_string()).collect(),
+            user_audio: audio.iter().map(|s| s.to_string()).collect(),
+            session_id: "remote-1".into(),
+            turn_id: "t".into(),
+            profile: ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: Some("/work".into()),
+            interaction: Arc::new(crate::tools::HeadlessInteractionDelegate),
+            external: None,
+            screen: Arc::new(crate::tools::NoopScreenCaptureService),
+            db: None,
+            bus: EventBus::default(),
+            redactor: SecretRedactor::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// A browser turn's attachments reach a tool the window runs for it, as
+    /// its working folder does; a turn with none sends no empty lists.
+    #[tokio::test]
+    async fn a_forwarded_call_carries_the_turns_attachments() {
+        let window = RecordingWindow::default();
+        let ctx = forwarding_ctx(&["data:image/png;base64,AAAA"], &["abc123"]);
+        forward_to_external(&window, "upscale_image", json!({"image": "attached"}), &ctx).await;
+        let bare = forwarding_ctx(&[], &[]);
+        forward_to_external(
+            &window,
+            "upscale_image",
+            json!({"image": "attached"}),
+            &bare,
+        )
+        .await;
+
+        let calls = window.0.lock().unwrap();
+        assert_eq!(
+            calls[0],
+            json!({
+                "image": "attached",
+                FORWARDED_WORKDIR_ARG: "/work",
+                FORWARDED_ATTACHED_ARG: {
+                    "images": ["data:image/png;base64,AAAA"],
+                    "audio": ["abc123"]
+                }
+            })
+        );
+        assert_eq!(
+            calls[1],
+            json!({"image": "attached", FORWARDED_WORKDIR_ARG: "/work"})
+        );
     }
 
     /// A host that can make speech itself, as the app does with no window.

@@ -32,6 +32,34 @@ import { listenForJudgements } from '#lib/sandbox/windowJudge.ts';
  */
 const FORWARDED_WORKDIR_ARG = '__haruspex_workdir';
 
+/**
+ * The argument core puts the turn's attachments under (`FORWARDED_ATTACHED_ARG`):
+ * `{ images: [data URL…], audio: [hash…] }`, what "attached" names in an image
+ * or music tool. Absent when the message has none.
+ */
+const FORWARDED_ATTACHED_ARG = '__haruspex_attached';
+
+interface Attached {
+	userImages?: string[];
+	userAudio?: string[];
+}
+
+/** The attachments core forwarded, keeping only lists of strings. */
+function forwardedAttached(value: unknown): Attached {
+	if (!value || typeof value !== 'object') return {};
+	const strings = (v: unknown) =>
+		Array.isArray(v) && v.every((s) => typeof s === 'string') && v.length > 0
+			? (v as string[])
+			: undefined;
+	const { images, audio } = value as Record<string, unknown>;
+	const out: Attached = {};
+	const userImages = strings(images);
+	const userAudio = strings(audio);
+	if (userImages) out.userImages = userImages;
+	if (userAudio) out.userAudio = userAudio;
+	return out;
+}
+
 interface ExternalToolRequest {
 	requestId: string;
 	sessionId: string;
@@ -61,11 +89,16 @@ const asking = new Map<string, AbortController>();
 /**
  * What a tool runs with when this window did not start the turn: a remote
  * turn or a job using the document builders or the media tools. The folder
- * is the one core names, and nobody is known to be at this window's dialogs
+ * and the attachments are the ones core names, and nobody is known to be at this window's dialogs
  * beyond what those tools already assume.
  */
-function unboundContext(sessionId: string, workdir: string | null): HostedTurnContext {
+function unboundContext(
+	sessionId: string,
+	workdir: string | null,
+	attached: Attached
+): HostedTurnContext {
 	return {
+		...attached,
 		workingDir: workdir ?? getWorkingDirFor(sessionId),
 		conversationId: sessionId,
 		// A job run's turn (`job-<job>-run-<run>`): what it writes is the run's.
@@ -101,11 +134,16 @@ async function runExternalTool(
 	signal: AbortSignal
 ): Promise<Omit<CoreExternalToolReplyArgs, 'requestId'>> {
 	try {
-		const { [FORWARDED_WORKDIR_ARG]: forwarded, ...args } = req.args;
+		const {
+			[FORWARDED_WORKDIR_ARG]: forwarded,
+			[FORWARDED_ATTACHED_ARG]: attached,
+			...args
+		} = req.args;
 		const workdir = typeof forwarded === 'string' && forwarded ? forwarded : null;
 		const pendingImages: PendingImage[] = [];
 		const ctx: ToolContext = {
-			...(hostedTurnContext(req.sessionId) ?? unboundContext(req.sessionId, workdir)),
+			...(hostedTurnContext(req.sessionId) ??
+				unboundContext(req.sessionId, workdir, forwardedAttached(attached))),
 			pendingImages,
 			signal
 		};
