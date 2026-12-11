@@ -202,14 +202,18 @@ pub async fn email_request_scan(
 /// Research by email: watch exactly these jobs' inboxes, starting, stopping
 /// or restarting watchers to match. A watcher starts its job when a request
 /// candidate arrives, and emits `email://watch-status` as its state changes.
+///
+/// Async so it runs on Tauri's Tokio runtime: the watchers are
+/// `tokio::spawn`ed, and a plain command runs on the main thread, which has
+/// no runtime.
 #[tauri::command]
-pub fn email_watch_set(
+pub async fn email_watch_set(
     app: tauri::AppHandle,
     watch: tauri::State<'_, EmailWatch>,
     entries: Vec<EmailWatchEntry>,
-) -> Vec<EmailWatchStatus> {
+) -> Result<Vec<EmailWatchStatus>, String> {
     watch.set(&super::watch_host::watch_host(&app), entries);
-    watch.status()
+    Ok(watch.status())
 }
 
 /// Research by email: what each inbox watcher is doing.
