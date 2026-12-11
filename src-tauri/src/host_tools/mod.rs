@@ -8,7 +8,7 @@
 //! hosted by the WebView instead and declared per turn: see
 //! `src/lib/delegates/hostedTools.ts`.
 
-mod bg_commands;
+use haruspex_services::host_tools::bg_commands;
 pub mod check3d;
 pub mod command_host;
 pub mod dav_camera;

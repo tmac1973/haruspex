@@ -553,8 +553,8 @@ pub fn run() {
                     Err(e) => log::warn!("notebook work folder unavailable: {}", e),
                 }
                 core_arc.tools.set_command_host(std::sync::Arc::new(
-                    host_tools::command_host::TauriCommandHost::new(
-                        app.handle().clone(),
+                    host_tools::command_host::command_host(
+                        app.handle(),
                         app.state::<Database>().inner().clone(),
                     ),
                 ));

@@ -35,12 +35,16 @@ under the cache folder (`python/`), and the sandbox hides the data folder.
 The server starts itself as the sandbox's helper, so keep the binary where
 it was started from while it runs.
 
+A Code session's `run_command` runs on the server as in the app, with
+Settings → Shell → Memory limit, and its background processes keep their logs
+under the cache folder (`code-bg/`). A watched background command isn't
+followed: no window is there to take its notice turn.
+
 It starts llama-server from Settings → Inference, as the app does. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 ## What it doesn't do yet
 
-- `run_command` in a Code session: the command host lives in the app.
 - Terminals in the browser: the Shell tab's live terminal needs the app's
   terminal manager.
 - Anything that needs the desktop window: the window's own Code engine

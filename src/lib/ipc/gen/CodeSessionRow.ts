@@ -15,7 +15,7 @@ title: string,
 root: string, 
 /**
  * The WSL distro `root` is inside (Windows only); `null` for a folder on
- * the host. See `code_tools/wsl.rs`.
+ * the host. See `command_run/wsl.rs`.
  */
 wsl_distro: string | null, 
 /**

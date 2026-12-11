@@ -63,7 +63,7 @@ pub struct CodeSessionRow {
     /// when `wsl_distro` is set.
     pub root: String,
     /// The WSL distro `root` is inside (Windows only); `null` for a folder on
-    /// the host. See `code_tools/wsl.rs`.
+    /// the host. See `command_run/wsl.rs`.
     pub wsl_distro: Option<String>,
     /// JSON `BackendOverride`; `null` means the global backend.
     pub backend: Option<String>,

@@ -59,6 +59,8 @@ pub struct Server {
     pub llama: LlamaServer,
     pub image_engine: Arc<ImageEngine>,
     pub whisper: WhisperServer,
+    /// `run_command`'s background processes.
+    pub code_bg: haruspex_services::command_run::background::CodeBgManager,
     pub video_whisper: VideoWhisper,
     pub koko: Arc<KokoServer>,
     pub web: WebHandles,
