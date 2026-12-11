@@ -390,11 +390,7 @@ pub fn list_audio_input_devices() -> Result<Vec<String>, String> {
     // settings dropdown doesn't take the app down if ALSA is in a
     // half-broken state.
     let devices = enumerate_input_devices()?;
-    let mut names = vec!["System Default".to_string()];
-    for device in &devices {
-        names.push(device_name(device));
-    }
-    Ok(names)
+    Ok(menu_of(devices.iter().map(device_name)))
 }
 
 #[tauri::command]
@@ -404,14 +400,34 @@ pub fn list_audio_output_devices() -> Result<Vec<String>, String> {
     let devices = host
         .output_devices()
         .map_err(|e| format!("Failed to list output devices: {}", e))?;
-    let mut names = vec!["System Default".to_string()];
-    names.extend(devices.map(|device| device_name(&device)));
-    Ok(names)
+    Ok(menu_of(devices.map(|device| device_name(&device))))
+}
+
+/// "System Default" and then each device name once. ALSA lists one card
+/// under several plugins with the same name, and a device is chosen by
+/// name, so a repeat is the same choice again (and breaks a keyed list).
+fn menu_of(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut menu = vec!["System Default".to_string()];
+    for name in names {
+        if !menu.contains(&name) {
+            menu.push(name);
+        }
+    }
+    menu
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_device_menu_names_each_device_once() {
+        let names = ["Shure MV7+", "USB Audio", "Shure MV7+", "System Default"];
+        assert_eq!(
+            menu_of(names.iter().map(|n| n.to_string())),
+            ["System Default", "Shure MV7+", "USB Audio"]
+        );
+    }
 
     #[test]
     fn mic_lock_names_who_holds_it() {
