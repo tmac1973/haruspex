@@ -25,7 +25,7 @@ If your chat model comes from a toolchest, its address and key are filled in; ot
 
 ### Set up ace-server
 
-Enter the **Server address** of ace-server itself (`http://host:8083`), not a llama-toolchest in front of it. Press **Probe**. **Model** lists the synthesis models the server loaded; **Server default** uses its first. ace-server has no API key and makes one song at a time.
+Enter the **Server address** of ace-server itself (`http://host:8083`), not a llama-toolchest in front of it. Press **Probe**. **Model** lists the synthesis models the server loaded; **Server default** uses its first. ace-server has no API key and makes one song at a time. It reads only MP3 and WAV, so other songs go to it as WAV, which needs ffmpeg (see Settings → Video editing).
 
 ## Check it works
 

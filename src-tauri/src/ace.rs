@@ -21,6 +21,8 @@ pub async fn ace_upload(
     files: Vec<crate::comfy::UploadFile>,
 ) -> Result<serde_json::Value, ComfyError> {
     let parts = crate::comfy::resolve_app_uploads(&app, &db, files)?;
+    let tools = haruspex_services::host_tools::media::job_media::video_overrides(&db);
+    let parts = haruspex_services::ace::ace_readable(parts, &tools).await?;
     crate::comfy::upload_json(
         call,
         ACE_SERVER,

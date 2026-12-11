@@ -54,6 +54,9 @@ pub struct AceServer {
     pub base_url: String,
     /// The synthesis model asked for; empty for the server's own.
     pub model: String,
+    /// Settings → Video editing's tools: ffmpeg makes a WAV of a song
+    /// ace-server can't read.
+    pub tools: crate::video::binaries::BinaryOverrides,
 }
 
 impl AceServer {
@@ -65,6 +68,7 @@ impl AceServer {
                 .trim_end_matches('/')
                 .to_string(),
             model: super::text_setting(db, "musicAceModel").trim().to_string(),
+            tools: super::job_media::video_overrides(db),
         }
     }
 
@@ -408,6 +412,7 @@ async fn submit(
             crate::ace::ace_json(request).await
         } else {
             request.timeout_ms = UPLOAD_TIMEOUT_MS;
+            let files = crate::ace::ace_readable(files, &server.tools).await?;
             crate::comfy::upload_json(
                 request,
                 crate::ace::ACE_SERVER,
@@ -826,6 +831,7 @@ mod tests {
         let at = |url: &str| AceServer {
             base_url: url.into(),
             model: String::new(),
+            tools: Default::default(),
         };
         assert_eq!(
             served_by(&at("http://compute2:8087")),
@@ -927,6 +933,7 @@ mod tests {
         AceServer {
             base_url: base.into(),
             model: model.into(),
+            tools: Default::default(),
         }
     }
 
@@ -1001,8 +1008,8 @@ mod tests {
         let ace = server(&serve(fake.clone()).await, "");
         let mut with_reference = args(json!({}));
         with_reference.reference = Some(super::super::music_source::Song {
-            name: "voice.flac".into(),
-            bytes: b"fLaC-the-voice".to_vec(),
+            name: "voice.mp3".into(),
+            bytes: b"ID3-the-voice".to_vec(),
             seconds: 20.0,
         });
         make_song(&ace, &with_reference, 7, &CancellationToken::new(), FAST)
@@ -1014,10 +1021,10 @@ mod tests {
         assert_eq!(posted[0].1["caption"], "lo-fi, piano");
         let sent = posted[1].1.as_str().unwrap();
         assert!(
-            sent.contains("name=\"ref_audio\"; filename=\"voice.flac\""),
+            sent.contains("name=\"ref_audio\"; filename=\"voice.mp3\""),
             "{sent}"
         );
-        assert!(sent.contains("fLaC-the-voice"), "{sent}");
+        assert!(sent.contains("ID3-the-voice"), "{sent}");
         assert!(sent.contains("name=\"request\""), "{sent}");
         assert!(sent.contains("\"audio_codes\""), "{sent}");
     }
@@ -1151,7 +1158,7 @@ mod tests {
         let source = crate::audio_cache::store::store_bytes(
             &db,
             &cache,
-            b"RIFF-source-song",
+            b"RIFF\0\0\0\0WAVE-source-song",
             "audio/wav",
             None,
             None,
@@ -1185,7 +1192,7 @@ mod tests {
             sent.contains("name=\"audio\"; filename=\"bed.wav\""),
             "{sent}"
         );
-        assert!(sent.contains("RIFF-source-song"), "{sent}");
+        assert!(sent.contains("WAVE-source-song"), "{sent}");
         let kept = crate::audio_cache::store::read_bytes(&db, &cache, &hash).unwrap();
         assert_eq!(kept, vec![7u8; 2048]);
 
