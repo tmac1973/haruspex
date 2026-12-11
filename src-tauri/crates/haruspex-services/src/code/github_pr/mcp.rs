@@ -12,13 +12,12 @@ use super::{
     FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef, PrResult, PrSnapshot,
     PrState, PrVia, LOG_FETCH_LINES,
 };
-use crate::integrations::mcp::types::McpCallOutcome;
-use crate::integrations::mcp::McpSupervisor;
+use crate::mcp::types::McpCallOutcome;
+use crate::mcp::McpSupervisor;
 use crate::server_util::BoxFuture;
 use crate::sidecar_util::SidecarStatus;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::Manager;
 
 /// One tool call's reply text. The real one calls the app's MCP server;
 /// tests replay fixtures.
@@ -29,27 +28,26 @@ pub trait McpCall: Send + Sync {
 }
 
 /// The app's GitHub MCP server, by its configured id.
-pub(super) struct SupervisorCall {
-    app: tauri::AppHandle,
+pub struct SupervisorCall {
+    supervisor: McpSupervisor,
     server: String,
 }
 
 impl SupervisorCall {
-    pub(super) fn new(app: tauri::AppHandle, server: String) -> Self {
-        Self { app, server }
+    pub fn new(supervisor: McpSupervisor, server: String) -> Self {
+        Self { supervisor, server }
     }
 }
 
 impl McpCall for SupervisorCall {
     fn call(&self, tool: String, args: Value) -> BoxFuture<PrResult<String>> {
-        let app = self.app.clone();
+        let supervisor = self.supervisor.clone();
         let server = self.server.clone();
         Box::pin(async move {
             let arguments = match args {
                 Value::Object(map) => Some(map),
                 _ => None,
             };
-            let supervisor = app.state::<McpSupervisor>();
             let outcome = supervisor
                 .call_tool(&server, &tool, arguments, None, None)
                 .await
@@ -59,14 +57,9 @@ impl McpCall for SupervisorCall {
     }
 
     fn ready(&self) -> BoxFuture<bool> {
-        let app = self.app.clone();
+        let supervisor = self.supervisor.clone();
         let server = self.server.clone();
-        Box::pin(async move {
-            matches!(
-                app.state::<McpSupervisor>().status(&server).await,
-                SidecarStatus::Ready
-            )
-        })
+        Box::pin(async move { matches!(supervisor.status(&server).await, SidecarStatus::Ready) })
     }
 }
 
@@ -131,7 +124,7 @@ struct Me {
     login: String,
 }
 
-pub(super) async fn access(mcp: &dyn McpCall, pr_author: Option<&str>) -> PrResult<PrAccess> {
+pub async fn access(mcp: &dyn McpCall, pr_author: Option<&str>) -> PrResult<PrAccess> {
     let me: Me = call_json(mcp, "get_me", json!({})).await?;
     let (login, _) = plain_login(&me.login);
     let can_push = pr_author.is_some_and(|a| plain_login(a).0.eq_ignore_ascii_case(&login));
@@ -142,7 +135,7 @@ pub(super) async fn access(mcp: &dyn McpCall, pr_author: Option<&str>) -> PrResu
     })
 }
 
-pub(super) async fn find_for_branch(
+pub async fn find_for_branch(
     mcp: &dyn McpCall,
     repo: &str,
     branch: &str,
@@ -175,7 +168,7 @@ pub(super) async fn find_for_branch(
     }))
 }
 
-pub(super) async fn failed_log(
+pub async fn failed_log(
     mcp: &dyn McpCall,
     repo: &str,
     run_id: Option<u64>,
@@ -293,7 +286,7 @@ struct Threads {
 }
 
 /// The replies one snapshot reads, by `pull_request_read` method.
-pub(super) struct Replies {
+pub struct Replies {
     pub get: String,
     pub check_runs: String,
     pub status: String,
@@ -302,7 +295,7 @@ pub(super) struct Replies {
     pub review_comments: String,
 }
 
-pub(super) async fn snapshot(mcp: &dyn McpCall, pr: &PrRef) -> PrResult<PrSnapshot> {
+pub async fn snapshot(mcp: &dyn McpCall, pr: &PrRef) -> PrResult<PrSnapshot> {
     let (owner, name) = split(&pr.repo)?;
     let read = |method: &str| {
         mcp.call(
@@ -376,7 +369,7 @@ fn rest_comment(c: RestComment, kind: CommentKind) -> PrComment {
     }
 }
 
-pub(super) fn parse_snapshot(pr: &PrRef, r: &Replies) -> PrResult<PrSnapshot> {
+pub fn parse_snapshot(pr: &PrRef, r: &Replies) -> PrResult<PrSnapshot> {
     let p: RestPr = parse(&r.get)?;
     let runs: CheckRuns = parse(&r.check_runs)?;
     let combined: Combined = parse(&r.status)?;

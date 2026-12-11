@@ -7,6 +7,7 @@ pub mod checkout;
 pub mod checkpoints;
 pub mod folders;
 pub mod git;
+pub mod github_pr;
 pub mod job_worktree;
 pub mod origin;
 pub mod subtask_git;

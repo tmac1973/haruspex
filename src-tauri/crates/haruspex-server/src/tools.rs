@@ -5,7 +5,8 @@
 //! scripts of the web client it serves), a job's pictures, clips and music,
 //! the MCP servers' tools (starting the ones the user turned on), Code's
 //! leases, checkpoints and worktrees, memory's embedder, notebooks' scratch folder and
-//! a notifier, Research by email's inbox watchers and the cameras' watchers.
+//! a notifier, Research by email's inbox watchers, the cameras' watchers and
+//! the PR watcher.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,9 +14,12 @@ use std::sync::Arc;
 use haruspex_services::camera::watcher::WatcherHost;
 use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
+use haruspex_services::code::github_pr::pr_api_factory;
+use haruspex_services::code::github_pr::watch::{self as pr_watch, PrEvent, PrSink, PrWatcher};
 use haruspex_services::code::job_worktree::OsJobWorktreeHost;
 use haruspex_services::code::subtask_git::OsSubtaskWorktreeHost;
 use haruspex_services::code::write_host::OsCodeWriteHost;
+use haruspex_services::db::CodeSessionPr;
 use haruspex_services::email::watch::EmailWatchHost;
 use haruspex_services::host_tools::bridge::HostTools;
 use haruspex_services::host_tools::check3d::server::HelperAssets;
@@ -159,6 +163,14 @@ pub fn wire(host: &ServerHost) {
         }
     });
 
+    // The PR watcher polls the pull requests Code sessions are bound to.
+    pr_watch::start(
+        s.db.clone(),
+        pr_api_factory(s.mcp.clone()),
+        Arc::new(LogPrSink),
+        Arc::new(PrWatcher::default()),
+    );
+
     // The cameras' watchers, which the app's window starts from Settings →
     // Cameras: here they follow the stored settings, checked as often.
     let (cameras, db, host) = (s.cameras.clone(), s.db.clone(), camera_host(s));
@@ -183,6 +195,22 @@ pub fn wire(host: &ServerHost) {
             last = Some(now);
         }
     });
+}
+
+/// The PR watcher's news goes to the log: there is no window for a badge.
+/// What it sees is saved on the session's PR row all the same.
+struct LogPrSink;
+
+impl PrSink for LogPrSink {
+    fn changed(&self, row: &CodeSessionPr, error: Option<String>) {
+        if let Some(error) = error {
+            log::info!("[pr] {}: {error}", row.session_id);
+        }
+    }
+    fn event(&self, row: &CodeSessionPr, event: &PrEvent) {
+        log::info!("[pr] {}: {event:?}", row.session_id);
+    }
+    fn pending(&self, _row: &CodeSessionPr) {}
 }
 
 /// The watchers' host. There is no window to tell of an event; it is in the

@@ -10,7 +10,7 @@ use super::{
     FoundPr, Mergeable, PrAccess, PrCheck, PrComment, PrError, PrRef, PrResult, PrSnapshot,
     PrState, PrVia,
 };
-use crate::code_tools::git::Place;
+use crate::code::git::Place;
 use crate::server_util::BoxFuture;
 use crate::sync_util::LockExt;
 use serde::Deserialize;
@@ -47,12 +47,12 @@ pub trait GhRunner: Send + Sync {
 }
 
 /// `gh` at a place: the host's, or the one inside a WSL distro.
-pub(super) struct PlaceRunner {
+pub struct PlaceRunner {
     place: Place,
 }
 
 impl PlaceRunner {
-    pub(super) fn new(place: Place) -> Self {
+    pub fn new(place: Place) -> Self {
         Self { place }
     }
 }
@@ -177,7 +177,7 @@ async fn repo(gh: &dyn GhRunner, repo: &str) -> PrResult<Repo> {
     run_json(gh, args(&["api", &format!("repos/{repo}")])).await
 }
 
-pub(super) async fn access(gh: &dyn GhRunner, repo_name: &str) -> PrResult<PrAccess> {
+pub async fn access(gh: &dyn GhRunner, repo_name: &str) -> PrResult<PrAccess> {
     let user: User = run_json(gh, args(&["api", "user"])).await?;
     let repo = repo(gh, repo_name).await?;
     Ok(PrAccess {
@@ -187,10 +187,7 @@ pub(super) async fn access(gh: &dyn GhRunner, repo_name: &str) -> PrResult<PrAcc
     })
 }
 
-pub(super) async fn allowed_methods(
-    gh: &dyn GhRunner,
-    repo_name: &str,
-) -> PrResult<AllowedMethods> {
+pub async fn allowed_methods(gh: &dyn GhRunner, repo_name: &str) -> PrResult<AllowedMethods> {
     let r = repo(gh, repo_name).await?;
     Ok(AllowedMethods {
         squash: r.allow_squash_merge.unwrap_or(true),
@@ -199,7 +196,7 @@ pub(super) async fn allowed_methods(
     })
 }
 
-pub(super) async fn find_for_branch(
+pub async fn find_for_branch(
     gh: &dyn GhRunner,
     repo: &str,
     branch: &str,
@@ -236,7 +233,7 @@ pub(super) async fn find_for_branch(
     }))
 }
 
-pub(super) async fn failed_log(gh: &dyn GhRunner, repo: &str, job_id: u64) -> PrResult<String> {
+pub async fn failed_log(gh: &dyn GhRunner, repo: &str, job_id: u64) -> PrResult<String> {
     let job = job_id.to_string();
     let log = run_ok(
         gh,
@@ -246,7 +243,7 @@ pub(super) async fn failed_log(gh: &dyn GhRunner, repo: &str, job_id: u64) -> Pr
     Ok(cut_log(&log))
 }
 
-pub(super) async fn set_auto_merge(gh: &dyn GhRunner, snap: &PrSnapshot, on: bool) -> PrResult<()> {
+pub async fn set_auto_merge(gh: &dyn GhRunner, snap: &PrSnapshot, on: bool) -> PrResult<()> {
     let repo = snap.pr.repo.as_str();
     let number = snap.pr.number.to_string();
     let argv = match (on, snap.merge_queue_base, snap.is_merge_queue) {
@@ -283,7 +280,7 @@ pub(super) async fn set_auto_merge(gh: &dyn GhRunner, snap: &PrSnapshot, on: boo
 /// One query for everything the watcher reads. Comments come as the last 50
 /// of each kind; a PR with more has its newest ones here, which are the
 /// ones that matter.
-pub(super) const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
+pub const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       id number url title state
@@ -303,7 +300,7 @@ pub(super) const SNAPSHOT_QUERY: &str = r#"query($owner: String!, $name: String!
   }
 }"#;
 
-pub(super) async fn snapshot(gh: &dyn GhRunner, pr: &PrRef) -> PrResult<PrSnapshot> {
+pub async fn snapshot(gh: &dyn GhRunner, pr: &PrRef) -> PrResult<PrSnapshot> {
     let (owner, name) = pr
         .repo
         .split_once('/')
@@ -469,7 +466,7 @@ fn comment(c: GqlComment, kind: CommentKind) -> PrComment {
     }
 }
 
-pub(super) fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
+pub fn parse_snapshot(pr: &PrRef, text: &str) -> PrResult<PrSnapshot> {
     let reply: Value = serde_json::from_str(text)
         .map_err(|e| PrError::Io(format!("Unexpected reply from gh: {e}")))?;
     let node = reply.pointer("/data/repository/pullRequest").cloned();

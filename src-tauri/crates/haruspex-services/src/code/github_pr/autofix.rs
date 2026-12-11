@@ -226,7 +226,7 @@ pub fn take(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::code_tools::github_pr::{CommentKind, PrComment, PrRef, PrState};
+    use crate::code::github_pr::{CommentKind, PrComment, PrRef, PrState};
 
     fn check(name: &str, state: CheckState) -> PrCheck {
         PrCheck {
