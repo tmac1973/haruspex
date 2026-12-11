@@ -6,7 +6,7 @@
 use haruspex_core::tools::{ToolExecContext, ToolOutput};
 use serde_json::Value;
 
-use crate::code_tools::background::{BgProcess, CodeBgManager};
+use crate::command_run::background::{BgProcess, CodeBgManager};
 
 /// How much of a log `command_output` returns unless asked, and at most.
 const OUTPUT_DEFAULT_BYTES: u64 = 8192;
@@ -43,7 +43,7 @@ fn process_label(p: &BgProcess) -> Option<String> {
 }
 
 /// "Running for 12s (PID 4242): …" / "Finished with exit code 1: …".
-pub(crate) fn describe(p: &BgProcess, now_ms: u64) -> String {
+pub fn describe(p: &BgProcess, now_ms: u64) -> String {
     if p.running {
         let secs = now_ms.saturating_sub(p.started_at).div_ceil(1000);
         return match process_label(p) {
@@ -63,11 +63,7 @@ pub(crate) fn describe(p: &BgProcess, now_ms: u64) -> String {
     }
 }
 
-pub(crate) fn command_output(
-    bg: &CodeBgManager,
-    args: &Value,
-    ctx: &ToolExecContext,
-) -> ToolOutput {
+pub fn command_output(bg: &CodeBgManager, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let proc = match own_process(bg, args, ctx, "command_output") {
         Ok(p) => p,
         Err(e) => return ToolOutput::err(e),
@@ -90,11 +86,7 @@ pub(crate) fn command_output(
     })
 }
 
-pub(crate) async fn command_stop(
-    bg: &CodeBgManager,
-    args: &Value,
-    ctx: &ToolExecContext,
-) -> ToolOutput {
+pub async fn command_stop(bg: &CodeBgManager, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let proc = match own_process(bg, args, ctx, "command_stop") {
         Ok(p) => p,
         Err(e) => return ToolOutput::err(e),

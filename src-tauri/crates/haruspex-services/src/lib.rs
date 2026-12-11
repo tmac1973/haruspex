@@ -16,6 +16,7 @@ pub mod blob_cache;
 pub mod camera;
 pub mod comfy;
 pub mod comfy_models;
+pub mod command_run;
 pub mod command_sandbox;
 pub mod command_scope;
 pub mod dav;

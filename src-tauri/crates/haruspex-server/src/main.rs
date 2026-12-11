@@ -104,6 +104,8 @@ async fn run(options: Options) -> Result<(), String> {
     owner.shutdown().await;
     let s = &server;
     s.mcp.stop_all().await;
+    // Background commands never outlive the server.
+    s.code_bg.stop_all().await;
     let _ = s.llama.stop().await;
     let _ = s.whisper.stop().await;
     let _ = s.video_whisper.0.stop().await;
@@ -131,6 +133,28 @@ async fn wait_for_stop() {
     {
         let _ = tokio::signal::ctrl_c().await;
     }
+}
+
+/// The server's own folders, which an unattended command may not name.
+fn own_dirs(folders: &host::Folders) -> Vec<haruspex_services::command_run::OwnDir> {
+    use haruspex_services::command_run::OwnDir;
+    vec![
+        OwnDir {
+            path: Some(folders.data.clone()),
+            label: "data directory",
+            only_if_ours: false,
+        },
+        OwnDir {
+            path: Some(folders.cache.clone()),
+            label: "cache directory",
+            only_if_ours: false,
+        },
+        OwnDir {
+            path: folders.resources.clone(),
+            label: "install directory",
+            only_if_ours: true,
+        },
+    ]
 }
 
 /// `run_python`'s runner, confined as the desktop app confines it: in the
@@ -237,6 +261,25 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         )
     };
     let registry = |kind| haruspex_services::orphans::registry_path_in(&data, kind).ok();
+    // `run_command` and Code's background processes: kill what a crash
+    // left running, then hold the registry for this run.
+    let code_bg = {
+        use haruspex_services::command_run::background::{self, CodeBgManager};
+        let log_dir = folders.cache.join("code-bg");
+        let registry = registry(background::ORPHAN_KIND);
+        background::sweep_orphans(&log_dir, registry.as_deref());
+        CodeBgManager::new(log_dir, registry)
+    };
+    core.tools.set_command_host(Arc::new(
+        haruspex_services::host_tools::command::OsCommandHost::new(
+            db.clone(),
+            code_bg.clone(),
+            own_dirs(&folders),
+            haruspex_services::env_util::home_dir(),
+            // No window follows a watched command here.
+            Arc::new(|_| false),
+        ),
+    ));
     let server = Arc::new(Server {
         chat: Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone())),
         code: Arc::new(haruspex_core::code::CodeTurnService::new(core.clone())),
@@ -252,6 +295,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             haruspex_services::video::tasks::ORPHAN_KIND,
         )),
         tasks,
+        code_bg,
         web,
         models,
         jobs,

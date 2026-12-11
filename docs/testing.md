@@ -192,7 +192,7 @@ model. The steps are the `release-test` skill
 
 ## The Code tab inside WSL (Windows)
 
-On Windows the Code tab works inside a WSL2 distro (`code_tools/wsl.rs`, and
+On Windows the Code tab works inside a WSL2 distro (`command_run/wsl.rs` in haruspex-services, and
 `plan/archive/code-tab/phase-10-windows-wsl.md`). GitHub's hosted Windows runners have
 no distro, so the tests that need one are `#[ignore]`d and run by hand on a
 Windows machine with one (git installed inside it):

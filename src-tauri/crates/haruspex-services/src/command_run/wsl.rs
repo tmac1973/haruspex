@@ -1,0 +1,596 @@
+//! Where a Code session lives when its project is inside a WSL2 distro.
+//!
+//! On Windows a session is either a distro plus a Linux path
+//! (`Ubuntu` + `/home/tim/proj`) or nothing at all: native Windows folders
+//! are not supported yet (#396). The Linux path is canonicalized *inside*
+//! the distro with `realpath`, never with `std::fs::canonicalize` on the
+//! `\\wsl.localhost\…` share, so the `\\wsl$\`, `\\wsl.localhost\` and
+//! `\\?\UNC\…` spellings of one folder all store the same row, and prompts,
+//! links and git see the path the user's own shell shows.
+//!
+//! Off Windows `wsl_distro` is always `None` and sessions are host folders,
+//! as before. See plan/archive/code-tab/phase-10-windows-wsl.md.
+
+pub use crate::db::types::CodeLocation;
+pub use crate::wsl_path::{follow_share_link, parse_wsl_unc, share_path, valid_distro};
+#[cfg(test)]
+use crate::wsl_path::{linux_within, resolve_in_share, share_display, tidy_linux, ESCAPES};
+
+/// Why a folder is refused on Windows. Shown as-is in the picker.
+pub const NATIVE_WINDOWS_REFUSED: &str =
+    "Pick a folder on this PC (C:\\…) or in a WSL distro; network folders aren't supported.";
+
+/// The shell script that canonicalizes a folder inside the distro: `$1` is
+/// an absolute path or one under `~`; prints the real path of an existing
+/// directory, or fails with a message on stderr.
+const REALPATH_SCRIPT: &str = r#"case $1 in
+"~") p=$HOME ;;
+"~/"*) p=$HOME/${1#"~/"} ;;
+/*) p=$1 ;;
+*) echo "Use a full path, like /home/you/project: $1" >&2; exit 2 ;;
+esac
+p=$(realpath -e -- "$p" 2>/dev/null) || { echo "Folder not found: $1" >&2; exit 1; }
+[ -d "$p" ] || { echo "Not a folder: $1" >&2; exit 3; }
+printf '%s' "$p""#;
+
+/// A `wsl.exe` command for `distro` that runs `argv` directly (no shell
+/// parsing of the arguments), with no console window and UTF-8 errors.
+pub fn wsl_exec(distro: &str, argv: &[&str]) -> tokio::process::Command {
+    let mut c = tokio::process::Command::new("wsl.exe");
+    c.args(["-d", distro, "--exec"]).args(argv);
+    c.env("WSL_UTF8", "1");
+    c.stdin(std::process::Stdio::null());
+    crate::shell::platform::apply_no_window(c.as_std_mut());
+    c
+}
+
+// --- Commands in a distro ---------------------------------------------------
+//
+// Killing `wsl.exe` only ends the Windows relay; the Linux processes it
+// started keep running. So every command runs as the leader of a new session
+// (`setsid -w`, which waits for it and passes on its exit code), reports its
+// process group on stderr before anything else, and is stopped by signalling
+// that group from inside the distro.
+
+/// What the wrapper writes on stderr first: this, the group id, a newline.
+const PGID_MARK: &[u8] = b"\x1eharuspex-pgid ";
+
+/// Runs `$1` with bash in the folder `$2`. `cd` here rather than
+/// `wsl.exe --cd`, which runs the command in `/` when the folder is gone.
+///
+/// With a memory limit `$3` (a percent of the distro's memory), the command
+/// runs in a transient user scope with that `MemoryMax`, as on a Linux host
+/// (`command_scope.rs`), but only when lingering is on for the user. Each
+/// `wsl.exe` is a login session, and without lingering the user's systemd
+/// stops a few seconds after the last one ends, killing every scope under
+/// it: commands started as it stopped were SIGKILLed at once. With
+/// lingering it stays up. `--expand-environment=no` keeps systemd off `$VAR`
+/// (systemd 254+); older systemd doesn't expand, so it goes without.
+/// Otherwise, no limit. `systemd-run --scope` execs the command, so the
+/// process group stays.
+const GROUP_WRAPPER: &str = r#"printf '\036haruspex-pgid %s\n' "$$" >&2
+cd -- "$2" 2>/dev/null || { echo "Working directory does not exist: $2" >&2; exit 126; }
+if [ -n "$3" ] && command -v systemd-run >/dev/null 2>&1 &&
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ]; then
+  for exp in --expand-environment=no ""; do
+    if systemd-run --user --scope --quiet $exp true >/dev/null 2>&1; then
+      exec systemd-run --user --scope --quiet $exp -p "MemoryMax=$3%" -p MemorySwapMax=0 bash -c "$1"
+    fi
+  done
+fi
+exec bash -c "$1""#;
+
+/// `command`, run by bash in `cwd` inside `distro`, in a process group of its
+/// own whose id comes first on stderr (see [`PgidReader`]), and under
+/// `memory_percent` of the distro's memory when that is given.
+pub fn group_command(
+    distro: &str,
+    cwd: &str,
+    command: &str,
+    memory_percent: Option<u8>,
+) -> tokio::process::Command {
+    let limit = memory_percent
+        .filter(|&p| p > 0)
+        .map(|p| p.min(100).to_string())
+        .unwrap_or_default();
+    wsl_exec(
+        distro,
+        &[
+            "setsid",
+            "-w",
+            "bash",
+            "-c",
+            GROUP_WRAPPER,
+            "haruspex",
+            command,
+            cwd,
+            &limit,
+        ],
+    )
+}
+
+/// Takes the wrapper's group id off the front of a command's stderr, passing
+/// everything else through. Output that doesn't start with the mark (an
+/// error from `wsl.exe` itself) passes through whole.
+#[derive(Default)]
+pub struct PgidReader {
+    head: Vec<u8>,
+    done: bool,
+}
+
+impl PgidReader {
+    /// Feed the next chunk of stderr. Returns the group id when this chunk
+    /// completes the wrapper's line, and the bytes that are the command's own.
+    pub fn feed(&mut self, chunk: &[u8]) -> (Option<u32>, Vec<u8>) {
+        if self.done {
+            return (None, chunk.to_vec());
+        }
+        self.head.extend_from_slice(chunk);
+        let n = self.head.len().min(PGID_MARK.len());
+        if self.head[..n] != PGID_MARK[..n] {
+            self.done = true;
+            return (None, std::mem::take(&mut self.head));
+        }
+        let Some(nl) = self.head.iter().position(|&b| b == b'\n') else {
+            return (None, Vec::new());
+        };
+        self.done = true;
+        let pgid = std::str::from_utf8(&self.head[PGID_MARK.len()..nl])
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|&g| g > 1);
+        let rest = self.head.split_off(nl + 1);
+        self.head.clear();
+        (pgid, rest)
+    }
+
+    /// What is held back at the end of the stream (a mark never finished).
+    pub fn finish(&mut self) -> Vec<u8> {
+        self.done = true;
+        std::mem::take(&mut self.head)
+    }
+}
+
+/// A command running in a distro, as the host stops it: its process group
+/// once the wrapper reports it, and whether it has been stopped.
+///
+/// The `wsl.exe` relay is never killed. Terminating one while the distro
+/// boots, with another `wsl.exe` starting beside it, has left the WSL service
+/// failing every call (`Wsl/Service/E_UNEXPECTED`) until `wsl --shutdown`;
+/// the relay ends on its own once its Linux side has gone. So a command
+/// stopped before its group is known is marked, and whoever reads the group
+/// signals it on arrival (see [`GroupState::reported`]).
+#[derive(Debug, Default)]
+pub struct GroupState {
+    pgid: std::sync::atomic::AtomicU32,
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl GroupState {
+    /// The group, or 0 before the wrapper has reported it.
+    pub fn pgid(&self) -> u32 {
+        self.pgid.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The wrapper reported `pgid`. True when the command was stopped first:
+    /// the caller signals the group now.
+    pub fn reported(&self, pgid: u32) -> bool {
+        self.pgid.store(pgid, std::sync::atomic::Ordering::SeqCst);
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Stop the command: the group to signal now, or None when it hasn't
+    /// been reported yet (then [`Self::reported`] says so on arrival).
+    pub fn stop(&self) -> Option<u32> {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Some(self.pgid()).filter(|&g| g > 1)
+    }
+}
+
+/// Signals every group in `$@` (after the tick count `$1`): TERM, then up to
+/// `$1` tenths of a second for them to go, then KILL for what is left.
+/// A tick count of 0 is KILL straight away. Run by bash: dash's `kill` can't
+/// signal a group (`kill -- -<pgid>` is "Illegal number").
+const STOP_SCRIPT: &str = r#"n=$1; shift
+if [ "$n" -gt 0 ]; then
+  for g; do kill -TERM -- "-$g" 2>/dev/null; done
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    alive=
+    for g; do kill -0 -- "-$g" 2>/dev/null && alive=1; done
+    [ -z "$alive" ] && exit 0
+    sleep 0.1; i=$((i + 1))
+  done
+fi
+for g; do kill -KILL -- "-$g" 2>/dev/null; done
+exit 0"#;
+
+/// Stop process groups inside `distro`: TERM with `grace` to exit, then
+/// KILL; `Duration::ZERO` kills at once. One `wsl.exe` for all of them.
+pub async fn stop_groups(distro: &str, pgids: &[u32], grace: std::time::Duration) {
+    let pgids: Vec<String> = pgids
+        .iter()
+        .filter(|&&g| g > 1)
+        .map(u32::to_string)
+        .collect();
+    if pgids.is_empty() || !valid_distro(distro) {
+        return;
+    }
+    let ticks = (grace.as_millis() / 100).to_string();
+    let mut argv = vec!["bash", "-c", STOP_SCRIPT, "bash", ticks.as_str()];
+    argv.extend(pgids.iter().map(String::as_str));
+    if let Err(e) = wsl_exec(distro, &argv).output().await {
+        log::warn!("Couldn't stop processes in WSL {distro}: {e}");
+    }
+}
+
+/// Whether any process is left in the group `pgid` inside `distro`.
+#[cfg(all(test, windows))]
+pub async fn group_alive(distro: &str, pgid: u32) -> bool {
+    pgid > 1
+        && wsl_exec(
+            distro,
+            &[
+                "bash",
+                "-c",
+                r#"kill -0 -- "-$1""#,
+                "bash",
+                &pgid.to_string(),
+            ],
+        )
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
+}
+
+/// Kills, in `distro`, each group in `$@` (pairs of group id and marker)
+/// whose processes' command lines still carry the marker: a group left by a
+/// crash, not an unrelated one that took the id since. Run by bash, as
+/// [`STOP_SCRIPT`] is.
+const SWEEP_SCRIPT: &str = r#"while [ "$#" -ge 2 ]; do
+  g=$1; m=$2; shift 2
+  ps -eo pgid=,args= | awk -v g="$g" '$1 == g' | grep -qF -- "$m" && kill -KILL -- "-$g" 2>/dev/null
+done
+exit 0"#;
+
+/// The launch-time sweep for one distro: `groups` are (group id, marker).
+/// Blocking: call off the async runtime.
+pub fn sweep_groups(distro: &str, groups: &[(u32, String)]) {
+    if groups.is_empty() || !valid_distro(distro) {
+        return;
+    }
+    let mut cmd = std::process::Command::new("wsl.exe");
+    cmd.args(["-d", distro, "--exec", "bash", "-c", SWEEP_SCRIPT, "bash"]);
+    for (g, m) in groups {
+        cmd.arg(g.to_string()).arg(m);
+    }
+    cmd.env("WSL_UTF8", "1").stdin(std::process::Stdio::null());
+    crate::shell::platform::apply_no_window(&mut cmd);
+    if let Err(e) = cmd.output() {
+        log::warn!("Couldn't sweep processes in WSL {distro}: {e}");
+    }
+}
+
+// --- Files in a distro ------------------------------------------------------
+// Re-exported from `crate::wsl_path` at the top of this module.
+
+/// The installed WSL2 distros; empty off Windows or without WSL.
+pub fn distros() -> Vec<String> {
+    crate::shell::wsl_distros()
+}
+
+/// `name` as the distro list spells it (WSL matches names case-blind).
+fn listed_distro(name: &str) -> Result<String, String> {
+    if !valid_distro(name) {
+        return Err(format!("Not a WSL distro name: {name}"));
+    }
+    distros()
+        .into_iter()
+        .find(|d| d.eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("No WSL2 distro named {name}"))
+}
+
+/// The real path of the folder `path` inside `distro`. Accepts `~`.
+pub async fn realpath_in(distro: &str, path: &str) -> Result<String, String> {
+    let out = wsl_exec(distro, &["sh", "-c", REALPATH_SCRIPT, "sh", path])
+        .output()
+        .await
+        .map_err(|e| format!("Couldn't run wsl.exe: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            format!("Couldn't reach the {distro} distro")
+        } else {
+            err
+        });
+    }
+    let p = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !p.starts_with('/') {
+        return Err(format!("Unexpected answer from the {distro} distro: {p}"));
+    }
+    Ok(p)
+}
+
+/// Whether `path` is a folder inside `distro`. False when the distro can't
+/// be reached either: the session shows its folder as missing.
+pub async fn is_dir_in(distro: &str, path: &str) -> bool {
+    if !valid_distro(distro) || !path.starts_with('/') {
+        return false;
+    }
+    wsl_exec(distro, &["test", "-d", path])
+        .status()
+        .await
+        .is_ok_and(|s| s.success())
+}
+
+/// The canonical location of the folder the user picked: `distro` from the
+/// picker's dropdown (or `None`), `path` typed or browsed. On Windows a
+/// share path (`\\wsl.localhost\Ubuntu\…`) names its own distro, and a
+/// native folder is refused. Off Windows a distro is refused and the host
+/// path is left for the caller to canonicalize.
+pub async fn resolve_location(distro: Option<&str>, path: &str) -> Result<CodeLocation, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("Pick a folder".to_string());
+    }
+    if !cfg!(windows) {
+        if distro.is_some() {
+            return Err("WSL folders are only for Windows".to_string());
+        }
+        return Ok(CodeLocation {
+            wsl_distro: None,
+            root: path.to_string(),
+        });
+    }
+    let (distro, linux) = match parse_wsl_unc(path) {
+        Some((d, p)) => (d, p),
+        None if path.starts_with('/') || path.starts_with('~') => match distro {
+            Some(d) => (d.to_string(), path.to_string()),
+            None => return Err("Pick the WSL distro this folder is in".to_string()),
+        },
+        // A folder on this PC: kept as typed here, made canonical where it is
+        // stored (`db::code_sessions::stored_root`).
+        None if distro.is_none() => return native_location(path),
+        None => {
+            return Err(
+                "That's a Windows folder: pick This PC rather than a WSL distro".to_string(),
+            )
+        }
+    };
+    let distro = listed_distro(&distro)?;
+    let root = realpath_in(&distro, &linux).await?;
+    Ok(CodeLocation {
+        wsl_distro: Some(distro),
+        root,
+    })
+}
+
+/// A native Windows folder (phase 11, #396): a local drive path. A network
+/// share (`\\server\share`) is refused in v1.
+fn native_location(path: &str) -> Result<CodeLocation, String> {
+    let b = path.as_bytes();
+    let drive =
+        b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    if !drive {
+        return Err(NATIVE_WINDOWS_REFUSED.to_string());
+    }
+    Ok(CodeLocation {
+        wsl_distro: None,
+        root: path.to_string(),
+    })
+}
+
+/// Whether a session's folder is still there.
+pub async fn folder_exists(distro: Option<&str>, path: &str) -> bool {
+    match distro {
+        Some(d) => is_dir_in(d, path).await,
+        None => {
+            let path = path.to_string();
+            tokio::task::spawn_blocking(move || std::path::Path::new(&path).is_dir())
+                .await
+                .unwrap_or(false)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unc(p: &str) -> Option<(String, String)> {
+        parse_wsl_unc(p)
+    }
+
+    fn some(d: &str, p: &str) -> Option<(String, String)> {
+        Some((d.to_string(), p.to_string()))
+    }
+
+    #[test]
+    fn every_share_spelling_splits_into_distro_and_linux_path() {
+        let want = some("Ubuntu", "/home/tim/proj");
+        assert_eq!(unc(r"\\wsl.localhost\Ubuntu\home\tim\proj"), want);
+        assert_eq!(unc(r"\\wsl$\Ubuntu\home\tim\proj"), want);
+        assert_eq!(unc(r"\\?\UNC\wsl.localhost\Ubuntu\home\tim\proj"), want);
+        assert_eq!(unc(r"\\WSL.LOCALHOST\Ubuntu\home\tim\proj\"), want);
+        assert_eq!(unc("//wsl.localhost/Ubuntu/home/tim/proj"), want);
+        assert_eq!(unc(r"\\wsl$\Ubuntu-24.04"), some("Ubuntu-24.04", "/"));
+        assert_eq!(unc(r"\\wsl$\Ubuntu\"), some("Ubuntu", "/"));
+    }
+
+    #[test]
+    fn other_paths_are_not_shares() {
+        assert_eq!(unc(r"C:\Users\tim"), None);
+        assert_eq!(unc(r"\\?\C:\Users\tim"), None);
+        assert_eq!(unc(r"\\server\share\x"), None);
+        assert_eq!(unc(r"\\?\UNC\server\share"), None);
+        assert_eq!(unc("/home/tim"), None);
+        assert_eq!(unc(r"\\wsl$"), None);
+        assert_eq!(unc(r"\\wsl$\..\x"), None);
+        assert_eq!(unc(r"\\wsl$\-d\x"), None);
+    }
+
+    fn read_all(chunks: &[&[u8]]) -> (Option<u32>, Vec<u8>) {
+        let mut r = PgidReader::default();
+        let mut pgid = None;
+        let mut out = Vec::new();
+        for c in chunks {
+            let (g, rest) = r.feed(c);
+            pgid = pgid.or(g);
+            out.extend(rest);
+        }
+        out.extend(r.finish());
+        (pgid, out)
+    }
+
+    #[test]
+    fn the_group_id_comes_off_the_front_of_stderr() {
+        let all: &[u8] = b"\x1eharuspex-pgid 432\nerr\n";
+        assert_eq!(read_all(&[all]), (Some(432), b"err\n".to_vec()));
+        // Split anywhere, even inside the mark.
+        for i in 1..all.len() {
+            assert_eq!(
+                read_all(&[&all[..i], &all[i..]]),
+                (Some(432), b"err\n".to_vec()),
+                "split at {i}"
+            );
+        }
+        // wsl.exe's own error: passed through whole.
+        assert_eq!(
+            read_all(&[b"There is no distribution", b" with that name.\n"]),
+            (None, b"There is no distribution with that name.\n".to_vec())
+        );
+        // A mark cut off by the end of the stream is given back.
+        assert_eq!(
+            read_all(&[b"\x1eharuspex-pg"]),
+            (None, b"\x1eharuspex-pg".to_vec())
+        );
+        // Group 0 or 1 would signal everything: never reported.
+        assert_eq!(read_all(&[b"\x1eharuspex-pgid 1\n"]).0, None);
+        assert_eq!(read_all(&[b"", b"x"]), (None, b"x".to_vec()));
+    }
+
+    #[test]
+    fn a_path_leaving_the_root_is_refused_before_any_file_is_touched() {
+        let r = |rel: &str| resolve_in_share("Ubuntu", "/home/tim/proj", rel);
+        for rel in [
+            "../x",
+            "src/../../x",
+            r"src\..\..\x",
+            "/home/tim/other/x",
+            "/home/tim/projects/x",
+            "/etc/passwd",
+            r"C:\Users\tim\x",
+            "c:/x",
+            r"\\server\share\x",
+            r"\\wsl.localhost\Debian\home\tim\proj\x",
+            r"\\wsl$\Ubuntu\etc\passwd",
+        ] {
+            assert_eq!(r(rel), Err(ESCAPES.to_string()), "{rel}");
+        }
+    }
+
+    #[test]
+    fn share_paths_and_display_paths_map_both_ways() {
+        assert_eq!(
+            share_path("Ubuntu", "/home/tim/a b"),
+            std::path::PathBuf::from(r"\\wsl.localhost\Ubuntu\home\tim\a b")
+        );
+        assert_eq!(tidy_linux("/home//tim/./proj/"), "/home/tim/proj");
+        let root = std::path::Path::new(r"\\wsl.localhost\Ubuntu\home\tim\proj");
+        let d = |p: &str| share_display(root, std::path::Path::new(p));
+        assert_eq!(
+            d(r"\\wsl.localhost\Ubuntu\home\tim\proj\src\a.ts").as_deref(),
+            Some("src/a.ts")
+        );
+        assert_eq!(
+            d(r"\\wsl.localhost\Ubuntu\home\tim\proj").as_deref(),
+            Some(".")
+        );
+        assert_eq!(d(r"\\wsl.localhost\Ubuntu\home\tim\projx"), None);
+        assert_eq!(d(r"\\wsl.localhost\Debian\home\tim\proj\a"), None);
+        assert!(linux_within("/a/b", "/a"));
+        assert!(linux_within("/a", "/a/"));
+        assert!(!linux_within("/ab", "/a"));
+        assert!(linux_within("/anything", "/"));
+    }
+
+    #[test]
+    fn a_stop_before_the_group_is_known_is_carried_out_when_it_arrives() {
+        // Stopped first: nothing to signal yet; the report says to.
+        let early = GroupState::default();
+        assert_eq!(early.stop(), None);
+        assert!(early.reported(42));
+        // Reported first: the stop signals it; the report didn't have to.
+        let late = GroupState::default();
+        assert!(!late.reported(42));
+        assert_eq!(late.pgid(), 42);
+        assert_eq!(late.stop(), Some(42));
+    }
+
+    #[test]
+    fn distro_names_are_checked() {
+        assert!(valid_distro("Ubuntu-24.04"));
+        assert!(valid_distro("my_distro"));
+        assert!(!valid_distro(""));
+        assert!(!valid_distro("-d"));
+        assert!(!valid_distro(".."));
+        assert!(!valid_distro("a b"));
+        assert!(!valid_distro("a\\b"));
+        assert!(!valid_distro("a;b"));
+    }
+
+    #[cfg(not(windows))]
+    #[tokio::test]
+    async fn off_windows_a_distro_is_refused_and_a_host_path_passes_through() {
+        assert!(resolve_location(Some("Ubuntu"), "/tmp").await.is_err());
+        assert_eq!(
+            resolve_location(None, " /tmp ").await.unwrap(),
+            CodeLocation {
+                wsl_distro: None,
+                root: "/tmp".to_string()
+            }
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_folder_on_this_pc_is_taken_and_a_network_one_refused() {
+        let loc = resolve_location(None, r"C:\temp").await.unwrap();
+        assert_eq!(loc.wsl_distro, None);
+        assert_eq!(loc.root, r"C:\temp");
+        assert!(resolve_location(None, r"\\server\share\proj")
+            .await
+            .is_err());
+        assert!(resolve_location(None, "proj").await.is_err());
+        // A Windows folder isn't in a distro, and a Linux path needs one.
+        let err = resolve_location(Some("Ubuntu"), r"C:\temp")
+            .await
+            .unwrap_err();
+        assert!(err.contains("This PC"), "{err}");
+        assert!(resolve_location(None, "/home/x").await.is_err());
+    }
+
+    /// Needs a WSL2 distro: run on the Windows box with `--ignored`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore]
+    async fn wsl_spellings_of_one_folder_resolve_alike() {
+        let distro = distros().into_iter().next().expect("a WSL2 distro");
+        let home = resolve_location(Some(&distro), "~").await.unwrap();
+        assert_eq!(home.wsl_distro.as_deref(), Some(distro.as_str()));
+        assert!(home.root.starts_with('/'), "{home:?}");
+        let share = format!(
+            r"\\wsl$\{}{}\.",
+            distro.to_lowercase(),
+            home.root.replace('/', "\\")
+        );
+        assert_eq!(resolve_location(None, &share).await.unwrap(), home);
+        assert!(folder_exists(Some(&distro), &home.root).await);
+        assert!(!folder_exists(Some(&distro), "/no/such/folder").await);
+        let err = resolve_location(Some(&distro), "/no/such/folder")
+            .await
+            .unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+    }
+}
