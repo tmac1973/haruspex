@@ -254,13 +254,59 @@ fn is_read_only_owner_rpc(cmd: &str) -> bool {
     )
 }
 
+/// The largest arguments an owner may send: a message's pictures travel in
+/// them as data URLs (up to 8, each downscaled to 1024 px by the input box).
+pub const MAX_OWNER_RPC_BYTES: usize = 32 * 1_048_576;
+
+/// The largest arguments a guest may send: text only.
+pub const MAX_GUEST_RPC_BYTES: usize = 64 * 1024;
+
+/// Read the request's JSON arguments, at most `limit` bytes of them, as the
+/// `Json` extractor would: 415 without a JSON content type, 413 past the
+/// limit, 400 when it doesn't parse.
+async fn read_args(
+    headers: &HeaderMap,
+    body: axum::body::Body,
+    limit: usize,
+) -> Result<Value, (StatusCode, String)> {
+    let is_json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .is_some_and(|m| m == "application/json" || m.ends_with("+json"));
+    if !is_json {
+        return Err((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Expected request with `Content-Type: application/json`".into(),
+        ));
+    }
+    let bytes = axum::body::to_bytes(body, limit).await.map_err(|_| {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("The request is larger than {limit} bytes."),
+        )
+    })?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| (StatusCode::BAD_REQUEST, format!("Invalid JSON: {e}")))
+}
+
 /// Dispatch `POST /api/v1/rpc/{cmd}` with strict Owner/Guest RBAC enforcement.
+///
+/// The caller is authenticated before the body is read, so only an owner's
+/// request may be large ([`MAX_OWNER_RPC_BYTES`]); the server's own body
+/// limit doesn't apply here.
 pub async fn handle_rpc(
     State(state): State<HttpApiState>,
     peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
     headers: HeaderMap,
     Path(cmd): Path<String>,
-    Json(args): Json<Value>,
+    body: axum::body::Body,
 ) -> impl IntoResponse {
     let role = match state
         .auth
@@ -268,6 +314,14 @@ pub async fn handle_rpc(
     {
         Ok(r) => r,
         Err(c) => return (c, Json(json!({ "error": "Unauthorized" }))).into_response(),
+    };
+    let limit = match role {
+        Role::Owner { .. } => MAX_OWNER_RPC_BYTES,
+        Role::Guest { .. } => MAX_GUEST_RPC_BYTES,
+    };
+    let args = match read_args(&headers, body, limit).await {
+        Ok(v) => v,
+        Err((code, error)) => return (code, Json(json!({ "error": error }))).into_response(),
     };
 
     match cmd.as_str() {
