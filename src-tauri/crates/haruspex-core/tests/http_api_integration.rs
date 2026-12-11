@@ -241,7 +241,9 @@ async fn spawn_api_node_from(
         .with_host_rpc(Arc::new(StubHostRpc))
         .with_speech(Arc::new(StubSpeech))
         .with_spa_dir(spa_dir);
-    let mut router = build_router(state);
+    // The owner server's own limit for every other route, as it wraps the
+    // router (`haruspex-services` `owner::server`).
+    let mut router = build_router(state).layer(axum::extract::DefaultBodyLimit::max(64 * 1024));
     if let Some(ip) = peer {
         router = router.layer(axum::Extension(haruspex_core::http_api::PeerIp(ip)));
     }
@@ -1334,4 +1336,62 @@ async fn a_browsers_notebook_search_finds_by_meaning_when_it_asks() {
     let on: Value = search(true).await.unwrap().json().await.unwrap();
     assert_eq!(on[0]["notebook_title"], "Room notes", "{on}");
     assert_eq!(on[0]["card_title"], "Speakers", "{on}");
+}
+
+#[tokio::test]
+async fn an_owner_sends_pictures_larger_than_the_servers_body_limit() {
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, _core, _auth) = spawn_api_node(&llm_url).await;
+    let client = reqwest::Client::new();
+    let send = |token: Option<&'static str>, body: Value| {
+        let mut req = client
+            .post(format!("{api_url}/api/v1/rpc/chat_send_turn"))
+            .header("X-Haruspex", "1")
+            .json(&body);
+        if let Some(t) = token {
+            req = req.bearer_auth(t);
+        }
+        req.send()
+    };
+    // A photo as the input box attaches it: a data URL far past 64 KB.
+    let picture = format!("data:image/jpeg;base64,{}", "A".repeat(1_048_576));
+    let owner = send(
+        Some("owner-tok-123"),
+        json!({ "req": {
+            "conversationId": "owner-conv",
+            "content": "What is in this picture?",
+            "images": [picture]
+        } }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(owner.status(), StatusCode::OK);
+
+    // Nobody else gets a large body read: a guest is held to text...
+    let guest = send(
+        Some("guest-tok-456"),
+        json!({ "conversationId": "guest-conv", "content": "x".repeat(100 * 1024) }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(guest.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    // ...and a caller with no token is refused before the body is read.
+    let stranger = send(
+        None,
+        json!({ "conversationId": "owner-conv", "content": "x".repeat(1_048_576) }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(stranger.status(), StatusCode::UNAUTHORIZED);
+
+    // Arguments that aren't JSON are still refused as the extractor did.
+    let not_json = client
+        .post(format!("{api_url}/api/v1/rpc/home_snapshot"))
+        .header("X-Haruspex", "1")
+        .bearer_auth("owner-tok-123")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_json.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
 }
