@@ -657,6 +657,7 @@ mod tests {
         let ctx = ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
+            user_audio: Vec::new(),
             session_id: "s1".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,
@@ -794,6 +795,7 @@ mod tests {
             let ctx = ToolExecContext {
                 descriptor: None,
                 user_images: Vec::new(),
+                user_audio: Vec::new(),
                 session_id: "s1".into(),
                 turn_id: "t1".into(),
                 profile,

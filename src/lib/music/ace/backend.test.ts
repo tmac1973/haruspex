@@ -226,6 +226,21 @@ describe('ace-server music backend', () => {
 		expect(result).toMatchObject({ durationSec: 50, seed: 42 });
 	});
 
+	it('sends a style reference with synthesis, after composing', async () => {
+		use(songRoutes());
+		await aceMusicBackend.generate({
+			...request,
+			reference: { name: 'voice.wav', bytes: [1, 2] }
+		});
+		expect(sent('POST', '/lm')).toMatchObject({ caption: 'lo-fi, rain' });
+		const args = invokeArgs<{ call: HttpCall; files: Array<{ field: string }> }>(
+			vi.mocked(invoke),
+			'ace_upload'
+		);
+		expect(args.call).toMatchObject({ method: 'POST', path: '/synth' });
+		expect(args.files.map((f) => f.field)).toEqual(['ref_audio']);
+	});
+
 	it('runs every task on a base model, and no instrument tasks on SFT or turbo', async () => {
 		// The recorded server loaded XL SFT.
 		expect(await aceMusicBackend.tasks()).toEqual(['text2music', 'cover', 'repaint']);

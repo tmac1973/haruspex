@@ -40,6 +40,7 @@ pub mod job_media;
 pub mod job_video;
 pub mod music;
 pub mod music_ace;
+pub mod music_source;
 pub mod speech;
 pub mod video;
 pub mod video_args;

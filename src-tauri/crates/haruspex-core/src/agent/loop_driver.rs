@@ -237,6 +237,7 @@ pub async fn run_agent_loop(
     let asked = messages.iter().rev().find(|m| m.role == "user");
     let user_prompt = asked.map(|m| m.text()).unwrap_or_default();
     let user_images = asked.map(|m| m.content.image_urls()).unwrap_or_default();
+    let user_audio = crate::agent::types::latest_user_audio(&messages);
 
     let mut nudges = NudgeState::new();
     let mut stuckness = StucknessState::new();
@@ -256,6 +257,7 @@ pub async fn run_agent_loop(
     let exec_ctx = ToolExecContext {
         descriptor: Some(config.descriptor.clone()),
         user_images,
+        user_audio,
         session_id: config.session_id.clone(),
         turn_id: config.turn_id.clone(),
         profile: config.profile,

@@ -18,6 +18,7 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
     ToolExecContext {
         descriptor: None,
         user_images: Vec::new(),
+        user_audio: Vec::new(),
         session_id: session.into(),
         turn_id: "t1".into(),
         profile,

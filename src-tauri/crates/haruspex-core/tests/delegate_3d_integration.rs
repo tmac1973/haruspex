@@ -218,6 +218,7 @@ fn ctx(s: &Setup, window: Option<Arc<FakeWindow>>) -> ToolExecContext {
         external: window.map(|w| w as Arc<dyn ExternalToolDelegate>),
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
+        user_audio: Vec::new(),
         descriptor: None,
     }
 }

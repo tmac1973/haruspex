@@ -74,6 +74,10 @@ pub struct ToolExecContext {
     /// the message carries them (data URLs): what an image tool's
     /// "attached" names (`ToolContext.userImages`).
     pub user_images: Vec<String>,
+    /// The audio-cache hashes of the files attached to the newest user
+    /// message that has any: what a music tool's "attached" names
+    /// (`ToolContext.userAudio`).
+    pub user_audio: Vec<String>,
     /// The model the turn runs on, for a tool that starts a sub-agent on the
     /// same one (`delegate`). None outside a model turn.
     pub descriptor: Option<crate::inference::BackendDescriptor>,

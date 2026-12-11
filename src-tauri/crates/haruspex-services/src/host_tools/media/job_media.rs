@@ -108,13 +108,19 @@ impl AppJobSound {
 async fn measured(db: &Database, dir: &std::path::Path, hash: &str) -> Option<f64> {
     let path = crate::audio_cache::store::cached_path(db, dir, hash).ok()?;
     let bytes = std::fs::read(&path).ok()?;
+    measured_file(db, &path, &bytes).await
+}
+
+/// How long the song at `path`, whose bytes are `bytes`, is: a WAV's header,
+/// else ffprobe; `None` when neither can tell.
+pub async fn measured_file(db: &Database, path: &std::path::Path, bytes: &[u8]) -> Option<f64> {
     if bytes.starts_with(b"RIFF") {
-        let secs = crate::speech_server::wav_seconds(&bytes);
+        let secs = crate::speech_server::wav_seconds(bytes);
         return (secs > 0.0).then_some(secs);
     }
     let found = crate::video::binaries::resolve(&video_overrides(db)).await;
     let ffprobe = found.require(crate::video::binaries::Tool::Ffprobe).ok()?;
-    crate::video::probe::probe_file(ffprobe, &path, "song".into())
+    crate::video::probe::probe_file(ffprobe, path, "song".into())
         .await
         .ok()
         .map(|clip| clip.duration_secs)

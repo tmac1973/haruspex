@@ -495,7 +495,7 @@ pub struct Rendered {
 async fn compose_and_render(
     server: &AceServer,
     lm: Value,
-    format: &str,
+    (format, parts): (&str, Vec<FilePart>),
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<Rendered, String> {
@@ -509,7 +509,7 @@ async fn compose_and_render(
         read_composed(&composed).ok_or_else(|| "ace-server composed nothing.".to_string())?;
     let facts = composed_facts(&composed);
     let body = synth_body(composed, format, &server.model);
-    let synth = submit(server, SYNTH, body, Vec::new(), cancel).await?;
+    let synth = submit(server, SYNTH, body, parts, cancel).await?;
     follow(server, &synth, Phase::Synthesizing, cancel, every).await?;
     Ok(Rendered {
         id: synth,
@@ -531,7 +531,14 @@ pub async fn make_song(
     } else {
         "mp3"
     };
-    compose_and_render(server, lm_body(args, seed), format, cancel, every).await
+    // The reference goes with synthesis, as the window's `uploadsOf` says
+    // both servers read it; composing only writes the request.
+    let parts = args
+        .reference
+        .iter()
+        .map(|song| song.part("ref_audio"))
+        .collect();
+    compose_and_render(server, lm_body(args, seed), (format, parts), cancel, every).await
 }
 
 /// Keep a finished song in the audio cache at `dir`, for the chat or Code
@@ -600,6 +607,7 @@ pub async fn make_job_song(
         }
         None => {
             let args = MusicArgs {
+                reference: None,
                 title: req.title.clone(),
                 caption: req.caption.clone(),
                 lyrics: req.lyrics.clone().filter(|l| !l.trim().is_empty()),
@@ -621,7 +629,7 @@ pub async fn make_job_song(
             let mut lm = lm_body(&args, req.seed);
             // A job's length may be a fraction of a second.
             lm["duration"] = json!(req.duration_sec);
-            compose_and_render(server, lm, &req.format, cancel, every).await?
+            compose_and_render(server, lm, (&req.format, Vec::new()), cancel, every).await?
         }
     };
     let mime = if req.format == "wav" {
@@ -985,6 +993,33 @@ mod tests {
         assert_eq!(made.model, "acestep-v15-xl-sft-Q8_0.gguf");
         let posted = fake.posted.lock().unwrap().clone();
         assert_eq!(posted[1].1["synth_model"], "acestep-v15-xl-sft-Q8_0.gguf");
+    }
+
+    #[tokio::test]
+    async fn a_style_reference_goes_to_synthesis_as_its_ref_audio_part() {
+        let fake = Fake::default();
+        let ace = server(&serve(fake.clone()).await, "");
+        let mut with_reference = args(json!({}));
+        with_reference.reference = Some(super::super::music_source::Song {
+            name: "voice.flac".into(),
+            bytes: b"fLaC-the-voice".to_vec(),
+            seconds: 20.0,
+        });
+        make_song(&ace, &with_reference, 7, &CancellationToken::new(), FAST)
+            .await
+            .unwrap();
+        assert_eq!(paths(&fake), ["/lm", "/synth"]);
+        let posted = fake.posted.lock().unwrap().clone();
+        // Composing is plain JSON; the song goes with synthesis.
+        assert_eq!(posted[0].1["caption"], "lo-fi, piano");
+        let sent = posted[1].1.as_str().unwrap();
+        assert!(
+            sent.contains("name=\"ref_audio\"; filename=\"voice.flac\""),
+            "{sent}"
+        );
+        assert!(sent.contains("fLaC-the-voice"), "{sent}");
+        assert!(sent.contains("name=\"request\""), "{sent}");
+        assert!(sent.contains("\"audio_codes\""), "{sent}");
     }
 
     #[tokio::test]

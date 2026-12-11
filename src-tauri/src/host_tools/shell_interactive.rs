@@ -421,6 +421,7 @@ mod tests {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
+            user_audio: Vec::new(),
             session_id: "s".into(),
             turn_id: "t".into(),
             profile: ToolModeProfile::Shell,

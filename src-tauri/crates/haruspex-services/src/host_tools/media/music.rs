@@ -7,9 +7,9 @@
 //! the job, which ace-server honours mid-song.
 //!
 //! The rules, limits and answers are the window tool's
-//! (`src/lib/agent/tools/music-gen.ts`, `src/lib/music/toolchest/`). Two
-//! things it does are left to the window: a `style_reference` song, which is
-//! an upload from the conversation, and running in the background.
+//! (`src/lib/agent/tools/music-gen.ts`, `src/lib/music/toolchest/`). A
+//! `style_reference` song (`music_source.rs`) goes with the job as its
+//! `ref_audio` part, the window's upload.
 
 use std::time::Duration;
 
@@ -97,6 +97,9 @@ pub struct MusicArgs {
     pub path: String,
     pub overwrite: bool,
     pub notes: Vec<String>,
+    /// The song whose sound to borrow (`style_reference`), sent as the
+    /// `ref_audio` part. `parse_args` leaves it out: `run` reads it.
+    pub reference: Option<super::music_source::Song>,
 }
 
 /// A title from the caption: its first five words, each capitalised.
@@ -171,12 +174,6 @@ pub fn parse_args(args: &Value, default_sec: i64) -> Result<MusicArgs, String> {
     if caption.is_empty() {
         return Err("generate_music needs a \"caption\".".into());
     }
-    if !trimmed(args.get("style_reference")).is_empty() {
-        return Err(
-            "A style_reference needs the Haruspex window open on this computer; make the song without one, or ask the user to open it."
-                .into(),
-        );
-    }
     let mut notes = Vec::new();
     let lyrics = trimmed(args.get("lyrics"));
     let instrumental =
@@ -238,6 +235,7 @@ pub fn parse_args(args: &Value, default_sec: i64) -> Result<MusicArgs, String> {
         path: path.to_string(),
         overwrite: args.get("overwrite").and_then(Value::as_bool) == Some(true),
         notes,
+        reference: None,
     })
 }
 
@@ -570,14 +568,15 @@ pub async fn make_song(
     every: Duration,
 ) -> Result<(Job, String), String> {
     let model = ready_instance(server, chosen_model).await?;
-    let created = call(
-        server,
-        "POST",
-        JOBS_ROUTE,
-        Some(job_body(args, seed, &model)),
-    )
-    .await
-    .map_err(CallError::message)?;
+    let body = job_body(args, seed, &model);
+    let created = match &args.reference {
+        Some(reference) => {
+            upload_job(server, body, vec![reference.part("ref_audio")], cancel).await?
+        }
+        None => call(server, "POST", JOBS_ROUTE, Some(body))
+            .await
+            .map_err(CallError::message)?,
+    };
     let created = read_job(&created).ok_or_else(|| "llama-toolchest made no job.".to_string())?;
     let job = follow_job(server, created, cancel, every).await?;
     match job.status.as_str() {
@@ -634,7 +633,6 @@ pub async fn make_job_song(
 ) -> Result<(String, Option<f64>), String> {
     let model = ready_instance(server, chosen_model).await?;
     let body = song_body(req, &model);
-    let call_of = || server.request("POST", JOBS_ROUTE, Some(body.clone()));
     let created = match &req.repaint {
         Some(repaint) => {
             let bytes = crate::audio_cache::store::read_bytes(db, audio_dir, &repaint.source_hash)
@@ -644,24 +642,9 @@ pub async fn make_job_song(
                 filename: repaint.source_name.clone(),
                 bytes,
             }];
-            let mut call = call_of();
-            let id = uuid::Uuid::new_v4().to_string();
-            call.id = Some(id.clone());
-            let send = crate::comfy::upload_json(
-                call,
-                crate::toolchest::TOOLCHEST,
-                parts,
-                crate::comfy::FormShape::RequestPart,
-            );
-            tokio::select! {
-                _ = cancel.cancelled() => {
-                    crate::comfy::comfy_cancel(id);
-                    return Err("Cancelled.".into());
-                }
-                sent = send => sent.map_err(|e| call_error(e, JOBS_ROUTE).message())?,
-            }
+            upload_job(server, body, parts, cancel).await?
         }
-        None => crate::toolchest::toolchest_json(call_of())
+        None => crate::toolchest::toolchest_json(server.request("POST", JOBS_ROUTE, Some(body)))
             .await
             .map_err(|e| call_error(e, JOBS_ROUTE).message())?,
     };
@@ -699,6 +682,33 @@ pub async fn make_job_song(
     .await?;
     remove_job(server, &job.id);
     Ok((stored.hash, job.duration))
+}
+
+/// Queue a job whose songs go with it (`toolchestUpload`): the request as
+/// the form's `request` part, each song a file part. Stopping the turn
+/// stops the upload.
+async fn upload_job(
+    server: &Server,
+    body: Value,
+    parts: Vec<crate::comfy::FilePart>,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    let mut call = server.request("POST", JOBS_ROUTE, Some(body));
+    let id = uuid::Uuid::new_v4().to_string();
+    call.id = Some(id.clone());
+    let send = crate::comfy::upload_json(
+        call,
+        crate::toolchest::TOOLCHEST,
+        parts,
+        crate::comfy::FormShape::RequestPart,
+    );
+    tokio::select! {
+        _ = cancel.cancelled() => {
+            crate::comfy::comfy_cancel(id);
+            Err("Cancelled.".into())
+        }
+        sent = send => sent.map_err(|e| call_error(e, JOBS_ROUTE).message()),
+    }
 }
 
 /// "llama-toolchest at compute2:3000", or just the name when the host says it.
@@ -844,10 +854,24 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         .as_ref()
         .and_then(Value::as_i64)
         .unwrap_or(DEFAULT_SECONDS);
-    let parsed = match parse_args(args, default_sec) {
+    let mut parsed = match parse_args(args, default_sec) {
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
+    let reference = trimmed(args.get("style_reference"));
+    if !reference.is_empty() {
+        let read = match media.host.audio_dir() {
+            Ok(dir) => {
+                let what = "style_reference";
+                super::music_source::resolve_song(reference, what, ctx, &media.db, &dir).await
+            }
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(song) => parsed.reference = Some(song),
+            Err(e) => return failed(e),
+        }
+    }
     let target: Option<SaveTarget> = if parsed.path.is_empty() {
         None
     } else {
@@ -1222,7 +1246,11 @@ mod tests {
             wrong(json!({ "time_signature": "5/4" })),
             "time_signature must be 2/4, 3/4, 4/4 or 6/8."
         );
-        assert!(wrong(json!({ "style_reference": "attached" })).contains("Haruspex window"));
+        // A reference is read by `run`, not here.
+        assert_eq!(
+            args(json!({ "style_reference": "attached" })).reference,
+            None
+        );
     }
 
     #[test]
@@ -1739,6 +1767,39 @@ mod tests {
         assert_eq!(posted[0]["model"], "ace-step");
         assert_eq!(posted[0]["seed"], 7);
         // Every call carried the key.
+        assert!(fake
+            .keys
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|key| key == "Bearer sk-toolchest-secret"));
+    }
+
+    #[tokio::test]
+    async fn a_style_reference_goes_with_the_job_as_its_ref_audio_part() {
+        let fake = Fake::default();
+        *fake.polls.lock().unwrap() = vec![done()];
+        let server = serve(fake.clone()).await;
+        let mut with_reference = args(json!({ "style_reference": "attached" }));
+        with_reference.reference = Some(super::super::music_source::Song {
+            name: "voice.wav".into(),
+            bytes: b"RIFF-the-voice".to_vec(),
+            seconds: 12.0,
+        });
+        let cancel = CancellationToken::new();
+        let (job, _) = make_song(&server, "ace-step", &with_reference, 7, &cancel, FAST)
+            .await
+            .unwrap();
+        assert_eq!(job.audio_url.as_deref(), Some("/v1/music/jobs/j1/audio"));
+        let form = fake.posted.lock().unwrap()[0].as_str().unwrap().to_string();
+        assert!(
+            form.contains("name=\"ref_audio\"; filename=\"voice.wav\""),
+            "{form}"
+        );
+        assert!(form.contains("RIFF-the-voice"));
+        assert!(form.contains("name=\"request\""));
+        assert!(form.contains("\"caption\":\"warm lo-fi, slow tempo\""));
+        // The key went with the upload too.
         assert!(fake
             .keys
             .lock()
