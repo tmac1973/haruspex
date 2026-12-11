@@ -161,7 +161,8 @@ describe('ttsControl in a browser', () => {
 		FakeAudio.made = [];
 		sent = [];
 		vi.stubGlobal('Audio', FakeAudio);
-		vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
+		// Only the two calls jsdom lacks: Response and Blob need the real URL.
+		Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
 		vi.stubGlobal(
 			'fetch',
 			vi.fn(async (url: string, init: RequestInit) => {
@@ -172,7 +173,7 @@ describe('ttsControl in a browser', () => {
 						status: 503
 					});
 				}
-				return new Response(new Blob(['RIFF']), { status: 200 });
+				return new Response('RIFF', { status: 200 });
 			})
 		);
 	});
