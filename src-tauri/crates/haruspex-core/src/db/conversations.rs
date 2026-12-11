@@ -98,8 +98,8 @@ impl Database {
         let now = chrono_now();
         conn.execute(
             "INSERT OR IGNORE INTO conversations
-             (id, title, created_at, updated_at, notebook_id, memory_enabled)
-             VALUES (?1, ?2, ?3, ?3, ?4, 0)",
+             (id, title, created_at, updated_at, notebook_id, memory_enabled, working_dir)
+             VALUES (?1, ?2, ?3, ?3, ?4, 0, '')",
             params![id, format!("Notebook: {title}"), now, notebook_id],
         )
         .map_err(|e| format!("Insert failed: {}", e))?;
@@ -113,9 +113,12 @@ impl Database {
         // its own id, so the same id legitimately recurs after a restart and
         // "create it if it isn't there" is the honest operation. Local chat
         // mints a fresh UUID per conversation and is unaffected.
+        // It starts with no folder (`''`), not NULL: NULL marks a chat saved
+        // before each had its own, which `adopt_conversation_working_dir`
+        // would hand the window's old shared folder.
         conn.execute(
-            "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, working_dir) \
+             VALUES (?1, ?2, ?3, ?4, '')",
             params![id, title, now, now],
         )
         .map_err(|e| format!("Insert failed: {}", e))?;

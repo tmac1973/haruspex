@@ -694,6 +694,34 @@ describe('working folder per chat', () => {
 		expect(chat.getWorkingDir()).toBe('/elsewhere');
 	});
 
+	it("leaves the window's old shared folder to the window", async () => {
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		__setTransportRuntimeForTest('browser');
+		const asked: string[] = [];
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string) => {
+				const cmd = url.split('/').pop() ?? '';
+				asked.push(cmd);
+				const body =
+					cmd === 'db_list_conversations'
+						? [{ id: 'old', title: 'Old', created_at: 1, updated_at: 1, working_dir: null }]
+						: null;
+				return new Response(JSON.stringify(body), { status: 200 });
+			})
+		);
+		try {
+			const chat = await import('#lib/stores/chat.svelte.ts');
+			await chat.initChatStore();
+			expect(asked).toContain('db_list_conversations');
+			expect(asked).not.toContain('conversation_adopt_working_dir');
+			expect(chat.getWorkingDirFor('old')).toBeNull();
+		} finally {
+			__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('gives a folder picked with no chat open to the next new chat only', async () => {
 		const { chat } = await initWith([]);
 		chat.setDefaultWorkingDir('/projects');

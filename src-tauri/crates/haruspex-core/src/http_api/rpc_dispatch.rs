@@ -661,7 +661,8 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
-        "db_set_conversation_unread" => {
+        // The window's names (`src/lib/stores/db.ts`) and the API's.
+        "db_set_conversation_unread" | "conversation_set_unread" => {
             if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
@@ -679,7 +680,7 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
-        "db_set_conversation_working_dir" => {
+        "db_set_conversation_working_dir" | "conversation_set_working_dir" => {
             if let Err(resp) = require_owner_drive(&role) {
                 return resp;
             }
