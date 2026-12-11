@@ -26,6 +26,30 @@ pub use integration::CapturedRegion;
 use session::Session;
 pub use session::{ExitEvent, OutputEvent, SessionId, ShellEvent, ShellIo};
 
+/// A terminal's output and exit as core events (`shellOutput`, `shellExit`),
+/// which a browser follows over `/api/v1/events`: the sink a binary with no
+/// window hands its terminals. Output is always heard, since a browser that
+/// comes back picks the session up again.
+pub fn core_io(events: haruspex_core::events::EventBus, resource_dir: Option<PathBuf>) -> ShellIo {
+    use haruspex_core::events::CoreEvent;
+    ShellIo {
+        sink: std::sync::Arc::new(move |event| {
+            let core_event = match event {
+                ShellEvent::Output(evt) => CoreEvent::ShellOutput {
+                    session_id: evt.session_id.to_string(),
+                    base64: evt.base64,
+                },
+                ShellEvent::Exit(evt) => CoreEvent::ShellExit {
+                    session_id: evt.session_id.to_string(),
+                },
+            };
+            events.publish(core_event);
+            true
+        }),
+        resource_dir,
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct ShellManager {
     pub sessions: std::sync::Arc<Mutex<HashMap<SessionId, Session>>>,
@@ -262,6 +286,30 @@ pub struct ShellContextResponse {
 #[cfg(test)]
 mod tests {
     use super::wsl_cwd;
+
+    #[test]
+    fn a_terminal_with_no_window_reports_through_core_events() {
+        use super::{core_io, ExitEvent, OutputEvent, ShellEvent};
+        use haruspex_core::events::{CoreEvent, EventBus};
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let io = core_io(bus.clone(), None);
+        assert!((io.sink)(ShellEvent::Output(OutputEvent {
+            session_id: 7,
+            base64: "aGk=".into(),
+        })));
+        assert!((io.sink)(ShellEvent::Exit(ExitEvent { session_id: 7 })));
+        match rx.try_recv().map(|e| e.event) {
+            Some(CoreEvent::ShellOutput { session_id, base64 }) => {
+                assert_eq!((session_id.as_str(), base64.as_str()), ("7", "aGk="));
+            }
+            other => panic!("expected the output, got {other:?}"),
+        }
+        assert!(matches!(
+            rx.try_recv().map(|e| e.event),
+            Some(CoreEvent::ShellExit { session_id }) if session_id == "7"
+        ));
+    }
 
     #[test]
     fn only_a_wsl_tab_starts_in_a_linux_folder() {

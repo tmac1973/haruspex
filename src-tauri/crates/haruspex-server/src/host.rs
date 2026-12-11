@@ -72,6 +72,19 @@ pub struct Server {
 }
 
 impl Server {
+    /// The Shell tab's live terminals for a browser, and the interactive
+    /// shell tools' PTYs, on the server's terminals. Their output goes out as
+    /// core events.
+    pub fn shell_pty(&self) -> haruspex_services::shell::remote_bridge::ShellPtyBridgeImpl {
+        haruspex_services::shell::remote_bridge::ShellPtyBridgeImpl::new(
+            self.terminals.clone(),
+            haruspex_services::shell::core_io(
+                self.core.events.clone(),
+                self.folders.resources.clone(),
+            ),
+        )
+    }
+
     pub fn sidecars(&self) -> SidecarHost {
         SidecarHost {
             resource_dir: self.folders.resources.clone(),
@@ -281,6 +294,7 @@ impl OwnerHost for ServerHost {
         )
         .with_code(s.code.clone())
         .with_shell(s.shell.clone())
+        .with_shell_pty(Arc::new(s.shell_pty()))
         .with_media(media.clone())
         .with_uploads(media)
         .with_host_rpc(Arc::new(EnvHostRpc(Arc::new(self.clone()))))

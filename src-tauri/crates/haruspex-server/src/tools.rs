@@ -104,6 +104,7 @@ pub fn wire(host: &ServerHost) {
     let mcp = haruspex_services::mcp::core_bridge::SupervisorMcpBridge::new(s.mcp.clone());
     mcp.set_defaults_source(s.db.clone(), servers_root.clone());
     s.core.tools.set_mcp_bridge(mcp.clone());
+    s.core.tools.set_shell_pty_executor(Arc::new(s.shell_pty()));
 
     // The servers the user turned on start now, as the desktop app starts
     // them, after an update a previous run left half done is put right.
