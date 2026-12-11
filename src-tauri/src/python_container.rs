@@ -14,23 +14,70 @@
 //! the helper's standard handles, so the runner reads its output and its
 //! timeout kills it as before: killing the helper closes the job.
 //!
+//! `run_command`'s network sandbox (`command_sandbox.rs`) uses the same
+//! helper, as `--command`: a container of its own per working folder
+//! (`Haruspex.Command.…`), with no network, and the user's toolchains and
+//! their caches granted to a capability every such container holds
+//! ([`TOOLCHAIN_CAPABILITY`]), so a toolchain is granted once, not once per
+//! folder.
+//!
 //! What's here apart from Windows ([`Launch`], [`container_name`],
 //! [`interpreter_folders`]) is plain data, tested everywhere.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// One container per working folder: two sessions on a project share it,
-/// and a session on another project can't read this one. A folder names the
-/// same container however it's written: in any case, with a trailing
-/// separator, or as the `\\?\` path `canonicalize` gives on Windows.
+/// Python's container for `folder` ([`Kind::container_name`]). A folder
+/// names the same container however it's written: in any case, with a
+/// trailing separator, or as the `\\?\` path `canonicalize` gives on Windows.
 pub fn container_name(folder: &Path) -> String {
-    use sha2::{Digest, Sha256};
-    let plain = plain_path(folder);
-    let text = plain.to_string_lossy().to_lowercase();
-    let key = text.trim_end_matches(['\\', '/']);
-    let digest = Sha256::digest(key.as_bytes());
-    format!("Haruspex.Python.{}", &crate::hash_util::hex(&digest)[..16])
+    Kind::Python.container_name(folder)
+}
+
+/// What the helper runs, which picks the container's family.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// `run_python`'s code.
+    Python,
+    /// A `run_command` in the network sandbox.
+    Command,
+}
+
+/// The capability every command container holds, named so that the same
+/// SID comes back on every computer and every run. The toolchain folders
+/// are granted to it, once, rather than to each folder's container.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const TOOLCHAIN_CAPABILITY: &str = "haruspexToolchains";
+
+impl Kind {
+    /// The start of its containers' names.
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Kind::Python => "Haruspex.Python.",
+            Kind::Command => "Haruspex.Command.",
+        }
+    }
+
+    /// The helper's flag for it, after `HELPER_FLAG`.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn flag(self) -> &'static str {
+        match self {
+            Kind::Python => "--python",
+            Kind::Command => "--command",
+        }
+    }
+
+    /// The container for `folder`: one per working folder, so two sessions
+    /// on a project share it and a session on another project can't read
+    /// this one.
+    pub fn container_name(self, folder: &Path) -> String {
+        use sha2::{Digest, Sha256};
+        let plain = plain_path(folder);
+        let text = plain.to_string_lossy().to_lowercase();
+        let key = text.trim_end_matches(['\\', '/']);
+        let digest = Sha256::digest(key.as_bytes());
+        format!("{}{}", self.prefix(), &crate::hash_util::hex(&digest)[..16])
+    }
 }
 
 /// `folder` as a person writes it: without the `\\?\` (or `\\?\UNC\`)
@@ -55,28 +102,42 @@ pub enum Net {
 /// The helper's instructions: what to grant, and what to run where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Launch {
-    /// Where Python runs, which names its container.
+    /// Where the program runs, which names its container.
     pub cwd: PathBuf,
-    /// Granted modify.
+    /// Granted modify, to the container.
     pub writable: Vec<PathBuf>,
-    /// Granted read and execute.
+    /// Granted read and execute, to the container.
     pub readable: Vec<PathBuf>,
+    /// Granted modify to [`TOOLCHAIN_CAPABILITY`], where it can be: a
+    /// toolchain's cache. Commands only.
+    pub shared_writable: Vec<PathBuf>,
+    /// Granted read and execute to [`TOOLCHAIN_CAPABILITY`], where it can
+    /// be: a toolchain. Commands only.
+    pub shared_readable: Vec<PathBuf>,
+    /// Files inside a shared folder kept from the container all the same: a
+    /// toolchain's credentials.
+    pub denied: Vec<PathBuf>,
     pub net: Net,
     pub program: PathBuf,
     pub args: Vec<OsString>,
 }
 
 impl Launch {
-    /// The arguments after `HELPER_FLAG --python`.
+    /// The arguments after `HELPER_FLAG --python` (or `--command`).
     pub fn to_args(&self) -> Vec<OsString> {
         let mut out: Vec<OsString> = vec!["--cwd".into(), self.cwd.clone().into()];
-        for w in &self.writable {
-            out.push("--write".into());
-            out.push(w.clone().into());
-        }
-        for r in &self.readable {
-            out.push("--read".into());
-            out.push(r.clone().into());
+        let lists = [
+            ("--write", &self.writable),
+            ("--read", &self.readable),
+            ("--share-write", &self.shared_writable),
+            ("--share-read", &self.shared_readable),
+            ("--deny", &self.denied),
+        ];
+        for (flag, list) in lists {
+            for path in list {
+                out.push(flag.into());
+                out.push(path.clone().into());
+            }
         }
         out.push("--net".into());
         out.push(match self.net {
@@ -94,6 +155,9 @@ impl Launch {
         let mut cwd = None;
         let mut writable = Vec::new();
         let mut readable = Vec::new();
+        let mut shared_writable = Vec::new();
+        let mut shared_readable = Vec::new();
+        let mut denied = Vec::new();
         let mut net = Net::Isolated;
         let value = |args: &mut dyn Iterator<Item = OsString>, flag: &str| {
             args.next().ok_or_else(|| format!("{flag} needs a value"))
@@ -106,6 +170,13 @@ impl Launch {
                 Some("--cwd") => cwd = Some(PathBuf::from(value(&mut args, "--cwd")?)),
                 Some("--write") => writable.push(PathBuf::from(value(&mut args, "--write")?)),
                 Some("--read") => readable.push(PathBuf::from(value(&mut args, "--read")?)),
+                Some("--share-write") => {
+                    shared_writable.push(PathBuf::from(value(&mut args, "--share-write")?))
+                }
+                Some("--share-read") => {
+                    shared_readable.push(PathBuf::from(value(&mut args, "--share-read")?))
+                }
+                Some("--deny") => denied.push(PathBuf::from(value(&mut args, "--deny")?)),
                 Some("--net") => {
                     net = match value(&mut args, "--net")?.to_str() {
                         Some("all") => Net::All,
@@ -122,6 +193,9 @@ impl Launch {
             cwd: cwd.ok_or("no working folder")?,
             writable,
             readable,
+            shared_writable,
+            shared_readable,
+            denied,
             net,
             program,
             args: args.collect(),
@@ -178,6 +252,8 @@ pub fn interpreter_folders(program: &Path) -> Vec<PathBuf> {
 #[cfg(windows)]
 pub use windows::{check_folder, helper_main, release_folders};
 #[cfg(all(windows, test))]
+pub use windows::{command_container_exists, toolchain_capability_sid};
+#[cfg(all(windows, test))]
 pub use windows::{container_sid_of, holds_grant};
 
 #[cfg(windows)]
@@ -199,6 +275,10 @@ mod tests {
         assert_eq!(a, container_name(Path::new(r"C:\Users\Tim\Projects\Game\")));
         assert!(a.starts_with("Haruspex.Python.") && a.len() <= 64, "{a}");
         assert_ne!(a, container_name(Path::new(r"C:\Users\Tim\Projects\Other")));
+        // A command's container is another one for the same folder.
+        let command = Kind::Command.container_name(Path::new(r"C:\Users\Tim\Projects\Game"));
+        assert!(command.starts_with("Haruspex.Command.") && command.len() <= 64);
+        assert_eq!(command[17..], a[16..]);
     }
 
     #[test]
@@ -223,11 +303,22 @@ mod tests {
                 PathBuf::from(r"C:\scratch"),
             ],
             readable: vec![PathBuf::from(r"C:\venv"), PathBuf::from(r"C:\py")],
+            shared_writable: vec![PathBuf::from(r"C:\Users\t\.cargo")],
+            shared_readable: vec![PathBuf::from(r"C:\Users\t\.rustup")],
+            denied: vec![PathBuf::from(r"C:\Users\t\.cargo\credentials.toml")],
             net: Net::All,
             program: PathBuf::from(r"C:\venv\Scripts\python.exe"),
             args: vec!["-I".into(), "--cwd".into(), r"C:\scratch\run.py".into()],
         };
         assert_eq!(Launch::from_args(launch.to_args()).unwrap(), launch);
+        let plain = Launch {
+            shared_writable: Vec::new(),
+            shared_readable: Vec::new(),
+            denied: Vec::new(),
+            net: Net::Isolated,
+            ..launch
+        };
+        assert_eq!(Launch::from_args(plain.to_args()).unwrap(), plain);
         assert!(Launch::from_args(vec![OsString::from("--cwd")]).is_err());
         assert!(Launch::from_args(vec![OsString::from("--bogus")]).is_err());
     }

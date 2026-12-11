@@ -64,7 +64,8 @@ If a step fails, Haruspex comments "Couldn't finish" and the reason, with the en
 
 ## What it can't do
 
-- Fix needs Linux or macOS, with a working network sandbox. On Windows, or where user namespaces are blocked (often on Ubuntu), a fix is ignored as "Fix needs a network sandbox", and the job editor says so.
+- Fix needs a working network sandbox. Where user namespaces are blocked (often on Ubuntu), a fix is ignored as "Fix needs a network sandbox", and the job editor says so.
+- On Windows, a fix's commands reach only its worktree and your toolchains (Rust, Node, Go, Python, Git and the rest of what's on your PATH) and their caches. They can't reach another program on this computer, such as a local database or dev server. Cargo's credentials are kept from them.
 - A fix's tests run without the network, so a project that downloads during its build or tests fails its checks.
 - Commits from a fix are unsigned, because the sandbox can't reach the signing agent.
 - A coding run that takes more than 6 hours is stopped.

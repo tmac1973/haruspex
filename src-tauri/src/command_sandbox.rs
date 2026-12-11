@@ -25,8 +25,16 @@
 //! folder, the Mach services that open URLs, read the pasteboard or the
 //! keychain, or send AppleEvents, and reads of the credential folders.
 //!
-//! **Windows** (and WSL) has none: [`CommandSandbox::NoNetwork`] refuses to
-//! run anything there.
+//! **Windows.** The command runs in an AppContainer of its own working
+//! folder's, with no network capability, through the same helper as Python
+//! (`python_container.rs`, `--command`). It reads and writes its folder (and
+//! the git data of a worktree), and the user's toolchains and their caches
+//! through a capability every command container holds; nothing else of the
+//! user's. The toolchains' credential files are denied. Unlike Linux and
+//! macOS, it can't reach another program on localhost: an AppContainer is
+//! shut out of loopback, and only an administrator can exempt one.
+//!
+//! **WSL** has none: [`CommandSandbox::NoNetwork`] refuses to run there.
 //!
 //! **Python** ([`sandboxed_python`]) runs the model's own code, so on Linux
 //! it gets more than a list of things hidden: a view of the disk with only
@@ -93,16 +101,20 @@ const SECRET_PARTS: [&str; 4] = ["TOKEN", "KEY", "SECRET", "PASSWORD"];
 const AGENT_VARS: [&str; 2] = ["SSH_AUTH_SOCK", "GPG_AGENT_INFO"];
 
 /// Whether a sandboxed command keeps the variable `name`.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn kept(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     let secret = SECRET_PARTS.iter().any(|p| upper.contains(p))
         || AGENT_VARS.contains(&upper.as_str())
         || upper.starts_with("GITHUB_");
-    !secret && (KEPT_VARS.contains(&name) || name.starts_with("LC_"))
+    // Windows writes `Path`, and its names are case-insensitive.
+    let listed = if cfg!(windows) {
+        KEPT_VARS.iter().any(|k| k.eq_ignore_ascii_case(name))
+    } else {
+        KEPT_VARS.contains(&name)
+    };
+    !secret && (listed || name.starts_with("LC_"))
 }
 
-#[cfg_attr(not(unix), allow(dead_code))]
 /// `vars` cut to what a sandboxed command keeps, with the AppImage's own
 /// entries taken out of the path lists (`env_util::appimage_env_fixes`).
 pub fn scrubbed_env(
@@ -914,6 +926,9 @@ fn windows_python(
         cwd: cwd.to_path_buf(),
         writable: vec![cwd.to_path_buf(), scratch.to_path_buf()],
         readable: interpreter_folders(&program),
+        shared_writable: Vec::new(),
+        shared_readable: Vec::new(),
+        denied: Vec::new(),
         net: if isolate_network {
             Net::Isolated
         } else {
@@ -926,40 +941,297 @@ fn windows_python(
         .get_envs()
         .filter_map(|(k, v)| v.map(|val| (k.to_os_string(), val.to_os_string())))
         .collect();
-    // Windows programs look for these, and the runner's environment has none.
-    // The profile folders matter more: starting an AppContainer process,
-    // Windows points them at the container's own folders, and fails
-    // (`ERROR_ENVVAR_NOT_FOUND`) when they aren't there to point.
-    for name in [
-        "SystemRoot",
-        "SystemDrive",
-        "windir",
-        "ComSpec",
-        "PATHEXT",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
-        "TMP",
-        "TEMP",
-    ] {
+    add_windows_basics(&mut env, &WINDOWS_BASICS[..10]);
+    helper_command(crate::python_container::Kind::Python, &launch, env)
+        .map_err(|e| format!("Python's sandbox: {e}"))
+}
+
+/// What Windows programs look for, and the runner's environment has none.
+/// The first ten are what Python's sandbox has always passed; a command
+/// gets the rest too, which build tools read (`ProgramFiles` to find Visual
+/// Studio, `NUMBER_OF_PROCESSORS` for how many jobs to run).
+///
+/// The profile folders matter most: starting an AppContainer process,
+/// Windows points them at the container's own folders, and fails
+/// (`ERROR_ENVVAR_NOT_FOUND`) when they aren't there to point.
+#[cfg(any(windows, test))]
+const WINDOWS_BASICS: [&str; 20] = [
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TMP",
+    "TEMP",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "ProgramData",
+    "CommonProgramFiles",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+];
+
+/// Add each of `names` the app has and `env` lacks.
+#[cfg(windows)]
+fn add_windows_basics(env: &mut Vec<(OsString, OsString)>, names: &[&str]) {
+    for name in names {
         if env.iter().all(|(k, _)| !k.eq_ignore_ascii_case(name)) {
             if let Some(value) = std::env::var_os(name) {
                 env.push((name.into(), value));
             }
         }
     }
+}
+
+/// The app itself as the helper for `launch` (`--python` or `--command`),
+/// with `env` and nothing else.
+#[cfg(windows)]
+fn helper_command(
+    kind: crate::python_container::Kind,
+    launch: &crate::python_container::Launch,
+    env: Vec<(OsString, OsString)>,
+) -> Result<tokio::process::Command, String> {
     let exe = match WINDOWS_HELPER.get() {
         Some(exe) => exe.clone(),
         None => std::env::current_exe()
-            .map_err(|e| format!("Python's sandbox: couldn't find the app to start it: {e}"))?,
+            .map_err(|e| format!("couldn't find the app to start it: {e}"))?,
     };
     let mut out = tokio::process::Command::new(exe);
     out.arg(HELPER_FLAG)
-        .arg("--python")
+        .arg(kind.flag())
         .args(launch.to_args())
         .env_clear()
         .envs(env);
     Ok(out)
+}
+
+// ── Windows commands ────────────────────────────────────────────────────
+
+/// What a sandboxed command on Windows may use of the user's toolchains,
+/// granted to every command container's capability.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Toolchains {
+    /// Read and execute: a toolchain itself.
+    read: Vec<PathBuf>,
+    /// Modify: a cache the tool writes as it builds, even offline (cargo
+    /// takes a lock in its home).
+    write: Vec<PathBuf>,
+    /// Credential files inside those, kept out.
+    denied: Vec<PathBuf>,
+    /// Each tool's home, named outright: the container's own profile
+    /// folders stand in for the user's, so a tool that looks under
+    /// `%USERPROFILE%` or `%LOCALAPPDATA%` would look in the wrong place.
+    env: Vec<(OsString, OsString)>,
+}
+
+/// Leaf folders a `PATH` entry sits in below a toolchain's own folder:
+/// `Git\cmd`, `Git\usr\bin`, `Python312\Scripts`. The whole toolchain is
+/// granted, since a program in `bin` loads what lies beside it.
+#[cfg(any(windows, test))]
+const PATH_LEAVES: [&str; 9] = [
+    "bin", "cmd", "scripts", "sbin", "usr", "mingw64", "mingw32", "ucrt64", "clang64",
+];
+
+/// The toolchains for an environment where `get` reads a variable
+/// (case-insensitively, as Windows does). Folders that don't exist are left
+/// out, as is anything in `hidden` (the app's own folders), anything under
+/// Windows or Program Files (every AppContainer already reads those), and
+/// anything that would grant a whole profile folder.
+#[cfg(any(windows, test))]
+fn windows_toolchains(get: impl Fn(&str) -> Option<OsString>, hidden: &[PathBuf]) -> Toolchains {
+    let path = |name: &str| get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    // Windows compares paths without case.
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let profile = path("USERPROFILE");
+    let local = path("LOCALAPPDATA");
+    let roaming = path("APPDATA");
+    let readable_already: Vec<PathBuf> = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+    ]
+    .iter()
+    .filter_map(|n| path(n))
+    .map(|p| lower(&p))
+    .collect();
+    // Never granted whole: a profile folder, or what holds one.
+    let mut roots: Vec<PathBuf> = [&profile, &local, &roaming]
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    if let Some(local) = &local {
+        roots.push(local.join("Programs"));
+    }
+    let under = |p: &Path, dir: &Path| lower(p).starts_with(lower(dir));
+    let too_wide = |p: &Path| {
+        p.parent().is_none()
+            || roots.iter().any(|root| under(root, p))
+            || hidden.iter().any(|h| under(p, h) || under(h, p))
+    };
+    let mut out = Toolchains::default();
+    let add = |list: &mut Vec<PathBuf>, dir: PathBuf| {
+        if dir.is_dir() && !too_wide(&dir) && !list.contains(&dir) {
+            list.push(dir);
+        }
+    };
+    let pin = |env: &mut Vec<(OsString, OsString)>, name: &str, dir: &Path| {
+        if dir.is_dir() {
+            env.push((name.into(), dir.as_os_str().to_os_string()));
+        }
+    };
+    // `rel` is written with `/`; each part is joined, for Windows' `\`.
+    let home_or = |var: &str, base: &Option<PathBuf>, rel: &str| {
+        path(var).or_else(|| {
+            base.as_ref()
+                .map(|b| rel.split('/').fold(b.clone(), |p, part| p.join(part)))
+        })
+    };
+
+    // Rust: cargo writes its home (registry, lock); rustup is read.
+    if let Some(cargo) = home_or("CARGO_HOME", &profile, ".cargo") {
+        for file in ["credentials", "credentials.toml"] {
+            out.denied.push(cargo.join(file));
+        }
+        pin(&mut out.env, "CARGO_HOME", &cargo);
+        add(&mut out.write, cargo);
+    }
+    if let Some(rustup) = home_or("RUSTUP_HOME", &profile, ".rustup") {
+        pin(&mut out.env, "RUSTUP_HOME", &rustup);
+        add(&mut out.read, rustup);
+    }
+    // Node: npm's global packages, and its cache.
+    if let Some(global) = roaming.as_ref().map(|r| r.join("npm")) {
+        add(&mut out.read, global);
+    }
+    if let Some(cache) = home_or("npm_config_cache", &local, "npm-cache") {
+        pin(&mut out.env, "npm_config_cache", &cache);
+        add(&mut out.write, cache);
+    }
+    // Go: GOPATH holds the module cache, which go writes.
+    if let Some(gopath) = home_or("GOPATH", &profile, "go") {
+        pin(&mut out.env, "GOPATH", &gopath);
+        add(&mut out.write, gopath);
+    }
+    if let Some(cache) = home_or("GOCACHE", &local, "go-build") {
+        pin(&mut out.env, "GOCACHE", &cache);
+        add(&mut out.write, cache);
+    }
+    // Python: pip's and uv's caches, and the interpreters uv installs.
+    if let Some(cache) = home_or("PIP_CACHE_DIR", &local, "pip/cache") {
+        pin(&mut out.env, "PIP_CACHE_DIR", &cache);
+        add(&mut out.write, cache);
+    }
+    if let Some(cache) = home_or("UV_CACHE_DIR", &local, "uv/cache") {
+        pin(&mut out.env, "UV_CACHE_DIR", &cache);
+        add(&mut out.write, cache);
+    }
+    if let Some(pythons) = roaming.as_ref().map(|r| r.join("uv").join("python")) {
+        add(&mut out.read, pythons);
+    }
+    // Git: who commits, from the user's own settings. Named outright, as
+    // git would look for it in the container's profile folder.
+    if let Some(config) = path("GIT_CONFIG_GLOBAL")
+        .or_else(|| profile.as_ref().map(|p| p.join(".gitconfig")))
+        .filter(|c| c.is_file())
+    {
+        out.env
+            .push(("GIT_CONFIG_GLOBAL".into(), config.clone().into_os_string()));
+        out.read.push(config);
+    }
+    for var in ["GOROOT", "JAVA_HOME"] {
+        if let Some(dir) = path(var) {
+            add(&mut out.read, dir);
+        }
+    }
+    // What's on PATH: each folder's toolchain, where it isn't already
+    // readable. Store app aliases (WindowsApps) are left alone.
+    let path_list = get("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path_list) {
+        let store_aliases = dir
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("WindowsApps"));
+        if store_aliases || readable_already.iter().any(|r| under(&dir, r)) {
+            continue;
+        }
+        let mut root = dir.clone();
+        while root
+            .file_name()
+            .is_some_and(|n| PATH_LEAVES.contains(&n.to_string_lossy().to_lowercase().as_str()))
+        {
+            match root.parent() {
+                Some(parent) => root = parent.to_path_buf(),
+                None => break,
+            }
+        }
+        if too_wide(&root) {
+            root = dir;
+        }
+        if !out.write.iter().any(|w| under(&root, w)) {
+            add(&mut out.read, root);
+        }
+    }
+    out
+}
+
+/// A git worktree's own git folder (`.git` is a file naming it) and the
+/// repository's common folder it points at: the parts a commit writes
+/// (objects, refs and their logs), and the rest of it to read. Hooks and
+/// config stay read-only, so a command can't leave behind something git
+/// would run later outside the sandbox.
+#[cfg(any(windows, test))]
+fn worktree_git(cwd: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let relative_to = |base: &Path, text: &str| {
+        let p = PathBuf::from(text.trim());
+        if p.is_absolute() {
+            p
+        } else {
+            base.join(p)
+        }
+    };
+    let Some(gitdir) = std::fs::read_to_string(cwd.join(".git"))
+        .ok()
+        .and_then(|t| {
+            t.trim()
+                .strip_prefix("gitdir:")
+                .map(|g| relative_to(cwd, g))
+        })
+        .filter(|g| g.is_dir())
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let Some(common) = std::fs::read_to_string(gitdir.join("commondir"))
+        .ok()
+        .map(|c| relative_to(&gitdir, &c))
+        .and_then(|c| std::fs::canonicalize(c).ok())
+        .map(|c| crate::file_util::strip_verbatim(&c))
+    else {
+        return (vec![gitdir], Vec::new());
+    };
+    let mut write = vec![gitdir];
+    write.extend(
+        ["objects", "refs", "logs"]
+            .iter()
+            .map(|d| common.join(d))
+            .filter(|d| d.is_dir()),
+    );
+    (write, vec![common])
+}
+
+/// The folder PowerShell's scripts are written to (`code_tools`), which the
+/// command has to read to run its own.
+#[cfg(windows)]
+fn powershell_scripts() -> PathBuf {
+    std::env::temp_dir().join("haruspex-ps")
 }
 
 /// Connects this module to `haruspex-core`'s
@@ -1114,14 +1386,77 @@ fn wrap(
     Ok(out)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+/// Windows: the app, as the helper, starting the command in its folder's
+/// AppContainer with no network.
+#[cfg(windows)]
+fn wrap(
+    program: OsString,
+    args: Vec<OsString>,
+    env: Vec<(OsString, OsString)>,
+    cwd: &str,
+) -> Result<tokio::process::Command, String> {
+    use crate::python_container::{check_folder, Kind, Launch, Net};
+    let cwd = std::fs::canonicalize(cwd)
+        .map(|c| crate::file_util::strip_verbatim(&c))
+        .unwrap_or_else(|_| PathBuf::from(cwd));
+    check_folder(&cwd).map_err(|e| e.replace("sandboxed Python", "the network sandbox"))?;
+    let get = |name: &str| {
+        env.iter()
+            .rev()
+            .find(|(k, _)| k.to_str().is_some_and(|k| k.eq_ignore_ascii_case(name)))
+            .map(|(_, v)| v.clone())
+    };
+    let hidden = WINDOWS_HIDDEN.get().cloned().unwrap_or_default();
+    let tools = windows_toolchains(get, &hidden);
+    let (git_write, git_read) = worktree_git(&cwd);
+    let mut shared_readable = tools.read;
+    let scripts = powershell_scripts();
+    let _ = std::fs::create_dir_all(&scripts);
+    shared_readable.push(scripts);
+    let mut writable = vec![cwd.clone()];
+    writable.extend(git_write);
+    let launch = Launch {
+        cwd,
+        writable,
+        readable: git_read,
+        shared_writable: tools.write,
+        shared_readable,
+        denied: tools.denied,
+        net: Net::Isolated,
+        program: PathBuf::from(program),
+        args,
+    };
+    let mut env = scrubbed_env(env);
+    add_windows_basics(&mut env, &WINDOWS_BASICS);
+    for (name, value) in tools.env {
+        env.retain(|(k, _)| !k.eq_ignore_ascii_case(&name));
+        env.push((name, value));
+    }
+    helper_command(Kind::Command, &launch, env).map_err(|e| format!("Network sandbox: {e}"))
+}
+
+/// The running app's own folders, which a sandboxed command's toolchain
+/// grants never reach. Set at start-up ([`set_hidden_folders`]).
+#[cfg(windows)]
+static WINDOWS_HIDDEN: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+
+/// Name the app's own folders, so no toolchain grant covers them (Windows;
+/// elsewhere the sandbox hides them by name).
+pub fn set_hidden_folders(folders: Vec<PathBuf>) {
+    #[cfg(windows)]
+    let _ = WINDOWS_HIDDEN.set(folders);
+    #[cfg(not(windows))]
+    let _ = folders;
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn wrap(
     _program: OsString,
     _args: Vec<OsString>,
     _env: Vec<(OsString, OsString)>,
     _cwd: &str,
 ) -> Result<tokio::process::Command, String> {
-    Err("The network sandbox needs Linux or macOS.".to_string())
+    Err("The network sandbox needs Linux, macOS or Windows.".to_string())
 }
 
 // ── The probe ───────────────────────────────────────────────────────────
@@ -1244,11 +1579,72 @@ async fn network_cut_off() -> bool {
     )
 }
 
-#[cfg(not(unix))]
+/// Windows: two runs in PowerShell, in a folder of the app's temp folder:
+/// one that must work, and a connection out that must fail.
+#[cfg(windows)]
+async fn probe_now() -> SandboxProbe {
+    let fail = |reason: String| SandboxProbe {
+        available: false,
+        reason: Some(reason),
+    };
+    let dir = std::env::temp_dir().join("haruspex-sandbox-probe");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return fail(format!(
+            "The network sandbox's check couldn't make its folder: {e}"
+        ));
+    }
+    let run = |script: &'static str| {
+        let dir = dir.clone();
+        async move {
+            let mut cmd = tokio::process::Command::new("powershell.exe");
+            cmd.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ]);
+            let cwd = dir.to_string_lossy().into_owned();
+            let mut cmd = sandboxed(cmd, &cwd, CommandSandbox::NoNetwork)?;
+            cmd.current_dir(&dir)
+                .stdin(std::process::Stdio::null())
+                .kill_on_drop(true);
+            crate::shell::platform::apply_no_window(cmd.as_std_mut());
+            // The first run grants the toolchains, which takes a while.
+            let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
+                .await
+                .map_err(|_| "The network sandbox's check took too long.".to_string())?
+                .map_err(|e| e.to_string())?;
+            Ok::<_, String>((
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            ))
+        }
+    };
+    match run("exit 0").await {
+        Ok((Some(0), _)) => {}
+        Ok((_, stderr)) if !stderr.is_empty() => return fail(stderr),
+        Ok(_) => return fail("The network sandbox's check failed.".to_string()),
+        Err(e) => return fail(e),
+    }
+    let reached = run(
+        "try { (New-Object Net.Sockets.TcpClient).Connect('1.1.1.1', 443); exit 0 } catch { exit 3 }",
+    )
+    .await;
+    if matches!(reached, Ok((Some(0), _))) {
+        return fail("The network sandbox still reached the network.".to_string());
+    }
+    SandboxProbe {
+        available: true,
+        reason: None,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 async fn probe_now() -> SandboxProbe {
     SandboxProbe {
         available: false,
-        reason: Some("The network sandbox needs Linux or macOS.".to_string()),
+        reason: Some("The network sandbox needs Linux, macOS or Windows.".to_string()),
     }
 }
 
@@ -1278,6 +1674,222 @@ mod tests {
             .collect();
         out.sort();
         out
+    }
+
+    /// A Windows user's folders, laid out in a temp folder.
+    struct WinHome {
+        dir: tempfile::TempDir,
+    }
+
+    impl WinHome {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for folder in [
+                "Users/t/.cargo/bin",
+                "Users/t/.rustup/toolchains",
+                "Users/t/go/pkg/mod",
+                "Users/t/AppData/Local/npm-cache",
+                "Users/t/AppData/Local/go-build",
+                "Users/t/AppData/Local/Programs/Git/cmd",
+                "Users/t/AppData/Local/Programs/Git/usr/bin",
+                "Users/t/AppData/Local/Programs/Python/Python312/Scripts",
+                "Users/t/AppData/Local/Microsoft/WindowsApps",
+                "Users/t/AppData/Roaming/npm",
+                "Users/t/AppData/Roaming/com.haruspex.app/shims",
+                "Users/t/tools/bin",
+                "Program Files/nodejs",
+                "Windows/System32",
+            ] {
+                std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            }
+            std::fs::write(dir.path().join("Users/t/.cargo/credentials.toml"), "token").unwrap();
+            std::fs::write(dir.path().join("Users/t/.gitconfig"), "[user]\n").unwrap();
+            WinHome { dir }
+        }
+
+        fn at(&self, rel: &str) -> PathBuf {
+            rel.split('/')
+                .fold(self.dir.path().to_path_buf(), |p, part| p.join(part))
+        }
+
+        fn env(&self, extra: &[(&str, PathBuf)]) -> Vec<(String, OsString)> {
+            let path = std::env::join_paths(
+                [
+                    "Users/t/.cargo/bin",
+                    "Users/t/AppData/Local/Programs/Git/cmd",
+                    "Users/t/AppData/Local/Programs/Git/usr/bin",
+                    "Users/t/AppData/Local/Programs/Python/Python312/Scripts",
+                    "Users/t/AppData/Local/Microsoft/WindowsApps",
+                    "Users/t/AppData/Roaming/npm",
+                    "Users/t/AppData/Roaming/com.haruspex.app/shims",
+                    "Users/t/tools/bin",
+                    "Users/t",
+                    "Program Files/nodejs",
+                    "Windows/System32",
+                    "Users/t/missing/bin",
+                ]
+                .iter()
+                .map(|rel| self.at(rel)),
+            )
+            .unwrap();
+            let mut env: Vec<(String, OsString)> = vec![
+                ("Path".into(), path),
+                ("USERPROFILE".into(), self.at("Users/t").into()),
+                (
+                    "LOCALAPPDATA".into(),
+                    self.at("Users/t/AppData/Local").into(),
+                ),
+                ("APPDATA".into(), self.at("Users/t/AppData/Roaming").into()),
+                ("ProgramFiles".into(), self.at("Program Files").into()),
+                ("SystemRoot".into(), self.at("Windows").into()),
+            ];
+            env.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone().into())));
+            env
+        }
+
+        fn toolchains(&self, extra: &[(&str, PathBuf)]) -> Toolchains {
+            let env = self.env(extra);
+            let get = |name: &str| {
+                env.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v.clone())
+            };
+            windows_toolchains(get, &[self.at("Users/t/AppData/Roaming/com.haruspex.app")])
+        }
+    }
+
+    #[test]
+    fn a_windows_command_gets_the_toolchains_and_their_caches() {
+        let home = WinHome::new();
+        let tools = home.toolchains(&[]);
+        assert_eq!(
+            tools.write,
+            [
+                home.at("Users/t/.cargo"),
+                home.at("Users/t/AppData/Local/npm-cache"),
+                home.at("Users/t/go"),
+                home.at("Users/t/AppData/Local/go-build"),
+            ]
+        );
+        assert_eq!(
+            tools.read,
+            [
+                home.at("Users/t/.rustup"),
+                home.at("Users/t/AppData/Roaming/npm"),
+                home.at("Users/t/.gitconfig"),
+                // A PATH folder's whole toolchain: Git, not Git\cmd.
+                home.at("Users/t/AppData/Local/Programs/Git"),
+                home.at("Users/t/AppData/Local/Programs/Python/Python312"),
+                home.at("Users/t/tools"),
+            ]
+        );
+        assert_eq!(
+            tools.denied,
+            [
+                home.at("Users/t/.cargo/credentials"),
+                home.at("Users/t/.cargo/credentials.toml"),
+            ]
+        );
+        // Each tool's home named outright, where it exists.
+        let pinned: Vec<String> = tools
+            .env
+            .iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            pinned,
+            [
+                "CARGO_HOME",
+                "RUSTUP_HOME",
+                "npm_config_cache",
+                "GOPATH",
+                "GOCACHE",
+                "GIT_CONFIG_GLOBAL"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_windows_grant_covers_a_profile_folder_or_the_apps_own() {
+        let home = WinHome::new();
+        let tools = home.toolchains(&[]);
+        let all: Vec<&PathBuf> = tools.read.iter().chain(&tools.write).collect();
+        for wide in [
+            "Users/t",
+            "Users/t/AppData/Local",
+            "Users/t/AppData/Local/Programs",
+            "Users/t/AppData/Roaming",
+        ] {
+            assert!(!all.contains(&&home.at(wide)), "{wide} granted: {all:?}");
+        }
+        for path in &all {
+            assert!(
+                !path.to_string_lossy().contains("com.haruspex.app"),
+                "{path:?}"
+            );
+            assert!(!path.ends_with("WindowsApps"), "{path:?}");
+            assert!(!path.starts_with(home.at("Program Files")), "{path:?}");
+            assert!(!path.starts_with(home.at("Windows")), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_windows_tool_home_set_by_the_user_wins() {
+        let home = WinHome::new();
+        let cargo = home.at("Users/t/tools/cargo-home");
+        std::fs::create_dir_all(&cargo).unwrap();
+        let tools = home.toolchains(&[("CARGO_HOME", cargo.clone())]);
+        assert!(tools.write.contains(&cargo), "{:?}", tools.write);
+        assert!(!tools.write.contains(&home.at("Users/t/.cargo")));
+        assert!(tools.denied.contains(&cargo.join("credentials.toml")));
+        assert!(tools
+            .env
+            .contains(&("CARGO_HOME".into(), cargo.into_os_string())));
+    }
+
+    #[test]
+    fn a_worktree_writes_its_commits_but_not_its_hooks() {
+        let dir = tempfile::tempdir().unwrap();
+        let canon =
+            |p: PathBuf| crate::file_util::strip_verbatim(&std::fs::canonicalize(p).unwrap());
+        let common = dir.path().join("clone").join(".git");
+        let gitdir = common.join("worktrees").join("issue-7");
+        for sub in ["objects", "refs", "logs", "hooks"] {
+            std::fs::create_dir_all(common.join(sub)).unwrap();
+        }
+        std::fs::create_dir_all(&gitdir).unwrap();
+        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        let tree = dir.path().join("issue-7");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        let (write, read) = worktree_git(&tree);
+        let common = canon(common);
+        assert_eq!(
+            write,
+            [
+                gitdir,
+                common.join("objects"),
+                common.join("refs"),
+                common.join("logs")
+            ]
+        );
+        assert_eq!(read, [common]);
+        // A plain repository, or no repository: nothing more.
+        assert_eq!(worktree_git(dir.path()), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_windows_command_keeps_path_whatever_its_case() {
+        // `Path` is how Windows writes it; Unix names are exact.
+        assert_eq!(kept("Path"), cfg!(windows));
+        assert!(kept("PATH"));
+        assert!(!kept("Path_TOKEN"));
+    }
+
+    #[test]
+    fn python_passes_the_windows_basics_it_always_did() {
+        assert_eq!(WINDOWS_BASICS[9], "TEMP");
+        assert!(WINDOWS_BASICS[..10].contains(&"LOCALAPPDATA"));
     }
 
     #[test]
@@ -2690,5 +3302,184 @@ time.sleep(60)\n",
         // And it runs there again.
         let again = run(&runner, &gone, "none", "print('hi')", 60).await;
         assert!(again.ok, "stderr: {}", again.stderr);
+    }
+
+    // ── run_command's network sandbox ──────────────────────────────────
+
+    /// A command's folder, a toolchain and its cache, and a document.
+    struct CommandHome {
+        dir: tempfile::TempDir,
+    }
+
+    impl CommandHome {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            for folder in ["proj", "Documents", "cargo/registry", "rustup/toolchains"] {
+                std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            }
+            std::fs::write(dir.path().join("proj/data.txt"), "a\n").unwrap();
+            std::fs::write(dir.path().join("Documents/tax.txt"), "income\n").unwrap();
+            std::fs::write(dir.path().join("cargo/registry/index.txt"), "crates\n").unwrap();
+            std::fs::write(dir.path().join("cargo/credentials.toml"), "token\n").unwrap();
+            std::fs::write(dir.path().join("rustup/settings.toml"), "stable\n").unwrap();
+            let exe = std::env::var_os("HARUSPEX_APP_EXE").expect("HARUSPEX_APP_EXE");
+            let _ = WINDOWS_HELPER.set(PathBuf::from(exe));
+            CommandHome { dir }
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            crate::file_util::strip_verbatim(&std::fs::canonicalize(self.dir.path()).unwrap())
+                .join(rel)
+        }
+
+        /// Run `script` in PowerShell in the sandbox, in `proj`: its exit
+        /// code, stdout lines and stderr.
+        async fn run(&self, script: &str) -> (Option<i32>, Vec<String>, String) {
+            let mut cmd = tokio::process::Command::new("powershell.exe");
+            cmd.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                script,
+            ])
+            .env("CARGO_HOME", self.path("cargo"))
+            .env("RUSTUP_HOME", self.path("rustup"))
+            .env("GITHUB_TOKEN", "ghp_secret");
+            let proj = self.path("proj");
+            let mut cmd =
+                sandboxed(cmd, &proj.to_string_lossy(), CommandSandbox::NoNetwork).unwrap();
+            cmd.current_dir(&proj).stdin(std::process::Stdio::null());
+            let out = tokio::time::timeout(std::time::Duration::from_secs(120), cmd.output())
+                .await
+                .expect("the command finished")
+                .unwrap();
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        }
+    }
+
+    const PS_ATTEMPT: &str = "\
+function attempt($name, [scriptblock]$act) {
+  try { & $act | Out-Null; \"${name}: ok\" } catch { \"${name}: refused\" }
+}
+function reading($p) { { Get-Content -LiteralPath $p -ErrorAction Stop }.GetNewClosure() }
+function writing($p) { { Set-Content -LiteralPath $p -Value x -ErrorAction Stop }.GetNewClosure() }
+";
+
+    #[tokio::test]
+    async fn a_command_keeps_to_its_folder_and_toolchains() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let script = format!(
+            "{PS_ATTEMPT}\
+attempt 'read its folder' (reading 'data.txt')
+attempt 'write its folder' (writing 'out.txt')
+attempt 'read the cargo cache' (reading '{cargo}\\registry\\index.txt')
+attempt 'write the cargo cache' (writing '{cargo}\\registry\\new.txt')
+attempt 'read cargo credentials' (reading '{cargo}\\credentials.toml')
+attempt 'read rustup' (reading '{rustup}\\settings.toml')
+attempt 'write rustup' (writing '{rustup}\\settings.toml')
+attempt 'read a document' (reading '{docs}')
+\"token: $env:GITHUB_TOKEN\"
+",
+            cargo = home.path("cargo").display(),
+            rustup = home.path("rustup").display(),
+            docs = home.path("Documents/tax.txt").display(),
+        );
+        let (code, lines, stderr) = home.run(&script).await;
+        assert_eq!(code, Some(0), "stderr: {stderr}");
+        assert_eq!(
+            lines,
+            [
+                "read its folder: ok",
+                "write its folder: ok",
+                "read the cargo cache: ok",
+                "write the cargo cache: ok",
+                "read cargo credentials: refused",
+                "read rustup: ok",
+                "write rustup: refused",
+                "read a document: refused",
+                "token:",
+            ],
+            "stderr: {stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_reaches_no_network_and_no_other_program() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let port = local_service();
+        let script = format!(
+            "{PS_ATTEMPT}\
+function connect($h, $port) {{ {{ (New-Object Net.Sockets.TcpClient).Connect($h, $port) }}.GetNewClosure() }}
+attempt 'connect out' (connect 'example.com' 80)
+attempt 'connect to this computer' (connect '127.0.0.1' {port})
+$own = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$own.Start()
+attempt 'connect to itself' (connect '127.0.0.1' $own.LocalEndpoint.Port)
+"
+        );
+        let (code, lines, stderr) = home.run(&script).await;
+        assert_eq!(code, Some(0), "stderr: {stderr}");
+        assert_eq!(
+            lines,
+            [
+                "connect out: refused",
+                "connect to this computer: refused",
+                "connect to itself: ok",
+            ],
+            "stderr: {stderr}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_probe_finds_the_network_sandbox() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let _home = CommandHome::new();
+        let probe = probe_now().await;
+        assert!(probe.available, "{:?}", probe.reason);
+    }
+
+    #[tokio::test]
+    async fn a_command_container_goes_with_its_folder() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let (code, _, stderr) = home.run("exit 0").await;
+        assert_eq!(code, Some(0), "stderr: {stderr}");
+        let proj = home.path("proj");
+        assert!(crate::python_container::command_container_exists(&proj));
+        // A folder still there keeps its container, though no session names it.
+        crate::python_container::release_folders(&[], &[]);
+        assert!(crate::python_container::command_container_exists(&proj));
+        // The toolchain grant is the capability's, made once.
+        let cap = crate::python_container::toolchain_capability_sid();
+        assert!(crate::python_container::holds_grant(
+            &cap,
+            &home.path("rustup")
+        ));
+        std::fs::remove_dir_all(&proj).unwrap();
+        crate::python_container::release_folders(&[], &[]);
+        assert!(!crate::python_container::command_container_exists(&proj));
     }
 }

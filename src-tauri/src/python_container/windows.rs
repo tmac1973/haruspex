@@ -1,5 +1,5 @@
 //! The Windows calls behind [`super`]: the container's profile, the folders
-//! granted to it, and starting Python in it.
+//! granted to it, and starting Python (or a sandboxed command) in it.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -10,17 +10,18 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, WAIT_FAILED};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSidToSidW, GetNamedSecurityInfoW, SetEntriesInAclW,
-    SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS,
-    SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    SetNamedSecurityInfoW, ACCESS_MODE, DENY_ACCESS, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+    NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, TRUSTEE_IS_SID,
+    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    AclSizeInformation, EqualSid, FreeSid, GetAce, GetAclInformation, ACCESS_ALLOWED_ACE,
-    ACE_HEADER, ACL, ACL_SIZE_INFORMATION, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION,
-    OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
-    SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    AclSizeInformation, DeriveCapabilitySidsFromName, EqualSid, FreeSid, GetAce, GetAclInformation,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, CONTAINER_INHERIT_ACE,
+    DACL_SECURITY_INFORMATION, NO_INHERITANCE, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
@@ -46,12 +47,17 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
-use super::{container_name, Launch, Net};
+use super::{Kind, Launch, Net, TOOLCHAIN_CAPABILITY};
 
 /// "Modify": read, write, execute and delete.
 const MODIFY: u32 = 0x0013_01bf;
 /// "Read and execute".
 const READ_EXECUTE: u32 = 0x0012_00a9;
+/// Everything a file allows (`FILE_ALL_ACCESS`), for a denial.
+const ALL_ACCESS: u32 = 0x001f_01ff;
+/// An allow entry's ACE type, and a deny entry's.
+const ALLOW_ACE: u8 = 0;
+const DENY_ACE: u8 = 1;
 /// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`.
 const PROFILE_EXISTS: i32 = 0x8007_00b7_u32 as i32;
 /// `GetDriveTypeW`'s answer for a network drive.
@@ -92,18 +98,19 @@ impl Drop for Sid {
     }
 }
 
-/// The SID of `folder`'s container, making its profile the first time. The
-/// profile's display name is the folder, which Windows keeps (it drops the
-/// description), so [`release_folders`] can find it to take the grant off.
-fn container_sid(folder: &Path) -> Result<Sid, String> {
-    let name = container_name(folder);
+/// The SID of `folder`'s container for `kind`, making its profile the first
+/// time. The profile's display name is the folder, which Windows keeps (it
+/// drops the description), so [`release_folders`] can find it to take the
+/// grant off.
+fn container_sid(kind: Kind, folder: &Path) -> Result<Sid, String> {
+    let name = kind.container_name(folder);
     let wname = wide(&name);
     let plain = super::plain_path(folder);
     let folder_text = plain.to_string_lossy();
     let display = wide(if folder_text.len() < 256 {
         folder_text.as_ref()
     } else {
-        "Haruspex Python"
+        "Haruspex"
     });
     let mut sid: PSID = null_mut();
     // SAFETY: the strings are NUL-terminated; `sid` is ours to receive.
@@ -149,6 +156,44 @@ fn string_sid(s: &str) -> Result<Sid, String> {
     })
 }
 
+/// The SID of the capability named `name`. Windows derives it from the name
+/// alone, so it is the same on every run.
+fn capability_sid(name: &str) -> Result<Sid, String> {
+    let mut groups: *mut PSID = null_mut();
+    let mut group_count = 0u32;
+    let mut caps: *mut PSID = null_mut();
+    let mut cap_count = 0u32;
+    // SAFETY: NUL-terminated name; the out pointers are ours, freed below.
+    let ok = unsafe {
+        DeriveCapabilitySidsFromName(
+            wide(name).as_ptr(),
+            &mut groups,
+            &mut group_count,
+            &mut caps,
+            &mut cap_count,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("couldn't make its toolchain capability"));
+    }
+    // SAFETY: each array holds its count of SIDs, every one and the arrays
+    // themselves allocated with LocalAlloc. The first capability SID is
+    // kept (and freed by `Sid`); the rest is freed here.
+    unsafe {
+        for i in 0..group_count as usize {
+            LocalFree(*groups.add(i));
+        }
+        LocalFree(groups.cast());
+        let kept = (cap_count > 0).then(|| *caps);
+        for i in 1..cap_count as usize {
+            LocalFree(*caps.add(i));
+        }
+        LocalFree(caps.cast());
+        kept.map(|ptr| Sid { ptr, local: true })
+            .ok_or_else(|| "couldn't make its toolchain capability".to_string())
+    }
+}
+
 /// A file's DACL, kept with the descriptor that owns it.
 struct Dacl {
     acl: *mut ACL,
@@ -187,8 +232,9 @@ fn dacl_of(path: &[u16]) -> Result<Dacl, String> {
     Ok(Dacl { acl, descriptor })
 }
 
-/// Whether `dacl` already lets `sid` do `access` here and below.
-fn already_granted(dacl: &Dacl, sid: &Sid, access: u32) -> bool {
+/// Whether `dacl` already holds an entry of `ace_type` for `sid` covering
+/// `access`: for an allow entry, one that reaches what's inside too.
+fn has_entry(dacl: &Dacl, sid: &Sid, access: u32, ace_type: u8) -> bool {
     if dacl.acl.is_null() {
         return false;
     }
@@ -212,11 +258,14 @@ fn already_granted(dacl: &Dacl, sid: &Sid, access: u32) -> bool {
         if unsafe { GetAce(dacl.acl, i, &mut ace) } == 0 {
             return false;
         }
-        // SAFETY: every ACE starts with its header; only allow ACEs (type 0)
-        // are read further, as ACCESS_ALLOWED_ACE.
+        // SAFETY: every ACE starts with its header; only allow and deny ACEs
+        // (types 0 and 1, laid out alike) are read further, as
+        // ACCESS_ALLOWED_ACE.
         unsafe {
             let header = &*(ace as *const ACE_HEADER);
-            if header.AceType != 0 || header.AceFlags & inherits != inherits {
+            if header.AceType != ace_type
+                || (ace_type == ALLOW_ACE && header.AceFlags & inherits != inherits)
+            {
                 return false;
             }
             let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
@@ -226,17 +275,32 @@ fn already_granted(dacl: &Dacl, sid: &Sid, access: u32) -> bool {
     })
 }
 
-/// Give or take away `sid`'s access to `path` and everything in it.
-fn set_access(path: &Path, sid: &Sid, access: u32, grant: bool) -> Result<(), String> {
+/// Give `sid` `access` to `path` and everything in it.
+fn set_access(path: &Path, sid: &Sid, access: u32) -> Result<(), String> {
+    set_entry(path, sid, access, GRANT_ACCESS)
+}
+
+/// Keep `sid` out of the file `path` altogether, whatever its folder grants.
+/// An explicit deny entry comes before the inherited allow.
+fn deny_access(path: &Path, sid: &Sid) -> Result<(), String> {
+    set_entry(path, sid, ALL_ACCESS, DENY_ACCESS)
+}
+
+fn set_entry(path: &Path, sid: &Sid, access: u32, mode: ACCESS_MODE) -> Result<(), String> {
     let wpath = wide(path);
     let dacl = dacl_of(&wpath)?;
-    if grant && already_granted(&dacl, sid, access) {
+    let (ace_type, inheritance) = if mode == DENY_ACCESS {
+        (DENY_ACE, NO_INHERITANCE)
+    } else {
+        (ALLOW_ACE, SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+    };
+    if has_entry(&dacl, sid, access, ace_type) {
         return Ok(());
     }
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access,
-        grfAccessMode: if grant { GRANT_ACCESS } else { REVOKE_ACCESS },
-        grfInheritance: SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        grfAccessMode: mode,
+        grfInheritance: inheritance,
         Trustee: TRUSTEE_W {
             pMultipleTrustee: null_mut(),
             MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
@@ -489,11 +553,22 @@ pub fn release_folders(in_use: &[PathBuf], shared: &[PathBuf]) {
         .iter()
         .flat_map(|f| [Some(f.clone()), std::fs::canonicalize(f).ok()])
         .flatten()
-        .map(|f| container_name(&f).to_lowercase())
+        .map(|f| super::container_name(&f).to_lowercase())
         .collect();
     for profile in profiles() {
         let name = profile.name.to_lowercase();
-        if !name.starts_with("haruspex.python.") || keep.contains(&name) {
+        let folder = profile.display.as_deref().map(Path::new);
+        // A command's container is kept while its folder is there: a job's
+        // folder is in no session's list, and its container holds no grant
+        // anywhere else but the folder's git data.
+        if name.starts_with(&Kind::Command.prefix().to_lowercase())
+            && !folder.is_some_and(|f| f.is_absolute() && f.is_dir())
+        {
+            // SAFETY: NUL-terminated name.
+            unsafe { DeleteAppContainerProfile(wide(&profile.name).as_ptr()) };
+            continue;
+        }
+        if !name.starts_with(&Kind::Python.prefix().to_lowercase()) || keep.contains(&name) {
             continue;
         }
         if let (Some(folder), Ok(sid)) = (
@@ -533,11 +608,25 @@ pub fn release_folders(in_use: &[PathBuf], shared: &[PathBuf]) {
 /// The SID of `folder`'s container, as Windows lists it, while it exists.
 #[cfg(test)]
 pub fn container_sid_of(folder: &Path) -> Option<String> {
-    let name = container_name(folder).to_lowercase();
+    let name = super::container_name(folder).to_lowercase();
     profiles()
         .into_iter()
         .find(|p| p.name.to_lowercase() == name)
         .map(|p| p.sid)
+}
+
+/// Whether `folder` has a command container, as Windows lists them.
+#[cfg(test)]
+pub fn command_container_exists(folder: &Path) -> bool {
+    let name = Kind::Command.container_name(folder).to_lowercase();
+    profiles().iter().any(|p| p.name.to_lowercase() == name)
+}
+
+/// [`TOOLCHAIN_CAPABILITY`]'s SID, as text.
+#[cfg(test)]
+pub fn toolchain_capability_sid() -> String {
+    let sid = capability_sid(TOOLCHAIN_CAPABILITY).unwrap();
+    sid_string(sid.ptr).unwrap()
 }
 
 /// Whether `sid` holds its own entry on `on`.
@@ -641,15 +730,17 @@ fn quote(arg: &OsStr) -> Vec<u16> {
     out.encode_utf16().collect()
 }
 
-/// Start `launch` in `sid`'s container, wait for it, and return its exit code.
-fn run(launch: &Launch, sid: &Sid) -> Result<u32, String> {
-    let caps: Vec<Sid> = match launch.net {
+/// Start `launch` in `sid`'s container, holding `extra` capabilities as well
+/// as its network's, wait for it, and return its exit code.
+fn run(launch: &Launch, sid: &Sid, extra: Vec<Sid>) -> Result<u32, String> {
+    let mut caps: Vec<Sid> = match launch.net {
         Net::Isolated => Vec::new(),
         Net::All => ALL_NETWORK
             .iter()
             .map(|s| string_sid(s))
             .collect::<Result<_, _>>()?,
     };
+    caps.extend(extra);
     let mut cap_list: Vec<SID_AND_ATTRIBUTES> = caps
         .iter()
         .map(|c| SID_AND_ATTRIBUTES {
@@ -775,25 +866,61 @@ fn run(launch: &Launch, sid: &Sid) -> Result<u32, String> {
     Ok(code)
 }
 
-/// The helper: `args` are what follows `HELPER_FLAG --python` (see
-/// [`Launch::to_args`]). Grants the folders, runs Python, and exits with its
-/// code; any failure says what it couldn't do, on stderr, and exits 125.
-pub fn helper_main(args: Vec<OsString>) -> ! {
+/// Grant a command's toolchain folders to `cap`. A toolchain that can't be granted (a folder
+/// the user doesn't own, say) is left as it is: the command then fails on
+/// it as it would on any folder it can't read, and the rest still work.
+fn grant_toolchains(launch: &Launch, cap: &Sid) {
+    for folder in &launch.shared_writable {
+        let _ = set_access(folder, cap, MODIFY);
+    }
+    for folder in &launch.shared_readable {
+        let _ = set_access(folder, cap, READ_EXECUTE);
+    }
+}
+
+/// Keep `launch`'s denied files from the container and its capability.
+/// These do have to hold, so a failure stops the run.
+fn deny_files(launch: &Launch, sid: &Sid, cap: &Sid) -> Result<(), String> {
+    for file in launch.denied.iter().filter(|f| f.is_file()) {
+        deny_access(file, cap)?;
+        deny_access(file, sid)?;
+    }
+    Ok(())
+}
+
+/// The helper: `args` are what follows `HELPER_FLAG --python` or
+/// `--command` (see [`Launch::to_args`]). Grants the folders, runs the
+/// program, and exits with its code; any failure says what it couldn't do,
+/// on stderr, and exits 125.
+pub fn helper_main(kind: Kind, args: Vec<OsString>) -> ! {
     use std::io::Write;
     let outcome = Launch::from_args(args).and_then(|launch| {
-        let sid = container_sid(&launch.cwd)?;
+        let sid = container_sid(kind, &launch.cwd)?;
         for folder in &launch.writable {
-            set_access(folder, &sid, MODIFY, true)?;
+            set_access(folder, &sid, MODIFY)?;
         }
         for folder in &launch.readable {
-            set_access(folder, &sid, READ_EXECUTE, true)?;
+            set_access(folder, &sid, READ_EXECUTE)?;
         }
-        run(&launch, &sid)
+        let extra = match kind {
+            Kind::Python => Vec::new(),
+            Kind::Command => {
+                let cap = capability_sid(TOOLCHAIN_CAPABILITY)?;
+                grant_toolchains(&launch, &cap);
+                deny_files(&launch, &sid, &cap)?;
+                vec![cap]
+            }
+        };
+        run(&launch, &sid, extra)
     });
     match outcome {
         Ok(code) => std::process::exit(code as i32),
         Err(why) => {
-            let _ = writeln!(std::io::stderr(), "Python's sandbox: {why}");
+            let who = match kind {
+                Kind::Python => "Python's sandbox",
+                Kind::Command => "The network sandbox",
+            };
+            let _ = writeln!(std::io::stderr(), "{who}: {why}");
             std::process::exit(125);
         }
     }
