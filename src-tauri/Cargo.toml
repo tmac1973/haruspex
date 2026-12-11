@@ -127,8 +127,6 @@ tauri-plugin-single-instance = "2.5.5"
 # thiserror plus the one platform backend. See src/power.rs.
 keepawake = { version = "0.6.1", default-features = false }
 rmcp = { version = "3.5.1", features = ["auth", "client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
-tar = "0.4.46"
-flate2 = "1.1.10"
 quick-xml = "0.42.0"
 chrono = "0.4.45"
 # Google sign-in's PKCE digest and random verifier. Already in the tree

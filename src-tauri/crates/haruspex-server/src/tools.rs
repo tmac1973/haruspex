@@ -3,7 +3,7 @@
 //! built from the server's own hosts (generation and video tools on its
 //! sidecars and servers, the office writers and `check_3d` on the helper
 //! scripts of the web client it serves), a job's pictures, clips and music,
-//! the MCP servers' tools, memory's embedder, notebooks' scratch folder and
+//! the MCP servers' tools (starting the ones the user turned on), memory's embedder, notebooks' scratch folder and
 //! a notifier.
 
 use std::path::PathBuf;
@@ -95,9 +95,21 @@ pub fn wire(host: &ServerHost) {
 
     // The running MCP servers' tools, and the catalog's default tools read
     // from Settings → MCP servers.
+    let servers_root = s.folders.data.join("mcp").join("servers");
     let mcp = haruspex_services::mcp::core_bridge::SupervisorMcpBridge::new(s.mcp.clone());
-    mcp.set_defaults_source(s.db.clone(), s.folders.data.join("mcp").join("servers"));
-    s.core.tools.set_mcp_bridge(mcp);
+    mcp.set_defaults_source(s.db.clone(), servers_root.clone());
+    s.core.tools.set_mcp_bridge(mcp.clone());
+
+    // The servers the user turned on start now, as the desktop app starts
+    // them, after an update a previous run left half done is put right.
+    let (db, supervisor) = (s.db.clone(), s.mcp.clone());
+    tokio::spawn(async move {
+        for id in haruspex_services::mcp::update::recover(&servers_root) {
+            log::info!("[mcp] rolled back an interrupted update of {id}");
+        }
+        haruspex_services::mcp::autostart::start_enabled(&db, &servers_root, &supervisor, &mcp)
+            .await;
+    });
 
     s.core.set_memory_embedder(Arc::new(
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),

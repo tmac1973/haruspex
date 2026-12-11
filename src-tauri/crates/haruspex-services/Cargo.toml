@@ -19,6 +19,8 @@ pdfium-render = { version = "0.9.4", default-features = false, features = ["pdfi
 rust_xlsxwriter = "0.104"
 unicode-normalization = "0.1"
 zip = "9.0"
+tar = "0.4.46"
+flate2 = "1.1.10"
 chrono = "0.4.45"
 chrono-tz = "0.10.4"
 # Memory's on-device embeddings (`memory::embedder`). `onig` is the

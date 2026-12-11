@@ -203,8 +203,8 @@ fn move_names(names: &[String], from: &Path, to: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::integrations::mcp::catalog::{Acquisition, CatalogEntry, CommandSpec};
-    use crate::integrations::mcp::manifest::MANIFEST_FILE;
+    use crate::mcp::catalog::{Acquisition, CatalogEntry, CommandSpec};
+    use crate::mcp::manifest::MANIFEST_FILE;
 
     fn entry(version: &str) -> CatalogEntry {
         CatalogEntry {
