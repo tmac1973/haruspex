@@ -109,10 +109,5 @@ pub fn app_protected_targets(
 
 #[tauri::command]
 pub async fn code_write_overflow(content: String) -> Result<String, String> {
-    let nanos = crate::time_util::now_nanos();
-    let path = std::env::temp_dir().join(format!("haruspex-run-output-{nanos}.txt"));
-    tokio::fs::write(&path, content)
-        .await
-        .map_err(|e| format!("Failed to write overflow file: {e}"))?;
-    Ok(path.to_string_lossy().into_owned())
+    write_overflow(content).await
 }

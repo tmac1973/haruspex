@@ -630,6 +630,18 @@ pub struct ProtectedTargets {
     pub ports: Vec<ProtectedPort>,
 }
 
+/// Spill a command's full output to a temp file when it's too big to return
+/// inline; its path. The model reads it back with `fs_read_text`'s offset
+/// and limit instead of carrying it all in context.
+pub async fn write_overflow(content: String) -> Result<String, String> {
+    let nanos = crate::time_util::now_nanos();
+    let path = std::env::temp_dir().join(format!("haruspex-run-output-{nanos}.txt"));
+    tokio::fs::write(&path, content)
+        .await
+        .map_err(|e| format!("Failed to write overflow file: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// One of Haruspex's own folders, for [`protected_targets`].
 #[derive(Clone, Debug)]
 pub struct OwnDir {

@@ -328,7 +328,7 @@ async fn with_output(header: &str, body: &str) -> String {
     let Some(shortened) = head_and_tail(body, INLINE_OUTPUT_MAX_BYTES) else {
         return format!("{header}\n{body}");
     };
-    match crate::code_tools::code_write_overflow(body.to_string()).await {
+    match crate::command_run::write_overflow(body.to_string()).await {
         Ok(path) => format!(
             "{header}\n{shortened}\nFull output ({} bytes) saved to {path} — read it with fs_read_text (offset/limit).",
             body.len()

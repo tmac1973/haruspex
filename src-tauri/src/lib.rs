@@ -470,7 +470,7 @@ pub fn run() {
                     .inner()
                     .clone();
                 let host_bridge = std::sync::Arc::new(
-                    host_tools::TauriHostToolBridge::new(
+                    host_tools::HostTools::new(
                         std::sync::Arc::downgrade(&core_arc),
                         app.state::<ShellManager>().inner().clone(),
                         app.state::<code_tools::background::CodeBgManager>()
@@ -479,14 +479,14 @@ pub fn run() {
                         app.state::<tasks::BackgroundTasks>().inner().clone(),
                     )
                     .with_media(
-                        app.handle().clone(),
+                        host_tools::media::media_host(app.handle()),
                         app.state::<Database>().inner().clone(),
                     )
-                    .with_check3d(
+                    .with_check3d(host_tools::check3d::headless(
                         app.handle().clone(),
                         app.state::<Database>().inner().clone(),
-                    )
-                    .with_office(app.handle().clone()),
+                    ))
+                    .with_office(host_tools::office::office_host(app.handle())),
                 );
                 host_bridge.warm_up();
                 // The 3D judge runs in the main window while it is open, and in

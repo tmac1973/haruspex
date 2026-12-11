@@ -40,6 +40,14 @@ Settings → Shell → Memory limit, and its background processes keep their log
 under the cache folder (`code-bg/`). A watched background command isn't
 followed: no window is there to take its notice turn.
 
+Turns get the same host tools as the app with its window closed: document
+readers and downloads, pictures, clips, speech and music on the servers
+Settings names, video editing and transcription, documents, spreadsheets and
+decks on the bundled Node, PDF pages, `check_3d` in an installed Chromium,
+calendars, contacts and cameras. The office builder and `check_3d`'s helpers
+come from the web client's `helpers/` (`--web`); a dev build reads the
+repository's `static/helpers/`.
+
 It starts llama-server from Settings → Inference, as the app does. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
