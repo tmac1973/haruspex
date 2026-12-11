@@ -21,11 +21,11 @@ A server you probe or **Add** is kept under **Saved servers**; the other generat
 
 ### Set up llama-toolchest
 
-If your chat model comes from a toolchest, its address and key are filled in; otherwise enter the **Server address** (`http://host:3000`) and an **API key** from Settings → API keys. Press **Probe**, then choose a music instance as the **Model**. A stopped instance starts on first use. Models are added in llama-toolchest.
+If your chat model comes from a toolchest, its address and key are filled in; otherwise enter the **Server address** (`http://host:3000`) and an **API key** from Settings → API keys. Press **Probe**, then choose a music instance as the **Model**. A stopped instance starts on first use; models are added in llama-toolchest.
 
 ### Set up ace-server
 
-Enter the **Server address** of ace-server itself (`http://host:8083`), not a llama-toolchest in front of it. Press **Probe**. **Model** lists the synthesis models the server loaded; **Server default** uses its first. ace-server has no API key and makes one song at a time.
+Enter the **Server address** of ace-server itself (`http://host:8083`), not a llama-toolchest in front of it. Press **Probe**. **Model** lists the synthesis models the server loaded; **Server default** uses its first. ace-server has no API key and makes one song at a time. It reads only MP3 and WAV; other songs are sent as WAV, which needs ffmpeg.
 
 ## Check it works
 
@@ -39,7 +39,7 @@ Ask for one: "a 45-second lo-fi track about rain", or give lyrics. The assistant
 
 You can ask for a length (5 to 240 seconds), tempo, key, time signature, language, or WAV instead of MP3. Each seed is noted, so "the same, but faster" keeps the rest.
 
-With a working folder set in Chat, the assistant can also save the song there: ask "save it as rain.mp3", then or later. You're asked before an existing file is replaced. Without a folder it can't save files.
+With a working folder set in Chat, the assistant can also save the song there: ask "save it as rain.mp3", then or later. You're asked before an existing file is replaced.
 
 ## Make songs in the background
 
