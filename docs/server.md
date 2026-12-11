@@ -2,7 +2,46 @@
 
 `haruspex-server` is Haruspex with no window. It builds the same core and
 services as the desktop app (`src-tauri/crates/haruspex-server/`) and serves
-the browser client over HTTPS, as Remote control does. It is not packaged yet.
+the browser client over HTTPS, as Remote control does. Each release has a
+Linux x86_64 tarball of it.
+
+## Install from a release
+
+The tarball `haruspex-server-<version>-x86_64-unknown-linux-gnu.tar.gz`
+holds the program, its sidecars and libraries, the web client (`build/`),
+a systemd unit and an AppArmor profile. It needs a glibc as new as
+Ubuntu 25.10's, which the release is built on.
+
+```bash
+sha256sum -c haruspex-server-*.tar.gz.sha256
+sudo mkdir -p /opt/haruspex-server
+sudo tar -xzf haruspex-server-*.tar.gz -C /opt/haruspex-server --strip-components=1
+sudo useradd --system --home-dir /var/lib/haruspex-server --shell /usr/sbin/nologin haruspex
+sudo cp /opt/haruspex-server/haruspex-server.service /etc/systemd/system/
+```
+
+On Ubuntu 24.04 and later, AppArmor stops unprivileged user namespaces,
+which the sandbox for `run_python` and `run_command` needs. Load the profile:
+
+```bash
+sudo cp /opt/haruspex-server/apparmor-haruspex-server /etc/apparmor.d/haruspex-server
+sudo apparmor_parser -r /etc/apparmor.d/haruspex-server
+```
+
+Pair a browser once by hand, then start the service:
+
+```bash
+sudo systemd-run --pty --uid=haruspex -p StateDirectory=haruspex-server \
+  -E HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server --pair laptop
+# open the printed link, then Ctrl-C
+sudo systemctl enable --now haruspex-server
+```
+
+The data folder is `/var/lib/haruspex-server`. The server listens on this
+computer only until a paired browser turns on Settings → Remote control's
+choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
+Logs go to `journalctl -u haruspex-server`.
 
 ## Build and run
 
@@ -70,8 +109,5 @@ with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 ## What it doesn't do yet
 
-- Terminals in the browser: the Shell tab's live terminal needs the app's
-  terminal manager.
 - Anything that needs the desktop window: the window's own Code engine
   (`/api/v1/op`), screen capture and keeping the computer awake.
-- Show download progress: model downloads run, but nothing reports progress.

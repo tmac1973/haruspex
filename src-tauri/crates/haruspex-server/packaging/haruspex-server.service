@@ -1,0 +1,32 @@
+# systemd unit for haruspex-server, for a tarball unpacked to
+# /opt/haruspex-server. See docs/server.md ("Install from a release").
+#
+# Keep the hardening light: run_python and run_command's sandbox makes
+# unprivileged user namespaces, so RestrictNamespaces=, PrivateUsers= and
+# SystemCallFilter= would turn it off.
+
+[Unit]
+Description=Haruspex server
+Documentation=https://github.com/tmac1973/haruspex/blob/main/docs/server.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=haruspex
+Group=haruspex
+# The render and video groups let llama-server and whisper-server reach the
+# GPU through Vulkan.
+SupplementaryGroups=render video
+StateDirectory=haruspex-server
+Environment=HARUSPEX_DATA_DIR=/var/lib/haruspex-server
+ExecStart=/opt/haruspex-server/haruspex-server
+Restart=on-failure
+RestartSec=5
+# It stops its sidecars and MCP servers itself on SIGTERM.
+KillMode=mixed
+TimeoutStopSec=60
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

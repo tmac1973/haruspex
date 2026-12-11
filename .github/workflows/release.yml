@@ -367,6 +367,19 @@ jobs:
             npm run tauri build -- ${{ matrix.tauri_args }}
           fi
 
+      # haruspex-server for Linux: the program beside the same sidecars,
+      # libraries and web client the app bundles, with a systemd unit and an
+      # AppArmor profile, as one tarball (docs/server.md). Built after the app,
+      # so the web client in build/ and the sidecars are already in place.
+      - name: Pack haruspex-server (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TAG: ${{ github.event.inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          CARGO_BUILD_JOBS=2 ./scripts/package-server.sh \
+            --version "${TAG#v}" --target ${{ matrix.target }}
+
       - name: Upload artifacts to release
         uses: softprops/action-gh-release@v2
         with:
@@ -382,3 +395,5 @@ jobs:
             src-tauri/target/release/bundle/macos/*.app.tar.gz
             src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
             src-tauri/target/aarch64-apple-darwin/release/bundle/macos/*.app.tar.gz
+            dist/haruspex-server-*.tar.gz
+            dist/haruspex-server-*.tar.gz.sha256
