@@ -15,13 +15,28 @@ pub struct XlsxSheet {
     pub rows: Vec<Vec<String>>,
 }
 
-/// Decide whether a cell string is numeric. The ODS and XLSX writers must
-/// agree on this so a value lands as a number in one format and text in the
-/// other — route both through this one classifier.
-fn cell_as_number(cell: &str) -> Option<f64> {
+/// What a cell string becomes. The ODS and XLSX writers must agree on this,
+/// so they both route through [`classify`].
+#[derive(Debug, PartialEq)]
+enum Cell<'a> {
+    Number(f64),
+    /// A formula, `=` included, as the tool's schema promises for a string
+    /// that starts with "=".
+    Formula(&'a str),
+    Text(&'a str),
+}
+
+fn classify(cell: &str) -> Cell<'_> {
     // "NaN"/"inf" parse as f64 but are not representable spreadsheet
     // numbers — emitting office:value="NaN" produces an invalid document.
-    cell.parse::<f64>().ok().filter(|n| n.is_finite())
+    if let Some(n) = cell.parse::<f64>().ok().filter(|n| n.is_finite()) {
+        return Cell::Number(n);
+    }
+    // A lone "=" is text, not an empty formula.
+    if cell.starts_with('=') && cell.len() > 1 {
+        return Cell::Formula(cell);
+    }
+    Cell::Text(cell)
 }
 
 /// Build a minimal OpenDocument Spreadsheet (.ods) file from a slice of
@@ -70,7 +85,7 @@ pub fn build_ods(sheets: &[XlsxSheet]) -> Result<Vec<u8>, String> {
 
         let mut body_xml = String::from(
             r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.2">
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:msoxl="http://schemas.microsoft.com/office/excel/formula" office:version="1.2">
 <office:body><office:spreadsheet>"#,
         );
         for sheet in sheets {
@@ -83,17 +98,23 @@ pub fn build_ods(sheets: &[XlsxSheet]) -> Result<Vec<u8>, String> {
             for row in &sheet.rows {
                 body_xml.push_str("<table:table-row>");
                 for cell in row {
-                    if let Some(n) = cell_as_number(cell) {
-                        body_xml.push_str(&format!(
+                    match classify(cell) {
+                        Cell::Number(n) => body_xml.push_str(&format!(
                             r#"<table:table-cell office:value-type="float" office:value="{}"><text:p>{}</text:p></table:table-cell>"#,
                             n,
                             escape_xml(cell)
-                        ));
-                    } else {
-                        body_xml.push_str(&format!(
+                        )),
+                        // `msoxl:` is Excel's own syntax (A1 references, `,`
+                        // between arguments), which LibreOffice reads and
+                        // works out on opening, so the formula goes as given.
+                        Cell::Formula(f) => body_xml.push_str(&format!(
+                            r#"<table:table-cell table:formula="msoxl:{}"/>"#,
+                            escape_xml(f)
+                        )),
+                        Cell::Text(t) => body_xml.push_str(&format!(
                             r#"<table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>"#,
-                            escape_xml(cell)
-                        ));
+                            escape_xml(t)
+                        )),
                     }
                 }
                 body_xml.push_str("</table:table-row>");
@@ -142,17 +163,20 @@ pub async fn fs_write_xlsx(
             worksheet
                 .set_name(&sheet_data.name)
                 .map_err(|e| format!("Failed to set sheet name: {}", e))?;
+            // No stored result rather than 0, so LibreOffice works each
+            // formula out on opening too (Excel always does).
+            worksheet.set_formula_result_default("");
             for (row_idx, row) in sheet_data.rows.iter().enumerate() {
                 for (col_idx, cell) in row.iter().enumerate() {
-                    if let Some(n) = cell_as_number(cell) {
-                        worksheet
-                            .write_number(row_idx as u32, col_idx as u16, n)
-                            .map_err(|e| format!("Failed to write cell: {}", e))?;
-                    } else {
-                        worksheet
-                            .write_string(row_idx as u32, col_idx as u16, cell)
-                            .map_err(|e| format!("Failed to write cell: {}", e))?;
+                    let (r, c) = (row_idx as u32, col_idx as u16);
+                    match classify(cell) {
+                        Cell::Number(n) => worksheet.write_number(r, c, n).map(|_| ()),
+                        Cell::Formula(f) => worksheet
+                            .write_formula(r, c, rust_xlsxwriter::Formula::new(f))
+                            .map(|_| ()),
+                        Cell::Text(t) => worksheet.write_string(r, c, t).map(|_| ()),
                     }
+                    .map_err(|e| format!("Failed to write cell: {}", e))?;
                 }
             }
         }
@@ -188,6 +212,16 @@ pub async fn fs_write_ods(
             .map_err(|e| format!("ods build task failed: {}", e))??;
 
     write_bytes_to_workdir(&resolved, &bytes).await
+}
+
+/// A formula as calamine reads it, without its `=` and, from an ODS, without
+/// its namespace (`of:=`, `msoxl:=`).
+fn formula_text(raw: &str) -> &str {
+    let bare = match raw.split_once(":=") {
+        Some((ns, rest)) if !ns.is_empty() && ns.chars().all(|c| c.is_ascii_alphanumeric()) => rest,
+        _ => raw,
+    };
+    bare.trim_start_matches('=')
 }
 
 pub async fn fs_read_xlsx(
@@ -239,18 +273,37 @@ pub async fn fs_read_xlsx(
             ));
         }
 
-        for row in range.rows() {
+        // A formula nobody has worked out yet (as Haruspex writes them) has
+        // no value: show the formula itself rather than a blank.
+        let formulas = workbook.worksheet_formula(&target_sheet).ok();
+        let (top, left) = range.start().unwrap_or((0, 0));
+        let formula_at = |r: usize, c: usize| {
+            let at = (top + r as u32, left + c as u32);
+            formulas
+                .as_ref()
+                .and_then(|f| f.get_value(at))
+                .map(|f| formula_text(f))
+                .filter(|f| !f.is_empty())
+                .map(|f| format!("={f}"))
+        };
+        let quoted = |s: &str| {
+            if s.contains(',') || s.contains('"') || s.contains('\n') {
+                format!("\"{}\"", s.replace('"', "\"\""))
+            } else {
+                s.to_string()
+            }
+        };
+
+        for (r, row) in range.rows().enumerate() {
             let row_text: Vec<String> = row
                 .iter()
-                .map(|cell| match cell {
-                    Data::Empty => String::new(),
-                    Data::String(s) => {
-                        if s.contains(',') || s.contains('"') || s.contains('\n') {
-                            format!("\"{}\"", s.replace('"', "\"\""))
-                        } else {
-                            s.clone()
-                        }
+                .enumerate()
+                .map(|(c, cell)| match cell {
+                    Data::Empty => formula_at(r, c).map(|f| quoted(&f)).unwrap_or_default(),
+                    Data::String(s) if s.is_empty() => {
+                        formula_at(r, c).map(|f| quoted(&f)).unwrap_or_default()
                     }
+                    Data::String(s) => quoted(s),
                     Data::Float(f) => f.to_string(),
                     Data::Int(i) => i.to_string(),
                     Data::Bool(b) => b.to_string(),
@@ -282,6 +335,103 @@ mod tests {
     use super::*;
     use crate::fs_tools::test_support::{assert_odf_mimetype, read_zip_entry};
     use crate::test_util::temp_dir;
+
+    fn budget() -> Vec<XlsxSheet> {
+        let row = |a: &str, b: &str| vec![a.to_string(), b.to_string()];
+        vec![XlsxSheet {
+            name: "Budget".to_string(),
+            rows: vec![
+                row("Item", "Cost"),
+                row("Boat", "80"),
+                row("Ice", "25"),
+                row("Total", "=SUM(B2:B3)"),
+                row("=", "=B4*2"),
+            ],
+        }]
+    }
+
+    #[test]
+    fn a_read_formula_loses_its_namespace_and_equals() {
+        assert_eq!(formula_text("SUM(B2:B3)"), "SUM(B2:B3)");
+        assert_eq!(formula_text("of:=SUM([.B2:.B3])"), "SUM([.B2:.B3])");
+        assert_eq!(formula_text("msoxl:=SUM(B2:B3)"), "SUM(B2:B3)");
+        assert_eq!(formula_text("=A1"), "A1");
+        assert_eq!(formula_text("IF(A1=\"x:=\",1,2)"), "IF(A1=\"x:=\",1,2)");
+    }
+
+    #[test]
+    fn a_string_starting_with_equals_is_a_formula() {
+        assert_eq!(classify("=SUM(B2:B3)"), Cell::Formula("=SUM(B2:B3)"));
+        assert_eq!(classify("="), Cell::Text("="));
+        assert_eq!(classify("42"), Cell::Number(42.0));
+        assert_eq!(classify("NaN"), Cell::Text("NaN"));
+        assert_eq!(classify("Total"), Cell::Text("Total"));
+    }
+
+    #[test]
+    fn ods_writes_formulas_in_excel_syntax() {
+        let content = read_zip_entry(&build_ods(&budget()).unwrap(), "content.xml");
+        assert!(
+            content.contains(r#"xmlns:msoxl="http://schemas.microsoft.com/office/excel/formula""#)
+        );
+        assert!(
+            content.contains(r#"<table:table-cell table:formula="msoxl:=SUM(B2:B3)"/>"#),
+            "{content}"
+        );
+        // A lone "=" stays text.
+        assert!(content.contains(r#"<text:p>=</text:p>"#), "{content}");
+    }
+
+    #[tokio::test]
+    async fn an_ods_reads_back_with_its_formulas() {
+        let dir = temp_dir("ods_formula");
+        fs_write_ods(dir.to_string_lossy().into(), "b.ods".into(), budget(), None)
+            .await
+            .unwrap();
+        let read = fs_read_xlsx(dir.to_string_lossy().into(), "b.ods".into(), None)
+            .await
+            .unwrap();
+        assert!(read.contains("Boat,80"), "{read}");
+        assert!(read.contains("Total,=SUM(B2:B3)"), "{read}");
+    }
+
+    #[tokio::test]
+    async fn xlsx_writes_formulas_as_formulas() {
+        let dir = temp_dir("xlsx_formula");
+        fs_write_xlsx(
+            dir.to_string_lossy().into(),
+            "b.xlsx".into(),
+            budget(),
+            None,
+        )
+        .await
+        .unwrap();
+        let bytes = std::fs::read(dir.join("b.xlsx")).unwrap();
+        let sheet = read_zip_entry(&bytes, "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("<f>SUM(B2:B3)</f>"), "{sheet}");
+        assert!(sheet.contains("<f>"), "{sheet}");
+        assert!(!sheet.contains("<f>=</f>"), "{sheet}");
+
+        // Read back before anyone opened it: the formula, not a blank.
+        let read = fs_read_xlsx(dir.to_string_lossy().into(), "b.xlsx".into(), None)
+            .await
+            .unwrap();
+        assert!(read.contains("Total,=SUM(B2:B3)"), "{read}");
+        assert!(read.contains("=,=B4*2"), "{read}");
+    }
+
+    /// Writes both files to `$HX_SHEETS_OUT`, to open in LibreOffice by hand.
+    #[tokio::test]
+    #[ignore = "writes files for a person to open"]
+    async fn write_formula_samples() {
+        let out = std::env::var("HX_SHEETS_OUT").unwrap();
+        fs_write_xlsx(out.clone(), "budget.xlsx".into(), budget(), Some(true))
+            .await
+            .unwrap();
+        fs_write_ods(out, "budget.ods".into(), budget(), Some(true))
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn build_ods_produces_valid_odf_zip() {
