@@ -157,7 +157,8 @@ impl HostRpcEnv for ServerHost {
         }
     }
     fn progress(&self) -> Arc<dyn Fn(DownloadProgress) + Send + Sync> {
-        // No page to show it to; the download's own log lines say how it went.
+        // A browser follows a download through core's `downloadProgress`
+        // events, which the model manager publishes on core's bus itself.
         Arc::new(|_| {})
     }
     fn resource_dir(&self) -> Option<PathBuf> {
@@ -191,11 +192,10 @@ impl LlamaHost for ServerHost {
     fn active_model_path(&self, preferred: Option<&str>) -> Option<String> {
         self.s().models.active_model_path(preferred)
     }
-    /// No page talks to llama-server straight: browsers go through the
-    /// server. `None` leaves its CORS open, which only matters to a browser
-    /// on this computer, since llama-server listens on loopback.
+    /// No page talks to llama-server: the browser client goes through the
+    /// owner API. So CORS lets no page read its replies.
     fn page_origin(&self) -> Option<String> {
-        None
+        Some(haruspex_services::server::NO_PAGE_ORIGIN.to_string())
     }
     fn page_open(&self) -> bool {
         false
