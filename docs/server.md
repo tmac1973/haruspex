@@ -48,6 +48,12 @@ calendars, contacts and cameras. The office builder and `check_3d`'s helpers
 come from the web client's `helpers/` (`--web`); a dev build reads the
 repository's `static/helpers/`.
 
+A job's pictures, clips and music are made as the app makes them with its
+window closed. Turns see the tools of the MCP servers that are running;
+memory's embedder and notebooks' scratch folder (`notebook_work/`) live in the
+data folder. A job's notice, which the app shows as a desktop notification,
+goes to the log.
+
 It starts llama-server from Settings → Inference, as the app does. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 

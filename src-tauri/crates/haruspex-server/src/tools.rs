@@ -1,7 +1,10 @@
-//! The host tools turns call on (`haruspex_services::host_tools::bridge`),
-//! built from the server's own hosts: generation and video tools on its
+//! What core calls on that the server provides, as the desktop app's setup
+//! hands it over: the host tools (`haruspex_services::host_tools::bridge`)
+//! built from the server's own hosts (generation and video tools on its
 //! sidecars and servers, the office writers and `check_3d` on the helper
-//! scripts of the web client it serves.
+//! scripts of the web client it serves), a job's pictures, clips and music,
+//! the MCP servers' tools, memory's embedder, notebooks' scratch folder and
+//! a notifier.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -72,4 +75,50 @@ pub fn wire(host: &ServerHost) {
         s.core.set_model_judges(judges);
     }
     s.core.tools.set_host_bridge(tools);
+
+    // A job's pictures, clips, music and speech, as the app makes them with
+    // its window closed.
+    s.core
+        .set_job_images(haruspex_services::host_tools::media::job_images::host(
+            host.media_host(),
+            s.db.clone(),
+        ));
+    s.core
+        .set_job_video(haruspex_services::host_tools::media::job_video::host(
+            host.media_host(),
+            s.db.clone(),
+        ));
+    let (sound, media) =
+        haruspex_services::host_tools::media::job_media::hosts(host.media_host(), s.db.clone());
+    s.core.set_job_sound(sound);
+    s.core.set_job_media(media);
+
+    // The running MCP servers' tools, and the catalog's default tools read
+    // from Settings → MCP servers.
+    let mcp = haruspex_services::mcp::core_bridge::SupervisorMcpBridge::new(s.mcp.clone());
+    mcp.set_defaults_source(s.db.clone(), s.folders.data.join("mcp").join("servers"));
+    s.core.tools.set_mcp_bridge(mcp);
+
+    s.core.set_memory_embedder(Arc::new(
+        haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),
+    ));
+    match haruspex_services::blob_cache::cache_dir_in(
+        &s.folders.data,
+        "notebook_work",
+        "notebook work",
+    ) {
+        Ok(root) => s.core.set_notebook_work_root(root),
+        Err(e) => log::warn!("[server] notebook work folder unavailable: {e}"),
+    }
+    s.core.set_notifier(Arc::new(LogNotifier));
+}
+
+/// A job that ran while nobody watched says how it ended. The server has no
+/// desktop to show it on, so it goes to the log.
+struct LogNotifier;
+
+impl haruspex_core::notify::Notifier for LogNotifier {
+    fn notify(&self, title: &str, body: &str) {
+        log::info!("[notice] {title}: {body}");
+    }
 }
