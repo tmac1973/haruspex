@@ -61,6 +61,8 @@ pub struct Server {
     pub whisper: WhisperServer,
     /// The interactive shell tools' terminals.
     pub terminals: haruspex_services::shell::ShellManager,
+    /// The cameras' ambient-log watchers.
+    pub cameras: haruspex_services::camera::watcher::WatcherRegistry,
     /// Research by email's inbox watchers.
     pub email_watch: haruspex_services::email::watch::EmailWatch,
     /// `run_command`'s background processes.
@@ -105,7 +107,7 @@ impl Server {
         }
     }
 
-    fn transcriber(&self) -> Transcriber {
+    pub fn transcriber(&self) -> Transcriber {
         Transcriber {
             sidecars: self.sidecars(),
             whisper: self.video_whisper.clone(),

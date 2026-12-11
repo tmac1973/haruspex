@@ -58,7 +58,8 @@ goes to the log. The Shell tab's live terminal works from a browser, when
 Settings → Remote control → Allow remote shell access is on; its output goes
 out as core events. Research by email's inbox watchers start
 with the server and follow the saved jobs and accounts, checked every
-minute. The skills Haruspex ships are copied into the data folder's
+minute. The cameras' watchers follow Settings → Cameras the same way; their
+events go to the database, with no window to show them. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
 It starts llama-server from Settings → Inference, as the app does. No page

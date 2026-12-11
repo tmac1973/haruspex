@@ -111,6 +111,9 @@ async fn run(options: Options) -> Result<(), String> {
     // Background commands never outlive the server.
     s.code_bg.stop_all().await;
     s.email_watch.stop_all();
+    // Before the video whisper-server: an event being logged holds a lease
+    // on it.
+    s.cameras.stop_all().await;
     let _ = s.llama.stop().await;
     let _ = s.whisper.stop().await;
     let _ = s.video_whisper.0.stop().await;
@@ -303,6 +306,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         code_bg,
         terminals: haruspex_services::shell::ShellManager::new(),
         email_watch: Default::default(),
+        cameras: Default::default(),
         web,
         models,
         jobs,
