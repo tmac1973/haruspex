@@ -7,7 +7,7 @@ import type { CoreEvent } from '#lib/ipc/gen/CoreEvent.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import type { DbConversationSummary } from '#lib/stores/db.ts';
 import { registerCoreEventListener } from '#lib/stores/coreEventBridge.svelte.ts';
-import { getActiveConversationId } from '#lib/stores/session.svelte.ts';
+import { getActiveConversationId, setWorkingDirState } from '#lib/stores/session.svelte.ts';
 import { loadConversationMessages } from '#lib/stores/chat/conversations.ts';
 import {
 	getConversations,
@@ -73,6 +73,27 @@ export function mergeConversationSummaries(
 	});
 }
 
+/** Each chat's folder as the database last gave it here. */
+const seenDirs = new Map<string, string>();
+
+/**
+ * Take each chat's folder from the list when it is new here or another
+ * client changed it. Without this a chat made elsewhere (a browser, the API,
+ * a guest) ran this client's turns, its notice turns too, in the default
+ * folder. One that only this client changed keeps its value, even before
+ * its database write lands. NULL (a chat older than per-chat folders) is
+ * the window's to fill (`initChatStore`).
+ */
+export function syncWorkingDirs(
+	summaries: Pick<DbConversationSummary, 'id' | 'working_dir'>[]
+): void {
+	for (const s of summaries) {
+		if (s.working_dir === null || seenDirs.get(s.id) === s.working_dir) continue;
+		seenDirs.set(s.id, s.working_dir);
+		setWorkingDirState(s.id, s.working_dir || null);
+	}
+}
+
 async function refreshConversationList(reloadId?: string): Promise<void> {
 	if (refreshing) {
 		again = { reloadId: reloadId ?? again?.reloadId };
@@ -82,6 +103,7 @@ async function refreshConversationList(reloadId?: string): Promise<void> {
 	try {
 		const summaries = await rpc.db_list_conversations();
 		setConversations(mergeConversationSummaries(getConversations(), summaries));
+		syncWorkingDirs(summaries);
 		const activeId = getActiveConversationId();
 		// The open chat is kept, not copied (see above), so its messages are
 		// read again: a turn another client ran is in the database only.
