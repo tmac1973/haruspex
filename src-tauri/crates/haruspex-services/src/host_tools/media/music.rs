@@ -1,4 +1,5 @@
-//! `generate_music` with no window, on a llama-toolchest server.
+//! `generate_music` with no window, on a llama-toolchest server, or on an
+//! ace-server reached directly (`music_ace.rs`).
 //!
 //! A song is a job on toolchest's queue (`/v1/music/jobs`): made, polled once
 //! a second until it ends, downloaded into the audio cache (toolchest forgets
@@ -8,8 +9,7 @@
 //! The rules, limits and answers are the window tool's
 //! (`src/lib/agent/tools/music-gen.ts`, `src/lib/music/toolchest/`). Two
 //! things it does are left to the window: a `style_reference` song, which is
-//! an upload from the conversation, and running in the background. An
-//! ace-server is not spoken to from here at all.
+//! an upload from the conversation, and running in the background.
 
 use std::time::Duration;
 
@@ -36,7 +36,7 @@ const DEFAULT_SECONDS: i64 = 30;
 /// The largest seed every engine takes (acestep.cpp's noise is the tightest).
 const MAX_SEED: u64 = u32::MAX as u64;
 /// What ACE-Step reads as "no vocals".
-const INSTRUMENTAL: &str = "[Instrumental]";
+pub const INSTRUMENTAL: &str = "[Instrumental]";
 /// A song this much shorter than asked for is said to be short.
 const SHORT_BY_SECONDS: f64 = 2.0;
 /// How long one call to the server may take.
@@ -70,7 +70,7 @@ impl Format {
     }
 
     /// The file's type, for the cache when the server doesn't say.
-    fn mime(self) -> &'static str {
+    pub fn mime(self) -> &'static str {
         match self {
             Self::Mp3 => "audio/mpeg",
             Self::Wav => "audio/wav",
@@ -801,11 +801,9 @@ async fn keep_song(
 /// control: ten seconds on the saved server, kept in the audio cache linked to
 /// nothing, so it goes after an hour. Its hash.
 pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String> {
-    if text_setting(db, "musicBackendKind") != "llama-toolchest" {
-        return Err(
-            "Only a llama-toolchest server can be tested from here; test an ace-server in the Haruspex window."
-                .into(),
-        );
+    let kind = text_setting(db, "musicBackendKind");
+    if kind != TOOLCHEST && kind != super::music_ace::ACE_SERVER {
+        return Err(format!("No music server is set — {SECTION}."));
     }
     let args = parse_args(
         &json!({
@@ -817,13 +815,23 @@ pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String
         }),
         DEFAULT_SECONDS,
     )?;
+    let cancel = CancellationToken::new();
+    if kind == super::music_ace::ACE_SERVER {
+        let ace = super::music_ace::AceServer::from_settings(db);
+        let made = super::music_ace::make_song(&ace, &args, random_seed(), &cancel, POLL).await?;
+        let dir = host.audio_dir()?;
+        let mime = args.format.mime();
+        let stored =
+            super::music_ace::keep(db, &dir, &ace, &made.id, (mime, &args.title), (None, None))
+                .await?;
+        return Ok(stored.hash);
+    }
     let key_id = text_setting(db, "musicToolchestApiKeyId");
     let server = Server {
         base_url: text_setting(db, "musicToolchestBaseUrl"),
         api_key: api_key(db, &key_id).await.unwrap_or_default(),
     };
     let chosen = text_setting(db, "musicToolchestModelId");
-    let cancel = CancellationToken::new();
     let (job, _model) = make_song(&server, &chosen, &args, random_seed(), &cancel, POLL).await?;
     let dir = host.audio_dir()?;
     let stored = keep_song(db, &dir, &server, &job, &args, (None, None)).await?;
@@ -915,6 +923,9 @@ async fn make(
     owner: (Option<String>, Option<String>),
     cancel: &CancellationToken,
 ) -> Result<MadeSong, String> {
+    if text_setting(&media.db, "musicBackendKind") == super::music_ace::ACE_SERVER {
+        return make_on_ace(media, parsed, owner, cancel).await;
+    }
     let key_id = text_setting(&media.db, "musicToolchestApiKeyId");
     let server = Server {
         base_url: text_setting(&media.db, "musicToolchestBaseUrl"),
@@ -953,6 +964,53 @@ async fn make(
         hash: stored.hash,
         mime: stored.mime,
         model,
+        notes,
+    })
+}
+
+/// [`make`] on Settings → Music generation's ace-server.
+async fn make_on_ace(
+    media: &HeadlessMedia,
+    parsed: &MusicArgs,
+    owner: (Option<String>, Option<String>),
+    cancel: &CancellationToken,
+) -> Result<MadeSong, String> {
+    use super::music_ace::{keep, make_song, song_of, AceServer};
+    let server = AceServer::from_settings(&media.db);
+    let seed = parsed.seed.unwrap_or_else(random_seed);
+    let rendered = make_song(&server, parsed, seed, cancel, POLL).await?;
+    let dir = media.host.audio_dir()?;
+    let stored = keep(
+        &media.db,
+        &dir,
+        &server,
+        &rendered.id,
+        (parsed.format.mime(), &parsed.title),
+        (owner.0.as_deref(), owner.1.as_deref()),
+    )
+    .await?;
+    let mut notes = parsed.notes.clone();
+    let mut song = song_of(
+        &rendered,
+        &server,
+        (parsed.duration_sec, seed),
+        cache_url("haruspex-audio", &stored.hash),
+    );
+    if parsed.format == Format::Wav {
+        let measured = crate::audio_cache::store::read_bytes(&media.db, &dir, &stored.hash)
+            .ok()
+            .map(|wav| crate::speech_server::wav_seconds(&wav))
+            .filter(|seconds| *seconds > 0.0);
+        if let Some(measured) = measured {
+            song.seconds = measured;
+            notes.extend(short_note(measured, parsed.duration_sec));
+        }
+    }
+    Ok(MadeSong {
+        song,
+        hash: stored.hash,
+        mime: stored.mime,
+        model: rendered.model,
         notes,
     })
 }
