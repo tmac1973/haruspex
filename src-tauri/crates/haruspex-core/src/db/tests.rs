@@ -106,7 +106,15 @@ fn conversation_working_dir_is_adopted_once_then_kept() {
     let db = test_db();
     db.create_conversation("old", "Old").unwrap();
     db.create_conversation("new", "New").unwrap();
+    db.create_conversation("api", "Made over the API").unwrap();
     db.set_conversation_working_dir("new", "/mine").unwrap();
+    // A chat saved before each had a folder of its own.
+    db.conn()
+        .execute(
+            "UPDATE conversations SET working_dir = NULL WHERE id = 'old'",
+            [],
+        )
+        .unwrap();
     let dir = |id: &str| {
         db.list_conversations()
             .unwrap()
@@ -120,6 +128,8 @@ fn conversation_working_dir_is_adopted_once_then_kept() {
     db.adopt_conversation_working_dir("/shared").unwrap();
     assert_eq!(dir("old").as_deref(), Some("/shared"));
     assert_eq!(dir("new").as_deref(), Some("/mine"));
+    // A chat made now starts with no folder and isn't given the old one.
+    assert_eq!(dir("api").as_deref(), Some(""));
 
     db.set_conversation_working_dir("old", "").unwrap();
     db.adopt_conversation_working_dir("/later").unwrap();

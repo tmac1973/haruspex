@@ -1,4 +1,5 @@
 import { rpc } from '#lib/ipc/rpc.ts';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { executeCoreChatTurn } from '#lib/stores/chat/coreTurnExec.ts';
 import { startChatLiveSync } from '#lib/stores/chat/liveSync.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
@@ -96,11 +97,16 @@ function onTaskEnded(owner: string, task?: BackgroundTask): void {
 
 export async function initChatStore(): Promise<void> {
 	const db = await initDb();
-	const shared = loadSharedWorkingDir();
+	// The one folder all chats shared before each had its own lives in the
+	// window's storage, so only the window hands it to the chats saved then.
+	const inWindow = isTauriRuntime();
+	const shared = inWindow ? loadSharedWorkingDir() : null;
 	for (const s of db.summaries) {
 		setWorkingDirState(s.id, s.working_dir === null ? shared : s.working_dir || null);
 	}
-	if (db.summaries.some((s) => s.working_dir === null)) void dbAdoptWorkingDir(shared);
+	if (inWindow && db.summaries.some((s) => s.working_dir === null)) {
+		void dbAdoptWorkingDir(shared);
+	}
 
 	const loaded: Conversation[] = db.summaries.map((s: DbConversationSummary) => ({
 		id: s.id,
