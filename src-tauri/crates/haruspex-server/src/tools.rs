@@ -5,7 +5,7 @@
 //! scripts of the web client it serves), a job's pictures, clips and music,
 //! the MCP servers' tools (starting the ones the user turned on), Code's
 //! leases, checkpoints and worktrees, memory's embedder, notebooks' scratch folder and
-//! a notifier.
+//! a notifier, and Research by email's inbox watchers.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use haruspex_services::code::folders::CodeFolders;
 use haruspex_services::code::job_worktree::OsJobWorktreeHost;
 use haruspex_services::code::subtask_git::OsSubtaskWorktreeHost;
 use haruspex_services::code::write_host::OsCodeWriteHost;
+use haruspex_services::email::watch::EmailWatchHost;
 use haruspex_services::host_tools::bridge::HostTools;
 use haruspex_services::host_tools::check3d::server::HelperAssets;
 use haruspex_services::host_tools::check3d::HeadlessCheck3d;
@@ -141,6 +142,31 @@ pub fn wire(host: &ServerHost) {
         Err(e) => log::warn!("[server] notebook work folder unavailable: {e}"),
     }
     s.core.set_notifier(Arc::new(LogNotifier));
+
+    // Research by email's inbox watchers. The app's window syncs them when a
+    // job or an account changes; with no window they are synced here, at
+    // start and then every minute. A missed hint is caught by the job's own
+    // schedule.
+    let (watch, db, host) = (s.email_watch.clone(), s.db.clone(), email_watch_host(s));
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(EMAIL_WATCH_SYNC);
+        loop {
+            tick.tick().await;
+            watch.sync_from_database(&host, &db);
+        }
+    });
+}
+
+/// How often the inbox watchers are matched to the saved jobs and accounts.
+const EMAIL_WATCH_SYNC: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Watchers' status goes to the log; a hit starts the server's job runner.
+fn email_watch_host(s: &crate::host::Server) -> EmailWatchHost {
+    let runner = s.jobs.clone();
+    EmailWatchHost {
+        status: Arc::new(|status| log::debug!("[email] watchers: {status:?}")),
+        runner: Arc::new(move || Some(runner.clone())),
+    }
 }
 
 /// A job that ran while nobody watched says how it ended. The server has no

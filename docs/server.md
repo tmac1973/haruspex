@@ -56,7 +56,9 @@ jobs and writing subtasks, as in the app. Memory's embedder and notebooks'
 scratch folder (`notebook_work/`) live in the data folder. A job's notice, which the app shows as a desktop notification,
 goes to the log. The Shell tab's live terminal works from a browser, when
 Settings → Remote control → Allow remote shell access is on; its output goes
-out as core events. The skills Haruspex ships are copied into the data folder's
+out as core events. Research by email's inbox watchers start
+with the server and follow the saved jobs and accounts, checked every
+minute. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
 It starts llama-server from Settings → Inference, as the app does. No page
