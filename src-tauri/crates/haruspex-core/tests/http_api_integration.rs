@@ -943,6 +943,26 @@ async fn scoped_tokens_redacted_settings_merge_and_remote_workdir_checks() {
         .await
         .unwrap();
     assert_eq!(root_wd.status(), StatusCode::FORBIDDEN);
+
+    // A browser runs the window's chat store, which uses the window's names.
+    let window_wd = client
+        .post(format!("{api_url}/api/v1/rpc/conversation_set_working_dir"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "id": "owner-conv", "path": "/" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(window_wd.status(), StatusCode::FORBIDDEN);
+    let unread = client
+        .post(format!("{api_url}/api/v1/rpc/conversation_set_unread"))
+        .bearer_auth("owner-tok-123")
+        .json(&json!({ "id": "owner-conv", "unread": true }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unread.status(), StatusCode::OK);
+    let listed = core.db.list_conversations().unwrap();
+    assert!(listed.iter().any(|c| c.id == "owner-conv" && c.unread));
 }
 
 /// The value of the `name` cookie a response sets.
