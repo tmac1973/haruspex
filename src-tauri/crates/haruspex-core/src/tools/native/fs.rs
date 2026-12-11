@@ -418,6 +418,7 @@ pub(crate) mod tests {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
+            user_audio: Vec::new(),
             session_id: "fs-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Chat,

@@ -910,6 +910,7 @@ async fn a_subtasks_events_are_its_own_and_never_end_its_parents_turn() {
         external: None,
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
+        user_audio: Vec::new(),
         descriptor: Some(mock_descriptor(base_url)),
     };
     let out = haruspex_core::code::subtasks::execute_delegate(
@@ -1116,6 +1117,7 @@ fn writing_setup(
         external: None,
         cancel: CancellationToken::new(),
         user_images: Vec::new(),
+        user_audio: Vec::new(),
         descriptor: Some(mock_descriptor(base_url)),
     };
     (dir, core, git, folder, ctx)

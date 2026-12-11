@@ -116,6 +116,36 @@ pub struct WireToolCallFunction {
     pub arguments: String,
 }
 
+/// The audio-cache hashes of the files attached to the newest user message
+/// that has any (`latestUserAudio`): its `Attached audio: ![name](url)`
+/// lines, in order. What a music tool's "attached" names.
+pub fn latest_user_audio(messages: &[ChatMessage]) -> Vec<String> {
+    const PREFIX: &str = "Attached audio: ![";
+    let hash_of = |line: &str| -> Option<String> {
+        let rest = line.strip_prefix(PREFIX)?;
+        let (name, url) = rest.split_once("](")?;
+        let url = url.strip_suffix(')')?;
+        if name.contains(']') || url.chars().any(char::is_whitespace) || url.contains(')') {
+            return None;
+        }
+        let hash = [
+            "haruspex-audio://localhost/",
+            "http://haruspex-audio.localhost/",
+        ]
+        .iter()
+        .find_map(|p| url.strip_prefix(p))?;
+        (hash.len() == 64 && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')))
+            .then(|| hash.to_string())
+    };
+    messages
+        .iter()
+        .rev()
+        .filter(|m| m.role == "user")
+        .map(|m| m.text().lines().filter_map(hash_of).collect::<Vec<_>>())
+        .find(|hashes| !hashes.is_empty())
+        .unwrap_or_default()
+}
+
 /// OpenAI-compatible chat message carried through the agent loop.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatMessage {
@@ -535,6 +565,29 @@ pub struct AgentTurnResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_user_message_with_audio_names_the_attached_files() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let user = |text: String| ChatMessage::user(text.as_str());
+        let messages = vec![
+            user(format!("old\n\nAttached audio: ![old.mp3](haruspex-audio://localhost/{a})")),
+            ChatMessage::assistant("ok"),
+            user(format!(
+                "jazz it\n\nAttached audio: ![song.flac](http://haruspex-audio.localhost/{b})\nAttached audio: ![two.mp3](haruspex-audio://localhost/{a})"
+            )),
+            user("and again".to_string()),
+        ];
+        // The last message names none, so the one before it counts.
+        assert_eq!(latest_user_audio(&messages), [b.clone(), a.clone()]);
+        // A line that only looks like one, or a hash of the wrong shape, isn't.
+        let fake = vec![user(format!(
+            "Attached audio: ![x](https://example.com/{a})\nAttached audio: ![y](haruspex-audio://localhost/xyz)\nsee Attached audio: ![z](haruspex-audio://localhost/{a})"
+        ))];
+        assert!(latest_user_audio(&fake).is_empty());
+        assert!(latest_user_audio(&[]).is_empty());
+    }
     use crate::inference::{BackendKind, ModelCapabilityTier, ReasoningMode};
 
     fn config() -> AgentTurnConfig {

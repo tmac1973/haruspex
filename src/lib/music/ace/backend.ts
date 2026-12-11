@@ -150,7 +150,8 @@ async function synthesize(
 	if (!composed) throw new MusicBackendError('rejected', 'ace-server composed nothing.');
 	const facts = composedFacts(composed);
 	const body = buildSynthBody(composed, req.format, t.synthModel);
-	const synth = await submitJob(t.base, ROUTES.synth, body, opts);
+	// The reference goes with synthesis; composing only writes the request.
+	const synth = await submitJob(t.base, ROUTES.synth, body, opts, uploadsOf(req));
 	opts.onHandle?.(handleOf(t, synth, 'synth', facts));
 	return render(t, synth, facts, req, opts);
 }

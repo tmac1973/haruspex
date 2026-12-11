@@ -172,6 +172,7 @@ mod tests {
         let ctx = ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
+            user_audio: Vec::new(),
             session_id: "s1".into(),
             turn_id: "t1".into(),
             profile: haruspex_core::tools::ToolModeProfile::Code,

@@ -1,0 +1,368 @@
+//! A song a music tool works on (`src/lib/agent/tools/_musicSource.ts`): one
+//! the user attached ("attached", "attached:2"), one made earlier in the
+//! conversation by its `haruspex-audio://` URL, or a file in the working
+//! folder. Its length is measured, and a song over ten minutes is refused.
+//! The rules and sentences are the window's.
+
+use std::path::{Path, PathBuf};
+
+use haruspex_core::db::Database;
+use haruspex_core::tools::ToolExecContext;
+
+use crate::fs_tools::path::resolve_in_workdir;
+
+/// ace-server's longest source: 15000 latent frames at 25 a second.
+pub const MAX_SOURCE_SECONDS: f64 = 600.0;
+
+/// A song read for upload: the name a server sees, its bytes, and how long
+/// it is.
+#[derive(Clone, PartialEq)]
+pub struct Song {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub seconds: f64,
+}
+
+impl std::fmt::Debug for Song {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Song")
+            .field("name", &self.name)
+            .field("bytes", &self.bytes.len())
+            .field("seconds", &self.seconds)
+            .finish()
+    }
+}
+
+impl Song {
+    /// The song as the upload part `field` (`audio`, `ref_audio`).
+    pub fn part(&self, field: &str) -> crate::comfy::FilePart {
+        crate::comfy::FilePart {
+            field: field.into(),
+            filename: self.name.clone(),
+            bytes: self.bytes.clone(),
+        }
+    }
+}
+
+/// A cached song's file name for the server, from its first bytes
+/// (`cachedSongName`): the cache keeps WAV, FLAC and OGG too, and a server
+/// may go by the extension.
+pub fn cached_song_name(bytes: &[u8]) -> &'static str {
+    match bytes.get(..4) {
+        Some(b"RIFF") => "source.wav",
+        Some(b"fLaC") => "source.flac",
+        Some(b"OggS") => "source.ogg",
+        _ => "source.mp3",
+    }
+}
+
+/// The hash in a `haruspex-audio:` URL, in either platform's form.
+fn audio_hash(url: &str) -> Option<String> {
+    let url = url.trim();
+    let hash = url
+        .strip_prefix("haruspex-audio://localhost/")
+        .or_else(|| url.strip_prefix("http://haruspex-audio.localhost/"))?;
+    (hash.len() == 64 && hash.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')))
+        .then(|| hash.to_string())
+}
+
+/// `attached` (1) or `attached:N`, any case.
+fn attached_number(raw: &str) -> Option<usize> {
+    let lower = raw.to_lowercase();
+    let rest = lower.strip_prefix("attached")?;
+    if rest.is_empty() {
+        return Some(1);
+    }
+    let digits = rest.strip_prefix(':')?;
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(digits.parse().unwrap_or(0))
+}
+
+/// The cache hash of the user's `n`th attached audio file, or why there is
+/// none.
+fn attached_hash(n: usize, what: &str, ctx: &ToolExecContext) -> Result<String, String> {
+    let hashes = &ctx.user_audio;
+    if hashes.is_empty() {
+        return Err(format!("{what}: the user hasn't attached an audio file."));
+    }
+    if n < 1 || n > hashes.len() {
+        return Err(if hashes.len() == 1 {
+            format!("{what}: there is one attached audio file; use \"attached\".")
+        } else {
+            format!(
+                "{what}: there are {} attached audio files; use attached:1 to attached:{}.",
+                hashes.len(),
+                hashes.len()
+            )
+        });
+    }
+    Ok(hashes[n - 1].clone())
+}
+
+/// True for `scheme:` that is not a Windows drive (`C:\`, `c:/`).
+fn has_scheme(raw: &str) -> bool {
+    let Some((scheme, rest)) = raw.split_once(':') else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    let shaped = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c));
+    let drive = scheme.len() == 1 && rest.starts_with(['\\', '/']);
+    shaped && !drive
+}
+
+/// The song `raw` names, read but not measured: its name, bytes and file;
+/// or why it can't be used. `what` names the argument (`source`,
+/// `style_reference`).
+pub fn read_song(
+    raw: &str,
+    what: &str,
+    ctx: &ToolExecContext,
+    db: &Database,
+    audio_dir: &Path,
+) -> Result<(String, Vec<u8>, PathBuf), String> {
+    let reference = raw.trim();
+    if reference.is_empty() {
+        return Err(format!("{what} is empty."));
+    }
+    let hash = match attached_number(reference) {
+        Some(n) => Some(attached_hash(n, what, ctx)?),
+        None => audio_hash(reference),
+    };
+    if let Some(hash) = hash {
+        let gone = || {
+            format!("{what} is no longer in the audio cache; make the song again or give a file.")
+        };
+        let bytes =
+            crate::audio_cache::store::read_bytes(db, audio_dir, &hash).map_err(|_| gone())?;
+        let path =
+            crate::audio_cache::store::cached_path(db, audio_dir, &hash).map_err(|_| gone())?;
+        return Ok((cached_song_name(&bytes).to_string(), bytes, path));
+    }
+    if has_scheme(reference) {
+        return Err(format!(
+            "{what} must be \"attached\", a haruspex-audio:// URL from this conversation, or a file in the working folder."
+        ));
+    }
+    let Some(workdir) = ctx.workdir.as_ref() else {
+        return Err(format!(
+            "{what} is a path, but there is no working folder. In Chat, the user picks one with the folder button."
+        ));
+    };
+    let lower = reference.to_lowercase();
+    if ![".mp3", ".wav", ".flac", ".ogg"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        return Err(format!(
+            "{what} must be an .mp3, .wav, .flac or .ogg file. For audio the user attached, pass \"attached\"."
+        ));
+    }
+    let file = resolve_in_workdir(workdir, reference)
+        .map_err(|e| format!("Could not read {reference}: {e}"))?;
+    let bytes = std::fs::read(&file).map_err(|e| format!("Could not read {reference}: {e}"))?;
+    let name = reference
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("source.mp3")
+        .to_string();
+    Ok((name, bytes, file))
+}
+
+/// A song's length checked against what can be worked on.
+pub fn checked_seconds(seconds: Option<f64>, what: &str) -> Result<f64, String> {
+    let Some(seconds) = seconds else {
+        return Err(format!("{what} could not be read as audio."));
+    };
+    if seconds > MAX_SOURCE_SECONDS {
+        return Err(format!(
+            "{what} is {} s long; songs up to {} s can be worked on.",
+            seconds.round(),
+            MAX_SOURCE_SECONDS
+        ));
+    }
+    Ok(seconds)
+}
+
+/// The song `raw` names, read and measured (`resolveSong`).
+pub async fn resolve_song(
+    raw: &str,
+    what: &str,
+    ctx: &ToolExecContext,
+    db: &Database,
+    audio_dir: &Path,
+) -> Result<Song, String> {
+    let (name, bytes, file) = read_song(raw, what, ctx, db, audio_dir)?;
+    let measured = super::job_media::measured_file(db, &file, &bytes).await;
+    let seconds = checked_seconds(measured, what)?;
+    Ok(Song {
+        name,
+        bytes,
+        seconds,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haruspex_core::inference::CancellationToken;
+
+    fn ctx(workdir: Option<&Path>, user_audio: Vec<String>) -> ToolExecContext {
+        use haruspex_core::tools::{
+            HeadlessInteractionDelegate, NoopScreenCaptureService, ToolModeProfile,
+        };
+        ToolExecContext {
+            descriptor: None,
+            user_images: Vec::new(),
+            user_audio,
+            session_id: "s".into(),
+            turn_id: "t".into(),
+            profile: ToolModeProfile::Chat,
+            pty_session: None,
+            deep_research: false,
+            read_only: false,
+            workdir: workdir.map(Path::to_path_buf),
+            db: None,
+            bus: haruspex_core::events::EventBus::default(),
+            redactor: haruspex_core::secrets::SecretRedactor::new(),
+            screen: std::sync::Arc::new(NoopScreenCaptureService),
+            interaction: std::sync::Arc::new(HeadlessInteractionDelegate),
+            external: None,
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// A silent mono WAV `secs` long, at 100 samples a second.
+    fn wav(secs: usize) -> Vec<u8> {
+        crate::wav::wav_from_pcm16(&vec![0; secs * 200], 100)
+    }
+
+    #[test]
+    fn a_cached_song_is_named_by_its_first_bytes() {
+        assert_eq!(cached_song_name(b"RIFF...."), "source.wav");
+        assert_eq!(cached_song_name(b"fLaC...."), "source.flac");
+        assert_eq!(cached_song_name(b"OggS...."), "source.ogg");
+        assert_eq!(cached_song_name(b"ID3\x04"), "source.mp3");
+        assert_eq!(cached_song_name(b""), "source.mp3");
+    }
+
+    #[tokio::test]
+    async fn an_attached_song_is_read_from_the_cache_by_its_number() {
+        let db = Database::open_in_memory();
+        let cache = crate::test_util::temp_dir("music_source_attached");
+        let store = |bytes: &[u8]| {
+            crate::audio_cache::store::store_bytes(&db, &cache, bytes, "audio/wav", None, None)
+                .unwrap()
+                .hash
+        };
+        let (one, two) = (store(&wav(3)), store(&wav(5)));
+        let c = ctx(None, vec![one.clone(), two]);
+        let song = resolve_song("attached", "style_reference", &c, &db, &cache)
+            .await
+            .unwrap();
+        assert_eq!(song.name, "source.wav");
+        assert_eq!(song.seconds, 3.0);
+        let second = resolve_song(" Attached:2 ", "style_reference", &c, &db, &cache)
+            .await
+            .unwrap();
+        assert_eq!(second.seconds, 5.0);
+        let by_url = format!("haruspex-audio://localhost/{one}");
+        let song = resolve_song(&by_url, "source", &c, &db, &cache)
+            .await
+            .unwrap();
+        assert_eq!(
+            (song.seconds, song.part("ref_audio").field.as_str()),
+            (3.0, "ref_audio")
+        );
+
+        let wrong = |raw: &str, c: &ToolExecContext| {
+            read_song(raw, "style_reference", c, &db, &cache).unwrap_err()
+        };
+        assert_eq!(
+            wrong("attached:3", &c),
+            "style_reference: there are 2 attached audio files; use attached:1 to attached:2."
+        );
+        let single = ctx(None, vec![one]);
+        assert_eq!(
+            wrong("attached:2", &single),
+            "style_reference: there is one attached audio file; use \"attached\"."
+        );
+        assert_eq!(
+            wrong("attached", &ctx(None, Vec::new())),
+            "style_reference: the user hasn't attached an audio file."
+        );
+        let gone = format!("http://haruspex-audio.localhost/{}", "c".repeat(64));
+        assert_eq!(
+            wrong(&gone, &c),
+            "style_reference is no longer in the audio cache; make the song again or give a file."
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_from_the_working_folder() {
+        let db = Database::open_in_memory();
+        let cache = crate::test_util::temp_dir("music_source_file");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("songs")).unwrap();
+        std::fs::write(dir.path().join("songs/Mine.WAV"), wav(4)).unwrap();
+        std::fs::write(dir.path().join("long.wav"), wav(601)).unwrap();
+        let c = ctx(Some(dir.path()), Vec::new());
+        let song = resolve_song("songs/Mine.WAV", "source", &c, &db, &cache)
+            .await
+            .unwrap();
+        assert_eq!((song.name.as_str(), song.seconds), ("Mine.WAV", 4.0));
+
+        let wrong = |raw: &'static str, c: ToolExecContext| {
+            let (db, cache) = (&db, &cache);
+            async move {
+                resolve_song(raw, "source", &c, db, cache)
+                    .await
+                    .unwrap_err()
+            }
+        };
+        assert_eq!(
+            wrong("long.wav", ctx(Some(dir.path()), Vec::new())).await,
+            "source is 601 s long; songs up to 600 s can be worked on."
+        );
+        assert_eq!(
+            wrong("song.m4a", ctx(Some(dir.path()), Vec::new())).await,
+            "source must be an .mp3, .wav, .flac or .ogg file. For audio the user attached, pass \"attached\"."
+        );
+        assert_eq!(
+            wrong("song.mp3", ctx(None, Vec::new())).await,
+            "source is a path, but there is no working folder. In Chat, the user picks one with the folder button."
+        );
+        assert_eq!(
+            wrong("https://example.com/a.mp3", ctx(Some(dir.path()), Vec::new())).await,
+            "source must be \"attached\", a haruspex-audio:// URL from this conversation, or a file in the working folder."
+        );
+        assert_eq!(wrong("  ", ctx(None, Vec::new())).await, "source is empty.");
+        assert!(wrong("gone.mp3", ctx(Some(dir.path()), Vec::new()))
+            .await
+            .starts_with("Could not read gone.mp3: "));
+        assert!(wrong("../out.mp3", ctx(Some(dir.path()), Vec::new()))
+            .await
+            .starts_with("Could not read ../out.mp3: "));
+    }
+
+    #[test]
+    fn a_windows_drive_is_a_path_and_a_scheme_is_not() {
+        assert!(!has_scheme(r"C:\music\a.mp3"));
+        assert!(!has_scheme("c:/music/a.mp3"));
+        assert!(!has_scheme("songs/a.mp3"));
+        assert!(has_scheme("file:///a.mp3"));
+        assert!(has_scheme("data:audio/mpeg;base64,AA"));
+    }
+
+    #[test]
+    fn a_song_that_cannot_be_measured_is_refused() {
+        assert_eq!(
+            checked_seconds(None, "source").unwrap_err(),
+            "source could not be read as audio."
+        );
+        assert_eq!(checked_seconds(Some(600.0), "source"), Ok(600.0));
+    }
+}

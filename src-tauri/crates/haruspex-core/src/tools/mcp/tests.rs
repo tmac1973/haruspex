@@ -146,6 +146,7 @@ fn ctx(user: Arc<User>, db: Option<Arc<Database>>, workdir: Option<&Path>) -> To
     ToolExecContext {
         descriptor: None,
         user_images: Vec::new(),
+        user_audio: Vec::new(),
         session_id: "s".into(),
         turn_id: "t".into(),
         profile: ToolModeProfile::Code,

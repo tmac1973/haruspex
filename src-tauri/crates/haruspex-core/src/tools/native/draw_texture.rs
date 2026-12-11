@@ -252,6 +252,7 @@ mod tests {
         ToolExecContext {
             descriptor: None,
             user_images: Vec::new(),
+            user_audio: Vec::new(),
             session_id: "draw-texture-test".into(),
             turn_id: "t1".into(),
             profile: crate::tools::ToolModeProfile::Job,
