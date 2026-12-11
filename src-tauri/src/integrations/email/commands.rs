@@ -208,7 +208,7 @@ pub fn email_watch_set(
     watch: tauri::State<'_, EmailWatch>,
     entries: Vec<EmailWatchEntry>,
 ) -> Vec<EmailWatchStatus> {
-    watch.set(&app, entries);
+    watch.set(&super::watch_host::watch_host(&app), entries);
     watch.status()
 }
 

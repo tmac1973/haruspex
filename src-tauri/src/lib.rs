@@ -655,7 +655,10 @@ pub fn run() {
                         // The page also starts Research by email's inbox watchers.
                         srv_app
                             .state::<integrations::email::watch::EmailWatch>()
-                            .start_from_database(&srv_app, &srv_db);
+                            .start_from_database(
+                                &integrations::email::watch_host::watch_host(&srv_app),
+                                &srv_db,
+                            );
                         server::auto_start_local_server_if_configured(srv_app, srv_db).await;
                     });
                 }

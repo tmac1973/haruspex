@@ -24,7 +24,9 @@
 //!   closed: a handled request is moved out of the Inbox.
 //! - **Errors back off** from [`BACKOFF_MIN`] to [`BACKOFF_MAX`].
 //!
-//! The watchers run only while the app is open.
+//! The watchers run only while the app (or the server) is running. They
+//! report to an [`EmailWatchHost`]: who hears their status and which job
+//! runner a hit starts.
 
 use crate::sync_util::LockExt;
 use std::collections::HashMap;
@@ -220,6 +222,27 @@ fn plan(running: &HashMap<i64, String>, wanted: &HashMap<i64, String>) -> (Vec<i
     (stop, start)
 }
 
+/// The watchers the saved Research by email jobs and email accounts call for.
+pub fn saved_entries(db: &crate::db::Database) -> Vec<EmailWatchEntry> {
+    let jobs: Vec<(i64, serde_json::Value)> = db
+        .list_jobs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|summary| summary.job_type == "email_research")
+        .filter_map(|summary| db.get_job(summary.id).ok())
+        .map(|job| {
+            let config = job
+                .type_config
+                .as_deref()
+                .and_then(|text| serde_json::from_str(text).ok())
+                .unwrap_or(serde_json::Value::Null);
+            (job.id, config)
+        })
+        .collect();
+    let accounts = haruspex_core::tools::native::email::configured_email_accounts(db);
+    entries_from_saved(&jobs, &accounts)
+}
+
 /// What decides whether a watcher must restart: everything in its entry.
 fn key_of(entry: &EmailWatchEntry) -> String {
     serde_json::to_string(entry).unwrap_or_default()
@@ -229,7 +252,7 @@ struct Running {
     key: String,
     /// Tells a task that was replaced not to report.
     generation: u64,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Default)]
@@ -237,6 +260,14 @@ struct State {
     running: HashMap<i64, Running>,
     states: HashMap<i64, EmailWatchState>,
     generation: u64,
+}
+
+/// What the watchers report to: who hears each change of status, and the job
+/// runner a request candidate starts, once there is one.
+#[derive(Clone)]
+pub struct EmailWatchHost {
+    pub status: Arc<dyn Fn(Vec<EmailWatchStatus>) + Send + Sync>,
+    pub runner: Arc<dyn Fn() -> Option<Arc<haruspex_core::jobs::JobRunner>> + Send + Sync>,
 }
 
 /// The running inbox watchers, managed as app state.
@@ -264,40 +295,29 @@ impl EmailWatch {
         out
     }
 
-    fn emit(&self, app: &tauri::AppHandle) {
-        use tauri::Emitter;
-        let _ = app.emit("email://watch-status", self.status());
+    fn emit(&self, host: &EmailWatchHost) {
+        (host.status)(self.status());
     }
 
     /// Start the watchers the saved jobs and accounts call for. The window
     /// does this whenever either changes (`syncEmailWatch`); a start into the
     /// tray has no window, so it is done once from here.
-    pub fn start_from_database(&self, app: &tauri::AppHandle, db: &crate::db::Database) {
-        let jobs: Vec<(i64, serde_json::Value)> = db
-            .list_jobs()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|summary| summary.job_type == "email_research")
-            .filter_map(|summary| db.get_job(summary.id).ok())
-            .map(|job| {
-                let config = job
-                    .type_config
-                    .as_deref()
-                    .and_then(|text| serde_json::from_str(text).ok())
-                    .unwrap_or(serde_json::Value::Null);
-                (job.id, config)
-            })
-            .collect();
-        let accounts = haruspex_core::tools::native::email::configured_email_accounts(db);
-        let entries = entries_from_saved(&jobs, &accounts);
+    pub fn start_from_database(&self, host: &EmailWatchHost, db: &crate::db::Database) {
+        let entries = saved_entries(db);
         if !entries.is_empty() {
-            self.set(app, entries);
+            self.set(host, entries);
         }
+    }
+
+    /// Watch what the saved jobs and accounts call for now, stopping the
+    /// watchers of jobs that are gone: for a host with no window to sync them.
+    pub fn sync_from_database(&self, host: &EmailWatchHost, db: &crate::db::Database) {
+        self.set(host, saved_entries(db));
     }
 
     /// Watch exactly these jobs: start new ones, stop gone ones, and restart
     /// any whose account or phrase changed.
-    pub fn set(&self, app: &tauri::AppHandle, entries: Vec<EmailWatchEntry>) {
+    pub fn set(&self, host: &EmailWatchHost, entries: Vec<EmailWatchEntry>) {
         let wanted: HashMap<i64, EmailWatchEntry> =
             entries.into_iter().map(|e| (e.job_id, e)).collect();
         {
@@ -320,9 +340,9 @@ impl EmailWatch {
                 let entry = wanted[&id].clone();
                 s.generation += 1;
                 let generation = s.generation;
-                let (this, app) = (self.clone(), app.clone());
-                let task = tauri::async_runtime::spawn(async move {
-                    watch(this, app, generation, entry).await;
+                let (this, host) = (self.clone(), host.clone());
+                let task = tokio::spawn(async move {
+                    watch(this, host, generation, entry).await;
                 });
                 s.running.insert(
                     id,
@@ -335,7 +355,7 @@ impl EmailWatch {
                 s.states.insert(id, EmailWatchState::Connecting);
             }
         }
-        self.emit(app);
+        self.emit(host);
     }
 
     /// Stop every watcher, on exit.
@@ -348,7 +368,7 @@ impl EmailWatch {
     }
 
     /// Record and announce a watcher's state, unless it was replaced.
-    fn report(&self, app: &tauri::AppHandle, job_id: i64, generation: u64, state: EmailWatchState) {
+    fn report(&self, host: &EmailWatchHost, job_id: i64, generation: u64, state: EmailWatchState) {
         {
             let mut s = self.lock();
             if s.running.get(&job_id).map(|r| r.generation) != Some(generation) {
@@ -359,17 +379,16 @@ impl EmailWatch {
             }
             s.states.insert(job_id, state);
         }
-        self.emit(app);
+        self.emit(host);
     }
 
     /// A request candidate arrived, unless the watcher was replaced: the job
     /// starts, with its follow-up runs, whether or not the window is open.
-    fn hit(&self, app: &tauri::AppHandle, job_id: i64, generation: u64) {
-        use tauri::Manager;
+    fn hit(&self, host: &EmailWatchHost, job_id: i64, generation: u64) {
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
             return;
         }
-        if let Some(runner) = app.try_state::<std::sync::Arc<haruspex_core::jobs::JobRunner>>() {
+        if let Some(runner) = (host.runner)() {
             if runner.owns_job(job_id) {
                 runner.request_arrived(job_id);
             }
@@ -381,14 +400,14 @@ impl EmailWatch {
 /// again, for as long as it is not aborted.
 async fn watch(
     registry: EmailWatch,
-    app: tauri::AppHandle,
+    host: EmailWatchHost,
     generation: u64,
     entry: EmailWatchEntry,
 ) {
     let job_id = entry.job_id;
     let ctx = Ctx {
         registry: &registry,
-        app: &app,
+        host: &host,
         generation,
         entry: &entry,
     };
@@ -406,7 +425,7 @@ async fn watch(
         match stop {
             Stop::Slept => {
                 log::info!("email watch for job {job_id}: the computer slept, reconnecting");
-                registry.report(&app, job_id, generation, EmailWatchState::Connecting);
+                registry.report(&host, job_id, generation, EmailWatchState::Connecting);
             }
             Stop::Failed(reason) => {
                 let wait = backoff.next();
@@ -415,7 +434,7 @@ async fn watch(
                     wait.as_secs()
                 );
                 registry.report(
-                    &app,
+                    &host,
                     job_id,
                     generation,
                     EmailWatchState::Retrying { reason },
@@ -428,7 +447,7 @@ async fn watch(
 
 struct Ctx<'a> {
     registry: &'a EmailWatch,
-    app: &'a tauri::AppHandle,
+    host: &'a EmailWatchHost,
     generation: u64,
     entry: &'a EmailWatchEntry,
 }
@@ -436,12 +455,12 @@ struct Ctx<'a> {
 impl Ctx<'_> {
     fn report(&self, state: EmailWatchState) {
         self.registry
-            .report(self.app, self.entry.job_id, self.generation, state);
+            .report(self.host, self.entry.job_id, self.generation, state);
     }
 
     fn hit(&self) {
         self.registry
-            .hit(self.app, self.entry.job_id, self.generation);
+            .hit(self.host, self.entry.job_id, self.generation);
     }
 }
 

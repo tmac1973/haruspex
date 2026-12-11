@@ -9,11 +9,11 @@
 //!
 //! - `commands` — `#[tauri::command]` handlers wired into `lib.rs`
 //! - `parts` — the window's commands for files staged for a message
-//! - `watch` — Research by email: the IDLE inbox watchers that start a job
-//!   when a request arrives
+//! - `watch_host` — the app's host for Research by email's inbox watchers
+//!   (`haruspex_services::email::watch`)
 
 pub use haruspex_services::email::*;
 
 pub mod commands;
 pub mod parts;
-pub mod watch;
+pub mod watch_host;
