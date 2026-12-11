@@ -9,7 +9,7 @@ Haruspex speaks with Kokoro, a voice model that runs on your computer. Nothing y
 
 ## Hear an answer read aloud
 
-Click the speaker icon on an answer, or press `F3`. It starts after the first sentence and carries on while the rest is made. Click the icon again, or press `F3`, to stop.
+Click the speaker icon on an answer, or press `F3`. It starts after the first sentence and carries on while the rest is made. Click the icon again, or press `F3`, to stop. In a browser (see `remote-control`) it plays there once the whole answer is made, up to about four minutes.
 
 Settings → Audio → **Text-to-speech voice** picks the voice, and **Audio output** picks the speaker. **Read tables by subject** reads a table column by column instead of row by row.
 

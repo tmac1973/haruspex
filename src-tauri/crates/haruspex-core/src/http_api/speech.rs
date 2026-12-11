@@ -19,16 +19,17 @@ pub const MAX_SPEECH_CHARS: usize = 4000;
 
 pub type SpeechFuture = Pin<Box<dyn Future<Output = Result<Vec<u8>, String>> + Send>>;
 
-/// The host's speech: `text` as WAV audio.
+/// The host's speech: `text` as WAV audio, in `voice` (the host's default
+/// when `None`).
 pub trait Speech: Send + Sync {
-    fn speak(&self, text: String) -> SpeechFuture;
+    fn speak(&self, text: String, voice: Option<String>) -> SpeechFuture;
 }
 
 /// The default when the host reads nothing aloud.
 pub struct NoSpeech;
 
 impl Speech for NoSpeech {
-    fn speak(&self, _text: String) -> SpeechFuture {
+    fn speak(&self, _text: String, _voice: Option<String>) -> SpeechFuture {
         Box::pin(async { Err("Speech isn't available here.".to_string()) })
     }
 }
@@ -36,6 +37,22 @@ impl Speech for NoSpeech {
 #[derive(Deserialize)]
 pub(crate) struct SpeakBody {
     text: String,
+    /// Settings → Audio's voice, from the owner's own browser. A guest's is
+    /// ignored: guests hear the default whatever the owner picked.
+    #[serde(default)]
+    voice: Option<String>,
+}
+
+/// A voice name koko could take (`af_heart`, or a blend such as
+/// `af_sky.4+af_nicole.5`); anything else is dropped for the default.
+fn voice_name(voice: &str) -> Option<String> {
+    let voice = voice.trim();
+    let fits = !voice.is_empty()
+        && voice.len() <= 64
+        && voice
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.+-".contains(c));
+    fits.then(|| voice.to_string())
 }
 
 fn error(status: StatusCode, msg: &str) -> Response {
@@ -65,7 +82,12 @@ pub(crate) async fn speak(
     }
     // A long answer is cut, not refused: its start is worth hearing.
     let text: String = text.chars().take(MAX_SPEECH_CHARS).collect();
-    match state.speech.speak(text).await {
+    let voice = body
+        .voice
+        .as_deref()
+        .filter(|_| role.is_owner())
+        .and_then(voice_name);
+    match state.speech.speak(text, voice).await {
         Ok(wav) => (
             StatusCode::OK,
             [
