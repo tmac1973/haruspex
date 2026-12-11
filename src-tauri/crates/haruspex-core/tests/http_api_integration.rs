@@ -160,16 +160,17 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
     }
 }
 
-/// Reads text aloud as `WAV:<chars>`, and fails on "fail".
+/// Reads text aloud as `WAV:<chars>:<voice>`, and fails on "fail".
 struct StubSpeech;
 
 impl haruspex_core::http_api::Speech for StubSpeech {
-    fn speak(&self, text: String) -> haruspex_core::http_api::SpeechFuture {
+    fn speak(&self, text: String, voice: Option<String>) -> haruspex_core::http_api::SpeechFuture {
         Box::pin(async move {
             if text == "fail" {
                 return Err("The speech engine didn't start.".to_string());
             }
-            Ok(format!("WAV:{}", text.chars().count()).into_bytes())
+            let voice = voice.as_deref().unwrap_or("default");
+            Ok(format!("WAV:{}:{voice}", text.chars().count()).into_bytes())
         })
     }
 }
@@ -1166,13 +1167,38 @@ async fn speak_reads_an_answer_aloud_for_a_guest() {
     assert_eq!(heard.status(), StatusCode::OK);
     assert_eq!(heard.headers()["content-type"], "audio/wav");
     assert_eq!(heard.headers()["cache-control"], "no-store");
-    assert_eq!(heard.bytes().await.unwrap(), "WAV:11");
+    assert_eq!(heard.bytes().await.unwrap(), "WAV:11:default");
 
     // A long answer is cut to its start, not refused.
     let long = speak(json!({ "text": "a".repeat(5000) }), Some(&cookie))
         .await
         .unwrap();
-    assert_eq!(long.bytes().await.unwrap(), "WAV:4000");
+    assert_eq!(long.bytes().await.unwrap(), "WAV:4000:default");
+
+    // A guest hears the default voice, whatever it asks for.
+    let picked = speak(json!({ "text": "Hi", "voice": "am_adam" }), Some(&cookie))
+        .await
+        .unwrap();
+    assert_eq!(picked.bytes().await.unwrap(), "WAV:2:default");
+
+    // The owner's own browser hears Settings → Audio's voice; a name koko
+    // couldn't take falls back to the default.
+    let as_owner = |body: Value| {
+        client
+            .post(format!("{api_url}/api/v1/speak"))
+            .header("X-Haruspex", "1")
+            .bearer_auth("owner-tok-123")
+            .json(&body)
+            .send()
+    };
+    let mine = as_owner(json!({ "text": "Hi", "voice": "af_sky.4+af_nicole.5" }))
+        .await
+        .unwrap();
+    assert_eq!(mine.bytes().await.unwrap(), "WAV:2:af_sky.4+af_nicole.5");
+    let odd = as_owner(json!({ "text": "Hi", "voice": "../x y" }))
+        .await
+        .unwrap();
+    assert_eq!(odd.bytes().await.unwrap(), "WAV:2:default");
 
     let empty = speak(json!({ "text": "  " }), Some(&cookie)).await.unwrap();
     assert_eq!(empty.status(), StatusCode::BAD_REQUEST);

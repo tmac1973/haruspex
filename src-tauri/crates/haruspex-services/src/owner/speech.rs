@@ -2,8 +2,9 @@
 //! read aloud for a browser, a guest's included, by the Kokoro engine the
 //! owner's own Listen uses. It starts the engine if it isn't running.
 //!
-//! The voice is the app's default, not Settings → Audio's: a guest hears the
-//! same voice whatever the owner picks, as on guest chat's old page.
+//! The voice is the app's default unless the owner's own browser names
+//! Settings → Audio's: a guest hears the same voice whatever the owner
+//! picks, as on guest chat's old page.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,14 +26,14 @@ pub struct KokoSpeech {
 }
 
 impl Speech for KokoSpeech {
-    fn speak(&self, text: String) -> SpeechFuture {
+    fn speak(&self, text: String, voice: Option<String>) -> SpeechFuture {
         let this = self.clone();
-        Box::pin(async move { this.speak(&text).await })
+        Box::pin(async move { this.speak(&text, voice.as_deref()).await })
     }
 }
 
 impl KokoSpeech {
-    async fn speak(&self, text: &str) -> Result<Vec<u8>, String> {
+    async fn speak(&self, text: &str, voice: Option<&str>) -> Result<Vec<u8>, String> {
         if !self.koko.is_ready().await {
             log::info!("[speak] starting the speech engine for a browser");
             self.koko
@@ -49,7 +50,7 @@ impl KokoSpeech {
             .json(&serde_json::json!({
                 "model": "tts-1",
                 "input": text,
-                "voice": DEFAULT_VOICE,
+                "voice": voice.unwrap_or(DEFAULT_VOICE),
                 "response_format": "pcm"
             }))
             .send()

@@ -134,3 +134,85 @@ describe('ttsControl', () => {
 		expect(isTtsPlaying()).toBe(false);
 	});
 });
+
+describe('ttsControl in a browser', () => {
+	class FakeAudio {
+		static made: FakeAudio[] = [];
+		paused = true;
+		onended: (() => void) | null = null;
+		onerror: (() => void) | null = null;
+		constructor(public src: string) {
+			FakeAudio.made.push(this);
+		}
+		play() {
+			this.paused = false;
+			return Promise.resolve();
+		}
+		pause() {
+			this.paused = true;
+		}
+	}
+
+	let sent: { url: string; body: Record<string, unknown> }[];
+
+	beforeEach(async () => {
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		__setTransportRuntimeForTest('browser');
+		FakeAudio.made = [];
+		sent = [];
+		vi.stubGlobal('Audio', FakeAudio);
+		vi.stubGlobal('URL', { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async (url: string, init: RequestInit) => {
+				const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+				sent.push({ url, body });
+				if (body.text === 'fail') {
+					return new Response(JSON.stringify({ error: 'Speech isn’t available.' }), {
+						status: 503
+					});
+				}
+				return new Response(new Blob(['RIFF']), { status: 200 });
+			})
+		);
+	});
+
+	afterEach(async () => {
+		await stopTts();
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		__setTransportRuntimeForTest(null);
+		vi.unstubAllGlobals();
+	});
+
+	it('plays the owner API’s speech in the chosen voice, and stops on a second press', async () => {
+		updateSettings({ ttsVoice: 'af_bella' });
+		await toggleTts('Hello there');
+
+		expect(invoke).not.toHaveBeenCalled();
+		expect(sent).toEqual([
+			{ url: '/api/v1/speak', body: { text: 'Hello there', voice: 'af_bella' } }
+		]);
+		expect(isTtsPlaying()).toBe(true);
+		const audio = FakeAudio.made[0];
+		expect(audio.paused).toBe(false);
+
+		await toggleTts('Hello there');
+		expect(audio.paused).toBe(true);
+		expect(isTtsPlaying()).toBe(false);
+	});
+
+	it('is done when the audio ends', async () => {
+		await toggleTts('Hi');
+		FakeAudio.made[0].onended?.();
+		expect(isTtsPlaying()).toBe(false);
+	});
+
+	it('says why when there is no speech', async () => {
+		const { getToasts } = await import('#lib/stores/toasts.svelte.ts');
+		await toggleTts('fail');
+		expect(isTtsPlaying()).toBe(false);
+		expect(isTtsInitializing()).toBe(false);
+		expect(FakeAudio.made).toHaveLength(0);
+		expect(getToasts().some((t) => t.message === 'Speech isn’t available.')).toBe(true);
+	});
+});
