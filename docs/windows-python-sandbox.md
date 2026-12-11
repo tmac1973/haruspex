@@ -2,7 +2,7 @@
 
 How `run_python` is confined on Windows, and why, and `run_command`'s
 network sandbox, which uses the same helper. Built for #1545; the code is
-`src-tauri/src/python_container.rs` and its `windows.rs`, with the wrapper in
+`haruspex-services`'s `python_container.rs` and its `windows.rs`, with the wrapper in
 `command_sandbox.rs` (`windows_python`) and the pipe proxy in
 `haruspex-core`'s `python_proxy.rs`.
 

@@ -23,6 +23,10 @@ use host::{Server, ServerHost};
 use options::Options;
 
 fn main() {
+    // Started by the server itself to run one sandboxed command or Python:
+    // nothing else may start first (a new user namespace needs a single
+    // thread).
+    haruspex_services::command_sandbox::run_helper_if_asked();
     let options = match Options::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
@@ -129,6 +133,27 @@ async fn wait_for_stop() {
     }
 }
 
+/// `run_python`'s runner, confined as the desktop app confines it: in the
+/// operating system's sandbox (`command_sandbox`), with Python and its
+/// packages under the cache folder, and the server's own data hidden.
+fn python_runner(
+    folders: &host::Folders,
+) -> Arc<dyn haruspex_core::tools::native::python::PythonSandboxRunner> {
+    use haruspex_core::tools::native::python::{
+        discover_uv_binary, PythonSandboxConfig, UvPythonSandboxRunner,
+    };
+    let mut config = PythonSandboxConfig::in_dir(&folders.cache.join("python"));
+    config.uv_path = haruspex_services::runtimes::uv_path()
+        .ok()
+        .or_else(discover_uv_binary);
+    let own = vec![folders.data.clone()];
+    haruspex_services::command_sandbox::set_hidden_folders(own.clone());
+    config.command_wrapper = Some(Arc::new(
+        haruspex_services::command_sandbox::OsPythonCommandWrapper::new(own),
+    ));
+    Arc::new(UvPythonSandboxRunner::new(config))
+}
+
 /// The database, core, its turn services and job runner, and every service
 /// the host commands reach, as the desktop app's setup builds them, less the
 /// window.
@@ -162,9 +187,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             redactor,
             screen: Arc::new(haruspex_core::tools::delegates::NoopScreenCaptureService),
             keep_awake: Arc::new(haruspex_core::keep_awake::NoopKeepAwakeGuard),
-            // Not yet: the desktop runs Python in an operating-system sandbox
-            // that lives in the app crate.
-            python: None,
+            python: Some(python_runner(&folders)),
             web_research: Some(Arc::new(
                 haruspex_services::proxy::ProxyWebResearchService::new(
                     db.clone(),
