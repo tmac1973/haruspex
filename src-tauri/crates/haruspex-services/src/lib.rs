@@ -59,6 +59,7 @@ pub mod server_util;
 pub mod shell;
 pub mod sidecar_process;
 pub mod sidecar_util;
+pub mod skills;
 pub mod speech_server;
 pub mod tasks;
 pub mod toolchest;
