@@ -72,7 +72,7 @@ mod version_tests {
     /// version as the app's, so release-please bumps all three crates
     /// together (`release-please-config.json`).
     #[test]
-    fn this_crate_and_core_carry_the_app_version() {
+    fn this_crate_core_and_the_server_carry_the_app_version() {
         let version_of = |path: &str| {
             let text = std::fs::read_to_string(path).unwrap();
             text.lines()
@@ -86,6 +86,10 @@ mod version_tests {
         assert_eq!(env!("CARGO_PKG_VERSION"), app);
         assert_eq!(
             version_of(&format!("{root}/../haruspex-core/Cargo.toml")),
+            app
+        );
+        assert_eq!(
+            version_of(&format!("{root}/../haruspex-server/Cargo.toml")),
             app
         );
     }

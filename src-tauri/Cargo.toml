@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/haruspex-core", "crates/haruspex-services"]
+members = ["crates/haruspex-core", "crates/haruspex-services", "crates/haruspex-server"]
 
 [package]
 name = "haruspex"
