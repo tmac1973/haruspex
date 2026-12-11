@@ -1,6 +1,6 @@
 ---
 title: Documents
-description: Making a PDF, Word or LibreOffice document in Chat or the Code tab: what it shows, wide tables, page size and look, how the assistant checks a PDF, pictures, and missing characters.
+description: Making a PDF, Word or LibreOffice document in Chat or the Code tab: what it shows, wide tables, page size and look, how the assistant checks a PDF, pictures, missing characters, and spreadsheets.
 ---
 
 # Documents
@@ -52,5 +52,12 @@ Chinese, Japanese and Korean text and emoji don't print. The assistant is told w
 Code blocks use Courier, which has fewer characters still: box-drawing lines in a code tree print as `+`, `-` and `|`.
 
 Word and LibreOffice files keep every character and set the text in Calibri. Where Calibri isn't installed, LibreOffice uses Carlito, which has the same widths, if you have it, and another font if you don't.
+
+## Spreadsheets
+
+Ask for an `.xlsx` or `.ods` file, such as "a budget in budget.xlsx with a total row". Each sheet is a grid of cells: numbers are stored as numbers, and a cell that starts with `=` is a formula, such as `=SUM(B2:B5)`, written the way Excel writes it.
+
+- Excel and LibreOffice work the formulas out when they open the file. Haruspex doesn't, so when the assistant reads the file back before anyone opened it, it sees the formula, not its result.
+- There is no formatting: no bold, colours, column widths or charts.
 
 To make a slide deck instead, see the `slides` page.
