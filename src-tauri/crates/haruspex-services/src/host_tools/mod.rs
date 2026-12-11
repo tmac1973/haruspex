@@ -5,8 +5,12 @@
 //! The app's `host_tools` wires them onto core.
 
 pub mod bg_commands;
+pub mod bridge;
 pub mod check3d;
 pub mod command;
+pub mod dav_camera;
 pub mod media;
 pub mod office;
 pub mod pdf_pages;
+pub mod schemas;
+pub mod shell_interactive;

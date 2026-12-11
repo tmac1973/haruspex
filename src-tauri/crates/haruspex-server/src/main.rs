@@ -12,6 +12,7 @@
 
 mod host;
 mod options;
+mod tools;
 
 use std::sync::Arc;
 
@@ -57,6 +58,7 @@ async fn run(options: Options) -> Result<(), String> {
     }
     let (server, owner) = build(folders).await?;
     let host = ServerHost(server.clone());
+    tools::wire(&host);
 
     let config = options::owner_config(&server.db, &options);
     *owner.wanted_owner.lock().map_err(|e| e.to_string())? = Some(config);
@@ -296,6 +298,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         )),
         tasks,
         code_bg,
+        terminals: haruspex_services::shell::ShellManager::new(),
         web,
         models,
         jobs,
@@ -305,4 +308,43 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         folders,
     });
     Ok((server, OwnerApi::from_db(db)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The server hands core what the app does: its host tools, the
+    /// models job's judge and `run_command`'s host.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn core_gets_the_host_tools_and_run_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = host::Folders {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+            resources: None,
+            web: None,
+        };
+        std::fs::create_dir_all(&folders.data).unwrap();
+        std::fs::create_dir_all(&folders.cache).unwrap();
+        let (server, _owner) = build(folders).await.unwrap();
+        let tools = &server.core.tools;
+        assert!(tools.command_host().is_some());
+        assert!(!tools.has_tool("fs_read_pdf"));
+        tools::wire(&ServerHost(server.clone()));
+        for name in [
+            "fs_read_pdf",
+            "fs_download_url",
+            "command_output",
+            "task_status",
+            "check_3d",
+        ] {
+            assert!(tools.has_tool(name), "{name} is missing");
+        }
+        // Its data folder is out of an unattended command's reach.
+        let targets = tools.command_host().unwrap().protected_targets();
+        let data = server.folders.data.to_string_lossy().into_owned();
+        assert!(targets.paths.iter().any(|p| p.path.starts_with(&data)));
+        server.code_bg.stop_all().await;
+    }
 }

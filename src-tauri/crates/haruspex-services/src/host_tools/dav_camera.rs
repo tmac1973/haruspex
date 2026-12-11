@@ -5,7 +5,7 @@ use haruspex_core::tools::{ApprovalDecision, ApprovalRequest, ToolExecContext, T
 use serde_json::{json, Value};
 
 use crate::camera::CameraConfig;
-use crate::integrations::dav::account::DavAccount;
+use crate::dav::account::DavAccount;
 
 fn configured_dav_accounts(ctx: &ToolExecContext) -> Vec<DavAccount> {
     let Some(db) = ctx.db.as_ref() else {
@@ -128,7 +128,7 @@ pub async fn execute_dav_or_camera(
                 .and_then(Value::as_str)
                 .map(String::from);
             Some(
-                match crate::integrations::dav::commands::dav_list_events(
+                match crate::dav::commands::dav_list_events(
                     accounts, start, end, calendar, tz, None,
                 )
                 .await
@@ -157,10 +157,8 @@ pub async fn execute_dav_or_camera(
                 .and_then(Value::as_str)
                 .map(String::from);
             Some(
-                match crate::integrations::dav::commands::dav_search_events(
-                    accounts, query, start, end, tz, None,
-                )
-                .await
+                match crate::dav::commands::dav_search_events(accounts, query, start, end, tz, None)
+                    .await
                 {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
@@ -180,9 +178,7 @@ pub async fn execute_dav_or_camera(
                 return Some(ToolOutput::err("Error: missing required argument 'query'"));
             };
             Some(
-                match crate::integrations::dav::commands::dav_search_contacts(accounts, query, None)
-                    .await
-                {
+                match crate::dav::commands::dav_search_contacts(accounts, query, None).await {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
                     ),
@@ -207,8 +203,7 @@ pub async fn execute_dav_or_camera(
                 ));
             };
             Some(
-                match crate::integrations::dav::commands::dav_get_contact(accounts, id, None).await
-                {
+                match crate::dav::commands::dav_get_contact(accounts, id, None).await {
                     Ok(res) => ToolOutput::ok(
                         serde_json::to_string_pretty(&res).unwrap_or_else(|_| "{}".into()),
                     ),

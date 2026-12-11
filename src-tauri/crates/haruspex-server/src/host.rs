@@ -59,6 +59,8 @@ pub struct Server {
     pub llama: LlamaServer,
     pub image_engine: Arc<ImageEngine>,
     pub whisper: WhisperServer,
+    /// The interactive shell tools' terminals.
+    pub terminals: haruspex_services::shell::ShellManager,
     /// `run_command`'s background processes.
     pub code_bg: haruspex_services::command_run::background::CodeBgManager,
     pub video_whisper: VideoWhisper,
