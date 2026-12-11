@@ -5,11 +5,13 @@
 //! scripts of the web client it serves), a job's pictures, clips and music,
 //! the MCP servers' tools (starting the ones the user turned on), Code's
 //! leases, checkpoints and worktrees, memory's embedder, notebooks' scratch folder and
-//! a notifier, and Research by email's inbox watchers.
+//! a notifier, Research by email's inbox watchers and the cameras' watchers.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use haruspex_services::camera::watcher::WatcherHost;
+use haruspex_services::camera::CameraConfig;
 use haruspex_services::code::folders::CodeFolders;
 use haruspex_services::code::job_worktree::OsJobWorktreeHost;
 use haruspex_services::code::subtask_git::OsSubtaskWorktreeHost;
@@ -20,6 +22,7 @@ use haruspex_services::host_tools::check3d::server::HelperAssets;
 use haruspex_services::host_tools::check3d::HeadlessCheck3d;
 use haruspex_services::host_tools::office::{OfficeHost, SCRIPT};
 use haruspex_services::owner::host_rpc::HostRpcEnv;
+use haruspex_services::video::binaries::BinaryOverrides;
 
 use crate::host::{Folders, ServerHost};
 
@@ -155,6 +158,72 @@ pub fn wire(host: &ServerHost) {
             watch.sync_from_database(&host, &db);
         }
     });
+
+    // The cameras' watchers, which the app's window starts from Settings →
+    // Cameras: here they follow the stored settings, checked as often.
+    let (cameras, db, host) = (s.cameras.clone(), s.db.clone(), camera_host(s));
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(EMAIL_WATCH_SYNC);
+        let mut last: Option<StoredCameras> = None;
+        loop {
+            tick.tick().await;
+            let now = stored_cameras(&db);
+            // Nothing to start, and nothing started yet to stop.
+            if last.as_ref() == Some(&now) || (last.is_none() && now.configs.is_empty()) {
+                continue;
+            }
+            cameras
+                .set(
+                    &host,
+                    now.configs.clone(),
+                    now.retention_days,
+                    now.overrides.clone(),
+                )
+                .await;
+            last = Some(now);
+        }
+    });
+}
+
+/// The watchers' host. There is no window to tell of an event; it is in the
+/// database for Settings → Cameras and the camera tools.
+fn camera_host(s: &crate::host::Server) -> WatcherHost {
+    WatcherHost {
+        db: s.db.clone(),
+        data_dir: Some(s.folders.data.clone()),
+        transcriber: s.transcriber(),
+        emit: Arc::new(|event, _| log::debug!("[camera] {event}")),
+    }
+}
+
+/// Settings → Cameras as stored: the cameras, how many days of events to
+/// keep (7 unless set), and Settings → Video editing's ffmpeg.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCameras {
+    pub configs: Vec<CameraConfig>,
+    pub retention_days: u32,
+    pub overrides: BinaryOverrides,
+}
+
+pub fn stored_cameras(db: &haruspex_services::db::Database) -> StoredCameras {
+    use haruspex_services::host_tools::media::setting;
+    // A camera that doesn't parse is left out, not the whole list.
+    let configs = setting(db, "cameras")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect();
+    let retention_days = setting(db, "cameraEventRetentionDays")
+        .and_then(|v| v.as_u64())
+        .and_then(|d| u32::try_from(d).ok())
+        .filter(|d| *d > 0)
+        .unwrap_or(7);
+    StoredCameras {
+        configs,
+        retention_days,
+        overrides: haruspex_services::host_tools::media::job_media::video_overrides(db),
+    }
 }
 
 /// How often the inbox watchers are matched to the saved jobs and accounts.
@@ -176,5 +245,41 @@ struct LogNotifier;
 impl haruspex_core::notify::Notifier for LogNotifier {
     fn notify(&self, title: &str, body: &str) {
         log::info!("[notice] {title}: {body}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haruspex_core::settings::{put_section_value, SettingsSection};
+    use haruspex_services::db::Database;
+
+    const CAMERA: &str = r#"{"id":"c1","name":"Kitchen","permission":"ask","ptz":"none",
+        "source":{"kind":"rtsp","url":"rtsp://cam/ch0"}}"#;
+
+    #[test]
+    fn the_cameras_come_from_settings_with_a_week_of_events_by_default() {
+        let db = Database::open_in_memory();
+        let none = stored_cameras(&db);
+        assert!(none.configs.is_empty());
+        assert_eq!(none.retention_days, 7);
+
+        let camera: serde_json::Value = serde_json::from_str(CAMERA).unwrap();
+        put_section_value(
+            &db,
+            SettingsSection::Cameras,
+            &serde_json::json!({
+                "cameras": [camera, {"id": 3}],
+                "cameraEventRetentionDays": 30
+            }),
+        )
+        .unwrap();
+        let stored = stored_cameras(&db);
+        assert_eq!(
+            stored.configs.len(),
+            1,
+            "a camera that doesn't parse is left out"
+        );
+        assert_eq!(stored.retention_days, 30);
     }
 }
