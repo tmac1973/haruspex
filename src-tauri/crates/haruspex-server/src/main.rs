@@ -341,6 +341,8 @@ mod tests {
         ] {
             assert!(tools.has_tool(name), "{name} is missing");
         }
+        // The MCP servers' tools reach turns too.
+        assert!(tools.mcp_bridge().is_some());
         // Its data folder is out of an unattended command's reach.
         let targets = tools.command_host().unwrap().protected_targets();
         let data = server.folders.data.to_string_lossy().into_owned();
