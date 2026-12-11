@@ -19,6 +19,8 @@ import {
 let started = false;
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 let refreshing = false;
+/** A refresh asked for while one ran: run again after it (with this reload). */
+let again: { reloadId?: string } | null = null;
 
 function isChatSessionId(id: string): boolean {
 	return (
@@ -72,27 +74,41 @@ export function mergeConversationSummaries(
 }
 
 async function refreshConversationList(reloadId?: string): Promise<void> {
-	if (refreshing) return;
+	if (refreshing) {
+		again = { reloadId: reloadId ?? again?.reloadId };
+		return;
+	}
 	refreshing = true;
 	try {
 		const summaries = await rpc.db_list_conversations();
 		setConversations(mergeConversationSummaries(getConversations(), summaries));
 		const activeId = getActiveConversationId();
+		// The open chat is kept, not copied (see above), so its messages are
+		// read again: a turn another client ran is in the database only.
 		if (reloadId && activeId === reloadId && !runs.get(reloadId)?.generating) {
-			await loadConversationMessages(reloadId);
+			await loadConversationMessages(reloadId, { fresh: true });
 		}
 	} catch {
 		// Ignore transient fetch errors during background sync.
 	} finally {
 		refreshing = false;
+		const next = again;
+		again = null;
+		if (next) void refreshConversationList(next.reloadId);
 	}
 }
 
+/** The chat a pending refresh will read again, kept when a later ask names none. */
+let pendingReload: string | undefined;
+
 function scheduleRefresh(reloadId?: string): void {
 	if (refreshTimer) clearTimeout(refreshTimer);
+	if (reloadId) pendingReload = reloadId;
 	refreshTimer = setTimeout(() => {
 		refreshTimer = null;
-		void refreshConversationList(reloadId);
+		const id = pendingReload;
+		pendingReload = undefined;
+		void refreshConversationList(id);
 	}, 250);
 }
 
