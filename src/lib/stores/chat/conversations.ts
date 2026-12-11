@@ -64,13 +64,22 @@ async function refreshMemoryFlag(conv: Conversation): Promise<void> {
 	conv.memoryEnabled = await dbGetConversationMemoryEnabled(conv.id);
 }
 
-export async function loadConversationMessages(id: string): Promise<void> {
+/**
+ * Load a chat's messages from the database, once. `fresh` reads them again
+ * even when they are loaded: another client (the window, or a browser) ran
+ * a turn here.
+ */
+export async function loadConversationMessages(
+	id: string,
+	opts: { fresh?: boolean } = {}
+): Promise<void> {
 	const conv = getConversations().find((c) => c.id === id);
 	if (!conv) return;
 	void refreshMemoryFlag(conv);
-	if (conv.messages.length > 0) return;
-	conv.messages = await dbLoadMessages(id);
+	if (conv.messages.length > 0 && !opts.fresh) return;
+	const messages = await dbLoadMessages(id);
 	const steps = await dbLoadMessageSteps(id);
+	conv.messages = messages;
 	conv.messageSteps = steps as typeof conv.messageSteps;
 
 	void rehydrateImages(
