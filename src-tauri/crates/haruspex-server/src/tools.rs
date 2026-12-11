@@ -3,12 +3,17 @@
 //! built from the server's own hosts (generation and video tools on its
 //! sidecars and servers, the office writers and `check_3d` on the helper
 //! scripts of the web client it serves), a job's pictures, clips and music,
-//! the MCP servers' tools (starting the ones the user turned on), memory's embedder, notebooks' scratch folder and
+//! the MCP servers' tools (starting the ones the user turned on), Code's
+//! leases, checkpoints and worktrees, memory's embedder, notebooks' scratch folder and
 //! a notifier.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use haruspex_services::code::folders::CodeFolders;
+use haruspex_services::code::job_worktree::OsJobWorktreeHost;
+use haruspex_services::code::subtask_git::OsSubtaskWorktreeHost;
+use haruspex_services::code::write_host::OsCodeWriteHost;
 use haruspex_services::host_tools::bridge::HostTools;
 use haruspex_services::host_tools::check3d::server::HelperAssets;
 use haruspex_services::host_tools::check3d::HeadlessCheck3d;
@@ -110,6 +115,18 @@ pub fn wire(host: &ServerHost) {
         haruspex_services::mcp::autostart::start_enabled(&db, &servers_root, &supervisor, &mcp)
             .await;
     });
+
+    // A Code turn's writes take the folder's lease, save files for Rewind and
+    // leave notices for other sessions; jobs and writing subtasks get their
+    // worktrees. The server has no windows, so only core owns leases here.
+    s.core.set_code_write_host(Arc::new(OsCodeWriteHost::new(
+        s.db.clone(),
+        CodeFolders::default(),
+        Arc::new(|_| false),
+    )));
+    s.core.set_job_worktree_host(Arc::new(OsJobWorktreeHost));
+    s.core
+        .set_subtask_worktree_host(Arc::new(OsSubtaskWorktreeHost));
 
     s.core.set_memory_embedder(Arc::new(
         haruspex_services::memory::host::AppMemoryEmbedder::new(&s.folders.data),

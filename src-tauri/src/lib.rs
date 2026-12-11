@@ -516,14 +516,23 @@ pub fn run() {
                     ),
                 ));
                 core_arc.tools.set_host_bridge(host_bridge);
+                let windows = app.handle().clone();
                 core_arc.set_code_write_host(std::sync::Arc::new(
-                    code_tools::core_write_host::AppCodeWriteHost::new(app.handle().clone()),
+                    code_tools::write_host::OsCodeWriteHost::new(
+                        app.state::<Database>().inner().clone(),
+                        app.state::<code_tools::folders::CodeFolders>()
+                            .inner()
+                            .clone(),
+                        std::sync::Arc::new(move |label: &str| {
+                            windows.get_webview_window(label).is_some()
+                        }),
+                    ),
                 ));
                 core_arc.set_job_worktree_host(std::sync::Arc::new(
-                    code_tools::job_worktree::AppJobWorktreeHost,
+                    code_tools::job_worktree::OsJobWorktreeHost,
                 ));
                 core_arc.set_subtask_worktree_host(std::sync::Arc::new(
-                    code_tools::subtask_git::AppSubtaskWorktreeHost,
+                    code_tools::subtask_git::OsSubtaskWorktreeHost,
                 ));
                 core_arc.set_notifier(std::sync::Arc::new(notifier::AppNotifier(
                     app.handle().clone(),
