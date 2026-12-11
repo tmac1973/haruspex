@@ -116,6 +116,33 @@ describe('a tool request from a turn this window did not start', () => {
 		expect(jobRunOf('c1')).toBeUndefined();
 	});
 
+	it("hands the tool the turn's attachments, which it never sees as an argument", async () => {
+		await request({
+			requestId: 'r4',
+			sessionId: 'remote-2',
+			toolName: 'upscale_image',
+			args: {
+				image: 'attached',
+				__haruspex_attached: { images: ['data:image/jpeg;base64,AAAA'], audio: ['abc'] }
+			}
+		});
+		const call = ran();
+		expect(call.args).toEqual({ image: 'attached' });
+		expect(call.ctx.userImages).toEqual(['data:image/jpeg;base64,AAAA']);
+		expect(call.ctx.userAudio).toEqual(['abc']);
+	});
+
+	it('ignores attachments that are not lists of strings', async () => {
+		await request({
+			requestId: 'r5',
+			sessionId: 'remote-3',
+			toolName: 'upscale_image',
+			args: { __haruspex_attached: { images: [42], audio: 'abc' } }
+		});
+		expect(ran().ctx.userImages).toBeUndefined();
+		expect(ran().ctx.userAudio).toBeUndefined();
+	});
+
 	it('falls back to the conversation folder when core names none', async () => {
 		await request({ requestId: 'r2', sessionId: 'c1', toolName: 'generate_image', args: {} });
 		expect(ran().ctx.workingDir).toBe('/chat-folder');
