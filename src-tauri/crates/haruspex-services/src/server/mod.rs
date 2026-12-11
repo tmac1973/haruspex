@@ -35,7 +35,8 @@ pub trait LlamaHost: Send + Sync {
     /// The model Settings names as active (`preferred`), else any installed one.
     fn active_model_path(&self, preferred: Option<&str>) -> Option<String>;
     /// The origin of the page that talks to llama-server straight from the
-    /// browser engine, which CORS lets in; `None` leaves CORS open.
+    /// browser engine, which CORS lets in; `None` leaves CORS open, and
+    /// [`NO_PAGE_ORIGIN`] lets no page in.
     fn page_origin(&self) -> Option<String>;
     /// Whether a page is open to save the Inference settings a fallback
     /// settles on itself.
@@ -287,6 +288,11 @@ pub fn api_key() -> &'static str {
         key
     })
 }
+
+/// An origin no page has, for a host with no page that talks to llama-server
+/// (`LlamaHost::page_origin`): llama-server then lets no page read a reply.
+/// A browser sends `null` for an opaque origin, never this.
+pub const NO_PAGE_ORIGIN: &str = "haruspex-no-page://none";
 
 /// llama-server's CORS flags (llama.cpp#25655), which by default let every
 /// origin read every response.
@@ -1496,6 +1502,15 @@ pub async fn restart_from_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_with_no_page_lets_no_origin_read_llama_server() {
+        let args = cors_args(Some(NO_PAGE_ORIGIN));
+        let at = args.iter().position(|a| a == "--cors-origins").unwrap();
+        assert_eq!(args[at + 1], NO_PAGE_ORIGIN);
+        assert_ne!(NO_PAGE_ORIGIN, "null", "an opaque origin must not match");
+        assert!(cors_args(None).iter().all(|a| a != "--cors-origins"));
+    }
 
     #[test]
     fn next_lower_ctx_walks_the_ladder() {

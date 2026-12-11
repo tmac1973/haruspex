@@ -57,7 +57,8 @@ scratch folder (`notebook_work/`) live in the data folder. A job's notice, which
 goes to the log. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
-It starts llama-server from Settings → Inference, as the app does. Stop it
+It starts llama-server from Settings → Inference, as the app does. No page
+talks to llama-server, so its CORS lets no page read a reply. Stop it
 with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 ## What it doesn't do yet
