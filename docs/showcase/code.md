@@ -295,7 +295,7 @@ Read more: github-requests, job-types
 Comment `/haruspex fix` on an issue. Haruspex plans the change, has a coding job make it in a worktree with the network off, runs the project's tests itself, and opens a draft pull request when they pass.
 
 Tab: Home
-Required settings: Settings → MCP servers → GitHub, started; Home → Add card → GitHub requests… with the repository and your checkout of it; Linux or macOS
+Required settings: Settings → MCP servers → GitHub, started; Home → Add card → GitHub requests… with the repository and your checkout of it
 
 Prompt:
 

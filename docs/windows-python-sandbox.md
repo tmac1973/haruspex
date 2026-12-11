@@ -1,6 +1,7 @@
 # Windows Python sandbox
 
-How `run_python` is confined on Windows, and why. Built for #1545; the code is
+How `run_python` is confined on Windows, and why, and `run_command`'s
+network sandbox, which uses the same helper. Built for #1545; the code is
 `src-tauri/src/python_container.rs` and its `windows.rs`, with the wrapper in
 `command_sandbox.rs` (`windows_python`) and the pipe proxy in
 `haruspex-core`'s `python_proxy.rs`.
@@ -130,13 +131,58 @@ needs an administrator. That's a difference from Linux and macOS that the
 - Folders on a network drive (an AppContainer can't open them) or on a drive
   that holds no permissions (FAT32, exFAT). `check_folder` refuses the run
   with a message before the helper starts, rather than running unconfined.
-- `run_command` (`CommandSandbox::NoNetwork`) still refuses to run on
-  Windows. The helper doesn't fit it as it is: `NoNetwork` promises only no
-  network, but an AppContainer also shuts out the user's files, so `cargo`
-  and `npm` would lose their toolchains (`~\.cargo`, `~\.rustup`,
-  `AppData`) unless those were granted too.
 - Files Python creates are owned by the user and carry the container's
   entry by inheritance; removing the grant clears it from those too.
+
+## `run_command`'s network sandbox
+
+`CommandSandbox::NoNetwork` (a GitHub request's fix, a confined coding job)
+uses the same helper, as `HELPER_FLAG --command`, from `command_sandbox.rs`.
+`NoNetwork` promises no network, a scrubbed environment and no credentials.
+An AppContainer also shuts out the user's files, so a command would lose its
+toolchains. So it gets these, and nothing else of the user's:
+
+| What                                                                                    | Granted to     | Access           |
+| --------------------------------------------------------------------------------------- | -------------- | ---------------- |
+| The working folder                                                                      | its container  | modify           |
+| A worktree's git folder, and the repository's `objects`, `refs`, `logs`                 | its container  | modify           |
+| The rest of the repository's git folder (hooks, config)                                 | its container  | read and execute |
+| Cargo's home, npm's cache, `GOPATH`, Go's build cache, pip's and uv's caches            | the capability | modify           |
+| Rustup's home, npm's global folder, uv's Pythons, `GOROOT`, `JAVA_HOME`, `~\.gitconfig` | the capability | read and execute |
+| Each `PATH` folder's toolchain (`Git\cmd` grants `Git`)                                 | the capability | read and execute |
+| Cargo's `credentials` and `credentials.toml`                                            | both           | denied           |
+
+**One container per working folder** (`Haruspex.Command.<hash>`), apart from
+Python's. A command's folder is a job's checkout or a fix's worktree, which no
+chat or Code session names, so `release_folders` keeps a command container
+while its folder exists and deletes it once the folder is gone.
+
+**Toolchains are granted to a capability, once.** Every command container
+holds a capability of our own (`haruspexToolchains`,
+`DeriveCapabilitySidsFromName`), and the toolchain folders are granted to it
+rather than to each container. A new worktree then costs one grant, its own
+folder, and a toolchain tree carries one entry, not one per worktree. `PATH`
+folders under Windows or Program Files are skipped (every AppContainer reads
+those), and so is anything that would grant a whole profile folder or the
+app's own. A grant that fails (a folder the user doesn't own) is skipped; the
+command then fails on it, as on any folder it can't read.
+
+**Tool homes are named outright.** Windows points the profile folders at the
+container's own, so cargo, rustup, npm, Go, pip, uv and git would look in
+the wrong place. `CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`, `GOPATH`,
+`GOCACHE`, `PIP_CACHE_DIR`, `UV_CACHE_DIR` and `GIT_CONFIG_GLOBAL` are set
+to the user's.
+
+**No network capability**, so it reaches nothing outside and no other
+program on loopback. That's the difference from Linux and macOS, where a
+command reaches local services: tests against a local database or a dev
+server fail. Exempting a container from loopback isolation needs an
+administrator.
+
+Commands run in PowerShell, as every Windows `run_command` does; its script
+folder (`%TEMP%\haruspex-ps`) is granted read, so a script can't remove
+itself and is swept after a day. The probe (`command_sandbox_probe`) runs
+`exit 0` and a connection to 1.1.1.1 in the sandbox.
 
 ## Testing
 
@@ -146,6 +192,8 @@ tests mirroring the Linux and macOS ones (what Python reaches on disk and on
 the network, that the venv can't be changed, that a timeout kills its
 children). They need a desktop, which neither `remote-test.sh windows
 unit` (it runs over SSH) nor a GitHub Windows runner has, so they are
-opt-in (`HARUSPEX_WINDOWS_SANDBOX_TESTS=1`). Run them on wintest with
+opt-in (`HARUSPEX_WINDOWS_SANDBOX_TESTS=1`). The command sandbox's tests
+sit with them: what a command reaches on disk and on the network, the probe,
+and a container going with its folder. Run them on wintest with
 `scripts/ci-runner/remote-test.sh windows sandbox`, which starts them in the
 desktop session.

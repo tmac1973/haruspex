@@ -114,16 +114,22 @@ pub fn command_sandbox_helper() -> ! {
     command_sandbox::helper_main(std::env::args_os().skip(2).collect())
 }
 
-/// Run as the Python sandbox's helper (`--python`, see `python_container`):
-/// start Python in its AppContainer and exit with its code. Never returns.
+/// Run as the Windows sandboxes' helper (see `python_container`): `--python`
+/// starts Python in its AppContainer, `--command` a command in the network
+/// sandbox's, and either exits with its code. Never returns.
 #[cfg(windows)]
 pub fn command_sandbox_helper() -> ! {
+    use python_container::Kind;
     let mut args = std::env::args_os().skip(2);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--python")) {
-        eprintln!("Python's sandbox: the helper only runs Python on Windows.");
-        std::process::exit(125);
-    }
-    python_container::helper_main(args.collect())
+    let kind = match args.next().as_deref().and_then(|a| a.to_str()) {
+        Some(flag) if flag == Kind::Python.flag() => Kind::Python,
+        Some(flag) if flag == Kind::Command.flag() => Kind::Command,
+        _ => {
+            eprintln!("Haruspex's sandbox: the helper needs --python or --command.");
+            std::process::exit(125);
+        }
+    };
+    python_container::helper_main(kind, args.collect())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -263,6 +269,7 @@ pub fn run() {
             .into_iter()
             .flatten()
             .collect();
+            command_sandbox::set_hidden_folders(own_dirs.clone());
             python_cfg.command_wrapper = Some(std::sync::Arc::new(
                 command_sandbox::OsPythonCommandWrapper::new(own_dirs),
             ));
