@@ -345,6 +345,8 @@ mod tests {
         }
         // The MCP servers' tools reach turns too.
         assert!(tools.mcp_bridge().is_some());
+        // The interactive shell tools get their terminals.
+        assert!(tools.shell_pty_executor().is_some());
         // Code sessions and jobs get their worktrees.
         assert!(server.core.job_worktree_host().is_some());
         assert!(server.core.subtask_worktree_host().is_some());
