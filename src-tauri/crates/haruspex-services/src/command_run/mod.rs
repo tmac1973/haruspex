@@ -7,7 +7,7 @@
 pub mod background;
 pub mod job;
 pub mod wsl;
-use crate::command_sandbox::{self, CommandSandbox};
+use crate::command_sandbox::{self, CommandSandbox, POWERSHELL_LOCATION};
 use crate::command_scope;
 use crate::process_util::{kill_pid, Signal};
 use crate::shell::kind::ShellSelection;
@@ -143,24 +143,6 @@ $OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
 $global:LASTEXITCODE = 0
 ";
-
-/// Puts PowerShell in its process's folder when it didn't start there. In
-/// the Windows network sandbox (an AppContainer) PowerShell can't read the
-/// volume's root, so it can't make the folder its location: it starts at
-/// `C:\`, where every program it runs fails with "Cannot find drive", and a
-/// relative path misses. A drive rooted at the folder works (wintest). Out
-/// of the sandbox the two agree and nothing happens.
-pub(crate) const POWERSHELL_LOCATION: &str = "try {
-  $__hx_here = [Environment]::CurrentDirectory
-  if ((Get-Location).ProviderPath.TrimEnd('\\') -ne $__hx_here.TrimEnd('\\')) {
-    try { Set-Location -LiteralPath $__hx_here -ErrorAction Stop }
-    catch {
-      New-PSDrive -Name Work -PSProvider FileSystem -Root $__hx_here -Scope Global -ErrorAction Stop | Out-Null
-      Set-Location Work:\\ -ErrorAction Stop
-    }
-  }
-  Remove-Variable __hx_here
-} catch {}";
 
 /// Run after it: the exit code a bash user expects. PowerShell's own is 1
 /// for any failure, a native program's code lost; this keeps it. `$?` is
