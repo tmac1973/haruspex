@@ -324,6 +324,9 @@ pub async fn start(
                 .route("/api/v1/pair", post(pair))
                 .route("/api/v1/logout", post(logout))
                 .route("/api/v1/op", post(op))
+                // The windows' engine events. Core owns `/api/v1/events`; a
+                // browser follows this one for the window's own prompts.
+                .route("/api/v1/op/events", get(events))
                 .route("/api/v1/images", post(images))
                 .route("/api/v1/image/{hash}", get(image))
                 .route("/api/v1/upload", post(upload))
