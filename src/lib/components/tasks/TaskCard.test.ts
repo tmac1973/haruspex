@@ -12,6 +12,7 @@ vi.mock('@tauri-apps/api/event', async () =>
 import TaskCard from './TaskCard.svelte';
 import { _resetTasksForTests, upsertTask } from '#lib/tasks/store.svelte.ts';
 import type { BackgroundTask } from '#lib/tasks/types.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 
 function task(over: Partial<BackgroundTask> = {}): BackgroundTask {
 	return {
@@ -80,6 +81,26 @@ describe('TaskCard', () => {
 		screen.getByText('ep1/renders/a.mp4');
 		await fireEvent.click(screen.getByRole('button', { name: 'Show in folder' }));
 		expect(invoke).toHaveBeenCalledWith('task_open', { id: 't1', folder: true });
+	});
+
+	it("shows a finished render in a browser without trying the window's player", async () => {
+		__setTransportRuntimeForTest('browser');
+		try {
+			upsertTask(
+				task({
+					state: 'done',
+					result: { path: 'ep1/renders/a.mp4', absPath: '/v/ep1/renders/a.mp4', check: null }
+				})
+			);
+			card();
+			screen.getByText('ep1/renders/a.mp4');
+			await Promise.resolve();
+			expect(invoke).not.toHaveBeenCalled();
+			expect(screen.queryByText(/Can't play it here/)).toBeNull();
+			expect(screen.queryByRole('button', { name: 'Show in folder' })).toBeNull();
+		} finally {
+			__setTransportRuntimeForTest(null);
+		}
 	});
 
 	it('shows a finished picture, which opens in the viewer', async () => {
