@@ -98,3 +98,21 @@ Example output:
 `inference.stop` does the same for the local model server. Later, `inference.start` loads the model again, and `inference.server` says when it's `ready`.
 
 Read more: remote-control-api-settings, remote-control-api
+
+## Add an MCP server from another computer's browser
+
+Open Settings → MCP servers on the Remote control page and add a server from the catalog, pasting its token if setup asks. It installs and runs on the main computer, so its tools are there for every turn.
+
+Tab: a browser on your other computer
+Required settings: Settings → Remote control → Let your other computers use this Haruspex; Settings → MCP servers
+
+Prompt:
+
+> What issues are open on my project's GitHub repository?
+
+Example output:
+
+The GitHub server installs with a progress bar and its card shows **Running** with its tools. The answer lists the open issues, read through the server on the main computer.
+<!-- media: Settings → MCP servers in a laptop browser, a catalog server installing -->
+
+Read more: mcp-servers, remote-control

@@ -15,19 +15,23 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 **Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
 
-Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Turn off tools you don't need; each uses context unless tools load when needed (`tool-loading` page). Pictures a tool returns reach models that read images.
+Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Each tool uses context unless tools load when needed (`tool-loading` page). Pictures a tool returns reach models that read images.
 
-Each card's **Available in** checkboxes choose where that server's tools are offered by default: **Chat** (on), **Code** (on) and **Shell (Full access)** (off; Read-only Shell never uses MCP tools). Any Code session can override the **Code** defaults in its header's **Extras** menu (for all master-enabled servers, applying from the next message and copied on fork); read-only Code sessions only run tools marked read-only. Delegated Code subtasks and unattended background jobs don't get MCP tools unless allowlisted. Home's GitHub cards and Code's PR badge keep using GitHub while it is enabled regardless of these switches. Turns started from Remote control follow the same switches.
+**Available in** chooses where a server's tools are offered: **Chat** (on), **Code** (on) and **Shell (Full access)** (off; Read-only Shell never uses MCP tools). A Code session can override **Code** in its header's **Extras** menu, from the next message on; read-only sessions only run read-only tools. Subtasks and background jobs get MCP tools only when allowlisted. Home's GitHub cards and Code's PR badge use GitHub whatever these say. Turns started from Remote control follow the same switches.
 
 **Edit** changes a local server's program, arguments and secrets; a blank secret is kept. Home's GitHub card uses the GitHub server and its token's access (`home` page).
 
 **Blender and Godot** need the app running with its MCP addon. The card says when it is "not connected"; **Check again** retries.
 
+## Manage servers from Remote control
+
+From a browser on Remote control, or `haruspex-server`, Settings → MCP servers adds, sets up, starts, stops and removes catalog and remote servers on the host; tokens are saved, never shown. File steps, **Sign in**, **Update** and servers on this computer need the app.
+
 ## Sign in to a hosted server
 
-A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there and it connects. Haruspex keeps the sign-in in its secret store and renews it on its own.
+A server that wants you to sign in, such as Notion, Linear, Sentry or Suno, shows **Sign in** when it starts. Your browser opens the service's page; approve Haruspex there. Haruspex keeps the sign-in in its secret store and renews it.
 
-**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in really stopped working. If the service doesn't allow it, or kept it working anyway, the card says so, and you remove Haruspex in the service's own settings. Suno is one of these, and has no page to remove it from.
+**Sign out** and **Remove** also end Haruspex's access at the service when it allows that (Notion, Linear and Sentry do). Haruspex then checks the old sign-in stopped working. If the service doesn't allow it, or kept it working anyway, the card says so, and you remove Haruspex in the service's own settings. Suno is one of these, and has no page to remove it from.
 
 Some services don't let apps register themselves: Asana, HubSpot and Box. For those, **Sign in** opens **Your own app** on the card. Register an app in the service's developer settings with the redirect URL shown there, then enter its client ID, its client secret if it has one, and the port. **Stop using it** goes back to Haruspex registering itself.
 
@@ -48,7 +52,7 @@ When a release brings a newer version of a catalog server, its card shows **Upda
 
 ## Test a web app in a browser
 
-**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. A screenshot, page result or other file it names is saved in the working folder; files it names itself, such as its console log, are copied to `.haruspex/playwright/` there, which git ignores. The browser closes after 5 idle minutes. Setup downloads its own Chromium (400 MB). It never uses your own browser or logins.
+**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own, such as its console log, go to `.haruspex/playwright/`, which git ignores. The browser closes after 5 idle minutes. Setup downloads its own Chromium (400 MB). It never uses your own browser or logins.
 
 Its tools are on by default. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, and **Always allow** stops asking for that tool.
 

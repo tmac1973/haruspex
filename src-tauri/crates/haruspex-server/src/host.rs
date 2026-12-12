@@ -71,6 +71,10 @@ pub struct Server {
     pub koko: Arc<KokoServer>,
     pub web: WebHandles,
     pub mcp: McpSupervisor,
+    /// Hands core the running MCP servers' tools.
+    pub mcp_bridge: Arc<haruspex_services::mcp::core_bridge::SupervisorMcpBridge>,
+    /// Installs MCP servers from a browser's Settings → MCP servers.
+    pub mcp_installer: haruspex_services::mcp::McpInstaller,
     pub tasks: BackgroundTasks,
     pub video_tasks: VideoTasks,
 }
@@ -153,6 +157,15 @@ impl HostRpcEnv for ServerHost {
     }
     fn mcp(&self) -> &McpSupervisor {
         &self.s().mcp
+    }
+    fn mcp_installer(&self) -> &haruspex_services::mcp::McpInstaller {
+        &self.s().mcp_installer
+    }
+    fn mcp_bridge(&self) -> Arc<haruspex_services::mcp::core_bridge::SupervisorMcpBridge> {
+        self.s().mcp_bridge.clone()
+    }
+    fn events(&self) -> haruspex_core::events::EventBus {
+        self.s().core.events.clone()
     }
     fn chat_turns(&self) -> &Arc<haruspex_core::chat::ChatTurnService> {
         &self.s().chat

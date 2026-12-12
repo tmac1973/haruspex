@@ -11,6 +11,9 @@ import {
 	type StoredApiKey
 } from '#lib/stores/settings/types.ts';
 import { commit, getSettings } from '#lib/stores/settings/state.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+import { logDebug } from '#lib/debugLog.ts';
+import { errMessage } from '#lib/utils/error.ts';
 
 /**
  * Replace the full list of email accounts. The Settings UI edits a
@@ -52,6 +55,32 @@ export function setMcpServers(servers: McpServerConfig[]): void {
 			mcp: { ...getSettings().integrations.mcp, servers }
 		}
 	});
+	// Core keeps Integrations to the computer, so a browser saves its servers
+	// through the host's own command, which keeps catalog and remote servers
+	// only and leaves custom ones as the app saved them.
+	if (!isTauriRuntime()) {
+		mcpSave = mcpSave
+			.catch(() => {})
+			.then(() => callRpc('mcp_servers_save', { servers }))
+			.then(
+				() => undefined,
+				(e: unknown) => {
+					logDebug('settings', 'Saving MCP servers on the host failed', { error: errMessage(e) });
+					throw e;
+				}
+			);
+	}
+}
+
+let mcpSave: Promise<void> = Promise.resolve();
+
+/**
+ * Resolves once a browser's last change to its MCP servers is saved on the
+ * host, and rejects with the host's reason when it was refused. In the
+ * window it resolves at once.
+ */
+export function mcpServersSaved(): Promise<void> {
+	return mcpSave;
 }
 
 /**

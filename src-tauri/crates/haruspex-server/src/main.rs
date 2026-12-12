@@ -288,6 +288,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             Arc::new(|_| false),
         ),
     ));
+    let mcp = haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP));
     let server = Arc::new(Server {
         chat: Arc::new(haruspex_core::chat::ChatTurnService::new(core.clone())),
         code: Arc::new(haruspex_core::code::CodeTurnService::new(core.clone())),
@@ -298,7 +299,9 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         whisper: haruspex_services::whisper::WhisperServer::new(),
         video_whisper: haruspex_services::whisper::WhisperServer::video(),
         koko: Arc::new(haruspex_services::tts::KokoServer::new()),
-        mcp: haruspex_services::mcp::McpSupervisor::new(registry(haruspex_services::orphans::MCP)),
+        mcp: mcp.clone(),
+        mcp_bridge: haruspex_services::mcp::core_bridge::SupervisorMcpBridge::new(mcp),
+        mcp_installer: haruspex_services::mcp::McpInstaller::new(),
         video_tasks: haruspex_services::video::tasks::VideoTasks::new(registry(
             haruspex_services::video::tasks::ORPHAN_KIND,
         )),

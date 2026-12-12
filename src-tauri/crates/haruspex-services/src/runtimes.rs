@@ -266,6 +266,56 @@ pub fn uv_command() -> Result<Command, String> {
     Ok(cmd)
 }
 
+/// Which bundled runtimes actually resolved.
+///
+/// The settings UI shows this so a broken install is explained up front, with
+/// the acquisition kinds it breaks disabled — rather than letting the failure
+/// surface as a spawn error in the middle of a conversation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeAvailability {
+    pub node: bool,
+    pub npm: bool,
+    pub uv: bool,
+}
+
+impl RuntimeAvailability {
+    /// True when everything needed to install and launch an MCP server is
+    /// present. npm without node is useless, so this is not just a count.
+    #[cfg(test)]
+    pub fn is_complete(&self) -> bool {
+        self.node && self.npm && self.uv
+    }
+
+    /// The runtimes that are missing, for a message the user can act on. The
+    /// frontend composes the message; this is the fact it needs.
+    #[cfg(test)]
+    pub fn missing(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if !self.node {
+            out.push("node");
+        }
+        if !self.npm {
+            out.push("npm");
+        }
+        if !self.uv {
+            out.push("uv");
+        }
+        out
+    }
+}
+
+/// Which runtimes resolve here: node and uv beside the executable, npm under
+/// `resource_dir` (or the source tree).
+pub fn runtimes_available_in(resource_dir: Option<&Path>) -> RuntimeAvailability {
+    RuntimeAvailability {
+        node: node_path().is_ok(),
+        npm: npm_cli_path_in(resource_dir).is_ok(),
+        uv: uv_path().is_ok(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,5 +469,31 @@ mod tests {
             !SCRUBBED_ENV_PREFIXES.iter().any(|p| "PATH".starts_with(p)),
             "PATH itself must survive — the child still needs a system PATH"
         );
+    }
+
+    #[test]
+    fn availability_reports_what_is_missing() {
+        let all = RuntimeAvailability {
+            node: true,
+            npm: true,
+            uv: true,
+        };
+        assert!(all.is_complete());
+        assert!(all.missing().is_empty());
+
+        let no_npm = RuntimeAvailability {
+            node: true,
+            npm: false,
+            uv: true,
+        };
+        assert!(!no_npm.is_complete(), "node alone cannot install a server");
+        assert_eq!(no_npm.missing(), vec!["npm"]);
+
+        let none = RuntimeAvailability {
+            node: false,
+            npm: false,
+            uv: false,
+        };
+        assert_eq!(none.missing(), vec!["node", "npm", "uv"]);
     }
 }

@@ -31,6 +31,7 @@ import { getSettings } from '#lib/stores/settings.ts';
 import { openSettings } from '#lib/stores/settingsNav.svelte.ts';
 import { showToast } from '#lib/stores/toasts.svelte.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import { plural } from '#lib/utils/format.ts';
 
 const INSTALL_PROGRESS_EVENT = 'mcp-install-progress';
@@ -72,7 +73,7 @@ export async function refreshUpdateStatuses(servers: McpServerConfig[]): Promise
 		const found =
 			catalogServers.length === 0
 				? []
-				: await invoke<McpUpdateStatus[]>('mcp_update_status', { servers: catalogServers });
+				: await callRpc<McpUpdateStatus[]>('mcp_update_status', { servers: catalogServers });
 		for (const id of Object.keys(statuses)) delete statuses[id];
 		for (const status of found ?? []) statuses[status.serverId] = status;
 	} catch (e) {

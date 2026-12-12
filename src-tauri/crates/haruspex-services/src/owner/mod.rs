@@ -7,6 +7,7 @@ pub mod api;
 pub mod clients;
 pub mod host_rpc;
 pub mod identity;
+pub mod mcp_rpc;
 pub mod media;
 pub mod pairing;
 pub mod server;

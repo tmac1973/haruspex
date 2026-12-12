@@ -8,10 +8,15 @@
 	 * which tools — lives in `mcpServers.svelte.ts`, because it is not
 	 * configuration and must not be persisted.
 	 */
-	import { invoke } from '@tauri-apps/api/core';
-	import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { listenMcpInstallProgress } from '#lib/models/progress.ts';
 	import { onMount, onDestroy } from 'svelte';
-	import { DEFAULT_MCP_ACCESS, getSettings, setMcpServers } from '#lib/stores/settings.ts';
+	import {
+		DEFAULT_MCP_ACCESS,
+		getSettings,
+		mcpServersSaved,
+		setMcpServers
+	} from '#lib/stores/settings.ts';
 	import { snapshot } from '#lib/utils/snapshot.ts';
 	import { storeCustomEnv, storeMcpSecret } from '#lib/stores/mcpSecrets.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
@@ -28,14 +33,13 @@
 		catalogEntryId,
 		loadInstalledManifests,
 		probeCompanion,
+		showRunningMcpServers,
 		startMcpServer
 	} from '#lib/stores/mcpServers.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { refreshUpdateStatuses } from '#lib/stores/mcpUpdate.svelte.ts';
 	import { newId } from '#lib/utils/id.ts';
 	import { errMessage } from '#lib/utils/error.ts';
-
-	const INSTALL_PROGRESS_EVENT = 'mcp-install-progress';
 
 	/**
 	 * How often to re-check companion applications while this panel is open.
@@ -48,6 +52,8 @@
 	 */
 	const COMPANION_POLL_MS = 5000;
 
+	/** The window, rather than a browser on Remote control. */
+	const desktop = isTauriRuntime();
 	let servers = $state<McpServerConfig[]>(snapshot(getSettings().integrations.mcp.servers));
 	let catalog = $state<CatalogEntry[]>([]);
 	let runtimes = $state<RuntimeAvailability | null>(null);
@@ -59,7 +65,7 @@
 	let showRemote = $state(false);
 	let remoteUrl = $state('');
 	let remoteToken = $state('');
-	let unlisten: UnlistenFn | null = null;
+	let unlisten: (() => void) | null = null;
 	let companionPoll: ReturnType<typeof setInterval> | null = null;
 
 	const installedEntryIds = $derived(servers.flatMap((s) => catalogEntryId(s) ?? []));
@@ -81,6 +87,8 @@
 	function persist(next: McpServerConfig[]): void {
 		servers = next;
 		setMcpServers(next);
+		// A browser's save goes to the host, which may refuse it.
+		if (!desktop) void mcpServersSaved().catch((e: unknown) => (error = errMessage(e)));
 	}
 
 	async function install(entry: CatalogEntry): Promise<void> {
@@ -95,7 +103,7 @@
 		try {
 			// Downloads are our own egress, so they follow the app proxy with no
 			// per-server override to consult.
-			await invoke('mcp_install_server', {
+			await callRpc('mcp_install_server', {
 				entryId: entry.id,
 				serverId: id,
 				proxy: getSettings().proxy
@@ -149,7 +157,7 @@
 	}
 
 	async function cancelInstall(): Promise<void> {
-		await invoke('mcp_cancel_install');
+		await callRpc('mcp_cancel_install');
 	}
 
 	async function addCustom({ program, args, env }: CustomServerForm): Promise<void> {
@@ -213,23 +221,27 @@
 
 	onMount(async () => {
 		try {
-			catalog = await invoke<CatalogEntry[]>('mcp_catalog');
+			catalog = await callRpc<CatalogEntry[]>('mcp_catalog');
 		} catch (e) {
 			error = errMessage(e);
 		}
 		// The row's tool defaults come from what was installed, including for
 		// servers that are not running.
 		void loadInstalledManifests(servers);
+		// A browser didn't start the host's servers, so it asks which are up.
+		if (!desktop) void showRunningMcpServers(servers, catalog);
 		void refreshUpdateStatuses(servers);
 		try {
-			runtimes = await invoke<RuntimeAvailability>('mcp_runtimes_available');
+			runtimes = await callRpc<RuntimeAvailability>('mcp_runtimes_available');
 		} catch {
 			// A failed probe is not worth an error banner: the install itself
 			// will still say what went wrong, and every kind stays enabled.
 		}
-		unlisten = await listen<DownloadProgress>(INSTALL_PROGRESS_EVENT, (e) => {
-			progress = e.payload;
+		unlisten = await listenMcpInstallProgress((p) => {
+			progress = p;
 		});
+		// A companion app runs beside the window; a browser has none to probe.
+		if (!desktop) return;
 		companionPoll = setInterval(() => {
 			for (const server of servers) {
 				if (server.source.kind === 'catalog') void probeCompanion(server);
@@ -266,14 +278,17 @@
 		>
 			Add from the catalog
 		</button>
-		<button
-			type="button"
-			class="advanced"
-			title="An MCP server you already have on this machine. Nothing is installed."
-			onclick={() => (showCustom = !showCustom)}
-		>
-			{showCustom ? 'Close' : 'Add a server on this computer'}
-		</button>
+		{#if desktop}
+			<!-- Its program would run on the host, so only the app adds one. -->
+			<button
+				type="button"
+				class="advanced"
+				title="An MCP server you already have on this machine. Nothing is installed."
+				onclick={() => (showCustom = !showCustom)}
+			>
+				{showCustom ? 'Close' : 'Add a server on this computer'}
+			</button>
+		{/if}
 		<button
 			type="button"
 			class="advanced"

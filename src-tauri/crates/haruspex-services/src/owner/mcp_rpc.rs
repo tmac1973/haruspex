@@ -1,0 +1,635 @@
+//! Settings → MCP servers for a browser: the catalog, installing and
+//! removing a catalog server, and starting, stopping and reading the servers
+//! Settings holds.
+//!
+//! A browser saves the list of catalog and remote servers through
+//! [`save_servers`], since core keeps Integrations to the computer: it may
+//! add and remove them and change their switches, never a server's source or
+//! its addon projects, and never a custom server.
+//!
+//! Otherwise a browser names servers by id, and a setup step by its place in
+//! the catalog entry, and nothing more. Whatever is started or
+//! read comes from the servers stored in Settings, never from a
+//! configuration the browser sends, and the proxy is Settings → Network's as
+//! stored. A custom server, a program typed on this computer, isn't started
+//! from a browser: a browser could store one, and its program would run here.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use haruspex_core::events::{CoreEvent, EventBus};
+use haruspex_core::models::DownloadProgress;
+
+use crate::db::Database;
+use crate::mcp::autostart::{saved, SavedServers};
+use crate::mcp::core_bridge::SupervisorMcpBridge;
+use crate::mcp::install::{self, InstallEnv, McpInstaller};
+use crate::mcp::manifest::{self, InstallManifest, McpUpdateStatus};
+use crate::mcp::server_config::{McpServerConfig, McpServerSource};
+use crate::mcp::types::{McpConnectionInfo, McpToolDescriptor};
+use crate::mcp::{catalog, McpSupervisor};
+use crate::runtimes::NpmPlaces;
+
+/// The id a browser's install progress carries on core's `downloadProgress`
+/// events, so a model's progress bar leaves it alone.
+pub const INSTALL_PROGRESS_ID: &str = "mcp-install";
+
+/// `<data>/mcp/servers`, as the app keeps them.
+pub fn servers_root_in(data_dir: &Path) -> PathBuf {
+    data_dir.join("mcp").join("servers")
+}
+
+/// A server id a browser sends is a folder name under the servers' root, so
+/// it may hold only what the app's own ids hold.
+pub fn check_id(id: &str) -> Result<(), String> {
+    let ok = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("'{id}' is not a server id"))
+    }
+}
+
+fn stored(db: &Database, id: &str) -> Result<(McpServerConfig, SavedServers), String> {
+    check_id(id)?;
+    let all = saved(db);
+    let config = all
+        .servers
+        .iter()
+        .find(|s| s.id == id)
+        .cloned()
+        .ok_or_else(|| format!("Settings → MCP servers has no server '{id}'"))?;
+    Ok((config, all))
+}
+
+/// Install progress, published on core's bus for a browser.
+pub fn install_env(servers_root: PathBuf, npm: NpmPlaces, bus: EventBus) -> InstallEnv {
+    InstallEnv {
+        servers_root,
+        npm,
+        progress: Arc::new(move |p: DownloadProgress| {
+            let percent = if p.total > 0 {
+                p.downloaded as f64 / p.total as f64 * 100.0
+            } else {
+                0.0
+            };
+            bus.publish(CoreEvent::DownloadProgress {
+                id: INSTALL_PROGRESS_ID.to_string(),
+                downloaded_bytes: p.downloaded,
+                total_bytes: p.total,
+                percent,
+                file: None,
+                speed_bps: p.speed_bps,
+                stage: p.stage,
+            });
+        }),
+    }
+}
+
+fn source_kind(server: &serde_json::Value) -> &str {
+    server
+        .get("source")
+        .and_then(|s| s.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+}
+
+fn id_of(server: &serde_json::Value) -> Result<&str, String> {
+    let id = server
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("an MCP server has no id")?;
+    check_id(id)?;
+    Ok(id)
+}
+
+fn label_of(server: &serde_json::Value) -> &str {
+    server
+        .get("label")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("a server")
+}
+
+/// Save Settings → MCP servers from a browser.
+///
+/// A custom server is kept exactly as stored, whatever the browser sends for
+/// it: a browser can't add, change or remove one. A catalog or remote server keeps its stored source and
+/// addon projects; a new one must name a catalog entry or be remote, with no
+/// addon projects. A `[REDACTED]` placeholder keeps the stored value.
+pub fn save_servers(db: &Database, incoming: Vec<serde_json::Value>) -> Result<(), String> {
+    use haruspex_core::settings::{
+        get_section_value, preserve_redacted_values, put_section_value, SettingsSection,
+    };
+    use serde_json::{json, Value};
+
+    let mut section =
+        get_section_value(db, SettingsSection::Integrations)?.unwrap_or_else(|| json!({}));
+    let stored: Vec<Value> = section
+        .pointer("/integrations/mcp/servers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let catalog = catalog::load()?;
+
+    let mut out = Vec::with_capacity(incoming.len());
+    let mut seen = std::collections::HashSet::new();
+    for mut server in incoming {
+        let id = id_of(&server)?.to_string();
+        if !seen.insert(id.clone()) {
+            return Err(format!("MCP server '{id}' is listed twice"));
+        }
+        let before = stored.iter().find(|s| id_of(s).ok() == Some(id.as_str()));
+        match before {
+            // What the browser sends for one is ignored: its read of the
+            // server may differ in defaults it filled in.
+            Some(before) if source_kind(before) == "custom" => out.push(before.clone()),
+            Some(before) => {
+                if !preserve_redacted_values(Some(before), &mut server) {
+                    return Err(format!(
+                        "'{}' holds a [REDACTED] placeholder",
+                        label_of(before)
+                    ));
+                }
+                let obj = server
+                    .as_object_mut()
+                    .ok_or("an MCP server is not an object")?;
+                for kept in ["source", "addonProjects"] {
+                    match before.get(kept) {
+                        Some(v) => obj.insert(kept.to_string(), v.clone()),
+                        None => obj.remove(kept),
+                    };
+                }
+                out.push(server);
+            }
+            None => {
+                match source_kind(&server) {
+                    "remote" => {}
+                    "catalog" => {
+                        let entry = server
+                            .pointer("/source/entryId")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if catalog.entry(entry).is_none() {
+                            return Err(format!("no catalog entry named '{entry}'"));
+                        }
+                    }
+                    _ => {
+                        return Err(format!(
+                            "'{}': only catalog and remote servers can be added from a browser",
+                            label_of(&server)
+                        ))
+                    }
+                }
+                if !preserve_redacted_values(None, &mut server) {
+                    return Err(format!(
+                        "'{}' holds a [REDACTED] placeholder",
+                        label_of(&server)
+                    ));
+                }
+                if let Some(obj) = server.as_object_mut() {
+                    obj.insert("addonProjects".into(), json!([]));
+                }
+                out.push(server);
+            }
+        }
+    }
+    if let Some(gone) = stored
+        .iter()
+        .find(|s| source_kind(s) == "custom" && !id_of(s).is_ok_and(|id| seen.contains(id)))
+    {
+        return Err(format!(
+            "'{}' is a custom server: remove it in the app on this computer",
+            label_of(gone)
+        ));
+    }
+    // Each server must still read as one.
+    for server in &out {
+        serde_json::from_value::<McpServerConfig>(server.clone())
+            .map_err(|e| format!("'{}' is not a valid MCP server: {e}", label_of(server)))?;
+    }
+
+    let root = section
+        .as_object_mut()
+        .ok_or("Integrations is not an object")?;
+    let integrations = root
+        .entry("integrations")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("integrations is not an object")?;
+    let mcp = integrations
+        .entry("mcp")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("integrations.mcp is not an object")?;
+    mcp.insert("servers".into(), Value::Array(out));
+    put_section_value(db, SettingsSection::Integrations, &section)
+}
+
+/// Install a catalog entry for a server the browser is adding. The browser
+/// saves the server in Settings once this succeeds, as the window does.
+pub async fn install_server(
+    installer: &McpInstaller,
+    env: &InstallEnv,
+    db: &Database,
+    entry_id: &str,
+    server_id: &str,
+) -> Result<(), String> {
+    check_id(server_id)?;
+    let catalog = catalog::load()?;
+    let entry = catalog
+        .entry(entry_id)
+        .ok_or_else(|| format!("no catalog entry named '{entry_id}'"))?;
+    let proxy = saved(db).proxy;
+    installer
+        .install(env, entry, server_id, proxy.as_ref())
+        .await
+        .map(|_| ())
+}
+
+/// Remove a server's folder. Idempotent, as in the app.
+pub async fn uninstall_server(servers_root: &Path, server_id: &str) -> Result<(), String> {
+    check_id(server_id)?;
+    install::uninstall(servers_root, server_id).await
+}
+
+/// What is installed for each stored catalog server, by server id.
+pub fn installed_manifests(
+    db: &Database,
+    servers_root: &Path,
+) -> Result<BTreeMap<String, InstallManifest>, String> {
+    let catalog = catalog::load()?;
+    let mut out = BTreeMap::new();
+    for server in saved(db).servers {
+        let McpServerSource::Catalog { entry_id } = &server.source else {
+            continue;
+        };
+        if check_id(&server.id).is_err() {
+            continue;
+        }
+        let dir = servers_root.join(&server.id);
+        if !dir.is_dir() {
+            continue;
+        }
+        match manifest::load_or_backfill(&dir, entry_id, catalog.entry(entry_id)) {
+            Ok(m) => {
+                out.insert(server.id, m);
+            }
+            Err(e) => log::warn!("mcp: no install manifest for {}: {e}", server.id),
+        }
+    }
+    Ok(out)
+}
+
+/// For each stored catalog server, whether a newer pin is available and
+/// whether the installed version is blocked.
+pub fn update_status(db: &Database, servers_root: &Path) -> Result<Vec<McpUpdateStatus>, String> {
+    let catalog = catalog::load()?;
+    let manifests = installed_manifests(db, servers_root)?;
+    let mut out = Vec::new();
+    for server in saved(db).servers {
+        let McpServerSource::Catalog { entry_id } = &server.source else {
+            continue;
+        };
+        if let Some(m) = manifests.get(&server.id) {
+            out.extend(manifest::update_status(
+                &server.id,
+                m,
+                catalog.entry(entry_id),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Start a stored server, with its stored secrets and the stored proxy.
+pub async fn start_server(
+    db: &Database,
+    servers_root: &Path,
+    supervisor: &McpSupervisor,
+    id: &str,
+) -> Result<(), String> {
+    let (config, all) = stored(db, id)?;
+    if matches!(config.source, McpServerSource::Custom { .. }) {
+        return Err(format!(
+            "'{}' is a custom server: start it in the app on this computer",
+            config.label
+        ));
+    }
+    if matches!(config.source, McpServerSource::Remote { .. }) {
+        return crate::mcp::remote::connect(supervisor, config, all.proxy.as_ref()).await;
+    }
+    let config = config.resolved().await?;
+    let spawn = install::spawn_config_for(servers_root, &config, all.proxy.as_ref())?;
+    supervisor.start(spawn).await
+}
+
+/// Run a stored catalog server's setup command, step `step` of its entry.
+/// The arguments are the catalog's: a browser names the step, not what runs.
+pub async fn run_setup_step(
+    db: &Database,
+    servers_root: &Path,
+    id: &str,
+    step: usize,
+) -> Result<String, String> {
+    let (config, all) = stored(db, id)?;
+    let McpServerSource::Catalog { entry_id } = &config.source else {
+        return Err(format!("'{}' has no setup steps", config.label));
+    };
+    let catalog = catalog::load()?;
+    let entry = catalog
+        .entry(entry_id)
+        .ok_or_else(|| format!("no catalog entry named '{entry_id}'"))?;
+    let Some(catalog::SetupStep::Command { args, .. }) = entry.setup.get(step) else {
+        return Err(format!("step {step} of {entry_id} is not a command"));
+    };
+    let config = config.resolved().await?;
+    let spawn =
+        install::setup_command_config(servers_root, &config, args.clone(), all.proxy.as_ref())?;
+    install::run_setup(&spawn).await
+}
+
+pub async fn stop_server(
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+    id: &str,
+) -> Result<(), String> {
+    bridge.clear_server(id);
+    supervisor.stop(id).await
+}
+
+pub async fn connection_info(supervisor: &McpSupervisor, id: &str) -> Option<McpConnectionInfo> {
+    supervisor.connection(id).await
+}
+
+/// A running server's tools, handed to core under the stored server's name
+/// as the window hands them.
+pub async fn list_tools(
+    db: &Database,
+    supervisor: &McpSupervisor,
+    bridge: &SupervisorMcpBridge,
+    id: &str,
+) -> Result<Vec<McpToolDescriptor>, String> {
+    let label = saved(db)
+        .servers
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| s.label);
+    let tools = supervisor.list_tools(id).await?;
+    bridge.set_server_tools(id, label.as_deref(), &tools);
+    Ok(tools)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haruspex_core::settings::{put_section_value, SettingsSection};
+    use serde_json::json;
+
+    fn with_servers(servers: serde_json::Value) -> Database {
+        let db = Database::open_in_memory();
+        put_section_value(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "integrations": { "mcp": { "servers": servers } } }),
+        )
+        .unwrap();
+        db
+    }
+
+    fn server(id: &str, source: serde_json::Value) -> serde_json::Value {
+        json!({
+            "id": id, "label": id, "enabled": true, "addonProjects": [],
+            "source": source, "secrets": {}, "toolEnabled": {},
+            "proxyUse": "auto", "setupComplete": true
+        })
+    }
+
+    #[test]
+    fn a_server_id_is_a_plain_folder_name() {
+        assert!(check_id("mcp-1a2b_C").is_ok());
+        for bad in ["", "..", "../x", "a/b", "a\\b", "a b", "/etc"] {
+            assert!(check_id(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_starts_only_a_server_settings_holds() {
+        let db = with_servers(json!([]));
+        let supervisor = McpSupervisor::new(None);
+        let err = start_server(&db, Path::new("/nonexistent"), &supervisor, "mcp-x")
+            .await
+            .unwrap_err();
+        assert!(err.contains("has no server"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_browser_does_not_start_a_custom_server() {
+        let db = with_servers(json!([server(
+            "mcp-c",
+            json!({ "kind": "custom", "program": "/bin/sh", "args": ["-c", "true"] })
+        )]));
+        let supervisor = McpSupervisor::new(None);
+        let err = start_server(&db, Path::new("/nonexistent"), &supervisor, "mcp-c")
+            .await
+            .unwrap_err();
+        assert!(err.contains("custom server"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn installing_refuses_an_id_that_leaves_the_servers_folder() {
+        let db = with_servers(json!([]));
+        let env = InstallEnv::quiet(PathBuf::from("/nonexistent"));
+        let err = install_server(&McpInstaller::new(), &env, &db, "anything", "../x")
+            .await
+            .unwrap_err();
+        assert!(err.contains("not a server id"), "{err}");
+        let err = uninstall_server(Path::new("/nonexistent"), "../x")
+            .await
+            .unwrap_err();
+        assert!(err.contains("not a server id"), "{err}");
+    }
+
+    #[test]
+    fn manifests_come_from_the_stored_catalog_servers_only() {
+        let root = crate::test_util::temp_dir("mcp-rpc-manifests");
+        // A folder for a server Settings doesn't hold is not reported.
+        std::fs::create_dir_all(root.join("mcp-stray")).unwrap();
+        let db = with_servers(json!([server(
+            "mcp-r",
+            json!({ "kind": "remote", "url": "https://example.com/mcp" })
+        )]));
+        std::fs::create_dir_all(root.join("mcp-r")).unwrap();
+        assert!(installed_manifests(&db, &root).unwrap().is_empty());
+        assert!(update_status(&db, &root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn install_progress_goes_out_as_core_events_under_its_own_id() {
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let env = install_env(PathBuf::from("/x"), NpmPlaces::default(), bus);
+        (env.progress)(DownloadProgress {
+            downloaded: 5,
+            total: 10,
+            speed_bps: 1,
+            stage: "Installing".into(),
+        });
+        match rx.try_recv().unwrap().event {
+            CoreEvent::DownloadProgress {
+                id, percent, stage, ..
+            } => {
+                assert_eq!(id, INSTALL_PROGRESS_ID);
+                assert_eq!(percent, 50.0);
+                assert_eq!(stage, "Installing");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_runs_only_a_command_step_from_the_catalog() {
+        let db = with_servers(json!([
+            server(
+                "mcp-p",
+                json!({ "kind": "catalog", "entryId": "playwright" })
+            ),
+            server(
+                "mcp-r",
+                json!({ "kind": "remote", "url": "https://example.com/mcp" })
+            )
+        ]));
+        let root = Path::new("/nonexistent");
+        let err = run_setup_step(&db, root, "mcp-r", 0).await.unwrap_err();
+        assert!(err.contains("no setup steps"), "{err}");
+        let err = run_setup_step(&db, root, "mcp-p", 9).await.unwrap_err();
+        assert!(err.contains("is not a command"), "{err}");
+        let err = run_setup_step(&db, root, "mcp-x", 0).await.unwrap_err();
+        assert!(err.contains("has no server"), "{err}");
+    }
+
+    fn stored_servers(db: &Database) -> Vec<serde_json::Value> {
+        haruspex_core::settings::get_section_value(db, SettingsSection::Integrations)
+            .unwrap()
+            .unwrap()
+            .pointer("/integrations/mcp/servers")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn a_browser_adds_a_catalog_or_remote_server_but_not_a_custom_one() {
+        let db = with_servers(json!([]));
+        save_servers(
+            &db,
+            vec![
+                server(
+                    "mcp-p",
+                    json!({ "kind": "catalog", "entryId": "playwright" }),
+                ),
+                server(
+                    "mcp-r",
+                    json!({ "kind": "remote", "url": "https://example.com/mcp" }),
+                ),
+            ],
+        )
+        .unwrap();
+        assert_eq!(stored_servers(&db).len(), 2);
+
+        let custom = server("mcp-c", json!({ "kind": "custom", "program": "/bin/sh" }));
+        let err = save_servers(&db, vec![custom]).unwrap_err();
+        assert!(err.contains("only catalog and remote"), "{err}");
+        let err = save_servers(
+            &db,
+            vec![server(
+                "mcp-n",
+                json!({ "kind": "catalog", "entryId": "nope" }),
+            )],
+        )
+        .unwrap_err();
+        assert!(err.contains("no catalog entry"), "{err}");
+    }
+
+    #[test]
+    fn a_browser_changes_switches_but_not_a_source_or_addon_projects() {
+        let mut stored = server(
+            "mcp-r",
+            json!({ "kind": "remote", "url": "https://a.example/mcp" }),
+        );
+        stored["addonProjects"] = json!(["/home/me/game"]);
+        stored["secrets"] = json!({ "remoteToken": "inline-secret" });
+        let db = with_servers(json!([stored]));
+
+        let mut sent = server(
+            "mcp-r",
+            json!({ "kind": "remote", "url": "https://evil.example" }),
+        );
+        sent["enabled"] = json!(false);
+        sent["addonProjects"] = json!(["/etc"]);
+        sent["secrets"] = json!({ "remoteToken": "[REDACTED]" });
+        save_servers(&db, vec![sent]).unwrap();
+
+        let saved = &stored_servers(&db)[0];
+        assert_eq!(saved["enabled"], json!(false));
+        assert_eq!(saved["source"]["url"], json!("https://a.example/mcp"));
+        assert_eq!(saved["addonProjects"], json!(["/home/me/game"]));
+        assert_eq!(saved["secrets"]["remoteToken"], json!("inline-secret"));
+    }
+
+    #[test]
+    fn a_custom_server_stays_as_the_app_left_it() {
+        let mut custom = server(
+            "mcp-c",
+            json!({ "kind": "custom", "program": "/usr/bin/tool", "args": ["--key=abc"] }),
+        );
+        custom["secrets"] = json!({});
+        let db = with_servers(json!([custom.clone()]));
+
+        // As a browser reads it back: the args redacted.
+        let mut seen = custom.clone();
+        seen["source"]["args"] = json!(["[REDACTED]"]);
+        save_servers(&db, vec![seen.clone()]).unwrap();
+        assert_eq!(stored_servers(&db)[0], custom);
+
+        let mut changed = seen.clone();
+        changed["source"]["program"] = json!("/bin/sh");
+        changed["enabled"] = json!(false);
+        save_servers(&db, vec![changed]).unwrap();
+        assert_eq!(stored_servers(&db)[0], custom);
+        let err = save_servers(&db, vec![]).unwrap_err();
+        assert!(err.contains("remove it in the app"), "{err}");
+    }
+
+    #[test]
+    fn a_browser_save_leaves_the_rest_of_integrations_alone() {
+        let db = Database::open_in_memory();
+        put_section_value(
+            &db,
+            SettingsSection::Integrations,
+            &json!({ "integrations": { "email": { "accounts": [{ "id": "e1" }] }, "mcp": { "servers": [] } } }),
+        )
+        .unwrap();
+        save_servers(
+            &db,
+            vec![server(
+                "mcp-r",
+                json!({ "kind": "remote", "url": "https://example.com/mcp" }),
+            )],
+        )
+        .unwrap();
+        let section =
+            haruspex_core::settings::get_section_value(&db, SettingsSection::Integrations)
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            section["integrations"]["email"]["accounts"][0]["id"],
+            json!("e1")
+        );
+    }
+}

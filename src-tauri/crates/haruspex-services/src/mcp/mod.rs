@@ -14,6 +14,7 @@ pub mod install;
 pub mod manifest;
 pub mod oauth;
 pub mod process;
+pub mod remote;
 pub mod server_config;
 pub mod types;
 pub mod update;

@@ -56,7 +56,7 @@ In Settings → Remote control, **Allow remote shell access** is off by default.
 
 ## What it doesn't do
 
-- Change who connects or what this computer runs: Remote control, API keys, accounts, MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
+- Change who connects or what this computer runs: Remote control, accounts, custom MCP servers, proxies, cameras, skill folders, the Python sandbox and program paths are set on this computer.
 - Work outside a project folder: not the home folder, a top-level folder or Haruspex's data.
 - Open file pickers: folder pickers list this computer's folders; files upload or download.
 - Hand a command to this computer's Shell tab; the agent tells you what to run.

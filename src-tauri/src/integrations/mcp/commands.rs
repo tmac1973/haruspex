@@ -12,11 +12,10 @@ use tauri::State;
 
 use super::catalog::{self, CatalogEntry, CompanionProbe};
 use super::companion::{self, CompanionStatus};
-use super::http;
 use super::install::{self, McpInstaller};
 use super::manifest::{self, InstallManifest, McpUpdateStatus};
 use super::oauth;
-use super::process::{McpSupervisor, SpawnConfig};
+use super::process::McpSupervisor;
 use super::server_config::McpServerConfig;
 use super::server_config::McpServerSource;
 use super::types::{McpCallOutcome, McpConnectionInfo, McpToolDescriptor};
@@ -514,7 +513,7 @@ pub async fn mcp_run_setup_command(
     // needs the proxy as much as the server does.
     let config = config.resolved().await?;
     let spawn = install::setup_command_config(&app, &config, args, proxy.as_ref())?;
-    run_setup(&spawn).await
+    install::run_setup(&spawn).await
 }
 
 /// Look up a catalog entry's addon step by position.
@@ -546,44 +545,6 @@ fn addon_step<'a>(
         marker,
         install_path,
     })
-}
-
-/// Run a setup command to completion in exactly the environment `spawn`
-/// gives it, and fold both output streams into the answer.
-async fn run_setup(spawn: &SpawnConfig) -> Result<String, String> {
-    let mut cmd = tokio::process::Command::new(&spawn.program);
-    cmd.args(&spawn.args);
-    crate::shell::platform::apply_no_window(cmd.as_std_mut());
-    cmd.env_clear();
-    for (key, value) in &spawn.env {
-        cmd.env(key, value);
-    }
-    if let Some(cwd) = &spawn.cwd {
-        cmd.current_dir(cwd);
-    }
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("could not run {}: {e}", spawn.program.display()))?;
-
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if !stderr.trim().is_empty() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(&stderr);
-    }
-    let mut secrets = super::process::secret_values(&spawn.env);
-    secrets.extend(crate::secrets::known_values());
-    let text = crate::text_util::redact_secrets(&text, &secrets);
-    if output.status.success() {
-        Ok(text)
-    } else if text.trim().is_empty() {
-        Err(format!("the command exited with {}", output.status))
-    } else {
-        Err(text)
-    }
 }
 
 /// Probe a server's companion application and record the answer.
@@ -675,43 +636,7 @@ pub async fn mcp_connect_remote_server(
     config: McpServerConfig,
     proxy: Option<ProxyConfig>,
 ) -> Result<(), String> {
-    if !config.is_startable() {
-        return Err(format!("{} is turned off", config.label));
-    }
-    let config = config.resolved().await?;
-    let url = config
-        .remote_url()
-        .ok_or_else(|| format!("{} is not a remote server", config.label))?;
-    let proxy = proxy.as_ref();
-    let signed_in = config.signed_in();
-    let manager = if signed_in {
-        Some(
-            oauth::signed_in_manager(url, &config.id, &config.label, proxy, config.proxy_use)
-                .await?,
-        )
-    } else {
-        None
-    };
-    let http = http::HttpConfig::bearer(url, config.remote_token());
-    let result = supervisor
-        .connect_remote(&config.id, &http, manager, proxy, config.proxy_use)
-        .await;
-    // A pasted token is the user's choice of credential; a server that
-    // refuses one is reported as it is, not turned into a sign-in.
-    let may_sign_in = signed_in || http.auth_header.is_none();
-    if result.is_err()
-        && may_sign_in
-        && oauth::needs_sign_in(
-            url,
-            signed_in.then_some(config.id.as_str()),
-            proxy,
-            config.proxy_use,
-        )
-        .await
-    {
-        return Err(oauth::sign_in_required(&config.label));
-    }
-    result
+    haruspex_services::mcp::remote::connect(&supervisor, config, proxy.as_ref()).await
 }
 
 /// Sign in to a remote server in the browser and keep its tokens.
@@ -805,6 +730,7 @@ pub async fn mcp_remote_clear_own_app(id: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::process::SpawnConfig;
     use super::*;
 
     #[test]
@@ -842,7 +768,7 @@ mod tests {
     #[tokio::test]
     async fn a_setup_command_sees_only_the_environment_it_was_given() {
         std::env::set_var("HARUSPEX_SETUP_TEST_LEAK", "leaked");
-        let out = run_setup(&sh(
+        let out = install::run_setup(&sh(
             "echo \"given=$GIVEN leak=$HARUSPEX_SETUP_TEST_LEAK\"",
             vec![("GIVEN".into(), "yes".into())],
         ))
@@ -854,17 +780,17 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn both_streams_come_back_on_success_and_on_failure() {
-        let ok = run_setup(&sh("echo out; echo err >&2", vec![]))
+        let ok = install::run_setup(&sh("echo out; echo err >&2", vec![]))
             .await
             .unwrap();
         assert_eq!(ok, "out\n\nerr\n");
 
-        let failed = run_setup(&sh("echo signed out >&2; exit 3", vec![]))
+        let failed = install::run_setup(&sh("echo signed out >&2; exit 3", vec![]))
             .await
             .unwrap_err();
         assert_eq!(failed.trim(), "signed out");
 
-        let silent = run_setup(&sh("exit 4", vec![])).await.unwrap_err();
+        let silent = install::run_setup(&sh("exit 4", vec![])).await.unwrap_err();
         assert!(silent.contains("exited with"), "{silent}");
     }
 
@@ -877,7 +803,7 @@ mod tests {
             env: vec![],
             cwd: None,
         };
-        let err = run_setup(&spawn).await.unwrap_err();
+        let err = install::run_setup(&spawn).await.unwrap_err();
         assert!(err.contains("haruspex-setup-program"), "{err}");
     }
 }
