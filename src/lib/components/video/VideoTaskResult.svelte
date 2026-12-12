@@ -2,7 +2,9 @@
 	/**
 	 * What a finished render made, under its task card: the render playing in
 	 * place (streamed from its folder by `media_http.rs`) with its check, Open
-	 * and Show in folder.
+	 * and Show in folder. A browser gets the file and its check only: the
+	 * loopback server is the window's, and Remote control serves no files
+	 * from a working folder.
 	 */
 	import VideoFrame from '#lib/components/VideoFrame.svelte';
 	import { cannotPlay, openMediaRoot } from '#lib/media/mediaRoot.ts';
@@ -25,7 +27,7 @@
 		const abs = render?.absPath;
 		playUrl = '';
 		playError = '';
-		if (!abs) return;
+		if (!abs || !isTauriRuntime()) return;
 		const [dir, name] = splitFilePath(abs);
 		let release: (() => void) | null = null;
 		let gone = false;
