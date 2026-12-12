@@ -250,7 +250,10 @@ pub fn interpreter_folders(program: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub use windows::{check_folder, helper_main, release_folders};
+pub use windows::{
+    app_packages_read, check_folder, grant_app_packages_read, helper_main, release_folders,
+    run_elevated,
+};
 #[cfg(all(windows, test))]
 pub use windows::{command_container_exists, toolchain_capability_sid};
 #[cfg(all(windows, test))]

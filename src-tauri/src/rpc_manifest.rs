@@ -12,6 +12,7 @@ use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
 use crate::tasks::BackgroundTask;
+use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
@@ -739,6 +740,7 @@ typed_commands! {
     settings_update_section(SettingsUpdateSectionArgs) -> ();
     settings_reset_defaults() -> ();
     generation_spend_get() -> GenerationSpend;
+    command_sandbox_grant_toolchains() -> SandboxProbe;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;
     generation_spend_reset() -> GenerationSpend;

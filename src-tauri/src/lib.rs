@@ -1287,6 +1287,7 @@ pub fn run() {
             code_tools::job_worktree::job_worktree_push,
             host_util::system_host_name,
             command_sandbox::command_sandbox_probe,
+            command_sandbox::command_sandbox_grant_toolchains,
             skills::skills_list,
             skills::skill_read,
             skills::skill_read_file,

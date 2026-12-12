@@ -745,6 +745,134 @@ pub fn holds_grant(sid: &str, on: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// `ALL APPLICATION PACKAGES`: every AppContainer, the sandbox's included.
+const APP_PACKAGES: &str = "S-1-15-2-1";
+const INHERIT_ONLY: u8 = 0x08;
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_EXECUTE: u32 = 0x2000_0000;
+const GENERIC_ALL: u32 = 0x1000_0000;
+
+/// Whether every AppContainer may read `folder` and what's in it: an allow
+/// entry for `ALL APPLICATION PACKAGES` on the folder itself and one its
+/// files and subfolders inherit. Program Files gives both, but an installer
+/// may replace a folder's permissions (Node's leaves it out). A folder whose
+/// permissions can't be read counts as readable: the grant could do no more.
+pub fn app_packages_read(folder: &Path) -> bool {
+    let Ok(dacl) = dacl_of(&wide(folder)) else {
+        return true;
+    };
+    let Ok(packages) = string_sid(APP_PACKAGES) else {
+        return true;
+    };
+    if dacl.acl.is_null() {
+        return true;
+    }
+    let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `dacl.acl` is a valid ACL; `info` is sized for the class asked.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl.acl,
+            (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return true;
+    }
+    let reads = |mask: u32| {
+        mask & READ_EXECUTE == READ_EXECUTE
+            || mask & GENERIC_ALL != 0
+            || (mask & GENERIC_READ != 0 && mask & GENERIC_EXECUTE != 0)
+    };
+    let inherits = (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) as u8;
+    let (mut itself, mut inside) = (false, false);
+    for i in 0..info.AceCount {
+        let mut ace: *mut std::ffi::c_void = null_mut();
+        // SAFETY: `i` is below the ACL's count.
+        if unsafe { GetAce(dacl.acl, i, &mut ace) } == 0 {
+            continue;
+        }
+        // SAFETY: every ACE starts with its header; only allow ACEs are read
+        // further, as ACCESS_ALLOWED_ACE.
+        unsafe {
+            let header = &*(ace as *const ACE_HEADER);
+            if header.AceType != ALLOW_ACE {
+                continue;
+            }
+            let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
+            let entry_sid = (&allowed.SidStart as *const u32).cast_mut().cast();
+            if EqualSid(entry_sid, packages.ptr) == 0 || !reads(allowed.Mask) {
+                continue;
+            }
+            if header.AceFlags & INHERIT_ONLY == 0 {
+                itself = true;
+            }
+            if header.AceFlags & inherits == inherits {
+                inside = true;
+            }
+        }
+    }
+    itself && inside
+}
+
+/// Let every AppContainer read and run what's in `folder`, as Program Files
+/// does. Needs the right to change its permissions: an administrator's, for
+/// a folder under Program Files.
+pub fn grant_app_packages_read(folder: &Path) -> Result<(), String> {
+    set_access(folder, &string_sid(APP_PACKAGES)?, READ_EXECUTE)
+}
+
+/// Start `exe` with `args` as an administrator (Windows asks first), hidden,
+/// and wait for its exit code. `Ok(None)` when the person said no.
+pub fn run_elevated(exe: &Path, args: &[OsString]) -> Result<Option<u32>, String> {
+    use windows_sys::Win32::UI::Shell::{
+        ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    };
+    const SW_HIDE: i32 = 0;
+    const ERROR_CANCELLED: i32 = 1223;
+    let mut line: Vec<u16> = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            line.push(u16::from(b' '));
+        }
+        line.extend(quote(arg));
+    }
+    line.push(0);
+    let verb = wide("runas");
+    let file = wide(exe);
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = line.as_ptr();
+    info.nShow = SW_HIDE;
+    // SAFETY: every string is NUL-terminated and outlives the call.
+    if unsafe { ShellExecuteExW(&mut info) } == 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(ERROR_CANCELLED) {
+            return Ok(None);
+        }
+        return Err(format!("couldn't start it as an administrator: {err}"));
+    }
+    let process = info.hProcess;
+    if process.is_null() {
+        return Err("Windows started it without a process to wait for".into());
+    }
+    let mut code = 0u32;
+    // SAFETY: `process` is the handle asked for with SEE_MASK_NOCLOSEPROCESS.
+    unsafe {
+        WaitForSingleObject(process, INFINITE);
+        let got = GetExitCodeProcess(process, &mut code);
+        CloseHandle(process);
+        if got == 0 {
+            return Err(last_error("couldn't read its exit code"));
+        }
+    }
+    Ok(Some(code))
+}
+
 /// Refuse a working folder the sandbox can't keep Python to: on a network
 /// drive, which an AppContainer can't open, or on a drive that holds no
 /// permissions (FAT32, exFAT), where a grant can't be made.

@@ -7,4 +7,11 @@ export type SandboxProbe = { available: boolean,
 /**
  * Why not, in a sentence; null when it is available.
  */
-reason: string | null, };
+reason: string | null, 
+/**
+ * Windows: toolchain folders on `PATH` the sandbox can't read, since
+ * their installer left AppContainers out of their permissions (Node's
+ * does). [`command_sandbox_grant_toolchains`] lets it, as an
+ * administrator. Empty elsewhere.
+ */
+blocked: Array<string>, };

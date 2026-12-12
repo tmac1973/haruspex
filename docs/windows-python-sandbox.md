@@ -150,7 +150,7 @@ toolchains. So it gets these, and nothing else of the user's:
 | Cargo's home, npm's cache, `GOPATH`, Go's build cache, pip's and uv's caches            | the capability | modify           |
 | Rustup's home, npm's global folder, uv's Pythons, `GOROOT`, `JAVA_HOME`, `~\.gitconfig` | the capability | read and execute |
 | Each `PATH` folder's toolchain (`Git\cmd` grants `Git`)                                 | the capability | read and execute |
-| Cargo's `credentials` and `credentials.toml`                                            | both           | denied           |
+| Cargo's `credentials` and `credentials.toml`                                            | both           | shut out         |
 
 **One container per working folder** (`Haruspex.Command.<hash>`), apart from
 Python's. A command's folder is a job's checkout or a fix's worktree, which no
@@ -167,6 +167,34 @@ those), and so is anything that would grant a whole profile folder or the
 app's own. A grant that fails (a folder the user doesn't own) is skipped; the
 command then fails on it, as on any folder it can't read.
 
+**Credential files are shut out, not denied.** An AppContainer's access
+check ignores a deny entry for its package or a capability, so
+`credentials.toml` with deny entries was still read through the allow its
+folder passes down. Each credential file gets a protected DACL instead: the
+inherited entries copied in, and none for the container or the capability.
+
+**Program Files isn't always readable.** An installer may replace a
+folder's permissions: Node's MSI leaves `ALL APPLICATION PACKAGES` out of
+`C:\Program Files\nodejs`, so no AppContainer can run `node`. Only an
+administrator can change that folder. The probe lists such toolchain folders
+on `PATH` (`SandboxProbe::blocked`), the GitHub requests editor says so, and
+**Let it read them** starts the app as an administrator
+(`GRANT_FLAG <folders>`, through `ShellExecuteExW`'s `runas`) to add the
+entry Program Files gives everything else: `ALL APPLICATION PACKAGES`, read
+and execute. The elevated run refuses any folder not strictly inside Program
+Files.
+
+**MSVC is found outside.** rustc, `cc` and node-gyp find Visual Studio
+through the installer's records in `C:\ProgramData\Microsoft\VisualStudio`,
+which grants Everyone but no AppContainer, so in the sandbox they found no
+`link.exe`. Once per run, the app finds the newest install with the C++
+tools (`vswhere`), runs its `vcvarsall.bat` for the host's architecture and
+keeps what that added (`LIB`, `INCLUDE`, `VCINSTALLDIR`, the tools on
+`PATH`, …). A sandboxed command gets that developer-prompt environment, and
+the tools look no further. The compilers and the Windows SDK sit under
+Program Files, which AppContainers read. Without the C++ tools nothing is
+added, and an MSVC build fails as it would outside the sandbox.
+
 **Tool homes are named outright.** Windows points the profile folders at the
 container's own, so cargo, rustup, npm, Go, pip, uv and git would look in
 the wrong place. `CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`, `GOPATH`,
@@ -181,7 +209,10 @@ administrator.
 
 Commands run in PowerShell, as every Windows `run_command` does; its script
 folder (`%TEMP%\haruspex-ps`) is granted read, so a script can't remove
-itself and is swept after a day. The probe (`command_sandbox_probe`) runs
+itself and is swept after a day. PowerShell can't read the drive's root in
+a container, so it can't take its folder as its location and would start at
+`C:\`, where it starts no program at all ("Cannot find drive"). The script's
+prelude (`POWERSHELL_LOCATION`) roots a drive at the folder instead. The probe (`command_sandbox_probe`) runs
 `exit 0` and a connection to 1.1.1.1 in the sandbox.
 
 ## Testing
