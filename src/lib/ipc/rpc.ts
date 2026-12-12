@@ -54,6 +54,8 @@ import type { GenerationSpendRecordArgs } from '#lib/ipc/gen/GenerationSpendReco
 import type { HomeDashboardSnapshot } from '#lib/ipc/gen/HomeDashboardSnapshot.ts';
 import type { HostFolderListArgs } from '#lib/ipc/gen/HostFolderListArgs.ts';
 import type { HostFolderListing } from '#lib/ipc/gen/HostFolderListing.ts';
+import type { ImageRehydrateLocalArgs } from '#lib/ipc/gen/ImageRehydrateLocalArgs.ts';
+import type { ImageRow } from '#lib/ipc/gen/ImageRow.ts';
 import type { InferenceAcquireArgs } from '#lib/ipc/gen/InferenceAcquireArgs.ts';
 import type { InferenceCancelArgs } from '#lib/ipc/gen/InferenceCancelArgs.ts';
 import type { InferenceCompleteArgs } from '#lib/ipc/gen/InferenceCompleteArgs.ts';
@@ -229,6 +231,9 @@ export const rpc = {
 	},
 	host_folder_list(args: HostFolderListArgs): Promise<HostFolderListing> {
 		return callRpc<HostFolderListing>(IPC.host_folder_list, { ...args });
+	},
+	image_rehydrate_local(args: ImageRehydrateLocalArgs): Promise<Array<ImageRow>> {
+		return callRpc<Array<ImageRow>>(IPC.image_rehydrate_local, { ...args });
 	},
 	inference_acquire(args: InferenceAcquireArgs): Promise<TicketDto> {
 		return callRpc<TicketDto>(IPC.inference_acquire, { ...args });

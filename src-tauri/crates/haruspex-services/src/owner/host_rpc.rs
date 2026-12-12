@@ -209,6 +209,14 @@ fn to_json<T: Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
+/// A conversation's generated pictures by hash (`image_rehydrate_local`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RehydrateLocal {
+    conversation_id: String,
+    hashes: Vec<String>,
+}
+
 #[derive(Deserialize)]
 struct VoiceId {
     id: String,
@@ -390,6 +398,7 @@ struct TaskOwned {
 
 const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("voices_list", HostRpcAccess::Read),
+    ("image_rehydrate_local", HostRpcAccess::Drive),
     ("voice_set_ref_text", HostRpcAccess::Drive),
     ("voice_delete", HostRpcAccess::Drive),
     ("voice_add_upload", HostRpcAccess::Drive),
@@ -697,6 +706,14 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
             Ok(Value::Null)
         }
         "voices_list" => to_json(crate::voices::list(&voices_root(e)?)),
+        "image_rehydrate_local" => {
+            let a: RehydrateLocal = parse(args)?;
+            to_json(crate::image_cache::store::rehydrate_local(
+                db,
+                &a.conversation_id,
+                &a.hashes,
+            ))
+        }
         "voice_set_ref_text" => {
             let a: VoiceRefText = parse(args)?;
             crate::voices::set_ref_text(&voices_root(e)?, &a.id, &a.ref_text).and_then(to_json)

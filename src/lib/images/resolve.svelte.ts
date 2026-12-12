@@ -14,6 +14,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { rpc } from '#lib/ipc/rpc.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import type { ImageRequest } from '#lib/ipc/gen/ImageRequest.ts';
@@ -22,7 +23,7 @@ import { getSearchProxy } from '#lib/stores/settings.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { urlForReport } from '#lib/utils/http.ts';
 import { SvelteMap } from 'svelte/reactivity';
-import { imageSrc } from '#lib/images/url.ts';
+import { imageHashFromUrl, imageSrc } from '#lib/images/url.ts';
 import {
 	eligibleImages,
 	imageUrlsInText,
@@ -52,8 +53,18 @@ export function getResolvedImages(): ReadonlyMap<string, ImageRow> {
 	return resolved;
 }
 
+/**
+ * The row for a URL as a message writes it. A cached picture is found by its
+ * hash whichever form the URL takes: a turn the core ran writes the scheme's
+ * (`haruspex-img://localhost/…`), while a browser keeps it under the web
+ * route it loads it from.
+ */
 export function resolvedImage(url: string): ImageRow | undefined {
-	return resolved.get(url);
+	const row = resolved.get(url);
+	if (row) return row;
+	const hash = imageHashFromUrl(url);
+	const local = hash ? imageSrc(hash) : null;
+	return local && local !== url ? resolved.get(local) : undefined;
 }
 
 /** Test seam. */
@@ -279,7 +290,9 @@ async function rehydrateLocalImages(
 	});
 	if (hashes.length === 0) return;
 	try {
-		const rows = await invoke<ImageRow[]>('image_rehydrate_local', { conversationId, hashes });
+		// Through the host in a browser too, where a raw invoke has no window
+		// to reach and every generated picture stayed hidden.
+		const rows = await rpc.image_rehydrate_local({ conversationId, hashes });
 		if (!isStillActive()) return;
 		for (const row of rows) registerLocalImage(row.hash, row);
 	} catch (e) {
