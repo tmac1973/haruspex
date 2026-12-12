@@ -5,7 +5,13 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
 
-import { clearResolvedImages, getResolvedImages, rehydrateImages } from './resolve.svelte';
+import {
+	clearResolvedImages,
+	getResolvedImages,
+	rehydrateImages,
+	resolvedImage
+} from './resolve.svelte';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import { imageSrc } from './url';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 
@@ -52,5 +58,28 @@ describe('rehydrating a chat', () => {
 	it('drops the answer when the user has moved to another chat', async () => {
 		await rehydrateImages('chat-1', [`![x](${imageSrc(H)})`], [[]], () => false);
 		expect(getResolvedImages().size).toBe(0);
+	});
+
+	/**
+	 * A browser reached the window's command with a raw invoke, which failed,
+	 * and kept the picture under its web route while the message names the
+	 * scheme's URL: a picture a turn made in a browser never showed.
+	 */
+	it('shows a generated picture in a browser, asked through the host', async () => {
+		const fetch = vi.fn(async () => Response.json([row]));
+		vi.stubGlobal('fetch', fetch);
+		__setTransportRuntimeForTest('browser');
+		try {
+			const written = `haruspex-img://localhost/${H}`;
+			await rehydrateImages('chat-1', [`![apple](${written})`], [[]], () => true);
+			expect(fetch).toHaveBeenCalledWith(
+				'/api/v1/rpc/image_rehydrate_local',
+				expect.objectContaining({ body: JSON.stringify({ conversationId: 'chat-1', hashes: [H] }) })
+			);
+			expect(resolvedImage(written)?.hash).toBe(H);
+		} finally {
+			__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
 	});
 });

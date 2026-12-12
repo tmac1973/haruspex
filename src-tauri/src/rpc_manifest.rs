@@ -16,7 +16,7 @@ use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
     CodeSessionMetaPatch, CodeSessionRow, CodeSessionSummary, ConversationSummary,
-    ConversationWithMessages, MessageInput,
+    ConversationWithMessages, ImageRow, MessageInput,
 };
 use haruspex_core::generation_spend::{
     GenerationSpend, GenerationSpendAdoptArgs, GenerationSpendRecordArgs,
@@ -62,6 +62,16 @@ pub struct InferenceAcquireArgs {
 #[allow(dead_code)]
 pub struct InferenceCancelArgs {
     pub req_id: String,
+}
+
+/// Arguments for `image_rehydrate_local`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct ImageRehydrateLocalArgs {
+    pub conversation_id: String,
+    pub hashes: Vec<String>,
 }
 
 /// Arguments for `inference_release`.
@@ -792,6 +802,7 @@ typed_commands! {
     code_cancel_turn(ShellSessionIdArgs) -> bool;
     code_turn_outcome(ShellSessionIdArgs) -> Option<CodeTurnOutcome>;
     code_cancel_subtask(CodeSubtaskIdArgs) -> bool;
+    image_rehydrate_local(ImageRehydrateLocalArgs) -> Vec<ImageRow>;
 }
 
 #[cfg(test)]

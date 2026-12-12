@@ -12,7 +12,7 @@ import type { ResolvedImages } from '#lib/markdown.ts';
 import type { SearchStep } from '#lib/agent/turnTypes.ts';
 import { captionFor } from '#lib/images/caption.ts';
 import { imageUrlsInText, stripCandidates } from '#lib/images/eligible.ts';
-import { getResolvedImages } from '#lib/images/resolve.svelte.ts';
+import { getResolvedImages, resolvedImage } from '#lib/images/resolve.svelte.ts';
 import { imageSrc } from '#lib/images/url.ts';
 import { escapeHtml as esc } from '#lib/utils/escapeHtml.ts';
 
@@ -80,7 +80,7 @@ export function figureHtml(row: ImageRow, alt: string): string | null {
  */
 export const resolvedImages: ResolvedImages = {
 	figureFor(url: string, alt: string): string | null {
-		const row = getResolvedImages().get(url);
+		const row = resolvedImage(url);
 		return row ? figureHtml(row, alt) : null;
 	}
 };
@@ -101,7 +101,7 @@ export function stripFor(text: string, steps: readonly SearchStep[]): ImageRow[]
 	const map = getResolvedImages();
 
 	// Something already rendered in the prose — leave the answer alone.
-	const embedded = imageUrlsInText([text]).some((url) => map.has(url));
+	const embedded = imageUrlsInText([text]).some((url) => resolvedImage(url) !== undefined);
 	if (embedded) return [];
 
 	return stripCandidates(steps)
