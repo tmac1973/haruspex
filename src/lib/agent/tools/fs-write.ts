@@ -57,6 +57,7 @@ import {
 	type DraftKind
 } from '#lib/agent/tools/_drafts.ts';
 import { createdScope, trackWrite } from '#lib/agent/tools/_created.ts';
+import { keptBothNote } from '#lib/agent/tools/_keptBoth.ts';
 import { isScratchPath } from '#lib/agent/scratch.ts';
 
 /**
@@ -157,7 +158,13 @@ function rewriting(opts: WriteOptions, path: string): WriteOptions {
  *  - `rejected` we refused the write outright; `message` explains why.
  */
 type WriteResolution =
-	| { kind: 'ok'; finalPath: string; overwrite: boolean }
+	| {
+			kind: 'ok';
+			finalPath: string;
+			overwrite: boolean;
+			/** The name asked for, when it existed and the user chose Keep both. */
+			keptBoth?: string;
+	  }
 	| { kind: 'canceled' }
 	| { kind: 'rejected'; message: string };
 
@@ -224,7 +231,7 @@ export async function resolveWritePathInteractive(
 	}
 	try {
 		const newPath = await invoke<string>('fs_find_available_path', { workdir, relPath });
-		return { kind: 'ok', finalPath: newPath, overwrite: false };
+		return { kind: 'ok', finalPath: newPath, overwrite: false, keptBoth: relPath };
 	} catch (e) {
 		// The user chose to keep the existing file. Overwriting it because no
 		// free name was found would do the one thing they declined.
@@ -325,7 +332,10 @@ async function fsWriteWithConflictCheck(
 		filesWrittenThisTurn.add(resolved.finalPath);
 		opts.rewritable?.delete(resolved.finalPath);
 		const diag = await lintPythonIfApplicable(workdir, resolved.finalPath);
-		const out = toolResult(`Wrote: ${resolved.finalPath}${pagesNote(written)}${diag}`);
+		const kept = resolved.keptBoth
+			? `\n${keptBothNote(resolved.keptBoth, resolved.finalPath)}`
+			: '';
+		const out = toolResult(`Wrote: ${resolved.finalPath}${pagesNote(written)}${diag}${kept}`);
 		if (diffAfter !== undefined && before !== undefined) {
 			out.fileDiff = buildWriteDiff(resolved.finalPath, before, diffAfter);
 		}

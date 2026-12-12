@@ -253,7 +253,7 @@ export async function runSpeech(
 	let saved: string | null = null;
 	if (target) {
 		const failed = await writeCached(target, { kind: 'audio', hash: made.hash }, ctx);
-		saved = savedLineOf(target.path, failed);
+		saved = savedLineOf(target, failed);
 	}
 	const voice = args.voice ?? "the server's own voice";
 	// The server makes a new take each time, so its hash tells two apart.

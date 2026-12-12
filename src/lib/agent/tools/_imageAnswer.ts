@@ -4,6 +4,7 @@
  * No tool registers here, so the notice text can import it.
  */
 
+import { keptBothNote } from '#lib/agent/tools/_keptBoth.ts';
 import { formatUsd } from '#lib/utils/format.ts';
 
 /**
@@ -22,9 +23,14 @@ export function placeLine(markdown: string): string {
  */
 export const NOT_SAVED_LINE = 'It is only in the chat: no file was saved.';
 
-/** The line saying a picture was saved, or why it wasn't. */
-export function savedLineOf(path: string, failed: string | null): string {
-	return failed ? `It is in the chat, but ${failed}` : `Wrote ${path}.`;
+/** The line saying a file was saved (and under which name, when the user kept both), or why it wasn't. */
+export function savedLineOf(
+	target: { path: string; keptBoth?: string },
+	failed: string | null
+): string {
+	if (failed) return `It is in the chat, but ${failed}`;
+	const kept = target.keptBoth ? ` ${keptBothNote(target.keptBoth, target.path)}` : '';
+	return `Wrote ${target.path}.${kept}`;
 }
 
 /** ", backend: ComfyUI at asmodean", or nothing when it isn't known. */

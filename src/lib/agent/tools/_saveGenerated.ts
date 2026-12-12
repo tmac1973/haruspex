@@ -54,12 +54,14 @@ export async function generatedBytes(g: Generated): Promise<Uint8Array> {
 
 /** Where a save goes, once settled. */
 export type SaveTarget =
-	| { mode: 'project'; path: string; overwrite: boolean }
+	| { mode: 'project'; path: string; overwrite: boolean; keptBoth?: undefined }
 	| {
 			mode: 'chat';
 			workdir: string;
 			path: string;
 			overwrite: boolean;
+			/** The name asked for, when it existed and the user chose Keep both. */
+			keptBoth?: string;
 			/** Whose file it becomes (`_created.ts`), kept for a save that lands after the turn. */
 			scope?: string | null;
 	  };
@@ -104,6 +106,7 @@ export async function prepareSave(
 		workdir,
 		path: resolved.finalPath,
 		overwrite: resolved.overwrite,
+		...(resolved.keptBoth ? { keptBoth: resolved.keptBoth } : {}),
 		scope: createdScope(ctx)
 	};
 }

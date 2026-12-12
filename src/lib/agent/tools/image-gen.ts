@@ -166,7 +166,7 @@ export async function answerWithImage(
 
 /** The line saying where the picture was saved, or why not. */
 async function savedLine(target: SaveTarget, bytes: Uint8Array, ctx: ToolContext): Promise<string> {
-	return savedLineOf(target.path, await writeSaved(target, bytes, ctx));
+	return savedLineOf(target, await writeSaved(target, bytes, ctx));
 }
 
 registerTool({
