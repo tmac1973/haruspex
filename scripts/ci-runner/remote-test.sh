@@ -44,6 +44,14 @@ run_on() {
     local os=$1 host=$2 tgz=$3
     echo "-- $os ($host): copying $(du -h "$tgz" | cut -f1)"
     scp -q "$tgz" "$host:.haruspex-test/src.tgz"
+    # The agent's scripts, as this tree has them: setup copies them once, and
+    # a machine left with old ones runs old suites (wintest once ran the
+    # sandbox suite's filter on a crate its tests had left, and passed with 0).
+    if [[ $os == mac ]]; then
+        scp -q "$root"/scripts/ci-runner/agent/{ci-remote,run-suite}.sh "$host:.haruspex-test/"
+    else
+        scp -q "$root"/scripts/ci-runner/agent/{ci-remote,run-suite}.ps1 "$host:.haruspex-test/"
+    fi
     # unit needs no desktop: it runs in the SSH session itself, so it works
     # with the machine locked or nobody signed in. UI suites go through the
     # agent in your desktop session.

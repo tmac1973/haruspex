@@ -52,6 +52,24 @@ use std::path::{Path, PathBuf};
 #[path = "python_confine.rs"]
 mod confine;
 
+/// Puts PowerShell in its process's folder when it didn't start there. In
+/// the Windows network sandbox (an AppContainer) PowerShell can't read the
+/// volume's root, so it can't make the folder its location: it starts at
+/// `C:\`, where every program it runs fails with "Cannot find drive", and a
+/// relative path misses. A drive rooted at the folder works (wintest). Out
+/// of the sandbox the two agree and nothing happens.
+pub const POWERSHELL_LOCATION: &str = "try {
+  $__hx_here = [Environment]::CurrentDirectory
+  if ((Get-Location).ProviderPath.TrimEnd('\\') -ne $__hx_here.TrimEnd('\\')) {
+    try { Set-Location -LiteralPath $__hx_here -ErrorAction Stop }
+    catch {
+      New-PSDrive -Name Work -PSProvider FileSystem -Root $__hx_here -Scope Global -ErrorAction Stop | Out-Null
+      Set-Location Work:\\ -ErrorAction Stop
+    }
+  }
+  Remove-Variable __hx_here
+} catch {}";
+
 /// How to confine a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export)]
@@ -3318,15 +3336,17 @@ time.sleep(60)\n",
         }
 
         /// Run `script` in PowerShell in the sandbox, in `proj`: its exit
-        /// code, stdout lines and stderr.
+        /// code, stdout lines and stderr. It starts as `run_command`'s
+        /// scripts do, by taking `proj` as its location.
         async fn run(&self, script: &str) -> (Option<i32>, Vec<String>, String) {
+            let script = format!("{POWERSHELL_LOCATION}\n{script}");
             let mut cmd = tokio::process::Command::new("powershell.exe");
             cmd.args([
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                script,
+                &script,
             ])
             .env("CARGO_HOME", self.path("cargo"))
             .env("RUSTUP_HOME", self.path("rustup"))
@@ -3377,6 +3397,7 @@ attempt 'read rustup' (reading '{rustup}\\settings.toml')
 attempt 'write rustup' (writing '{rustup}\\settings.toml')
 attempt 'read a document' (reading '{docs}')
 \"token: $env:GITHUB_TOKEN\"
+\"a program runs in: $(cmd.exe /c cd)\"
 ",
             cargo = home.path("cargo").display(),
             rustup = home.path("rustup").display(),
@@ -3396,6 +3417,7 @@ attempt 'read a document' (reading '{docs}')
                 "write rustup: refused",
                 "read a document: refused",
                 "token:",
+                &format!("a program runs in: {}", home.path("proj").display()),
             ],
             "stderr: {stderr}"
         );

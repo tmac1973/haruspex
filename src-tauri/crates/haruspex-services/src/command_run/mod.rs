@@ -7,7 +7,7 @@
 pub mod background;
 pub mod job;
 pub mod wsl;
-use crate::command_sandbox::{self, CommandSandbox};
+use crate::command_sandbox::{self, CommandSandbox, POWERSHELL_LOCATION};
 use crate::command_scope;
 use crate::process_util::{kill_pid, Signal};
 use crate::shell::kind::ShellSelection;
@@ -141,7 +141,8 @@ const POWERSHELL_PRELUDE: &str = "$ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch {}
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }
-$global:LASTEXITCODE = 0";
+$global:LASTEXITCODE = 0
+";
 
 /// Run after it: the exit code a bash user expects. PowerShell's own is 1
 /// for any failure, a native program's code lost; this keeps it. `$?` is
@@ -168,7 +169,7 @@ const POWERSHELL_EXIT: &str =
 /// and `exit` ends the process before it prints them.
 fn powershell_command(exe: &str, command: &str) -> tokio::process::Command {
     let script = format!(
-        "{POWERSHELL_PRELUDE}
+        "{POWERSHELL_PRELUDE}{POWERSHELL_LOCATION}
 $global:__hx_ok = $true
 & {{
 {command}
