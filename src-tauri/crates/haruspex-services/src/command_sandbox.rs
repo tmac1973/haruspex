@@ -87,10 +87,12 @@ pub struct SandboxProbe {
     pub available: bool,
     /// Why not, in a sentence; null when it is available.
     pub reason: Option<String>,
-    /// Windows: toolchain folders on `PATH` the sandbox can't read, since
-    /// their installer left AppContainers out of their permissions (Node's
-    /// does). [`command_sandbox_grant_toolchains`] lets it, as an
-    /// administrator. Empty elsewhere.
+    /// Windows: folders the sandbox needs and can't reach, which only an
+    /// administrator can open to it ([`command_sandbox_grant_toolchains`]):
+    /// toolchain folders on `PATH` whose installer left AppContainers out
+    /// (Node's does), and the folders above the user's profile, whose
+    /// attributes Node reads for every path (`C:\`, `C:\Users`). Empty
+    /// elsewhere.
     pub blocked: Vec<String>,
 }
 
@@ -573,20 +575,29 @@ pub fn run_helper_if_asked() {
     }
 }
 
-/// The elevated run [`command_sandbox_grant_toolchains`] starts: let every
-/// AppContainer read each folder named, refusing any that isn't a toolchain
-/// folder under Program Files. Exits 0, 1 when a grant failed, or 2 when a
+/// The elevated run [`command_sandbox_grant_toolchains`] starts. For the
+/// toolchain capability: read on each folder named inside Program Files,
+/// and its own attributes on a drive's root or the profiles folder. Any
+/// other folder is refused. Exits 0, 1 when a grant failed, or 2 when a
 /// folder was refused (and nothing was granted).
 #[cfg(windows)]
 fn grant_entry() -> ! {
+    use crate::python_container::{grant_sandbox_read, grant_sandbox_see};
     let folders: Vec<PathBuf> = std::env::args_os().skip(2).map(PathBuf::from).collect();
     let get = |name: &str| std::env::var_os(name);
-    if folders.is_empty() || !folders.iter().all(|f| f.is_dir() && grantable(f, get)) {
+    let fits = |f: &PathBuf| f.is_dir() && (grantable(f, get) || see_grantable(f, get));
+    if folders.is_empty() || !folders.iter().all(fits) {
         std::process::exit(2);
     }
     let failed = folders
         .iter()
-        .filter(|f| crate::python_container::grant_app_packages_read(f).is_err())
+        .filter(|f| {
+            if grantable(f, get) {
+                grant_sandbox_read(f).is_err()
+            } else {
+                grant_sandbox_see(f).is_err()
+            }
+        })
         .count();
     std::process::exit(if failed == 0 { 0 } else { 1 });
 }
@@ -1333,6 +1344,54 @@ fn grantable(folder: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
         .any(|base| lower(folder).starts_with(lower(&base)) && lower(folder) != lower(&base))
 }
 
+/// Whether the elevated grant may let the sandbox see `folder`'s own
+/// attributes: a drive's root, or the folder that holds the profiles
+/// (`%PUBLIC%`'s or `%USERPROFILE%`'s parent).
+#[cfg(any(windows, test))]
+fn see_grantable(folder: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
+    use std::path::Component;
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    if !folder.is_absolute()
+        || folder
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return false;
+    }
+    folder.parent().is_none()
+        || ["PUBLIC", "USERPROFILE"]
+            .iter()
+            .filter_map(|n| get(n).filter(|v| !v.is_empty()).map(PathBuf::from))
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
+            .any(|profiles| lower(&profiles) == lower(folder))
+}
+
+/// The folders above `cwd`, nearest first.
+#[cfg(any(windows, test))]
+fn folders_above(cwd: &Path) -> Vec<PathBuf> {
+    cwd.ancestors().skip(1).map(Path::to_path_buf).collect()
+}
+
+/// Let the sandbox see the folders above `cwd` that the user may open to
+/// it (their own), so Node's `realpath`, which reads each one's attributes,
+/// works. The rest (a drive's root, `C:\Users`) are [`blocked_folders`],
+/// for an administrator. Each folder is looked at once per run of the app.
+#[cfg(windows)]
+fn see_folders_above(cwd: &Path) {
+    use crate::python_container::{grant_sandbox_see, sandbox_sees};
+    static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    for folder in folders_above(cwd) {
+        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        if done.contains(&folder) {
+            continue;
+        }
+        if !sandbox_sees(&folder) {
+            let _ = grant_sandbox_see(&folder);
+        }
+        done.push(folder);
+    }
+}
+
 /// What Visual Studio's `vcvarsall.bat` set, from `set`'s output after it:
 /// each variable it added or changed, and for `PATH` only the folders it
 /// put in front. A sandboxed command gets these, since rustc and other
@@ -1436,6 +1495,26 @@ fn find_msvc_env() -> Option<Vec<(OsString, OsString)>> {
         .then_some(vars)
 }
 
+/// What the sandbox needs that only an administrator can open to it:
+/// toolchain folders on `PATH` (with MSVC's) it can't read, and the folders
+/// above the user's profile whose attributes it can't see (the profile's
+/// own, the user can give it, and this does).
+#[cfg(windows)]
+fn blocked_folders() -> Vec<String> {
+    use crate::python_container::sandbox_sees;
+    let mut out = blocked_toolchains();
+    if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        see_folders_above(&profile.join("x"));
+        out.extend(
+            folders_above(&profile)
+                .into_iter()
+                .filter(|f| !sandbox_sees(f))
+                .map(|f| f.display().to_string()),
+        );
+    }
+    out
+}
+
 /// Toolchain folders on `PATH` (with MSVC's) that the sandbox can't read.
 #[cfg(windows)]
 fn blocked_toolchains() -> Vec<String> {
@@ -1459,7 +1538,7 @@ fn blocked_toolchains() -> Vec<String> {
     };
     program_files_toolchains(get)
         .into_iter()
-        .filter(|d| d.is_dir() && !crate::python_container::app_packages_read(d))
+        .filter(|d| d.is_dir() && !crate::python_container::sandbox_reads(d))
         .map(|d| d.display().to_string())
         .collect()
 }
@@ -1690,6 +1769,7 @@ fn wrap(
     let hidden = WINDOWS_HIDDEN.get().cloned().unwrap_or_default();
     let tools = windows_toolchains(get, &hidden);
     let (git_write, git_read) = worktree_git(&cwd);
+    see_folders_above(&cwd);
     let mut shared_readable = tools.read;
     let scripts = powershell_scripts();
     let _ = std::fs::create_dir_all(&scripts);
@@ -1958,7 +2038,7 @@ pub async fn command_sandbox_probe() -> SandboxProbe {
     // Looked at each time: a grant changes it.
     #[cfg(windows)]
     let probe = SandboxProbe {
-        blocked: tokio::task::spawn_blocking(blocked_toolchains)
+        blocked: tokio::task::spawn_blocking(blocked_folders)
             .await
             .unwrap_or_default(),
         ..probe
@@ -1972,7 +2052,7 @@ pub async fn command_sandbox_probe() -> SandboxProbe {
 pub async fn command_sandbox_grant_toolchains() -> Result<SandboxProbe, String> {
     #[cfg(windows)]
     {
-        let blocked = tokio::task::spawn_blocking(blocked_toolchains)
+        let blocked = tokio::task::spawn_blocking(blocked_folders)
             .await
             .map_err(|e| e.to_string())?;
         if !blocked.is_empty() {
@@ -2047,6 +2127,31 @@ mod tests {
         assert!(!grantable(Path::new("pf/nodejs"), &get));
         assert!(!grantable(Path::new("/pfx/nodejs"), &get));
         assert!(!grantable(Path::new("/Users/t/.ssh"), &get));
+    }
+
+    #[test]
+    fn the_elevated_grant_shows_only_a_root_or_the_profiles_folder() {
+        let get = getter(&[("PUBLIC", "/Users/Public"), ("USERPROFILE", "/Users/tim")]);
+        assert!(see_grantable(Path::new("/"), &get));
+        assert!(see_grantable(Path::new("/Users"), &get));
+        assert!(see_grantable(Path::new("/users"), &get));
+        assert!(!see_grantable(Path::new("/Users/tim"), &get));
+        assert!(!see_grantable(Path::new("/Users/../etc"), &get));
+        assert!(!see_grantable(Path::new("Users"), &get));
+        assert!(!see_grantable(Path::new("/etc"), &get));
+    }
+
+    #[test]
+    fn the_folders_above_a_project_are_nearest_first() {
+        assert_eq!(
+            folders_above(Path::new("/Users/tim/code/app")),
+            [
+                PathBuf::from("/Users/tim/code"),
+                PathBuf::from("/Users/tim"),
+                PathBuf::from("/Users"),
+                PathBuf::from("/"),
+            ]
+        );
     }
 
     #[test]
@@ -3741,16 +3846,71 @@ function writing($p) { { Set-Content -LiteralPath $p -Value x -ErrorAction Stop 
 ";
 
     #[test]
-    fn app_packages_read_program_files_and_a_granted_folder() {
+    fn the_sandbox_reads_program_files_and_what_it_is_granted() {
+        use crate::python_container::{
+            grant_sandbox_read, grant_sandbox_see, sandbox_reads, sandbox_sees,
+        };
         if !enabled() {
             return;
         }
         let pf = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
-        assert!(crate::python_container::app_packages_read(&pf));
+        assert!(sandbox_reads(&pf));
         let dir = tempfile::tempdir().unwrap();
-        assert!(!crate::python_container::app_packages_read(dir.path()));
-        crate::python_container::grant_app_packages_read(dir.path()).unwrap();
-        assert!(crate::python_container::app_packages_read(dir.path()));
+        let read = dir.path().join("read");
+        let seen = dir.path().join("seen");
+        std::fs::create_dir_all(seen.join("inside")).unwrap();
+        std::fs::create_dir_all(&read).unwrap();
+        assert!(!sandbox_reads(&read) && !sandbox_sees(&seen));
+        grant_sandbox_read(&read).unwrap();
+        assert!(sandbox_reads(&read));
+        // Its own attributes only: not what's in it.
+        grant_sandbox_see(&seen).unwrap();
+        assert!(sandbox_sees(&seen));
+        assert!(!sandbox_reads(&seen));
+        assert!(!sandbox_sees(&seen.join("inside")));
+        // A folder that inherits nothing still inherits nothing after it.
+        let locked = dir.path().join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&locked)
+            .args(["/inheritance:d"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(crate::python_container::dacl_protected(&locked));
+        grant_sandbox_read(&locked).unwrap();
+        assert!(sandbox_reads(&locked));
+        assert!(crate::python_container::dacl_protected(&locked));
+    }
+
+    /// Every folder above a command's own that the user owns is opened to
+    /// the sandbox's `lstat`, so Node's `realpath` gets as far as the
+    /// folders only an administrator can open.
+    #[tokio::test]
+    async fn a_command_sees_the_folders_above_it_that_are_the_users() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let proj = home.path("proj");
+        let (code, _, stderr) = home.run("Write-Output ok").await;
+        assert_eq!(code, Some(0), "{stderr}");
+        let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        for folder in folders_above(&proj)
+            .into_iter()
+            .filter(|f| f.starts_with(&profile))
+        {
+            assert!(
+                crate::python_container::sandbox_sees(&folder),
+                "{}",
+                folder.display()
+            );
+        }
     }
 
     /// A real build, with the computer's own cargo and MSVC: the sandbox

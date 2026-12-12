@@ -22,7 +22,7 @@
 
 	/** Why `/haruspex fix` can't run here, once asked; null while it can. */
 	let noFix = $state<string | null>(null);
-	/** Windows: toolchain folders the fix's sandbox can't read. */
+	/** Windows: folders the fix's sandbox needs and can't reach. */
 	let blocked = $state<string[]>([]);
 	let granting = $state(false);
 	let grantError = $state<string | null>(null);
@@ -62,15 +62,15 @@
 	<p class="warning" title={noFix}>Fix needs a network sandbox, and this computer has none.</p>
 {:else if blocked.length > 0}
 	<p class="warning" title={blocked.join('\n')}>
-		Fix's sandbox can't read {blocked.length === 1
-			? 'one of your toolchains'
-			: `${blocked.length} of your toolchains`}.
+		Fix's sandbox can't reach {blocked.length === 1
+			? 'a folder it needs'
+			: `${blocked.length} folders it needs`}.
 		<button
 			type="button"
 			class="grant"
 			onclick={grant}
 			disabled={granting}
-			title="Windows asks for an administrator, then the sandbox may read these folders as it reads the rest of Program Files."
+			title="Windows asks for an administrator. Toolchain folders become readable to the sandbox; C:\\ and C:\\Users only show it their own attributes."
 		>
 			{granting ? 'Waiting for Windows…' : 'Let it read them'}
 		</button>

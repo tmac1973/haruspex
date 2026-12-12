@@ -206,6 +206,24 @@ impl Drop for Dacl {
     }
 }
 
+/// What to tell `SetNamedSecurityInfoW` when writing back `dacl`: the DACL,
+/// and that it stays protected when it was. Without that it would start
+/// inheriting from its parent: Node's MSI protects `C:\Program Files\nodejs`,
+/// and one grant there left it inheriting all of Program Files' entries.
+fn dacl_write(dacl: &Dacl) -> u32 {
+    use windows_sys::Win32::Security::{GetSecurityDescriptorControl, SE_DACL_PROTECTED};
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    // SAFETY: `dacl.descriptor` is the file's own, from GetNamedSecurityInfoW.
+    let read =
+        unsafe { GetSecurityDescriptorControl(dacl.descriptor, &mut control, &mut revision) };
+    if read != 0 && control & SE_DACL_PROTECTED != 0 {
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION
+    } else {
+        DACL_SECURITY_INFORMATION
+    }
+}
+
 fn dacl_of(path: &[u16]) -> Result<Dacl, String> {
     let mut acl: *mut ACL = null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
@@ -430,7 +448,7 @@ fn set_entry(path: &Path, sid: &Sid, access: u32, mode: ACCESS_MODE) -> Result<(
         SetNamedSecurityInfoW(
             wpath.as_ptr(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            dacl_write(&dacl),
             null_mut(),
             null_mut(),
             new_acl,
@@ -494,7 +512,7 @@ fn revoke(path: &Path, sids: &[Sid]) -> Result<(), String> {
         SetNamedSecurityInfoW(
             wpath.as_ptr(),
             SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
+            dacl_write(&dacl),
             null_mut(),
             null_mut(),
             new_acl,
@@ -733,6 +751,12 @@ pub fn toolchain_capability_sid() -> String {
     sid_string(sid.ptr).unwrap()
 }
 
+/// Whether `path`'s DACL is protected (inherits nothing).
+#[cfg(test)]
+pub fn dacl_protected(path: &Path) -> bool {
+    dacl_of(&wide(path)).is_ok_and(|d| dacl_write(&d) & PROTECTED_DACL_SECURITY_INFORMATION != 0)
+}
+
 /// Whether `sid` holds its own entry on `on`.
 #[cfg(test)]
 pub fn holds_grant(sid: &str, on: &Path) -> bool {
@@ -751,21 +775,23 @@ const INHERIT_ONLY: u8 = 0x08;
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_EXECUTE: u32 = 0x2000_0000;
 const GENERIC_ALL: u32 = 0x1000_0000;
+const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+/// What `lstat` on a folder needs, and passing through it: synchronize,
+/// traverse and read attributes. Not its list of names.
+const SEE: u32 = 0x0010_0000 | 0x0020 | FILE_READ_ATTRIBUTES;
 
-/// Whether every AppContainer may read `folder` and what's in it: an allow
-/// entry for `ALL APPLICATION PACKAGES` on the folder itself and one its
-/// files and subfolders inherit. Program Files gives both, but an installer
-/// may replace a folder's permissions (Node's leaves it out). A folder whose
-/// permissions can't be read counts as readable: the grant could do no more.
-pub fn app_packages_read(folder: &Path) -> bool {
-    let Ok(dacl) = dacl_of(&wide(folder)) else {
-        return true;
-    };
-    let Ok(packages) = string_sid(APP_PACKAGES) else {
-        return true;
-    };
+/// Over `folder`'s allow entries for the toolchain capability or `ALL
+/// APPLICATION PACKAGES` whose rights pass `rights`: whether one applies to
+/// the folder itself, and whether one is inherited by what's inside. `None`
+/// when its permissions can't be read.
+fn sandbox_allows(folder: &Path, rights: impl Fn(u32) -> bool) -> Option<(bool, bool)> {
+    let dacl = dacl_of(&wide(folder)).ok()?;
+    let sids = [
+        string_sid(APP_PACKAGES).ok()?,
+        capability_sid(TOOLCHAIN_CAPABILITY).ok()?,
+    ];
     if dacl.acl.is_null() {
-        return true;
+        return Some((true, true));
     }
     let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: `dacl.acl` is a valid ACL; `info` is sized for the class asked.
@@ -778,13 +804,8 @@ pub fn app_packages_read(folder: &Path) -> bool {
         )
     };
     if ok == 0 {
-        return true;
+        return None;
     }
-    let reads = |mask: u32| {
-        mask & READ_EXECUTE == READ_EXECUTE
-            || mask & GENERIC_ALL != 0
-            || (mask & GENERIC_READ != 0 && mask & GENERIC_EXECUTE != 0)
-    };
     let inherits = (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) as u8;
     let (mut itself, mut inside) = (false, false);
     for i in 0..info.AceCount {
@@ -802,7 +823,7 @@ pub fn app_packages_read(folder: &Path) -> bool {
             }
             let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
             let entry_sid = (&allowed.SidStart as *const u32).cast_mut().cast();
-            if EqualSid(entry_sid, packages.ptr) == 0 || !reads(allowed.Mask) {
+            if !sids.iter().any(|sid| EqualSid(entry_sid, sid.ptr) != 0) || !rights(allowed.Mask) {
                 continue;
             }
             if header.AceFlags & INHERIT_ONLY == 0 {
@@ -813,14 +834,108 @@ pub fn app_packages_read(folder: &Path) -> bool {
             }
         }
     }
-    itself && inside
+    Some((itself, inside))
 }
 
-/// Let every AppContainer read and run what's in `folder`, as Program Files
-/// does. Needs the right to change its permissions: an administrator's, for
-/// a folder under Program Files.
-pub fn grant_app_packages_read(folder: &Path) -> Result<(), String> {
-    set_access(folder, &string_sid(APP_PACKAGES)?, READ_EXECUTE)
+/// Whether a sandboxed command may read `folder` and what's in it: an
+/// allow entry for the toolchain capability or `ALL APPLICATION PACKAGES`
+/// on the folder and one its contents inherit. Program Files gives both, but
+/// an installer may replace a folder's permissions (Node's leaves it out).
+/// A folder whose permissions can't be read counts as readable: a grant
+/// could do no more.
+pub fn sandbox_reads(folder: &Path) -> bool {
+    let reads = |mask: u32| {
+        mask & READ_EXECUTE == READ_EXECUTE
+            || mask & GENERIC_ALL != 0
+            || (mask & GENERIC_READ != 0 && mask & GENERIC_EXECUTE != 0)
+    };
+    sandbox_allows(folder, reads).is_none_or(|(itself, inside)| itself && inside)
+}
+
+/// Whether a sandboxed command may read `folder`'s own attributes, as
+/// Node's `realpath` does for every folder above a path (`lstat`). A drive's
+/// root and `C:\Users` give AppContainers nothing.
+pub fn sandbox_sees(folder: &Path) -> bool {
+    let sees =
+        |mask: u32| mask & FILE_READ_ATTRIBUTES != 0 || mask & (GENERIC_READ | GENERIC_ALL) != 0;
+    sandbox_allows(folder, sees).is_none_or(|(itself, _)| itself)
+}
+
+/// Let sandboxed commands (the toolchain capability) read and run what's in
+/// `folder`. Needs the right to change its permissions: an administrator's,
+/// for a folder under Program Files.
+pub fn grant_sandbox_read(folder: &Path) -> Result<(), String> {
+    set_access(folder, &capability_sid(TOOLCHAIN_CAPABILITY)?, READ_EXECUTE)
+}
+
+/// Let sandboxed commands read `folder`'s own attributes and pass through
+/// it, and nothing of what's inside ([`SEE`], not inherited).
+pub fn grant_sandbox_see(folder: &Path) -> Result<(), String> {
+    add_own_entry(folder, &capability_sid(TOOLCHAIN_CAPABILITY)?, SEE)
+}
+
+/// Allow `sid` `access` to `path` itself, nothing inside inheriting it.
+///
+/// Not through `SetNamedSecurityInfoW`, which carries inheritance down to
+/// everything inside whenever it writes a folder's DACL: for one entry on
+/// the profile folder it re-wrote the whole profile, minutes on wintest.
+/// `SetFileSecurityW` writes the folder's own descriptor and nothing more,
+/// which is all an entry that isn't inherited needs.
+fn add_own_entry(path: &Path, sid: &Sid, access: u32) -> Result<(), String> {
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorControl, InitializeSecurityDescriptor, SetFileSecurityW,
+        SetSecurityDescriptorControl, SetSecurityDescriptorDacl, SECURITY_DESCRIPTOR,
+        SE_DACL_AUTO_INHERITED, SE_DACL_PROTECTED,
+    };
+    let wpath = wide(path);
+    let dacl = dacl_of(&wpath)?;
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: access,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: TRUSTEE_W {
+            pMultipleTrustee: null_mut(),
+            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+            TrusteeForm: TRUSTEE_IS_SID,
+            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+            ptstrName: sid.ptr.cast(),
+        },
+    };
+    let mut new_acl: *mut ACL = null_mut();
+    // SAFETY: one valid entry; `dacl.acl` is the file's own; `new_acl` is ours.
+    let status = unsafe { SetEntriesInAclW(1, &entry, dacl.acl, &mut new_acl) };
+    if status != 0 {
+        return Err(format!(
+            "couldn't change the permissions of {}: {}",
+            path.display(),
+            std::io::Error::from_raw_os_error(status as i32)
+        ));
+    }
+    let keep = SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
+    let mut sd: SECURITY_DESCRIPTOR = unsafe { std::mem::zeroed() };
+    let sd_ptr: PSECURITY_DESCRIPTOR = (&mut sd as *mut SECURITY_DESCRIPTOR).cast();
+    // SAFETY: `dacl.descriptor` is the file's; `sd` is ours and points at
+    // `new_acl`, which lives until it's freed after the write.
+    let ok = unsafe {
+        let mut control = 0u16;
+        let mut revision = 0u32;
+        GetSecurityDescriptorControl(dacl.descriptor, &mut control, &mut revision) != 0
+            && InitializeSecurityDescriptor(sd_ptr, 1) != 0
+            && SetSecurityDescriptorDacl(sd_ptr, 1, new_acl, 0) != 0
+            && SetSecurityDescriptorControl(sd_ptr, keep, control & keep) != 0
+            && SetFileSecurityW(wpath.as_ptr(), DACL_SECURITY_INFORMATION, sd_ptr) != 0
+    };
+    let result = if ok {
+        Ok(())
+    } else {
+        Err(last_error(&format!(
+            "couldn't change the permissions of {}",
+            path.display()
+        )))
+    };
+    // SAFETY: allocated by SetEntriesInAclW.
+    unsafe { LocalFree(new_acl.cast()) };
+    result
 }
 
 /// Start `exe` with `args` as an administrator (Windows asks first), hidden,

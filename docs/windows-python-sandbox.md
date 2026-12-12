@@ -176,13 +176,25 @@ inherited entries copied in, and none for the container or the capability.
 **Program Files isn't always readable.** An installer may replace a
 folder's permissions: Node's MSI leaves `ALL APPLICATION PACKAGES` out of
 `C:\Program Files\nodejs`, so no AppContainer can run `node`. Only an
-administrator can change that folder. The probe lists such toolchain folders
-on `PATH` (`SandboxProbe::blocked`), the GitHub requests editor says so, and
-**Let it read them** starts the app as an administrator
-(`GRANT_FLAG <folders>`, through `ShellExecuteExW`'s `runas`) to add the
-entry Program Files gives everything else: `ALL APPLICATION PACKAGES`, read
-and execute. The elevated run refuses any folder not strictly inside Program
-Files.
+administrator can change that folder.
+
+**Node reads every folder above a path.** Its JavaScript `realpath`, which
+the module loader uses, calls `lstat` on each folder from the drive's root
+down. `C:\`, `C:\Users` and the profile folder give AppContainers nothing,
+so `npm test` failed with EPERM. Before each command, the app gives the
+capability the attributes of each folder above its working folder
+(synchronize, traverse, read attributes; that folder only, not its list of
+names) where the user may: their own folders. The rest need an
+administrator.
+
+**What only an administrator can open** is `SandboxProbe::blocked`: those
+toolchain folders on `PATH`, and the folders above the profile the
+capability can't see. The GitHub requests editor says so, and **Let it read
+them** starts the app as an administrator (`GRANT_FLAG <folders>`, through
+`ShellExecuteExW`'s `runas`). Every grant goes to the toolchain capability,
+so only Haruspex's command containers gain anything: read and execute on a
+folder strictly inside Program Files, and attributes only on a drive's root
+or the profiles folder. It refuses any other folder.
 
 **MSVC is found outside.** rustc, `cc` and node-gyp find Visual Studio
 through the installer's records in `C:\ProgramData\Microsoft\VisualStudio`,

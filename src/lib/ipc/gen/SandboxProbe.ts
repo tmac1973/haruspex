@@ -9,9 +9,11 @@ export type SandboxProbe = { available: boolean,
  */
 reason: string | null, 
 /**
- * Windows: toolchain folders on `PATH` the sandbox can't read, since
- * their installer left AppContainers out of their permissions (Node's
- * does). [`command_sandbox_grant_toolchains`] lets it, as an
- * administrator. Empty elsewhere.
+ * Windows: folders the sandbox needs and can't reach, which only an
+ * administrator can open to it ([`command_sandbox_grant_toolchains`]):
+ * toolchain folders on `PATH` whose installer left AppContainers out
+ * (Node's does), and the folders above the user's profile, whose
+ * attributes Node reads for every path (`C:\`, `C:\Users`). Empty
+ * elsewhere.
  */
 blocked: Array<string>, };

@@ -91,20 +91,20 @@ describe('GitHub requests editor', () => {
 	});
 });
 
-describe("toolchains fix's sandbox can't read", () => {
+describe("folders fix's sandbox can't reach", () => {
 	const nodejs = 'C:\\Program Files\\nodejs';
 
 	it('names them in the tooltip and offers to let it read them', async () => {
 		m.probe = { available: true, reason: null, blocked: [nodejs] };
 		setup();
-		const line = await screen.findByText(/can't read one of your toolchains/);
+		const line = await screen.findByText(/can't reach a folder it needs/);
 		expect(line.getAttribute('title')).toBe(nodejs);
 		expect(screen.getByRole('button', { name: 'Let it read them' })).toBeTruthy();
 	});
 
 	it('says nothing when the sandbox reads them all', async () => {
 		setup();
-		await waitFor(() => expect(screen.queryByText(/can't read/)).toBeNull());
+		await waitFor(() => expect(screen.queryByText(/can't reach/)).toBeNull());
 	});
 
 	it('drops the notice once Windows has granted them', async () => {
@@ -113,7 +113,7 @@ describe("toolchains fix's sandbox can't read", () => {
 		setup();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Let it read them' }));
 		expect(m.grant).toHaveBeenCalledOnce();
-		await waitFor(() => expect(screen.queryByText(/can't read/)).toBeNull());
+		await waitFor(() => expect(screen.queryByText(/can't reach/)).toBeNull());
 	});
 
 	it('says why nothing changed', async () => {
@@ -122,6 +122,6 @@ describe("toolchains fix's sandbox can't read", () => {
 		setup();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Let it read them' }));
 		expect(await screen.findByText(/administrator prompt was declined/)).toBeTruthy();
-		expect(screen.getByText(/can't read one of your toolchains/)).toBeTruthy();
+		expect(screen.getByText(/can't reach a folder it needs/)).toBeTruthy();
 	});
 });
