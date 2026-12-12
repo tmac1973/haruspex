@@ -59,7 +59,9 @@ Settings → Remote control → Allow remote shell access is on; its output goes
 out as core events. Research by email's inbox watchers start
 with the server and follow the saved jobs and accounts, checked every
 minute. The cameras' watchers follow Settings → Cameras the same way; their
-events go to the database, with no window to show them. The skills Haruspex ships are copied into the data folder's
+events go to the database, with no window to show them. The PR watcher polls the pull requests
+Code sessions are bound to and saves what it sees; Auto-fix, which a window
+drives, doesn't run. The skills Haruspex ships are copied into the data folder's
 `skills/` at start, as the app copies them.
 
 It starts llama-server from Settings → Inference, as the app does. No page

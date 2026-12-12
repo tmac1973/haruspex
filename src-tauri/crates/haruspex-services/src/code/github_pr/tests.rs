@@ -13,7 +13,7 @@ use std::sync::Mutex;
 
 fn fixture(name: &str) -> String {
     let path = format!(
-        "{}/src/code_tools/github_pr/fixtures/{name}",
+        "{}/src/code/github_pr/fixtures/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -43,21 +43,21 @@ fn check<'a>(snap: &'a PrSnapshot, name: &str) -> &'a PrCheck {
 /// words starts the argument in that position (`repos/` matches
 /// `repos/o/n`). Records the calls.
 #[derive(Default)]
-pub(crate) struct FakeGh {
+pub struct FakeGh {
     installed: bool,
     replies: Vec<(Vec<String>, GhOutput)>,
     pub calls: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeGh {
-    pub(crate) fn installed() -> Self {
+    pub fn installed() -> Self {
         Self {
             installed: true,
             ..Default::default()
         }
     }
 
-    pub(crate) fn reply(mut self, prefix: &[&str], code: i32, stdout: &str, stderr: &str) -> Self {
+    pub fn reply(mut self, prefix: &[&str], code: i32, stdout: &str, stderr: &str) -> Self {
         self.replies.push((
             prefix.iter().map(|s| s.to_string()).collect(),
             GhOutput {
@@ -69,7 +69,7 @@ impl FakeGh {
         self
     }
 
-    pub(crate) fn ok(self, prefix: &[&str], stdout: &str) -> Self {
+    pub fn ok(self, prefix: &[&str], stdout: &str) -> Self {
         self.reply(prefix, 0, stdout, "")
     }
 
@@ -105,21 +105,21 @@ impl GhRunner for FakeGh {
 
 /// Answers by tool name, or `pull_request_read:<method>`.
 #[derive(Default)]
-pub(crate) struct FakeMcp {
+pub struct FakeMcp {
     ready: bool,
     replies: Vec<(String, String)>,
     pub calls: Mutex<Vec<(String, Value)>>,
 }
 
 impl FakeMcp {
-    pub(crate) fn ready() -> Self {
+    pub fn ready() -> Self {
         Self {
             ready: true,
             ..Default::default()
         }
     }
 
-    pub(crate) fn ok(mut self, key: &str, text: &str) -> Self {
+    pub fn ok(mut self, key: &str, text: &str) -> Self {
         self.replies.push((key.into(), text.into()));
         self
     }

@@ -365,12 +365,6 @@ pub fn run() {
             // (audit A3); Database is a cloneable handle to one shared
             // connection, so both managed states hit the same SQLite file.
             app.manage(database);
-            // The PR watcher's GitHub client, for Code sessions (#1391).
-            app.manage(code_tools::github_pr::pr_api_factory(app.handle().clone()));
-            app.manage(std::sync::Arc::new(
-                code_tools::github_pr::watch::PrWatcher::default(),
-            ));
-            code_tools::github_pr::watch::start(app.handle().clone());
 
             // Initialize PDFium for high-quality PDF text extraction.
             // Falls back to pdf-extract if the bundled libpdfium is missing.
@@ -445,6 +439,14 @@ pub fn run() {
                     .on_tools_changed(integrations::mcp::commands::spawn_tools_changed_bridge(
                         app.handle().clone(),
                     ));
+            // The PR watcher's GitHub client, for Code sessions (#1391).
+            app.manage(code_tools::github_pr::pr_api_factory(
+                mcp_supervisor.clone(),
+            ));
+            app.manage(std::sync::Arc::new(
+                code_tools::github_pr::watch::PrWatcher::default(),
+            ));
+            code_tools::github_pr::watch::start(app.handle().clone());
             let mcp_bridge = integrations::mcp::core_bridge::SupervisorMcpBridge::new(
                 mcp_supervisor.clone(),
             );
