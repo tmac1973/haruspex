@@ -708,11 +708,8 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
         "voices_list" => to_json(crate::voices::list(&voices_root(e)?)),
         "image_rehydrate_local" => {
             let a: RehydrateLocal = parse(args)?;
-            to_json(crate::image_cache::store::rehydrate_local(
-                db,
-                &a.conversation_id,
-                &a.hashes,
-            ))
+            crate::image_cache::store::rehydrate_local(db, &a.conversation_id, &a.hashes)
+                .and_then(to_json)
         }
         "voice_set_ref_text" => {
             let a: VoiceRefText = parse(args)?;
