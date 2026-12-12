@@ -141,6 +141,33 @@ describe('status events', () => {
 		expect(getServerState().status).toBe('ready');
 	});
 
+	it('in a browser on a remote backend, still follows the local server', async () => {
+		// Settings → Inference can switch to Local and start the server from a
+		// browser; with no poll running, its badge stayed on "Starting".
+		const { __setTransportRuntimeForTest } = await import('#lib/ipc/transport.ts');
+		const { updateSettings, getSettings } = await import('#lib/stores/settings.ts');
+		updateSettings({
+			inferenceBackend: {
+				...getSettings().inferenceBackend,
+				mode: 'remote',
+				remoteBaseUrl: 'http://box:3000'
+			}
+		});
+		const fetch = vi.fn(async () => Response.json({ type: 'Ready' }));
+		vi.stubGlobal('fetch', fetch);
+		__setTransportRuntimeForTest('browser');
+		try {
+			const { initServerStore, getServerState } = await freshStore();
+			await initServerStore();
+			expect(getServerState().status).toBe('remote');
+			expect(getServerState().localStatus).toBe('ready');
+			expect(fetch).toHaveBeenCalledWith('/api/v1/rpc/get_server_status', expect.anything());
+		} finally {
+			__setTransportRuntimeForTest(null);
+			vi.unstubAllGlobals();
+		}
+	});
+
 	it('initServerStore leaves the status alone when the server cannot be asked', async () => {
 		vi.mocked(invoke).mockImplementation(
 			invokeRouter({
