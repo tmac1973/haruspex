@@ -180,7 +180,7 @@ registerTool({
 		});
 		if (!url) return toolResult(toolError('The picture was upscaled but could not be stored.'));
 		const saved = save
-			? savedLineOf(save.path, await writeCached(save, { kind: 'image', hash: stored.hash }, ctx))
+			? savedLineOf(save, await writeCached(save, { kind: 'image', hash: stored.hash }, ctx))
 			: null;
 		return toolResult(
 			upscaleAnswerText({

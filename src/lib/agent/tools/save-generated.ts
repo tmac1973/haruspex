@@ -17,6 +17,7 @@ import {
 	prepareSave,
 	writeCached
 } from '#lib/agent/tools/_saveGenerated.ts';
+import { keptBothNote } from '#lib/agent/tools/_keptBoth.ts';
 
 const EXTENSIONS = {
 	image: /\.(png|jpe?g|webp|gif)$/i,
@@ -123,6 +124,8 @@ registerTool({
 		const target = await prepareSave(raw, args.overwrite === true, ctx, 'save_generated');
 		if (!isSaveTarget(target)) return target;
 		const failed = await writeCached(target, made, ctx);
-		return toolResult(failed ? toolError(failed) : `Saved ${target.path}.`);
+		if (failed) return toolResult(toolError(failed));
+		const kept = target.keptBoth ? ` ${keptBothNote(target.keptBoth, target.path)}` : '';
+		return toolResult(`Saved ${target.path}.${kept}`);
 	}
 });

@@ -192,7 +192,7 @@ export async function runMusic(args: MusicArgs, ctx: ToolContext): Promise<ToolE
 	let saved: string | null = null;
 	if (target) {
 		const failed = await writeCached(target, { kind: 'audio', hash: made.hash }, ctx);
-		saved = savedLineOf(target.path, failed);
+		saved = savedLineOf(target, failed);
 	}
 	return {
 		result: musicAnswerText({

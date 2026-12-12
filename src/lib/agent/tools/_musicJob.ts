@@ -34,6 +34,7 @@ import { taskOwner } from '#lib/tasks/notices.ts';
 import { upsertTask } from '#lib/tasks/store.svelte.ts';
 import type { BackgroundTask } from '#lib/tasks/types.ts';
 import { musicAnswerText, songUrl, type MusicTaskResult } from '#lib/agent/tools/_musicAnswer.ts';
+import { savedLineOf } from '#lib/agent/tools/_imageAnswer.ts';
 export { musicAnswerText, songUrl, type MusicTaskResult };
 
 /** A `music` task's spec. Every song in `request` is named by its audio-cache hash. */
@@ -84,9 +85,7 @@ export async function measuredSong(
 }
 
 /** The answer's line for a save: written, or why not. */
-export function savedLineOf(path: string, failed: string | null): string {
-	return failed ? `It is in the chat, but ${failed}` : `Wrote ${path}.`;
-}
+export { savedLineOf };
 
 /**
  * Write a cached song or clip where a folder target says; the line saying how
@@ -94,10 +93,7 @@ export function savedLineOf(path: string, failed: string | null): string {
  */
 export async function saveCachedAudio(target: SaveTarget, hash: string): Promise<string> {
 	if (target.mode !== 'chat') {
-		return savedLineOf(
-			target.path,
-			`Could not write ${target.path}: there is no folder to save into.`
-		);
+		return savedLineOf(target, `Could not write ${target.path}: there is no folder to save into.`);
 	}
 	try {
 		// Copied in Rust: a video clip is past what a write from here may carry.
@@ -108,9 +104,9 @@ export async function saveCachedAudio(target: SaveTarget, hash: string): Promise
 			target.overwrite,
 			target.scope ?? null
 		);
-		return savedLineOf(target.path, null);
+		return savedLineOf(target, null);
 	} catch (e) {
-		return savedLineOf(target.path, `Could not write ${target.path}: ${errMessage(e)}`);
+		return savedLineOf(target, `Could not write ${target.path}: ${errMessage(e)}`);
 	}
 }
 

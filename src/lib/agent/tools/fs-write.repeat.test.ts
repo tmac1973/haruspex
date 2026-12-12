@@ -161,7 +161,7 @@ describe('an existing file, with someone at the keyboard', () => {
 		disk({ available: 'a (1).md' });
 		mocks.askFileConflict.mockResolvedValue('counter');
 		const r = await resolveWritePathInteractive('/w', 'a.md', new Set());
-		expect(r).toEqual({ kind: 'ok', finalPath: 'a (1).md', overwrite: false });
+		expect(r).toEqual({ kind: 'ok', finalPath: 'a (1).md', overwrite: false, keptBoth: 'a.md' });
 	});
 
 	it('never overwrites a file the user chose to keep, even when no free name is found', async () => {

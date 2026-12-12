@@ -520,7 +520,10 @@ describe('write conflicts and failures', () => {
 		disk.available = 'out (1).xlsx';
 		mocks.askFileConflict.mockResolvedValue('counter');
 		const out = await xlsx(GOOD);
-		expect(out.result).toBe('Wrote: out (1).xlsx');
+		expect(out.result).toBe(
+			'Wrote: out (1).xlsx\nout.xlsx already existed and the user chose Keep both, so this was ' +
+				"written as out (1).xlsx. Leave out.xlsx as it is: don't copy or move the new file onto it."
+		);
 		expect(disk.written[0].payload).toMatchObject({ relPath: 'out (1).xlsx', overwrite: false });
 		expect(ctx.filesWrittenThisTurn.has('out (1).xlsx')).toBe(true);
 	});

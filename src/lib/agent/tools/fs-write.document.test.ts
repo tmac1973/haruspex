@@ -4,6 +4,7 @@ import { preloadToolRegistry } from '#lib/testing/toolRegistry.ts';
 import { makeToolContext } from '#lib/testing/toolContext.ts';
 import { invokeRouter } from '#lib/testing/invoke.ts';
 import { MAX_DRAFT_REWRITES } from '#lib/agent/tools/_drafts.ts';
+import { keptBothNote } from './_keptBoth';
 
 const mocks = vi.hoisted(() => ({
 	disk: new Set<string>(),
@@ -331,7 +332,9 @@ describe('rewriting a document in the same turn', () => {
 			})
 		);
 		const first = await write({ path: 'report.pdf', content: DRAFT });
-		expect(first.result).toBe('Wrote: report (1).pdf (1 page)');
+		expect(first.result).toBe(
+			'Wrote: report (1).pdf (1 page)\n' + keptBothNote('report.pdf', 'report (1).pdf')
+		);
 		const again = await write({ path: 'report (1).pdf', content: SHORTER });
 		expect(again.result).toBe('Wrote: report (1).pdf (1 page)');
 	});

@@ -131,8 +131,14 @@ describe('save_generated in Chat', () => {
 		expect(copies().at(-1)).toMatchObject({ relPath: 'rain.mp3', overwrite: true });
 
 		state.ask.mockResolvedValueOnce('rename');
-		await executeTool('save_generated', { url: SONG, path: 'rain.mp3' }, chat());
+		const kept = await executeTool('save_generated', { url: SONG, path: 'rain.mp3' }, chat());
 		expect(copies().at(-1)).toMatchObject({ relPath: 'rain (1).mp3', overwrite: false });
+		// Said, or a model that asked to overwrite copies it back over rain.mp3.
+		expect(kept.result).toBe(
+			'Saved rain (1).mp3. rain.mp3 already existed and the user chose Keep both, so this ' +
+				"was written as rain (1).mp3. Leave rain.mp3 as it is: don't copy or move the new " +
+				'file onto it.'
+		);
 	});
 
 	it('gives the turn’s slot back before it asks', async () => {

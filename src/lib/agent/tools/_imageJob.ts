@@ -121,10 +121,7 @@ export async function hashedInput(
 /** Save the cached picture where the spec says; the line saying how it went. */
 async function saveCached(target: SaveTarget, hash: string): Promise<string> {
 	if (target.mode !== 'chat') {
-		return savedLineOf(
-			target.path,
-			`Could not write ${target.path}: there is no folder to save into.`
-		);
+		return savedLineOf(target, `Could not write ${target.path}: there is no folder to save into.`);
 	}
 	try {
 		await invoke('fs_save_cached_image', {
@@ -133,10 +130,10 @@ async function saveCached(target: SaveTarget, hash: string): Promise<string> {
 			relPath: target.path,
 			overwrite: target.overwrite
 		});
-		return savedLineOf(target.path, null);
+		return savedLineOf(target, null);
 	} catch (e) {
 		const why = errMessage(e);
-		return savedLineOf(target.path, `Could not write ${target.path}: ${why}`);
+		return savedLineOf(target, `Could not write ${target.path}: ${why}`);
 	}
 }
 
