@@ -1391,8 +1391,15 @@ pub async fn test_generation(host: &MediaHost, db: &Database, id: &str) -> Resul
         mask: None,
         inpaint: None,
     };
-    let cancel = CancellationToken::new();
-    let made = route(&[entry], &args, random_seed(), &cancel, &app_env(host, db)).await?;
+    let run = super::test_runs::TestRun::start(&super::test_runs::image_key(id));
+    let made = route(
+        &[entry],
+        &args,
+        random_seed(),
+        run.token(),
+        &app_env(host, db),
+    )
+    .await?;
     let cache = host.image_dir()?;
     keep_picture(
         db,

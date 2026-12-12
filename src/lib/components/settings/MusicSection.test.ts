@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { invoke } from '@tauri-apps/api/core';
 import { invokeRouter } from '#lib/testing/invoke.ts';
+import { __setTransportRuntimeForTest } from '#lib/ipc/transport.ts';
 import asmodean from '#lib/toolchest/fixtures/models-asmodean.json';
 import aceProps from '#lib/music/ace/fixtures/props-asmodean.json';
 
@@ -196,6 +197,36 @@ describe('Settings → Music generation', () => {
 		});
 		const [, stored] = vi.mocked(invoke).mock.calls.find(([c]) => c === 'audio_store_url')!;
 		expect(stored).toMatchObject({ title: 'Test clip', conversationId: null });
+	});
+
+	it('stops a test clip a browser started on the computer Haruspex runs on', async () => {
+		settings.musicBackendKind = 'llama-toolchest';
+		__setTransportRuntimeForTest('browser');
+		const calls: string[] = [];
+		let finish: (r: Response) => void = () => {};
+		const fetch = vi.fn((url: string) => {
+			calls.push(url);
+			if (url.endsWith('/music_test_generation')) {
+				return new Promise<Response>((resolve) => (finish = resolve));
+			}
+			if (url.endsWith('/music_test_stop')) {
+				finish(new Response(JSON.stringify({ error: 'stopped' }), { status: 500 }));
+			}
+			return Promise.resolve(new Response('true'));
+		});
+		vi.stubGlobal('fetch', fetch);
+		try {
+			render(MusicSection);
+			await fireEvent.click(screen.getByRole('button', { name: 'Make a test clip' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+			await screen.findByRole('button', { name: 'Make a test clip' });
+			expect(calls).toContain('/api/v1/rpc/music_test_stop');
+			// A stopped test isn't an error.
+			expect(screen.queryByText(/stopped/)).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+			__setTransportRuntimeForTest(null);
+		}
 	});
 
 	it('clears unused audio', async () => {
