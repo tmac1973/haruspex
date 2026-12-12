@@ -392,6 +392,7 @@ impl PrWatcher {
 }
 
 /// Start the loop, once: polls with `factory`'s clients and tells `sink`.
+/// Call it inside a Tokio runtime: the loop is `tokio::spawn`ed.
 pub fn start(db: Database, factory: PrApiFactory, sink: Arc<dyn PrSink>, watcher: Arc<PrWatcher>) {
     if watcher.started.swap(true, Ordering::SeqCst) {
         return;

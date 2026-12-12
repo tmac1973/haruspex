@@ -72,7 +72,16 @@ pub fn start(app: tauri::AppHandle) {
     let watcher = app.state::<Arc<PrWatcher>>().inner().clone();
     let db = app.state::<Database>().inner().clone();
     let factory = app.state::<PrApiFactory>().inner().clone();
-    haruspex_services::code::github_pr::watch::start(db, factory, Arc::new(AppSink(app)), watcher);
+    // Setup runs on the main thread, which has no Tokio runtime, and the
+    // watcher is `tokio::spawn`ed: start it from Tauri's runtime.
+    tauri::async_runtime::spawn(async move {
+        haruspex_services::code::github_pr::watch::start(
+            db,
+            factory,
+            Arc::new(AppSink(app)),
+            watcher,
+        );
+    });
 }
 
 /// Poll the session's PR now: on window focus, and after a turn that pushed.
