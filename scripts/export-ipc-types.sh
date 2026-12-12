@@ -6,7 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TS_RS_EXPORT_DIR="$PWD/src/lib/ipc/gen" cargo test --manifest-path src-tauri/Cargo.toml --workspace export_bindings
+# From src-tauri, so cargo reads src-tauri/.cargo/config.toml: from the repo
+# root it doesn't, and aws-lc-sys links a system AWS-LC that won't link.
+(cd src-tauri && TS_RS_EXPORT_DIR="$OLDPWD/src/lib/ipc/gen" cargo test --workspace export_bindings)
 node scripts/check-ipc.mjs --write
 node scripts/gen-ipc-rpc.mjs
 echo "IPC bindings and typed RPC wrappers regenerated."
