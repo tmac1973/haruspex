@@ -12,7 +12,6 @@ use crate::code_tools::checkpoints::{RewindFile, RewindReport};
 use crate::code_tools::git::CodeForkMode;
 use crate::inference_queue::TicketDto;
 use crate::tasks::BackgroundTask;
-use haruspex_services::command_sandbox::SandboxProbe;
 use haruspex_core::chat::{ChatSendTurnRequest, ChatTurnAck};
 use haruspex_core::code::{CodeSendTurnRequest, CodeTurnAck, CodeTurnOutcome};
 use haruspex_core::db::{
@@ -29,6 +28,7 @@ use haruspex_core::services::{HostFolderListArgs, HostFolderListing};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::command_sandbox::SandboxProbe;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
