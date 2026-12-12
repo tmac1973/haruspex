@@ -292,12 +292,9 @@
 		void (async () => {
 			await hydrateSettingsFromSqlite();
 			reloadSettingsFromStorage();
-			const backend = getSettings().inferenceBackend;
-			if (backend.mode === 'remote' && backend.remoteBaseUrl) {
-				enterRemoteMode(backend.remoteBaseUrl, backend.remoteModelId);
-			} else {
-				void initServerStore();
-			}
+			// Remote mode or not: it also follows the local server, which a
+			// switch to Local in Settings → Inference may start from here.
+			void initServerStore();
 			void initChatStore();
 			void loadJobs();
 			void loadHomeCards();
