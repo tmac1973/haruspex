@@ -28,6 +28,7 @@ use haruspex_core::services::{HostFolderListArgs, HostFolderListing};
 use haruspex_core::settings::{SettingsSection, SettingsSnapshot};
 use haruspex_core::shell::{ShellSendTurnRequest, ShellTurnAck};
 use haruspex_core::tools::native::python::PythonExecutionResult;
+use haruspex_services::command_sandbox::SandboxProbe;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -739,6 +740,7 @@ typed_commands! {
     settings_update_section(SettingsUpdateSectionArgs) -> ();
     settings_reset_defaults() -> ();
     generation_spend_get() -> GenerationSpend;
+    command_sandbox_grant_toolchains() -> SandboxProbe;
     generation_spend_record(GenerationSpendRecordArgs) -> GenerationSpend;
     generation_spend_adopt(GenerationSpendAdoptArgs) -> GenerationSpend;
     generation_spend_reset() -> GenerationSpend;

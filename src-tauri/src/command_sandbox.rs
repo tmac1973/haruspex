@@ -10,6 +10,13 @@ pub async fn command_sandbox_probe() -> SandboxProbe {
     haruspex_services::command_sandbox::command_sandbox_probe().await
 }
 
+/// Let the sandbox read the toolchain folders it can't, as an administrator
+/// (Windows asks first), for Settings. The probe after it.
+#[tauri::command]
+pub async fn command_sandbox_grant_toolchains() -> Result<SandboxProbe, String> {
+    haruspex_services::command_sandbox::command_sandbox_grant_toolchains().await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

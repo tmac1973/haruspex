@@ -73,6 +73,7 @@ import type { NotebookChatSendArgs } from '#lib/ipc/gen/NotebookChatSendArgs.ts'
 import type { PythonExecutionResult } from '#lib/ipc/gen/PythonExecutionResult.ts';
 import type { RewindFile } from '#lib/ipc/gen/RewindFile.ts';
 import type { RewindReport } from '#lib/ipc/gen/RewindReport.ts';
+import type { SandboxProbe } from '#lib/ipc/gen/SandboxProbe.ts';
 import type { SettingsGetSectionArgs } from '#lib/ipc/gen/SettingsGetSectionArgs.ts';
 import type { SettingsSectionPayload } from '#lib/ipc/gen/SettingsSectionPayload.ts';
 import type { SettingsSnapshot } from '#lib/ipc/gen/SettingsSnapshot.ts';
@@ -162,6 +163,9 @@ export const rpc = {
 	},
 	code_turn_outcome(args: ShellSessionIdArgs): Promise<CodeTurnOutcome | null> {
 		return callRpc<CodeTurnOutcome | null>(IPC.code_turn_outcome, { ...args });
+	},
+	command_sandbox_grant_toolchains(): Promise<SandboxProbe> {
+		return callRpc<SandboxProbe>(IPC.command_sandbox_grant_toolchains);
 	},
 	core_ephemeral_cancel(args: CoreEphemeralCancelArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.core_ephemeral_cancel, { ...args });

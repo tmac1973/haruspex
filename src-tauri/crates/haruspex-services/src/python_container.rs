@@ -250,11 +250,14 @@ pub fn interpreter_folders(program: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub use windows::{check_folder, helper_main, release_folders};
+pub use windows::{
+    check_folder, grant_sandbox_read, grant_sandbox_see, helper_main, release_folders,
+    run_elevated, sandbox_reads, sandbox_sees,
+};
 #[cfg(all(windows, test))]
 pub use windows::{command_container_exists, toolchain_capability_sid};
 #[cfg(all(windows, test))]
-pub use windows::{container_sid_of, holds_grant};
+pub use windows::{container_sid_of, dacl_protected, holds_grant};
 
 #[cfg(windows)]
 mod windows;

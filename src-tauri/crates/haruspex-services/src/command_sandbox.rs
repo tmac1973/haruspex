@@ -87,10 +87,21 @@ pub struct SandboxProbe {
     pub available: bool,
     /// Why not, in a sentence; null when it is available.
     pub reason: Option<String>,
+    /// Windows: folders the sandbox needs and can't reach, which only an
+    /// administrator can open to it ([`command_sandbox_grant_toolchains`]):
+    /// toolchain folders on `PATH` whose installer left AppContainers out
+    /// (Node's does), and the folders above the user's profile, whose
+    /// attributes Node reads for every path (`C:\`, `C:\Users`). Empty
+    /// elsewhere.
+    pub blocked: Vec<String>,
 }
 
 /// The app's first argument when it is started as the sandbox's helper.
 pub const HELPER_FLAG: &str = "--haruspex-command-sandbox";
+
+/// The app's first argument when it is started, as an administrator, to let
+/// the sandbox read toolchain folders (the rest of its arguments).
+pub const GRANT_FLAG: &str = "--haruspex-grant-toolchains";
 
 // ── The environment ─────────────────────────────────────────────────────
 
@@ -558,6 +569,37 @@ pub fn run_helper_if_asked() {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(HELPER_FLAG)) {
         helper_entry();
     }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(GRANT_FLAG)) {
+        grant_entry();
+    }
+}
+
+/// The elevated run [`command_sandbox_grant_toolchains`] starts. For the
+/// toolchain capability: read on each folder named inside Program Files,
+/// and its own attributes on a drive's root or the profiles folder. Any
+/// other folder is refused. Exits 0, 1 when a grant failed, or 2 when a
+/// folder was refused (and nothing was granted).
+#[cfg(windows)]
+fn grant_entry() -> ! {
+    use crate::python_container::{grant_sandbox_read, grant_sandbox_see};
+    let folders: Vec<PathBuf> = std::env::args_os().skip(2).map(PathBuf::from).collect();
+    let get = |name: &str| std::env::var_os(name);
+    let fits = |f: &PathBuf| f.is_dir() && (grantable(f, get) || see_grantable(f, get));
+    if folders.is_empty() || !folders.iter().all(fits) {
+        std::process::exit(2);
+    }
+    let failed = folders
+        .iter()
+        .filter(|f| {
+            if grantable(f, get) {
+                grant_sandbox_read(f).is_err()
+            } else {
+                grant_sandbox_see(f).is_err()
+            }
+        })
+        .count();
+    std::process::exit(if failed == 0 { 0 } else { 1 });
 }
 
 /// The helper's work, for the arguments after [`HELPER_FLAG`].
@@ -1238,6 +1280,269 @@ fn windows_toolchains(get: impl Fn(&str) -> Option<OsString>, hidden: &[PathBuf]
     out
 }
 
+/// The toolchain folders `PATH` reaches under Program Files: one folder
+/// below it each (`Git\cmd` is `Git`), `WindowsApps` left out. Program
+/// Files lets every AppContainer read what it holds, so these get no grant;
+/// but an installer may have replaced a folder's permissions, and then only
+/// an administrator can add one ([`GRANT_FLAG`]).
+#[cfg(any(windows, test))]
+fn program_files_toolchains(get: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let bases: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .iter()
+        .filter_map(|n| get(n).filter(|v| !v.is_empty()).map(PathBuf::from))
+        .collect();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let path_list = get("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path_list) {
+        let Some(base) = bases
+            .iter()
+            .find(|b| lower(&dir).starts_with(lower(b)) && lower(&dir) != lower(b))
+        else {
+            continue;
+        };
+        if dir
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+        {
+            continue;
+        }
+        let mut root = dir.clone();
+        while root
+            .file_name()
+            .is_some_and(|n| PATH_LEAVES.contains(&n.to_string_lossy().to_lowercase().as_str()))
+            && root
+                .parent()
+                .is_some_and(|p| lower(p) != lower(base) && lower(p).starts_with(lower(base)))
+        {
+            root = root.parent().map(Path::to_path_buf).unwrap_or(root);
+        }
+        if !out.iter().any(|o| lower(o) == lower(&root)) {
+            out.push(root);
+        }
+    }
+    out
+}
+
+/// Whether the elevated grant may touch `folder`: a plain absolute path
+/// strictly inside Program Files, so nothing else on the computer is opened
+/// to AppContainers whatever it is asked.
+#[cfg(any(windows, test))]
+fn grantable(folder: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
+    use std::path::Component;
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    if !folder.is_absolute()
+        || folder
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return false;
+    }
+    ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]
+        .iter()
+        .filter_map(|n| get(n).filter(|v| !v.is_empty()).map(PathBuf::from))
+        .any(|base| lower(folder).starts_with(lower(&base)) && lower(folder) != lower(&base))
+}
+
+/// Whether the elevated grant may let the sandbox see `folder`'s own
+/// attributes: a drive's root, or the folder that holds the profiles
+/// (`%PUBLIC%`'s or `%USERPROFILE%`'s parent).
+#[cfg(any(windows, test))]
+fn see_grantable(folder: &Path, get: impl Fn(&str) -> Option<OsString>) -> bool {
+    use std::path::Component;
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    if !folder.is_absolute()
+        || folder
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::CurDir))
+    {
+        return false;
+    }
+    folder.parent().is_none()
+        || ["PUBLIC", "USERPROFILE"]
+            .iter()
+            .filter_map(|n| get(n).filter(|v| !v.is_empty()).map(PathBuf::from))
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
+            .any(|profiles| lower(&profiles) == lower(folder))
+}
+
+/// The folders above `cwd`, nearest first.
+#[cfg(any(windows, test))]
+fn folders_above(cwd: &Path) -> Vec<PathBuf> {
+    cwd.ancestors().skip(1).map(Path::to_path_buf).collect()
+}
+
+/// Let the sandbox see the folders above `cwd` that the user may open to
+/// it (their own), so Node's `realpath`, which reads each one's attributes,
+/// works. The rest (a drive's root, `C:\Users`) are [`blocked_folders`],
+/// for an administrator. Each folder is looked at once per run of the app.
+#[cfg(windows)]
+fn see_folders_above(cwd: &Path) {
+    use crate::python_container::{grant_sandbox_see, sandbox_sees};
+    static DONE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    for folder in folders_above(cwd) {
+        let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+        if done.contains(&folder) {
+            continue;
+        }
+        if !sandbox_sees(&folder) {
+            let _ = grant_sandbox_see(&folder);
+        }
+        done.push(folder);
+    }
+}
+
+/// What Visual Studio's `vcvarsall.bat` set, from `set`'s output after it:
+/// each variable it added or changed, and for `PATH` only the folders it
+/// put in front. A sandboxed command gets these, since rustc and other
+/// builds find MSVC through the Visual Studio installer's records in
+/// ProgramData, which no AppContainer may read; in a developer prompt's
+/// environment they look no further.
+#[cfg(any(windows, test))]
+fn msvc_vars(before: &[(OsString, OsString)], set_output: &str) -> Vec<(OsString, OsString)> {
+    let old = |name: &str| {
+        before
+            .iter()
+            .find(|(k, _)| k.to_str().is_some_and(|k| k.eq_ignore_ascii_case(name)))
+            .map(|(_, v)| v.to_string_lossy().into_owned())
+    };
+    let mut out = Vec::new();
+    for line in set_output.lines() {
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        if name.is_empty() || name.starts_with(' ') {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("PATH") {
+            let had: Vec<String> = old("PATH")
+                .unwrap_or_default()
+                .split(';')
+                .map(|p| p.trim_end_matches('\\').to_lowercase())
+                .collect();
+            let added: Vec<&str> = value
+                .split(';')
+                .filter(|p| !p.is_empty())
+                .filter(|p| !had.contains(&p.trim_end_matches('\\').to_lowercase()))
+                .collect();
+            if !added.is_empty() {
+                out.push(("PATH".into(), added.join(";").into()));
+            }
+        } else if old(name).as_deref() != Some(value) {
+            out.push((name.into(), value.into()));
+        }
+    }
+    out
+}
+
+/// The MSVC developer environment for sandboxed commands ([`msvc_vars`]),
+/// found once per run of the app: empty without Visual Studio's C++ tools.
+#[cfg(windows)]
+fn msvc_env() -> &'static [(OsString, OsString)] {
+    static ENV: std::sync::OnceLock<Vec<(OsString, OsString)>> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| find_msvc_env().unwrap_or_default())
+}
+
+#[cfg(windows)]
+fn find_msvc_env() -> Option<Vec<(OsString, OsString)>> {
+    use std::os::windows::process::CommandExt;
+    let x86 = std::env::var_os("ProgramFiles(x86)")?;
+    let vswhere = Path::new(&x86).join(r"Microsoft Visual Studio\Installer\vswhere.exe");
+    if !vswhere.is_file() {
+        return None;
+    }
+    let mut c = std::process::Command::new(&vswhere);
+    c.args([
+        "-products",
+        "*",
+        "-sort",
+        "-utf8",
+        "-property",
+        "installationPath",
+    ]);
+    crate::shell::platform::apply_no_window(&mut c);
+    let out = c.output().ok()?;
+    let has_tools = |install: &Path| {
+        std::fs::read_dir(install.join(r"VC\Tools\MSVC")).is_ok_and(|mut d| d.next().is_some())
+    };
+    let bat = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .filter(|install| has_tools(install))
+        .map(|install| install.join(r"VC\Auxiliary\Build\vcvarsall.bat"))
+        .find(|bat| bat.is_file())?;
+    let arch = match std::env::var("PROCESSOR_ARCHITECTURE").as_deref() {
+        Ok("ARM64") => "arm64",
+        Ok("x86") => "x86",
+        _ => "x64",
+    };
+    let mut c = std::process::Command::new("cmd.exe");
+    c.raw_arg(format!(
+        "/d /s /c \"\"{}\" {arch} >nul 2>&1 && set\"",
+        bat.display()
+    ));
+    crate::shell::platform::apply_no_window(&mut c);
+    let out = c.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let before: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let vars = msvc_vars(&before, &String::from_utf8_lossy(&out.stdout));
+    vars.iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("VCINSTALLDIR"))
+        .then_some(vars)
+}
+
+/// What the sandbox needs that only an administrator can open to it:
+/// toolchain folders on `PATH` (with MSVC's) it can't read, and the folders
+/// above the user's profile whose attributes it can't see (the profile's
+/// own, the user can give it, and this does).
+#[cfg(windows)]
+fn blocked_folders() -> Vec<String> {
+    use crate::python_container::sandbox_sees;
+    let mut out = blocked_toolchains();
+    if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        see_folders_above(&profile.join("x"));
+        out.extend(
+            folders_above(&profile)
+                .into_iter()
+                .filter(|f| !sandbox_sees(f))
+                .map(|f| f.display().to_string()),
+        );
+    }
+    out
+}
+
+/// Toolchain folders on `PATH` (with MSVC's) that the sandbox can't read.
+#[cfg(windows)]
+fn blocked_toolchains() -> Vec<String> {
+    let msvc_path = msvc_env()
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+        .map(|(_, v)| v.clone());
+    let get = |name: &str| {
+        let value = std::env::var_os(name);
+        match (&msvc_path, name.eq_ignore_ascii_case("PATH")) {
+            (Some(msvc), true) => {
+                let mut joined = msvc.clone();
+                if let Some(value) = value {
+                    joined.push(";");
+                    joined.push(value);
+                }
+                Some(joined)
+            }
+            _ => value,
+        }
+    };
+    program_files_toolchains(get)
+        .into_iter()
+        .filter(|d| d.is_dir() && !crate::python_container::sandbox_reads(d))
+        .map(|d| d.display().to_string())
+        .collect()
+}
+
 /// A git worktree's own git folder (`.git` is a file naming it) and the
 /// repository's common folder it points at: the parts a commit writes
 /// (objects, refs and their logs), and the rest of it to read. Hooks and
@@ -1464,6 +1769,7 @@ fn wrap(
     let hidden = WINDOWS_HIDDEN.get().cloned().unwrap_or_default();
     let tools = windows_toolchains(get, &hidden);
     let (git_write, git_read) = worktree_git(&cwd);
+    see_folders_above(&cwd);
     let mut shared_readable = tools.read;
     let scripts = powershell_scripts();
     let _ = std::fs::create_dir_all(&scripts);
@@ -1486,6 +1792,20 @@ fn wrap(
     for (name, value) in tools.env {
         env.retain(|(k, _)| !k.eq_ignore_ascii_case(&name));
         env.push((name, value));
+    }
+    for (name, value) in msvc_env() {
+        if !name.eq_ignore_ascii_case("PATH") {
+            env.retain(|(k, _)| !k.eq_ignore_ascii_case(name));
+            env.push((name.clone(), value.clone()));
+        } else if let Some((_, path)) = env.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+        {
+            let mut joined = value.clone();
+            joined.push(";");
+            joined.push(&*path);
+            *path = joined;
+        } else {
+            env.push(("PATH".into(), value.clone()));
+        }
     }
     helper_command(Kind::Command, &launch, env).map_err(|e| format!("Network sandbox: {e}"))
 }
@@ -1603,6 +1923,7 @@ async fn probe_now() -> SandboxProbe {
     let fail = |reason: String| SandboxProbe {
         available: false,
         reason: Some(reason),
+        blocked: Vec::new(),
     };
     match run_probe("true").await {
         Ok((Some(0), _, _)) => {}
@@ -1616,6 +1937,7 @@ async fn probe_now() -> SandboxProbe {
     SandboxProbe {
         available: true,
         reason: None,
+        blocked: Vec::new(),
     }
 }
 
@@ -1641,7 +1963,10 @@ async fn probe_now() -> SandboxProbe {
     let fail = |reason: String| SandboxProbe {
         available: false,
         reason: Some(reason),
+        blocked: Vec::new(),
     };
+    // Find MSVC now, off the async threads; a command would wait for it.
+    let _ = tokio::task::spawn_blocking(msvc_env).await;
     let dir = std::env::temp_dir().join("haruspex-sandbox-probe");
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return fail(format!(
@@ -1692,6 +2017,7 @@ async fn probe_now() -> SandboxProbe {
     SandboxProbe {
         available: true,
         reason: None,
+        blocked: Vec::new(),
     }
 }
 
@@ -1700,6 +2026,7 @@ async fn probe_now() -> SandboxProbe {
     SandboxProbe {
         available: false,
         reason: Some("The network sandbox needs Linux, macOS or Windows.".to_string()),
+        blocked: Vec::new(),
     }
 }
 
@@ -1707,12 +2034,151 @@ async fn probe_now() -> SandboxProbe {
 /// the app: two sandboxed runs, `true` and a look at the network.
 pub async fn command_sandbox_probe() -> SandboxProbe {
     static PROBE: tokio::sync::OnceCell<SandboxProbe> = tokio::sync::OnceCell::const_new();
-    PROBE.get_or_init(probe_now).await.clone()
+    let probe = PROBE.get_or_init(probe_now).await.clone();
+    // Looked at each time: a grant changes it.
+    #[cfg(windows)]
+    let probe = SandboxProbe {
+        blocked: tokio::task::spawn_blocking(blocked_folders)
+            .await
+            .unwrap_or_default(),
+        ..probe
+    };
+    probe
+}
+
+/// Let the sandbox read the toolchain folders it can't ([`SandboxProbe::blocked`]):
+/// the app starts itself as an administrator ([`GRANT_FLAG`]), which Windows
+/// asks the person about. The probe after it, or why nothing changed.
+pub async fn command_sandbox_grant_toolchains() -> Result<SandboxProbe, String> {
+    #[cfg(windows)]
+    {
+        let blocked = tokio::task::spawn_blocking(blocked_folders)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !blocked.is_empty() {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut args = vec![OsString::from(GRANT_FLAG)];
+            args.extend(blocked.iter().map(OsString::from));
+            let code = tokio::task::spawn_blocking(move || {
+                crate::python_container::run_elevated(&exe, &args)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            match code {
+                None => {
+                    return Err("Nothing changed: the administrator prompt was declined.".into())
+                }
+                Some(0) => {}
+                Some(2) => {
+                    return Err("Nothing changed: a folder wasn't under Program Files.".into())
+                }
+                Some(c) => {
+                    return Err(format!(
+                        "Windows couldn't change a folder's permissions (exit {c})."
+                    ))
+                }
+            }
+        }
+    }
+    Ok(command_sandbox_probe().await)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn getter(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
+        |name: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| OsString::from(*v))
+        }
+    }
+
+    #[test]
+    fn program_files_toolchains_are_each_folder_below_program_files() {
+        let get = getter(&[
+            ("ProgramFiles", "/pf"),
+            ("ProgramFiles(x86)", "/pf86"),
+            (
+                "PATH",
+                "/pf/nodejs:/pf/Git/cmd:/pf/Git/usr/bin:/win/system32:/pf/WindowsApps/x:/pf:/pf/bin:/pf86/VS/BuildTools/VC/Tools/bin:/home/t/.cargo/bin",
+            ),
+        ]);
+        assert_eq!(
+            program_files_toolchains(get),
+            [
+                PathBuf::from("/pf/nodejs"),
+                PathBuf::from("/pf/Git"),
+                PathBuf::from("/pf/bin"),
+                PathBuf::from("/pf86/VS/BuildTools/VC/Tools"),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_elevated_grant_takes_only_folders_inside_program_files() {
+        let get = getter(&[("ProgramFiles", "/pf"), ("ProgramW6432", "/pf")]);
+        assert!(grantable(Path::new("/pf/nodejs"), &get));
+        assert!(grantable(Path::new("/PF/NodeJS"), &get));
+        assert!(!grantable(Path::new("/pf"), &get));
+        assert!(!grantable(Path::new("/pf/../Users/t"), &get));
+        assert!(!grantable(Path::new("pf/nodejs"), &get));
+        assert!(!grantable(Path::new("/pfx/nodejs"), &get));
+        assert!(!grantable(Path::new("/Users/t/.ssh"), &get));
+    }
+
+    #[test]
+    fn the_elevated_grant_shows_only_a_root_or_the_profiles_folder() {
+        let get = getter(&[("PUBLIC", "/Users/Public"), ("USERPROFILE", "/Users/tim")]);
+        assert!(see_grantable(Path::new("/"), &get));
+        assert!(see_grantable(Path::new("/Users"), &get));
+        assert!(see_grantable(Path::new("/users"), &get));
+        assert!(!see_grantable(Path::new("/Users/tim"), &get));
+        assert!(!see_grantable(Path::new("/Users/../etc"), &get));
+        assert!(!see_grantable(Path::new("Users"), &get));
+        assert!(!see_grantable(Path::new("/etc"), &get));
+    }
+
+    #[test]
+    fn the_folders_above_a_project_are_nearest_first() {
+        assert_eq!(
+            folders_above(Path::new("/Users/tim/code/app")),
+            [
+                PathBuf::from("/Users/tim/code"),
+                PathBuf::from("/Users/tim"),
+                PathBuf::from("/Users"),
+                PathBuf::from("/"),
+            ]
+        );
+    }
+
+    #[test]
+    fn msvc_vars_are_what_vcvarsall_added_or_changed() {
+        let before = os(&[
+            ("Path", "C:\\Windows;C:\\Program Files\\nodejs\\"),
+            ("ProgramFiles", "C:\\Program Files"),
+            ("LIB", "old"),
+        ]);
+        let set =
+            "Path=C:\\VS\\bin\\Hostx64\\x64;C:\\Kits\\bin;C:\\windows;C:\\Program Files\\nodejs\n\
+ProgramFiles=C:\\Program Files\n\
+LIB=C:\\VS\\lib\\x64;C:\\Kits\\ucrt\\x64\n\
+INCLUDE=C:\\VS\\include\n\
+VCINSTALLDIR=C:\\VS\\VC\\\n\
+=C:=C:\\\n\
+not a variable\n";
+        assert_eq!(
+            msvc_vars(&before, set),
+            os(&[
+                ("PATH", "C:\\VS\\bin\\Hostx64\\x64;C:\\Kits\\bin"),
+                ("LIB", "C:\\VS\\lib\\x64;C:\\Kits\\ucrt\\x64"),
+                ("INCLUDE", "C:\\VS\\include"),
+                ("VCINSTALLDIR", "C:\\VS\\VC\\"),
+            ])
+        );
+    }
 
     fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         pairs
@@ -3378,6 +3844,124 @@ function attempt($name, [scriptblock]$act) {
 function reading($p) { { Get-Content -LiteralPath $p -ErrorAction Stop }.GetNewClosure() }
 function writing($p) { { Set-Content -LiteralPath $p -Value x -ErrorAction Stop }.GetNewClosure() }
 ";
+
+    #[test]
+    fn the_sandbox_reads_program_files_and_what_it_is_granted() {
+        use crate::python_container::{
+            grant_sandbox_read, grant_sandbox_see, sandbox_reads, sandbox_sees,
+        };
+        if !enabled() {
+            return;
+        }
+        let pf = PathBuf::from(std::env::var_os("ProgramFiles").unwrap());
+        assert!(sandbox_reads(&pf));
+        let dir = tempfile::tempdir().unwrap();
+        let read = dir.path().join("read");
+        let seen = dir.path().join("seen");
+        std::fs::create_dir_all(seen.join("inside")).unwrap();
+        std::fs::create_dir_all(&read).unwrap();
+        assert!(!sandbox_reads(&read) && !sandbox_sees(&seen));
+        grant_sandbox_read(&read).unwrap();
+        assert!(sandbox_reads(&read));
+        // Its own attributes only: not what's in it.
+        grant_sandbox_see(&seen).unwrap();
+        assert!(sandbox_sees(&seen));
+        assert!(!sandbox_reads(&seen));
+        assert!(!sandbox_sees(&seen.join("inside")));
+        // A folder that inherits nothing still inherits nothing after it.
+        let locked = dir.path().join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&locked)
+            .args(["/inheritance:d"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(crate::python_container::dacl_protected(&locked));
+        grant_sandbox_read(&locked).unwrap();
+        assert!(sandbox_reads(&locked));
+        assert!(crate::python_container::dacl_protected(&locked));
+    }
+
+    /// Every folder above a command's own that the user owns is opened to
+    /// the sandbox's `lstat`, so Node's `realpath` gets as far as the
+    /// folders only an administrator can open.
+    #[tokio::test]
+    async fn a_command_sees_the_folders_above_it_that_are_the_users() {
+        if !enabled() {
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let home = CommandHome::new();
+        let proj = home.path("proj");
+        let (code, _, stderr) = home.run("Write-Output ok").await;
+        assert_eq!(code, Some(0), "{stderr}");
+        let profile = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        for folder in folders_above(&proj)
+            .into_iter()
+            .filter(|f| f.starts_with(&profile))
+        {
+            assert!(
+                crate::python_container::sandbox_sees(&folder),
+                "{}",
+                folder.display()
+            );
+        }
+    }
+
+    /// A real build, with the computer's own cargo and MSVC: the sandbox
+    /// finds the linker through the developer environment it passes in.
+    #[tokio::test]
+    async fn a_command_builds_rust_with_msvc() {
+        if !enabled() || msvc_env().is_empty() {
+            eprintln!("skipped: no MSVC C++ tools here");
+            return;
+        }
+        let _one = ONE_AT_A_TIME.lock().await;
+        let exe = std::env::var_os("HARUSPEX_APP_EXE").expect("HARUSPEX_APP_EXE");
+        let _ = WINDOWS_HELPER.set(PathBuf::from(exe));
+        let dir = tempfile::tempdir().unwrap();
+        let proj = crate::file_util::strip_verbatim(&std::fs::canonicalize(dir.path()).unwrap());
+        // A repository of its own, so git doesn't look above it.
+        std::fs::create_dir_all(proj.join(".git")).unwrap();
+        std::fs::write(
+            proj.join("Cargo.toml"),
+            "[package]\nname = \"built\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(proj.join("src")).unwrap();
+        std::fs::write(
+            proj.join("src/main.rs"),
+            "fn main() { println!(\"it runs\"); }\n",
+        )
+        .unwrap();
+        let script = format!("{POWERSHELL_LOCATION}\ncargo run --offline -q");
+        let mut cmd = tokio::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &script,
+        ]);
+        let mut cmd = sandboxed(cmd, &proj.to_string_lossy(), CommandSandbox::NoNetwork).unwrap();
+        cmd.current_dir(&proj).stdin(std::process::Stdio::null());
+        let out = tokio::time::timeout(std::time::Duration::from_secs(300), cmd.output())
+            .await
+            .expect("the build finished")
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "stderr: {stderr}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "it runs",
+            "stderr: {stderr}"
+        );
+    }
 
     #[tokio::test]
     async fn a_command_keeps_to_its_folder_and_toolchains() {
