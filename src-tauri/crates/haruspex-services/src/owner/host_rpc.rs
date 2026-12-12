@@ -541,7 +541,9 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     // Settings → Image and Music generation's test buttons, and ComfyUI
     // model installs.
     ("image_test_generation", HostRpcAccess::Drive),
+    ("image_test_stop", HostRpcAccess::Drive),
     ("music_test_generation", HostRpcAccess::Drive),
+    ("music_test_stop", HostRpcAccess::Drive),
     ("comfy_json", HostRpcAccess::Drive),
     ("comfy_model_catalogue", HostRpcAccess::Read),
     ("comfy_can_install_directly", HostRpcAccess::Drive),
@@ -728,6 +730,14 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
                     .await?,
             )
         }
+        "image_test_stop" => {
+            let a: CallId = parse(args)?;
+            let key = crate::host_tools::media::test_runs::image_key(&a.id);
+            to_json(crate::host_tools::media::test_runs::stop(&key))
+        }
+        "music_test_stop" => to_json(crate::host_tools::media::test_runs::stop(
+            crate::host_tools::media::test_runs::MUSIC,
+        )),
         "music_test_generation" => {
             to_json(crate::host_tools::media::music::test_clip(&e.media_host(), db).await?)
         }

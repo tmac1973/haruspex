@@ -158,6 +158,12 @@
 	async function testGeneration() {
 		if (generating) {
 			controller?.abort();
+			// In a browser the test runs on the computer Haruspex runs on.
+			if (!isTauriRuntime()) {
+				void callRpc('music_test_stop').catch((e: unknown) => {
+					testError = errMessage(e);
+				});
+			}
 			return;
 		}
 		generating = true;
@@ -198,7 +204,8 @@
 			);
 			testSrc = result.url;
 		} catch (e) {
-			testError = errMessage(e);
+			// Stopped: nothing went wrong.
+			if (!controller?.signal.aborted) testError = errMessage(e);
 		} finally {
 			clearInterval(tick);
 			generating = false;

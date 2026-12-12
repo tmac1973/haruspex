@@ -825,10 +825,11 @@ pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String
         }),
         DEFAULT_SECONDS,
     )?;
-    let cancel = CancellationToken::new();
+    let run = super::test_runs::TestRun::start(super::test_runs::MUSIC);
+    let cancel = run.token();
     if kind == super::music_ace::ACE_SERVER {
         let ace = super::music_ace::AceServer::from_settings(db);
-        let made = super::music_ace::make_song(&ace, &args, random_seed(), &cancel, POLL).await?;
+        let made = super::music_ace::make_song(&ace, &args, random_seed(), cancel, POLL).await?;
         let dir = host.audio_dir()?;
         let mime = args.format.mime();
         let stored =
@@ -842,7 +843,7 @@ pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String
         api_key: api_key(db, &key_id).await.unwrap_or_default(),
     };
     let chosen = text_setting(db, "musicToolchestModelId");
-    let (job, _model) = make_song(&server, &chosen, &args, random_seed(), &cancel, POLL).await?;
+    let (job, _model) = make_song(&server, &chosen, &args, random_seed(), cancel, POLL).await?;
     let dir = host.audio_dir()?;
     let stored = keep_song(db, &dir, &server, &job, &args, (None, None)).await?;
     Ok(stored.hash)
