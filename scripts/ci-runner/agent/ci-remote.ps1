@@ -72,7 +72,17 @@ switch ($Action) {
         Write-Output "started $Suite"
     }
     'wait' {
-        while (-not (Test-Path $Log)) { Start-Sleep 1 }
+        # The in-session task writes the log first thing. With nobody signed
+        # in to the desktop it never runs, and this used to wait for ever.
+        $since = Get-Date
+        while (-not (Test-Path $Log)) {
+            if (((Get-Date) - $since).TotalSeconds -gt 120) {
+                Remove-Item -Force -ErrorAction SilentlyContinue $Lock, (Join-Path $Ci 'request')
+                [Console]::Error.WriteLine('The in-session task never started. Is someone signed in to the desktop?')
+                exit 1
+            }
+            Start-Sleep 1
+        }
         $stream = [IO.File]::Open($Log, 'Open', 'Read', 'ReadWrite')
         $reader = New-Object IO.StreamReader($stream)
         while ($true) {

@@ -3318,15 +3318,17 @@ time.sleep(60)\n",
         }
 
         /// Run `script` in PowerShell in the sandbox, in `proj`: its exit
-        /// code, stdout lines and stderr.
+        /// code, stdout lines and stderr. It starts as `run_command`'s
+        /// scripts do, by taking `proj` as its location.
         async fn run(&self, script: &str) -> (Option<i32>, Vec<String>, String) {
+            let script = format!("{}\n{script}", crate::command_run::POWERSHELL_LOCATION);
             let mut cmd = tokio::process::Command::new("powershell.exe");
             cmd.args([
                 "-NoLogo",
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                script,
+                &script,
             ])
             .env("CARGO_HOME", self.path("cargo"))
             .env("RUSTUP_HOME", self.path("rustup"))
@@ -3377,6 +3379,7 @@ attempt 'read rustup' (reading '{rustup}\\settings.toml')
 attempt 'write rustup' (writing '{rustup}\\settings.toml')
 attempt 'read a document' (reading '{docs}')
 \"token: $env:GITHUB_TOKEN\"
+\"a program runs in: $(cmd.exe /c cd)\"
 ",
             cargo = home.path("cargo").display(),
             rustup = home.path("rustup").display(),
@@ -3396,6 +3399,7 @@ attempt 'read a document' (reading '{docs}')
                 "write rustup: refused",
                 "read a document: refused",
                 "token:",
+                &format!("a program runs in: {}", home.path("proj").display()),
             ],
             "stderr: {stderr}"
         );

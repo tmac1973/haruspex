@@ -18,10 +18,11 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{
-    AclSizeInformation, DeriveCapabilitySidsFromName, EqualSid, FreeSid, GetAce, GetAclInformation,
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, CONTAINER_INHERIT_ACE,
-    DACL_SECURITY_INFORMATION, NO_INHERITANCE, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+    AclSizeInformation, AddAce, DeriveCapabilitySidsFromName, EqualSid, FreeSid, GetAce,
+    GetAclInformation, InitializeAcl, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, NO_INHERITANCE, OBJECT_INHERIT_ACE,
+    PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES,
+    SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
@@ -53,8 +54,6 @@ use super::{Kind, Launch, Net, TOOLCHAIN_CAPABILITY};
 const MODIFY: u32 = 0x0013_01bf;
 /// "Read and execute".
 const READ_EXECUTE: u32 = 0x0012_00a9;
-/// Everything a file allows (`FILE_ALL_ACCESS`), for a denial.
-const ALL_ACCESS: u32 = 0x001f_01ff;
 /// An allow entry's ACE type, and a deny entry's.
 const ALLOW_ACE: u8 = 0;
 const DENY_ACE: u8 = 1;
@@ -280,10 +279,115 @@ fn set_access(path: &Path, sid: &Sid, access: u32) -> Result<(), String> {
     set_entry(path, sid, access, GRANT_ACCESS)
 }
 
-/// Keep `sid` out of the file `path` altogether, whatever its folder grants.
-/// An explicit deny entry comes before the inherited allow.
-fn deny_access(path: &Path, sid: &Sid) -> Result<(), String> {
-    set_entry(path, sid, ALL_ACCESS, DENY_ACCESS)
+/// Keep `sids` out of the file `path`, whatever its folder grants them: its
+/// DACL stops inheriting, keeps every other entry (the inherited ones made
+/// its own) and drops every entry for them, so nothing allows them in.
+///
+/// Not a deny entry: an AppContainer's access check doesn't honour one for
+/// its package or a capability. On wintest, `credentials.toml` carried a
+/// deny for both and the container still read it through the allow it
+/// inherited from the granted cargo folder.
+fn shut_out(path: &Path, sids: &[&Sid]) -> Result<(), String> {
+    let wpath = wide(path);
+    let dacl = dacl_of(&wpath)?;
+    if dacl.acl.is_null() {
+        // No DACL lets everyone in: there is nothing to take them out of.
+        return Err(format!(
+            "{} has no permissions to keep it out of",
+            path.display()
+        ));
+    }
+    let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `dacl.acl` is a valid ACL; `info` is sized for the class asked.
+    let ok = unsafe {
+        GetAclInformation(
+            dacl.acl,
+            (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+            std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    };
+    if ok == 0 {
+        return Err(last_error("couldn't read its permissions"));
+    }
+    // Kept entries, denials first, each made the file's own.
+    let mut deny = Vec::new();
+    let mut rest = Vec::new();
+    for i in 0..info.AceCount {
+        let mut ace: *mut std::ffi::c_void = null_mut();
+        // SAFETY: `i` is below the ACL's count.
+        if unsafe { GetAce(dacl.acl, i, &mut ace) } == 0 {
+            return Err(last_error("couldn't read its permissions"));
+        }
+        // SAFETY: every ACE starts with its header and is `AceSize` long;
+        // only allow and deny ACEs (types 0 and 1, laid out alike) are read
+        // further, as ACCESS_ALLOWED_ACE.
+        let (ace_type, bytes, theirs) = unsafe {
+            let header = &*(ace as *const ACE_HEADER);
+            let bytes =
+                std::slice::from_raw_parts(ace as *const u8, header.AceSize as usize).to_vec();
+            let theirs = (header.AceType == ALLOW_ACE || header.AceType == DENY_ACE) && {
+                let entry = &*(ace as *const ACCESS_ALLOWED_ACE);
+                let entry_sid = (&entry.SidStart as *const u32).cast_mut().cast();
+                sids.iter().any(|sid| EqualSid(entry_sid, sid.ptr) != 0)
+            };
+            (header.AceType, bytes, theirs)
+        };
+        if theirs {
+            continue;
+        }
+        let mut own = bytes;
+        own[1] &= !INHERITED_ACE;
+        if ace_type == DENY_ACE {
+            deny.push(own);
+        } else {
+            rest.push(own);
+        }
+    }
+    let size = std::mem::size_of::<ACL>() + deny.iter().chain(&rest).map(Vec::len).sum::<usize>();
+    // u32s, for the ACL's alignment.
+    let mut buf = vec![0u32; size.div_ceil(4)];
+    let new_acl = buf.as_mut_ptr() as *mut ACL;
+    // SAFETY: `dacl.acl` is a valid ACL; `buf` holds `size` bytes, enough
+    // for the header and every kept entry.
+    unsafe {
+        let revision = u32::from((*dacl.acl).AclRevision);
+        if InitializeAcl(new_acl, size as u32, revision) == 0 {
+            return Err(last_error("couldn't build its permissions"));
+        }
+        for entry in deny.iter().chain(&rest) {
+            if AddAce(
+                new_acl,
+                revision,
+                u32::MAX,
+                entry.as_ptr().cast(),
+                entry.len() as u32,
+            ) == 0
+            {
+                return Err(last_error("couldn't build its permissions"));
+            }
+        }
+    }
+    // SAFETY: `wpath` is NUL-terminated; `new_acl` lives in `buf` until after.
+    let status = unsafe {
+        SetNamedSecurityInfoW(
+            wpath.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            new_acl,
+            null(),
+        )
+    };
+    if status != 0 {
+        return Err(format!(
+            "couldn't keep it out of {}: {}",
+            path.display(),
+            std::io::Error::from_raw_os_error(status as i32)
+        ));
+    }
+    Ok(())
 }
 
 fn set_entry(path: &Path, sid: &Sid, access: u32, mode: ACCESS_MODE) -> Result<(), String> {
@@ -882,8 +986,7 @@ fn grant_toolchains(launch: &Launch, cap: &Sid) {
 /// These do have to hold, so a failure stops the run.
 fn deny_files(launch: &Launch, sid: &Sid, cap: &Sid) -> Result<(), String> {
     for file in launch.denied.iter().filter(|f| f.is_file()) {
-        deny_access(file, cap)?;
-        deny_access(file, sid)?;
+        shut_out(file, &[sid, cap])?;
     }
     Ok(())
 }
