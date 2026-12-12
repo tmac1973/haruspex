@@ -11,8 +11,9 @@
 	import { openInBrowser } from '#lib/utils/openInBrowser.ts';
 	import { untrack } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
+	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-	import { getSettings } from '#lib/stores/settings.ts';
+	import { getSettings, mcpServersSaved } from '#lib/stores/settings.ts';
 	import type { SetupStep } from '#lib/ipc/gen/SetupStep.ts';
 	import type { McpServerConfig } from '#lib/ipc/gen/McpServerConfig.ts';
 	import {
@@ -130,12 +131,18 @@
 		running = true;
 		commandOutput = '';
 		try {
-			commandOutput = await invoke<string>('mcp_run_setup_command', {
-				config,
-				args,
-				// A setup command is usually a sign-in that talks to the service.
-				proxy: getSettings().proxy
-			});
+			commandOutput = isTauriRuntime()
+				? await invoke<string>('mcp_run_setup_command', {
+						config,
+						args,
+						// A setup command is usually a sign-in that talks to the service.
+						proxy: getSettings().proxy
+					})
+				: // A browser names the step; the host runs the catalog's command
+					// for the server Settings holds, with the stored proxy.
+					await mcpServersSaved().then(() =>
+						callRpc<string>('mcp_run_setup_command', { serverId: config.id, step: index })
+					);
 			commandsRun = [...commandsRun, index];
 		} catch (e) {
 			error = errMessage(e);

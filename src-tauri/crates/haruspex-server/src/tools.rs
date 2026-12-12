@@ -109,7 +109,7 @@ pub fn wire(host: &ServerHost) {
     // The running MCP servers' tools, and the catalog's default tools read
     // from Settings → MCP servers.
     let servers_root = s.folders.data.join("mcp").join("servers");
-    let mcp = haruspex_services::mcp::core_bridge::SupervisorMcpBridge::new(s.mcp.clone());
+    let mcp = s.mcp_bridge.clone();
     mcp.set_defaults_source(s.db.clone(), servers_root.clone());
     s.core.tools.set_mcp_bridge(mcp.clone());
     s.core.tools.set_shell_pty_executor(Arc::new(s.shell_pty()));

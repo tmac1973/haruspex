@@ -7,15 +7,18 @@
  * where that can't be written either, to Rust's memory until the app closes.
  * A stored setting carries only the secret's key; Rust reads the value back
  * when it needs it. See `src-tauri/src/secrets.rs`.
+ *
+ * A browser on Remote control saves and deletes them on the host the same
+ * way, and never reads one back.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 
 export type SecretStoreKind = 'keychain' | 'file' | 'none';
 
 /** Whether secrets can be kept out of the settings on this machine. */
 export async function secretStoreAvailable(): Promise<boolean> {
 	try {
-		return await invoke<boolean>('secret_available');
+		return await callRpc<boolean>('secret_available');
 	} catch {
 		return false;
 	}
@@ -24,21 +27,21 @@ export async function secretStoreAvailable(): Promise<boolean> {
 /** Where secrets go here: the keychain, the encrypted file, or nowhere. */
 export async function secretStoreKind(): Promise<SecretStoreKind> {
 	try {
-		return await invoke<SecretStoreKind>('secret_store_kind');
+		return await callRpc<SecretStoreKind>('secret_store_kind');
 	} catch {
 		return 'none';
 	}
 }
 
 export async function setSecret(key: string, value: string): Promise<void> {
-	await invoke('secret_set', { key, value });
+	await callRpc('secret_set', { key, value });
 }
 
 /** Delete a secret. A failure is logged, never thrown: the setting that
  *  referred to it is going regardless. */
 export async function deleteSecret(key: string): Promise<void> {
 	try {
-		await invoke('secret_delete', { key });
+		await callRpc('secret_delete', { key });
 	} catch (e) {
 		console.warn(`Could not delete the secret ${key}:`, e);
 	}

@@ -24,9 +24,10 @@ import type { InstallManifest } from '#lib/ipc/gen/InstallManifest.ts';
 import { registerMcpTools, setToolFailureHook, unregisterMcpServer } from '#lib/agent/tools/mcp.ts';
 import { mcpDefaultTools } from '#lib/agent/tools/_mcpNames.ts';
 import { adoptStoredApprovals, forgetServerApprovals } from '#lib/stores/mcpApproval.svelte.ts';
-import { getSettings, startableMcpServers } from '#lib/stores/settings.ts';
+import { getSettings, mcpServersSaved, startableMcpServers } from '#lib/stores/settings.ts';
 import { forgetMcpSecrets } from '#lib/stores/mcpSecrets.ts';
 import { errMessage } from '#lib/utils/error.ts';
+import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 import { sleep } from '#lib/utils/async.ts';
 
 /** Everything the UI knows about one server right now. */
@@ -154,7 +155,7 @@ export async function loadInstalledManifests(servers: McpServerConfig[]): Promis
 	const catalogServers = servers.filter((s) => s.source.kind === 'catalog');
 	if (catalogServers.length === 0) return;
 	try {
-		const found = await invoke<Record<string, InstallManifest>>('mcp_installed_manifests', {
+		const found = await callRpc<Record<string, InstallManifest>>('mcp_installed_manifests', {
 			servers: catalogServers
 		});
 		Object.assign(manifests, found);
@@ -225,7 +226,13 @@ export async function startMcpServer(
 			await adopt(config, catalogEntry);
 			return;
 		}
-		if (config.source.kind === 'remote') {
+		if (!isTauriRuntime()) {
+			// A browser names the server; the host starts what Settings holds,
+			// with its stored secrets and proxy, so a server just added is
+			// saved there first.
+			await mcpServersSaved();
+			await callRpc('mcp_start_server', { id: config.id });
+		} else if (config.source.kind === 'remote') {
 			// A remote server has no spawn configuration at all — no program, no
 			// arguments, no environment — so it takes its own path rather than
 			// threading an empty one through the stdio machinery. The proxy goes
@@ -248,8 +255,8 @@ export async function startMcpServer(
 		}
 
 		const [connection, tools] = await Promise.all([
-			invoke<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
-			invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
+			callRpc<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
+			callRpc<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
 		]);
 
 		if (config.source.kind === 'catalog' && !manifests[config.id]) {
@@ -333,7 +340,7 @@ async function isAlreadyRunning(serverId: string): Promise<boolean> {
 	for (;;) {
 		let status: SidecarStatus | null;
 		try {
-			status = await invoke<SidecarStatus | null>('mcp_server_status', { id: serverId });
+			status = await callRpc<SidecarStatus | null>('mcp_server_status', { id: serverId });
 		} catch {
 			return false;
 		}
@@ -354,8 +361,8 @@ async function isAlreadyRunning(serverId: string): Promise<boolean> {
  */
 async function adopt(config: McpServerConfig, catalogEntry: CatalogEntry | null): Promise<void> {
 	const [connection, tools] = await Promise.all([
-		invoke<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
-		invoke<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
+		callRpc<McpConnectionInfo | null>('mcp_connection_info', { id: config.id }),
+		callRpc<McpToolDescriptor[]>('mcp_list_tools', { id: config.id, label: config.label })
 	]);
 	if (config.source.kind === 'catalog' && !manifests[config.id]) {
 		await loadInstalledManifests([config]);
@@ -372,6 +379,40 @@ async function adopt(config: McpServerConfig, catalogEntry: CatalogEntry | null)
 }
 
 /**
+ * A browser's view of the servers the host already runs. The host starts
+ * them itself (its window, or the server's auto-start), so each one that is
+ * up is read back here as if this page had started it.
+ */
+export async function showRunningMcpServers(
+	servers: McpServerConfig[],
+	catalog: CatalogEntry[]
+): Promise<void> {
+	await Promise.all(
+		servers.map(async (config) => {
+			let status: SidecarStatus | null;
+			try {
+				status = await callRpc<SidecarStatus | null>('mcp_server_status', { id: config.id });
+			} catch {
+				return;
+			}
+			if (!status) return;
+			if (status.type !== 'Ready') {
+				patch(config.id, { status });
+				return;
+			}
+			configs[config.id] = config;
+			const entryId = catalogEntryId(config);
+			const entry = entryId ? (catalog.find((e) => e.id === entryId) ?? null) : null;
+			try {
+				await adopt(config, entry);
+			} catch (e) {
+				patch(config.id, { error: errMessage(e) });
+			}
+		})
+	);
+}
+
+/**
  * Ask whether a server's companion application is reachable, and record it.
  *
  * A server with no companion answers `unknown` and costs one round trip. Called
@@ -381,6 +422,8 @@ async function adopt(config: McpServerConfig, catalogEntry: CatalogEntry | null)
  */
 export async function probeCompanion(config: McpServerConfig): Promise<CompanionStatus> {
 	const entryId = config.source.kind === 'catalog' ? config.source.entryId : null;
+	// A companion app runs beside the window; a browser has none to probe.
+	if (!isTauriRuntime()) return { kind: 'unknown' };
 	try {
 		const companion = await invoke<CompanionStatus>('mcp_probe_companion', {
 			id: config.id,
@@ -400,7 +443,7 @@ export async function stopMcpServer(serverId: string): Promise<void> {
 	patch(serverId, { busy: true });
 	unregisterMcpServer(serverId);
 	try {
-		await invoke('mcp_stop_server', { id: serverId });
+		await callRpc('mcp_stop_server', { id: serverId });
 		patch(serverId, {
 			status: STOPPED,
 			connection: null,
@@ -433,7 +476,7 @@ export async function removeMcpServer(
 	// `configs`, and its secrets would otherwise be left behind.
 	const config = saved ?? configs[serverId];
 	try {
-		await invoke('mcp_uninstall_server', { serverId });
+		await callRpc('mcp_uninstall_server', { serverId });
 	} catch (e) {
 		patch(serverId, { error: errMessage(e) });
 		return;
@@ -454,7 +497,7 @@ export async function removeMcpServer(
 /** The tail of a server's stderr, for the inline diagnostic in an error row. */
 export async function mcpServerLogs(serverId: string): Promise<string[]> {
 	try {
-		return await invoke<string[]>('mcp_server_logs', { id: serverId });
+		return await callRpc<string[]>('mcp_server_logs', { id: serverId });
 	} catch {
 		return [];
 	}

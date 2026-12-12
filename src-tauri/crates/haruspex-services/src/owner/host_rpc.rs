@@ -30,11 +30,13 @@ use std::sync::Arc;
 
 use haruspex_core::models::DownloadProgress;
 
+use super::mcp_rpc;
 use super::staging;
 use crate::db::{Database, RestoreMode};
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
-use crate::mcp::McpSupervisor;
+use crate::mcp::core_bridge::SupervisorMcpBridge;
+use crate::mcp::{McpInstaller, McpSupervisor};
 use crate::models::ModelManager;
 use crate::proxy::WebHandles;
 use crate::server::LlamaServer;
@@ -55,6 +57,12 @@ pub trait HostRpcEnv: Send + Sync + 'static {
     fn whisper(&self) -> &WhisperServer;
     fn web(&self) -> &WebHandles;
     fn mcp(&self) -> &McpSupervisor;
+    /// Installs MCP servers, one at a time, with a cancel.
+    fn mcp_installer(&self) -> &McpInstaller;
+    /// Hands core a running MCP server's tools.
+    fn mcp_bridge(&self) -> Arc<SupervisorMcpBridge>;
+    /// Core's event bus, for progress a browser follows.
+    fn events(&self) -> haruspex_core::events::EventBus;
     fn chat_turns(&self) -> &Arc<haruspex_core::chat::ChatTurnService>;
     /// The background task registry, once it is set up.
     fn tasks(&self) -> Option<&BackgroundTasks>;
@@ -79,6 +87,11 @@ pub trait HostRpcEnv: Send + Sync + 'static {
 pub struct EnvHostRpc(pub Arc<dyn HostRpcEnv>);
 
 /// The folder files on their way to or from a browser wait in.
+/// Where MCP servers are installed: `<data>/mcp/servers`.
+fn mcp_root(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
+    Ok(mcp_rpc::servers_root_in(&env.data_dir()?))
+}
+
 fn staging_dir(env: &dyn HostRpcEnv) -> Result<PathBuf, String> {
     staging::dir_in(&env.cache_dir()?)
 }
@@ -254,6 +267,42 @@ struct McpLogs {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpInstall {
+    entry_id: String,
+    server_id: String,
+}
+
+#[derive(Deserialize)]
+struct McpServers {
+    servers: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct SecretKey {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct SecretValue {
+    key: String,
+    value: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpSetupStep {
+    server_id: String,
+    step: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct McpServerId {
+    server_id: String,
+}
+
+#[derive(Deserialize)]
 struct Lines {
     lines: Vec<String>,
 }
@@ -407,6 +456,29 @@ const COMMANDS: &[(&str, HostRpcAccess)] = &[
     ("notebook_backup_restore_upload", HostRpcAccess::Drive),
     ("get_diagnostics", HostRpcAccess::Read),
     ("mcp_server_logs", HostRpcAccess::Read),
+    // Settings → MCP servers (`mcp_rpc.rs`): servers are named by id, and
+    // what starts comes from Settings as stored.
+    ("mcp_catalog", HostRpcAccess::Read),
+    ("mcp_runtimes_available", HostRpcAccess::Read),
+    ("mcp_installed_manifests", HostRpcAccess::Read),
+    ("mcp_update_status", HostRpcAccess::Read),
+    ("mcp_server_status", HostRpcAccess::Read),
+    ("mcp_connection_info", HostRpcAccess::Read),
+    ("mcp_list_tools", HostRpcAccess::Read),
+    ("mcp_install_server", HostRpcAccess::Drive),
+    ("mcp_cancel_install", HostRpcAccess::Drive),
+    ("mcp_uninstall_server", HostRpcAccess::Drive),
+    ("mcp_start_server", HostRpcAccess::Drive),
+    ("mcp_stop_server", HostRpcAccess::Drive),
+    ("mcp_servers_save", HostRpcAccess::Drive),
+    ("mcp_run_setup_command", HostRpcAccess::Drive),
+    // The secret store, write-only: a browser saves or deletes a secret (a
+    // token it was given) and never reads one back. Keys stay in the
+    // namespaces the window may write (`secrets::webview_set`).
+    ("secret_available", HostRpcAccess::Read),
+    ("secret_store_kind", HostRpcAccess::Read),
+    ("secret_set", HostRpcAccess::Drive),
+    ("secret_delete", HostRpcAccess::Drive),
     ("feedback_redact", HostRpcAccess::Read),
     ("memory_model_present", HostRpcAccess::Read),
     ("memory_count", HostRpcAccess::Read),
@@ -786,6 +858,78 @@ async fn call(env: Arc<dyn HostRpcEnv>, cmd: &str, args: Value) -> Result<Value,
             let a: McpLogs = parse(args)?;
             to_json(e.mcp().logs(&a.id).await)
         }
+        "mcp_catalog" => to_json(crate::mcp::catalog::load()?.entries),
+        "mcp_runtimes_available" => to_json(crate::runtimes::runtimes_available_in(
+            e.resource_dir().as_deref(),
+        )),
+        "mcp_installed_manifests" => to_json(mcp_rpc::installed_manifests(db, &mcp_root(e)?)?),
+        "mcp_update_status" => to_json(mcp_rpc::update_status(db, &mcp_root(e)?)?),
+        "mcp_server_status" => {
+            let a: McpLogs = parse(args)?;
+            to_json(e.mcp().status(&a.id).await)
+        }
+        "mcp_connection_info" => {
+            let a: McpLogs = parse(args)?;
+            to_json(mcp_rpc::connection_info(e.mcp(), &a.id).await)
+        }
+        "mcp_list_tools" => {
+            let a: McpLogs = parse(args)?;
+            to_json(mcp_rpc::list_tools(db, e.mcp(), &e.mcp_bridge(), &a.id).await?)
+        }
+        "mcp_install_server" => {
+            let a: McpInstall = parse(args)?;
+            let install = mcp_rpc::install_env(
+                mcp_root(e)?,
+                crate::runtimes::NpmPlaces {
+                    resource_dir: e.resource_dir(),
+                    local_data_dir: e.local_data_dir().ok(),
+                },
+                e.events(),
+            );
+            mcp_rpc::install_server(e.mcp_installer(), &install, db, &a.entry_id, &a.server_id)
+                .await?;
+            Ok(Value::Null)
+        }
+        "mcp_cancel_install" => {
+            e.mcp_installer().cancel().await;
+            Ok(Value::Null)
+        }
+        "mcp_uninstall_server" => {
+            let a: McpServerId = parse(args)?;
+            mcp_rpc::uninstall_server(&mcp_root(e)?, &a.server_id).await?;
+            Ok(Value::Null)
+        }
+        "mcp_start_server" => {
+            let a: McpLogs = parse(args)?;
+            mcp_rpc::start_server(db, &mcp_root(e)?, e.mcp(), &a.id).await?;
+            Ok(Value::Null)
+        }
+        "secret_available" => to_json(crate::secrets::available().await),
+        "secret_store_kind" => to_json(crate::secrets::store_kind().await),
+        "secret_set" => {
+            let a: SecretValue = parse(args)?;
+            crate::secrets::webview_set(a.key, a.value).await?;
+            Ok(Value::Null)
+        }
+        "secret_delete" => {
+            let a: SecretKey = parse(args)?;
+            crate::secrets::webview_delete(a.key).await?;
+            Ok(Value::Null)
+        }
+        "mcp_run_setup_command" => {
+            let a: McpSetupStep = parse(args)?;
+            to_json(mcp_rpc::run_setup_step(db, &mcp_root(e)?, &a.server_id, a.step).await?)
+        }
+        "mcp_servers_save" => {
+            let a: McpServers = parse(args)?;
+            mcp_rpc::save_servers(db, a.servers)?;
+            Ok(Value::Null)
+        }
+        "mcp_stop_server" => {
+            let a: McpLogs = parse(args)?;
+            mcp_rpc::stop_server(e.mcp(), &e.mcp_bridge(), &a.id).await?;
+            Ok(Value::Null)
+        }
         // The browser's own lines, made fit for a public issue. Secrets kept
         // inline in its settings aren't taken from it: a browser has none.
         "feedback_redact" => {
@@ -996,6 +1140,19 @@ mod tests {
         let body = src.split("async fn call(").nth(1).unwrap();
         for (cmd, _) in COMMANDS {
             assert!(body.contains(&format!("\"{cmd}\" =>")), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_browser_can_write_secrets_but_never_read_one() {
+        let names: Vec<&str> = COMMANDS.iter().map(|(c, _)| *c).collect();
+        assert!(names.contains(&"secret_set"));
+        assert!(names.contains(&"secret_delete"));
+        assert!(!names.iter().any(|c| c.starts_with("secret_get")));
+        for (cmd, access) in COMMANDS {
+            if *cmd == "secret_set" || *cmd == "secret_delete" {
+                assert!(matches!(access, HostRpcAccess::Drive), "{cmd}");
+            }
         }
     }
 

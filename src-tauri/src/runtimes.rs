@@ -35,55 +35,9 @@
 //! someone else's install. For the same reason every spawned runtime gets a
 //! scrubbed environment rather than inheriting the user's shell.
 
-use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 pub use haruspex_services::runtimes::*;
-
-/// Which bundled runtimes actually resolved.
-///
-/// The settings UI shows this so a broken install is explained up front, with
-/// the acquisition kinds it breaks disabled — rather than letting the failure
-/// surface as a spawn error in the middle of a conversation.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
-#[ts(export)]
-#[serde(rename_all = "camelCase")]
-pub struct RuntimeAvailability {
-    pub node: bool,
-    pub npm: bool,
-    pub uv: bool,
-}
-
-impl RuntimeAvailability {
-    /// True when everything needed to install and launch an MCP server is
-    /// present. npm without node is useless, so this is not just a count.
-    #[cfg(test)]
-    pub fn is_complete(&self) -> bool {
-        self.node && self.npm && self.uv
-    }
-
-    /// The runtimes that are missing, for a message the user can act on. The
-    /// frontend composes the message; this is the fact it needs.
-    #[cfg(test)]
-    pub fn missing(&self) -> Vec<&'static str> {
-        let mut out = Vec::new();
-        if !self.node {
-            out.push("node");
-        }
-        if !self.npm {
-            out.push("npm");
-        }
-        if !self.uv {
-            out.push("uv");
-        }
-        out
-    }
-}
-
-/// Absolute path to npm's CLI entry point, `npm/bin/npm-cli.js`.
-pub fn npm_cli_path(app: &AppHandle) -> Result<PathBuf, String> {
-    npm_cli_path_in(app.path().resource_dir().ok().as_deref())
-}
 
 /// Where this app keeps the bundled npm and node's shim.
 pub fn npm_places(app: &AppHandle) -> NpmPlaces {
@@ -100,16 +54,11 @@ pub async fn mcp_runtimes_available(app: AppHandle) -> Result<RuntimeAvailabilit
 }
 
 fn runtimes_available(app: &AppHandle) -> RuntimeAvailability {
-    RuntimeAvailability {
-        node: node_path().is_ok(),
-        npm: npm_cli_path(app).is_ok(),
-        uv: uv_path().is_ok(),
-    }
+    runtimes_available_in(app.path().resource_dir().ok().as_deref())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::fs;
 
     /// The regression guard for the packaging bug this prefix exists to fix.
@@ -121,7 +70,7 @@ mod tests {
     /// an unprefixed entry here is an app that cannot be installed.
     #[test]
     fn every_bundled_binary_stays_out_of_the_distro_namespace() {
-        let conf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
+        let conf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json");
         let parsed: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&conf).unwrap()).unwrap();
         let external = parsed["bundle"]["externalBin"].as_array().unwrap();
@@ -144,31 +93,5 @@ mod tests {
                 "externalBin {path} installs /usr/bin/{stem}, a name we do not own"
             );
         }
-    }
-
-    #[test]
-    fn availability_reports_what_is_missing() {
-        let all = RuntimeAvailability {
-            node: true,
-            npm: true,
-            uv: true,
-        };
-        assert!(all.is_complete());
-        assert!(all.missing().is_empty());
-
-        let no_npm = RuntimeAvailability {
-            node: true,
-            npm: false,
-            uv: true,
-        };
-        assert!(!no_npm.is_complete(), "node alone cannot install a server");
-        assert_eq!(no_npm.missing(), vec!["npm"]);
-
-        let none = RuntimeAvailability {
-            node: false,
-            npm: false,
-            uv: false,
-        };
-        assert_eq!(none.missing(), vec!["node", "npm", "uv"]);
     }
 }

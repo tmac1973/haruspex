@@ -13,7 +13,8 @@ use tauri::{AppHandle, Manager};
 use crate::db::Database;
 use crate::host_tools::media::MediaHost;
 use crate::image_engine::{EngineHost, ImageEngine};
-use crate::integrations::mcp::McpSupervisor;
+use crate::integrations::mcp::core_bridge::SupervisorMcpBridge;
+use crate::integrations::mcp::{McpInstaller, McpSupervisor};
 use crate::models::ModelManager;
 use crate::proxy::WebHandles;
 use crate::server::LlamaServer;
@@ -55,6 +56,18 @@ impl HostRpcEnv for AppEnv {
     }
     fn mcp(&self) -> &McpSupervisor {
         self.0.state::<McpSupervisor>().inner()
+    }
+    fn mcp_installer(&self) -> &McpInstaller {
+        self.0.state::<McpInstaller>().inner()
+    }
+    fn mcp_bridge(&self) -> Arc<SupervisorMcpBridge> {
+        self.0.state::<Arc<SupervisorMcpBridge>>().inner().clone()
+    }
+    fn events(&self) -> haruspex_core::events::EventBus {
+        self.0
+            .state::<Arc<haruspex_core::HaruspexCore>>()
+            .events
+            .clone()
     }
     fn chat_turns(&self) -> &Arc<haruspex_core::chat::ChatTurnService> {
         self.0

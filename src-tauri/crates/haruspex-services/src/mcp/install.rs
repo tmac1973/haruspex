@@ -996,6 +996,44 @@ fn not_hosted(entry: &CatalogEntry) -> Result<(), String> {
     }
 }
 
+/// Run a setup command to completion in exactly the environment `spawn`
+/// gives it, and fold both output streams into the answer.
+pub async fn run_setup(spawn: &SpawnConfig) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new(&spawn.program);
+    cmd.args(&spawn.args);
+    crate::process_util::apply_no_window(cmd.as_std_mut());
+    cmd.env_clear();
+    for (key, value) in &spawn.env {
+        cmd.env(key, value);
+    }
+    if let Some(cwd) = &spawn.cwd {
+        cmd.current_dir(cwd);
+    }
+    let output = cmd
+        .output()
+        .await
+        .map_err(|e| format!("could not run {}: {e}", spawn.program.display()))?;
+
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    let mut secrets = super::process::secret_values(&spawn.env);
+    secrets.extend(crate::secrets::known_values());
+    let text = haruspex_core::text_util::redact_secrets(&text, &secrets);
+    if output.status.success() {
+        Ok(text)
+    } else if text.trim().is_empty() {
+        Err(format!("the command exited with {}", output.status))
+    } else {
+        Err(text)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

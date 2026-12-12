@@ -18,12 +18,36 @@ export async function listenDownloadProgress(
 ): Promise<() => void> {
 	if (isTauriRuntime()) return listen<DownloadProgress>('download-progress', (e) => on(e.payload));
 	return registerCoreEventListener((event) => {
-		if (event.type !== 'downloadProgress') return;
+		if (event.type !== 'downloadProgress' || event.id === MCP_INSTALL_PROGRESS_ID) return;
 		on({
 			downloaded: Number(event.downloaded_bytes),
 			total: Number(event.total_bytes),
 			speed_bps: Number(event.speed_bps ?? 0),
 			stage: event.stage || 'Downloading'
+		});
+	});
+}
+
+/**
+ * The id an MCP server install's progress carries on core's event stream
+ * (`owner/mcp_rpc.rs`), so a model's progress bar leaves it alone.
+ */
+const MCP_INSTALL_PROGRESS_ID = 'mcp-install';
+
+/** An MCP server install's progress, in the window and in a browser. */
+export async function listenMcpInstallProgress(
+	on: (p: DownloadProgress) => void
+): Promise<() => void> {
+	if (isTauriRuntime()) {
+		return listen<DownloadProgress>('mcp-install-progress', (e) => on(e.payload));
+	}
+	return registerCoreEventListener((event) => {
+		if (event.type !== 'downloadProgress' || event.id !== MCP_INSTALL_PROGRESS_ID) return;
+		on({
+			downloaded: Number(event.downloaded_bytes),
+			total: Number(event.total_bytes),
+			speed_bps: Number(event.speed_bps ?? 0),
+			stage: event.stage || 'Installing'
 		});
 	});
 }

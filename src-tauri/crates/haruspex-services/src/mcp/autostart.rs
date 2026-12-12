@@ -19,30 +19,9 @@ pub async fn start_enabled(
     supervisor: &McpSupervisor,
     bridge: &SupervisorMcpBridge,
 ) {
-    let Some(integrations) = haruspex_core::settings::get_section_value(
-        db,
-        haruspex_core::settings::SettingsSection::Integrations,
-    )
-    .ok()
-    .flatten() else {
-        return;
-    };
-    let proxy = integrations
-        .get("proxy")
-        .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
-    let Some(servers_val) = integrations
-        .get("integrations")
-        .and_then(|v| v.get("mcp"))
-        .and_then(|v| v.get("servers"))
-        .and_then(Value::as_array)
-    else {
-        return;
-    };
-
-    for raw in servers_val {
-        let Ok(config) = serde_json::from_value::<McpServerConfig>(raw.clone()) else {
-            continue;
-        };
+    let saved = saved(db);
+    let proxy = saved.proxy;
+    for config in saved.servers {
         // As the window starts them: enabled, with the setup finished.
         if !config.is_startable() {
             continue;
@@ -77,4 +56,39 @@ pub async fn start_enabled(
             }
         }
     }
+}
+
+/// Settings → MCP servers as stored, with Settings → Network's proxy.
+#[derive(Default)]
+pub struct SavedServers {
+    pub servers: Vec<McpServerConfig>,
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// The servers and proxy stored in SQLite (`integrations.mcp.servers`,
+/// `proxy`). An entry that doesn't parse is left out.
+pub fn saved(db: &Database) -> SavedServers {
+    let Some(integrations) = haruspex_core::settings::get_section_value(
+        db,
+        haruspex_core::settings::SettingsSection::Integrations,
+    )
+    .ok()
+    .flatten() else {
+        return SavedServers::default();
+    };
+    let proxy = integrations
+        .get("proxy")
+        .and_then(|v| serde_json::from_value::<ProxyConfig>(v.clone()).ok());
+    let servers = integrations
+        .get("integrations")
+        .and_then(|v| v.get("mcp"))
+        .and_then(|v| v.get("servers"))
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|raw| serde_json::from_value::<McpServerConfig>(raw.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    SavedServers { servers, proxy }
 }
