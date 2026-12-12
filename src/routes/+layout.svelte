@@ -96,6 +96,7 @@
 	import { initWebviewExecutor } from '#lib/delegates/webviewExecutor.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
+	import { startWindowPrompts } from '#lib/stores/windowPrompts.ts';
 	import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
 	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
 	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
@@ -299,6 +300,8 @@
 			void loadJobs();
 			void loadHomeCards();
 			void startCoreEventBridge();
+			// The window's own questions for this page's turns ("File already exists"…).
+			startWindowPrompts();
 		})();
 	});
 
