@@ -1,0 +1,18 @@
+# Ubuntu 23.10 and later restrict unprivileged user namespaces through
+# AppArmor, which turns off the sandbox run_python and run_command run in.
+# This profile lets haruspex-server make them, as Ubuntu's own profiles do for
+# browsers. Install it with:
+#
+#   sudo cp apparmor-haruspex-server /etc/apparmor.d/haruspex-server
+#   sudo apparmor_parser -r /etc/apparmor.d/haruspex-server
+#
+# Change the path if the tarball is unpacked somewhere else.
+
+abi <abi/4.0>,
+include <tunables/global>
+
+profile haruspex-server /opt/haruspex-server/haruspex-server flags=(unconfined) {
+  userns,
+
+  include if exists <local/haruspex-server>
+}
