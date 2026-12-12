@@ -128,6 +128,25 @@ function modelImages(pending: PendingImage[]): { label: string; dataUrl: string 
 	return pending.map((p) => ({ label: p.path, dataUrl: p.dataUrl }));
 }
 
+type StepArtifact = NonNullable<ToolExecOutput['artifacts']>[number];
+
+/** A background task's card, apart from the step's other artifacts. */
+export function splitTaskArtifact(artifacts: StepArtifact[]): {
+	task: { taskId: string; label: string } | null;
+	rest: StepArtifact[];
+} {
+	let task: { taskId: string; label: string } | null = null;
+	const rest: StepArtifact[] = [];
+	for (const a of artifacts) {
+		if (!task && (a.kind === 'task' || a.kind === 'videoTask')) {
+			task = { taskId: a.taskId, label: a.label };
+		} else {
+			rest.push(a);
+		}
+	}
+	return { task, rest };
+}
+
 /** Run the tool core asked for and say what to send back. */
 async function runExternalTool(
 	req: ExternalToolRequest,
@@ -148,14 +167,16 @@ async function runExternalTool(
 			signal
 		};
 		const out = await executeTool(req.toolName, args, ctx);
-		if (out.artifacts && out.artifacts.length > 0) {
-			recordExternalStepArtifacts(req.toolName, out.artifacts);
-		}
+		// A background task's card goes to core, which puts it on the step
+		// for every client and saves it; the rest stay for this window.
+		const { task, rest } = splitTaskArtifact(out.artifacts ?? []);
+		if (rest.length > 0) recordExternalStepArtifacts(req.toolName, rest);
 		return {
 			ok: !isToolErrorResult(out.result),
 			content: out.result,
 			images: stepImages(out),
-			modelImages: modelImages(pendingImages)
+			modelImages: modelImages(pendingImages),
+			...(task ? { task } : {})
 		};
 	} catch (e) {
 		return { ok: false, content: errMessage(e) };

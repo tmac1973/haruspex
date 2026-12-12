@@ -610,6 +610,10 @@ pub struct CoreExternalToolReplyArgs {
     #[serde(default)]
     #[ts(optional = nullable, type = "Array<{ label: string; dataUrl: string }>")]
     pub model_images: Option<Vec<Value>>,
+    /// The background task the tool started: its card goes on the step.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub task: Option<haruspex_core::events::StepTask>,
 }
 
 #[derive(Serialize, ts_rs::TS)]

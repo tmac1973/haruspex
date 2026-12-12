@@ -9,7 +9,7 @@ use haruspex_core::chat::{
     CoreEphemeralTurnResponse,
 };
 
-use haruspex_core::tools::ModelImage;
+use haruspex_core::tools::{ModelImage, StepTask};
 
 use crate::host_tools::check3d::window_judge::WindowJudges;
 use crate::webview_delegates::{
@@ -104,6 +104,7 @@ pub fn core_external_tool_reply(
     content: String,
     images: Option<Vec<String>>,
     model_images: Option<Vec<ModelImage>>,
+    task: Option<StepTask>,
 ) -> Result<bool, String> {
     Ok(delegate.resolve(
         &request_id,
@@ -112,6 +113,7 @@ pub fn core_external_tool_reply(
             content,
             images: images.unwrap_or_default(),
             model_images: model_images.unwrap_or_default(),
+            task,
         },
     ))
 }

@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
 	interactionReply: vi.fn(),
 	approval: vi.fn(),
 	askUserQuestion: vi.fn(),
-	executeTool: vi.fn()
+	executeTool: vi.fn(),
+	recordArtifacts: vi.fn()
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke }));
@@ -34,7 +35,9 @@ vi.mock('#lib/delegates/approvalRouter.ts', () => ({
 	routeCoreFileConflict: vi.fn(),
 	routeCoreReviewEditor: vi.fn()
 }));
-vi.mock('#lib/stores/chat/coreStepArtifacts.ts', () => ({ recordExternalStepArtifacts: vi.fn() }));
+vi.mock('#lib/stores/chat/coreStepArtifacts.ts', () => ({
+	recordExternalStepArtifacts: mocks.recordArtifacts
+}));
 vi.mock('#lib/stores/session.svelte.ts', () => ({ getWorkingDirFor: () => '/chat-folder' }));
 vi.mock('#lib/stores/userQuestion.svelte.ts', () => ({
 	askUserQuestion: mocks.askUserQuestion
@@ -71,6 +74,7 @@ beforeEach(async () => {
 	mocks.interactionReply.mockReset().mockResolvedValue(true);
 	mocks.approval.mockReset().mockResolvedValue('approved');
 	mocks.executeTool.mockReset().mockResolvedValue({ result: 'done' } satisfies ToolExecOutput);
+	mocks.recordArtifacts.mockReset();
 	mocks.order.length = 0;
 	await initWebviewExecutor();
 });
@@ -197,6 +201,31 @@ describe('a tool request from a turn this window started', () => {
 			{ label: 'camera Porch', dataUrl: 'data:image/jpeg;base64,AA' }
 		]);
 		expect(reply.images).toEqual(['data:image/png;base64,BB']);
+	});
+
+	it("hands core a background task's card, so every client shows it", async () => {
+		const chart = { kind: 'html' as const, html: '<p>chart</p>' };
+		mocks.executeTool.mockResolvedValue({
+			result: 'Started in the background (task image-1).',
+			artifacts: [{ kind: 'task', taskId: 'image-1', label: 'Drawing a lighthouse' }, chart]
+		} satisfies ToolExecOutput);
+		const reply = await request({
+			requestId: 'r5',
+			sessionId: 'c1',
+			toolName: 'generate_image',
+			args: { background: true }
+		});
+
+		expect(reply.task).toEqual({ taskId: 'image-1', label: 'Drawing a lighthouse' });
+		// Only what core can't carry stays with this window.
+		expect(mocks.recordArtifacts).toHaveBeenCalledWith('generate_image', [chart]);
+	});
+
+	it('sends no task when the tool started none', async () => {
+		const reply = await request({ requestId: 'r6', sessionId: 'c1', toolName: 'x', args: {} });
+
+		expect(reply).not.toHaveProperty('task');
+		expect(mocks.recordArtifacts).not.toHaveBeenCalled();
 	});
 });
 

@@ -22,8 +22,8 @@ use crate::sync_util::LockExt;
 use haruspex_core::tools::{
     ApprovalDecision, ApprovalRequest, ExternalToolDelegate, FileConflictDecision,
     FileConflictRequest, InteractionDelegate, ModelImage, ReviewEditorRequest,
-    ReviewEditorResponse, ToolDefinition, ToolOutput, UserQuestionRequest, EXTERNAL_TOOL_NAMES,
-    MEDIA_GEN_TOOL_NAMES,
+    ReviewEditorResponse, StepTask, ToolDefinition, ToolOutput, UserQuestionRequest,
+    EXTERNAL_TOOL_NAMES, MEDIA_GEN_TOOL_NAMES,
 };
 
 /// How long a turn the WebView did not start waits for it to run a tool, and
@@ -83,6 +83,9 @@ pub struct ExternalToolReply {
     pub images: Vec<String>,
     /// Handed to the model to look at.
     pub model_images: Vec<ModelImage>,
+    /// The background task the tool started, whose card the step shows in
+    /// every client and keeps when it's saved.
+    pub task: Option<StepTask>,
 }
 
 /// The window a request for `session_id` goes to: the session's own detached
@@ -98,6 +101,19 @@ fn window_for_session(app: &AppHandle, session_id: &str) -> Option<String> {
     ]
     .into_iter()
     .find(|label| app.get_webview_window(label).is_some())
+}
+
+/// What core gets for the window's answer.
+fn reply_output(reply: ExternalToolReply) -> Result<ToolOutput, String> {
+    if !reply.ok {
+        return Err(reply.content);
+    }
+    Ok(ToolOutput {
+        images: reply.images,
+        model_images: reply.model_images,
+        task: reply.task.map(Box::new),
+        ..ToolOutput::ok(reply.content)
+    })
 }
 
 /// A tool request the WebView has not answered yet.
@@ -126,16 +142,7 @@ impl WebViewExternalToolDelegate {
         let Some(pending) = self.pending.lock_or_recover().remove(request_id) else {
             return false;
         };
-        let res = if reply.ok {
-            Ok(ToolOutput {
-                images: reply.images,
-                model_images: reply.model_images,
-                ..ToolOutput::ok(reply.content)
-            })
-        } else {
-            Err(reply.content)
-        };
-        let _ = pending.reply.send(res);
+        let _ = pending.reply.send(reply_output(reply));
         true
     }
 
@@ -546,5 +553,29 @@ mod tests {
             assert_eq!(unattended_timeout(long), UNATTENDED_LONG_TOOL_TIMEOUT);
         }
         assert!(UNATTENDED_LONG_TOOL_TIMEOUT > UNATTENDED_TOOL_TIMEOUT);
+    }
+
+    #[test]
+    fn a_background_task_the_window_started_goes_on_the_step() {
+        let task = StepTask {
+            task_id: "image-1".into(),
+            label: "Drawing a lighthouse".into(),
+        };
+        let out = reply_output(ExternalToolReply {
+            ok: true,
+            content: "Started in the background (task image-1).".into(),
+            task: Some(task.clone()),
+            ..ExternalToolReply::default()
+        })
+        .unwrap();
+        assert_eq!(out.task.as_deref(), Some(&task));
+
+        let failed = reply_output(ExternalToolReply {
+            ok: false,
+            content: "no image backend".into(),
+            task: Some(task),
+            ..ExternalToolReply::default()
+        });
+        assert_eq!(failed.unwrap_err(), "no image backend");
     }
 }
