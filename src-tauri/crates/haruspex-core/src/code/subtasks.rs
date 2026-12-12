@@ -249,7 +249,7 @@ fn session_slots(session_id: &str) -> Arc<Semaphore> {
 pub struct ReadOnlySubtask;
 
 /// What a read subtask is told about a command that may write.
-pub const READ_ONLY_REFUSAL: &str = "a read-only subtask runs only commands that read (ls, cat, grep, sed -n, git log, git diff…). Name the command in your report instead";
+pub const READ_ONLY_REFUSAL: &str = "a read-only subtask runs only commands that read (ls, cat, grep, sed -n, git log, git diff, Get-Content, Select-String…). Name the command in your report instead";
 
 #[async_trait]
 impl InteractionDelegate for ReadOnlySubtask {
@@ -307,7 +307,7 @@ pub fn subtask_prompt(
     write: Option<&[String]>,
 ) -> String {
     let rules = match write {
-        None => "You may read, not write: no file writes or edits. run_command runs only commands that read (ls, cat, grep, sed -n, git log, git diff…); anything else is refused, tests, builds and installs included. Name the ones worth running in the report instead.".to_string(),
+        None => "You may read, not write: no file writes or edits. run_command runs only commands that read (ls, cat, grep, sed -n, git log, git diff, Get-Content, Select-String…); anything else is refused, tests, builds and installs included. Name the ones worth running in the report instead.".to_string(),
         Some(linked) => crate::code::subtask_write::write_rules(linked),
     };
     let verify = if write.is_some() {

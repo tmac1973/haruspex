@@ -97,6 +97,55 @@ const GIT_LIST_FLAGS: &[&str] = &[
     "--color",
 ];
 
+/// PowerShell's cmdlets and aliases that only read, in lower case: a Windows
+/// shell's names for `ls`, `cat` and `grep`. Each can also take a script
+/// block (`Sort-Object { … }`, a calculated property), which runs anything,
+/// so one with a brace in its arguments isn't counted as reading.
+const POWERSHELL_READERS: &[&str] = &[
+    "get-childitem",
+    "get-content",
+    "select-string",
+    "select-object",
+    "sort-object",
+    "measure-object",
+    "group-object",
+    "compare-object",
+    "get-unique",
+    "get-item",
+    "get-itemproperty",
+    "get-location",
+    "test-path",
+    "resolve-path",
+    "split-path",
+    "join-path",
+    "get-filehash",
+    "get-command",
+    "get-date",
+    "format-table",
+    "format-list",
+    "format-wide",
+    "out-string",
+    "out-host",
+    "convertfrom-json",
+    "convertto-json",
+    "write-output",
+    "write-host",
+    "dir",
+    "gci",
+    "gc",
+    "sls",
+    "select",
+    "measure",
+    "group",
+    "gi",
+    "gl",
+    "gu",
+    "ft",
+    "fl",
+    "fw",
+    "findstr",
+];
+
 /// `find` actions that change or write files.
 const FIND_WRITERS: &[&str] = &[
     "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls",
@@ -163,8 +212,15 @@ fn harmless_redirect(rest: &[char]) -> Option<usize> {
     while rest.get(i).is_some_and(|c| c.is_whitespace()) {
         i += 1;
     }
-    let target: Vec<char> = "/dev/null".chars().collect();
-    rest[i..].starts_with(&target).then_some(i + target.len())
+    // `/dev/null`, or PowerShell's `$null`, and not a file that starts so.
+    ["/dev/null", "$null"].iter().find_map(|target| {
+        let target: Vec<char> = target.chars().collect();
+        let end = i + target.len();
+        let ends_there = rest
+            .get(end)
+            .is_none_or(|c| c.is_whitespace() || ";|&)\n".contains(*c));
+        (rest[i..].starts_with(&target) && ends_there).then_some(end)
+    })
 }
 
 /// The simple commands in `command`, each as its unquoted words. `None` when
@@ -270,6 +326,9 @@ fn words_read(all: &[String]) -> bool {
         "git" => git_reads(args),
         "sed" => sed_reads(args),
         "xargs" => xargs_reads(args),
+        other if POWERSHELL_READERS.contains(&other.to_ascii_lowercase().as_str()) => {
+            !args.iter().any(|a| a.contains('{') || a.contains('}'))
+        }
         other => READERS.contains(&other),
     }
 }
@@ -516,6 +575,14 @@ mod tests {
             "find . -name \"*.ts\" | xargs grep -l foo",
             "git ls-files | xargs -n 1 wc -l",
             "(cd sub && ls)",
+            "Get-ChildItem",
+            "get-content notes.txt -TotalCount 2",
+            "Get-Content C:\\Users\\tim\\notes.txt | Select-Object -First 3",
+            "Select-String -Path notes.txt -Pattern an",
+            "gci -Recurse -Filter *.rs | Measure-Object",
+            "dir; git log --oneline",
+            "Get-Content a.txt 2>$null",
+            "findstr /n apple notes.txt",
         ] {
             assert!(is_read_only_command(command), "reads: {command}");
         }
@@ -557,6 +624,18 @@ mod tests {
             "for f in *.o; do rm \"$f\"; done",
             "if true; then git checkout main; fi",
             "echo 'unclosed",
+            "New-Item made.txt",
+            "Remove-Item notes.txt",
+            "Get-ChildItem | Remove-Item",
+            "Get-Content a.txt | Set-Content b.txt",
+            "Get-Content a.txt | Out-File b.txt",
+            "Sort-Object { Remove-Item x }",
+            "Get-ChildItem | Select-Object @{n='x';e={Remove-Item a}}",
+            "Get-ChildItem | ForEach-Object { $_ }",
+            "Get-Content (Remove-Item x)",
+            "gc a.txt | iex",
+            "echo hi >/dev/nullfile",
+            "echo hi > $nullfile",
         ] {
             assert!(!is_read_only_command(command), "may write: {command}");
         }
