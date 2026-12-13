@@ -9,7 +9,7 @@ A subtask is a sub-agent the coding agent starts on its own to handle one part o
 
 ## What a subtask does
 
-The agent decides when to use subtasks; you ask as usual. A message that lists three or more numbered asks reminds it that it can hand them out. Each subtask starts with an empty context in the session's folder, does its one task, and hands back a short report (at most 4,000 characters; the agent can read back the whole of a longer one). The agent sees the report, not everything the subtask read, so long investigations take less of the session's context. A report that runs past the model's response limit comes back as far as it got, and the agent is told to split the task to get the rest.
+The agent decides when to use subtasks; you ask as usual. A message that lists three or more numbered asks reminds it that it can hand them out. Each subtask starts with an empty context in the session's folder, does its one task, and hands back a short report (at most 4,000 characters; the agent can read back a longer one whole, unless it ran in the background). The agent sees the report, not everything the subtask read, which saves the session's context. A report that runs past the model's response limit comes back as far as it got, and the agent is told to split the task to get the rest.
 
 A read-only subtask searches, reads files and runs commands that only read (`ls`, `grep`, `git log`, PowerShell's `Get-Content` and the like, including pipes and loops made of them); any other command, such as a test run or a build, is refused without asking you. Subtasks use the session's model and effort.
 
@@ -27,7 +27,7 @@ A subtask takes up to 25 steps (model calls), then reports what it has. Settings
 
 ## Follow a subtask
 
-Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name are its tokens and, when its model has a price, its cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds what it handed back. When a step returns a picture, the card shows the newest one. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows cards without their steps.
+Each subtask shows as a card among the agent's steps: its name (hover for the full task), whether it is waiting for a slot, running or done, and how long it took. Under the name are its tokens and, when its model has a price, its cost so far. While it runs, the card lists its own steps; once it ends they fold away behind **Show N steps**, and **Report** holds its whole report. When a step returns a picture, the card shows the newest one. Cards are saved with the session. A subtask's tokens and cost count toward its session's total in the header. Settings → Remote control's page shows cards without their steps.
 
 ## Run several at once
 

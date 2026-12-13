@@ -1352,6 +1352,33 @@ async fn a_background_subtask_returns_at_once_and_outlives_its_turn() {
 }
 
 #[tokio::test]
+async fn a_long_background_report_is_cut_with_no_recall_and_shown_whole_on_its_card() {
+    let long = format!(
+        "src/db.rs:42 opens the pool. {}",
+        "More detail. ".repeat(400)
+    );
+    let reply = long.clone();
+    let (base_url, _) = spawn_mock_llm(move |_, _| sse_text(&reply)).await;
+    let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
+    let mut rx = core.events.subscribe();
+    let _ = haruspex_core::code::subtasks::execute_delegate(
+        &core,
+        &json!({ "task": "find who opens the pool", "label": "Pool", "background": true }),
+        &ctx,
+    )
+    .await;
+    ctx.cancel.cancel();
+    let last = until_notice(&mut rx).await.pop().unwrap();
+    assert_eq!(last.status, "done");
+    let notice = last.notice.unwrap();
+    // Its notice turn keeps no whole, so nothing offers to read one back.
+    assert!(notice.contains("[Report cut at 4,000 of"), "{notice}");
+    assert!(!notice.contains("recall_result"), "{notice}");
+    assert!(!notice.contains("{recall_id}"), "{notice}");
+    assert_eq!(last.report.as_deref(), Some(long.trim()));
+}
+
+#[tokio::test]
 async fn a_background_subtask_stops_only_from_its_card() {
     // A model that never answers: the subtask runs until it is stopped.
     let (base_url, _) = spawn_mock_llm(|_, _| {

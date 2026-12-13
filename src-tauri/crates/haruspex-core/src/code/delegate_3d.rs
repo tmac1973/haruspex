@@ -36,8 +36,8 @@ use crate::agent::{
 };
 use crate::code::subtask_write::WritingSubtask;
 use crate::code::subtasks::{
-    cap_report, subtask_session_id, take_turn_subtask, CardPublisher, Running, SUBTASKS_PER_TURN,
-    SUBTASK_REPORT_CHARS,
+    cap_report, subtask_session_id, take_turn_subtask, without_recall, CardPublisher, Running,
+    SUBTASKS_PER_TURN, SUBTASK_REPORT_CHARS,
 };
 use crate::core::HaruspexCore;
 use crate::delegate_holds::{hold_files, holding, project_key};
@@ -1230,8 +1230,8 @@ async fn run_job(job: Job) -> JobEnd {
             (Delegate3dOutcome::Done { report }, whole)
         }
         RunEnd::Stopped(text) => {
-            let (report, _) = cap_report(&text);
-            (Delegate3dOutcome::Stopped { report }, None)
+            let (report, whole) = cap_report(&text);
+            (Delegate3dOutcome::Stopped { report }, whole)
         }
         RunEnd::Failed(error) => (Delegate3dOutcome::Failed { error }, None),
     };
@@ -1244,17 +1244,22 @@ async fn run_job(job: Job) -> JobEnd {
         run.usage,
     );
     let ended = crate::time_util::now_ms();
+    // The card is the user's: it shows the whole report.
+    let shown = |report: &String| {
+        let shown = whole.as_deref().unwrap_or(report);
+        (!shown.is_empty()).then(|| shown.to_string())
+    };
     card.update(|c| {
         c.ended_at = Some(ended);
         c.sheet = check.png.clone();
         match &outcome {
             Delegate3dOutcome::Done { report } => {
                 c.status = "done".into();
-                c.report = (!report.is_empty()).then(|| report.clone());
+                c.report = shown(report);
             }
             Delegate3dOutcome::Stopped { report } => {
                 c.status = "stopped".into();
-                c.report = (!report.is_empty()).then(|| report.clone());
+                c.report = shown(report);
             }
             Delegate3dOutcome::Failed { error } => {
                 c.status = "failed".into();
@@ -1262,12 +1267,17 @@ async fn run_job(job: Job) -> JobEnd {
             }
         }
     });
+    // A background report reaches the parent in a new turn, where nothing
+    // keeps the whole: it stays cut.
+    let (text, whole) = if job.background {
+        (without_recall(&text), None)
+    } else {
+        (text, whole)
+    };
     JobEnd {
         text,
         done: matches!(outcome, Delegate3dOutcome::Done { .. }),
-        // A background report reaches the parent in a new turn, where
-        // nothing keeps the whole: it stays cut.
-        whole: if job.background { None } else { whole },
+        whole,
         png: check.png,
     }
 }
