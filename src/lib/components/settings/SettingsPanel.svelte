@@ -273,14 +273,7 @@
 	 * Of those, what an administrator's browser on a server with no window may
 	 * change: there it stands in for the window.
 	 */
-	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>([
-		'apiKeys',
-		'network',
-		'integrations',
-		'mcp',
-		'skills',
-		'cameras'
-	]);
+	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>(['apiKeys', 'network', 'mcp']);
 
 	const hostOnly = (id: Category): boolean =>
 		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
@@ -334,12 +327,21 @@
 		<div class="pane-content">
 			{#if hostOnly(activeCategory)}
 				<section class="settings-section">
-					<p
-						class="host-only"
-						title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
-					>
-						Change these on the computer Haruspex runs on.
-					</p>
+					{#if isAdminSession()}
+						<p
+							class="host-only"
+							title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
+						>
+							This section doesn't work in a browser yet.
+						</p>
+					{:else}
+						<p
+							class="host-only"
+							title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
+						>
+							Change these on the computer Haruspex runs on.
+						</p>
+					{/if}
 				</section>
 			{:else if activeCategory === 'general'}
 				<GeneralSection />

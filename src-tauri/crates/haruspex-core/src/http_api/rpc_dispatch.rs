@@ -525,6 +525,18 @@ pub async fn handle_rpc(
                     .into_response(),
             }
         }
+        // Settings → API keys' "Used by": the jobs and Code sessions naming
+        // each key. Ids only, never a key's value.
+        "api_key_references" => {
+            if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            match state.core.db.api_key_references() {
+                Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
         "db_create_conversation" => {
             if let Err(resp) = require_owner_drive(&role) {
                 return resp;

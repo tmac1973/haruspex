@@ -335,7 +335,7 @@
 							<span class="name">
 								{device.name}{#if device.id === thisDevice}
 									<span
-										class="meta"
+										class="meta this-browser"
 										title="The browser you are using now. Revoking it signs you out."
 									>
 										(this browser)
@@ -603,6 +603,10 @@
 		flex: 1;
 		color: var(--text-secondary);
 		font-size: 0.8rem;
+	}
+
+	.this-browser {
+		margin-left: 0.35em;
 	}
 
 	.made {
