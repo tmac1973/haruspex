@@ -245,6 +245,25 @@
 		}
 	}
 
+	/** What Delete was pressed on, waiting for the user to confirm. */
+	let pendingDelete = $state<{ model: ImageModelInfo } | { upscaler: true } | null>(null);
+	const pendingDeleteMessage = $derived.by(() => {
+		if (!pendingDelete) return '';
+		const what =
+			'model' in pendingDelete
+				? `${pendingDelete.model.description.split(' — ')[0]} (${formatGigabytes(pendingDelete.model.size_bytes)})`
+				: `The upscaler (${Math.round((upscaler?.size_bytes ?? 0) / 1e6)} MB)`;
+		return `${what} will be removed from disk. You'll have to download it again to use it.`;
+	});
+
+	function confirmDelete() {
+		const p = pendingDelete;
+		pendingDelete = null;
+		if (!p) return;
+		if ('model' in p) void deleteModel(p.model);
+		else void deleteUpscaler();
+	}
+
 	async function deleteUpscaler() {
 		downloadError = '';
 		await callRpc('image_upscaler_delete').catch((e: unknown) => {
@@ -342,12 +361,16 @@
 		}
 	}
 
+	/** Why the last Start failed; the server backends' probe line isn't drawn here. */
+	let engineError = $state<string | null>(null);
+
 	async function startEngine() {
 		engineBusy = true;
+		engineError = null;
 		try {
 			await callRpc('image_engine_start', { modelId: ed.model.trim() });
 		} catch (e) {
-			ed.probeResult = { ok: false, detail: (e as { detail?: string })?.detail ?? errMessage(e) };
+			engineError = (e as { detail?: string })?.detail ?? errMessage(e);
 		} finally {
 			engineBusy = false;
 			await refreshEngine();
@@ -484,7 +507,7 @@
 			<div class="row">
 				{#if m.downloaded}
 					<button onclick={() => selectModel(m)} disabled={ed.model === m.id}>Use</button>
-					<button onclick={() => deleteModel(m)}>Delete</button>
+					<button onclick={() => (pendingDelete = { model: m })}>Delete</button>
 					{#if !m.can_edit && editingBytes(m) > 0 && active?.key !== keyOf(m)}
 						<button
 							onclick={() => addEditing(m)}
@@ -521,7 +544,7 @@
 			</p>
 			<div class="row">
 				{#if upscaler.downloaded}
-					<button onclick={deleteUpscaler}>Delete</button>
+					<button onclick={() => (pendingDelete = { upscaler: true })}>Delete</button>
 				{:else if active?.key !== UPSCALER_KEY}
 					<button
 						onclick={downloadUpscaler}
@@ -545,7 +568,11 @@
 		Nothing starts until you ask.
 	</p>
 	<div class="row">
-		<button onclick={startEngine} disabled={engineBusy || engine?.status === 'Ready'}>
+		<button
+			onclick={startEngine}
+			disabled={engineBusy || engine?.status === 'Ready' || !ed.model.trim()}
+			title={ed.model.trim() ? undefined : 'Download a model and press Use first.'}
+		>
 			{engineBusy ? 'Working…' : 'Start'}
 		</button>
 		<button onclick={stopEngine} disabled={engineBusy || engine?.status === 'Stopped'}>
@@ -553,6 +580,9 @@
 		</button>
 		<span class="status">{engine?.status ?? 'Unknown'}</span>
 	</div>
+	{#if engineError}
+		<p class="warn">{engineError}</p>
+	{/if}
 	{#if engineLogs.length > 0}
 		<details>
 			<summary>Engine log</summary>
@@ -724,6 +754,15 @@
 		if (m) void runModelDownload(m);
 	}}
 	oncancel={() => (pendingDownload = null)}
+/>
+
+<ConfirmDialog
+	open={pendingDelete !== null}
+	title="Delete from disk?"
+	message={pendingDeleteMessage}
+	confirmLabel="Delete"
+	onconfirm={confirmDelete}
+	oncancel={() => (pendingDelete = null)}
 />
 
 <style>
