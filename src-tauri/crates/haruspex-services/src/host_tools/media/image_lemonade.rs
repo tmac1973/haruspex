@@ -9,6 +9,8 @@
 use std::collections::HashSet;
 
 use base64::Engine;
+use haruspex_core::image_ops::mask::{self, Window};
+use haruspex_core::image_ops::png;
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{ImageCapabilities, SamplerSettings};
 use serde_json::{json, Value};
@@ -299,6 +301,51 @@ pub fn generation_body_with(
     }))
 }
 
+/// A masked edit's canvas and the window of it Lemonade was sent
+/// ([`frame_masked_edit`]).
+struct Framed {
+    canvas: ::image::RgbaImage,
+    window: Window,
+}
+
+impl Framed {
+    /// Lemonade's edit of the window, laid back over the canvas, as PNG.
+    fn place(&self, edited: &[u8]) -> Result<Vec<u8>, String> {
+        let edited = png::decode_rgba(edited, "edited picture")?;
+        png::encode_rgba(
+            &mask::place(&self.canvas, &edited, self.window),
+            "edited picture",
+        )
+    }
+}
+
+/// An edit held to a mask, as Lemonade can make it: sd-server's edits route
+/// takes every picture as a reference and sets no start image, so a mask sent
+/// with them keeps nothing outside it and the area comes back a scene of its
+/// own. So the mask is not sent; the canvas is cut down to the window around
+/// it ([`mask::edit_window`]) and asked for at the whole picture's pixel count,
+/// and the answer is laid back over the canvas before the edit is pasted back
+/// through the mask.
+fn frame_masked_edit(args: &ImageArgs) -> Result<(ImageArgs, Option<Framed>), String> {
+    let mut out = args.clone();
+    out.mask = None;
+    let (Some(held), Some(first)) = (args.mask.as_deref(), args.edit.first()) else {
+        return Ok((out, None));
+    };
+    let canvas = png::decode_rgba(&first.bytes, "picture")?;
+    let mut held = png::decode(held, "mask")?.to_luma8();
+    if held.dimensions() != canvas.dimensions() {
+        let (w, h) = canvas.dimensions();
+        held = ::image::imageops::resize(&held, w, h, ::image::imageops::FilterType::Triangle);
+    }
+    let Some(window) = mask::edit_window(&held) else {
+        return Ok((out, None));
+    };
+    (out.width, out.height) = mask::window_size(window, (args.width, args.height));
+    out.edit[0].bytes = png::encode_rgba(&mask::crop(&canvas, window), "picture")?;
+    Ok((out, Some(Framed { canvas, window })))
+}
+
 /// "Lemonade at asmodean:13305", or just the name when the host says it.
 pub fn served_by(server: &Server) -> String {
     let host = server.host();
@@ -405,6 +452,14 @@ pub async fn draw_drawn(
     })?;
     let (model, family) = ready(entry, &state).map_err(Miss::pass)?;
     let editing = !args.edit.is_empty();
+    let framed_args;
+    let (args, framed) = if editing && args.mask.is_some() {
+        let (a, f) = frame_masked_edit(args).map_err(Miss::stop)?;
+        framed_args = a;
+        (&framed_args, f)
+    } else {
+        (args, None)
+    };
     if editing && !state.edits.contains(bare_name(&model.name)) {
         return Err(Miss::pass(format!(
             "{} on Lemonade can't edit — {SECTION} → Add editing.",
@@ -487,6 +542,10 @@ pub async fn draw_drawn(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(b64)
         .map_err(|_| none())?;
+    let bytes = match framed {
+        Some(f) => f.place(&bytes).map_err(Miss::stop)?,
+        None => bytes,
+    };
 
     // Ming's clear start rides in the prompt; a server that dropped it hands
     // back a solid picture without a word.
@@ -831,6 +890,91 @@ mod tests {
         assert!(form.contains("</sd_cpp_extra_args> make it night"));
         assert!(!form.contains("init_image"));
         assert!(fake.posted.lock().unwrap().is_empty());
+    }
+
+    fn png_of(img: &image::RgbaImage) -> Vec<u8> {
+        png::encode_rgba(img, "test").unwrap()
+    }
+
+    /// A 200×100 canvas and a mask over x 120–160, y 40–60.
+    fn masked_canvas() -> (Vec<u8>, Vec<u8>) {
+        let canvas = image::RgbaImage::from_pixel(200, 100, image::Rgba([10, 20, 30, 255]));
+        let held = image::GrayImage::from_fn(200, 100, |x, y| {
+            image::Luma([if (120..160).contains(&x) && (40..60).contains(&y) {
+                255
+            } else {
+                0
+            }])
+        });
+        let mut mask_png = Vec::new();
+        image::DynamicImage::ImageLuma8(held)
+            .write_to(
+                &mut std::io::Cursor::new(&mut mask_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        (png_of(&canvas), mask_png)
+    }
+
+    #[test]
+    fn a_masked_edit_sends_the_window_around_the_mask_and_no_mask() {
+        let (canvas, held) = masked_canvas();
+        let args = ImageArgs {
+            edit: vec![haruspex_core::job_images::EditPicture {
+                name: "canvas.png".into(),
+                bytes: canvas,
+            }],
+            mask: Some(held),
+            ..call(json!({ "prompt": "add a buoy" }))
+        };
+        let (sent, framed) = frame_masked_edit(&args).unwrap();
+        let framed = framed.unwrap();
+        assert_eq!(sent.mask, None);
+        // 40×20 grown by 32 a side (the least margin), inside the canvas.
+        assert_eq!(
+            framed.window,
+            Window {
+                x: 88,
+                y: 8,
+                width: 104,
+                height: 84
+            }
+        );
+        let window = png::decode_rgba(&sent.edit[0].bytes, "w").unwrap();
+        assert_eq!(window.dimensions(), (104, 84));
+        assert_eq!((sent.width % 16, sent.height % 16), (0, 0));
+        assert!(sent.width > sent.height);
+
+        // The answer, at whatever size, goes back over the canvas there.
+        let answer =
+            image::RgbaImage::from_pixel(sent.width, sent.height, image::Rgba([250, 0, 0, 255]));
+        let placed = png::decode_rgba(&framed.place(&png_of(&answer)).unwrap(), "p").unwrap();
+        assert_eq!(placed.dimensions(), (200, 100));
+        assert_eq!(placed.get_pixel(140, 50).0, [250, 0, 0, 255]);
+        assert_eq!(placed.get_pixel(20, 50).0, [10, 20, 30, 255]);
+    }
+
+    #[tokio::test]
+    async fn a_masked_edit_reaches_lemonade_without_its_mask() {
+        let fake = Fake::default();
+        *fake.vision.lock().unwrap() = true;
+        let server = serve(fake.clone()).await;
+        let (canvas, held) = masked_canvas();
+        let edit = ImageArgs {
+            edit: vec![haruspex_core::job_images::EditPicture {
+                name: "canvas.png".into(),
+                bytes: canvas,
+            }],
+            mask: Some(held),
+            ..call(json!({ "prompt": "add a buoy" }))
+        };
+        let made = make(&server, "ming", &edit).await.unwrap();
+        let form = fake.edits.lock().unwrap()[0].clone();
+        assert!(form.contains("name=\"image[]\"; filename=\"canvas.png\""));
+        assert!(!form.contains("name=\"mask\""));
+        // The whole canvas comes back, ready to paste through the mask.
+        let out = png::decode_rgba(&made.bytes, "made").unwrap();
+        assert_eq!(out.dimensions(), (200, 100));
     }
 
     #[tokio::test]

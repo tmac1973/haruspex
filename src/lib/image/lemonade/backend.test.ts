@@ -4,6 +4,9 @@ vi.mock('@tauri-apps/api/core', async () =>
 	(await import('#lib/testing/invoke.ts')).mockTauriCore()
 );
 const settings = vi.hoisted(() => ({ imageModels: [] as ImageModelEntry[] }));
+// The window's canvas isn't in the test DOM; `frame.test.ts` covers the framing.
+const frame = vi.hoisted(() => ({ frameMaskedEdit: vi.fn(async (): Promise<unknown> => null) }));
+vi.mock('#lib/image/lemonade/frame.ts', () => frame);
 vi.mock('#lib/stores/settings.ts', async (importOriginal) =>
 	(await import('#lib/testing/settings.ts')).mockSettingsModule(importOriginal, { settings })
 );
@@ -356,14 +359,25 @@ describe('lemonade edits and upscaling', () => {
 		]);
 	});
 
-	it('sends an edit’s mask as the form’s mask part', async () => {
+	it('sends the window around an edit’s mask, with no mask, and lays the answer back', async () => {
 		editEntry({ model: 'qwen21' });
 		use(withEditing);
 		const mask = { name: 'mask.png', hash: 'b'.repeat(64) };
-		await lemonadeBackend.generate({ ...edit, edit: { ...edit.edit!, mask } });
+		const place = vi.fn(async () => new Uint8Array([9, 9]));
+		frame.frameMaskedEdit.mockResolvedValueOnce({
+			edit: { images: [{ name: 'car.png', bytes: [1, 2] }] },
+			width: 768,
+			height: 512,
+			place
+		});
+		const r = await lemonadeBackend.generate({ ...edit, edit: { ...edit.edit!, mask } });
+		expect(frame.frameMaskedEdit).toHaveBeenCalledWith({ ...edit.edit!, mask }, [1024, 768]);
 		const args = invokeArgs<Upload>(vi.mocked(invoke), 'lemonade_upload', -1);
-		expect(args.files.map((f) => f.field)).toEqual(['image[]', 'mask']);
-		expect(args.files[1]).toMatchObject({ hash: 'b'.repeat(64), cache: 'image' });
+		expect(args.files.map((f) => f.field)).toEqual(['image[]']);
+		expect(args.files[0]).toMatchObject({ filename: 'car.png', bytes: [1, 2] });
+		expect(args.call.body).toMatchObject({ size: '768x512' });
+		expect(place).toHaveBeenCalledWith(new Uint8Array([4, 5, 6]));
+		expect(Array.from(r.images[0].bytes)).toEqual([9, 9]);
 	});
 
 	it('refuses an edit without the vision weights, pointing at Add editing', async () => {

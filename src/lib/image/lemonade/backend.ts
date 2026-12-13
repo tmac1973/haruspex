@@ -54,6 +54,7 @@ import {
 	type LemonadeConfig
 } from '#lib/image/lemonade/client.ts';
 import { refreshOptions } from '#lib/image/lemonade/options.ts';
+import { frameMaskedEdit } from '#lib/image/lemonade/frame.ts';
 
 /**
  * One generation, plus a model load when another image model is resident:
@@ -141,22 +142,25 @@ async function edit(
 			`${modelLabel(model)} on Lemonade can't edit — Settings → Image generation → Add editing.`
 		);
 	}
+	// A mask can't be held to here: the window around it is sent instead (`frame.ts`).
+	const framed = await frameMaskedEdit(req.edit!, [req.width, req.height]);
 	const fields = buildEditFields({
 		model: model.name,
 		prompt: req.prompt,
 		negativePrompt: req.negativePrompt,
 		seed,
-		width: req.width,
-		height: req.height,
+		width: framed?.width ?? req.width,
+		height: framed?.height ?? req.height,
 		sampler
 	});
 	const payload = await lemonadeUpload(
 		cfg,
 		{ path: ROUTES.edits, fields, timeoutMs: GENERATE_TIMEOUT_MS },
-		editUploads(req.edit!),
+		editUploads(framed?.edit ?? req.edit!),
 		signal
 	);
-	return imagesFrom(payload);
+	const images = imagesFrom(payload);
+	return framed ? Promise.all(images.map((i) => framed.place(i))) : images;
 }
 
 /** A model's name for a dropdown: its description up to the dash. */
