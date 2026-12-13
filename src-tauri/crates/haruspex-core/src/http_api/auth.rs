@@ -518,12 +518,16 @@ impl AuthConfig {
     }
 }
 
+/// The cookie a browser signed in through `/api/v1/auth/session` holds: a
+/// device's token, so the owner API's own routes take it too.
+pub const SESSION_COOKIE: &str = "haruspex_session";
+
 /// Format the `Set-Cookie` header value for an authenticated session.
 pub fn build_session_cookie(token: &str, secure: bool) -> String {
     if secure {
-        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
+        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Secure")
     } else {
-        format!("haruspex_session={token}; HttpOnly; SameSite=Strict; Path=/")
+        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/")
     }
 }
 
