@@ -208,6 +208,18 @@ describe('background: true', () => {
 		expect(getTask('image-1')).toBeTruthy();
 	});
 
+	it('refuses a model nobody has at once, without a task that fails later', async () => {
+		const out = await executeTool(
+			'generate_image',
+			{ prompt: 'a kite', background: true, model: 'nobody' },
+			chat
+		);
+		expect(JSON.parse(out.result).error).toBe(
+			'There is no image model called "nobody". The models are: ComfyUI.'
+		);
+		expect(vi.mocked(invoke).mock.calls.some(([c]) => c === 'task_create')).toBe(false);
+	});
+
 	it('draws as before without it, or with no chat to own a task', async () => {
 		const out = await executeTool(
 			'generate_image',

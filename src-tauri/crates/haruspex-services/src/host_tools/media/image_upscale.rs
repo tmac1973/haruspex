@@ -701,6 +701,9 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let env = app_env(&media.host, &media.db);
     let named = trimmed(args.get("model")).to_string();
     if let Some(place) = super::image_task::place(media, args, ctx) {
+        if let Some(why) = super::image_task::unknown_model(media, args) {
+            return failed(why);
+        }
         let source_hash = match keep_picture(
             &media.db,
             &image_dir,

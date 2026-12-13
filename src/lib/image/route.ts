@@ -235,24 +235,33 @@ async function ready(
 	return { backend, caps };
 }
 
+/**
+ * The entry a chat model named, or why there is none. Its name, in any case,
+ * or the model on its server when one entry has it: a chat model writes
+ * "Chroma1-Flash" for chroma1-flash (#1317), or "ming-gpu1" for Ming after
+ * reading it in an answer.
+ */
+export function namedImageEntry(name: string): ImageModelEntry | string {
+	const entries = imageEntries();
+	const want = name.trim().toLowerCase();
+	const byModel = entries.filter((e) => e.model.toLowerCase() === want);
+	const entry =
+		entries.find((e) => e.name === name) ??
+		entries.find((e) => e.name.toLowerCase() === want) ??
+		(byModel.length === 1 ? byModel[0] : undefined);
+	if (entry) return entry;
+	const names = entries.map((e) => e.name).join(', ');
+	// A model it used earlier in the chat, turned off since (#1352).
+	const off = allImageEntries().find((e) => e.disabled && e.name.toLowerCase() === want);
+	return off
+		? `${off.name} is turned off in Settings → Image generation. The models on are: ${names}.`
+		: `There is no image model called "${name}". The models are: ${names}.`;
+}
+
 /** Run `need` on the entry the chat model named, or refuse saying who can. */
 async function routeNamed<T>(name: string, need: ImageNeed, run: Run<T>): Promise<Routed<T>> {
-	const entries = imageEntries();
-	// A model writes "Chroma1-Flash" for chroma1-flash, from a web page or its own idea (#1317).
-	const want = name.trim().toLowerCase();
-	const entry =
-		entries.find((e) => e.name === name) ?? entries.find((e) => e.name.toLowerCase() === want);
-	if (!entry) {
-		const names = entries.map((e) => e.name).join(', ');
-		// A model it used earlier in the chat, turned off since (#1352).
-		const off = allImageEntries().find((e) => e.disabled && e.name.toLowerCase() === want);
-		throw new ImageBackendError(
-			'rejected',
-			off
-				? `${off.name} is turned off in Settings → Image generation. The models on are: ${names}.`
-				: `There is no image model called "${name}". The models are: ${names}.`
-		);
-	}
+	const entry = namedImageEntry(name);
+	if (typeof entry === 'string') throw new ImageBackendError('rejected', entry);
 	if (entry.caps && !meetsNeed(entry.caps, need)) throw namedCannot(entry, entry.caps, need);
 	let got: { backend: ImageBackend; caps: ImageBackendCapabilities };
 	try {
