@@ -21,6 +21,7 @@ import {
 	detachedShellUrl,
 	fullAccessFromUrl,
 	handBackToMain,
+	shellNameFromUrl,
 	listenForReattach,
 	openDetachedShell
 } from './windows.ts';
@@ -57,6 +58,16 @@ describe('detached shell windows', () => {
 		expect(readOnly.pathname).toBe('/shell/3');
 		expect(fullAccessFromUrl(readOnly)).toBe(false);
 	});
+
+	it("carry the tab's name, so it comes back with it", () => {
+		const named = new URL(detachedShellUrl(3, true, 'build box & co'), 'http://localhost');
+		expect(named.pathname).toBe('/shell/3');
+		expect(fullAccessFromUrl(named)).toBe(true);
+		expect(shellNameFromUrl(named)).toBe('build box & co');
+		expect(shellNameFromUrl(new URL(detachedShellUrl(3, false), 'http://localhost'))).toBe('Shell');
+		expect(detachedShellUrl(3, false)).toBe('/shell/3');
+		expect(detachedShellUrl(3, true)).toBe('/shell/3?access=full');
+	});
 });
 
 describe('openDetachedShell', () => {
@@ -72,7 +83,7 @@ describe('openDetachedShell', () => {
 		});
 		expect(openAppWindow).toHaveBeenCalledWith({
 			label: 'shell-42',
-			url: '/shell/42?access=full',
+			url: '/shell/42?access=full&name=build+box',
 			title: 'build box',
 			// The terminal's width beside the saved sidebar's, rounded.
 			width: 760 + 340,

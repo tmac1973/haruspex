@@ -33,11 +33,16 @@ interface ReattachPayload {
 }
 
 /**
- * The detached-shell route for a PTY. The assistant's mode goes along in the
- * query, so a Full-access shell stays Full access in its own window.
+ * The detached-shell route for a PTY. The assistant's mode and the tab's name
+ * go along in the query, so a Full-access shell stays Full access in its own
+ * window, and a tab comes back with the name it left with.
  */
-export function detachedShellUrl(ptyId: number, fullAccess: boolean): string {
-	return `/shell/${ptyId}${fullAccess ? '?access=full' : ''}`;
+export function detachedShellUrl(ptyId: number, fullAccess: boolean, name?: string): string {
+	const query = new URLSearchParams();
+	if (fullAccess) query.set('access', 'full');
+	if (name) query.set('name', name);
+	const q = query.toString();
+	return `/shell/${ptyId}${q ? `?${q}` : ''}`;
 }
 
 /** The mode a detached-shell URL carries (see `detachedShellUrl`). */
@@ -45,6 +50,13 @@ export function fullAccessFromUrl(url: {
 	searchParams: { get(name: string): string | null };
 }): boolean {
 	return url.searchParams.get('access') === 'full';
+}
+
+/** The tab name a detached-shell URL carries, else "Shell". */
+export function shellNameFromUrl(url: {
+	searchParams: { get(name: string): string | null };
+}): string {
+	return url.searchParams.get('name')?.trim() || 'Shell';
 }
 
 /**
@@ -65,7 +77,7 @@ export async function openDetachedShell(session: ShellSession): Promise<void> {
 	try {
 		await openAppWindow({
 			label: `shell-${ptyId}`,
-			url: detachedShellUrl(ptyId, session.fullAccess),
+			url: detachedShellUrl(ptyId, session.fullAccess, session.name),
 			title: session.name,
 			width: DETACHED_TERMINAL_TARGET + sidebarWidth,
 			height: 700
