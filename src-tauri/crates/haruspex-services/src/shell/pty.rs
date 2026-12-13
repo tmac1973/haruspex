@@ -217,58 +217,79 @@ fn plan_bash(integration_dir: &Path) -> Option<SpawnPlan> {
 }
 
 /// Prepare a zsh integration plan. We override ZDOTDIR to a temp dir whose
-/// `.zshrc` sources the user's real `.zshrc` and then our OSC 133 hook
-/// (interactive rc, where the hook belongs).
+/// startup files stand in for the user's, then hand the user's own folder
+/// back:
 ///
-/// When `login` is true (macOS — the shell is launched `zsh -l`), zsh also
-/// reads `.zprofile`/`.zlogin` from ZDOTDIR. We write thin shims there that
-/// source the user's real login files so their PATH setup (nvm, pyenv, …)
-/// runs. `/etc/zprofile` is read regardless of ZDOTDIR, so `path_helper`
-/// (and thus `/opt/homebrew/bin`) is already on PATH by the time these run.
+/// - `.zshenv` runs the user's `.zshenv` with their ZDOTDIR (it may move it,
+///   as `ZDOTDIR=~/.config/zsh` does) and notes where it ended up;
+/// - `.zprofile`, read only when `login` is true (macOS launches `zsh -l`),
+///   runs the user's, so their PATH setup (nvm, pyenv, …) is there.
+///   `/etc/zprofile` is read regardless of ZDOTDIR, so `path_helper` (and
+///   `/opt/homebrew/bin`) is already on PATH by then;
+/// - `.zshrc` puts the user's ZDOTDIR back, runs their `.zshrc` and then our
+///   OSC 133 hook. zsh reads `.zlogin` after `.zshrc`, so a login shell gets
+///   the user's own `.zlogin` from their folder.
+///
+/// With ZDOTDIR left on the temp dir, zsh skipped the user's `.zshenv`, and
+/// anything that writes beside `${ZDOTDIR:-~}` (`p10k configure`, a
+/// completion dump) wrote into the temp dir.
 fn plan_zsh(integration_dir: &Path, login: bool) -> Option<SpawnPlan> {
     let hook = integration_dir.join("haruspex.zsh");
     if !hook.is_file() {
         return None;
     }
     let dir = tempdir_in_session()?;
-    let zdotdir = dir.join("zdotdir");
-    std::fs::create_dir_all(&zdotdir).ok()?;
-    let user_zdotdir = std::env::var("ZDOTDIR")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
-    let user_zshrc = PathBuf::from(&user_zdotdir).join(".zshrc");
-    let mut contents = String::new();
-    if user_zshrc.is_file() {
-        contents.push_str(&format!(
-            "[ -f {z} ] && . {z}\n",
-            z = shell_quote(&user_zshrc.to_string_lossy())
-        ));
-    }
-    contents.push_str(&format!(". {}\n", shell_quote(&hook.to_string_lossy())));
-    write_file(&zdotdir.join(".zshrc"), &contents).ok()?;
-
-    if login {
-        // Source the user's real login files so login-only PATH setup runs.
-        for name in [".zprofile", ".zlogin"] {
-            let user_file = PathBuf::from(&user_zdotdir).join(name);
-            if user_file.is_file() {
-                let line = format!(
-                    "[ -f {f} ] && . {f}\n",
-                    f = shell_quote(&user_file.to_string_lossy())
-                );
-                // Best-effort: a missing shim just means that login file
-                // isn't sourced; the interactive hook still loads.
-                let _ = write_file(&zdotdir.join(name), &line);
-            }
-        }
-    }
-
+    let user_zdotdir = std::env::var("ZDOTDIR").ok().filter(|s| !s.is_empty());
+    let zdotdir = write_zsh_shims(&dir, &hook, user_zdotdir.as_deref(), login)?;
     Some(SpawnPlan {
         args: Vec::new(),
         env: vec![("ZDOTDIR".to_string(), zdotdir.to_string_lossy().to_string())],
         tempdirs: vec![dir],
     })
+}
+
+/// Write the stand-in startup files under `dir` (see `plan_zsh`) and return
+/// the folder ZDOTDIR points at. `user_zdotdir` is the ZDOTDIR the app was
+/// started with, if any.
+fn write_zsh_shims(
+    dir: &Path,
+    hook: &Path,
+    user_zdotdir: Option<&str>,
+    login: bool,
+) -> Option<PathBuf> {
+    let zdotdir = dir.join("zdotdir");
+    std::fs::create_dir_all(&zdotdir).ok()?;
+    let ours = shell_quote(&zdotdir.to_string_lossy());
+    let start = match user_zdotdir {
+        Some(z) => format!("ZDOTDIR={}\n", shell_quote(z)),
+        None => "unset ZDOTDIR\n".to_string(),
+    };
+    // The user's folder, and whether they set one: an unset ZDOTDIR is put
+    // back unset, as zsh would have it.
+    let note = "HARUSPEX_USER_ZDOTDIR=\"${ZDOTDIR:-$HOME}\"\n\
+                HARUSPEX_USER_ZDOTDIR_SET=${ZDOTDIR+1}\n";
+    let zshenv = format!(
+        "{start}[ -f \"${{ZDOTDIR:-$HOME}}/.zshenv\" ] && . \"${{ZDOTDIR:-$HOME}}/.zshenv\"\n\
+         {note}export ZDOTDIR={ours}\n"
+    );
+    write_file(&zdotdir.join(".zshenv"), &zshenv).ok()?;
+    let give_back = "if [ -n \"$HARUSPEX_USER_ZDOTDIR_SET\" ]; then \
+                     export ZDOTDIR=\"$HARUSPEX_USER_ZDOTDIR\"; else unset ZDOTDIR; fi\n";
+    if login {
+        let zprofile = format!(
+            "{give_back}[ -f \"${{ZDOTDIR:-$HOME}}/.zprofile\" ] && . \"${{ZDOTDIR:-$HOME}}/.zprofile\"\n\
+             {note}export ZDOTDIR={ours}\n"
+        );
+        write_file(&zdotdir.join(".zprofile"), &zprofile).ok()?;
+    }
+    let zshrc = format!(
+        "{give_back}unset HARUSPEX_USER_ZDOTDIR HARUSPEX_USER_ZDOTDIR_SET\n\
+         [ -f \"${{ZDOTDIR:-$HOME}}/.zshrc\" ] && . \"${{ZDOTDIR:-$HOME}}/.zshrc\"\n\
+         . {}\n",
+        shell_quote(&hook.to_string_lossy())
+    );
+    write_file(&zdotdir.join(".zshrc"), &zshrc).ok()?;
+    Some(zdotdir)
 }
 
 fn tempdir_in_session() -> Option<PathBuf> {
@@ -314,6 +335,84 @@ fn shell_quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run zsh as the Shell tab starts it, from a fake home, and print what
+    /// the startup files left behind. None when zsh isn't installed.
+    fn zsh_session(home: &Path, user_zdotdir: Option<&str>, login: bool) -> Option<String> {
+        let found = std::process::Command::new("zsh").arg("--version").output();
+        if !found.map(|o| o.status.success()).unwrap_or(false) {
+            return None;
+        }
+        let dir = home.join("plan");
+        std::fs::create_dir_all(&dir).unwrap();
+        let hook = dir.join("haruspex.zsh");
+        std::fs::write(&hook, "HOOKED=1\n").unwrap();
+        let zdotdir = write_zsh_shims(&dir, &hook, user_zdotdir, login).unwrap();
+        let mut cmd = std::process::Command::new("zsh");
+        if login {
+            cmd.arg("-l");
+        }
+        let out = cmd
+            .args([
+                "-i",
+                "-c",
+                "print -r -- \"env=$FROM_ENV rc=$FROM_RC profile=$FROM_PROFILE \
+                    login=$FROM_LOGIN hook=$HOOKED zdotdir=${ZDOTDIR-unset} \
+                    left=${HARUSPEX_USER_ZDOTDIR-none}\"",
+            ])
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("ZDOTDIR", &zdotdir)
+            .output()
+            .unwrap();
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+
+    #[test]
+    fn zsh_runs_the_users_zshenv_and_gets_its_zdotdir_back() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        std::fs::write(h.join(".zshenv"), "FROM_ENV=1\n").unwrap();
+        std::fs::write(h.join(".zshrc"), "FROM_RC=1\n").unwrap();
+        let Some(got) = zsh_session(h, None, false) else {
+            return;
+        };
+        assert_eq!(
+            got, "env=1 rc=1 profile= login= hook=1 zdotdir=unset left=none",
+            "an unset ZDOTDIR is put back unset"
+        );
+    }
+
+    #[test]
+    fn zsh_follows_a_zdotdir_the_users_zshenv_moves() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let conf = h.join(".config/zsh");
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::write(
+            h.join(".zshenv"),
+            format!("FROM_ENV=1\nZDOTDIR={}\n", conf.display()),
+        )
+        .unwrap();
+        for (name, var) in [
+            (".zshrc", "FROM_RC"),
+            (".zprofile", "FROM_PROFILE"),
+            (".zlogin", "FROM_LOGIN"),
+        ] {
+            std::fs::write(conf.join(name), format!("{var}=1\n")).unwrap();
+        }
+        let Some(got) = zsh_session(h, None, true) else {
+            return;
+        };
+        assert_eq!(
+            got,
+            format!(
+                "env=1 rc=1 profile=1 login=1 hook=1 zdotdir={} left=none",
+                conf.display()
+            )
+        );
+    }
 
     #[test]
     fn shell_quote_handles_apostrophes() {
