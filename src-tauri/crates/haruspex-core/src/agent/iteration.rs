@@ -127,16 +127,24 @@ pub fn current_write_guard() -> Option<std::sync::Arc<crate::code_writes::TurnWr
         .flatten()
 }
 
-/// The files a call writes, as it names them: `check_3d`'s `out` (the .glb)
-/// too. `Err` for a command, which may write anything.
+/// The files a call writes, as it names them: `check_3d`'s .glb too, at its
+/// `out` or, with neither `out` nor `glb: false`, beside its module under
+/// the module's name. `Err` for a command, which may write anything.
 fn written_paths(name: &str, args: &Value) -> Result<Vec<String>, ()> {
     use crate::code_writes::turn_writes::{writes_of, Writes};
     match (name, writes_of(name, args)) {
-        ("check_3d", _) => Ok(args
-            .get("out")
-            .and_then(Value::as_str)
-            .map(|out| vec![out.to_string()])
-            .unwrap_or_default()),
+        ("check_3d", writes) => {
+            let mut paths = match writes {
+                Writes::Files(paths) => paths,
+                _ => Vec::new(),
+            };
+            if let Some(out) = args.get("out").and_then(Value::as_str) {
+                if !paths.iter().any(|p| p == out) {
+                    paths.push(out.to_string());
+                }
+            }
+            Ok(paths)
+        }
         (_, Writes::Files(paths)) => Ok(paths),
         (_, Writes::Command) => Err(()),
         (_, Writes::Nothing) => Ok(Vec::new()),
@@ -718,6 +726,41 @@ mod writable_tests {
         assert_eq!(
             writable_refusal("fs_write_text", &write("a.js"), &[], "/p").as_deref(),
             Some("You may write only: nothing. Write a.js's content into one of those instead.")
+        );
+    }
+
+    #[test]
+    fn a_native_delegate_may_not_write_the_glb_check_3d_makes_by_default() {
+        // A native 3D delegate holds only its two modules. check_3d without
+        // `glb: false` writes the module's .glb beside it, which slipped past
+        // when only `out` counted.
+        let allowed = vec![
+            "src/models/tree.js".to_string(),
+            "src/models/tree.anim.js".to_string(),
+        ];
+        assert_eq!(
+            writable_refusal(
+                "check_3d",
+                &json!({ "path": "src/models/tree.js" }),
+                &allowed,
+                "/p"
+            )
+            .as_deref(),
+            Some("You may write only: src/models/tree.js, src/models/tree.anim.js. Write src/models/tree.glb's content into one of those instead.")
+        );
+        assert_eq!(
+            writable_refusal(
+                "check_3d",
+                &json!({ "path": "src/models/tree.js", "anim": "src/models/tree.anim.js", "glb": false }),
+                &allowed,
+                "/p"
+            ),
+            None
+        );
+        // A .glb made another way, checked as it is, writes nothing.
+        assert_eq!(
+            writable_refusal("check_3d", &json!({ "path": "assets/x.glb" }), &[], "/p"),
+            None
         );
     }
 }
