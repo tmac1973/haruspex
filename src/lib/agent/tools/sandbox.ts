@@ -140,6 +140,19 @@ registerTool({
 	}
 });
 
+/**
+ * The packages an install_package call names. Core's own install_package
+ * (`tools/native/python.rs`) also takes a `packages` list, and the window
+ * labels those steps too.
+ */
+export function packagesNamed(args: Record<string, unknown>): string[] {
+	const list = Array.isArray(args.packages) ? args.packages : [];
+	return [args.package, ...list]
+		.filter((p): p is string => typeof p === 'string')
+		.map((p) => p.trim())
+		.filter(Boolean);
+}
+
 registerTool({
 	category: 'sandbox',
 	schema: {
@@ -160,7 +173,7 @@ registerTool({
 			}
 		}
 	},
-	displayLabel: (args) => `install ${args.package as string}`,
+	displayLabel: (args) => `install ${packagesNamed(args).join(', ') || 'a package'}`,
 	async execute(args, ctx) {
 		const pkg = args.package;
 		if (typeof pkg !== 'string' || !pkg.trim()) {
