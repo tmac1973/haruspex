@@ -187,8 +187,23 @@ pub fn run() {
                 .map_err(|e| format!("Failed to resolve app data dir: {e}"))?;
             secrets::init(data_dir.clone());
             let db_path = data_dir.join("haruspex.db");
-            let database = Database::open(&db_path)
-                .map_err(|e| format!("Failed to initialize database: {e}"))?;
+            // A database Haruspex can't open (one a newer version wrote, a
+            // full disk before an upgrade's backup) ends startup with a
+            // dialog saying why, not a silent exit. Nothing else has
+            // started yet, so the dialog's button just ends the process.
+            let database = match Database::open(&db_path) {
+                Ok(db) => db,
+                Err(e) => {
+                    log::error!("[startup] Failed to initialize database: {e}");
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog()
+                        .message(e)
+                        .title("Haruspex can't start")
+                        .kind(MessageDialogKind::Error)
+                        .show(|_| std::process::exit(1));
+                    return Ok(());
+                }
+            };
             if let Err(e) = haruspex_core::settings::migrate_legacy_files(&data_dir, &database) {
                 log::warn!("[settings] legacy settings migration warning: {e}");
             }

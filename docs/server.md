@@ -43,6 +43,13 @@ computer only until a paired browser turns on Settings → Remote control's
 choice for other devices, or the unit's `ExecStart` gets `--bind-all`.
 Logs go to `journalctl -u haruspex-server`.
 
+The server won't open a database a newer release has changed, so going
+back a version can't damage it: it says so and exits. Before an upgrade
+changes the database, it copies it to `backups/` in the data folder
+(`haruspex-db-v<schema>-<time>.db`, the newest three kept). If the copy
+fails (a full disk, usually), the database is left as it was and the
+server doesn't start.
+
 ## Build and run
 
 ```bash

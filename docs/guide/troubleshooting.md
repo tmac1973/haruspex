@@ -54,7 +54,7 @@ Research plus a deck with images in one message often fails. Research first, the
 
 ## Image generation problems
 
-Image generation is new and off by default. It has been tested most on Linux with an AMD GPU. While it runs it uses most of a 16 GB card, so other GPU work suffers. See the `images` page.
+Image generation is off by default and tested most on Linux with an AMD GPU. While it runs it uses most of a 16 GB card, so other GPU work suffers. See the `images` page.
 
 ## Games or other programs are slow
 
@@ -64,15 +64,19 @@ Haruspex keeps the model in GPU memory. Close it to game, or use a smaller model
 
 The app is not code-signed. On Windows, click **More info → Run anyway** at the SmartScreen warning. On macOS, right-click the app the first time and choose **Open**.
 
+## "A newer version of Haruspex" used the database
+
+Haruspex won't open a database a newer version has changed, so going back a release can't damage it. Install the newer version again. Each upgrade first copies the database to the `backups` folder beside it; the newest three are kept.
+
 ## Can't reach a server on my network (macOS)
 
-Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. If it fails after an update, toggle it.
+Turn Haruspex on in System Settings → Privacy & Security → Local Network and reopen it. After an update, toggle it.
 
 ## The model server will not start
 
-The status badge names the model of the chat or job in view (in Code, each session names its own), and the Settings → Inference server's state: **Ready**, **Starting**, **Error** or **Stopped**. Click it for Settings → Inference, or on **Error** the logs. Its Server section has **Restart Server**, **Start Server**, **Stop Server** and **Run Setup Wizard** to pick a model.
+The status badge shows the Settings → Inference server's state: **Ready**, **Starting**, **Error** or **Stopped**. Click it for Settings → Inference, or on **Error** the logs. Its Server section has **Restart Server**, **Start Server**, **Stop Server** and **Run Setup Wizard** to pick a model.
 
-If you set Settings → Inference → **Extra llama-server arguments**, clear them and restart: a typo there stops the server.
+If you set Settings → Inference → **Extra llama-server arguments**, clear them and restart.
 
 ## A cloud model says an API key is missing
 
@@ -80,7 +84,7 @@ Settings → API keys marks a key the secret store has lost. Type it in again th
 
 ## Find the logs
 
-Click the terminal icon in the toolbar (tooltip "Sidecar Logs"). It lists Haruspex's logs (App, Debug, Tools, search Stats), the servers (LLM, TTS, Whisper, Video whisper, Image, MCP) and Crashes. **Video whisper** is the video tools' speech-to-text. **Image** shows the bundled engine or ComfyUI calls. Each has **Copy all**. On Debug and Tools, pick a chat in **All chats** to copy just its lines. **Pretty** adds **Copy** to each entry.
+Click the terminal icon in the toolbar (tooltip "Sidecar Logs"). It lists Haruspex's logs (App, Debug, Tools, search Stats), the servers (LLM, TTS, Whisper, Video whisper, Image, MCP) and Crashes. Each has **Copy all**; on Debug and Tools, **All chats** narrows it to one chat.
 
 ## Report a bug
 

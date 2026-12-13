@@ -488,6 +488,7 @@ impl Database {
             conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate().unwrap();
+        db.with_conn(schema::set_version).unwrap();
         db
     }
 
@@ -511,12 +512,29 @@ impl Database {
         )
         .map_err(|e| format!("Failed to set pragmas: {}", e))?;
 
+        // Refuse a file a newer build wrote, and copy an older one aside
+        // before it changes. See db/schema.rs.
+        let found = schema::stored_version(&conn)?;
+        if found > schema::SCHEMA_VERSION {
+            return Err(schema::newer_than_this_build(found, db_path));
+        }
+        if found < schema::SCHEMA_VERSION && !schema::is_empty(&conn)? {
+            schema::back_up_before_upgrade(&conn, db_path, found)?;
+        }
+
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate()?;
+        if found != schema::SCHEMA_VERSION {
+            db.with_conn(schema::set_version)?;
+        }
 
-        info!("Database initialized at {:?}", db_path);
+        info!(
+            "Database initialized at {:?} (schema {})",
+            db_path,
+            schema::SCHEMA_VERSION
+        );
         Ok(db)
     }
 
@@ -548,6 +566,16 @@ impl Database {
         })
     }
 
+    /// Run `f` on the connection while holding its lock.
+    pub(crate) fn with_conn<T>(
+        &self,
+        f: impl FnOnce(&Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        f(&self.conn())
+    }
+
+    /// Bring the schema up to date. Every change here bumps
+    /// `schema::SCHEMA_VERSION`; a test holds them together.
     pub fn migrate(&self) -> Result<(), String> {
         let conn = self.conn();
         conn.execute_batch(
@@ -1537,6 +1565,7 @@ pub mod notebooks;
 mod peer_lists;
 mod prompts;
 mod runs;
+pub mod schema;
 pub mod settings;
 mod stats;
 mod tasks;
