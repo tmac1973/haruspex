@@ -252,3 +252,15 @@ describe('sandbox tools', () => {
 		expect(names).not.toContain('run_python');
 	});
 });
+
+describe('packagesNamed', () => {
+	it("labels core's packages list as well as one package", async () => {
+		const { packagesNamed } = await import('#lib/agent/tools/sandbox.ts');
+		expect(packagesNamed({ package: 'pandas==2.1.0' })).toEqual(['pandas==2.1.0']);
+		expect(packagesNamed({ packages: ['faster-whisper', ' numpy ', 3, ''] })).toEqual([
+			'faster-whisper',
+			'numpy'
+		]);
+		expect(packagesNamed({})).toEqual([]);
+	});
+});
