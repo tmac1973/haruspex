@@ -28,7 +28,7 @@
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
-	import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
+	import { canChangeSettings, isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
 	import { getSettingsNav, settingsNavHandled } from '#lib/stores/settingsNav.svelte.ts';
 	import { mcpAttentionCount } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -277,6 +277,12 @@
 
 	const hostOnly = (id: Category): boolean =>
 		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
+
+	/** Sections that only show things, open to a device that can't change settings. */
+	const READ_ONLY_OPEN: ReadonlySet<Category> = new Set<Category>(['feedback', 'licences']);
+
+	/** A device paired without Settings sees the section, but every control is off. */
+	const readOnly = $derived(!canChangeSettings() && !READ_ONLY_OPEN.has(activeCategory));
 </script>
 
 <div class="settings-header">
@@ -325,74 +331,84 @@
 		<h2 class="pane-title">{activeDef?.label ?? 'Settings'}</h2>
 		<p class="pane-subtitle">{activeDef?.subtitle ?? ''}</p>
 		<div class="pane-content">
-			{#if hostOnly(activeCategory)}
-				<section class="settings-section">
-					{#if isAdminSession()}
-						<p
-							class="host-only"
-							title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
-						>
-							This section doesn't work in a browser yet.
-						</p>
-					{:else}
-						<p
-							class="host-only"
-							title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
-						>
-							Change these on the computer Haruspex runs on.
-						</p>
-					{/if}
-				</section>
-			{:else if activeCategory === 'general'}
-				<GeneralSection />
-			{:else if activeCategory === 'inference'}
-				<InferenceSection />
-			{:else if activeCategory === 'apiKeys'}
-				<ApiKeysSection />
-			{:else if activeCategory === 'chat'}
-				<ChatSection />
-			{:else if activeCategory === 'memory'}
-				<MemorySection />
-			{:else if activeCategory === 'notebooks'}
-				<NotebooksSection />
-			{:else if activeCategory === 'skills'}
-				<SkillsSection />
-			{:else if activeCategory === 'audio'}
-				<AudioSection />
-			{:else if activeCategory === 'search'}
-				<SearchSection />
-			{:else if activeCategory === 'network'}
-				<NetworkSection />
-			{:else if activeCategory === 'integrations'}
-				<EmailSection />
-				<CalendarSection />
-			{:else if activeCategory === 'mcp'}
-				<McpSection />
-			{:else if activeCategory === 'screen'}
-				<DesktopSection />
-			{:else if activeCategory === 'cameras'}
-				<CamerasSection />
-			{:else if activeCategory === 'shell'}
-				<ShellSection />
-			{:else if activeCategory === 'code'}
-				<CodeSection />
-			{:else if activeCategory === 'image'}
-				<ImageSection />
-			{:else if activeCategory === 'music'}
-				<MusicSection />
-			{:else if activeCategory === 'videoGen'}
-				<VideoGenSection />
-			{:else if activeCategory === 'videoEditing'}
-				<VideoEditingSection />
-			{:else if activeCategory === 'remote'}
-				<RemoteSection />
-			{:else if activeCategory === 'remoteControl'}
-				<OwnerApiSection />
-			{:else if activeCategory === 'feedback'}
-				<FeedbackSection />
-			{:else if activeCategory === 'licences'}
-				<LicencesSection />
+			{#if readOnly && !hostOnly(activeCategory)}
+				<p
+					class="host-only read-only-note"
+					title="Tick Settings for this device in Settings → Remote control on the computer Haruspex runs on."
+				>
+					This device can look at settings but not change them.
+				</p>
 			{/if}
+			<fieldset class="pane-fieldset" disabled={readOnly}>
+				{#if hostOnly(activeCategory)}
+					<section class="settings-section">
+						{#if isAdminSession()}
+							<p
+								class="host-only"
+								title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
+							>
+								This section doesn't work in a browser yet.
+							</p>
+						{:else}
+							<p
+								class="host-only"
+								title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
+							>
+								Change these on the computer Haruspex runs on.
+							</p>
+						{/if}
+					</section>
+				{:else if activeCategory === 'general'}
+					<GeneralSection />
+				{:else if activeCategory === 'inference'}
+					<InferenceSection />
+				{:else if activeCategory === 'apiKeys'}
+					<ApiKeysSection />
+				{:else if activeCategory === 'chat'}
+					<ChatSection />
+				{:else if activeCategory === 'memory'}
+					<MemorySection />
+				{:else if activeCategory === 'notebooks'}
+					<NotebooksSection />
+				{:else if activeCategory === 'skills'}
+					<SkillsSection />
+				{:else if activeCategory === 'audio'}
+					<AudioSection />
+				{:else if activeCategory === 'search'}
+					<SearchSection />
+				{:else if activeCategory === 'network'}
+					<NetworkSection />
+				{:else if activeCategory === 'integrations'}
+					<EmailSection />
+					<CalendarSection />
+				{:else if activeCategory === 'mcp'}
+					<McpSection />
+				{:else if activeCategory === 'screen'}
+					<DesktopSection />
+				{:else if activeCategory === 'cameras'}
+					<CamerasSection />
+				{:else if activeCategory === 'shell'}
+					<ShellSection />
+				{:else if activeCategory === 'code'}
+					<CodeSection />
+				{:else if activeCategory === 'image'}
+					<ImageSection />
+				{:else if activeCategory === 'music'}
+					<MusicSection />
+				{:else if activeCategory === 'videoGen'}
+					<VideoGenSection />
+				{:else if activeCategory === 'videoEditing'}
+					<VideoEditingSection />
+				{:else if activeCategory === 'remote'}
+					<RemoteSection />
+				{:else if activeCategory === 'remoteControl'}
+					<OwnerApiSection />
+				{:else if activeCategory === 'feedback'}
+					<FeedbackSection />
+				{:else if activeCategory === 'licences'}
+					<LicencesSection />
+				{/if}
+			</fieldset>
 		</div>
 	</div>
 </div>
@@ -529,5 +545,17 @@
 
 	.pane-content {
 		max-width: 640px;
+	}
+
+	/* Only there to switch every control off at once; no box of its own. */
+	.pane-fieldset {
+		border: 0;
+		margin: 0;
+		padding: 0;
+		min-width: 0;
+	}
+
+	.read-only-note {
+		margin-bottom: 12px;
 	}
 </style>

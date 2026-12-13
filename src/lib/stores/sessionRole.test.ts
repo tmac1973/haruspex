@@ -5,6 +5,7 @@ import {
 	authenticateRemoteToken,
 	getSessionRole,
 	isAdminSession,
+	canChangeSettings,
 	logoutRemoteSession,
 	sessionDeviceId,
 	resolveSessionRole,
@@ -31,7 +32,7 @@ describe('sessionRole store', () => {
 		globalThis.fetch = fetchMock as unknown as typeof fetch;
 
 		const role = await resolveSessionRole();
-		expect(role).toEqual({ status: 'owner', admin: false, deviceId: null });
+		expect(role).toEqual({ status: 'owner', admin: false, settings: true, deviceId: null });
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -50,7 +51,12 @@ describe('sessionRole store', () => {
 
 		expect(await resolveSessionRole()).toEqual({ status: 'unauthenticated', error: null });
 		expect(await authenticateRemoteToken('owner-tok-123')).toBe(true);
-		expect(getSessionRole()).toEqual({ status: 'owner', admin: false, deviceId: null });
+		expect(getSessionRole()).toEqual({
+			status: 'owner',
+			admin: false,
+			settings: true,
+			deviceId: null
+		});
 
 		await logoutRemoteSession();
 		expect(getSessionRole()).toEqual({ status: 'unauthenticated', error: null });
@@ -69,9 +75,32 @@ describe('sessionRole store', () => {
 			)
 		) as unknown as typeof fetch;
 
-		expect(await resolveSessionRole()).toEqual({ status: 'owner', admin: true, deviceId: 'dev-1' });
+		expect(await resolveSessionRole()).toEqual({
+			status: 'owner',
+			admin: true,
+			settings: true,
+			deviceId: 'dev-1'
+		});
 		expect(isAdminSession()).toBe(true);
 		expect(sessionDeviceId()).toBe('dev-1');
+	});
+
+	it('knows a device that may look at settings but not change them', async () => {
+		__setTransportRuntimeForTest('browser');
+		globalThis.fetch = vi.fn().mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					role: 'owner',
+					scopes: { read: true, drive: true, approve: true, settings: false, admin: false },
+					device_id: 'dev-2'
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		) as unknown as typeof fetch;
+
+		await resolveSessionRole();
+		expect(canChangeSettings()).toBe(false);
+		expect(isAdminSession()).toBe(false);
 	});
 
 	it('auto-exchanges ?invite= query param into Guest role and strips it from URL', async () => {

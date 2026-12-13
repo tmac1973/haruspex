@@ -16,6 +16,8 @@ export type SessionRoleState =
 			status: 'owner';
 			/** Administers this computer: a device with Settings on a server with no window. */
 			admin: boolean;
+			/** May change settings: the window, or a device given the Settings scope. */
+			settings: boolean;
 			/** The paired device this browser signed in as; none on the desktop or a trusted computer. */
 			deviceId: string | null;
 	  }
@@ -30,7 +32,12 @@ export type SessionRoleState =
 	  };
 
 /** The window: the owner, and no device of its own. */
-const WINDOW_ROLE: SessionRoleState = { status: 'owner', admin: false, deviceId: null };
+const WINDOW_ROLE: SessionRoleState = {
+	status: 'owner',
+	admin: false,
+	settings: true,
+	deviceId: null
+};
 
 let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
 
@@ -50,6 +57,14 @@ export function isAdminSession(): boolean {
 	return roleState.status === 'owner' && roleState.admin;
 }
 
+/**
+ * Whether this client may change settings. A device paired without the
+ * Settings scope may look at them, but the server refuses every change.
+ */
+export function canChangeSettings(): boolean {
+	return roleState.status === 'owner' && roleState.settings;
+}
+
 /** The paired device this browser signed in as, if any. */
 export function sessionDeviceId(): string | null {
 	return roleState.status === 'owner' ? roleState.deviceId : null;
@@ -61,6 +76,8 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 		return {
 			status: 'owner',
 			admin: scopes.admin === true,
+			// The server checks every change; an answer without scopes is let try.
+			settings: scopes.settings !== false,
 			deviceId: typeof data.device_id === 'string' ? data.device_id : null
 		};
 	}
