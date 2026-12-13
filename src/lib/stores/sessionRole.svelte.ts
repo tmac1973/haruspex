@@ -12,7 +12,13 @@ import { isTauriRuntime } from '#lib/ipc/transport.ts';
 export type SessionRoleState =
 	| { status: 'loading' }
 	| { status: 'unauthenticated'; error: string | null }
-	| { status: 'owner' }
+	| {
+			status: 'owner';
+			/** Administers this computer: a device with Settings on a server with no window. */
+			admin: boolean;
+			/** The paired device this browser signed in as; none on the desktop or a trusted computer. */
+			deviceId: string | null;
+	  }
 	| {
 			status: 'guest';
 			conversationId: string;
@@ -23,9 +29,10 @@ export type SessionRoleState =
 			name: string | null;
 	  };
 
-let roleState = $state<SessionRoleState>(
-	isTauriRuntime() ? { status: 'owner' } : { status: 'loading' }
-);
+/** The window: the owner, and no device of its own. */
+const WINDOW_ROLE: SessionRoleState = { status: 'owner', admin: false, deviceId: null };
+
+let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
 
 export function getSessionRole(): SessionRoleState {
 	return roleState;
@@ -35,9 +42,27 @@ export function isGuestSession(): boolean {
 	return roleState.status === 'guest';
 }
 
+/**
+ * A browser that administers a server with no window: it may change every
+ * setting and the devices, as the window does on the desktop.
+ */
+export function isAdminSession(): boolean {
+	return roleState.status === 'owner' && roleState.admin;
+}
+
+/** The paired device this browser signed in as, if any. */
+export function sessionDeviceId(): string | null {
+	return roleState.status === 'owner' ? roleState.deviceId : null;
+}
+
 function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 	if (data.role === 'owner') {
-		return { status: 'owner' };
+		const scopes = (data.scopes ?? {}) as Record<string, unknown>;
+		return {
+			status: 'owner',
+			admin: scopes.admin === true,
+			deviceId: typeof data.device_id === 'string' ? data.device_id : null
+		};
 	}
 	if (data.role === 'guest' && typeof data.conversation_id === 'string') {
 		const allowedTools = Array.isArray(data.allowed_tools)
@@ -91,7 +116,7 @@ export async function authenticateRemoteToken(token: string): Promise<boolean> {
 
 export async function resolveSessionRole(): Promise<SessionRoleState> {
 	if (isTauriRuntime()) {
-		roleState = { status: 'owner' };
+		roleState = WINDOW_ROLE;
 		return roleState;
 	}
 	if (typeof window !== 'undefined') {
@@ -185,5 +210,5 @@ export async function logoutRemoteSession(): Promise<void> {
 }
 
 export function __resetSessionRoleForTest(): void {
-	roleState = isTauriRuntime() ? { status: 'owner' } : { status: 'loading' };
+	roleState = isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' };
 }

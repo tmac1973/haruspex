@@ -311,6 +311,43 @@ pub fn put_section_value_remote(
     put_section_value(db, section, &Value::Object(merged)).map_err(RemoteSettingsError::Internal)
 }
 
+/// Merge and save a settings section an administrator's browser sent: a server
+/// with no window, where that browser stands in for the window. Any frontend
+/// section and key may change, Remote control's included, and keys may be
+/// paired with any server. Reads still blank secrets, so a `[REDACTED]` sent
+/// back keeps the stored value, as in [`put_section_value_remote`].
+pub fn put_section_value_admin(
+    db: &Database,
+    section: SettingsSection,
+    incoming: &Value,
+) -> Result<(), RemoteSettingsError> {
+    if !section.is_frontend() {
+        return Err(RemoteSettingsError::Forbidden(format!(
+            "Settings section '{}' cannot be modified remotely",
+            section.as_str()
+        )));
+    }
+    let Some(inc_obj) = incoming.as_object() else {
+        return Err(RemoteSettingsError::BadRequest(
+            "settings section payload must be a JSON object".into(),
+        ));
+    };
+    let mut merged = get_section_value(db, section)
+        .map_err(RemoteSettingsError::Internal)?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    for (k, raw_v) in inc_obj {
+        let mut v = raw_v.clone();
+        if !preserve_redacted_values(merged.get(k), &mut v) {
+            return Err(RemoteSettingsError::BadRequest(format!(
+                "Setting '{k}' contains a [REDACTED] placeholder with no existing value"
+            )));
+        }
+        merged.insert(k.clone(), v);
+    }
+    put_section_value(db, section, &Value::Object(merged)).map_err(RemoteSettingsError::Internal)
+}
+
 /// Reset non-desktop-only frontend settings from a remote HTTP client,
 /// preserving `SettingsSection::Remote` and every Desktop-only key.
 pub fn reset_frontend_defaults_remote(db: &Database) -> Result<(), String> {
@@ -433,6 +470,56 @@ mod tests {
             get_section_value(&db, SettingsSection::Integrations).unwrap(),
             Some(stored)
         );
+    }
+
+    #[test]
+    fn an_administrator_may_change_what_stays_on_the_computer() {
+        let stored = json!({
+            "ownerApiBindAll": false,
+            "ownerApiAccess": "tokens"
+        });
+        let (_dir, db) = db_with(&[
+            (SettingsSection::Remote, stored),
+            (
+                SettingsSection::Integrations,
+                json!({ "integrations": { "mcp": { "servers": [] } } }),
+            ),
+        ]);
+        let remote = json!({ "ownerApiBindAll": true });
+        put_section_value_admin(&db, SettingsSection::Remote, &remote).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Remote).unwrap(),
+            Some(json!({ "ownerApiBindAll": true, "ownerApiAccess": "tokens" }))
+        );
+        let servers = json!({ "integrations": { "mcp": { "servers": [{ "id": "x" }] } } });
+        put_section_value_admin(&db, SettingsSection::Integrations, &servers).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(servers)
+        );
+    }
+
+    #[test]
+    fn an_administrator_sending_back_a_blanked_secret_keeps_it() {
+        let stored = json!({ "braveApiKey": "BSA-real", "searchProvider": "brave" });
+        let (_dir, db) = db_with(&[(SettingsSection::Integrations, stored)]);
+        let sent = json!({ "braveApiKey": "[REDACTED]", "searchProvider": "duckduckgo" });
+        put_section_value_admin(&db, SettingsSection::Integrations, &sent).unwrap();
+        assert_eq!(
+            get_section_value(&db, SettingsSection::Integrations).unwrap(),
+            Some(json!({ "braveApiKey": "BSA-real", "searchProvider": "duckduckgo" }))
+        );
+    }
+
+    #[test]
+    fn an_administrator_still_cannot_write_a_section_only_rust_keeps() {
+        let (_dir, db) = db_with(&[]);
+        let message = forbidden(put_section_value_admin(
+            &db,
+            SettingsSection::OwnerClients,
+            &json!({ "clients": [] }),
+        ));
+        assert!(message.contains("owner_clients"), "{message}");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 	import { onMount } from 'svelte';
 	import { loggedFallback } from '#lib/debugLog.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { isAdminSession, sessionDeviceId } from '#lib/stores/sessionRole.svelte.ts';
 
 	import { getLinkQr, qrPath, type QrMatrix } from '#lib/remote/api.ts';
 	import { getSettings, updateSettings } from '#lib/stores/settings.ts';
@@ -51,8 +52,9 @@
 		},
 		settings: {
 			label: 'Settings',
-			title:
-				'Read and change settings. Never secrets, accounts, MCP servers, Remote control or Guest chat.'
+			title: isTauriRuntime()
+				? 'Read and change settings. Never secrets, accounts, MCP servers, Remote control or Guest chat.'
+				: 'Administer this server: every setting, the devices and Remote control. Secrets can be set but never read back.'
 		}
 	};
 
@@ -106,8 +108,17 @@
 			? `https://${status.address}:${status.port}`
 			: null
 	);
-	/** Where another computer opens the page: the link address, else the address. */
-	const base = $derived(linkBase.trim() ? asHttps(linkBase.trim()) : address);
+	/**
+	 * Where another computer opens the page: the link address, else the
+	 * address. An administrator's browser already has one that works: its own.
+	 */
+	const base = $derived(
+		linkBase.trim()
+			? asHttps(linkBase.trim())
+			: !isTauriRuntime() && typeof window !== 'undefined'
+				? window.location.origin
+				: address
+	);
 
 	/** A link address as HTTPS, which is all the server speaks: `box.lan` or `http://…` too. */
 	function asHttps(link: string): string {
@@ -172,11 +183,13 @@
 	async function show(made: CreatedOwnerClient): Promise<void> {
 		const link = base ? pairingLink(base, made.pairCode) : null;
 		shown = { name: made.client.name, token: made.token, link };
-		qr = link
-			? await getLinkQr(link).catch(
-					loggedFallback(null, 'settings', 'could not make the pairing QR code')
-				)
-			: null;
+		// The QR code is drawn by the desktop app.
+		qr =
+			link && isDesktop
+				? await getLinkQr(link).catch(
+						loggedFallback(null, 'settings', 'could not make the pairing QR code')
+					)
+				: null;
 	}
 
 	async function add(): Promise<void> {
@@ -226,28 +239,33 @@
 	}
 
 	const isDesktop = isTauriRuntime();
+	/** A browser that administers a server with no window: the window's place. */
+	const isAdmin = !isDesktop && isAdminSession();
+	const thisDevice = sessionDeviceId();
 
 	onMount(() => {
-		if (isDesktop) void refresh();
+		if (isDesktop || isAdmin) void refresh();
 	});
 </script>
 
 <section class="settings-section">
 	<h3>Remote control</h3>
 
-	{#if !isDesktop}
+	{#if !isDesktop && !isAdmin}
 		<p class="hint">
 			Remote control settings can only be viewed or changed on the host computer where Haruspex is
 			running.
 		</p>
 	{:else}
-		<label
-			class="toggle-row"
-			title="Serves a web page for using your Code sessions from another computer's browser. Turns still run here, with this computer's files and models."
-		>
-			<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
-			<span>Let your other computers use this Haruspex</span>
-		</label>
+		{#if isDesktop}
+			<label
+				class="toggle-row"
+				title="Serves a web page for using your Code sessions from another computer's browser. Turns still run here, with this computer's files and models."
+			>
+				<input type="checkbox" bind:checked={enabled} onchange={apply} disabled={busy} />
+				<span>Let your other computers use this Haruspex</span>
+			</label>
+		{/if}
 
 		<label
 			class="toggle-row"
@@ -314,7 +332,15 @@
 				<ul class="list">
 					{#each devices as device (device.id)}
 						<li>
-							<span class="name">{device.name}</span>
+							<span class="name">
+								{device.name}{#if device.id === thisDevice}
+									<span
+										class="meta"
+										title="The browser you are using now. Revoking it signs you out."
+									>
+										(this browser)
+									</span>{/if}
+							</span>
 							<span class="meta">
 								{device.scopes.map((s) => SCOPE_LABELS[s].label).join(', ')} · {seen(
 									device.lastSeen
@@ -438,9 +464,11 @@
 			{/if}
 		</div>
 
-		<div class="block">
-			<OtherComputers />
-		</div>
+		{#if isDesktop}
+			<div class="block">
+				<OtherComputers />
+			</div>
+		{/if}
 
 		<details class="block">
 			<summary>Advanced</summary>

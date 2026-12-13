@@ -3146,6 +3146,7 @@ dependencies = [
  "haruspex-core",
  "haruspex-services",
  "log",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

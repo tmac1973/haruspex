@@ -28,6 +28,7 @@
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
 	import { getSettingsNav, settingsNavHandled } from '#lib/stores/settingsNav.svelte.ts';
 	import { mcpAttentionCount } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -267,6 +268,22 @@
 		'cameras',
 		'remote'
 	]);
+
+	/**
+	 * Of those, what an administrator's browser on a server with no window may
+	 * change: there it stands in for the window.
+	 */
+	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>([
+		'apiKeys',
+		'network',
+		'integrations',
+		'mcp',
+		'skills',
+		'cameras'
+	]);
+
+	const hostOnly = (id: Category): boolean =>
+		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
 </script>
 
 <div class="settings-header">
@@ -315,7 +332,7 @@
 		<h2 class="pane-title">{activeDef?.label ?? 'Settings'}</h2>
 		<p class="pane-subtitle">{activeDef?.subtitle ?? ''}</p>
 		<div class="pane-content">
-			{#if !isTauriRuntime() && HOST_ONLY.has(activeCategory)}
+			{#if hostOnly(activeCategory)}
 				<section class="settings-section">
 					<p
 						class="host-only"

@@ -16,6 +16,9 @@ pub enum HostRpcAccess {
     Read,
     /// Changes something: an owner session with Drive scope.
     Drive,
+    /// Administers the computer: the devices, Remote control itself. Only an
+    /// administrator's device ([`crate::http_api::Role::is_admin`]).
+    Admin,
 }
 
 pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;

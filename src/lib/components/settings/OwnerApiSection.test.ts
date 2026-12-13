@@ -108,7 +108,7 @@ describe('Settings → Remote control', () => {
 		await screen.findByRole('img', { name: /QR code/ });
 		// The token is there for scripts, behind the link.
 		screen.getByText('Token for a script');
-		screen.getByText(/Read, Drive/);
+		await screen.findByText(/Read, Drive/);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 		expect(screen.queryByText('hsx_secret')).toBeNull();

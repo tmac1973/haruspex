@@ -200,20 +200,29 @@ pub async fn start(
             identity: services.identity,
         };
         if let Some(core_state) = core_api {
-            fn scopes_from_client(
+            /// A device's role: its scopes, and its id for the log. With
+            /// `administers` (a server with no window), Settings makes it
+            /// the administrator.
+            fn role_of_client(
                 client: &super::clients::OwnerClient,
-            ) -> haruspex_core::http_api::OwnerScopes {
+                administers: bool,
+            ) -> haruspex_core::http_api::Role {
                 let read = client.scopes.contains(&super::clients::Scope::Read);
                 let drive = client.scopes.contains(&super::clients::Scope::Drive);
                 let approve = client.scopes.contains(&super::clients::Scope::Approve);
                 let settings = client.scopes.contains(&super::clients::Scope::Settings);
-                haruspex_core::http_api::OwnerScopes {
-                    read: read || drive || approve || settings,
-                    drive,
-                    approve,
-                    settings,
-                }
+                haruspex_core::http_api::Role::owner_device(
+                    haruspex_core::http_api::OwnerScopes {
+                        read: read || drive || approve || settings,
+                        drive,
+                        approve,
+                        settings,
+                        admin: settings && administers,
+                    },
+                    client.id.clone(),
+                )
             }
+            let administers = core_state.auth.settings_administers();
             struct OwnerTrustChecker {
                 trust: Arc<Trust>,
                 own_name: Option<Arc<str>>,
@@ -243,25 +252,27 @@ pub async fn start(
                             drive: true,
                             approve: true,
                             settings: access.trusted_settings,
+                            // A trusted computer is no one in particular.
+                            admin: false,
                         },
                     ))
                 }
             }
             struct OwnerTokenValidator {
                 clients: Arc<Clients>,
+                administers: bool,
             }
             impl haruspex_core::http_api::TokenValidator for OwnerTokenValidator {
                 fn validate(&self, candidate: &str) -> Option<haruspex_core::http_api::Role> {
-                    self.clients.authenticate(candidate).map(|client| {
-                        haruspex_core::http_api::Role::owner_with_scopes(scopes_from_client(
-                            &client,
-                        ))
-                    })
+                    self.clients
+                        .authenticate(candidate)
+                        .map(|client| role_of_client(&client, self.administers))
                 }
             }
             struct OwnerPairingRedeemer {
                 pairing: Arc<PairingCodes>,
                 clients: Arc<Clients>,
+                administers: bool,
             }
             impl haruspex_core::http_api::TokenRedeemer for OwnerPairingRedeemer {
                 fn redeem(
@@ -272,12 +283,7 @@ pub async fn start(
                     // Re-verify the underlying device token so revoked devices cannot
                     // redeem an old pairing code, and inherit the device's exact scopes.
                     let client = self.clients.authenticate(&tok)?;
-                    Some((
-                        tok,
-                        haruspex_core::http_api::Role::owner_with_scopes(scopes_from_client(
-                            &client,
-                        )),
-                    ))
+                    Some((tok, role_of_client(&client, self.administers)))
                 }
             }
 
@@ -292,12 +298,14 @@ pub async fn start(
                     .auth
                     .set_token_validator(Some(Arc::new(OwnerTokenValidator {
                         clients: state.clients.clone(),
+                        administers,
                     })));
                 core_state
                     .auth
                     .set_token_redeemer(Some(Arc::new(OwnerPairingRedeemer {
                         pairing: state.pairing.clone(),
                         clients: state.clients.clone(),
+                        administers,
                     })));
             } else {
                 // Guest chat alone: nobody becomes an owner.

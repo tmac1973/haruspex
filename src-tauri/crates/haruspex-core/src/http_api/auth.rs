@@ -49,6 +49,12 @@ pub struct OwnerScopes {
     #[serde(default)]
     pub approve: bool,
     pub settings: bool,
+    /// Administers this computer: every setting, the devices and Remote
+    /// control itself. Only a server with no window gives it, to a device
+    /// with Settings ([`AuthConfig::set_settings_administers`]); on the
+    /// desktop the window is the administrator.
+    #[serde(default)]
+    pub admin: bool,
 }
 
 impl OwnerScopes {
@@ -57,18 +63,21 @@ impl OwnerScopes {
         drive: true,
         approve: true,
         settings: true,
+        admin: false,
     };
     pub const READ_ONLY: Self = Self {
         read: true,
         drive: false,
         approve: false,
         settings: false,
+        admin: false,
     };
     pub const READ_DRIVE: Self = Self {
         read: true,
         drive: true,
         approve: false,
         settings: false,
+        admin: false,
     };
 }
 
@@ -105,6 +114,10 @@ pub enum Role {
     Owner {
         #[serde(default)]
         scopes: OwnerScopes,
+        /// The paired device this is (`owner::clients`); none for a trusted
+        /// computer or an in-process token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device_id: Option<String>,
     },
     Guest {
         conversation_id: String,
@@ -122,13 +135,35 @@ pub enum Role {
 
 impl Role {
     pub fn owner_all() -> Self {
-        Role::Owner {
-            scopes: OwnerScopes::ALL,
-        }
+        Self::owner_with_scopes(OwnerScopes::ALL)
     }
 
     pub fn owner_with_scopes(scopes: OwnerScopes) -> Self {
-        Role::Owner { scopes }
+        Role::Owner {
+            scopes,
+            device_id: None,
+        }
+    }
+
+    /// An owner's paired device, by its id.
+    pub fn owner_device(scopes: OwnerScopes, device_id: impl Into<String>) -> Self {
+        Role::Owner {
+            scopes,
+            device_id: Some(device_id.into()),
+        }
+    }
+
+    /// The paired device behind this role, if any: for the log.
+    pub fn device_id(&self) -> Option<&str> {
+        match self {
+            Role::Owner { device_id, .. } => device_id.as_deref(),
+            Role::Guest { .. } => None,
+        }
+    }
+
+    /// Whether this client administers the computer (see [`OwnerScopes::admin`]).
+    pub fn is_admin(&self) -> bool {
+        matches!(self, Role::Owner { scopes, .. } if scopes.admin)
     }
 
     pub fn is_owner(&self) -> bool {
@@ -138,19 +173,19 @@ impl Role {
     pub fn can_read(&self) -> bool {
         matches!(
             self,
-            Role::Owner { scopes } if scopes.read || scopes.drive || scopes.settings
+            Role::Owner { scopes, .. } if scopes.read || scopes.drive || scopes.settings
         )
     }
 
     pub fn can_drive(&self) -> bool {
-        matches!(self, Role::Owner { scopes } if scopes.drive)
+        matches!(self, Role::Owner { scopes, .. } if scopes.drive)
     }
 
     /// Whether this client may answer a prompt raised by `session_id`: an
     /// owner's device with Approve, or the guest whose conversation it is.
     pub fn can_answer_prompt(&self, session_id: &str) -> bool {
         match self {
-            Role::Owner { scopes } => scopes.approve,
+            Role::Owner { scopes, .. } => scopes.approve,
             Role::Guest {
                 conversation_id, ..
             } => conversation_id == session_id,
@@ -158,12 +193,12 @@ impl Role {
     }
 
     pub fn can_write_settings(&self) -> bool {
-        matches!(self, Role::Owner { scopes } if scopes.settings)
+        matches!(self, Role::Owner { scopes, .. } if scopes.settings)
     }
 
     pub fn can_access_conversation(&self, conv_id: &str) -> bool {
         match self {
-            Role::Owner { scopes } => scopes.read || scopes.drive || scopes.settings,
+            Role::Owner { scopes, .. } => scopes.read || scopes.drive || scopes.settings,
             Role::Guest {
                 conversation_id, ..
             } => conversation_id == conv_id,
@@ -172,7 +207,7 @@ impl Role {
 
     pub fn can_drive_conversation(&self, conv_id: &str) -> bool {
         match self {
-            Role::Owner { scopes } => scopes.drive,
+            Role::Owner { scopes, .. } => scopes.drive,
             Role::Guest {
                 conversation_id, ..
             } => conversation_id == conv_id,
@@ -234,6 +269,9 @@ pub struct AuthConfig {
     /// Owners only from this computer: Remote control listens on this
     /// computer only while guest chat opens the port to the network.
     owner_local_only: Arc<std::sync::atomic::AtomicBool>,
+    /// A paired device with Settings administers this computer: true on a
+    /// server with no window, never on the desktop.
+    settings_administers: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AuthConfig {
@@ -250,6 +288,20 @@ impl AuthConfig {
     pub fn set_owner_local_only(&self, on: bool) {
         self.owner_local_only
             .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Make a paired device with Settings this computer's administrator. A
+    /// server with no window turns it on: nothing else could change who
+    /// connects, the accounts or the devices.
+    pub fn set_settings_administers(&self, on: bool) {
+        self.settings_administers
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether a paired device with Settings administers this computer.
+    pub fn settings_administers(&self) -> bool {
+        self.settings_administers
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Whether `role` may come in from `peer_ip`: an owner from another
