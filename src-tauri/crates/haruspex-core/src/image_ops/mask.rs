@@ -251,10 +251,155 @@ pub fn composite(canvas: &RgbaImage, edited: &RgbaImage, mask: &GrayImage) -> Rg
     })
 }
 
+/// A rectangle of the canvas, in pixels: what an edit model that can't hold to
+/// a mask is shown in place of the whole picture ([`edit_window`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// How much of the picture around the mask's box an edit is shown, on each
+/// side, as a share of the box (`WINDOW_MARGIN`): enough for the change to
+/// match its surroundings.
+const WINDOW_MARGIN: f32 = 0.5;
+/// The least margin, in pixels, for a small box (`WINDOW_MIN_MARGIN`).
+const WINDOW_MIN_MARGIN: u32 = 32;
+
+/// The part of the canvas to edit when the backend can't be held to the mask:
+/// the box around everything the mask lets change, grown on each side, inside
+/// the canvas. `None` when the mask lets nothing change.
+///
+/// sd-server's OpenAI edits route treats every picture as a reference and
+/// never sets a start image, so a mask sent with them keeps an empty picture
+/// outside it: the model paints the area as a scene of its own, which the
+/// paste-back then cuts in with hard edges. Shown only this window, with no
+/// mask, an edit model changes it as a whole and the paste-back keeps the
+/// change to the area.
+pub fn edit_window(mask: &GrayImage) -> Option<Window> {
+    let (w, h) = mask.dimensions();
+    let (mut l, mut t, mut r, mut b) = (w, h, 0, 0);
+    for (x, y, p) in mask.enumerate_pixels() {
+        if p.0[0] > 0 {
+            l = l.min(x);
+            t = t.min(y);
+            r = r.max(x + 1);
+            b = b.max(y + 1);
+        }
+    }
+    if r <= l || b <= t {
+        return None;
+    }
+    let margin = |side: u32| ((side as f32 * WINDOW_MARGIN).round() as u32).max(WINDOW_MIN_MARGIN);
+    let (mx, my) = (margin(r - l), margin(b - t));
+    let (l, t) = (l.saturating_sub(mx), t.saturating_sub(my));
+    let (r, b) = ((r + mx).min(w), (b + my).min(h));
+    Some(Window {
+        x: l,
+        y: t,
+        width: r - l,
+        height: b - t,
+    })
+}
+
+/// The size to ask for when editing `window`: its shape, with as many pixels
+/// as `budget` (the size the whole picture would have been asked for), each
+/// side a multiple of 16 and at least 256.
+pub fn window_size(window: Window, budget: (u32, u32)) -> (u32, u32) {
+    let scale =
+        ((budget.0 as f64 * budget.1 as f64) / (window.width as f64 * window.height as f64)).sqrt();
+    let side = |v: u32| (((v as f64 * scale) / 16.0).round() as u32 * 16).max(256);
+    (side(window.width), side(window.height))
+}
+
+/// `window` cut out of `canvas`.
+pub fn crop(canvas: &RgbaImage, window: Window) -> RgbaImage {
+    image::imageops::crop_imm(canvas, window.x, window.y, window.width, window.height).to_image()
+}
+
+/// `canvas` with `edited`, scaled to `window`, laid over it there: a picture of
+/// the canvas's size, ready to paste back through the mask ([`composite`]).
+pub fn place(canvas: &RgbaImage, edited: &RgbaImage, window: Window) -> RgbaImage {
+    let edited = if edited.dimensions() == (window.width, window.height) {
+        edited.clone()
+    } else {
+        image::imageops::resize(edited, window.width, window.height, FilterType::Lanczos3)
+    };
+    let mut out = canvas.clone();
+    image::imageops::replace(&mut out, &edited, window.x as i64, window.y as i64);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use image::Rgba;
+
+    #[test]
+    fn an_edit_window_is_the_masks_box_grown_by_half_inside_the_canvas() {
+        let mut mask = GrayImage::new(1000, 800);
+        for y in 400..600 {
+            for x in 600..900 {
+                mask.put_pixel(x, y, Luma([255]));
+            }
+        }
+        let w = edit_window(&mask).unwrap();
+        // 300 wide grows 150 each side (clamped at 1000); 200 tall grows 100.
+        assert_eq!(
+            w,
+            Window {
+                x: 450,
+                y: 300,
+                width: 550,
+                height: 400
+            }
+        );
+        assert_eq!(edit_window(&GrayImage::new(10, 10)), None);
+    }
+
+    #[test]
+    fn a_small_area_keeps_at_least_the_least_margin() {
+        let mut mask = GrayImage::new(500, 500);
+        mask.put_pixel(250, 250, Luma([1]));
+        let w = edit_window(&mask).unwrap();
+        assert_eq!((w.x, w.y, w.width, w.height), (218, 218, 65, 65));
+    }
+
+    #[test]
+    fn a_window_is_asked_for_at_the_whole_pictures_pixel_count() {
+        let w = Window {
+            x: 0,
+            y: 0,
+            width: 574,
+            height: 523,
+        };
+        let (sw, sh) = window_size(w, (1024, 1024));
+        assert_eq!((sw % 16, sh % 16), (0, 0));
+        let ratio = (sw * sh) as f64 / (1024.0 * 1024.0);
+        assert!((0.95..1.05).contains(&ratio), "{sw}×{sh}");
+        assert!(sw > sh);
+    }
+
+    #[test]
+    fn placing_an_edit_changes_only_its_window() {
+        let canvas = solid(100, 100, [10, 10, 10, 255]);
+        let window = Window {
+            x: 20,
+            y: 30,
+            width: 40,
+            height: 20,
+        };
+        assert_eq!(crop(&canvas, window).dimensions(), (40, 20));
+        // The model answers at its own size; it is scaled to the window.
+        let edited = solid(80, 40, [200, 0, 0, 255]);
+        let out = place(&canvas, &edited, window);
+        assert_eq!(out.dimensions(), (100, 100));
+        assert_eq!(out.get_pixel(25, 35).0, [200, 0, 0, 255]);
+        assert_eq!(out.get_pixel(10, 10).0, [10, 10, 10, 255]);
+        assert_eq!(out.get_pixel(65, 35).0, [10, 10, 10, 255]);
+    }
 
     fn solid(w: u32, h: u32, c: [u8; 4]) -> RgbaImage {
         RgbaImage::from_pixel(w, h, Rgba(c))
