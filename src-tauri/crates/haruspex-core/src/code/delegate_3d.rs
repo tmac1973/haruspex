@@ -615,9 +615,43 @@ pub fn delegate_3d_nudge(check: &FinalCheck3d) -> Option<String> {
 /// How a delegate run ended.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Delegate3dOutcome {
-    Done { report: String },
-    Stopped { report: String },
-    Failed { error: String },
+    /// `limit`: it stopped at its round or cost limit, not because it was done.
+    Done {
+        report: String,
+        limit: Option<Delegate3dLimit>,
+    },
+    Stopped {
+        report: String,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+/// A limit from Settings → Code → Helpers → 3D that a run stopped at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Delegate3dLimit {
+    Rounds(u32),
+    /// In USD.
+    Cost(f64),
+}
+
+impl Delegate3dLimit {
+    /// The limit a turn that stopped for `stop_reason` reached, if any.
+    fn of(stop_reason: Option<&str>, config: &Delegate3dConfig) -> Option<Self> {
+        match stop_reason {
+            Some("cost_cap") => config.max_cost_usd.map(Self::Cost),
+            Some("max_iterations") => Some(Self::Rounds(config.max_rounds)),
+            _ => None,
+        }
+    }
+
+    fn describe(self) -> String {
+        match self {
+            Self::Rounds(n) => format!("round limit of {n}"),
+            Self::Cost(usd) => format!("cost limit of ${usd}"),
+        }
+    }
 }
 
 /// What its calls cost and used.
@@ -675,8 +709,17 @@ pub fn delegate_3d_result_text(
         if calls == 1 { "" } else { "s" }
     );
     let body = match outcome {
-        Delegate3dOutcome::Done { report } => format!(
-            "{head}:\n\n{}",
+        Delegate3dOutcome::Done { report, limit } => format!(
+            "{head}:{}\n\n{}",
+            // Said outright: otherwise the agent takes an unfinished asset
+            // for a failed call and starts another, so a limit per asset
+            // becomes one per call.
+            limit.map_or(String::new(), |limit| format!(
+                " it reached its {} (Settings → Code → Helpers → 3D) before it finished. \
+                 Do not call delegate_3d again for this asset unless the user asks: tell \
+                 them what it got done.",
+                limit.describe()
+            )),
             if report.is_empty() {
                 "(It gave no report.)"
             } else {
@@ -1225,9 +1268,9 @@ async fn run_job(job: Job) -> JobEnd {
         .filter(|f| exists(&job.prep.workdir, f))
         .collect();
     let (outcome, whole) = match run.end {
-        RunEnd::Done(text) => {
+        RunEnd::Done(text, limit) => {
             let (report, whole) = cap_report(&text);
-            (Delegate3dOutcome::Done { report }, whole)
+            (Delegate3dOutcome::Done { report, limit }, whole)
         }
         RunEnd::Stopped(text) => {
             let (report, whole) = cap_report(&text);
@@ -1253,7 +1296,7 @@ async fn run_job(job: Job) -> JobEnd {
         c.ended_at = Some(ended);
         c.sheet = check.png.clone();
         match &outcome {
-            Delegate3dOutcome::Done { report } => {
+            Delegate3dOutcome::Done { report, .. } => {
                 c.status = "done".into();
                 c.report = shown(report);
             }
@@ -1283,7 +1326,8 @@ async fn run_job(job: Job) -> JobEnd {
 }
 
 enum RunEnd {
-    Done(String),
+    /// Its report, and the limit it stopped at, if it did.
+    Done(String, Option<Delegate3dLimit>),
     Stopped(String),
     Failed(String),
 }
@@ -1400,6 +1444,7 @@ async fn run_delegate(job: &Job) -> DelegateRun {
             usage,
         };
     }
+    let limit = Delegate3dLimit::of(first.stop_reason.as_deref(), &prep.config);
     let capped = matches!(
         first.stop_reason.as_deref(),
         Some("max_iterations") | Some("cost_cap")
@@ -1411,7 +1456,7 @@ async fn run_delegate(job: &Job) -> DelegateRun {
         .map(|max| max - usage.cost_usd.unwrap_or(0.0));
     if capped || rounds_left == 0 || cost_left.is_some_and(|left| left <= 0.0) {
         return DelegateRun {
-            end: RunEnd::Done(first.final_answer),
+            end: RunEnd::Done(first.final_answer, limit),
             steps,
             usage,
         };
@@ -1419,7 +1464,7 @@ async fn run_delegate(job: &Job) -> DelegateRun {
     let check = final_check(job, &last_check_options(&steps, &prep.files.module)).await;
     let Some(nudge) = delegate_3d_nudge(&check) else {
         return DelegateRun {
-            end: RunEnd::Done(first.final_answer),
+            end: RunEnd::Done(first.final_answer, None),
             steps,
             usage,
         };
@@ -1443,7 +1488,8 @@ async fn run_delegate(job: &Job) -> DelegateRun {
             let end = if stop.is_cancelled() {
                 RunEnd::Stopped(r.final_answer)
             } else {
-                RunEnd::Done(r.final_answer)
+                let limit = Delegate3dLimit::of(r.stop_reason.as_deref(), &prep.config);
+                RunEnd::Done(r.final_answer, limit)
             };
             DelegateRun { end, steps, usage }
         }
@@ -1752,6 +1798,7 @@ mod tests {
             "3D: crate.glb",
             &Delegate3dOutcome::Done {
                 report: "Done.".into(),
+                limit: None,
             },
             0,
             &failing(),
@@ -1774,6 +1821,50 @@ mod tests {
     }
 
     #[test]
+    fn the_result_says_which_limit_stopped_it_and_not_to_start_again() {
+        let at = |limit| {
+            delegate_3d_result_text(
+                "Ship",
+                &Delegate3dOutcome::Done {
+                    report: "Hull and masts; no sails yet.".into(),
+                    limit: Some(limit),
+                },
+                7,
+                &failing(),
+                &[],
+                Delegate3dUsage::default(),
+            )
+        };
+        let cost = at(Delegate3dLimit::Cost(0.003));
+        assert!(cost.starts_with(
+            "3D delegate \"Ship\" (done, 7 tool calls): it reached its cost limit of $0.003 \
+             (Settings → Code → Helpers → 3D) before it finished. Do not call delegate_3d \
+             again for this asset unless the user asks: tell them what it got done.\n\n\
+             Hull and masts; no sails yet."
+        ));
+        assert!(at(Delegate3dLimit::Rounds(40)).contains("it reached its round limit of 40 ("));
+    }
+
+    #[test]
+    fn a_turn_that_stopped_at_a_cap_names_that_limit() {
+        let config = Delegate3dConfig {
+            backend: None,
+            max_rounds: 40,
+            max_cost_usd: Some(0.5),
+        };
+        assert_eq!(
+            Delegate3dLimit::of(Some("cost_cap"), &config),
+            Some(Delegate3dLimit::Cost(0.5))
+        );
+        assert_eq!(
+            Delegate3dLimit::of(Some("max_iterations"), &config),
+            Some(Delegate3dLimit::Rounds(40))
+        );
+        assert_eq!(Delegate3dLimit::of(None, &config), None);
+        assert_eq!(Delegate3dLimit::of(Some("stuck"), &config), None);
+    }
+
+    #[test]
     fn the_result_gives_the_files_and_the_cost_or_tokens() {
         let clean = FinalCheck3d {
             ok: true,
@@ -1781,6 +1872,7 @@ mod tests {
         };
         let done = Delegate3dOutcome::Done {
             report: String::new(),
+            limit: None,
         };
         let files = [
             "assets/crate.js".to_string(),
