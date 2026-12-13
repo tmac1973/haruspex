@@ -42,10 +42,13 @@ pub fn turn_defers_tools(
     }
 }
 
-/// The families a turn on `tier` holds back when it defers (`defer`), by
-/// name: what its prompt lists for `load_tools`. A family a setting has
-/// switched off (screen capture, video editing) isn't offered at all, so it
-/// isn't listed.
+/// The families a turn on `tier` holds back when it defers (`defer`): what
+/// its prompt lists for `load_tools`, each with the tools it holds back in
+/// brackets (`documents (fs_write_slides, fs_write_spreadsheet)`). Without
+/// them a model that already has `fs_write_document` takes "documents" to be
+/// that one tool, and writes a deck by hand. A family a setting has switched
+/// off (screen capture, video editing) isn't offered at all, so it isn't
+/// listed.
 pub fn held_back_families(
     db: &crate::db::Database,
     registry: &ToolRegistry,
@@ -62,6 +65,14 @@ pub fn held_back_families(
         .deferred_families()
         .into_keys()
         .filter(|family| policy.holds_back(family) && !off.contains(&family.as_str()))
+        .map(|family| {
+            let tools = registry.deferred_tool_names(&family);
+            if tools.is_empty() {
+                family
+            } else {
+                format!("{family} ({})", tools.join(", "))
+            }
+        })
         .collect()
 }
 
@@ -175,8 +186,12 @@ pub fn execute_load_tools(
         .get("families")
         .and_then(|v| v.as_array())
         .map(|arr| {
+            // The prompt lists "documents (fs_write_slides, …)": a model may
+            // copy the whole label, so only the name before the bracket counts.
             arr.iter()
-                .filter_map(|v| v.as_str().map(String::from))
+                .filter_map(|v| v.as_str())
+                .map(|s| s.split(" (").next().unwrap_or(s).trim().to_string())
+                .filter(|s| !s.is_empty())
                 .collect()
         })
         .unwrap_or_default();
@@ -315,5 +330,38 @@ mod defer_rule_tests {
             ..lean
         };
         assert!(!small_without_lean.holds_back("email"));
+    }
+
+    #[test]
+    fn the_families_line_names_the_tools_each_family_holds_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::Database::open(&tmp.path().join("t.db")).unwrap();
+        let mut registry = ToolRegistry::new();
+        crate::tools::registry::register_default_external_schemas(&mut registry);
+        let families = held_back_families(&db, &registry, ModelCapabilityTier::Medium, Some(true));
+        assert!(
+            families.contains(&"documents (fs_write_slides, fs_write_spreadsheet)".to_string()),
+            "{families:?}"
+        );
+        // fs_write_document is always offered, so it isn't named as held back.
+        assert!(!families.iter().any(|f| f.contains("fs_write_document")));
+    }
+
+    #[test]
+    fn load_tools_takes_a_family_copied_with_its_tools() {
+        let mut registry = ToolRegistry::new();
+        crate::tools::registry::register_default_external_schemas(&mut registry);
+        let mut loaded = HashSet::new();
+        let out = execute_load_tools(
+            &json!({ "families": ["documents (fs_write_slides, fs_write_spreadsheet)"] }),
+            &registry,
+            true,
+            &mut loaded,
+            &mut HashSet::new(),
+            &HashMap::new(),
+            &BTreeMap::new(),
+        );
+        assert!(loaded.contains("documents"), "{loaded:?}");
+        assert!(out.contains("fs_write_slides"), "{out}");
     }
 }
