@@ -1110,13 +1110,23 @@ pub fn order_for(entries: &[Entry], transparent: bool) -> Vec<&Entry> {
     order
 }
 
-/// The entry a call named, or why there is none (`routeNamed`).
+/// The entry a call named, or why there is none (`namedImageEntry`): its
+/// name, in any case, or the model on its server when one entry has it (a
+/// chat model writes "ming-gpu1" for Ming after reading it in an answer).
 pub fn named_entry<'a>(all: &'a [Entry], on: &'a [Entry], name: &str) -> Result<&'a Entry, String> {
     let want = name.trim().to_lowercase();
+    let by_model: Vec<&Entry> = on
+        .iter()
+        .filter(|e| e.model.to_lowercase() == want)
+        .collect();
     if let Some(entry) = on
         .iter()
         .find(|e| e.name == name)
         .or_else(|| on.iter().find(|e| e.name.to_lowercase() == want))
+        .or(match by_model.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        })
     {
         return Ok(entry);
     }
@@ -1450,6 +1460,9 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let all = entries_with_keys(&media.db).await;
     let env = app_env(&media.host, &media.db);
     if let Some(place) = super::image_task::place(media, args, ctx) {
+        if let Some(why) = super::image_task::unknown_model(media, args) {
+            return failed(why);
+        }
         let alt = alt_of(&parsed.prompt);
         let job = json!({
             "op": "draw",
@@ -2348,6 +2361,36 @@ mod tests {
         route(&entries, &call, 7, &cancel, &env).await.unwrap();
         assert_eq!(kept()[1]["capsAt"].as_i64(), Some(at));
         assert!(heard.try_recv().is_none());
+    }
+
+    #[test]
+    fn a_call_may_name_the_model_on_the_server_when_one_entry_has_it() {
+        let ming = Entry {
+            name: "Ming".into(),
+            model: "ming-gpu1".into(),
+            ..Entry::default()
+        };
+        let other = Entry {
+            name: "Klein".into(),
+            model: "flux3-image-klein".into(),
+            ..Entry::default()
+        };
+        let on = [ming.clone(), other];
+        assert_eq!(named_entry(&on, &on, "ming-gpu1").unwrap().name, "Ming");
+        assert_eq!(named_entry(&on, &on, " Ming-GPU1 ").unwrap().name, "Ming");
+
+        // Two entries on one model: the name has to say which.
+        let twice = [
+            ming.clone(),
+            Entry {
+                name: "Ming 2".into(),
+                ..ming
+            },
+        ];
+        assert_eq!(
+            named_entry(&twice, &twice, "ming-gpu1").unwrap_err(),
+            "There is no image model called \"ming-gpu1\". The models are: Ming, Ming 2."
+        );
     }
 
     #[tokio::test]

@@ -315,6 +315,9 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
     let env = app_env(&media.host, &media.db);
     let alt = alt_of(&prompt);
     if let Some(place) = super::image_task::place(media, args, ctx) {
+        if let Some(why) = super::image_task::unknown_model(media, args) {
+            return failed(why);
+        }
         let job = json!({
             "op": "draw",
             "request": { "prompt": prompt, "width": width, "height": height, "seed": null },

@@ -113,6 +113,21 @@ pub async fn keep(
     Ok(finished.result(&hash, saved.as_deref()))
 }
 
+/// Why the model a call names can't be used. Checked before a task starts,
+/// so a model nobody has fails now, not as a task that fails later.
+pub fn unknown_model(media: &HeadlessMedia, args: &Value) -> Option<String> {
+    let name = args
+        .get("model")
+        .and_then(Value::as_str)
+        .map_or("", str::trim);
+    if name.is_empty() {
+        return None;
+    }
+    let all = super::image::read_entries(super::setting(&media.db, "imageModels").as_ref());
+    let on: Vec<_> = all.iter().filter(|e| !e.disabled).cloned().collect();
+    super::image::named_entry(&all, &on, name).err()
+}
+
 /// Where a call's picture goes when it asked for the background and its
 /// turn has a chat or session to tell (`canRunInBackground`); `None` when
 /// it is made in the turn.

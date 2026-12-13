@@ -12,7 +12,12 @@
  * No tool registers here, so the runner and the notice text can import it.
  */
 import { invoke } from '@tauri-apps/api/core';
-import { toolResult, type ToolContext, type ToolExecOutput } from '#lib/agent/tools/types.ts';
+import {
+	toolError,
+	toolResult,
+	type ToolContext,
+	type ToolExecOutput
+} from '#lib/agent/tools/types.ts';
 import { finishMasked } from '#lib/agent/tools/_imageMask.ts';
 import { savedLineOf } from '#lib/agent/tools/_imageAnswer.ts';
 import type { SaveTarget } from '#lib/agent/tools/_saveGenerated.ts';
@@ -20,8 +25,7 @@ import { detachedTarget } from '#lib/agent/tools/_helpers.ts';
 import { generateForTool, resumeForTool, upscaleForTool } from '#lib/image/forTool.ts';
 import type { ImageJobHandle } from '#lib/image/backend.ts';
 import type { ImageInput, ImageModelEntry, ImageProgress, ImageRequest } from '#lib/image/types.ts';
-import { capableEntries, needOf, upscaleNeed } from '#lib/image/route.ts';
-import { imageEntries } from '#lib/image/entries.ts';
+import { capableEntries, namedImageEntry, needOf, upscaleNeed } from '#lib/image/route.ts';
 import { registerLocalImage } from '#lib/images/resolve.svelte.ts';
 import type { PreparedEdit } from '#lib/ipc/gen/PreparedEdit.ts';
 import type { StoredUpscale } from '#lib/ipc/gen/StoredUpscale.ts';
@@ -217,7 +221,10 @@ export function canRunInBackground(args: Record<string, unknown>, ctx: ToolConte
  * tries it first when it runs.
  */
 function entryFor(job: ImageJob, named?: string): ImageModelEntry | undefined {
-	if (named) return imageEntries().find((e) => e.name === named);
+	if (named) {
+		const entry = namedImageEntry(named);
+		return typeof entry === 'string' ? undefined : entry;
+	}
 	return capableEntries(job.op === 'draw' ? needOf(job.request) : upscaleNeed())[0];
 }
 
@@ -229,6 +236,9 @@ export async function startImageTask(
 	ctx: ToolContext,
 	named?: string
 ): Promise<ToolExecOutput> {
+	// A model nobody has is refused now, not as a task that fails later.
+	const unknown = named ? namedImageEntry(named) : null;
+	if (typeof unknown === 'string') return toolResult(toolError(unknown));
 	const entry = entryFor(job, named);
 	const spec: ImageTaskSpec = {
 		job,

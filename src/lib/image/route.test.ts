@@ -167,6 +167,21 @@ describe('routeImage', () => {
 		);
 	});
 
+	it('takes the model on the server when one entry has it', async () => {
+		state.entries = [
+			{ ...entry('A', DRAWS), name: 'Ming', model: 'ming-gpu1' },
+			entry('B', EDITS_4)
+		];
+		state.backends = { A: backend(DRAWS), B: backend(EDITS_4) };
+		expect(await ranOn(draw, 'ming-gpu1')).toBe('A');
+		expect(await ranOn(draw, 'Ming-GPU1')).toBe('A');
+		// Two entries on one model: the name has to say which.
+		state.entries.push({ ...entry('C', DRAWS), name: 'Ming 2', model: 'ming-gpu1' });
+		await expect(ranOn(draw, 'ming-gpu1')).rejects.toThrow(
+			'There is no image model called "ming-gpu1". The models are: Ming, B, Ming 2.'
+		);
+	});
+
 	it('says a named model is turned off rather than missing (#1352)', async () => {
 		state.entries = [{ ...entry('Ming', DRAWS), disabled: true }, entry('A', DRAWS)];
 		await expect(ranOn(draw, 'ming')).rejects.toThrow(
