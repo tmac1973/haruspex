@@ -619,4 +619,26 @@ describe('upscaling a clip', () => {
 			readUpscaleJob({ id: ID, status: 'running', progress: { completed: 1, total: 4 } })
 		).toMatchObject({ step: 1, totalSteps: 4 });
 	});
+
+	it('draws an upscale over its passes, so the bar only goes up', () => {
+		const at = (progress: Record<string, unknown>) =>
+			readUpscaleJob({ id: ID, status: 'running', progress })?.step;
+		// toolchest#903's field test: four windows, each stage counting again.
+		const seen = [
+			{ pass: 1, passes: 4, stage: 'loading', completed: 1133, total: 1133 },
+			{ pass: 1, passes: 4, stage: 'video_upscale', completed: 1, total: 16 },
+			{ pass: 1, passes: 4, stage: 'video_upscale', completed: 13, total: 16 },
+			{ pass: 2, passes: 4, stage: 'preparing' },
+			{ pass: 2, passes: 4, stage: 'video_upscale', completed: 13, total: 16 },
+			{ pass: 3, passes: 4, stage: 'video_upscale', completed: 8, total: 16 },
+			{ pass: 4, passes: 4, stage: 'video_upscale', completed: 1, total: 4 },
+			{ pass: 4, passes: 4, stage: 'video_upscale', completed: 4, total: 4 }
+		].map(at);
+		expect(seen).toEqual([0, 16, 203, 250, 453, 625, 813, 1000]);
+		expect(
+			readUpscaleJob({ id: ID, status: 'running', progress: { pass: 1, passes: 4 } })
+		).toMatchObject({ totalSteps: 1000 });
+		// An older server numbers no pass, only how many there will be.
+		expect(at({ passes: 3, stage: 'executing dgl' })).toBe(0);
+	});
 });
