@@ -1,6 +1,6 @@
 //! Unified tool trait, registry, tier/deferred policy, and execution dispatch.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -569,6 +569,29 @@ impl ToolRegistry {
             }
         }
         map
+    }
+
+    /// The names of the tools `family` holds back on a deferring turn (its
+    /// `deferred_on_lean` ones), sorted: what the prompt names beside the
+    /// family, so a model can tell which family holds the tool it wants.
+    pub fn deferred_tool_names(&self, family: &str) -> Vec<String> {
+        let mut names: BTreeSet<String> = self
+            .native
+            .values()
+            .map(|tool| tool.meta())
+            .chain(self.external_schemas.values().map(|(_, meta)| meta.clone()))
+            .filter(|meta| meta.deferred_on_lean && meta.family == family)
+            .map(|meta| meta.name)
+            .collect();
+        if let Some(host) = self.host_bridge() {
+            names.extend(
+                host.definitions()
+                    .into_iter()
+                    .filter(|(_, meta)| meta.deferred_on_lean && meta.family == family)
+                    .map(|(_, meta)| meta.name),
+            );
+        }
+        names.into_iter().collect()
     }
 
     /// Execute a tool by name, dispatching to native Rust or `ctx.external`, and
