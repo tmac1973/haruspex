@@ -303,6 +303,7 @@
 						openFile={openRemote}
 						openInShell={session.capabilities.openInShell}
 						{onPreview}
+						onStopSubtask={session.stopSubtask}
 					/>
 				{/if}
 				<ChatMessage
@@ -333,6 +334,7 @@
 				openFile={openRemote}
 				openInShell={session.capabilities.openInShell}
 				{onPreview}
+				onStopSubtask={session.stopSubtask}
 			/>
 		{/if}
 	{/each}

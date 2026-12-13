@@ -654,6 +654,34 @@ describe('CodeTranscript subtask notifications', () => {
 		screen.getByText('Subtask finished');
 	});
 
+	it('stops a background subtask from its card once its turn is over', async () => {
+		const stopSubtask = vi.fn();
+		const messages: ChatMessage[] = [
+			{ role: 'user', content: 'review it in the background' },
+			{ role: 'assistant', content: 'started' }
+		];
+		const card = {
+			id: 'd1',
+			session: 's1#subtask-aaaaaaaaaaaa',
+			label: 'review',
+			task: 'Review it.',
+			mode: 'read',
+			status: 'running',
+			steps: [],
+			report: null,
+			error: null,
+			startedAt: 1_000,
+			endedAt: null,
+			background: true
+		};
+		const messageSteps = {
+			1: [{ id: 'c1', toolName: 'delegate', query: 'review', status: 'done', subtask: card }]
+		};
+		render(CodeTranscript, { session: fakeSession({ messages, messageSteps, stopSubtask }) });
+		await fireEvent.click(screen.getByTitle('Stop this subtask'));
+		expect(stopSubtask).toHaveBeenCalledWith('d1');
+	});
+
 	it('shows a background task’s notice as a folded note', () => {
 		const messages: ChatMessage[] = [
 			{ role: 'user', content: 'render it' },
