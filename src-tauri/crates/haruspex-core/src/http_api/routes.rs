@@ -218,7 +218,9 @@ async fn get_session(
             crate::http_api::guest_routes::admit(&state)
         }
         Err(code) => {
-            if code == StatusCode::UNAUTHORIZED {
+            if code == StatusCode::UNAUTHORIZED
+                && crate::http_api::auth::brings_credential(&headers)
+            {
                 state.auth.record_auth_failure(ip);
             }
             (code, Json(json!({ "error": "Unauthorized" }))).into_response()
