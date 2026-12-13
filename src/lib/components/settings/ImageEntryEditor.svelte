@@ -245,6 +245,25 @@
 		}
 	}
 
+	/** What Delete was pressed on, waiting for the user to confirm. */
+	let pendingDelete = $state<{ model: ImageModelInfo } | { upscaler: true } | null>(null);
+	const pendingDeleteMessage = $derived.by(() => {
+		if (!pendingDelete) return '';
+		const what =
+			'model' in pendingDelete
+				? `${pendingDelete.model.description.split(' — ')[0]} (${formatGigabytes(pendingDelete.model.size_bytes)})`
+				: `The upscaler (${Math.round((upscaler?.size_bytes ?? 0) / 1e6)} MB)`;
+		return `${what} will be removed from disk. You'll have to download it again to use it.`;
+	});
+
+	function confirmDelete() {
+		const p = pendingDelete;
+		pendingDelete = null;
+		if (!p) return;
+		if ('model' in p) void deleteModel(p.model);
+		else void deleteUpscaler();
+	}
+
 	async function deleteUpscaler() {
 		downloadError = '';
 		await callRpc('image_upscaler_delete').catch((e: unknown) => {
@@ -488,7 +507,7 @@
 			<div class="row">
 				{#if m.downloaded}
 					<button onclick={() => selectModel(m)} disabled={ed.model === m.id}>Use</button>
-					<button onclick={() => deleteModel(m)}>Delete</button>
+					<button onclick={() => (pendingDelete = { model: m })}>Delete</button>
 					{#if !m.can_edit && editingBytes(m) > 0 && active?.key !== keyOf(m)}
 						<button
 							onclick={() => addEditing(m)}
@@ -525,7 +544,7 @@
 			</p>
 			<div class="row">
 				{#if upscaler.downloaded}
-					<button onclick={deleteUpscaler}>Delete</button>
+					<button onclick={() => (pendingDelete = { upscaler: true })}>Delete</button>
 				{:else if active?.key !== UPSCALER_KEY}
 					<button
 						onclick={downloadUpscaler}
@@ -735,6 +754,15 @@
 		if (m) void runModelDownload(m);
 	}}
 	oncancel={() => (pendingDownload = null)}
+/>
+
+<ConfirmDialog
+	open={pendingDelete !== null}
+	title="Delete from disk?"
+	message={pendingDeleteMessage}
+	confirmLabel="Delete"
+	onconfirm={confirmDelete}
+	oncancel={() => (pendingDelete = null)}
 />
 
 <style>
