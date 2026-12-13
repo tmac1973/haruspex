@@ -115,16 +115,31 @@ export function readVideoJob(v: unknown): VideoJob | null {
 	};
 }
 
+/** Thousandths of the whole job, when the server numbers its passes. */
+export const UPSCALE_STEPS = 1000;
+
 /**
- * A video upscale job, read into the same shape: its progress counts
- * `completed` of `total` (windows), and its video has no frame rate.
+ * A video upscale job, read into the same shape; its video has no frame rate.
+ * Its progress is over the whole job when the server says which of `passes`
+ * windows it is on (`pass`), with the `video_upscale` stage's `completed` of
+ * `total` for the part of the pass done: those counts start again at every
+ * stage and every pass, so on their own they run to 100% more than once. A
+ * server that sends no pass gives its counts as they are.
  */
 export function readUpscaleJob(v: unknown): VideoJob | null {
 	const j = obj(v);
 	const job = readVideoJob(v);
 	if (!job) return null;
 	const progress = obj(j.progress);
-	return { ...job, step: int(progress.completed), totalSteps: int(progress.total) };
+	const completed = int(progress.completed);
+	const total = int(progress.total);
+	const pass = int(progress.pass);
+	const passes = int(progress.passes);
+	if (pass < 1 || passes < 1) return { ...job, step: completed, totalSteps: total };
+	const upscaling = /upscale/i.test(text(progress.stage)) && total > 0;
+	const part = upscaling ? Math.min(completed / total, 1) : 0;
+	const done = (Math.min(pass, passes) - 1 + part) / passes;
+	return { ...job, step: Math.round(done * UPSCALE_STEPS), totalSteps: UPSCALE_STEPS };
 }
 
 export function videoProgressOf(job: VideoJob): VideoProgress {

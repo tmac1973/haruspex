@@ -446,8 +446,15 @@ pub fn read_job(v: &Value) -> Option<Job> {
     })
 }
 
-/// A video upscale job, read into the same shape (`readUpscaleJob`): its
-/// progress counts `completed` of `total` windows.
+/// Thousandths of the whole job, when the server numbers its passes.
+pub const UPSCALE_STEPS: u32 = 1000;
+
+/// A video upscale job, read into the same shape (`readUpscaleJob`). Its
+/// progress is over the whole job when the server says which of `passes`
+/// windows it is on (`pass`), with the `video_upscale` stage's `completed` of
+/// `total` for the part of the pass done: those counts start again at every
+/// stage and every pass, so on their own they run to 100% more than once. A
+/// server that sends no pass gives its counts as they are.
 pub fn read_upscale_job(v: &Value) -> Option<Job> {
     let mut job = read_job(v)?;
     let count = |key: &str| {
@@ -456,8 +463,25 @@ pub fn read_upscale_job(v: &Value) -> Option<Job> {
             .filter(|n| n.is_finite() && *n >= 0.0)
             .map_or(0, |n| n.min(f64::from(u32::MAX)) as u32)
     };
-    job.step = count("completed");
-    job.total_steps = count("total");
+    let (completed, total) = (count("completed"), count("total"));
+    let (pass, passes) = (count("pass"), count("passes"));
+    if pass < 1 || passes < 1 {
+        job.step = completed;
+        job.total_steps = total;
+        return Some(job);
+    }
+    let stage = v
+        .pointer("/progress/stage")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let part = if stage.to_ascii_lowercase().contains("upscale") && total > 0 {
+        (f64::from(completed) / f64::from(total)).min(1.0)
+    } else {
+        0.0
+    };
+    let done = (f64::from(pass.min(passes) - 1) + part) / f64::from(passes);
+    job.step = (done * f64::from(UPSCALE_STEPS)).round() as u32;
+    job.total_steps = UPSCALE_STEPS;
     Some(job)
 }
 
@@ -1099,6 +1123,34 @@ mod tests {
     use super::fake::{caches, deleted, done, entry, serve, Caches, Fake};
     use super::*;
     use crate::host_tools::media::video::Owner;
+
+    #[test]
+    fn an_upscale_is_drawn_over_its_passes_so_the_bar_only_goes_up() {
+        let at = |progress: Value| {
+            read_upscale_job(&json!({ "id": "j1", "status": "running", "progress": progress }))
+                .map(|j| (j.step, j.total_steps))
+                .unwrap()
+        };
+        // toolchest#903's field test: four windows, each stage counting again.
+        let seen: Vec<u32> = [
+            json!({ "pass": 1, "passes": 4, "stage": "loading", "completed": 1133, "total": 1133 }),
+            json!({ "pass": 1, "passes": 4, "stage": "video_upscale", "completed": 1, "total": 16 }),
+            json!({ "pass": 1, "passes": 4, "stage": "video_upscale", "completed": 13, "total": 16 }),
+            json!({ "pass": 2, "passes": 4, "stage": "preparing" }),
+            json!({ "pass": 2, "passes": 4, "stage": "video_upscale", "completed": 13, "total": 16 }),
+            json!({ "pass": 3, "passes": 4, "stage": "video_upscale", "completed": 8, "total": 16 }),
+            json!({ "pass": 4, "passes": 4, "stage": "video_upscale", "completed": 1, "total": 4 }),
+            json!({ "pass": 4, "passes": 4, "stage": "video_upscale", "completed": 4, "total": 4 }),
+        ]
+        .into_iter()
+        .map(|p| at(p).0)
+        .collect();
+        assert_eq!(seen, [0, 16, 203, 250, 453, 625, 813, 1000]);
+        assert_eq!(at(json!({ "pass": 1, "passes": 4 })).1, UPSCALE_STEPS);
+        // An older server numbers no pass: its counts, as they are.
+        assert_eq!(at(json!({ "passes": 3, "stage": "executing dgl" })), (0, 0));
+        assert_eq!(at(json!({ "completed": 1, "total": 4 })), (1, 4));
+    }
 
     fn request() -> VideoRequest {
         VideoRequest {
