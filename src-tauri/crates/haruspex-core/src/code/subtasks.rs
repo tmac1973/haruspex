@@ -118,6 +118,16 @@ pub fn cap_report(report: &str) -> (String, Option<String>) {
     (format!("{}{note}", cut.trim_end()), Some(text.to_string()))
 }
 
+/// A report from [`cap_report`] for a place that keeps no whole, such as a
+/// background report's notice turn: its cut note without the pointer to
+/// `recall_result`, which would have no id to name.
+pub fn without_recall(text: &str) -> String {
+    text.replace(
+        &format!(" recall_result with id \"{RECALL_ID_SLOT}\" reads the whole report."),
+        "",
+    )
+}
+
 fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
@@ -919,7 +929,9 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
             card.update(|c| {
                 c.ended_at = Some(ended);
                 c.status = if run.stopped { "stopped" } else { "done" }.into();
-                c.report = (!run.report.is_empty()).then(|| run.report.clone());
+                // The card is the user's: it shows the whole report.
+                let shown = run.whole.as_deref().unwrap_or(&run.report);
+                c.report = (!shown.is_empty()).then(|| shown.to_string());
             });
             let text = if run.stopped {
                 let said = if run.report.is_empty() {
@@ -938,12 +950,20 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
             } else {
                 format!("{}{changes}", run.report)
             };
-            SubtaskEnd {
-                text,
-                failed: run.stopped,
-                // A background report reaches the parent in a new turn,
-                // where nothing keeps the whole: it stays cut.
-                whole: if background { None } else { run.whole },
+            // A background report reaches the parent in a new turn, where
+            // nothing keeps the whole: it stays cut.
+            if background {
+                SubtaskEnd {
+                    text: without_recall(&text),
+                    failed: run.stopped,
+                    whole: None,
+                }
+            } else {
+                SubtaskEnd {
+                    text,
+                    failed: run.stopped,
+                    whole: run.whole,
+                }
             }
         }
         Err(e) => {
@@ -1096,6 +1116,10 @@ mod tests {
         assert!(cut.starts_with(&"x".repeat(SUBTASK_REPORT_CHARS)));
         assert!(cut.contains("[Report cut at 4,000 of 5,000 characters."));
         assert!(cut.contains(&format!("id \"{RECALL_ID_SLOT}\"")));
+        // Where nothing keeps the whole, the note doesn't offer to read it.
+        let kept_nowhere = without_recall(&cut);
+        assert!(kept_nowhere.ends_with("[Report cut at 4,000 of 5,000 characters.]"));
+        assert!(!kept_nowhere.contains("recall_result"));
     }
 
     #[test]
