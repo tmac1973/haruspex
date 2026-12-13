@@ -1493,7 +1493,8 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             },
         );
     }
-    let made = match route(&all, &parsed, random_seed(), &ctx.cancel, &env).await {
+    let drawing = route(&all, &parsed, random_seed(), &ctx.cancel, &env);
+    let made = match crate::host_tools::progress::ticking("Drawing", drawing).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not draw it: {e}")),
     };

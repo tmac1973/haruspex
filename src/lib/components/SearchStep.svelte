@@ -236,10 +236,7 @@
 						{#if step.result}{detailsExpanded[step.id] ? '▾' : '▸'}{/if}
 					</span>
 					{#if step.status === 'running' && step.installStatus}
-						<span
-							class="install-status"
-							title="Downloading a package — this can take a moment on first use"
-						>
+						<span class="install-status">
 							{step.installStatus}
 						</span>
 					{/if}

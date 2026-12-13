@@ -168,6 +168,7 @@ export const IPC = {
 	core_attach_webview: 'core_attach_webview',
 	core_ephemeral_cancel: 'core_ephemeral_cancel',
 	core_ephemeral_turn: 'core_ephemeral_turn',
+	core_external_tool_progress: 'core_external_tool_progress',
 	core_external_tool_reply: 'core_external_tool_reply',
 	core_interaction_reply: 'core_interaction_reply',
 	core_reset_python: 'core_reset_python',

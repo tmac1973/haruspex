@@ -164,7 +164,11 @@ async function runExternalTool(
 			...(hostedTurnContext(req.sessionId) ??
 				unboundContext(req.sessionId, workdir, forwardedAttached(attached))),
 			pendingImages,
-			signal
+			signal,
+			// Core puts it on the step, in every client following the turn.
+			onProgress: (line) => {
+				void rpc.core_external_tool_progress({ requestId: req.requestId, line }).catch(() => {});
+			}
 		};
 		const out = await executeTool(req.toolName, args, ctx);
 		// A background task's card goes to core, which puts it on the step

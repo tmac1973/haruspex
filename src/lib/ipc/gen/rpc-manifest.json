@@ -538,6 +538,15 @@
       ]
     },
     {
+      "name": "core_external_tool_progress",
+      "args": "CoreExternalToolProgressArgs",
+      "channel": null,
+      "ret": "boolean",
+      "imports": [
+        "CoreExternalToolProgressArgs"
+      ]
+    },
+    {
       "name": "core_interaction_reply",
       "args": "CoreInteractionReplyArgs",
       "channel": null,

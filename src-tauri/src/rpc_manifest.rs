@@ -616,6 +616,16 @@ pub struct CoreExternalToolReplyArgs {
     pub task: Option<haruspex_core::events::StepTask>,
 }
 
+/// Arguments for `core_external_tool_progress`.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct CoreExternalToolProgressArgs {
+    pub request_id: String,
+    /// What the tool is doing now ("Drawing… 12 s"), shown on its step.
+    pub line: String,
+}
+
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
@@ -791,6 +801,7 @@ typed_commands! {
     core_ephemeral_cancel(CoreEphemeralCancelArgs) -> bool;
     notebook_chat_send(NotebookChatSendArgs) -> ChatTurnAck;
     core_external_tool_reply(CoreExternalToolReplyArgs) -> bool;
+    core_external_tool_progress(CoreExternalToolProgressArgs) -> bool;
     core_interaction_reply(CoreInteractionReplyArgs) -> bool;
     model_judge_reply(ModelJudgeReplyArgs) -> bool;
     core_run_python(CoreRunPythonArgs) -> PythonExecutionResult;

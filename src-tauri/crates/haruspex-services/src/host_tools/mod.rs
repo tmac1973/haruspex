@@ -12,5 +12,6 @@ pub mod dav_camera;
 pub mod media;
 pub mod office;
 pub mod pdf_pages;
+pub mod progress;
 pub mod schemas;
 pub mod shell_interactive;

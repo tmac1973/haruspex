@@ -17,8 +17,8 @@
 //! under a noise mask; an edit's own mask is not sent, as in the window, and
 //! the edit is held to it afterwards.
 //!
-//! The window also follows progress over a WebSocket; nobody watches here,
-//! so this only polls.
+//! The window also follows progress over a WebSocket. Here only the queue is
+//! read, for a model turn's step ("Queued (2 ahead)", then "Drawing").
 
 use std::time::Duration;
 
@@ -169,6 +169,18 @@ pub async fn queue_state(server: &Server) -> Option<(Vec<String>, Vec<String>)> 
     Some((ids("queue_running"), ids("queue_pending")))
 }
 
+/// What our prompt is doing, for its step's progress line, from the queue;
+/// `None` once the queue no longer has it.
+fn phase_in(running: &[String], pending: &[String], prompt_id: &str) -> Option<String> {
+    if running.iter().any(|id| id == prompt_id) {
+        return Some("Drawing".into());
+    }
+    match pending.iter().position(|id| id == prompt_id)? {
+        0 => Some("Queued".into()),
+        ahead => Some(format!("Queued ({ahead} ahead)")),
+    }
+}
+
 /// Stop our prompt and nothing else (`cancelPrompt`): off the queue while it
 /// waits, interrupted by its id while it runs, untouched when the queue can't
 /// be read. Best effort: the run is ending either way.
@@ -241,6 +253,13 @@ pub async fn run(
                 return Err(Miss::stop("Cancelled."));
             }
             _ = tokio::time::sleep(poll) => {}
+        }
+        if crate::host_tools::progress::watched() {
+            if let Some((running, pending)) = queue_state(server).await {
+                if let Some(what) = phase_in(&running, &pending, &prompt_id) {
+                    crate::host_tools::progress::set_phase(&what);
+                }
+            }
         }
         let history = crate::comfy::comfy_json(call(server, "GET", &history_path, None))
             .await
@@ -788,6 +807,25 @@ mod tests {
             &env(),
         )
         .await
+    }
+
+    #[test]
+    fn the_queue_says_whether_our_prompt_waits_or_draws() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (other, ours) = (ids(&["a"]), ids(&["b", "c", "ours"]));
+        assert_eq!(
+            phase_in(&other, &ours, "ours").as_deref(),
+            Some("Queued (2 ahead)")
+        );
+        assert_eq!(
+            phase_in(&other, &ids(&["ours"]), "ours").as_deref(),
+            Some("Queued")
+        );
+        assert_eq!(
+            phase_in(&ids(&["ours"]), &[], "ours").as_deref(),
+            Some("Drawing")
+        );
+        assert_eq!(phase_in(&other, &[], "ours"), None);
     }
 
     #[tokio::test]

@@ -340,7 +340,8 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             },
         );
     }
-    match make(call, mask, &all, &env, &ctx.cancel).await {
+    let editing = make(call, mask, &all, &env, &ctx.cancel);
+    match crate::host_tools::progress::ticking("Editing", editing).await {
         Ok((made, size)) => deliver(media, ctx, &made, size, &alt, "Edited", target.as_ref()).await,
         Err(e) => failed(format!("Could not edit it: {e}")),
     }

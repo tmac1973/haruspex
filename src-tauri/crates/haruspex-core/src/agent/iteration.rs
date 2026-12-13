@@ -14,6 +14,7 @@ use crate::agent::heuristics::extract_fetched_image_urls;
 use crate::agent::nudges::NudgeState;
 use crate::agent::parser::ResolvedToolCall;
 use crate::agent::skill_gate::SkillGate;
+use crate::agent::step_progress::StepProgress;
 use crate::agent::stuckness::StucknessState;
 use crate::agent::tool_images::{tool_images_message, without_attached_notes};
 use crate::agent::types::{
@@ -105,6 +106,8 @@ struct ToolCallScope {
     id: String,
     /// The turn's write guard, when it has one (a Code turn).
     write_guard: Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>>,
+    /// Where it shows its progress on its step.
+    progress: StepProgress,
 }
 
 tokio::task_local! {
@@ -116,6 +119,13 @@ tokio::task_local! {
 /// outside a model turn's tool call.
 pub fn current_tool_call_id() -> Option<String> {
     TOOL_CALL.try_with(|call| call.id.clone()).ok()
+}
+
+/// Where the running tool shows a progress line on its step, for a tool
+/// that takes long enough for a spinner alone to look stuck. None outside a
+/// model turn's tool call. Take it before spawning: the scope is the task's.
+pub fn current_step_progress() -> Option<StepProgress> {
+    TOOL_CALL.try_with(|call| call.progress.clone()).ok()
 }
 
 /// The write guard of the turn whose tool call is running, for a tool that
@@ -360,7 +370,7 @@ pub async fn execute_tool_batch(
                     step_id: step_id.clone(),
                     tool_name: tool_name.clone(),
                     status: "running".into(),
-                    label: Some(label),
+                    label: Some(label.clone()),
                     detail: None,
                     images: None,
                     args: None,
@@ -373,6 +383,15 @@ pub async fn execute_tool_batch(
                         TOOL_CALL
                             .scope(
                                 ToolCallScope {
+                                    progress: StepProgress::new(
+                                        exec_ctx.bus.clone(),
+                                        exec_ctx.redactor.clone(),
+                                        &config.session_id,
+                                        &config.turn_id,
+                                        &step_id,
+                                        &tool_name,
+                                        &label,
+                                    ),
                                     id: step_id,
                                     write_guard: config.write_guard.clone(),
                                 },
@@ -396,7 +415,7 @@ pub async fn execute_tool_batch(
                 step_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 status: "running".into(),
-                label: Some(label),
+                label: Some(label.clone()),
                 detail: None,
                 images: None,
                 args: None,
@@ -432,6 +451,15 @@ pub async fn execute_tool_batch(
                                 ToolCallScope {
                                     id: call.id.clone(),
                                     write_guard: config.write_guard.clone(),
+                                    progress: StepProgress::new(
+                                        exec_ctx.bus.clone(),
+                                        exec_ctx.redactor.clone(),
+                                        &config.session_id,
+                                        &config.turn_id,
+                                        &call.id,
+                                        &call.name,
+                                        &label,
+                                    ),
                                 },
                                 run_tool(config, registry, exec_ctx, &call.name, args),
                             )

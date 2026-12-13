@@ -754,7 +754,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             },
         );
     }
-    let made = make(
+    let upscaling = make(
         &upscalers,
         &models,
         &named,
@@ -762,8 +762,8 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         &size,
         &ctx.cancel,
         &env,
-    )
-    .await;
+    );
+    let made = crate::host_tools::progress::ticking("Upscaling", upscaling).await;
     let (png, (width, height), served_by) = match made {
         Ok(made) => made,
         Err(e) => return failed(e),
