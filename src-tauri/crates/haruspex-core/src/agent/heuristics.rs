@@ -81,12 +81,27 @@ pub fn wrote_remote_image_markdown(content: &str, allowed_urls: &HashSet<String>
     let visible = strip_think_blocks(content);
     for cap in re.captures_iter(&visible) {
         let url = &cap[1];
-        if url.contains("haruspex-img.localhost/") || allowed_urls.contains(url) {
+        if is_own_media_url(url) || allowed_urls.contains(url) {
             continue;
         }
         return true;
     }
     false
+}
+
+/// A link to the app's own media cache in its Windows (and Android) form,
+/// `http://haruspex-img.localhost/…`, and the same for `haruspex-audio` and
+/// `haruspex-video` (`cache_url` in services). Elsewhere these are
+/// `haruspex-img://localhost/…`, which is not http and never looks remote.
+fn is_own_media_url(url: &str) -> bool {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("HTTP://"))
+        .unwrap_or("");
+    let host = rest.split('/').next().unwrap_or("").to_ascii_lowercase();
+    host.strip_prefix("haruspex-")
+        .and_then(|h| h.strip_suffix(".localhost"))
+        .is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
 /// Extract `[Image: https://...]` hero-image URLs surfaced by `fetch_url` / `research_url`.
@@ -149,6 +164,27 @@ mod tests {
             "Fake: ![Fake](https://upload.wikimedia.org/made_up.jpg)",
             &allowed
         ));
+    }
+
+    #[test]
+    fn the_apps_own_media_links_on_windows_are_not_made_up() {
+        let none = HashSet::new();
+        let hash = "a".repeat(64);
+        for scheme in ["haruspex-img", "haruspex-video", "haruspex-audio"] {
+            let text = format!("Here it is: ![rain](http://{scheme}.localhost/{hash})");
+            assert!(!wrote_remote_image_markdown(&text, &none), "{scheme}");
+        }
+        // A look-alike on the network is still one the model made up.
+        for url in [
+            "https://haruspex-video.localhost.example.com/x.png",
+            "http://evil.example/haruspex-img.localhost/x.png",
+            "https://haruspex-img.example.com/x.png",
+        ] {
+            assert!(
+                wrote_remote_image_markdown(&format!("![x]({url})"), &none),
+                "{url}"
+            );
+        }
     }
 
     #[test]
