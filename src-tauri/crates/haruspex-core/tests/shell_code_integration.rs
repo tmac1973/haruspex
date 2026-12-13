@@ -1387,6 +1387,40 @@ async fn a_background_subtask_stops_only_from_its_card() {
 }
 
 #[tokio::test]
+async fn a_subtask_stopped_from_its_card_tells_the_agent_not_to_start_it_again() {
+    let (base_url, _) = spawn_mock_llm(|_, _| {
+        std::thread::sleep(Duration::from_secs(30));
+        sse_text("late")
+    })
+    .await;
+    let (_dir, core, _git, _folder, ctx) = writing_setup(base_url);
+    let mut rx = core.events.subscribe();
+    let stop = async {
+        loop {
+            if let Some(ev) = rx.recv().await {
+                if let CoreEvent::SubtaskUpdate { subtask, .. } = ev.event {
+                    if subtask.status == "running" {
+                        assert!(haruspex_core::code::subtasks::stop_subtask(&subtask.id));
+                        return;
+                    }
+                }
+            }
+        }
+    };
+    let args = json!({ "task": "find who opens the pool", "label": "Pool" });
+    let (out, ()) = tokio::join!(
+        haruspex_core::code::subtasks::execute_delegate(&core, &args, &ctx),
+        stop
+    );
+    assert!(
+        out.content
+            .starts_with("Subtask \"Pool\" was stopped by the user; do not start it again."),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
 async fn background_is_refused_outside_a_code_session() {
     let (base_url, _) = spawn_mock_llm(writer_script).await;
     let (_dir, core, _git, _folder, mut ctx) = writing_setup(base_url);

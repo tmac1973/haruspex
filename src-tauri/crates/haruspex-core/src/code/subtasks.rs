@@ -832,11 +832,11 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
                 c.status = "stopped".into();
                 c.ended_at = Some(crate::time_util::now_ms());
             });
-            let text = if background {
-                format!("Subtask \"{label}\" was stopped by the user before it started; do not start it again.")
-            } else {
-                format!("Subtask \"{label}\" was stopped before it started.")
-            };
+            // Only the user stops a subtask: its card's Stop, or the turn's,
+            // after which no agent reads this.
+            let text = format!(
+                "Subtask \"{label}\" was stopped by the user before it started; do not start it again."
+            );
             return SubtaskEnd { text, failed: true, whole: None };
         }
     };
@@ -927,12 +927,9 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
                 } else {
                     format!(" What it had written:\n\n{}", run.report)
                 };
-                let who = if background {
-                    " by the user; do not start it again"
-                } else {
-                    ""
-                };
-                format!("Subtask \"{label}\" was stopped{who}.{said}{changes}")
+                format!(
+                    "Subtask \"{label}\" was stopped by the user; do not start it again.{said}{changes}"
+                )
             } else if background {
                 format!("Subtask \"{label}\" (done):\n\n{}{changes}", run.report)
             } else {
