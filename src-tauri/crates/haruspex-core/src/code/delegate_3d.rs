@@ -664,7 +664,6 @@ pub fn delegate_3d_result_text(
     check: &FinalCheck3d,
     written: &[String],
     usage: Delegate3dUsage,
-    by_user: bool,
 ) -> String {
     let word = match outcome {
         Delegate3dOutcome::Done { .. } => "done",
@@ -684,13 +683,10 @@ pub fn delegate_3d_result_text(
                 report
             }
         ),
+        // Only the user stops a delegate: its card's Stop, or the turn's,
+        // after which no agent reads this.
         Delegate3dOutcome::Stopped { report } => format!(
-            "{head}: {}.{}",
-            if by_user {
-                "the user stopped it; do not start it again"
-            } else {
-                "stopped before it finished"
-            },
+            "{head}: the user stopped it; do not start it again.{}",
             if report.is_empty() {
                 String::new()
             } else {
@@ -1246,7 +1242,6 @@ async fn run_job(job: Job) -> JobEnd {
         &check,
         &written,
         run.usage,
-        job.background,
     );
     let ended = crate::time_util::now_ms();
     card.update(|c| {
@@ -1752,7 +1747,6 @@ mod tests {
             &failing(),
             &["assets/crate.js".into()],
             Delegate3dUsage::default(),
-            false,
         );
         assert_eq!(
             text,
@@ -1792,7 +1786,6 @@ mod tests {
                 cost_usd: Some(0.05),
                 tokens: 1200,
             },
-            false,
         );
         assert!(
             text.starts_with("3D delegate \"Crate\" (done, 1 tool call):\n\n(It gave no report.)")
@@ -1809,7 +1802,6 @@ mod tests {
                 cost_usd: None,
                 tokens: 950,
             },
-            false,
         );
         assert!(tokens_only.ends_with("Files: none written.\nTokens: 950."));
     }
@@ -1825,10 +1817,9 @@ mod tests {
             &failing(),
             &[],
             Delegate3dUsage::default(),
-            false,
         );
         assert!(stopped.starts_with(
-            "3D delegate \"3D\" (stopped, 2 tool calls): stopped before it finished.\n\nWhat it had so far:\nHalf a crate."
+            "3D delegate \"3D\" (stopped, 2 tool calls): the user stopped it; do not start it again.\n\nWhat it had so far:\nHalf a crate."
         ));
         let by_user = delegate_3d_result_text(
             "3D",
@@ -1839,7 +1830,6 @@ mod tests {
             &failing(),
             &[],
             Delegate3dUsage::default(),
-            true,
         );
         assert!(by_user.starts_with(
             "3D delegate \"3D\" (stopped, 0 tool calls): the user stopped it; do not start it again.\n"
@@ -1853,7 +1843,6 @@ mod tests {
             &failing(),
             &[],
             Delegate3dUsage::default(),
-            false,
         );
         assert!(failed.starts_with("3D delegate \"3D\" (failed, 0 tool calls): server down\n"));
     }
