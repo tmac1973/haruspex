@@ -143,6 +143,30 @@ describe('applyCoreToolStep', () => {
 		}
 	});
 
+	it('shows a running step its progress line until the step is done', async () => {
+		const { applyCoreToolStep } = await import('#lib/stores/chat/coreDriver.ts');
+		const step = {
+			stepId: 'p',
+			toolName: 'generate_image',
+			status: 'running',
+			label: 'draw: a lighthouse',
+			detail: null
+		};
+		let steps = applyCoreToolStep([], step);
+		steps = applyCoreToolStep(steps, { ...step, status: 'progress', detail: 'Queued… 3 s' });
+		expect(steps).toHaveLength(1);
+		expect(steps[0].status).toBe('running');
+		expect(steps[0].installStatus).toBe('Queued… 3 s');
+		steps = applyCoreToolStep(steps, { ...step, status: 'done', detail: 'Image ready' });
+		expect(steps[0].status).toBe('done');
+		expect(steps[0].installStatus).toBeUndefined();
+		// A line that arrives after the step ended, or for no step, changes nothing.
+		const late = applyCoreToolStep(steps, { ...step, status: 'progress', detail: 'Drawing… 9 s' });
+		expect(late).toBe(steps);
+		const stray = { ...step, stepId: 'other', status: 'progress', detail: 'Drawing… 1 s' };
+		expect(applyCoreToolStep(steps, stray)).toBe(steps);
+	});
+
 	it('shows the card of a task core started once the step is done', async () => {
 		const { applyCoreToolStep } = await import('#lib/stores/chat/coreDriver.ts');
 		const step = {

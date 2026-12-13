@@ -949,8 +949,11 @@ impl NativeTool for CallIdTool {
     }
 
     async fn execute(&self, _args: Value, _ctx: &ToolExecContext) -> ToolOutput {
-        let id = haruspex_core::agent::iteration::current_tool_call_id();
-        ToolOutput::ok(format!("call={}", id.unwrap_or_default()))
+        let id = haruspex_core::agent::iteration::current_tool_call_id().unwrap_or_default();
+        if let Some(progress) = haruspex_core::agent::iteration::current_step_progress() {
+            progress.report(&format!("working on {id}"));
+        }
+        ToolOutput::ok(format!("call={id}"))
     }
 }
 
@@ -974,6 +977,7 @@ async fn a_tool_knows_the_id_of_the_call_it_answers_alone_or_in_a_batch() {
     let mut reg = default_tool_registry();
     reg.register_native(Arc::new(CallIdTool));
     let (_dir, core) = make_core(Some(reg));
+    let mut rx = core.events.subscribe();
     let res = core
         .run_agent_turn(
             AgentTurnConfig::new(
@@ -999,4 +1003,28 @@ async fn a_tool_knows_the_id_of_the_call_it_answers_alone_or_in_a_batch() {
         haruspex_core::agent::iteration::current_tool_call_id(),
         None
     );
+    // Each call's progress line went on its own step, which still runs.
+    let mut lines = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        if let CoreEvent::ToolStep {
+            step_id,
+            status,
+            detail,
+            label,
+            ..
+        } = ev.event
+        {
+            if status == "progress" {
+                assert_eq!(label.as_deref(), Some("which_call"));
+                lines.push((step_id, detail.unwrap_or_default()));
+            }
+        }
+    }
+    lines.sort();
+    let want: Vec<(String, String)> = ["a1", "b2", "solo"]
+        .iter()
+        .map(|id| (id.to_string(), format!("working on {id}")))
+        .collect();
+    assert_eq!(lines, want);
+    assert!(haruspex_core::agent::iteration::current_step_progress().is_none());
 }

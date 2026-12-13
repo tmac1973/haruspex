@@ -86,6 +86,7 @@ const TABLE: Record<string, Handler> = {
 		imageDataUrls: []
 	}),
 	core_external_tool_reply: none,
+	core_external_tool_progress: none,
 	core_interaction_reply: none,
 	shell_platform_supported: () => true,
 	// The startup remote model check: read the fake LLM's own model list, as

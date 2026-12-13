@@ -37,6 +37,7 @@ import type { ConversationWithMessages } from '#lib/ipc/gen/ConversationWithMess
 import type { CoreEphemeralCancelArgs } from '#lib/ipc/gen/CoreEphemeralCancelArgs.ts';
 import type { CoreEphemeralTurnArgs } from '#lib/ipc/gen/CoreEphemeralTurnArgs.ts';
 import type { CoreEphemeralTurnResponse } from '#lib/ipc/gen/CoreEphemeralTurnResponse.ts';
+import type { CoreExternalToolProgressArgs } from '#lib/ipc/gen/CoreExternalToolProgressArgs.ts';
 import type { CoreExternalToolReplyArgs } from '#lib/ipc/gen/CoreExternalToolReplyArgs.ts';
 import type { CoreInteractionReplyArgs } from '#lib/ipc/gen/CoreInteractionReplyArgs.ts';
 import type { CoreResetPythonArgs } from '#lib/ipc/gen/CoreResetPythonArgs.ts';
@@ -172,6 +173,9 @@ export const rpc = {
 	},
 	core_ephemeral_turn(args: CoreEphemeralTurnArgs): Promise<CoreEphemeralTurnResponse> {
 		return callRpc<CoreEphemeralTurnResponse>(IPC.core_ephemeral_turn, { ...args });
+	},
+	core_external_tool_progress(args: CoreExternalToolProgressArgs): Promise<boolean> {
+		return callRpc<boolean>(IPC.core_external_tool_progress, { ...args });
 	},
 	core_external_tool_reply(args: CoreExternalToolReplyArgs): Promise<boolean> {
 		return callRpc<boolean>(IPC.core_external_tool_reply, { ...args });

@@ -802,6 +802,7 @@ pub fn run() {
             chat_commands::core_ephemeral_cancel,
             chat_commands::notebook_chat_send,
             chat_commands::core_external_tool_reply,
+            chat_commands::core_external_tool_progress,
             chat_commands::core_interaction_reply,
             chat_commands::core_attach_webview,
             chat_commands::model_judge_reply,

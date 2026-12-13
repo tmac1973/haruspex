@@ -27,6 +27,7 @@ import { helperPrompts, sessionHelpers } from '#lib/helpers/registry.ts';
 import {
 	applyCoreToolStep,
 	awaitCoreTurn,
+	CORE_STEP_PROGRESS,
 	type CoreToolStepUpdate,
 	type CoreUsageUpdate
 } from '#lib/stores/chat/coreDriver.ts';
@@ -356,7 +357,9 @@ export async function runLiveCoreCodeTurn(
 			onRound: rounds.onRound,
 			onToolStep: (step) => {
 				host.searchSteps = rounds.place(applyCoreToolStep(host.searchSteps, step), step);
-				if (step.status !== 'running') steps.stepEnded(step);
+				if (step.status !== 'running' && step.status !== CORE_STEP_PROGRESS) {
+					steps.stepEnded(step);
+				}
 			},
 			onUsage: usage
 		});

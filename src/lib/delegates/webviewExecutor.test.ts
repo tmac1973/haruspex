@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
 	order: [] as string[],
 	invoke: vi.fn(),
 	reply: vi.fn(),
+	progress: vi.fn(),
 	interactionReply: vi.fn(),
 	approval: vi.fn(),
 	askUserQuestion: vi.fn(),
@@ -26,7 +27,11 @@ vi.mock('@tauri-apps/api/webviewWindow', () => ({
 	})
 }));
 vi.mock('#lib/ipc/rpc.ts', () => ({
-	rpc: { core_external_tool_reply: mocks.reply, core_interaction_reply: mocks.interactionReply }
+	rpc: {
+		core_external_tool_reply: mocks.reply,
+		core_external_tool_progress: mocks.progress,
+		core_interaction_reply: mocks.interactionReply
+	}
 }));
 vi.mock('#lib/agent/tools/index.ts', () => ({ executeTool: mocks.executeTool }));
 vi.mock('#lib/delegates/approvalRouter.ts', () => ({
@@ -71,6 +76,7 @@ beforeEach(async () => {
 		return Promise.resolve();
 	});
 	mocks.reply.mockReset().mockResolvedValue(true);
+	mocks.progress.mockReset().mockResolvedValue(true);
 	mocks.interactionReply.mockReset().mockResolvedValue(true);
 	mocks.approval.mockReset().mockResolvedValue('approved');
 	mocks.executeTool.mockReset().mockResolvedValue({ result: 'done' } satisfies ToolExecOutput);
@@ -219,6 +225,21 @@ describe('a tool request from a turn this window started', () => {
 		expect(reply.task).toEqual({ taskId: 'image-1', label: 'Drawing a lighthouse' });
 		// Only what core can't carry stays with this window.
 		expect(mocks.recordArtifacts).toHaveBeenCalledWith('generate_image', [chart]);
+	});
+
+	it("sends the tool's progress lines to core, for the step in every client", async () => {
+		mocks.executeTool.mockImplementation(
+			(_name: string, _args: unknown, ctx: ToolContext): Promise<ToolExecOutput> => {
+				ctx.onProgress?.('Drawing, step 3 of 8… 12 s');
+				return Promise.resolve({ result: 'Image ready' });
+			}
+		);
+		await request({ requestId: 'r7', sessionId: 'c1', toolName: 'generate_image', args: {} });
+
+		expect(mocks.progress).toHaveBeenCalledWith({
+			requestId: 'r7',
+			line: 'Drawing, step 3 of 8… 12 s'
+		});
 	});
 
 	it('sends no task when the tool started none', async () => {

@@ -142,9 +142,9 @@ export interface SearchStep {
 	 */
 	lintIssues?: LintIssue[];
 	/**
-	 * Transient status shown on a running step while it works — currently
-	 * run_python reporting "Installing plotly…" during a first-import
-	 * package download. Set via the loop's onToolProgress callback and
+	 * Transient status shown on a running step while it works: run_python's
+	 * "Installing plotly…", a picture's "Queued (2 ahead)… 8 s". Set from a
+	 * tool's `onProgress`, or from core's `progress` step events, and
 	 * dropped when the step transitions to 'done'.
 	 */
 	installStatus?: string;

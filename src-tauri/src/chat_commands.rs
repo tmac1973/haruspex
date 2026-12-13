@@ -118,6 +118,16 @@ pub fn core_external_tool_reply(
     ))
 }
 
+/// A line from a tool the window is running, for its step.
+#[tauri::command]
+pub fn core_external_tool_progress(
+    delegate: tauri::State<'_, Arc<WebViewExternalToolDelegate>>,
+    request_id: String,
+    line: String,
+) -> Result<bool, String> {
+    Ok(delegate.progress(&request_id, &line))
+}
+
 #[tauri::command]
 pub fn core_interaction_reply(
     delegate: tauri::State<'_, Arc<WebViewInteractionDelegate>>,

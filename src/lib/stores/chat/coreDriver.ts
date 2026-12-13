@@ -244,7 +244,29 @@ function coreStepLabel(step: CoreToolStepUpdate): string {
 	return getTool(step.toolName)?.displayLabel({}) ?? step.toolName;
 }
 
+/** The status of a `toolStep` event that carries a running tool's progress line. */
+export const CORE_STEP_PROGRESS = 'progress';
+
+/**
+ * A running tool's progress line ("Drawing… 12 s") on its step, which still
+ * runs and shows it until it is done. A line for a step that has ended, or
+ * that this window never saw start, changes nothing.
+ */
+function applyCoreStepProgress(steps: SearchStep[], step: CoreToolStepUpdate): SearchStep[] {
+	const line = step.detail;
+	const idx = steps.findIndex((x) => x.id === step.stepId);
+	if (idx < 0 || steps[idx].status !== 'running' || !line) return steps;
+	return steps.map((x, i) => (i === idx ? { ...x, installStatus: line } : x));
+}
+
 export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate): SearchStep[] {
+	return step.status === CORE_STEP_PROGRESS
+		? applyCoreStepProgress(steps, step)
+		: applyCoreStepChange(steps, step);
+}
+
+/** A step starting, or ending with its result. */
+function applyCoreStepChange(steps: SearchStep[], step: CoreToolStepUpdate): SearchStep[] {
 	const idx = steps.findIndex((x) => x.id === step.stepId);
 	const isRunning = step.status === 'running';
 	const imageArtifacts =
@@ -269,6 +291,7 @@ export function applyCoreToolStep(steps: SearchStep[], step: CoreToolStepUpdate)
 		toolName: step.toolName,
 		query: coreStepLabel(step),
 		status: isRunning ? 'running' : 'done',
+		installStatus: undefined,
 		...(isRunning || !step.detail ? {} : { result: step.detail }),
 		...(step.args ? { args: step.args } : {}),
 		...(artifacts ? { artifacts } : {})

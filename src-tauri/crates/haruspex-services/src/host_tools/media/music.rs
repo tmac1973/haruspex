@@ -889,7 +889,8 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             return start_task(media, parsed, target, owner, (key, tasks));
         }
     }
-    let made = match make(media, &parsed, owner, &ctx.cancel).await {
+    let making = make(media, &parsed, owner, &ctx.cancel);
+    let made = match crate::host_tools::progress::ticking("Generating", making).await {
         Ok(made) => made,
         Err(e) => return failed(format!("Could not make it: {e}")),
     };

@@ -15,6 +15,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
+use haruspex_core::agent::iteration::current_step_progress;
+use haruspex_core::agent::step_progress::StepProgress;
 use haruspex_core::agent::HostTurnOptions;
 use haruspex_core::inference::{BackendOverride, CancellationToken};
 
@@ -121,6 +123,8 @@ struct PendingTool {
     reply: oneshot::Sender<Result<ToolOutput, String>>,
     /// The window asked to run it: when that window goes, so does the answer.
     window: String,
+    /// Where its progress lines go: its step, when a model turn called it.
+    progress: Option<StepProgress>,
 }
 
 /// Runs tools in the Desktop WebView: emits `core://external-tool-request` to
@@ -143,6 +147,19 @@ impl WebViewExternalToolDelegate {
             return false;
         };
         let _ = pending.reply.send(reply_output(reply));
+        true
+    }
+
+    /// Show a running request's progress line on its step. False when it
+    /// is no longer waiting.
+    pub fn progress(&self, request_id: &str, line: &str) -> bool {
+        let progress = match self.pending.lock_or_recover().get(request_id) {
+            Some(pending) => pending.progress.clone(),
+            None => return false,
+        };
+        if let Some(progress) = progress {
+            progress.report(line);
+        }
         true
     }
 
@@ -192,6 +209,7 @@ impl WebViewExternalToolDelegate {
             PendingTool {
                 reply: tx,
                 window: window.to_string(),
+                progress: current_step_progress(),
             },
         );
         if let Err(e) = self

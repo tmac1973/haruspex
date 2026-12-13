@@ -16,6 +16,7 @@ pub mod parser;
 pub mod recovery;
 pub mod response_room;
 pub mod skill_gate;
+pub mod step_progress;
 pub mod stored;
 pub mod stuckness;
 pub mod token_estimate;
