@@ -19,17 +19,17 @@ Allow port 8788 through this computer's firewall for them.
 
 ## The certificate warning
 
-The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns on the first visit. Check that the SHA-256 fingerprint in its certificate details matches Settings → Remote control → Advanced → Certificate, then continue; the browser remembers. Expect it again when the certificate is replaced: yearly, or after changing the link address.
+The page uses HTTPS with a certificate Haruspex makes itself, so a browser warns on the first visit. Check that the SHA-256 fingerprint in its certificate details matches Settings → Remote control → Advanced → Certificate, then continue; the browser remembers. Expect it again yearly, or after changing the link address.
 
 ## Who can connect
 
 - **Devices with a token**: only devices you add. Click **Add a device…**, give it a name, choose what it may do, and click **Create link**. Open the link it shows on that computer, or scan the QR code: it works once, within 10 minutes, and the browser stays signed in. For a script, open **Token for a script** instead. Neither is shown again.
-- **These computers**: the computers you list, by name or IP address, connect without a token. Names are looked up on your network, so a computer whose address changes keeps working; the list shows where each name points, or "not found".
+- **These computers**: the computers you list, by name or IP address, connect without a token. Names are looked up on your network, so a changed address keeps working; the list shows where each name points.
 - **My whole network**: any computer on your local network connects without a token. Only for a network you trust.
 
 With either of the last two, open the address shown under **Open on your other computer** on that computer. Those computers can do everything a device can, except change settings: tick **Let them change settings** to allow that too (scripts only; see `remote-control-api`). Devices with a token work in every mode.
 
-Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (scripts only; off for a new device). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
+Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (scripts only, or on haruspex-server every setting; off for a new device). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
 
 ## Use it from a browser
 

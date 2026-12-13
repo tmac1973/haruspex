@@ -4,12 +4,14 @@
 //!
 //! ```text
 //! haruspex-server [--data-dir DIR] [--resources DIR] [--web DIR]
-//!                 [--port N] [--bind-all] [--pair NAME]
+//!                 [--port N] [--bind-all] [--pair NAME [--admin]]
 //! ```
 //!
 //! `--pair NAME` adds a device and prints a link that pairs a browser with
-//! it, valid for 10 minutes.
+//! it, valid for 10 minutes. With `--admin` the device has Settings, which on
+//! a server makes it the administrator: there is no window to do that.
 
+mod admin;
 mod host;
 mod options;
 mod tools;
@@ -59,6 +61,9 @@ async fn run(options: Options) -> Result<(), String> {
     // The skills Haruspex ships go into `<data>/skills`, as the app puts them.
     haruspex_services::skills::seed_shipped_in(&folders.data);
     let (server, owner) = build(folders).await?;
+    let owner = Arc::new(owner);
+    let _ = server.owner_api.set(Arc::downgrade(&owner));
+    let _ = server.cli_owner.set(options.cli_owner());
     let host = ServerHost(server.clone());
     tools::wire(&host);
 
@@ -74,8 +79,12 @@ async fn run(options: Options) -> Result<(), String> {
         log::info!("[server] certificate SHA-256 {fingerprint}");
     }
     if let Some(name) = &options.pair {
-        let scopes = [Scope::Read, Scope::Drive, Scope::Approve];
-        let created = api::create_client(&owner, name, &scopes)?;
+        let scopes: &[Scope] = if options.admin {
+            &Scope::ALL
+        } else {
+            &[Scope::Read, Scope::Drive, Scope::Approve]
+        };
+        let created = api::create_client(&owner, name, scopes)?;
         println!(
             "Open https://{}:{}/#pair={} within 10 minutes to pair a browser as \"{name}\".",
             status
@@ -317,7 +326,11 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
         events,
         db: db.clone(),
         folders,
+        owner_api: Default::default(),
+        cli_owner: Default::default(),
     });
+    // No window here: a device with Settings administers the server.
+    server.auth.set_settings_administers(true);
     Ok((server, OwnerApi::from_db(db)))
 }
 

@@ -4,7 +4,9 @@ import {
 	__resetSessionRoleForTest,
 	authenticateRemoteToken,
 	getSessionRole,
+	isAdminSession,
 	logoutRemoteSession,
+	sessionDeviceId,
 	resolveSessionRole,
 	startGuestNewChat
 } from '#lib/stores/sessionRole.svelte.ts';
@@ -29,7 +31,7 @@ describe('sessionRole store', () => {
 		globalThis.fetch = fetchMock as unknown as typeof fetch;
 
 		const role = await resolveSessionRole();
-		expect(role).toEqual({ status: 'owner' });
+		expect(role).toEqual({ status: 'owner', admin: false, deviceId: null });
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -48,10 +50,28 @@ describe('sessionRole store', () => {
 
 		expect(await resolveSessionRole()).toEqual({ status: 'unauthenticated', error: null });
 		expect(await authenticateRemoteToken('owner-tok-123')).toBe(true);
-		expect(getSessionRole()).toEqual({ status: 'owner' });
+		expect(getSessionRole()).toEqual({ status: 'owner', admin: false, deviceId: null });
 
 		await logoutRemoteSession();
 		expect(getSessionRole()).toEqual({ status: 'unauthenticated', error: null });
+	});
+
+	it('knows a device that administers a server, and which device it is', async () => {
+		__setTransportRuntimeForTest('browser');
+		globalThis.fetch = vi.fn().mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					role: 'owner',
+					scopes: { read: true, drive: true, approve: true, settings: true, admin: true },
+					device_id: 'dev-1'
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		) as unknown as typeof fetch;
+
+		expect(await resolveSessionRole()).toEqual({ status: 'owner', admin: true, deviceId: 'dev-1' });
+		expect(isAdminSession()).toBe(true);
+		expect(sessionDeviceId()).toBe('dev-1');
 	});
 
 	it('auto-exchanges ?invite= query param into Guest role and strips it from URL', async () => {

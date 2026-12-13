@@ -145,6 +145,7 @@ impl haruspex_core::http_api::HostRpc for StubHostRpc {
         match cmd {
             "host_echo" => Some(HostRpcAccess::Read),
             "host_poke" => Some(HostRpcAccess::Drive),
+            "host_admin" => Some(HostRpcAccess::Admin),
             _ => None,
         }
     }
@@ -712,6 +713,76 @@ async fn cookie_auth_rpc_dispatch_rbac_and_media_isolation() {
         .await
         .unwrap();
     assert_eq!(code_list.status(), StatusCode::OK);
+}
+
+/// A server with no window: a device with Settings administers it, and may
+/// change what a browser otherwise can't; one without Settings may not.
+#[tokio::test]
+async fn an_administrator_device_changes_what_stays_on_the_computer() {
+    use haruspex_core::http_api::{OwnerScopes, Role, TokenValidator};
+
+    struct AdminValidator;
+    impl TokenValidator for AdminValidator {
+        fn validate(&self, candidate: &str) -> Option<Role> {
+            let admin = OwnerScopes {
+                admin: true,
+                ..OwnerScopes::ALL
+            };
+            match candidate {
+                "admin-tok" => Some(Role::owner_device(admin, "dev-admin")),
+                "settings-tok" => Some(Role::owner_device(OwnerScopes::ALL, "dev-settings")),
+                _ => None,
+            }
+        }
+    }
+
+    let llm_url = spawn_mock_llm().await;
+    let (_dir, api_url, core, auth) = spawn_api_node(&llm_url).await;
+    auth.set_token_validator(Some(Arc::new(AdminValidator)));
+    let client = reqwest::Client::new();
+    let rpc = |tok: &'static str, cmd: &'static str, args: Value| {
+        client
+            .post(format!("{api_url}/api/v1/rpc/{cmd}"))
+            .bearer_auth(tok)
+            .json(&args)
+            .send()
+    };
+
+    // The session says which device this is and that it administers.
+    let session: Value = client
+        .get(format!("{api_url}/api/v1/session"))
+        .bearer_auth("admin-tok")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(session["role"], "owner");
+    assert_eq!(session["scopes"]["admin"], true);
+    assert_eq!(session["device_id"], "dev-admin");
+
+    let remote = json!({ "section": "remote", "value": { "ownerApiBindAll": true } });
+    let refused = rpc("settings-tok", "settings_update_section", remote.clone())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let saved = rpc("admin-tok", "settings_update_section", remote)
+        .await
+        .unwrap();
+    assert_eq!(saved.status(), StatusCode::OK);
+    let stored = haruspex_core::settings::get_section_value(
+        &core.db,
+        haruspex_core::settings::SettingsSection::Remote,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(stored["ownerApiBindAll"], true);
+
+    let denied = rpc("settings-tok", "host_admin", json!({})).await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let allowed = rpc("admin-tok", "host_admin", json!({})).await.unwrap();
+    assert_eq!(allowed.status(), StatusCode::OK);
 }
 
 #[tokio::test]

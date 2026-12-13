@@ -9,6 +9,7 @@
  * startup still carries its key.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { isTauriRuntime } from '#lib/ipc/transport.ts';
 import { logDebug } from '#lib/debugLog.ts';
 import { errMessage } from '#lib/utils/error.ts';
 import {
@@ -39,6 +40,9 @@ let ready: Promise<void> | null = null;
 /** Read every stored key into memory, once per run. */
 export function apiKeysReady(): Promise<void> {
 	ready ??= (async () => {
+		// A browser never holds a key's value: the computer Haruspex runs on
+		// puts it in where it's sent.
+		if (!isTauriRuntime()) return;
 		for (const k of getApiKeys()) {
 			if (!k.stored || rememberedApiKey(k.id) !== undefined) continue;
 			try {

@@ -9,6 +9,7 @@
 import { logDebug } from '#lib/debugLog.ts';
 import { rpc } from '#lib/ipc/rpc.ts';
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
+import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
 import type { SettingsSection } from '#lib/ipc/gen/SettingsSection.ts';
 import { errMessage } from '#lib/utils/error.ts';
 
@@ -246,7 +247,9 @@ export function persistDirtySections(
 	next: Record<string, unknown>
 ): void {
 	if (!canSyncSqlite()) return;
-	const remoteBrowser = !isTauriRuntime();
+	// A browser leaves out what core keeps on the computer, unless it
+	// administers a server with no window, where it stands in for the window.
+	const remoteBrowser = !isTauriRuntime() && !isAdminSession();
 	const nextParts = partitionSettings(next);
 	const prevParts = prev ? partitionSettings(prev) : null;
 	let queued = false;

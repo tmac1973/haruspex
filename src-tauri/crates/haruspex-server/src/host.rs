@@ -77,6 +77,11 @@ pub struct Server {
     pub mcp_installer: haruspex_services::mcp::McpInstaller,
     pub tasks: BackgroundTasks,
     pub video_tasks: VideoTasks,
+    /// Remote control, for an administrator's commands (`admin.rs`). Weak:
+    /// Remote control's server holds this one.
+    pub owner_api: std::sync::OnceLock<std::sync::Weak<haruspex_services::owner::api::OwnerApi>>,
+    /// The command line's port and `--bind-all`, which win over Settings.
+    pub cli_owner: std::sync::OnceLock<crate::options::CliOwner>,
 }
 
 impl Server {
@@ -314,7 +319,10 @@ impl OwnerHost for ServerHost {
         .with_shell_pty(Arc::new(s.shell_pty()))
         .with_media(media.clone())
         .with_uploads(media)
-        .with_host_rpc(Arc::new(EnvHostRpc(Arc::new(self.clone()))))
+        .with_host_rpc(Arc::new(crate::admin::ServerHostRpc {
+            services: EnvHostRpc(Arc::new(self.clone())),
+            host: self.clone(),
+        }))
         .with_speech(Arc::new(haruspex_services::owner::speech::KokoSpeech {
             koko: s.koko.clone(),
             host: s.sidecars(),

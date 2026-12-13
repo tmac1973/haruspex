@@ -3,7 +3,7 @@
  * delete warning: Settings sections that hold a key id, saved servers, and
  * the jobs and Code sessions that name a key or follow a saved server's.
  */
-import { invoke } from '@tauri-apps/api/core';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { ApiKeyReference } from '#lib/ipc/gen/ApiKeyReference.ts';
 import { getSettings, type AppSettings } from '#lib/stores/settings.ts';
 import { findServer, listServers, serverKey, serverLabel } from '#lib/stores/savedServers.ts';
@@ -77,7 +77,7 @@ export function keyUsageLabels(s: AppSettings, refs: ApiKeyReference[]): Map<str
 export async function allKeyUsages(): Promise<Map<string, string[]>> {
 	let refs: ApiKeyReference[] = [];
 	try {
-		const got = await invoke<ApiKeyReference[]>('api_key_references');
+		const got = await callRpc<ApiKeyReference[]>('api_key_references');
 		if (Array.isArray(got)) refs = got;
 	} catch (e) {
 		// Settings' own uses still show; the jobs and sessions are left out.

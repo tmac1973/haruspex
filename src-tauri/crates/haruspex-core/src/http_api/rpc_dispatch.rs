@@ -223,6 +223,15 @@ fn require_owner_settings(role: &Role) -> Result<(), axum::response::Response> {
     }
 }
 
+#[allow(clippy::result_large_err)]
+fn require_admin(role: &Role) -> Result<(), axum::response::Response> {
+    if role.is_admin() {
+        Ok(())
+    } else {
+        Err(forbidden_msg("Only an administrator's device may do this"))
+    }
+}
+
 fn is_read_only_owner_rpc(cmd: &str) -> bool {
     matches!(
         cmd,
@@ -323,6 +332,11 @@ pub async fn handle_rpc(
         Ok(v) => v,
         Err((code, error)) => return (code, Json(json!({ "error": error }))).into_response(),
     };
+    // Which device asked for what: the log is how an owner sees who changed
+    // something (#1782).
+    if let Some(device) = role.device_id() {
+        log::debug!("[api] device {device}: {cmd}");
+    }
 
     match cmd.as_str() {
         // --- Guest-accessible (scoped strictly to the Guest's conversation_id) ---
@@ -506,6 +520,18 @@ pub async fn handle_rpc(
                 return resp;
             }
             match state.core.db.list_conversations() {
+                Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
+                Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                    .into_response(),
+            }
+        }
+        // Settings → API keys' "Used by": the jobs and Code sessions naming
+        // each key. Ids only, never a key's value.
+        "api_key_references" => {
+            if let Err(resp) = require_owner_read(&role) {
+                return resp;
+            }
+            match state.core.db.api_key_references() {
                 Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -918,12 +944,28 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match crate::settings::put_section_value_remote(
-                &state.core.db,
-                parsed.section,
-                &parsed.value,
-            ) {
+            // An administrator's browser stands in for the window, so the
+            // settings that stay on the computer are its to change too.
+            let saved = if role.is_admin() {
+                crate::settings::put_section_value_admin(
+                    &state.core.db,
+                    parsed.section,
+                    &parsed.value,
+                )
+            } else {
+                crate::settings::put_section_value_remote(
+                    &state.core.db,
+                    parsed.section,
+                    &parsed.value,
+                )
+            };
+            match saved {
                 Ok(()) => {
+                    log::info!(
+                        "[api] device {}: changed settings section {}",
+                        role.device_id().unwrap_or("(none)"),
+                        parsed.section.as_str()
+                    );
                     let _ = state
                         .core
                         .events
@@ -962,9 +1004,17 @@ pub async fn handle_rpc(
                 let allowed = match access {
                     crate::http_api::HostRpcAccess::Read => require_owner_read(&role),
                     crate::http_api::HostRpcAccess::Drive => require_owner_drive(&role),
+                    crate::http_api::HostRpcAccess::Admin => require_admin(&role),
                 };
+                let device = role.device_id().unwrap_or("(none)");
                 if let Err(resp) = allowed {
+                    if access == crate::http_api::HostRpcAccess::Admin {
+                        log::warn!("[api] device {device}: refused {cmd}, not an administrator");
+                    }
                     return resp;
+                }
+                if access == crate::http_api::HostRpcAccess::Admin {
+                    log::info!("[api] device {device}: {cmd}");
                 }
                 return match state.host_rpc.call(cmd.as_str(), args).await {
                     Ok(value) => (StatusCode::OK, Json(value)).into_response(),

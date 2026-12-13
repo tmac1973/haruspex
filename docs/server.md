@@ -28,12 +28,12 @@ sudo cp /opt/haruspex-server/apparmor-haruspex-server /etc/apparmor.d/haruspex-s
 sudo apparmor_parser -r /etc/apparmor.d/haruspex-server
 ```
 
-Pair a browser once by hand, then start the service:
+Pair your first browser by hand as the administrator, then start the service:
 
 ```bash
 sudo systemd-run --pty --uid=haruspex -p StateDirectory=haruspex-server \
   -E HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
-  /opt/haruspex-server/haruspex-server --pair laptop
+  /opt/haruspex-server/haruspex-server --pair laptop --admin
 # open the printed link, then Ctrl-C
 sudo systemctl enable --now haruspex-server
 ```
@@ -49,24 +49,53 @@ Logs go to `journalctl -u haruspex-server`.
 npm run build                                   # the web client, into build/
 cd src-tauri
 cargo build --release -p haruspex-server
-./target/release/haruspex-server --resources target/release --web ../build --pair laptop
+./target/release/haruspex-server --resources target/release --web ../build --pair laptop --admin
 ```
 
 `--pair NAME` adds a device and prints a link that pairs a browser with it.
 The link works for 10 minutes. Each run with `--pair` adds another device.
+`--admin` gives the device the Settings permission, which on a server makes
+it the administrator (see below). Without it the device can read, drive and
+approve, but not change settings.
 
-| Option | Default |
-|---|---|
-| `--data-dir DIR` | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server` |
+| Option            | Default                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `--data-dir DIR`  | `$HARUSPEX_DATA_DIR`, else `~/.local/share/haruspex-server`                        |
 | `--resources DIR` | the folder the program is in; holds the `haruspex-*` sidecars and `binaries/libs/` |
-| `--web DIR` | `RESOURCES/build` |
-| `--port N` | Settings → Remote control's port, else 8788 |
-| `--bind-all` | Settings → Remote control's choice, else this computer only |
+| `--web DIR`       | `RESOURCES/build`                                                                  |
+| `--port N`        | Settings → Remote control's port, else 8788                                        |
+| `--bind-all`      | Settings → Remote control's choice, else this computer only                        |
+| `--admin`         | with `--pair`: the device administers the server                                   |
 
 The server follows the settings it keeps in its own database: who connects
 without a token (Settings → Remote control → Access), Inference, Image
-generation and the rest. Change them from a paired browser's Settings, with
-a device that has the Settings permission.
+generation and the rest.
+
+## The administrator
+
+The desktop app keeps some settings to its own window: who connects, API
+keys, accounts, MCP servers, proxies, cameras, skill folders and program
+paths. A server has no window, so a paired device with the Settings
+permission administers it instead. From its browser it can change
+Settings → Remote control (add devices, give them a new link, revoke them,
+turn on **Allow remote shell access**), API keys, Network and MCP servers,
+as well as everything any device with Settings can. Secrets can be set from
+it but are never sent back to a browser. Integrations (email, calendars),
+Skills and Cameras still need desktop commands, so their pages say they
+don't work in a browser yet. A trusted computer ("These computers", "My
+whole network") never administers, whatever Settings → Remote control
+allows it.
+
+Changing the port or **Listen on all networks** moves the server just after
+the page saves it, so reload the page at the new address. If the server
+can't start there (the port is in use), it stays where it was. The command
+line's `--port` and `--bind-all` win over Settings. Each settings change and
+device change goes to the log with the id of the device that made it.
+
+If every administrator's device is gone, pair a new one with `--pair NAME
+--admin`.
+
+## What it runs
 
 It runs `run_python` in the same operating-system sandbox as the app (see
 `docs/windows-python-sandbox.md` for Windows). Python and its packages live
@@ -111,3 +140,7 @@ with Ctrl-C or SIGTERM; it stops its sidecars and MCP servers first.
 
 - Anything that needs the desktop window: the window's own Code engine
   (`/api/v1/op`), screen capture and keeping the computer awake.
+- Guest chat and Other computers: Settings → Guest chat and the
+  Other computers list live in the desktop app. A new device's link has no
+  QR code.
+- Settings → Integrations, Skills and Cameras from a browser.

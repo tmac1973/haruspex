@@ -5,9 +5,8 @@
  * `syncOwnerApi` is idempotent: Rust leaves a server already running as
  * asked alone, so a settings write about something else drops nobody.
  */
-import { invoke } from '@tauri-apps/api/core';
-
 import { logDebug } from '#lib/debugLog.ts';
+import { callRpc } from '#lib/ipc/transport.ts';
 import type { CreatedOwnerClient } from '#lib/ipc/gen/CreatedOwnerClient.ts';
 import type { OwnerApiStatus } from '#lib/ipc/gen/OwnerApiStatus.ts';
 import type { OwnerClient } from '#lib/ipc/gen/OwnerClient.ts';
@@ -33,10 +32,14 @@ export const ALL_SCOPES: Scope[] = ['read', 'drive', 'approve', 'settings'];
 /** What a new device gets unless the owner ticks more: everything but settings. */
 export const DEFAULT_SCOPES: Scope[] = ['read', 'drive', 'approve'];
 
-/** Start, restart or stop the server to match Settings. Throws what went wrong. */
+/**
+ * Start, restart or stop the server to match Settings. Throws what went wrong.
+ * On a server with no window (an administrator's browser) it goes by the saved
+ * settings, and a new port or network takes effect just after it answers.
+ */
 export function applyOwnerApi(): Promise<OwnerApiStatus> {
 	const s = getSettings();
-	return invoke<OwnerApiStatus>('owner_api_apply', {
+	return callRpc<OwnerApiStatus>('owner_api_apply', {
 		config: {
 			enabled: s.ownerApiEnabled,
 			port: s.ownerApiPort,
@@ -60,32 +63,33 @@ export async function syncOwnerApi(): Promise<void> {
 	}
 }
 
-// The wrappers below reject with what went wrong, like `applyOwnerApi`.
+// The wrappers below reject with what went wrong, like `applyOwnerApi`. They
+// work in the window, and in a browser that administers a server.
 
 export function ownerApiStatus(): Promise<OwnerApiStatus> {
-	return invoke<OwnerApiStatus>('owner_api_status');
+	return callRpc<OwnerApiStatus>('owner_api_status');
 }
 
 export function listOwnerClients(): Promise<OwnerClient[]> {
-	return invoke<OwnerClient[]>('owner_clients_list');
+	return callRpc<OwnerClient[]>('owner_clients_list');
 }
 
 export function createOwnerClient(name: string, scopes: Scope[]): Promise<CreatedOwnerClient> {
-	return invoke<CreatedOwnerClient>('owner_client_create', { name, scopes });
+	return callRpc<CreatedOwnerClient>('owner_client_create', { name, scopes });
 }
 
 export function revokeOwnerClient(id: string): Promise<boolean> {
-	return invoke<boolean>('owner_client_revoke', { id });
+	return callRpc<boolean>('owner_client_revoke', { id });
 }
 
 /** A new pairing link for a device; it gets a new token, and the old one stops working. */
 export function pairOwnerClient(id: string): Promise<CreatedOwnerClient> {
-	return invoke<CreatedOwnerClient>('owner_client_pair', { id });
+	return callRpc<CreatedOwnerClient>('owner_client_pair', { id });
 }
 
 /** The trusted computers, and the addresses each was found at (none: not found). */
 export function ownerTrustedHosts(): Promise<TrustedHost[]> {
-	return invoke<TrustedHost[]>('owner_trusted_hosts');
+	return callRpc<TrustedHost[]>('owner_trusted_hosts');
 }
 
 /**

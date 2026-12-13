@@ -21,6 +21,8 @@ usage: haruspex-server [options]
   --port N          the HTTPS port (default: Settings → Remote control's, else 8788)
   --bind-all        listen on every network, not just this computer
   --pair NAME       add a device and print a link that pairs a browser with it
+  --admin           with --pair: the device administers the server (every
+                    setting, the devices and Remote control)
   -h, --help        show this";
 
 #[derive(Debug, Default, PartialEq)]
@@ -31,7 +33,16 @@ pub struct Options {
     pub port: Option<u16>,
     pub bind_all: bool,
     pub pair: Option<String>,
+    /// `--pair`'s device gets Settings, which on a server administers it.
+    pub admin: bool,
     pub help: bool,
+}
+
+/// What the command line says about Remote control, over Settings' own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CliOwner {
+    pub port: Option<u16>,
+    pub bind_all: bool,
 }
 
 impl Options {
@@ -59,11 +70,22 @@ impl Options {
                 }
                 "--bind-all" => o.bind_all = true,
                 "--pair" => o.pair = Some(value("--pair")?),
+                "--admin" => o.admin = true,
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }
+        if o.admin && o.pair.is_none() {
+            return Err("--admin goes with --pair NAME".to_string());
+        }
         Ok(o)
+    }
+
+    pub fn cli_owner(&self) -> CliOwner {
+        CliOwner {
+            port: self.port,
+            bind_all: self.bind_all,
+        }
     }
 
     pub fn folders(&self) -> Result<Folders, String> {
@@ -98,14 +120,19 @@ impl Options {
 /// Remote control as Settings saved it, always on, with the command line's
 /// port and `--bind-all` over Settings' own.
 pub fn owner_config(db: &Database, options: &Options) -> OwnerApiConfig {
+    owner_config_with(db, options.cli_owner())
+}
+
+/// [`owner_config`] from the command line's part alone.
+pub fn owner_config_with(db: &Database, cli: CliOwner) -> OwnerApiConfig {
     let saved = get_section_value(db, SettingsSection::Remote)
         .ok()
         .flatten()
         .unwrap_or(Value::Null);
-    config_from(&saved, options)
+    config_from(&saved, cli)
 }
 
-fn config_from(saved: &Value, options: &Options) -> OwnerApiConfig {
+fn config_from(saved: &Value, options: CliOwner) -> OwnerApiConfig {
     let port = options.port.unwrap_or_else(|| {
         saved
             .get("ownerApiPort")
@@ -200,8 +227,18 @@ mod tests {
     }
 
     #[test]
+    fn admin_goes_with_a_pairing() {
+        let o = Options::parse(args(&["--pair", "laptop", "--admin"])).unwrap();
+        assert_eq!(o.pair.as_deref(), Some("laptop"));
+        assert!(o.admin);
+        assert!(Options::parse(args(&["--admin"]))
+            .unwrap_err()
+            .contains("--pair"));
+    }
+
+    #[test]
     fn nothing_saved_serves_this_computer_on_the_default_port_with_tokens() {
-        let c = config_from(&Value::Null, &Options::default());
+        let c = config_from(&Value::Null, CliOwner::default());
         assert!(c.enabled);
         assert_eq!(c.port, DEFAULT_PORT);
         assert!(!c.bind_all);
@@ -218,7 +255,7 @@ mod tests {
             "ownerApiLinkBase": "https://box.lan:9100",
             "ownerApiTrustedSettings": true
         });
-        let c = config_from(&saved, &Options::default());
+        let c = config_from(&saved, CliOwner::default());
         assert_eq!(c.port, 9100);
         assert_eq!(c.access.mode, AccessMode::Trusted);
         assert_eq!(c.access.trusted_hosts, vec!["desk.lan".to_string()]);
@@ -229,7 +266,7 @@ mod tests {
             bind_all: true,
             ..Options::default()
         };
-        let c = config_from(&saved, &o);
+        let c = config_from(&saved, o.cli_owner());
         assert_eq!(c.port, 9200);
         assert!(c.bind_all);
     }

@@ -28,6 +28,7 @@
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
 	import { isTauriRuntime } from '#lib/ipc/transport.ts';
+	import { isAdminSession } from '#lib/stores/sessionRole.svelte.ts';
 	import { getSettingsNav, settingsNavHandled } from '#lib/stores/settingsNav.svelte.ts';
 	import { mcpAttentionCount } from '#lib/stores/mcpUpdate.svelte.ts';
 
@@ -267,6 +268,15 @@
 		'cameras',
 		'remote'
 	]);
+
+	/**
+	 * Of those, what an administrator's browser on a server with no window may
+	 * change: there it stands in for the window.
+	 */
+	const ADMIN_OPEN: ReadonlySet<Category> = new Set<Category>(['apiKeys', 'network', 'mcp']);
+
+	const hostOnly = (id: Category): boolean =>
+		!isTauriRuntime() && HOST_ONLY.has(id) && !(isAdminSession() && ADMIN_OPEN.has(id));
 </script>
 
 <div class="settings-header">
@@ -315,14 +325,23 @@
 		<h2 class="pane-title">{activeDef?.label ?? 'Settings'}</h2>
 		<p class="pane-subtitle">{activeDef?.subtitle ?? ''}</p>
 		<div class="pane-content">
-			{#if !isTauriRuntime() && HOST_ONLY.has(activeCategory)}
+			{#if hostOnly(activeCategory)}
 				<section class="settings-section">
-					<p
-						class="host-only"
-						title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
-					>
-						Change these on the computer Haruspex runs on.
-					</p>
+					{#if isAdminSession()}
+						<p
+							class="host-only"
+							title="This section still needs the desktop app. Its settings are kept, but a browser can't change them yet."
+						>
+							This section doesn't work in a browser yet.
+						</p>
+					{:else}
+						<p
+							class="host-only"
+							title="Remote control can't change keys, passwords, accounts, cameras or who connects, or what this computer runs."
+						>
+							Change these on the computer Haruspex runs on.
+						</p>
+					{/if}
 				</section>
 			{:else if activeCategory === 'general'}
 				<GeneralSection />
