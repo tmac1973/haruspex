@@ -510,7 +510,10 @@ async fn authorise_with(
         }
         return Ok(trusted_client(ip, state.trust.access().trusted_settings));
     }
-    state.throttle.fail(ip);
+    // Only a wrong token is a guess; a page not signed in yet brings none.
+    if token.is_some() {
+        state.throttle.fail(ip);
+    }
     Err((StatusCode::UNAUTHORIZED, "a device token is needed"))
 }
 
@@ -1672,6 +1675,25 @@ mod tests {
         // Even the right token waits out the minute from that address.
         let r = h.op(&good, json!({ "type": "sessions.list" })).await;
         assert_eq!(r.status(), 429);
+        h.running.stop();
+    }
+
+    #[tokio::test]
+    async fn asking_with_no_token_is_not_a_guess() {
+        let h = serve().await;
+        let good = h.token(&Scope::ALL);
+        let bare = || {
+            h.http
+                .post(format!("{}/api/v1/op", h.base))
+                .header("X-Haruspex", "1")
+                .json(&json!({ "type": "sessions.list" }))
+                .send()
+        };
+        for _ in 0..THROTTLE_FAILURES * 2 {
+            assert_eq!(bare().await.unwrap().status(), 401);
+        }
+        let r = h.op(&good, json!({ "type": "sessions.list" })).await;
+        assert_ne!(r.status(), 429);
         h.running.stop();
     }
 

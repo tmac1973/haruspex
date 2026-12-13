@@ -405,7 +405,7 @@ impl AuthConfig {
         require_csrf_header: bool,
     ) -> Result<Role, StatusCode> {
         let result = self.authenticate_request_quiet(headers, peer_ip, require_csrf_header);
-        if result == Err(StatusCode::UNAUTHORIZED) {
+        if result == Err(StatusCode::UNAUTHORIZED) && brings_credential(headers) {
             self.record_auth_failure(peer_ip);
         }
         result
@@ -518,6 +518,27 @@ impl AuthConfig {
     }
 }
 
+/// Whether a request brought something to check: a Bearer token, or an
+/// owner's or a guest's cookie. Only a wrong one counts toward the throttle,
+/// which is there to stop token guessing. A page that isn't signed in yet
+/// asks for several things at once with none, and those used to lock its
+/// own sign-in out for a minute.
+pub fn brings_credential(headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::AUTHORIZATION) {
+        return true;
+    }
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.split_once('='))
+        .any(|(k, _)| {
+            let k = k.trim();
+            k == SESSION_COOKIE || k == crate::http_api::guests::GUEST_COOKIE
+        })
+}
+
 /// The cookie a browser signed in through `/api/v1/auth/session` holds: a
 /// device's token, so the owner API's own routes take it too.
 pub const SESSION_COOKIE: &str = "haruspex_session";
@@ -537,5 +558,50 @@ pub fn build_clear_session_cookie(secure: bool) -> String {
         "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure".to_string()
     } else {
         "haruspex_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with(name: header::HeaderName, value: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(name, value.parse().unwrap());
+        h
+    }
+
+    #[test]
+    fn only_a_wrong_credential_counts_toward_the_throttle() {
+        let auth = AuthConfig::new();
+        let ip = Some(IpAddr::from([192, 168, 1, 9]));
+        // A page not signed in yet asks with nothing, many times over.
+        for _ in 0..THROTTLE_MAX_FAILURES * 2 {
+            let r = auth.authenticate_request(&HeaderMap::new(), ip);
+            assert_eq!(r, Err(StatusCode::UNAUTHORIZED));
+        }
+        assert!(!auth.is_throttled(ip));
+        // Guessing still locks it out, by token or by cookie.
+        for i in 0..THROTTLE_MAX_FAILURES {
+            let h = if i % 2 == 0 {
+                with(header::AUTHORIZATION, "Bearer hsx_guess")
+            } else {
+                with(header::COOKIE, "haruspex_session=hsx_guess")
+            };
+            let _ = auth.authenticate_request(&h, ip);
+        }
+        assert!(auth.is_throttled(ip));
+    }
+
+    #[test]
+    fn a_credential_is_a_bearer_or_an_owner_or_guest_cookie() {
+        assert!(!brings_credential(&HeaderMap::new()));
+        assert!(!brings_credential(&with(header::COOKIE, "theme=dark")));
+        assert!(brings_credential(&with(header::AUTHORIZATION, "Bearer x")));
+        assert!(brings_credential(&with(
+            header::COOKIE,
+            "a=1; haruspex_session=x"
+        )));
+        assert!(brings_credential(&with(header::COOKIE, "haruspex_guest=x")));
     }
 }
