@@ -41,7 +41,7 @@ To change an asset, the agent calls again with the same path once the first call
 
 ## When it's done
 
-The delegate works until `check_3d` reports no errors. When it stops, Haruspex runs the same check on the files on disk. If that fails, or the module was never written, the delegate is sent back once to fix it. At the round or cost limit it stops and gives its report without another check of its own.
+The delegate works until `check_3d` reports no errors. When it stops, Haruspex runs the same check on the files on disk. If that fails, or the module was never written, the delegate is sent back once to fix it. At the round or cost limit it stops and gives its report without another check of its own. The agent is told which limit stopped it, and doesn't start another delegate on that asset unless you ask.
 
 The agent then gets the delegate's report (files, size, parts, clips, problems left, what it assumed), **Final check: clean** or **Final check: errors remain** with the errors, the files written and the cost. The final render sheet comes with it when the session's model reads images.
 

@@ -435,6 +435,15 @@ async fn a_cost_cap_stops_it_with_a_last_call_for_its_report() {
         user_texts(&bodies[1]).last().unwrap(),
         "You've reached this call's cost limit. Stop working and give your report now: what is built, what the last check said, and what is left."
     );
+    // The agent hears it was the limit, so it doesn't just call again.
+    assert!(
+        out.content.contains(
+            "it reached its cost limit of $0.25 (Settings → Code → Helpers → 3D) before it \
+             finished. Do not call delegate_3d again for this asset unless the user asks"
+        ),
+        "{}",
+        out.content
+    );
     // No nudge after a cap: the report stands, with the check's verdict.
     assert!(out
         .content
