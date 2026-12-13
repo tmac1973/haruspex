@@ -8,7 +8,7 @@
 	import { setActiveTab } from '#lib/stores/activeTab.svelte.ts';
 	import { followSettingsStorage, getLiveSettings } from '#lib/stores/settings.ts';
 	import { reattachShellSession, getActiveShellSession } from '#lib/stores/shell.svelte.ts';
-	import { fullAccessFromUrl, handBackToMain } from '#lib/shell/windows.ts';
+	import { fullAccessFromUrl, handBackToMain, shellNameFromUrl } from '#lib/shell/windows.ts';
 	import { relayToMain, useCodeRelay } from '#lib/code/bridge.ts';
 
 	// The route param is the live PTY session id this window adopts.
@@ -18,7 +18,8 @@
 	// it via getActiveShellSession(). reattach also re-hydrates the chat stash.
 	setActiveTab('shell');
 	const session =
-		reattachShellSession(ptyId, 'Shell', fullAccessFromUrl(page.url)) ?? getActiveShellSession()!;
+		reattachShellSession(ptyId, shellNameFromUrl(page.url), fullAccessFromUrl(page.url)) ??
+		getActiveShellSession()!;
 	session.setSidebarOpen(true);
 
 	// "Open in Code" opens the session in the main window: the Code tab is
