@@ -396,13 +396,9 @@ impl ToolRegistry {
     }
 
     pub fn is_parallel_safe(&self, name: &str) -> bool {
-        if let Some(t) = self.native.get(name) {
-            return t.meta().parallel_safe;
-        }
-        if let Some((_, m)) = self.external_schemas.get(name) {
-            return m.parallel_safe;
-        }
-        false
+        // Wherever it's hosted: the host bridge's tools (`delegate`, the
+        // searches) say so in their own meta, like native ones.
+        self.meta_for(name).is_some_and(|meta| meta.parallel_safe)
     }
 
     pub fn all_names(&self) -> Vec<String> {
@@ -1009,6 +1005,42 @@ mod tests {
         async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
             None
         }
+    }
+
+    /// A host whose `delegate` may run beside another, as the app's does.
+    struct DelegateHost;
+
+    #[async_trait]
+    impl HostToolBridge for DelegateHost {
+        fn definitions(&self) -> Vec<(ToolDefinition, ToolMeta)> {
+            vec![(
+                ToolDefinition::function("delegate", "Hand off a task.", json!({})),
+                ToolMeta {
+                    name: "delegate".into(),
+                    family: "core".into(),
+                    deferred_on_lean: false,
+                    covering_skill: None,
+                    parallel_safe: true,
+                },
+            )]
+        }
+
+        async fn execute(&self, _: &str, _: Value, _: &ToolExecContext) -> Option<ToolOutput> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_host_tool_runs_beside_others_when_its_meta_says_so() {
+        // Two delegate calls in one step are meant to run at once; when the
+        // registry only asked native tools and window schemas, they queued.
+        let registry = ToolRegistry::new();
+        registry.set_host_bridge(Arc::new(DelegateHost));
+        assert!(registry.is_parallel_safe("delegate"));
+        let helper = ToolRegistry::new();
+        helper.set_host_bridge(Arc::new(HelperHost));
+        assert!(!helper.is_parallel_safe("check_3d"));
+        assert!(!registry.is_parallel_safe("no_such_tool"));
     }
 
     #[test]
