@@ -6,7 +6,8 @@ import {
 	activeBackgroundSubtasks,
 	addSubtaskCost,
 	applySessionSubtaskEvent,
-	applySubtaskEvent
+	applySubtaskEvent,
+	markSubtasksStopped
 } from './coreSubtasks.ts';
 
 const PARENT = 'code-7';
@@ -220,5 +221,23 @@ describe('applySessionSubtaskEvent', () => {
 		expect(
 			activeBackgroundSubtasks({ searchSteps: [], messageSteps: { 1: running, 2: done } })
 		).toEqual(['call_1']);
+	});
+
+	it('marks the stopped background subtasks’ saved cards stopped, and no others', () => {
+		const running = applySubtaskEvent(
+			[delegateStep],
+			PARENT,
+			update({ status: 'running', background: true })
+		)!.steps;
+		const done = applySubtaskEvent(
+			[{ ...delegateStep, id: 'call_2' }],
+			PARENT,
+			update({ id: 'call_2', status: 'done', background: true, endedAt: 5 })
+		)!.steps;
+		const view = { searchSteps: [], messageSteps: { 1: running, 2: done } };
+		const marked = markSubtasksStopped(view, activeBackgroundSubtasks(view), 99);
+		expect(marked.messageSteps[1][0].subtask).toMatchObject({ status: 'stopped', endedAt: 99 });
+		expect(marked.messageSteps[2][0].subtask).toMatchObject({ status: 'done', endedAt: 5 });
+		expect(activeBackgroundSubtasks(marked)).toEqual([]);
 	});
 });

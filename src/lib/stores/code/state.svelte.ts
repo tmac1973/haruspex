@@ -1,6 +1,6 @@
 import { rpc } from '#lib/ipc/rpc.ts';
 import { followSessionSubtasks } from '#lib/stores/code/coreDriver.ts';
-import { activeBackgroundSubtasks } from '#lib/stores/code/coreSubtasks.ts';
+import { activeBackgroundSubtasks, markSubtasksStopped } from '#lib/stores/code/coreSubtasks.ts';
 import { CONTINUE_PROMPT } from '#lib/chat/continuePrompt.ts';
 import type { BackendOverride, ChatMessage, Usage } from '#lib/api.ts';
 import type { AgentsMd } from '#lib/ipc/gen/AgentsMd.ts';
@@ -260,9 +260,21 @@ export class CodeSession implements CodeSessionView, CodeSessionHost {
 
 	stopBackground = (id: string): Promise<void> => stopSessionBackground(this, id);
 
-	/** Stop the background subtasks still running, when the session closes. */
-	stopBackgroundSubtasks = (): void => {
-		for (const id of activeBackgroundSubtasks(this)) this.stopSubtask(id);
+	/**
+	 * Stop the background subtasks still running, when the session closes,
+	 * and save their cards as stopped: core's update comes once nothing here
+	 * listens.
+	 */
+	stopBackgroundSubtasks = async (): Promise<void> => {
+		const ids = activeBackgroundSubtasks(this);
+		if (ids.length === 0) return;
+		for (const id of ids) this.stopSubtask(id);
+		const marked = markSubtasksStopped(this, ids, Date.now());
+		this.searchSteps = marked.searchSteps;
+		this.messageSteps = marked.messageSteps;
+		await this.persist().catch((e: unknown) => {
+			console.warn('[code] saving stopped subtask cards failed:', e);
+		});
 	};
 
 	/** Stop one of this session's subtasks; its card turns to stopped when core ends it. */

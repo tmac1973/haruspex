@@ -156,3 +156,28 @@ export function activeBackgroundSubtasks(view: {
 		.flat()
 		.flatMap((s) => (s.subtask?.background && subtaskActive(s.subtask) ? [s.subtask.id] : []));
 }
+
+/**
+ * `view`'s steps with the cards of subtasks `ids` marked stopped at `now`.
+ * Closing a session stops its background subtasks and stops listening at
+ * once, so core's own word that they stopped reaches no one: without this,
+ * the saved card says running for good.
+ */
+export function markSubtasksStopped(
+	view: { searchSteps: SearchStep[]; messageSteps: Record<number, SearchStep[]> },
+	ids: string[],
+	now: number
+): { searchSteps: SearchStep[]; messageSteps: Record<number, SearchStep[]> } {
+	const stop = (steps: SearchStep[]) =>
+		steps.map((s) =>
+			s.subtask && ids.includes(s.subtask.id) && subtaskActive(s.subtask)
+				? { ...s, subtask: { ...s.subtask, status: 'stopped' as const, endedAt: now } }
+				: s
+		);
+	return {
+		searchSteps: stop(view.searchSteps),
+		messageSteps: Object.fromEntries(
+			Object.entries(view.messageSteps).map(([key, steps]) => [key, stop(steps)])
+		)
+	};
+}
