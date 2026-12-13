@@ -342,12 +342,16 @@
 		}
 	}
 
+	/** Why the last Start failed; the server backends' probe line isn't drawn here. */
+	let engineError = $state<string | null>(null);
+
 	async function startEngine() {
 		engineBusy = true;
+		engineError = null;
 		try {
 			await callRpc('image_engine_start', { modelId: ed.model.trim() });
 		} catch (e) {
-			ed.probeResult = { ok: false, detail: (e as { detail?: string })?.detail ?? errMessage(e) };
+			engineError = (e as { detail?: string })?.detail ?? errMessage(e);
 		} finally {
 			engineBusy = false;
 			await refreshEngine();
@@ -545,7 +549,11 @@
 		Nothing starts until you ask.
 	</p>
 	<div class="row">
-		<button onclick={startEngine} disabled={engineBusy || engine?.status === 'Ready'}>
+		<button
+			onclick={startEngine}
+			disabled={engineBusy || engine?.status === 'Ready' || !ed.model.trim()}
+			title={ed.model.trim() ? undefined : 'Download a model and press Use first.'}
+		>
 			{engineBusy ? 'Working…' : 'Start'}
 		</button>
 		<button onclick={stopEngine} disabled={engineBusy || engine?.status === 'Stopped'}>
@@ -553,6 +561,9 @@
 		</button>
 		<span class="status">{engine?.status ?? 'Unknown'}</span>
 	</div>
+	{#if engineError}
+		<p class="warn">{engineError}</p>
+	{/if}
 	{#if engineLogs.length > 0}
 		<details>
 			<summary>Engine log</summary>
