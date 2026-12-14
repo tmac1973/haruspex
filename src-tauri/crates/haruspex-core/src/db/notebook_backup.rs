@@ -296,7 +296,7 @@ fn insert_notebook(conn: &Connection, n: &BackupNotebook) -> Result<(), String> 
     Ok(())
 }
 
-impl Database {
+impl UserDb {
     /// Every notebook, in Trash or not, ready to write to a backup.
     pub fn notebook_backup_dump(&self) -> Result<Vec<BackupNotebook>, String> {
         let conn = self.conn();
@@ -404,7 +404,7 @@ mod tests {
 
     const USER: &str = r#"{"kind":"user"}"#;
 
-    fn sample(db: &Database) -> String {
+    fn sample(db: &UserDb) -> String {
         let nb = db
             .notebook_create("Speakers", &["audio".to_string()])
             .unwrap();
@@ -450,7 +450,7 @@ mod tests {
 
     #[test]
     fn a_dump_loads_back_the_same_into_an_empty_database() {
-        let a = Database::open_in_memory();
+        let a = UserDb::open_in_memory();
         let id = sample(&a);
         let dump = a.notebook_backup_dump().unwrap();
         assert_eq!(dump.len(), 1);
@@ -460,7 +460,7 @@ mod tests {
         assert!(!dump[0].cards[0].revisions.is_empty());
         assert_eq!(dump[0].file_hashes(), vec!["a".repeat(64)]);
 
-        let b = Database::open_in_memory();
+        let b = UserDb::open_in_memory();
         let counts = b.notebook_backup_load(&dump, RestoreMode::Add, 0).unwrap();
         assert_eq!(counts.added, 1);
         assert_eq!(b.notebook_backup_dump().unwrap(), dump);
@@ -473,7 +473,7 @@ mod tests {
 
     #[test]
     fn add_leaves_notebooks_already_here_alone() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = sample(&db);
         let dump = db.notebook_backup_dump().unwrap();
         db.notebook_update(&id, Some("Changed"), None, None)
@@ -485,12 +485,12 @@ mod tests {
 
     #[test]
     fn replace_puts_the_backup_back_and_trashes_what_is_only_here() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = sample(&db);
         let dump = db.notebook_backup_dump().unwrap();
         db.notebook_update(&id, Some("Changed"), None, None)
             .unwrap();
-        db.user().conversation_for_notebook(&id).unwrap();
+        db.conversation_for_notebook(&id).unwrap();
         let other = db.notebook_create("Newer", &[]).unwrap();
         let counts = db
             .notebook_backup_load(&dump, RestoreMode::Replace, 42)
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_failed_restore_changes_nothing() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = sample(&db);
         let mut dump = db.notebook_backup_dump().unwrap();
         dump[0].id = "fresh".into();

@@ -51,7 +51,7 @@ fn require_rows(card: &NotebookCard) -> Result<(), String> {
     }
 }
 
-impl Database {
+impl UserDb {
     pub fn notebook_rows_get(
         &self,
         card_id: &str,
@@ -225,7 +225,7 @@ mod tests {
 
     const USER: &str = r#"{"kind":"user"}"#;
 
-    fn table(db: &Database, rows: usize) -> NotebookCard {
+    fn table(db: &UserDb, rows: usize) -> NotebookCard {
         let nb = db.notebook_create("N", &[]).unwrap();
         db.notebook_card_add(
             &nb.id,
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn ops_apply_together() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let c = table(&db, 3);
         let (r0, r2) = (c.rows[0].id.clone(), c.rows[2].id.clone());
         let c = db
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_bad_row_rolls_the_batch_back() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let c = table(&db, 2);
         let err = db
             .notebook_rows_apply(
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn row_cap_is_enforced() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let c = table(&db, MAX_ROWS as usize);
         let err = db
             .notebook_rows_apply(
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn removing_a_column_drops_its_cells() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let c = table(&db, 2);
         let c = db
             .notebook_columns_set(
@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn rows_page() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let c = table(&db, 250);
         assert_eq!(c.rows.len(), 200);
         assert_eq!(c.row_count, 250);

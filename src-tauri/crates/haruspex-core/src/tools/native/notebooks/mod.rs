@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 
 use crate::db::notebook_rows::RowOp;
 use crate::db::notebooks::{NotebookCard, NotebookDetail, NotebookSummary};
-use crate::db::{Database, NewCard};
+use crate::db::{Database, NewCard, UserDb};
 use crate::tools::delegates::ToolOutput;
 use crate::tools::registry::{NativeTool, ToolExecContext, ToolMeta, ToolModeProfile};
 use crate::tools::ToolDefinition;
@@ -68,7 +68,15 @@ pub fn notebook_outline(detail: &NotebookDetail) -> String {
 
 // ── What the tools share ─────────────────────────────────────────────────
 
-fn db_of(ctx: &ToolExecContext) -> Result<&Database, String> {
+/// The notebooks of the user whose turn this is.
+fn db_of(ctx: &ToolExecContext) -> Result<&UserDb, String> {
+    ctx.user_db
+        .as_ref()
+        .ok_or_else(|| "Notebooks are not available here.".to_string())
+}
+
+/// The instance's settings.
+fn settings_of(ctx: &ToolExecContext) -> Result<&Database, String> {
     ctx.db
         .as_deref()
         .ok_or_else(|| "Notebooks are not available here.".to_string())
@@ -121,7 +129,7 @@ fn meta(name: &str, deferred_on_lean: bool, parallel_safe: bool) -> ToolMeta {
 }
 
 /// A notebook by id, or by its exact title (any case).
-fn resolve_notebook(db: &Database, reference: &str) -> Result<NotebookSummary, String> {
+fn resolve_notebook(db: &UserDb, reference: &str) -> Result<NotebookSummary, String> {
     let want = reference.trim();
     let list = db.notebook_list(false)?;
     if let Some(by_id) = list.iter().find(|n| n.id == want) {
@@ -163,7 +171,7 @@ fn resolve_notebook(db: &Database, reference: &str) -> Result<NotebookSummary, S
 /// ref is `<jobId>:<runId>`, which is what lets History undo one run.
 fn source_of(ctx: &ToolExecContext) -> String {
     static JOB: OnceLock<Regex> = OnceLock::new();
-    let db = ctx.db.as_deref();
+    let db = ctx.user_db.as_ref();
     let session = ctx.session_id.as_str();
     let mut source = Map::new();
     let mut set = |kind: &str, reference: Option<String>, label: Option<String>| {
@@ -228,7 +236,7 @@ fn source_of(ctx: &ToolExecContext) -> String {
 /// Run a write against the card's current version. A clash with an edit made
 /// in between gets one fresh read and retry; a second clash is an error.
 fn write_card(
-    db: &Database,
+    db: &UserDb,
     card_id: &str,
     mut write: impl FnMut(&NotebookCard) -> Result<NotebookCard, String>,
 ) -> Result<NotebookCard, String> {
@@ -333,7 +341,7 @@ fn chart_line(card: &NotebookCard) -> String {
 /// A chart card with the numbers it draws, at most `limit` records, as the
 /// window's tools show it (`chartOutline`).
 fn chart_with_numbers(
-    db: &Database,
+    db: &UserDb,
     card: &NotebookCard,
     cards: &[NotebookCard],
     limit: usize,
@@ -517,9 +525,9 @@ impl NotebookSearchTool {
     /// The embedder to search with, when semantic search should run.
     fn semantic_embedder(
         &self,
-        db: &Database,
+        settings: &Database,
     ) -> Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>> {
-        if !semantic_search_on(db) {
+        if !semantic_search_on(settings) {
             return None;
         }
         crate::memory_embedder::embedder_in(&self.embedder)
@@ -539,7 +547,7 @@ fn semantic_search_on(db: &Database) -> bool {
 /// Keyword hits, merged with semantic ones from `embedder` when it is there.
 /// Also what a browser's Notebooks search gets (`http_api/rpc_notebooks.rs`).
 pub(crate) async fn search_hits(
-    db: &Database,
+    db: &UserDb,
     embedder: Option<std::sync::Arc<dyn crate::memory_embedder::MemoryEmbedder>>,
     query: &str,
     limit: i64,
@@ -597,7 +605,9 @@ impl NativeTool for NotebookSearchTool {
     async fn execute(&self, args: Value, ctx: &ToolExecContext) -> ToolOutput {
         let hits = match db_of(ctx) {
             Ok(db) => {
-                let embedder = self.semantic_embedder(db);
+                let embedder = settings_of(ctx)
+                    .ok()
+                    .and_then(|settings| self.semantic_embedder(settings));
                 search_hits(db, embedder, &text_arg(&args, "query"), 20).await
             }
             Err(e) => Err(e),

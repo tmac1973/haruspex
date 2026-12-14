@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use super::table::{columns_of, write_csv, Column};
 use crate::db::notebooks::{NotebookCard, NotebookRow};
-use crate::db::Database;
+use crate::db::UserDb;
 
 /// The most series a chart draws (`MAX_SERIES`).
 const MAX_SERIES: usize = 6;
@@ -686,7 +686,7 @@ fn group_records(data: ChartData, def: &ChartType, spec: &Spec) -> ChartData {
 }
 
 /// Every row of a table card.
-fn all_rows(db: &Database, card_id: &str) -> Result<Vec<NotebookRow>, String> {
+fn all_rows(db: &UserDb, card_id: &str) -> Result<Vec<NotebookRow>, String> {
     let mut rows = Vec::new();
     let mut offset = 0;
     loop {
@@ -703,7 +703,7 @@ fn all_rows(db: &Database, card_id: &str) -> Result<Vec<NotebookRow>, String> {
 /// The numbers `card` (a chart card) draws, as CSV, at most `limit` records,
 /// or the sentence that says why it can't draw (`chartOutline`'s body).
 pub(super) fn chart_numbers(
-    db: &Database,
+    db: &UserDb,
     card: &NotebookCard,
     cards: &[NotebookCard],
     limit: usize,

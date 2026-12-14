@@ -439,7 +439,7 @@ fn forget_cards(conn: &Connection, card_ids: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-impl Database {
+impl UserDb {
     /// Every notebook, pinned first then by last edit. `include_deleted`
     /// adds those in Trash.
     pub fn notebook_list(&self, include_deleted: bool) -> Result<Vec<NotebookSummary>, String> {
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn create_add_and_reorder_cards() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("Speakers", &["audio".into()]).unwrap();
         assert_eq!(nb.tags, vec!["audio".to_string()]);
         let a = db
@@ -981,7 +981,7 @@ mod tests {
         let c = db
             .notebook_card_add(&nb.id, Some(&a.id), &text_card("c"), USER)
             .unwrap();
-        let order = |db: &Database| -> Vec<String> {
+        let order = |db: &UserDb| -> Vec<String> {
             db.notebook_get(&nb.id)
                 .unwrap()
                 .cards
@@ -998,7 +998,7 @@ mod tests {
 
     #[test]
     fn many_moves_renumber_without_losing_order() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let a = db
             .notebook_card_add(&nb.id, None, &text_card("a"), USER)
@@ -1026,7 +1026,7 @@ mod tests {
 
     #[test]
     fn a_stale_version_is_a_conflict() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let c = db
             .notebook_card_add(&nb.id, None, &text_card("a"), USER)
@@ -1044,7 +1044,7 @@ mod tests {
 
     #[test]
     fn trash_hides_then_purges_after_30_days() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         db.notebook_card_add(&nb.id, None, &text_card("a"), USER)
             .unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
 
     #[test]
     fn deleted_cards_show_in_trash_and_restore() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let c = db
             .notebook_card_add(&nb.id, None, &text_card("a"), USER)
@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn a_chart_card_is_added_and_its_settings_saved() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let mut chart = text_card("");
         chart.kind = "chart".into();
@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn unknown_kinds_and_bad_json_are_refused() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let mut bad = text_card("a");
         bad.kind = "video".into();
@@ -1106,18 +1106,17 @@ mod tests {
 
     #[test]
     fn a_notebook_chat_is_kept_out_of_chat_and_purged_with_its_notebook() {
-        let db = Database::open_in_memory();
-        db.user().create_conversation("plain", "Plain").unwrap();
+        let db = UserDb::open_in_memory();
+        db.create_conversation("plain", "Plain").unwrap();
         let nb = db.notebook_create("N", &[]).unwrap();
-        let id = db.user().conversation_for_notebook(&nb.id).unwrap();
+        let id = db.conversation_for_notebook(&nb.id).unwrap();
         assert_eq!(id, format!("notebook-{}", nb.id));
         assert_eq!(
-            db.user().conversation_for_notebook(&nb.id).unwrap(),
+            db.conversation_for_notebook(&nb.id).unwrap(),
             id,
             "made once"
         );
         let listed: Vec<String> = db
-            .user()
             .list_conversations()
             .unwrap()
             .into_iter()
@@ -1138,7 +1137,7 @@ mod tests {
 
     #[test]
     fn referenced_hashes_include_revisions() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let nb = db.notebook_create("N", &[]).unwrap();
         let (h1, h2) = ("a".repeat(64), "b".repeat(64));
         let file = NewCard {

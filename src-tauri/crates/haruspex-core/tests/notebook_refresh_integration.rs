@@ -7,7 +7,7 @@ mod common;
 
 use serde_json::{json, Value};
 
-use haruspex_core::db::{Database, NewCard, UserDb};
+use haruspex_core::db::{NewCard, UserDb};
 use haruspex_core::jobs::pipelines::notebook_refresh::REFRESH_TOOLS;
 
 use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
@@ -23,7 +23,7 @@ async fn harness(script: Vec<Reply>) -> Harness {
 }
 
 /// A notebook "Speakers" with a table; returns (notebook id, card id, first row id).
-fn seed(db: &Database) -> (String, String, String) {
+fn seed(db: &UserDb) -> (String, String, String) {
     let nb = db.notebook_create("Speakers", &[]).unwrap();
     let card = db
         .notebook_card_add(
@@ -56,7 +56,7 @@ fn refresh_job(db: &UserDb, notebook_id: &str) -> i64 {
     make_job(db, "notebook_refresh", None, Some(config), &[])
 }
 
-fn price(db: &Database, card: &str) -> Value {
+fn price(db: &UserDb, card: &str) -> Value {
     let rows = db.notebook_rows_get(card, 0, 1).unwrap();
     serde_json::from_str::<Value>(&rows[0].cells).unwrap()["price"].clone()
 }
@@ -65,7 +65,7 @@ fn price(db: &Database, card: &str) -> Value {
 async fn runs_one_turn_with_the_notebook_and_web_tools_and_records_what_changed() {
     // The script needs the ids, so it is pushed after the notebook is made.
     let h = harness(vec![]).await;
-    let (nb, card, row) = seed(&h.db);
+    let (nb, card, row) = seed(&h.user);
     h.llm.script.lock().unwrap().extend([
         Reply::ToolCall(
             "notebook_table_rows",
@@ -108,8 +108,8 @@ async fn runs_one_turn_with_the_notebook_and_web_tools_and_records_what_changed(
     assert!(system.contains("Notebooks: read a notebook (notebook_read) before changing it."));
 
     // The row changed, and nothing else did.
-    assert_eq!(price(&h.db, &card), json!(99.5));
-    assert_eq!(h.db.notebook_card_get(&card).unwrap().row_count, 2);
+    assert_eq!(price(&h.user, &card), json!(99.5));
+    assert_eq!(h.user.notebook_card_get(&card).unwrap().row_count, 2);
 
     // The result names the card; the step shows the same summary.
     let summary = "Kali LP-6 is now $99.50.\nChanged 1 card.";
@@ -126,7 +126,7 @@ async fn runs_one_turn_with_the_notebook_and_web_tools_and_records_what_changed(
 #[tokio::test]
 async fn stamps_its_changes_with_the_run_so_history_can_undo_them() {
     let h = harness(vec![]).await;
-    let (nb, card, row) = seed(&h.db);
+    let (nb, card, row) = seed(&h.user);
     h.llm.script.lock().unwrap().extend([
         Reply::ToolCall(
             "notebook_table_rows",
@@ -146,24 +146,25 @@ async fn stamps_its_changes_with_the_run_so_history_can_undo_them() {
         "label": "notebook_refresh"
     });
     let source: Value =
-        serde_json::from_str(&h.db.notebook_card_get(&card).unwrap().source).unwrap();
+        serde_json::from_str(&h.user.notebook_card_get(&card).unwrap().source).unwrap();
     assert_eq!(source, stamp);
 
     // History holds the card as it was before the run, under the run's name.
-    let history = h.db.notebook_card_history(&card).unwrap();
+    let history = h.user.notebook_card_history(&card).unwrap();
     let entry = history
         .iter()
         .find(|e| serde_json::from_str::<Value>(&e.source).unwrap() == stamp)
         .expect("a revision for the run");
-    h.db.notebook_card_rollback(&card, entry.id, r#"{"kind":"user"}"#)
+    h.user
+        .notebook_card_rollback(&card, entry.id, r#"{"kind":"user"}"#)
         .unwrap();
-    assert_eq!(price(&h.db, &card), json!(149));
+    assert_eq!(price(&h.user, &card), json!(149));
 }
 
 #[tokio::test]
 async fn says_so_when_nothing_changed() {
     let h = harness(vec![]).await;
-    let (nb, _, _) = seed(&h.db);
+    let (nb, _, _) = seed(&h.user);
     let job_id = refresh_job(&h.user, &nb);
 
     let run = run_job(&h, job_id).await;
@@ -178,8 +179,8 @@ async fn says_so_when_nothing_changed() {
 #[tokio::test]
 async fn fails_when_its_notebook_is_gone_or_in_trash() {
     let h = harness(vec![]).await;
-    let (nb, _, _) = seed(&h.db);
-    h.db.notebook_set_deleted(&nb, true).unwrap();
+    let (nb, _, _) = seed(&h.user);
+    h.user.notebook_set_deleted(&nb, true).unwrap();
 
     for notebook in [nb.as_str(), "no-such-notebook"] {
         let run = run_job(&h, refresh_job(&h.user, notebook)).await;

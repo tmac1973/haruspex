@@ -10,7 +10,7 @@
 //! `<app_data>/notebook_backups/`, since it can't be undone otherwise.
 
 use crate::blob_cache;
-use crate::db::{BackupNotebook, Database, RestoreCounts, RestoreMode};
+use crate::db::{BackupNotebook, RestoreCounts, RestoreMode, UserDb};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -74,7 +74,7 @@ fn count(notebooks: &[BackupNotebook], files: u32) -> Counts {
 /// Write every notebook and the files they use to `out`. Written beside it
 /// first, so a failure never leaves half a backup under the chosen name.
 pub fn write_backup(
-    db: &Database,
+    db: &UserDb,
     files_dir: &Path,
     out: &Path,
     now_ms: i64,
@@ -168,7 +168,7 @@ fn read_notebooks(zip: &mut Archive) -> Result<Vec<BackupNotebook>, String> {
         .map_err(|e| format!("The backup's notebooks can't be read: {e}"))
 }
 
-pub fn inspect_backup(db: &Database, path: &Path) -> Result<BackupInfo, String> {
+pub fn inspect_backup(db: &UserDb, path: &Path) -> Result<BackupInfo, String> {
     let (mut zip, manifest) = open_backup(path)?;
     let notebooks = read_notebooks(&mut zip)?;
     let ids: Vec<String> = notebooks.iter().map(|n| n.id.clone()).collect();
@@ -218,7 +218,7 @@ fn keep_file(entry: &mut zip::read::ZipFile<'_, impl Read>, dir: &Path, hash: &s
 /// never restored before the file it shows; the notebooks go in one
 /// transaction. `save_before` (Replace) is where to back up what's here first.
 pub fn restore_backup(
-    db: &Database,
+    db: &UserDb,
     files_dir: &Path,
     path: &Path,
     mode: RestoreMode,
@@ -268,7 +268,7 @@ async fn blocking<T: Send + 'static>(
 }
 
 /// Write every notebook and its files (kept in `files_dir`) to `path`.
-pub async fn create_in(db: &Database, files_dir: PathBuf, path: String) -> Result<Counts, String> {
+pub async fn create_in(db: &UserDb, files_dir: PathBuf, path: String) -> Result<Counts, String> {
     let db = db.clone();
     blocking(move || {
         write_backup(
@@ -282,7 +282,7 @@ pub async fn create_in(db: &Database, files_dir: PathBuf, path: String) -> Resul
 }
 
 /// What the backup at `path` holds, and what restoring it would change.
-pub async fn inspect(db: &Database, path: String) -> Result<BackupInfo, String> {
+pub async fn inspect(db: &UserDb, path: String) -> Result<BackupInfo, String> {
     let db = db.clone();
     blocking(move || inspect_backup(&db, Path::new(&path))).await
 }
@@ -290,7 +290,7 @@ pub async fn inspect(db: &Database, path: String) -> Result<BackupInfo, String> 
 /// Restore the backup at `path` into `files_dir`. A replace first saves what
 /// is there now under `data_dir/notebook_backups`.
 pub async fn restore_in(
-    db: &Database,
+    db: &UserDb,
     files_dir: PathBuf,
     data_dir: &Path,
     path: String,
@@ -324,8 +324,8 @@ mod tests {
     use super::*;
     use crate::db::NewCard;
 
-    fn setup() -> (Database, tempfile::TempDir, String) {
-        let db = Database::open_in_memory();
+    fn setup() -> (UserDb, tempfile::TempDir, String) {
+        let db = UserDb::open_in_memory();
         let tmp = tempfile::tempdir().unwrap();
         let files = tmp.path().join("files");
         std::fs::create_dir_all(&files).unwrap();
@@ -363,7 +363,7 @@ mod tests {
         // No stray part file is left beside it.
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
 
-        let other = Database::open_in_memory();
+        let other = UserDb::open_in_memory();
         let info = inspect_backup(&other, &out).unwrap();
         assert_eq!(info.created_at, 7);
         assert_eq!(info.already_here, 0);
@@ -405,7 +405,7 @@ mod tests {
         w.finish().unwrap();
         let files2 = tmp.path().join("files2");
         std::fs::create_dir_all(&files2).unwrap();
-        let other = Database::open_in_memory();
+        let other = UserDb::open_in_memory();
         let r = restore_backup(&other, &files2, &bad, RestoreMode::Add, None, 8).unwrap();
         assert_eq!(r.missing_files, 1);
         assert!(!files2.join(&hash).exists());
@@ -431,7 +431,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("x.zip");
         std::fs::write(&p, b"not a zip").unwrap();
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         assert!(inspect_backup(&db, &p)
             .unwrap_err()
             .contains("isn't a notebook backup"));

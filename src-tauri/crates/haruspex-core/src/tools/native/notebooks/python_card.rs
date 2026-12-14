@@ -17,7 +17,7 @@ use serde_json::{json, Map, Value};
 
 use super::table::{cells_of, columns_of};
 use crate::db::notebooks::NotebookCard;
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::sync_util::LockExt;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest};
 use crate::tools::native::python::{
@@ -41,7 +41,7 @@ pub fn sandbox_id_for(notebook_id: &str) -> String {
 }
 
 /// The notebook's tables, every row, named uniquely by card title.
-pub fn table_specs(db: &Database, cards: &[NotebookCard]) -> Result<Value, String> {
+pub fn table_specs(db: &UserDb, cards: &[NotebookCard]) -> Result<Value, String> {
     let mut seen: HashMap<String, usize> = HashMap::new();
     let mut specs = Vec::new();
     for card in cards
@@ -173,11 +173,13 @@ struct PythonSettings {
     timeout_secs: Option<u64>,
 }
 
-fn python_settings(db: &Database) -> PythonSettings {
-    let integrations =
+/// Settings → Chat's Python sandbox, from the instance's settings.
+fn python_settings(settings: Option<&crate::db::Database>) -> PythonSettings {
+    let integrations = settings.and_then(|db| {
         crate::settings::get_section_value(db, crate::settings::SettingsSection::Integrations)
             .ok()
-            .flatten();
+            .flatten()
+    });
     let get = |key: &str| integrations.as_ref().and_then(|v| v.get(key));
     PythonSettings {
         enabled: get("sandboxEnabled").and_then(Value::as_bool) != Some(false),
@@ -297,12 +299,12 @@ pub fn describe_run(out: &Value) -> String {
 /// the card is saved either way.
 pub async fn run_for_agent(
     runner: &Arc<dyn PythonSandboxRunner>,
-    db: &Database,
+    db: &UserDb,
     card: &NotebookCard,
     ctx: &ToolExecContext,
     source: &str,
 ) -> (String, Option<NotebookCard>) {
-    let settings = python_settings(db);
+    let settings = python_settings(ctx.db.as_deref());
     if !settings.enabled {
         return (
             "Saved, not run: Python is off in Settings → Chat → Enable Python sandbox.".into(),
@@ -331,7 +333,7 @@ pub async fn run_for_agent(
 /// Run the card's code with its notebook's tables; the output to keep.
 async fn run_card(
     runner: &Arc<dyn PythonSandboxRunner>,
-    db: &Database,
+    db: &UserDb,
     card: &NotebookCard,
     ctx: &ToolExecContext,
     sandbox: &str,
@@ -390,7 +392,7 @@ async fn run_card(
 
 /// The card's meta with `output` in it, saved.
 fn save_output(
-    db: &Database,
+    db: &UserDb,
     card: &NotebookCard,
     output: Value,
     source: &str,

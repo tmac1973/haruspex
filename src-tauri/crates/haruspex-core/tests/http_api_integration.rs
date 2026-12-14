@@ -1431,8 +1431,15 @@ async fn a_browsers_notebook_search_finds_by_meaning_when_it_asks() {
     let llm = spawn_mock_llm().await;
     let (_dir, api_url, core, _auth) = spawn_api_node(&llm).await;
     core.set_memory_embedder(Arc::new(LoudEmbedder));
-    let nb = core.db.notebook_create("Room notes", &[]).unwrap();
-    core.db
+    let nb = core
+        .scopes
+        .local()
+        .db
+        .notebook_create("Room notes", &[])
+        .unwrap();
+    core.scopes
+        .local()
+        .db
         .notebook_card_add(
             &nb.id,
             None,
@@ -1448,7 +1455,9 @@ async fn a_browsers_notebook_search_finds_by_meaning_when_it_asks() {
         .unwrap();
     let embedder = LoudEmbedder;
     let embed = |t: &[String]| haruspex_core::memory_embedder::MemoryEmbedder::embed(&embedder, t);
-    core.db
+    core.scopes
+        .local()
+        .db
         .notebook_embed_pending(&embed, "loud-test", 50)
         .unwrap();
 

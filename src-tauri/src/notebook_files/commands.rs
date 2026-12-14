@@ -10,7 +10,7 @@ use crate::db::notebooks::{
 use crate::db::*;
 use crate::db_commands::on_pool;
 
-type Db<'a> = tauri::State<'a, Database>;
+type Db<'a> = tauri::State<'a, UserDb>;
 
 #[tauri::command]
 pub async fn notebook_list(

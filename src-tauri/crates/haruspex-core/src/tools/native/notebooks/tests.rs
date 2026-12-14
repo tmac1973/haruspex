@@ -333,6 +333,7 @@ async fn run(tool: &dyn NativeTool, args: Value, ctx: &ToolExecContext) -> ToolO
 /// A notebook "Speakers" with a table card; returns (notebook id, card id, row ids).
 async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
     let nb = db
+        .user()
         .notebook_create("Speakers", &["audio".to_string()])
         .unwrap();
     let out = run(
@@ -343,26 +344,43 @@ async fn seeded(db: &Arc<Database>) -> (String, String, Vec<String>) {
     )
     .await;
     assert!(!out.is_error, "{}", out.content);
-    let card = db.notebook_get(&nb.id).unwrap().cards.remove(0);
+    let card = db.user().notebook_get(&nb.id).unwrap().cards.remove(0);
     let rows = card.rows.iter().map(|r| r.id.clone()).collect();
     (nb.id, card.id, rows)
 }
 
 #[tokio::test]
+async fn the_tools_work_on_the_turns_users_notebooks() {
+    let instance = Arc::new(Database::open_in_memory());
+    let ann = crate::db::UserDb::open_in_memory();
+    let mut ctx = ctx_for(&instance, "c1", ToolModeProfile::Chat);
+    ctx.user_db = Some(ann.clone());
+    let made = run(&NotebookCreateTool, json!({"title": "Ann's notes"}), &ctx).await;
+    assert!(!made.is_error, "{}", made.content);
+    assert_eq!(ann.notebook_list(false).unwrap()[0].title, "Ann's notes");
+    assert!(instance.user().notebook_list(false).unwrap().is_empty());
+
+    ctx.user_db = None;
+    let refused = run(&NotebookCreateTool, json!({"title": "Nobody's"}), &ctx).await;
+    assert!(refused.is_error);
+    assert_eq!(refused.content, "Notebooks are not available here.");
+}
+
+#[tokio::test]
 async fn finds_a_notebook_by_id_or_exact_title() {
     let db = Arc::new(Database::open_in_memory());
-    let a = db.notebook_create("Trip", &[]).unwrap();
-    assert_eq!(resolve_notebook(&db, &a.id).unwrap().id, a.id);
-    assert_eq!(resolve_notebook(&db, " trip ").unwrap().id, a.id);
-    let b = db.notebook_create("Trip", &[]).unwrap();
-    let clash = resolve_notebook(&db, "Trip").unwrap_err();
+    let a = db.user().notebook_create("Trip", &[]).unwrap();
+    assert_eq!(resolve_notebook(&db.user(), &a.id).unwrap().id, a.id);
+    assert_eq!(resolve_notebook(&db.user(), " trip ").unwrap().id, a.id);
+    let b = db.user().notebook_create("Trip", &[]).unwrap();
+    let clash = resolve_notebook(&db.user(), "Trip").unwrap_err();
     assert!(clash.starts_with("Several notebooks are called \"Trip\": "));
     assert!(clash.contains(&a.id) && clash.contains(&b.id) && clash.ends_with(". Use an id."));
-    let none = resolve_notebook(&db, "Budget").unwrap_err();
+    let none = resolve_notebook(&db.user(), "Budget").unwrap_err();
     assert!(none.starts_with("No notebook \"Budget\". Notebooks: Trip ("));
     let empty = Arc::new(Database::open_in_memory());
     assert_eq!(
-        resolve_notebook(&empty, "Budget").unwrap_err(),
+        resolve_notebook(&empty.user(), "Budget").unwrap_err(),
         "No notebook \"Budget\". Notebooks: none yet."
     );
 }
@@ -439,7 +457,7 @@ async fn changes_one_row_with_one_update() {
         out.content,
         format!("Card {card}: updated 1 rows; 2 rows now.")
     );
-    let after = db.notebook_rows_get(&card, 0, 10).unwrap();
+    let after = db.user().notebook_rows_get(&card, 0, 10).unwrap();
     assert_eq!(
         serde_json::from_str::<Value>(&after[0].cells).unwrap(),
         json!({"name": "Kali LP-6", "price": 79.99, "in_stock": false})
@@ -487,7 +505,7 @@ async fn adds_and_deletes_rows_and_refuses_unknown_columns() {
     )
     .await;
     assert!(wide.is_error && wide.content.contains("Nothing was changed."));
-    assert_eq!(db.notebook_card_get(&card).unwrap().row_count, 3);
+    assert_eq!(db.user().notebook_card_get(&card).unwrap().row_count, 3);
 
     let nothing = run(&NotebookTableRowsTool, json!({"card": card}), &ctx).await;
     assert!(nothing
@@ -498,7 +516,7 @@ async fn adds_and_deletes_rows_and_refuses_unknown_columns() {
 #[tokio::test]
 async fn refuses_rows_on_a_card_that_is_not_a_table() {
     let db = Arc::new(Database::open_in_memory());
-    let nb = db.notebook_create("Notes", &[]).unwrap();
+    let nb = db.user().notebook_create("Notes", &[]).unwrap();
     let ctx = chat(&db);
     run(
         &add_tool(),
@@ -506,7 +524,7 @@ async fn refuses_rows_on_a_card_that_is_not_a_table() {
         &ctx,
     )
     .await;
-    let card = db.notebook_get(&nb.id).unwrap().cards.remove(0).id;
+    let card = db.user().notebook_get(&nb.id).unwrap().cards.remove(0).id;
     let out = run(
         &NotebookTableRowsTool,
         json!({"card": card, "delete": "r1"}),
@@ -531,7 +549,7 @@ async fn refuses_rows_on_a_card_that_is_not_a_table() {
 #[test]
 fn re_reads_once_on_a_clash_then_gives_up() {
     let db = Database::open_in_memory();
-    let nb = db.notebook_create("N", &[]).unwrap();
+    let nb = db.user().notebook_create("N", &[]).unwrap();
     let new = NewCard {
         kind: "text".into(),
         title: String::new(),
@@ -539,24 +557,28 @@ fn re_reads_once_on_a_clash_then_gives_up() {
         meta: "{}".into(),
         rows: None,
     };
-    let card = db.notebook_card_add(&nb.id, None, &new, "{}").unwrap();
+    let card = db
+        .user()
+        .notebook_card_add(&nb.id, None, &new, "{}")
+        .unwrap();
     let mut calls = 0;
-    let saved = write_card(&db, &card.id, |c| {
+    let saved = write_card(&db.user(), &card.id, |c| {
         calls += 1;
         if calls == 1 {
             return Err("conflict".into());
         }
-        db.notebook_card_update(&c.id, c.version, None, Some("b"), None, "{}")
+        db.user()
+            .notebook_card_update(&c.id, c.version, None, Some("b"), None, "{}")
     })
     .unwrap();
     assert_eq!((calls, saved.body.as_str()), (2, "b"));
-    let err = write_card(&db, &card.id, |_| Err("conflict".into())).unwrap_err();
+    let err = write_card(&db.user(), &card.id, |_| Err("conflict".into())).unwrap_err();
     assert_eq!(
         err,
         "The card changed while you were editing; read it again."
     );
-    db.notebook_card_set_deleted(&card.id, true).unwrap();
-    let trashed = write_card(&db, &card.id, |_| Err("unused".into())).unwrap_err();
+    db.user().notebook_card_set_deleted(&card.id, true).unwrap();
+    let trashed = write_card(&db.user(), &card.id, |_| Err("unused".into())).unwrap_err();
     assert_eq!(trashed, format!("Card {} is in Trash.", card.id));
 }
 
@@ -578,7 +600,7 @@ async fn changes_columns_and_keeps_what_a_column_carries() {
     );
     // The removed column's values went with it; ids did not change.
     let cells: Value =
-        serde_json::from_str(&db.notebook_rows_get(&card, 0, 1).unwrap()[0].cells).unwrap();
+        serde_json::from_str(&db.user().notebook_rows_get(&card, 0, 1).unwrap()[0].cells).unwrap();
     assert_eq!(cells, json!({"name": "Kali LP-6", "price": 149}));
     let update = run(
         &NotebookTableRowsTool,
@@ -622,7 +644,7 @@ async fn edits_moves_and_deletes_cards() {
     )
     .await
     .content;
-    let nb = db.notebook_list(false).unwrap().remove(0);
+    let nb = db.user().notebook_list(false).unwrap().remove(0);
     assert_eq!(
         made,
         format!(
@@ -639,7 +661,7 @@ async fn edits_moves_and_deletes_cards() {
     )
     .await
     .content;
-    let text = db.notebook_get(&nb.id).unwrap().cards.remove(0).id;
+    let text = db.user().notebook_get(&nb.id).unwrap().cards.remove(0).id;
     assert_eq!(
         added,
         format!(
@@ -666,7 +688,7 @@ async fn edits_moves_and_deletes_cards() {
     .content;
     assert_eq!(edited, format!("Changed card {text}."));
     assert_eq!(
-        db.notebook_card_get(&text).unwrap().body,
+        db.user().notebook_card_get(&text).unwrap().body,
         "Day one.\n\nDay two."
     );
     for (args, want) in [
@@ -691,7 +713,7 @@ async fn edits_moves_and_deletes_cards() {
         );
     }
 
-    let cards = db.notebook_get(&nb.id).unwrap().cards;
+    let cards = db.user().notebook_get(&nb.id).unwrap().cards;
     let moved = run(
         &NotebookMoveCardTool,
         json!({"card": text, "after": cards[1].id}),
@@ -700,7 +722,7 @@ async fn edits_moves_and_deletes_cards() {
     .await
     .content;
     assert_eq!(moved, format!("Moved card {text}."));
-    assert_eq!(db.notebook_get(&nb.id).unwrap().cards[1].id, text);
+    assert_eq!(db.user().notebook_get(&nb.id).unwrap().cards[1].id, text);
 
     let gone = run(&NotebookDeleteCardTool, json!({"card": text}), &ctx)
         .await
@@ -735,7 +757,7 @@ async fn draws_a_chart_of_a_table_and_keeps_what_an_edit_leaves_out() {
     assert!(out.content.contains(&format!(
         "a bar chart of table \"Shortlist\" ({table}): label=Name, values=Price"
     )));
-    let chart = db.notebook_get(&nb).unwrap().cards.remove(1).id;
+    let chart = db.user().notebook_get(&nb).unwrap().cards.remove(1).id;
     let edited = run(
         &edit_tool(),
         json!({"card": chart, "chart": {"type": "line", "group": "sum"}}),
@@ -795,7 +817,7 @@ async fn read_card(ctx: &ToolExecContext, card: String) -> String {
 async fn reading_a_chart_gives_the_numbers_it_draws() {
     let db = Arc::new(Database::open_in_memory());
     let ctx = chat(&db);
-    let nb = db.notebook_create("Money", &[]).unwrap().id;
+    let nb = db.user().notebook_create("Money", &[]).unwrap().id;
     let table = run(
         &add_tool(),
         json!({"notebook": nb, "kind": "table", "title": "Budget",
@@ -861,7 +883,7 @@ async fn reading_a_chart_gives_the_numbers_it_draws() {
     assert!(whole.contains("What,Count\nRent,2"), "{whole}");
 
     // With its table gone, it says so.
-    let table_id = db.notebook_get(&nb).unwrap().cards[0].id.clone();
+    let table_id = db.user().notebook_get(&nb).unwrap().cards[0].id.clone();
     run(&NotebookDeleteCardTool, json!({"card": table_id}), &ctx).await;
     assert!(read_card(&ctx, count)
         .await
@@ -877,7 +899,7 @@ fn source(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> Value 
 #[tokio::test]
 async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
     let db = Arc::new(Database::open_in_memory());
-    let nb = db.notebook_create("Monitors", &[]).unwrap();
+    let nb = db.user().notebook_create("Monitors", &[]).unwrap();
     assert_eq!(
         source(&db, &format!("notebook-{}", nb.id), ToolModeProfile::Chat),
         json!({"kind": "notebook_chat", "ref": format!("notebook-{}", nb.id), "label": "Monitors"})
@@ -909,9 +931,9 @@ async fn stamps_a_change_with_the_tab_and_conversation_it_came_from() {
     )
     .await;
     let stamped: Value =
-        serde_json::from_str(&db.notebook_card_get(&card).unwrap().source).unwrap();
+        serde_json::from_str(&db.user().notebook_card_get(&card).unwrap().source).unwrap();
     assert_eq!(stamped["ref"], json!("7:42"));
-    assert!(!db.notebook_card_history(&card).unwrap().is_empty());
+    assert!(!db.user().notebook_card_history(&card).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -984,7 +1006,7 @@ async fn search_finds_by_meaning_when_semantic_search_is_on() {
     let ctx = chat(&db);
     let made = run(&NotebookCreateTool, json!({"title": "Room notes"}), &ctx).await;
     assert!(!made.is_error, "{}", made.content);
-    let nb = db.notebook_list(false).unwrap()[0].id.clone();
+    let nb = db.user().notebook_list(false).unwrap()[0].id.clone();
     let added = run(
         &add_tool(),
         json!({"notebook": nb, "kind": "text", "title": "Speakers", "text": "The speakers are far too loud at night."}),
@@ -994,7 +1016,9 @@ async fn search_finds_by_meaning_when_semantic_search_is_on() {
     assert!(!added.is_error, "{}", added.content);
     let embedder = LoudEmbedder;
     let embed = |t: &[String]| crate::memory_embedder::MemoryEmbedder::embed(&embedder, t);
-    db.notebook_embed_pending(&embed, "loud-test", 50).unwrap();
+    db.user()
+        .notebook_embed_pending(&embed, "loud-test", 50)
+        .unwrap();
 
     let slot: crate::memory_embedder::MemoryEmbedderSlot = Default::default();
     *slot.write().unwrap() = Some(Arc::new(LoudEmbedder));
@@ -1027,7 +1051,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     let mut ctx = chat(&db);
     ctx.workdir = Some(work.path().to_path_buf());
     let tool = NotebookAddCardTool::new(data.path().to_path_buf(), FakePython::answering(""));
-    let nb = db.notebook_create("Files", &[]).unwrap().id;
+    let nb = db.user().notebook_create("Files", &[]).unwrap().id;
 
     let added = run(
         &tool,
@@ -1036,7 +1060,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     )
     .await;
     assert!(!added.is_error, "{}", added.content);
-    let card = &db.notebook_get(&nb).unwrap().cards[0];
+    let card = &db.user().notebook_get(&nb).unwrap().cards[0];
     assert_eq!(card.kind, "attachment");
     assert_eq!(card.title, "report");
     let meta: Value = serde_json::from_str(&card.meta).unwrap();
@@ -1074,7 +1098,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     )
     .await;
     assert!(!pic.is_error, "{}", pic.content);
-    let card = &db.notebook_get(&nb).unwrap().cards[1];
+    let card = &db.user().notebook_get(&nb).unwrap().cards[1];
     assert_eq!(
         (card.kind.as_str(), card.title.as_str()),
         ("image", "Cover")
@@ -1090,7 +1114,7 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
         let out = run(&tool, args.clone(), &ctx).await;
         assert!(out.is_error, "{args}: {}", out.content);
     }
-    assert_eq!(db.notebook_get(&nb).unwrap().cards.len(), 2);
+    assert_eq!(db.user().notebook_get(&nb).unwrap().cards.len(), 2);
 }
 
 #[tokio::test]
@@ -1098,7 +1122,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     use super::python_card::RESULT_MARK;
     let db = Arc::new(Database::open_in_memory());
     let ctx = chat(&db);
-    let nb = db.notebook_create("Speakers", &[]).unwrap().id;
+    let nb = db.user().notebook_create("Speakers", &[]).unwrap().id;
     let table = run(
         &add_tool(),
         json!({"notebook": nb, "kind": "table", "title": "Shortlist", "csv": "Name,Price:number\nJBL,129"}),
@@ -1142,6 +1166,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
 
     // Its output is on the card, as the Notebooks tab reads it.
     let card = db
+        .user()
         .notebook_get(&nb)
         .unwrap()
         .cards
@@ -1174,7 +1199,7 @@ async fn a_python_card_is_saved_but_not_run_with_python_off() {
     )
     .unwrap();
     let ctx = chat(&db);
-    let nb = db.notebook_create("N", &[]).unwrap().id;
+    let nb = db.user().notebook_create("N", &[]).unwrap().id;
     let python = FakePython::answering("x");
     let tool = NotebookAddCardTool::new(std::env::temp_dir(), python.clone());
     let added = run(

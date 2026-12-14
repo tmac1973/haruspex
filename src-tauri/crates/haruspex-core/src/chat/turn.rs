@@ -638,13 +638,9 @@ impl ChatTurnService {
         from: TurnCaller,
     ) -> Result<ChatTurnAck, String> {
         let TurnCaller { remote, user_id } = from;
-        let conversation_id = self
-            .core
-            .scopes
-            .get(user_id.as_deref())?
-            .db
-            .conversation_for_notebook(notebook_id)?;
-        let detail = self.core.db.notebook_get(notebook_id)?;
+        let user = self.core.scopes.get(user_id.as_deref())?.db;
+        let conversation_id = user.conversation_for_notebook(notebook_id)?;
+        let detail = user.notebook_get(notebook_id)?;
         let ui = get_section_value(&self.core.db, SettingsSection::Ui)
             .ok()
             .flatten();

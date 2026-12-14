@@ -11,7 +11,7 @@ use crate::agent::HostTurnOptions;
 use crate::db::notebook_rows::RowOp;
 use crate::db::NewCard;
 use crate::http_api::routes::{redacted_error, HttpApiState};
-use crate::http_api::rpc_util::{bad_args, err_500, ok_json};
+use crate::http_api::rpc_util::{bad_args, err_500, ok_json, user_db};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -166,14 +166,13 @@ pub async fn dispatch(
     cmd: &str,
     args: Value,
 ) -> Option<axum::response::Response> {
-    let db = &state.core.db;
     let resp = match cmd {
         "notebook_list" => {
             let a: ListArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_list(a.include_deleted) {
+            match user_db!(state, role, some).notebook_list(a.include_deleted) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -183,7 +182,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_get(&a.id) {
+            match user_db!(state, role, some).notebook_get(&a.id) {
                 Ok(v) => ok_json(v),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -193,7 +192,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_create(&a.title, &a.tags) {
+            match user_db!(state, role, some).notebook_create(&a.title, &a.tags) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -203,7 +202,12 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_update(&a.id, a.title.as_deref(), a.pinned, a.tags.as_deref()) {
+            match user_db!(state, role, some).notebook_update(
+                &a.id,
+                a.title.as_deref(),
+                a.pinned,
+                a.tags.as_deref(),
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -213,7 +217,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_set_deleted(&a.id, true) {
+            match user_db!(state, role, some).notebook_set_deleted(&a.id, true) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -223,7 +227,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_set_deleted(&a.id, false) {
+            match user_db!(state, role, some).notebook_set_deleted(&a.id, false) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -233,7 +237,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_purge(&a.id) {
+            match user_db!(state, role, some).notebook_purge(&a.id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -243,7 +247,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_get(&a.card_id) {
+            match user_db!(state, role, some).notebook_card_get(&a.card_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -253,7 +257,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_add(
+            match user_db!(state, role, some).notebook_card_add(
                 &a.notebook_id,
                 a.after_card_id.as_deref(),
                 &a.card,
@@ -268,7 +272,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_update(
+            match user_db!(state, role, some).notebook_card_update(
                 &a.card_id,
                 a.expected_version,
                 a.title.as_deref(),
@@ -285,7 +289,9 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_move(&a.card_id, a.after_card_id.as_deref()) {
+            match user_db!(state, role, some)
+                .notebook_card_move(&a.card_id, a.after_card_id.as_deref())
+            {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -295,7 +301,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_set_deleted(&a.card_id, true) {
+            match user_db!(state, role, some).notebook_card_set_deleted(&a.card_id, true) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -305,7 +311,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_set_deleted(&a.card_id, false) {
+            match user_db!(state, role, some).notebook_card_set_deleted(&a.card_id, false) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -315,7 +321,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_purge(&a.card_id) {
+            match user_db!(state, role, some).notebook_card_purge(&a.card_id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -325,7 +331,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_rows_get(&a.card_id, a.offset, a.limit) {
+            match user_db!(state, role, some).notebook_rows_get(&a.card_id, a.offset, a.limit) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -335,7 +341,12 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_rows_apply(&a.card_id, a.expected_version, &a.ops, &a.source) {
+            match user_db!(state, role, some).notebook_rows_apply(
+                &a.card_id,
+                a.expected_version,
+                &a.ops,
+                &a.source,
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -345,7 +356,12 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_columns_set(&a.card_id, a.expected_version, &a.columns, &a.source) {
+            match user_db!(state, role, some).notebook_columns_set(
+                &a.card_id,
+                a.expected_version,
+                &a.columns,
+                &a.source,
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -355,7 +371,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_history(&a.card_id) {
+            match user_db!(state, role, some).notebook_card_history(&a.card_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -365,7 +381,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_revision(a.revision_id) {
+            match user_db!(state, role, some).notebook_card_revision(a.revision_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -375,7 +391,11 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_card_rollback(&a.card_id, a.revision_id, &a.source) {
+            match user_db!(state, role, some).notebook_card_rollback(
+                &a.card_id,
+                a.revision_id,
+                &a.source,
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -391,13 +411,19 @@ pub async fn dispatch(
                 })
                 .flatten();
             let limit = a.limit.clamp(1, 200);
-            match crate::tools::native::notebooks::search_hits(db, embedder, &a.query, limit).await
+            match crate::tools::native::notebooks::search_hits(
+                &user_db!(state, role, some),
+                embedder,
+                &a.query,
+                limit,
+            )
+            .await
             {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
         }
-        "notebook_trash_list" => match db.notebook_trash_list() {
+        "notebook_trash_list" => match user_db!(state, role, some).notebook_trash_list() {
             Ok(v) => ok_json(v),
             Err(e) => err_500(state, &e),
         },
@@ -406,7 +432,7 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.notebook_link_status_get(&a.notebook_id) {
+            match user_db!(state, role, some).notebook_link_status_get(&a.notebook_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }

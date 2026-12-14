@@ -7,7 +7,7 @@
 //! was down for now (502, 503, 504) — the page is likely still there.
 //! Results are kept per notebook in `notebook_link_status`.
 
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::proxy::{build_fetch_client, validate_url, with_cause, ProxyConfig};
 use futures_util::stream::{self, StreamExt};
 use std::time::Duration;
@@ -111,7 +111,7 @@ async fn check_one(client: &reqwest::Client, url: &str) -> Outcome {
 /// Check `urls` (a notebook's links), keep the verdicts, and return them.
 #[tauri::command]
 pub async fn notebook_links_check(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     notebook_id: String,
     urls: Vec<String>,
     proxy: Option<ProxyConfig>,
@@ -148,7 +148,7 @@ pub async fn notebook_links_check(
 /// The last verdicts for a notebook's links.
 #[tauri::command]
 pub async fn notebook_link_status_get(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     notebook_id: String,
 ) -> Result<Vec<LinkStatus>, String> {
     let db = state.inner().clone();

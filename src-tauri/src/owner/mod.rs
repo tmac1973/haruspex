@@ -19,7 +19,6 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::broadcast;
 
-use crate::db::Database;
 use crate::engine::{EngineHub, EVENT_ENABLED};
 use server::{BoxFuture, Dispatch};
 
@@ -53,7 +52,6 @@ pub fn data_media(app: &AppHandle) -> Result<DataMedia, String> {
         .app_cache_dir()
         .map_err(|e| format!("No cache folder: {e}"))?;
     Ok(DataMedia::new(
-        app.state::<Database>().inner().clone(),
         app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
             .scopes
             .clone(),
