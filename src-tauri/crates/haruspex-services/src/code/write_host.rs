@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::checkpoints::{record_after, save_before};
 use super::folders::{self, CodeFolders};
-use crate::db::Database;
+use crate::db::UserDb;
 
 /// The owner a turn names when no window started it. It lives as long as
 /// the process does.
@@ -21,7 +21,6 @@ const CORE_OWNER: &str = "core";
 pub type OwnerAlive = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 pub struct OsCodeWriteHost {
-    db: Database,
     folders: CodeFolders,
     owner_alive: OwnerAlive,
 }
@@ -29,21 +28,19 @@ pub struct OsCodeWriteHost {
 impl OsCodeWriteHost {
     /// `owner_alive` answers for any owner but core's own; a binary with no
     /// windows passes one that says no.
-    pub fn new(db: Database, folders: CodeFolders, owner_alive: OwnerAlive) -> Self {
+    pub fn new(folders: CodeFolders, owner_alive: OwnerAlive) -> Self {
         Self {
-            db,
             folders,
             owner_alive,
         }
     }
+}
 
-    /// Run `work` with the database, off the async threads.
-    async fn with_db(&self, work: impl FnOnce(&Database) + Send + 'static) {
-        let db = self.db.clone();
-        let done = tokio::task::spawn_blocking(move || work(&db)).await;
-        if let Err(e) = done {
-            log::warn!("[code] a file checkpoint task failed: {e}");
-        }
+/// Run `work` on `user`'s tables off the async threads.
+async fn with_user(user: UserDb, work: impl FnOnce(&UserDb) + Send + 'static) {
+    let done = tokio::task::spawn_blocking(move || work(&user)).await;
+    if let Err(e) = done {
+        log::warn!("[code] a file checkpoint task failed: {e}");
     }
 }
 
@@ -70,27 +67,52 @@ impl CodeWriteHost for OsCodeWriteHost {
         self.folders.release(session_id);
     }
 
-    async fn save_before(&self, session_id: &str, turn_at: i64, folder: &Path, paths: &[String]) {
+    async fn save_before(
+        &self,
+        user: &UserDb,
+        session_id: &str,
+        turn_at: i64,
+        folder: &Path,
+        paths: &[String],
+    ) {
         let (session, workdir, paths) = (
             session_id.to_string(),
             folder.to_string_lossy().into_owned(),
             paths.to_vec(),
         );
-        self.with_db(move |db| save_before(db, &session, turn_at, &workdir, &paths))
-            .await;
+        with_user(user.clone(), move |db| {
+            save_before(db, &session, turn_at, &workdir, &paths)
+        })
+        .await;
     }
 
-    async fn note_after(&self, session_id: &str, turn_at: i64, folder: &Path, paths: &[String]) {
+    async fn note_after(
+        &self,
+        user: &UserDb,
+        session_id: &str,
+        turn_at: i64,
+        folder: &Path,
+        paths: &[String],
+    ) {
         let (session, workdir, paths) = (
             session_id.to_string(),
             folder.to_string_lossy().into_owned(),
             paths.to_vec(),
         );
-        self.with_db(move |db| record_after(db, &session, turn_at, &workdir, &paths))
-            .await;
+        with_user(user.clone(), move |db| {
+            record_after(db, &session, turn_at, &workdir, &paths)
+        })
+        .await;
     }
 
-    async fn record_changed(&self, folder: &Path, session_id: &str, title: &str, files: &[String]) {
+    async fn record_changed(
+        &self,
+        user: &UserDb,
+        folder: &Path,
+        session_id: &str,
+        title: &str,
+        files: &[String],
+    ) {
         let folders = self.folders.clone();
         let (folder, session, title, files) = (
             folders::key(&folder.to_string_lossy(), None),
@@ -98,7 +120,7 @@ impl CodeWriteHost for OsCodeWriteHost {
             title.to_string(),
             files.to_vec(),
         );
-        self.with_db(move |db| {
+        with_user(user.clone(), move |db| {
             let recorded = folders.record(
                 db,
                 &folder,

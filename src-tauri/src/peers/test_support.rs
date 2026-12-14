@@ -36,13 +36,13 @@ impl Dispatch for Stub {
 }
 
 impl Images for Stub {
-    fn lookup(&self, _urls: &[String]) -> Vec<(String, crate::db::ImageRow)> {
+    fn lookup(&self, _: Option<&str>, _urls: &[String]) -> Vec<(String, crate::db::ImageRow)> {
         Vec::new()
     }
-    fn bytes(&self, hash: &str) -> Option<(String, Vec<u8>)> {
+    fn bytes(&self, _: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
         (hash == "a".repeat(64)).then(|| ("image/png".into(), vec![1, 2, 3]))
     }
-    fn store(&self, bytes: Vec<u8>) -> Result<StoredImage, String> {
+    fn store(&self, _: Option<&str>, bytes: Vec<u8>) -> Result<StoredImage, String> {
         Ok(StoredImage {
             hash: format!("{:064x}", bytes.len()),
             mime: "image/png".into(),
@@ -53,7 +53,7 @@ impl Images for Stub {
 }
 
 impl Audio for Stub {
-    fn file(&self, _hash: &str) -> Option<(String, PathBuf)> {
+    fn file(&self, _: Option<&str>, _hash: &str) -> Option<(String, PathBuf)> {
         None
     }
 }

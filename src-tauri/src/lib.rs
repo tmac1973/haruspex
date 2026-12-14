@@ -539,7 +539,6 @@ pub fn run() {
                 let windows = app.handle().clone();
                 core_arc.set_code_write_host(std::sync::Arc::new(
                     code_tools::write_host::OsCodeWriteHost::new(
-                        app.state::<Database>().inner().clone(),
                         app.state::<code_tools::folders::CodeFolders>()
                             .inner()
                             .clone(),
@@ -560,14 +559,17 @@ pub fn run() {
                 core_arc.set_job_images(host_tools::media::job_images::host(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
+                    core_arc.scopes.local().db,
                 ));
                 core_arc.set_job_video(host_tools::media::job_video::host(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
+                    core_arc.scopes.local().db,
                 ));
                 let (sound, media) = host_tools::media::job_media::hosts(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
+                    core_arc.scopes.local().db,
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
@@ -617,9 +619,10 @@ pub fn run() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     let db = handle.state::<Database>();
+                    let user = handle.state::<haruspex_core::db::UserDb>();
                     match image_cache::cache_dir(&handle) {
                         Ok(dir) => {
-                            if let Err(e) = image_cache::sweep_orphans(&db, &dir) {
+                            if let Err(e) = image_cache::sweep_orphans(&user, &dir) {
                                 log::warn!("image cache sweep failed: {}", e);
                             }
                         }
@@ -649,7 +652,7 @@ pub fn run() {
                     match audio_cache::cache_dir(&handle) {
                         Ok(dir) => {
                             let now = time_util::now_ms();
-                            if let Err(e) = audio_cache::sweep_orphans(&db, &dir, now) {
+                            if let Err(e) = audio_cache::sweep_orphans(&user, &dir, now) {
                                 log::warn!("audio cache sweep failed: {}", e);
                             }
                         }

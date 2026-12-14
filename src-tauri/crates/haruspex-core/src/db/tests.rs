@@ -2125,16 +2125,21 @@ fn set_used_at(db: &Database, hash: &str, at: i64) {
 #[test]
 fn image_round_trips_by_source_url() {
     let db = test_db();
-    db.insert_image(&img("a".repeat(64).as_str(), "https://e.com/a.jpg", 100))
+    db.user()
+        .insert_image(&img("a".repeat(64).as_str(), "https://e.com/a.jpg", 100))
         .unwrap();
 
-    let found = db.image_by_source_url("https://e.com/a.jpg").unwrap();
+    let found = db
+        .user()
+        .image_by_source_url("https://e.com/a.jpg")
+        .unwrap();
     let found = found.expect("inserted image should be found");
     assert_eq!(found.hash, "a".repeat(64));
     assert!(found.embeddable);
     assert_eq!(found.attribution.as_deref(), Some("A Photographer"));
 
     assert!(db
+        .user()
         .image_by_source_url("https://e.com/missing.jpg")
         .unwrap()
         .is_none());
@@ -2144,7 +2149,8 @@ fn image_round_trips_by_source_url() {
 fn reinserting_the_same_bytes_keeps_the_first_provenance() {
     let db = test_db();
     let hash = "b".repeat(64);
-    db.insert_image(&img(&hash, "https://e.com/first.jpg", 100))
+    db.user()
+        .insert_image(&img(&hash, "https://e.com/first.jpg", 100))
         .unwrap();
 
     // Same bytes arriving again from a scrape with no licence must not
@@ -2154,9 +2160,10 @@ fn reinserting_the_same_bytes_keeps_the_first_provenance() {
     poorer.license = Some("unknown".to_string());
     poorer.attribution = None;
     poorer.embeddable = false;
-    db.insert_image(&poorer).unwrap();
+    db.user().insert_image(&poorer).unwrap();
 
     let kept = db
+        .user()
         .image_by_source_url("https://e.com/first.jpg")
         .unwrap()
         .expect("first row survives");
@@ -2172,31 +2179,35 @@ fn deleting_a_conversation_orphans_only_its_own_images() {
 
     let solo = "c".repeat(64);
     let shared = "d".repeat(64);
-    db.insert_image(&img(&solo, "https://e.com/solo.jpg", 10))
+    db.user()
+        .insert_image(&img(&solo, "https://e.com/solo.jpg", 10))
         .unwrap();
-    db.insert_image(&img(&shared, "https://e.com/shared.jpg", 10))
+    db.user()
+        .insert_image(&img(&shared, "https://e.com/shared.jpg", 10))
         .unwrap();
 
-    db.link_image("c1", &solo).unwrap();
-    db.link_image("c1", &shared).unwrap();
-    db.link_image("c2", &shared).unwrap();
+    db.user().link_image("c1", &solo).unwrap();
+    db.user().link_image("c1", &shared).unwrap();
+    db.user().link_image("c2", &shared).unwrap();
 
-    assert!(db.unreferenced_image_hashes().unwrap().is_empty());
+    assert!(db.user().unreferenced_image_hashes().unwrap().is_empty());
 
     db.user().delete_conversation("c1").unwrap();
 
     // The cascade unlinked c1's rows; only the image nothing else references
     // is now collectable.
-    let orphans = db.unreferenced_image_hashes().unwrap();
+    let orphans = db.user().unreferenced_image_hashes().unwrap();
     assert_eq!(orphans, vec![solo.clone()]);
 
-    db.delete_images(&orphans).unwrap();
+    db.user().delete_images(&orphans).unwrap();
     assert!(db
+        .user()
         .image_by_source_url("https://e.com/solo.jpg")
         .unwrap()
         .is_none());
     assert!(
-        db.image_by_source_url("https://e.com/shared.jpg")
+        db.user()
+            .image_by_source_url("https://e.com/shared.jpg")
             .unwrap()
             .is_some(),
         "an image another conversation still uses must survive"
@@ -2208,40 +2219,44 @@ fn linking_the_same_image_twice_is_a_no_op() {
     let db = test_db();
     db.user().create_conversation("c1", "One").unwrap();
     let hash = "e".repeat(64);
-    db.insert_image(&img(&hash, "https://e.com/x.jpg", 10))
+    db.user()
+        .insert_image(&img(&hash, "https://e.com/x.jpg", 10))
         .unwrap();
 
-    db.link_image("c1", &hash).unwrap();
-    db.link_image("c1", &hash).unwrap();
+    db.user().link_image("c1", &hash).unwrap();
+    db.user().link_image("c1", &hash).unwrap();
 
     db.user().delete_conversation("c1").unwrap();
-    assert_eq!(db.unreferenced_image_hashes().unwrap(), vec![hash]);
+    assert_eq!(db.user().unreferenced_image_hashes().unwrap(), vec![hash]);
 }
 
 #[test]
 fn eviction_takes_least_recently_used_until_under_cap() {
     let db = test_db();
     let (old, mid, new) = ("1".repeat(64), "2".repeat(64), "3".repeat(64));
-    db.insert_image(&img(&old, "https://e.com/old.jpg", 100))
+    db.user()
+        .insert_image(&img(&old, "https://e.com/old.jpg", 100))
         .unwrap();
-    db.insert_image(&img(&mid, "https://e.com/mid.jpg", 100))
+    db.user()
+        .insert_image(&img(&mid, "https://e.com/mid.jpg", 100))
         .unwrap();
-    db.insert_image(&img(&new, "https://e.com/new.jpg", 100))
+    db.user()
+        .insert_image(&img(&new, "https://e.com/new.jpg", 100))
         .unwrap();
     set_used_at(&db, &old, 1);
     set_used_at(&db, &mid, 2);
     set_used_at(&db, &new, 3);
 
-    assert_eq!(db.images_total_bytes().unwrap(), 300);
+    assert_eq!(db.user().images_total_bytes().unwrap(), 300);
 
     // Under the cap: nothing goes.
-    assert!(db.images_to_evict(300).unwrap().is_empty());
+    assert!(db.user().images_to_evict(300).unwrap().is_empty());
 
     // Needs 100 freed → the oldest alone.
-    assert_eq!(db.images_to_evict(200).unwrap(), vec![old.clone()]);
+    assert_eq!(db.user().images_to_evict(200).unwrap(), vec![old.clone()]);
 
     // Needs 200 freed → the two oldest, in order.
-    assert_eq!(db.images_to_evict(100).unwrap(), vec![old, mid]);
+    assert_eq!(db.user().images_to_evict(100).unwrap(), vec![old, mid]);
 }
 
 #[test]
@@ -2249,62 +2264,75 @@ fn eviction_ignores_whether_an_image_is_referenced() {
     let db = test_db();
     db.user().create_conversation("c1", "One").unwrap();
     let hash = "f".repeat(64);
-    db.insert_image(&img(&hash, "https://e.com/x.jpg", 100))
+    db.user()
+        .insert_image(&img(&hash, "https://e.com/x.jpg", 100))
         .unwrap();
-    db.link_image("c1", &hash).unwrap();
+    db.user().link_image("c1", &hash).unwrap();
 
     // The cap is a disk limit, not a retention promise: a live conversation's
     // image is still evictable, and rehydration will simply not find it.
-    assert_eq!(db.images_to_evict(10).unwrap(), vec![hash]);
+    assert_eq!(db.user().images_to_evict(10).unwrap(), vec![hash]);
 }
 
 #[test]
 fn displaying_an_image_moves_it_out_of_the_eviction_line() {
     let db = test_db();
     let (stale, viewed) = ("7".repeat(64), "8".repeat(64));
-    db.insert_image(&img(&stale, "https://e.com/stale.jpg", 100))
+    db.user()
+        .insert_image(&img(&stale, "https://e.com/stale.jpg", 100))
         .unwrap();
-    db.insert_image(&img(&viewed, "https://e.com/viewed.jpg", 100))
+    db.user()
+        .insert_image(&img(&viewed, "https://e.com/viewed.jpg", 100))
         .unwrap();
     set_used_at(&db, &stale, 1);
     set_used_at(&db, &viewed, 2);
 
     // Before any display, the older fetch is first in line.
-    assert_eq!(db.images_to_evict(100).unwrap(), vec![stale.clone()]);
+    assert_eq!(db.user().images_to_evict(100).unwrap(), vec![stale.clone()]);
 
     // Serving the older one over the protocol counts as use, which is the
     // whole reason touch_images exists: an image fetched long ago but looked
     // at daily should outlive one fetched recently and never viewed.
-    db.touch_images(std::slice::from_ref(&viewed)).unwrap();
-    db.touch_images(std::slice::from_ref(&stale)).unwrap();
+    db.user()
+        .touch_images(std::slice::from_ref(&viewed))
+        .unwrap();
+    db.user()
+        .touch_images(std::slice::from_ref(&stale))
+        .unwrap();
     set_used_at(&db, &viewed, 10);
     set_used_at(&db, &stale, 20);
 
-    assert_eq!(db.images_to_evict(100).unwrap(), vec![viewed]);
+    assert_eq!(db.user().images_to_evict(100).unwrap(), vec![viewed]);
 }
 
 #[test]
 fn image_lookup_by_hash_matches_lookup_by_url() {
     let db = test_db();
     let hash = "9".repeat(64);
-    db.insert_image(&img(&hash, "https://e.com/x.jpg", 10))
+    db.user()
+        .insert_image(&img(&hash, "https://e.com/x.jpg", 10))
         .unwrap();
 
-    let by_hash = db.image_by_hash(&hash).unwrap().expect("found by hash");
+    let by_hash = db
+        .user()
+        .image_by_hash(&hash)
+        .unwrap()
+        .expect("found by hash");
     let by_url = db
+        .user()
         .image_by_source_url("https://e.com/x.jpg")
         .unwrap()
         .expect("found by url");
     assert_eq!(by_hash.hash, by_url.hash);
     assert_eq!(by_hash.mime, by_url.mime);
 
-    assert!(db.image_by_hash(&"0".repeat(64)).unwrap().is_none());
+    assert!(db.user().image_by_hash(&"0".repeat(64)).unwrap().is_none());
 }
 
 #[test]
 fn touching_nothing_is_not_an_error() {
     let db = test_db();
-    db.touch_images(&[]).unwrap();
+    db.user().touch_images(&[]).unwrap();
 }
 
 /// The rehydration contract, at the layer that enforces it: a URL with no
@@ -2316,15 +2344,18 @@ fn a_lookup_miss_yields_nothing_to_rehydrate_from() {
     let db = test_db();
     db.user().create_conversation("c1", "One").unwrap();
     let hash = "a1".repeat(32);
-    db.insert_image(&img(&hash, "https://e.com/known.jpg", 10))
+    db.user()
+        .insert_image(&img(&hash, "https://e.com/known.jpg", 10))
         .unwrap();
-    db.link_image("c1", &hash).unwrap();
+    db.user().link_image("c1", &hash).unwrap();
 
     assert!(db
+        .user()
         .image_by_source_url("https://e.com/known.jpg")
         .unwrap()
         .is_some());
     assert!(db
+        .user()
         .image_by_source_url("https://e.com/evicted.jpg")
         .unwrap()
         .is_none());
@@ -2586,6 +2617,7 @@ fn code_session_create_list_load_save_delete_round_trip() {
     let db = test_db();
     let dir = TempDir::new("roundtrip");
     let created = db
+        .user()
         .create_code_session(dir.path(), Some("{\"baseUrl\":\"x\"}"), Some("low"))
         .unwrap();
     assert_eq!(created.id.len(), 36);
@@ -2598,34 +2630,39 @@ fn code_session_create_list_load_save_delete_round_trip() {
     assert_eq!(empty["version"], 1);
     assert_eq!(empty["messages"].as_array().unwrap().len(), 0);
 
-    assert_eq!(db.load_code_session(&created.id).unwrap(), created);
+    assert_eq!(db.user().load_code_session(&created.id).unwrap(), created);
 
-    let list = db.list_code_sessions().unwrap();
+    let list = db.user().list_code_sessions().unwrap();
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].id, created.id);
     assert_eq!(list[0].root, created.root);
 
-    db.save_code_session(&created.id, &snapshot(2), Some("Add tests"))
+    db.user()
+        .save_code_session(&created.id, &snapshot(2), Some("Add tests"))
         .unwrap();
-    let saved = db.load_code_session(&created.id).unwrap();
+    let saved = db.user().load_code_session(&created.id).unwrap();
     assert_eq!(saved.thread, snapshot(2));
     assert_eq!(saved.title, "Add tests");
     assert!(saved.updated_at >= created.updated_at);
 
     // A save without a title keeps the one the session has.
-    db.save_code_session(&created.id, &snapshot(3), None)
+    db.user()
+        .save_code_session(&created.id, &snapshot(3), None)
         .unwrap();
     assert_eq!(
-        db.load_code_session(&created.id).unwrap().title,
+        db.user().load_code_session(&created.id).unwrap().title,
         "Add tests"
     );
 
-    db.delete_code_session(&created.id).unwrap();
-    assert!(db.load_code_session(&created.id).is_err());
-    assert!(db.list_code_sessions().unwrap().is_empty());
+    db.user().delete_code_session(&created.id).unwrap();
+    assert!(db.user().load_code_session(&created.id).is_err());
+    assert!(db.user().list_code_sessions().unwrap().is_empty());
     // Deleting again is not an error; saving a deleted session is.
-    db.delete_code_session(&created.id).unwrap();
-    assert!(db.save_code_session(&created.id, "{}", None).is_err());
+    db.user().delete_code_session(&created.id).unwrap();
+    assert!(db
+        .user()
+        .save_code_session(&created.id, "{}", None)
+        .is_err());
 }
 
 #[test]
@@ -2633,12 +2670,13 @@ fn code_session_create_rejects_a_missing_folder_and_a_file() {
     let db = test_db();
     let dir = TempDir::new("reject");
     assert!(db
+        .user()
         .create_code_session(&format!("{}/nope", dir.path()), None, None)
         .is_err());
     let file = format!("{}/file.txt", dir.path());
     std::fs::write(&file, "x").unwrap();
-    assert!(db.create_code_session(&file, None, None).is_err());
-    assert!(db.list_code_sessions().unwrap().is_empty());
+    assert!(db.user().create_code_session(&file, None, None).is_err());
+    assert!(db.user().list_code_sessions().unwrap().is_empty());
 }
 
 #[test]
@@ -2646,8 +2684,12 @@ fn code_session_create_canonicalizes_the_root() {
     let db = test_db();
     let dir = TempDir::new("canon");
     std::fs::create_dir(format!("{}/sub", dir.path())).unwrap();
-    let a = db.create_code_session(dir.path(), None, None).unwrap();
+    let a = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     let b = db
+        .user()
         .create_code_session(&format!("{}/sub/..", dir.path()), None, None)
         .unwrap();
     assert_eq!(a.root, b.root);
@@ -2659,13 +2701,14 @@ fn code_session_meta_patch_sets_clears_and_leaves_alone() {
     let db = test_db();
     let dir = TempDir::new("meta");
     let s = db
+        .user()
         .create_code_session(dir.path(), Some("B"), Some("high"))
         .unwrap();
 
     // Absent fields are left alone.
     let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"title":"Renamed"}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.title, "Renamed");
     assert_eq!(row.backend.as_deref(), Some("B"));
     assert_eq!(row.reasoning_effort.as_deref(), Some("high"));
@@ -2674,13 +2717,14 @@ fn code_session_meta_patch_sets_clears_and_leaves_alone() {
     // null clears back to the global setting; a value sets.
     let patch: CodeSessionMetaPatch =
         serde_json::from_str(r#"{"backend":null,"effort":"low"}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.title, "Renamed");
     assert_eq!(row.backend, None);
     assert_eq!(row.reasoning_effort.as_deref(), Some("low"));
 
     assert!(db
+        .user()
         .update_code_session_meta("missing", &CodeSessionMetaPatch::default())
         .is_err());
 }
@@ -2689,7 +2733,10 @@ fn code_session_meta_patch_sets_clears_and_leaves_alone() {
 fn code_session_dead_specialists_column_is_left_alone() {
     let db = test_db();
     let dir = TempDir::new("dead-column");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     // A database from before specialists were removed still has the column
     // and its data; sessions read, patch and fork round it.
     db.conn()
@@ -2700,10 +2747,10 @@ fn code_session_dead_specialists_column_is_left_alone() {
         .unwrap();
     let patch: CodeSessionMetaPatch =
         serde_json::from_str(r#"{"specialists":null,"title":"Assets"}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.title, "Assets");
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(fork.root, row.root);
     let kept: Option<String> = db
         .conn()
@@ -2720,72 +2767,87 @@ fn code_session_dead_specialists_column_is_left_alone() {
 fn code_session_helpers_start_unset_are_patched_apart_and_follow_a_fork() {
     let db = test_db();
     let dir = TempDir::new("helpers");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     // Unset: the ones switched on in Settings.
     assert_eq!(s.helpers, None);
 
     let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"helpers":"[\"three\"]"}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.helpers.as_deref(), Some(r#"["three"]"#));
 
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(fork.helpers.as_deref(), Some(r#"["three"]"#));
 
     let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"helpers":null}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    assert_eq!(db.load_code_session(&s.id).unwrap().helpers, None);
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(db.user().load_code_session(&s.id).unwrap().helpers, None);
 }
 
 #[test]
 fn code_session_helper_config_is_patched_apart_and_follows_a_fork() {
     let db = test_db();
     let dir = TempDir::new("helper-config");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     // Unset: Settings → Code → Helpers.
     assert_eq!(s.helper_config, None);
 
     let config = r#"{"3d":{"backend":null}}"#;
     let patch: CodeSessionMetaPatch =
         serde_json::from_value(serde_json::json!({ "helperConfig": config })).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.helper_config.as_deref(), Some(config));
     // The helper list is left alone.
     assert_eq!(row.helpers, None);
 
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(fork.helper_config.as_deref(), Some(config));
 
     let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"helperConfig":null}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    assert_eq!(db.load_code_session(&s.id).unwrap().helper_config, None);
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(
+        db.user().load_code_session(&s.id).unwrap().helper_config,
+        None
+    );
 }
 
 #[test]
 fn code_session_mcp_servers_is_patched_apart_and_follows_a_fork() {
     let db = test_db();
     let dir = TempDir::new("mcp-servers");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     // Unset: Settings → MCP servers Code defaults.
     assert_eq!(s.mcp_servers, None);
 
     let servers = r#"["mcp-github","mcp-blender"]"#;
     let patch: CodeSessionMetaPatch =
         serde_json::from_value(serde_json::json!({ "mcpServers": servers })).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.mcp_servers.as_deref(), Some(servers));
     // Helpers and helper_config are left alone.
     assert_eq!(row.helpers, None);
     assert_eq!(row.helper_config, None);
 
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(fork.mcp_servers.as_deref(), Some(servers));
 
     let patch: CodeSessionMetaPatch = serde_json::from_str(r#"{"mcpServers":null}"#).unwrap();
-    db.update_code_session_meta(&s.id, &patch).unwrap();
-    assert_eq!(db.load_code_session(&s.id).unwrap().mcp_servers, None);
+    db.user().update_code_session_meta(&s.id, &patch).unwrap();
+    assert_eq!(
+        db.user().load_code_session(&s.id).unwrap().mcp_servers,
+        None
+    );
 }
 
 #[test]
@@ -2807,13 +2869,15 @@ fn code_session_fork_cuts_messages_and_sidecars_at_the_fork_point() {
     let db = test_db();
     let dir = TempDir::new("fork");
     let src = db
+        .user()
         .create_code_session(dir.path(), Some("B"), Some("low"))
         .unwrap();
-    db.save_code_session(&src.id, &snapshot(4), Some("Refactor"))
+    db.user()
+        .save_code_session(&src.id, &snapshot(4), Some("Refactor"))
         .unwrap();
 
     for at in [0usize, 2, 4] {
-        let fork = db.fork_code_session(&src.id, at).unwrap();
+        let fork = db.user().fork_code_session(&src.id, at).unwrap();
         assert_ne!(fork.id, src.id);
         assert_eq!(fork.title, "Refactor (fork)");
         assert_eq!(fork.root, src.root);
@@ -2840,10 +2904,13 @@ fn code_session_fork_cuts_messages_and_sidecars_at_the_fork_point() {
     }
 
     // The source is untouched, and a fork survives its source's deletion.
-    assert_eq!(db.load_code_session(&src.id).unwrap().thread, snapshot(4));
-    let fork = db.fork_code_session(&src.id, 1).unwrap();
-    db.delete_code_session(&src.id).unwrap();
-    assert!(db.load_code_session(&fork.id).is_ok());
+    assert_eq!(
+        db.user().load_code_session(&src.id).unwrap().thread,
+        snapshot(4)
+    );
+    let fork = db.user().fork_code_session(&src.id, 1).unwrap();
+    db.user().delete_code_session(&src.id).unwrap();
+    assert!(db.user().load_code_session(&fork.id).is_ok());
 }
 
 #[test]
@@ -2851,24 +2918,28 @@ fn code_session_forks_are_read_only_in_place_or_writable_in_a_worktree() {
     let db = test_db();
     let dir = TempDir::new("fork-kinds");
     let wt = TempDir::new("fork-kinds-wt");
-    let src = db.create_code_session(dir.path(), None, None).unwrap();
+    let src = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     assert!(!src.read_only);
     assert_eq!(src.worktree, None);
 
-    let ro = db.fork_code_session(&src.id, 0).unwrap();
+    let ro = db.user().fork_code_session(&src.id, 0).unwrap();
     assert!(ro.read_only);
     assert_eq!(ro.root, src.root);
     assert_eq!(ro.worktree, None);
 
     let w = db
+        .user()
         .fork_code_session_into(&src.id, 0, Some((wt.path(), wt.path())))
         .unwrap();
     assert!(!w.read_only);
     assert_eq!(w.root, wt.path());
     assert_eq!(w.worktree.as_deref(), Some(wt.path()));
-    assert_eq!(db.load_code_session(&w.id).unwrap(), w);
+    assert_eq!(db.user().load_code_session(&w.id).unwrap(), w);
 
-    let list = db.list_code_sessions().unwrap();
+    let list = db.user().list_code_sessions().unwrap();
     let row = |id: &str| list.iter().find(|s| s.id == id).unwrap().clone();
     assert!(row(&ro.id).read_only);
     assert_eq!(row(&w.id).worktree.as_deref(), Some(wt.path()));
@@ -2883,31 +2954,43 @@ fn a_new_code_session_can_start_in_a_worktree() {
         root: wt.path().to_string(),
     };
     let row = db
+        .user()
         .create_code_session_in(&location, Some(wt.path()), None, None)
         .unwrap();
     assert!(!row.read_only);
     assert_eq!(row.forked_from, None);
     assert_eq!(row.worktree.as_deref(), Some(wt.path()));
-    assert_eq!(db.load_code_session(&row.id).unwrap(), row);
+    assert_eq!(db.user().load_code_session(&row.id).unwrap(), row);
 }
 
 #[test]
 fn code_session_fork_rejects_a_point_past_the_end_and_a_missing_source() {
     let db = test_db();
     let dir = TempDir::new("fork-end");
-    let src = db.create_code_session(dir.path(), None, None).unwrap();
-    db.save_code_session(&src.id, &snapshot(2), None).unwrap();
-    assert!(db.fork_code_session(&src.id, 3).is_err());
-    assert!(db.fork_code_session("missing", 0).is_err());
-    assert_eq!(db.list_code_sessions().unwrap().len(), 1);
+    let src = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
+    db.user()
+        .save_code_session(&src.id, &snapshot(2), None)
+        .unwrap();
+    assert!(db.user().fork_code_session(&src.id, 3).is_err());
+    assert!(db.user().fork_code_session("missing", 0).is_err());
+    assert_eq!(db.user().list_code_sessions().unwrap().len(), 1);
 }
 
 #[test]
 fn code_session_fork_of_an_unnamed_session_has_no_leading_space() {
     let db = test_db();
     let dir = TempDir::new("fork-title");
-    let src = db.create_code_session(dir.path(), None, None).unwrap();
-    assert_eq!(db.fork_code_session(&src.id, 0).unwrap().title, "(fork)");
+    let src = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
+    assert_eq!(
+        db.user().fork_code_session(&src.id, 0).unwrap().title,
+        "(fork)"
+    );
 }
 
 #[test]
@@ -2985,24 +3068,30 @@ fn fork_thread_rejects_another_version_and_malformed_threads() {
 fn code_session_remembers_what_its_agent_was_told() {
     let db = test_db();
     let dir = TempDir::new("seen");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
     assert_eq!(s.notices_seen_at, None);
     assert_eq!(s.agent_branch, None);
 
-    db.set_code_session_seen(&s.id, Some(1234), Some("main"))
+    db.user()
+        .set_code_session_seen(&s.id, Some(1234), Some("main"))
         .unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.notices_seen_at, Some(1234));
     assert_eq!(row.agent_branch.as_deref(), Some("main"));
 
     // Absent leaves a column alone; '' is "told there is no branch".
-    db.set_code_session_seen(&s.id, None, Some("")).unwrap();
-    let row = db.load_code_session(&s.id).unwrap();
+    db.user()
+        .set_code_session_seen(&s.id, None, Some(""))
+        .unwrap();
+    let row = db.user().load_code_session(&s.id).unwrap();
     assert_eq!(row.notices_seen_at, Some(1234));
     assert_eq!(row.agent_branch.as_deref(), Some(""));
 
     // A fork starts afresh.
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(fork.notices_seen_at, None);
     assert_eq!(fork.agent_branch, None);
 }
@@ -3011,10 +3100,15 @@ fn code_session_remembers_what_its_agent_was_told() {
 fn code_session_seen_marks_fall_back_to_the_last_saved_turn() {
     let db = test_db();
     let dir = TempDir::new("marks");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
-    let mark = |db: &Database| db.code_session_seen_marks().unwrap()[0].seen;
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
+        .unwrap();
+    let mark = |db: &Database| db.user().code_session_seen_marks().unwrap()[0].seen;
     assert_eq!(mark(&db), s.updated_at);
-    db.set_code_session_seen(&s.id, Some(7), None).unwrap();
+    db.user()
+        .set_code_session_seen(&s.id, Some(7), None)
+        .unwrap();
     assert_eq!(mark(&db), 7);
 }
 
@@ -3030,21 +3124,23 @@ fn a_wsl_session_keeps_its_distro_and_linux_root() {
     let db = test_db();
     // Already canonical (inside the distro): stored as given, never stat'd here.
     let s = db
+        .user()
         .create_code_session_at(&wsl("Ubuntu", "/home/tim/proj"), None, None)
         .unwrap();
     assert_eq!(s.wsl_distro.as_deref(), Some("Ubuntu"));
     assert_eq!(s.root, "/home/tim/proj");
-    assert_eq!(db.load_code_session(&s.id).unwrap(), s);
-    let listed = db.list_code_sessions().unwrap();
+    assert_eq!(db.user().load_code_session(&s.id).unwrap(), s);
+    let listed = db.user().list_code_sessions().unwrap();
     assert_eq!(listed[0].wsl_distro.as_deref(), Some("Ubuntu"));
 
     // A fork stays in the distro.
-    let f = db.fork_code_session(&s.id, 0).unwrap();
+    let f = db.user().fork_code_session(&s.id, 0).unwrap();
     assert_eq!(f.wsl_distro.as_deref(), Some("Ubuntu"));
     assert_eq!(f.root, s.root);
 
     // Only a Linux path.
     assert!(db
+        .user()
         .create_code_session_at(&wsl("Ubuntu", "C:\\x"), None, None)
         .is_err());
 }
@@ -3053,26 +3149,32 @@ fn a_wsl_session_keeps_its_distro_and_linux_root() {
 fn a_wsl_worktree_session_moved_keeps_its_worktree_only_inside_it() {
     let db = test_db();
     let s = db
+        .user()
         .create_code_session_at(&wsl("Ubuntu", "/home/tim/proj"), None, None)
         .unwrap();
     let w = db
+        .user()
         .fork_code_session_into(&s.id, 0, Some(("/home/tim/proj-fix", "/home/tim/proj-fix")))
         .unwrap();
     let moved = db
+        .user()
         .set_code_session_location(&w.id, &wsl("Ubuntu", "/home/tim/proj-fix/sub"))
         .unwrap();
     assert_eq!(moved.worktree.as_deref(), Some("/home/tim/proj-fix"));
     // A sibling that only shares a prefix is not inside it.
     let moved = db
+        .user()
         .set_code_session_location(&w.id, &wsl("Ubuntu", "/home/tim/proj-fixed"))
         .unwrap();
     assert_eq!(moved.worktree, None);
 
     // The same path in another distro is another folder.
     let w = db
+        .user()
         .fork_code_session_into(&s.id, 0, Some(("/home/tim/proj-fix", "/home/tim/proj-fix")))
         .unwrap();
     let moved = db
+        .user()
         .set_code_session_location(&w.id, &wsl("Debian", "/home/tim/proj-fix"))
         .unwrap();
     assert_eq!(moved.wsl_distro.as_deref(), Some("Debian"));
@@ -3084,27 +3186,34 @@ fn code_session_root_can_be_pointed_at_another_folder() {
     let db = test_db();
     let gone = TempDir::new("root-gone");
     let next = TempDir::new("root-next");
-    let s = db.create_code_session(gone.path(), None, None).unwrap();
+    let s = db
+        .user()
+        .create_code_session(gone.path(), None, None)
+        .unwrap();
     let w = db
+        .user()
         .fork_code_session_into(&s.id, 0, Some((gone.path(), gone.path())))
         .unwrap();
 
-    let moved = db.set_code_session_root(&s.id, next.path()).unwrap();
+    let moved = db.user().set_code_session_root(&s.id, next.path()).unwrap();
     assert_eq!(moved.root, stored(next.path()));
     assert_eq!(moved.updated_at, s.updated_at);
-    assert_eq!(db.load_code_session(&s.id).unwrap(), moved);
+    assert_eq!(db.user().load_code_session(&s.id).unwrap(), moved);
 
     // A worktree session moved out of its worktree forgets it.
-    let moved = db.set_code_session_root(&w.id, next.path()).unwrap();
+    let moved = db.user().set_code_session_root(&w.id, next.path()).unwrap();
     assert_eq!(moved.worktree, None);
 
     // Only an existing folder, and only an existing session.
     let missing = format!("{}/nope", next.path());
-    assert!(db.set_code_session_root(&s.id, &missing).is_err());
+    assert!(db.user().set_code_session_root(&s.id, &missing).is_err());
     let file = format!("{}/f.txt", next.path());
     std::fs::write(&file, "x").unwrap();
-    assert!(db.set_code_session_root(&s.id, &file).is_err());
-    assert!(db.set_code_session_root("missing", next.path()).is_err());
+    assert!(db.user().set_code_session_root(&s.id, &file).is_err());
+    assert!(db
+        .user()
+        .set_code_session_root("missing", next.path())
+        .is_err());
 }
 
 #[test]
@@ -3127,18 +3236,19 @@ fn an_older_code_sessions_table_gains_the_seen_columns_and_the_notice_table() {
     db.migrate().unwrap();
     // Twice: the migration is idempotent.
     db.migrate().unwrap();
-    let row = db.load_code_session("old").unwrap();
+    let row = db.user().load_code_session("old").unwrap();
     assert_eq!(row.notices_seen_at, None);
     assert_eq!(row.agent_branch, None);
     assert_eq!(row.wsl_distro, None);
-    assert_eq!(db.code_session_seen_marks().unwrap()[0].seen, 5);
-    db.insert_code_notice("/r", "other", "T", &["/r/a".to_string()], 9)
+    assert_eq!(db.user().code_session_seen_marks().unwrap()[0].seen, 5);
+    db.user()
+        .insert_code_notice("/r", "other", "T", &["/r/a".to_string()], 9)
         .unwrap();
-    let stored = db.code_notices().unwrap();
+    let stored = db.user().code_notices().unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].files, vec!["/r/a".to_string()]);
-    db.delete_code_notices(&[stored[0].id]).unwrap();
-    assert!(db.code_notices().unwrap().is_empty());
+    db.user().delete_code_notices(&[stored[0].id]).unwrap();
+    assert!(db.user().code_notices().unwrap().is_empty());
 }
 
 fn message(role: &str, content: &str) -> MessageInput {
@@ -3847,23 +3957,27 @@ fn pruning_email_requests_keeps_open_and_young_rows() {
 fn a_code_session_keeps_its_step_images_through_forks_until_both_go() {
     let db = test_db();
     let dir = TempDir::new("step-images");
-    let s = db.create_code_session(dir.path(), None, None).unwrap();
-    let sheet = "f".repeat(64);
-    db.insert_image(&img(&sheet, "haruspex-generated:sheet", 10))
+    let s = db
+        .user()
+        .create_code_session(dir.path(), None, None)
         .unwrap();
-    db.link_code_session_image(&s.id, &sheet).unwrap();
-    db.link_code_session_image(&s.id, &sheet).unwrap();
-    assert!(db.unreferenced_image_hashes().unwrap().is_empty());
+    let sheet = "f".repeat(64);
+    db.user()
+        .insert_image(&img(&sheet, "haruspex-generated:sheet", 10))
+        .unwrap();
+    db.user().link_code_session_image(&s.id, &sheet).unwrap();
+    db.user().link_code_session_image(&s.id, &sheet).unwrap();
+    assert!(db.user().unreferenced_image_hashes().unwrap().is_empty());
 
-    let fork = db.fork_code_session(&s.id, 0).unwrap();
-    db.delete_code_session(&s.id).unwrap();
+    let fork = db.user().fork_code_session(&s.id, 0).unwrap();
+    db.user().delete_code_session(&s.id).unwrap();
     assert!(
-        db.unreferenced_image_hashes().unwrap().is_empty(),
+        db.user().unreferenced_image_hashes().unwrap().is_empty(),
         "the fork shows the same steps, so it keeps the sheet"
     );
 
-    db.delete_code_session(&fork.id).unwrap();
-    assert_eq!(db.unreferenced_image_hashes().unwrap(), vec![sheet]);
+    db.user().delete_code_session(&fork.id).unwrap();
+    assert_eq!(db.user().unreferenced_image_hashes().unwrap(), vec![sheet]);
 }
 
 fn github_request(job_id: i64, comment_id: i64, state: &str) -> NewGitHubRequest {
@@ -4194,7 +4308,8 @@ fn pr_row(session_id: &str, number: u64) -> CodeSessionPr {
 }
 
 fn pr_session(db: &Database) -> String {
-    db.create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
+    db.user()
+        .create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
         .unwrap()
         .id
 }
@@ -4203,10 +4318,10 @@ fn pr_session(db: &Database) -> String {
 fn code_session_pr_round_trips() {
     let db = test_db();
     let id = pr_session(&db);
-    assert_eq!(db.code_session_pr(&id).unwrap(), None);
+    assert_eq!(db.user().code_session_pr(&id).unwrap(), None);
     let row = pr_row(&id, 7);
-    db.put_code_session_pr(&row).unwrap();
-    let back = db.code_session_pr(&id).unwrap().unwrap();
+    db.user().put_code_session_pr(&row).unwrap();
+    let back = db.user().code_session_pr(&id).unwrap().unwrap();
     assert_eq!(back, row);
     assert_eq!(back.via, crate::db::types::PrVia::Mcp);
     assert!(back.is_open());
@@ -4216,9 +4331,9 @@ fn code_session_pr_round_trips() {
 fn code_session_pr_one_per_session() {
     let db = test_db();
     let id = pr_session(&db);
-    db.put_code_session_pr(&pr_row(&id, 7)).unwrap();
-    db.put_code_session_pr(&pr_row(&id, 8)).unwrap();
-    assert_eq!(db.code_session_pr(&id).unwrap().unwrap().number, 8);
+    db.user().put_code_session_pr(&pr_row(&id, 7)).unwrap();
+    db.user().put_code_session_pr(&pr_row(&id, 8)).unwrap();
+    assert_eq!(db.user().code_session_pr(&id).unwrap().unwrap().number, 8);
     let count: i64 = db
         .conn()
         .query_row("SELECT COUNT(*) FROM code_session_prs", [], |r| r.get(0))
@@ -4231,13 +4346,13 @@ fn code_session_pr_unlinks_and_cascades() {
     let db = test_db();
     let a = pr_session(&db);
     let b = pr_session(&db);
-    db.put_code_session_pr(&pr_row(&a, 7)).unwrap();
-    db.put_code_session_pr(&pr_row(&b, 8)).unwrap();
-    db.delete_code_session_pr(&a).unwrap();
-    assert_eq!(db.code_session_pr(&a).unwrap(), None);
-    db.delete_code_session(&b).unwrap();
+    db.user().put_code_session_pr(&pr_row(&a, 7)).unwrap();
+    db.user().put_code_session_pr(&pr_row(&b, 8)).unwrap();
+    db.user().delete_code_session_pr(&a).unwrap();
+    assert_eq!(db.user().code_session_pr(&a).unwrap(), None);
+    db.user().delete_code_session(&b).unwrap();
     assert_eq!(
-        db.code_session_pr(&b).unwrap(),
+        db.user().code_session_pr(&b).unwrap(),
         None,
         "deleting the session drops its PR"
     );
@@ -4247,14 +4362,14 @@ fn code_session_pr_unlinks_and_cascades() {
 fn code_session_pr_survives_bad_json() {
     let db = test_db();
     let id = pr_session(&db);
-    db.put_code_session_pr(&pr_row(&id, 7)).unwrap();
+    db.user().put_code_session_pr(&pr_row(&id, 7)).unwrap();
     db.conn()
         .execute(
             "UPDATE code_session_prs SET snapshot = 'nope', pending = '[' WHERE session_id = ?1",
             params![id],
         )
         .unwrap();
-    let row = db.code_session_pr(&id).unwrap().unwrap();
+    let row = db.user().code_session_pr(&id).unwrap().unwrap();
     assert_eq!(row.snapshot, None);
     assert!(row.pending.is_empty());
     assert!(row.is_open(), "an unread PR counts as open");
@@ -4267,14 +4382,15 @@ fn open_code_session_prs_skips_merged_and_closed() {
     let open = pr_session(&db);
     let unread = pr_session(&db);
     let merged = pr_session(&db);
-    db.put_code_session_pr(&pr_row(&open, 1)).unwrap();
+    db.user().put_code_session_pr(&pr_row(&open, 1)).unwrap();
     let mut row = pr_row(&unread, 2);
     row.snapshot = None;
-    db.put_code_session_pr(&row).unwrap();
+    db.user().put_code_session_pr(&row).unwrap();
     let mut row = pr_row(&merged, 3);
     row.snapshot.as_mut().unwrap().state = PrState::Merged;
-    db.put_code_session_pr(&row).unwrap();
+    db.user().put_code_session_pr(&row).unwrap();
     let mut numbers: Vec<u64> = db
+        .user()
         .open_code_session_prs()
         .unwrap()
         .iter()
@@ -4291,7 +4407,7 @@ fn patch_code_session_pr_changes_only_what_it_names() {
     let id = pr_session(&db);
     let mut row = pr_row(&id, 7);
     row.next_poll_at = Some("2026-11-28T12:00:00Z".into());
-    db.put_code_session_pr(&row).unwrap();
+    db.user().put_code_session_pr(&row).unwrap();
 
     let patch = CodeSessionPrPatch {
         via: Some(PrVia::Gh),
@@ -4301,7 +4417,11 @@ fn patch_code_session_pr_changes_only_what_it_names() {
         next_poll_at: Some(None),
         ..Default::default()
     };
-    let back = db.patch_code_session_pr(&id, &patch).unwrap().unwrap();
+    let back = db
+        .user()
+        .patch_code_session_pr(&id, &patch)
+        .unwrap()
+        .unwrap();
     assert_eq!(back.via, PrVia::Gh);
     assert!(back.auto_fix && !back.auto_merge);
     assert_eq!(back.seen, serde_json::json!({ "started": true }));
@@ -4311,12 +4431,15 @@ fn patch_code_session_pr_changes_only_what_it_names() {
     assert_eq!(back.pending, row.pending);
 
     let empty = db
+        .user()
         .patch_code_session_pr(&id, &CodeSessionPrPatch::default())
         .unwrap()
         .unwrap();
     assert_eq!(empty, back, "an empty patch changes nothing");
     assert_eq!(
-        db.patch_code_session_pr("no-such-session", &patch).unwrap(),
+        db.user()
+            .patch_code_session_pr("no-such-session", &patch)
+            .unwrap(),
         None
     );
 }
@@ -4337,13 +4460,14 @@ fn api_key_references_list_remote_jobs_and_sessions() {
     db.create_job(&sample_job_input("Settings model")).unwrap();
 
     let session = db
+        .user()
         .create_code_session(
             root,
             Some(r#"{"baseUrl":"http://rig:8080","apiKeyId":"k2"}"#),
             None,
         )
         .unwrap();
-    db.create_code_session(root, None, None).unwrap();
+    db.user().create_code_session(root, None, None).unwrap();
 
     let refs = db.api_key_references().unwrap();
     assert_eq!(

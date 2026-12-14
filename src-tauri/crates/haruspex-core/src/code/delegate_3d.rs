@@ -156,7 +156,11 @@ pub fn session_delegate_backend(helper_config: Option<&str>) -> Option<Option<Ba
 /// The 3D delegate's settings for `session_id` (a subtask's are its
 /// parent's): Settings', with the session's own model in place of the
 /// Settings one when it names one. The caps always come from Settings.
-pub fn delegate_3d_config(db: &crate::db::Database, session_id: &str) -> Delegate3dConfig {
+pub fn delegate_3d_config(
+    db: &crate::db::Database,
+    user: &crate::db::UserDb,
+    session_id: &str,
+) -> Delegate3dConfig {
     let key = "codeHelperConfig";
     let stored = get_section_value(db, section_for_app_key(key))
         .ok()
@@ -164,7 +168,7 @@ pub fn delegate_3d_config(db: &crate::db::Database, session_id: &str) -> Delegat
         .and_then(|s| s.get(key).and_then(|c| c.get("3d")).cloned());
     let mut config = parse_delegate_3d_config(stored.as_ref());
     let session_id = crate::code::subtasks::subtask_parent(session_id).unwrap_or(session_id);
-    let own = db
+    let own = user
         .load_code_session(session_id)
         .ok()
         .and_then(|row| session_delegate_backend(row.helper_config.as_deref()));
@@ -180,19 +184,20 @@ pub fn delegate_3d_config(db: &crate::db::Database, session_id: &str) -> Delegat
 /// write. `None` when it isn't offered.
 pub fn offered_backend(
     db: &crate::db::Database,
+    user: &crate::db::UserDb,
     session_id: &str,
     read_only: bool,
 ) -> Option<BackendOverride> {
     if read_only || crate::code::subtasks::subtask_parent(session_id).is_some() {
         return None;
     }
-    let chosen = crate::tools::settings_gates::session_helpers(db, session_id);
+    let chosen = crate::tools::settings_gates::session_helpers(user, session_id);
     let off =
         crate::tools::settings_gates::code_helpers_switched_off(db, chosen.as_deref(), |_| false);
     if off.contains(&DELEGATE_3D) {
         return None;
     }
-    delegate_3d_config(db, session_id).backend
+    delegate_3d_config(db, user, session_id).backend
 }
 
 /// What a model is called in the prompt: "model · OpenRouter" or "model ·
@@ -1045,7 +1050,11 @@ struct Prepared {
 }
 
 fn prepare(core: &HaruspexCore, args: &Value, ctx: &ToolExecContext) -> Result<Prepared, String> {
-    let config = delegate_3d_config(&core.db, &ctx.session_id);
+    let user = ctx
+        .user_db
+        .as_ref()
+        .ok_or("delegate_3d runs only in a user's turn.")?;
+    let config = delegate_3d_config(&core.db, user, &ctx.session_id);
     if let Some(why) = refusal(ctx, &config) {
         return Err(why);
     }
@@ -2064,20 +2073,23 @@ mod tests {
         let (_dir, db) = db();
         let model = json!({ "baseUrl": "https://openrouter.ai/api", "modelId": "m" });
         save(&db, "codeHelpers", json!({ "3d": true }));
-        assert!(offered_backend(&db, "code-1", false).is_none());
+        assert!(offered_backend(&db, &db.user(), "code-1", false).is_none());
         save(
             &db,
             "codeHelperConfig",
             json!({ "3d": { "backend": model } }),
         );
-        assert!(offered_backend(&db, "code-1", false).is_some());
-        assert!(offered_backend(&db, "code-1", true).is_none(), "read-only");
+        assert!(offered_backend(&db, &db.user(), "code-1", false).is_some());
         assert!(
-            offered_backend(&db, "code-1#subtask-abc", false).is_none(),
+            offered_backend(&db, &db.user(), "code-1", true).is_none(),
+            "read-only"
+        );
+        assert!(
+            offered_backend(&db, &db.user(), "code-1#subtask-abc", false).is_none(),
             "never to a subtask"
         );
         save(&db, "codeHelpers", json!({ "3d": false }));
-        assert!(offered_backend(&db, "code-1", false).is_none());
+        assert!(offered_backend(&db, &db.user(), "code-1", false).is_none());
     }
 
     #[test]

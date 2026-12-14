@@ -181,9 +181,8 @@ impl HaruspexCore {
     /// start-up (none): drop their Python scratch files, and give back the
     /// sandbox's hold on working folders no session names any more.
     pub async fn forget_python_sessions(&self, session_ids: Vec<String>) {
-        let db = self.db.clone();
         let users: Vec<_> = self.scopes.all().into_iter().map(|s| s.db).collect();
-        let in_use = tokio::task::spawn_blocking(move || python_folders_in_use(&db, &users))
+        let in_use = tokio::task::spawn_blocking(move || python_folders_in_use(&users))
             .await
             .unwrap_or_default();
         self.python.forget_sessions(&session_ids, in_use).await;
@@ -432,8 +431,12 @@ impl HaruspexCore {
                     .is_some_and(|defs| defs.iter().any(|d| d.function.name == name))
         };
         // A Code session that chose its own helpers has those.
+        let user = config
+            .scope
+            .as_ref()
+            .map_or_else(|| self.scopes.local().db, |s| s.db.clone());
         let chosen = (config.profile == crate::tools::ToolModeProfile::Code)
-            .then(|| crate::tools::settings_gates::session_helpers(&self.db, &config.session_id))
+            .then(|| crate::tools::settings_gates::session_helpers(&user, &config.session_id))
             .flatten();
         off.extend(
             code_helpers_switched_off(&self.db, chosen.as_deref(), named)
@@ -479,14 +482,10 @@ impl HaruspexCore {
 /// The working folders that chats and Code sessions still name, which keep
 /// their Python sandbox grants. A WSL session's root is a Linux path that
 /// Windows Python never runs in.
-fn python_folders_in_use(
-    db: &crate::db::Database,
-    users: &[crate::db::UserDb],
-) -> Vec<std::path::PathBuf> {
-    let code = db
-        .list_code_sessions()
-        .unwrap_or_default()
-        .into_iter()
+fn python_folders_in_use(users: &[crate::db::UserDb]) -> Vec<std::path::PathBuf> {
+    let code = users
+        .iter()
+        .flat_map(|u| u.list_code_sessions().unwrap_or_default())
         .filter(|s| s.wsl_distro.is_none())
         .map(|s| s.root);
     let chats = users

@@ -95,14 +95,20 @@ pub fn wire(host: &ServerHost) {
         .set_job_images(haruspex_services::host_tools::media::job_images::host(
             host.media_host(),
             s.db.clone(),
+            // Jobs belong to the instance until they have owners (#1782).
+            s.core.scopes.local().db,
         ));
     s.core
         .set_job_video(haruspex_services::host_tools::media::job_video::host(
             host.media_host(),
             s.db.clone(),
+            s.core.scopes.local().db,
         ));
-    let (sound, media) =
-        haruspex_services::host_tools::media::job_media::hosts(host.media_host(), s.db.clone());
+    let (sound, media) = haruspex_services::host_tools::media::job_media::hosts(
+        host.media_host(),
+        s.db.clone(),
+        s.core.scopes.local().db,
+    );
     s.core.set_job_sound(sound);
     s.core.set_job_media(media);
 
@@ -129,7 +135,6 @@ pub fn wire(host: &ServerHost) {
     // leave notices for other sessions; jobs and writing subtasks get their
     // worktrees. The server has no windows, so only core owns leases here.
     s.core.set_code_write_host(Arc::new(OsCodeWriteHost::new(
-        s.db.clone(),
         CodeFolders::default(),
         Arc::new(|_| false),
     )));
@@ -165,7 +170,7 @@ pub fn wire(host: &ServerHost) {
 
     // The PR watcher polls the pull requests Code sessions are bound to.
     pr_watch::start(
-        s.db.clone(),
+        s.core.scopes.clone(),
         pr_api_factory(s.mcp.clone()),
         Arc::new(LogPrSink),
         Arc::new(PrWatcher::default()),

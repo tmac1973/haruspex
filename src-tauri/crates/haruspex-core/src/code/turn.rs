@@ -304,7 +304,7 @@ pub(crate) fn subtasks_off(db: &crate::db::Database) -> bool {
 /// What a worktree fork's turn is told about its folder; None for a session
 /// with no worktree of its own.
 fn worktree_note(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     row: &crate::db::CodeSessionRow,
     repo_root: &str,
 ) -> Option<crate::prompts::code::WorktreeNote> {
@@ -484,6 +484,7 @@ impl CodeTurnService {
         denied_tools: std::collections::HashSet<String>,
         host: HostTurnOptions,
     ) -> Result<CodeTurnAck, String> {
+        let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let turn_id = format!("code-turn-{}", uuid::Uuid::new_v4());
         let (cancel, steering) = self.active.register(&req.session_id, turn_id.clone());
 
@@ -502,6 +503,7 @@ impl CodeTurnService {
         // `delegate_3d`: only with a 3D delegate model set, and it writes.
         let delegate_3d = crate::code::delegate_3d::offered_backend(
             &self.core.db,
+            &scope.db,
             &req.session_id,
             req.read_only,
         );
@@ -512,7 +514,7 @@ impl CodeTurnService {
         let descriptor = self.descriptor_for(&host);
         // A WSL session's folder is a Linux path in its distro (the stored
         // row says which); its tools reach it through the distro's share.
-        let row = self.core.db.load_code_session(&req.session_id).ok();
+        let row = scope.db.load_code_session(&req.session_id).ok();
         let wsl_distro = row.as_ref().and_then(|row| row.wsl_distro.clone());
         let repo_path = match crate::wsl_path::session_folder(&req.repo_root, wsl_distro.as_deref())
         {
@@ -534,7 +536,7 @@ impl CodeTurnService {
             wsl_distro: wsl_distro.clone(),
             worktree: row
                 .as_ref()
-                .and_then(|row| worktree_note(&self.core.db, row, &req.repo_root)),
+                .and_then(|row| worktree_note(&scope.db, row, &req.repo_root)),
             powershell: self
                 .core
                 .tools
@@ -632,7 +634,7 @@ impl CodeTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
-        cfg.scope = Some(self.core.scopes.get(req.user_id.as_deref())?);
+        cfg.scope = Some(scope.clone());
         let turn_user = req.user_id.clone();
         cfg.defer_tools = Some(defer_tools);
         cfg.read_only = req.read_only;
@@ -661,6 +663,7 @@ impl CodeTurnService {
                 owner: host.window.clone().unwrap_or_else(|| "core".into()),
                 folder: repo_path.clone(),
                 turn_at: req.checkpoint_at,
+                user: Some(scope.db.clone()),
             },
         ));
         let end: Arc<Mutex<Option<TurnEnd>>> = Arc::new(Mutex::new(None));
@@ -678,8 +681,7 @@ impl CodeTurnService {
 
         let prior: Vec<TurnHistoryMessage> = match req.history {
             Some(h) if !h.is_empty() => h,
-            _ => self
-                .core
+            _ => scope
                 .db
                 .load_code_session(&req.session_id)
                 .ok()

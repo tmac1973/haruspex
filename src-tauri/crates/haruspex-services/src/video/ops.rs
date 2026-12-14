@@ -853,7 +853,7 @@ pub struct StillWritten {
 
 /// A generated clip in the audio cache at `dir`, by its hash.
 pub fn cached_clip(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: Result<std::path::PathBuf, String>,
     hash: &str,
 ) -> Result<std::path::PathBuf, String> {
@@ -924,7 +924,7 @@ pub async fn still_extract(
 
 /// A cached clip's type and file in the cache in `dir`, by hash.
 pub fn cached_clip_in(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     hash: &str,
 ) -> Result<(String, std::path::PathBuf), String> {
@@ -976,7 +976,7 @@ pub fn mux_args(video: &Path, audio: &Path, out: &Path, webm: bool) -> Vec<std::
 
 /// [`video_mux_audio`] with the cache passed in, for a caller in Rust.
 pub async fn mux_audio_in(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     video_hash: &str,
     audio_hash: &str,
@@ -1053,7 +1053,7 @@ pub fn webm_args(clip: &Path, out: &Path) -> Vec<std::ffi::OsString> {
 
 /// [`video_cache_webm`] with the cache passed in, for a caller in Rust.
 pub async fn cache_webm_in(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     hash: &str,
     title: Option<String>,
@@ -1147,7 +1147,7 @@ pub fn frame_count(secs: f64, fps: f64) -> u32 {
 
 /// [`video_upscale_input`] with the cache passed in, for a caller in Rust.
 pub async fn upscale_input_in(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     working_dir: Option<&Path>,
     (path, hash): (Option<&str>, Option<&str>),
@@ -1221,7 +1221,7 @@ pub async fn upscale_input_in(
 
 /// [`video_probe_cached`] with the cache passed in, for a caller in Rust.
 pub async fn probe_cached_in(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     hash: &str,
     overrides: &BinaryOverrides,

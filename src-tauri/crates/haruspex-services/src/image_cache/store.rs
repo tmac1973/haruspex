@@ -12,7 +12,7 @@
 //! design, no broken icon, and no retry the user could meaningfully make.
 
 use super::{fetch, link_best_effort, ImageRequest};
-use crate::db::{Database, ImageRow};
+use crate::db::{ImageRow, UserDb};
 use crate::proxy::ProxyConfig;
 
 /// How many images to fetch at once. Three is the per-message cap, so four
@@ -72,7 +72,7 @@ pub fn png_of(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
 /// This looks it up by hash instead, and links it, so the startup sweep keeps
 /// it however the earlier link went. Unknown hashes are skipped.
 pub async fn image_rehydrate_local(
-    db: &Database,
+    db: &UserDb,
     conversation_id: String,
     hashes: Vec<String>,
 ) -> Result<Vec<ImageRow>, String> {
@@ -80,7 +80,7 @@ pub async fn image_rehydrate_local(
 }
 
 pub fn rehydrate_local(
-    db: &Database,
+    db: &UserDb,
     conversation_id: &str,
     hashes: &[String],
 ) -> Result<Vec<ImageRow>, String> {
@@ -98,14 +98,14 @@ pub fn rehydrate_local(
 }
 
 /// A cached picture's bytes by hash, or why not.
-pub fn read_cached(db: &Database, dir: &std::path::Path, hash: &str) -> Result<Vec<u8>, String> {
+pub fn read_cached(db: &UserDb, dir: &std::path::Path, hash: &str) -> Result<Vec<u8>, String> {
     std::fs::read(cached_path(db, dir, hash)?).map_err(|_| NOT_FOUND.to_string())
 }
 
 const NOT_FOUND: &str = "Image not found";
 
 pub fn cached_path(
-    db: &Database,
+    db: &UserDb,
     dir: &std::path::Path,
     hash: &str,
 ) -> Result<std::path::PathBuf, String> {
@@ -116,6 +116,7 @@ pub fn cached_path(
 #[cfg(test)]
 mod generated_tests {
     use super::*;
+    use crate::db::UserDb;
     use crate::image_cache::store_generated;
     use crate::test_util::{temp_dir, TestDir};
 
@@ -127,9 +128,9 @@ mod generated_tests {
         out
     }
 
-    fn setup(name: &str) -> (Database, TestDir) {
-        let db = Database::open_in_memory();
-        db.user().create_conversation("chat-1", "Chat").unwrap();
+    fn setup(name: &str) -> (UserDb, TestDir) {
+        let db = UserDb::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 
@@ -169,11 +170,11 @@ mod generated_tests {
     #[test]
     fn storing_the_same_picture_again_still_links_it() {
         let (db, dir) = setup("again");
-        db.user().create_conversation("chat-2", "Other").unwrap();
+        db.create_conversation("chat-2", "Other").unwrap();
         let hash =
             store_generated(&db, &dir, &png(), "image/png".into(), 4, 4, Some("chat-1")).unwrap();
         store_generated(&db, &dir, &png(), "image/png".into(), 4, 4, Some("chat-2")).unwrap();
-        db.user().delete_conversation("chat-1").unwrap();
+        db.delete_conversation("chat-1").unwrap();
         super::super::sweep_orphans(&db, &dir).unwrap();
         assert!(db.image_by_hash(&hash).unwrap().is_some(), "still chat-2's");
     }

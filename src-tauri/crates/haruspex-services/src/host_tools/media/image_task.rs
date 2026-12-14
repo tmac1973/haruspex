@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 
 use super::background::TaskRun;
 use super::image::keep_picture;
-use super::{owner_of, save_image_in, saved_line, HeadlessMedia, SaveTarget};
+use super::{owner_of, save_image_in, saved_line, SaveTarget, TurnMedia};
 use crate::tasks::{BackgroundTasks, TaskKind};
 
 /// What a start answers (`startImageTask`).
@@ -89,14 +89,10 @@ pub struct Owner {
 
 /// Keep the picture in the image cache for its chat or session, save it
 /// where the call said, and give the task's result (`runImageJob`).
-pub async fn keep(
-    media: &HeadlessMedia,
-    owner: &Owner,
-    finished: &Finished,
-) -> Result<Value, String> {
+pub async fn keep(media: &TurnMedia, owner: &Owner, finished: &Finished) -> Result<Value, String> {
     let cache = media.host.image_dir()?;
     let hash = keep_picture(
-        &media.db,
+        &media.user,
         &cache,
         &finished.bytes,
         finished.size,
@@ -105,7 +101,7 @@ pub async fn keep(
     .map_err(|e| format!("The picture was made but could not be stored: {e}"))?;
     let saved = match &owner.target {
         Some(target) => {
-            let written = save_image_in(&media.db, &cache, target, &hash).await;
+            let written = save_image_in(&media.user, &cache, target, &hash).await;
             Some(saved_line(target, written))
         }
         None => None,
@@ -115,7 +111,7 @@ pub async fn keep(
 
 /// Why the model a call names can't be used. Checked before a task starts,
 /// so a model nobody has fails now, not as a task that fails later.
-pub fn unknown_model(media: &HeadlessMedia, args: &Value) -> Option<String> {
+pub fn unknown_model(media: &TurnMedia, args: &Value) -> Option<String> {
     let name = args
         .get("model")
         .and_then(Value::as_str)
@@ -132,7 +128,7 @@ pub fn unknown_model(media: &HeadlessMedia, args: &Value) -> Option<String> {
 /// turn has a chat or session to tell (`canRunInBackground`); `None` when
 /// it is made in the turn.
 pub fn place(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     args: &Value,
     ctx: &ToolExecContext,
 ) -> Option<(String, BackgroundTasks)> {
@@ -165,7 +161,7 @@ pub fn spec(job: Value, target: Option<&SaveTarget>, ctx: &ToolExecContext, name
 /// Record an `image` task labelled `label` and make the picture in the
 /// background with `make`; the start's answer, with the task's card.
 pub fn start<W, F>(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     ctx: &ToolExecContext,
     (key, tasks): (String, BackgroundTasks),
     (label, spec): (&str, Value),

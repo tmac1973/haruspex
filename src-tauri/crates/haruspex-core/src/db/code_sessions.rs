@@ -298,7 +298,7 @@ fn root_is_within(root: &str, dir: &str) -> bool {
     std::path::Path::new(root).starts_with(std::path::Path::new(dir))
 }
 
-impl Database {
+impl UserDb {
     /// Newest first, so the sidebar's most recent session leads its folder.
     pub fn list_code_sessions(&self) -> Result<Vec<CodeSessionSummary>, String> {
         let conn = self.conn();

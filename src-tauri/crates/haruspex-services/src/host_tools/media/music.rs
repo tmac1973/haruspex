@@ -20,10 +20,10 @@ use serde_json::{json, Map, Value};
 use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
-    trimmed, HeadlessMedia, SaveTarget,
+    trimmed, SaveTarget, TurnMedia,
 };
 use crate::comfy::{ComfyCall, ComfyError};
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::job_media::SongRequest;
 
 /// Settings → Music generation's name for a llama-toolchest server.
@@ -627,7 +627,7 @@ pub async fn make_job_song(
     server: &Server,
     chosen_model: &str,
     req: &SongRequest,
-    (db, audio_dir): (&Database, &std::path::Path),
+    (db, audio_dir): (&crate::db::UserDb, &std::path::Path),
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<(String, Option<f64>), String> {
@@ -784,7 +784,7 @@ fn random_seed() -> u64 {
 /// Download a finished job's file into the audio cache in `dir`, for the chat
 /// or Code session `owner`, then drop the job from the server.
 async fn keep_song(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &std::path::Path,
     server: &Server,
     job: &Job,
@@ -809,8 +809,12 @@ async fn keep_song(
 
 /// Settings → Music generation's "Make a test clip", for a browser on Remote
 /// control: ten seconds on the saved server, kept in the audio cache linked to
-/// nothing, so it goes after an hour. Its hash.
-pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String> {
+/// nothing, so it goes after an hour. Its hash. It is kept in `user`'s cache
+/// (whoever pressed Test).
+pub async fn test_clip(
+    host: &MediaHost,
+    (db, user): (&Database, &UserDb),
+) -> Result<String, String> {
     let kind = text_setting(db, "musicBackendKind");
     if kind != TOOLCHEST && kind != super::music_ace::ACE_SERVER {
         return Err(format!("No music server is set — {SECTION}."));
@@ -832,9 +836,15 @@ pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String
         let made = super::music_ace::make_song(&ace, &args, random_seed(), cancel, POLL).await?;
         let dir = host.audio_dir()?;
         let mime = args.format.mime();
-        let stored =
-            super::music_ace::keep(db, &dir, &ace, &made.id, (mime, &args.title), (None, None))
-                .await?;
+        let stored = super::music_ace::keep(
+            user,
+            &dir,
+            &ace,
+            &made.id,
+            (mime, &args.title),
+            (None, None),
+        )
+        .await?;
         return Ok(stored.hash);
     }
     let key_id = text_setting(db, "musicToolchestApiKeyId");
@@ -845,12 +855,12 @@ pub async fn test_clip(host: &MediaHost, db: &Database) -> Result<String, String
     let chosen = text_setting(db, "musicToolchestModelId");
     let (job, _model) = make_song(&server, &chosen, &args, random_seed(), cancel, POLL).await?;
     let dir = host.audio_dir()?;
-    let stored = keep_song(db, &dir, &server, &job, &args, (None, None)).await?;
+    let stored = keep_song(user, &dir, &server, &job, &args, (None, None)).await?;
     Ok(stored.hash)
 }
 
 /// `generate_music`.
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let default_sec = setting(&media.db, "musicDefaultDurationSec")
         .as_ref()
         .and_then(Value::as_i64)
@@ -944,7 +954,7 @@ impl MadeSong {
 /// The song on Settings → Music generation's server, kept in the audio
 /// cache for its chat or session, with its length measured where it can be.
 async fn make(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     parsed: &MusicArgs,
     owner: (Option<String>, Option<String>),
     cancel: &CancellationToken,
@@ -963,13 +973,13 @@ async fn make(
 
     // Kept here, because toolchest forgets a song after a day.
     let dir = media.host.audio_dir()?;
-    let stored = keep_song(&media.db, &dir, &server, &job, parsed, owner).await?;
+    let stored = keep_song(&media.user, &dir, &server, &job, parsed, owner).await?;
 
     // The server reports the length it planned. A WAV says how long it is.
     let mut notes = parsed.notes.clone();
     let mut seconds = job.duration.unwrap_or(parsed.duration_sec as f64);
     if parsed.format == Format::Wav {
-        let measured = crate::audio_cache::store::read_bytes(&media.db, &dir, &stored.hash)
+        let measured = crate::audio_cache::store::read_bytes(&media.user, &dir, &stored.hash)
             .ok()
             .map(|wav| crate::speech_server::wav_seconds(&wav))
             .filter(|seconds| *seconds > 0.0);
@@ -996,7 +1006,7 @@ async fn make(
 
 /// [`make`] on Settings → Music generation's ace-server.
 async fn make_on_ace(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     parsed: &MusicArgs,
     owner: (Option<String>, Option<String>),
     cancel: &CancellationToken,
@@ -1007,7 +1017,7 @@ async fn make_on_ace(
     let rendered = make_song(&server, parsed, seed, cancel, POLL).await?;
     let dir = media.host.audio_dir()?;
     let stored = keep(
-        &media.db,
+        &media.user,
         &dir,
         &server,
         &rendered.id,
@@ -1023,7 +1033,7 @@ async fn make_on_ace(
         cache_url("haruspex-audio", &stored.hash),
     );
     if parsed.format == Format::Wav {
-        let measured = crate::audio_cache::store::read_bytes(&media.db, &dir, &stored.hash)
+        let measured = crate::audio_cache::store::read_bytes(&media.user, &dir, &stored.hash)
             .ok()
             .map(|wav| crate::speech_server::wav_seconds(&wav))
             .filter(|seconds| *seconds > 0.0);
@@ -1053,7 +1063,7 @@ pub fn started_text(task_id: &str) -> String {
 /// Record a `music` task and make the song in the background
 /// (`startMusicTask`); the start's answer, with the task's card.
 fn start_task(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     parsed: MusicArgs,
     target: Option<SaveTarget>,
     owner: (Option<String>, Option<String>),
@@ -1496,12 +1506,12 @@ mod tests {
         let parsed = args(json!({ "title": "Theme" }));
         let (job, _) = make(&server, "ace-step").await.unwrap();
         let owner = (Some("chat-1".to_string()), None);
-        let stored = keep_song(&db, &cache, &server, &job, &parsed, owner)
+        let stored = keep_song(&db.user(), &cache, &server, &job, &parsed, owner)
             .await
             .unwrap();
         // The file is in the cache under its hash, fetched with the key.
         assert_eq!((stored.mime.as_str(), stored.bytes), ("audio/mpeg", 2048));
-        let kept = crate::audio_cache::store::read_bytes(&db, &cache, &stored.hash).unwrap();
+        let kept = crate::audio_cache::store::read_bytes(&db.user(), &cache, &stored.hash).unwrap();
         assert_eq!(kept, vec![7u8; 2048]);
         assert_eq!(
             fake.keys.lock().unwrap().last().map(String::as_str),
@@ -1522,12 +1532,12 @@ mod tests {
             path: "songs/theme.mp3".into(),
             overwrite: false,
         };
-        let written = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        let written = save_audio_in(&db.user(), &cache, &target, &stored.hash).await;
         assert_eq!(saved_line(&target, written), "Wrote songs/theme.mp3.");
         let file = folder.join("songs").join("theme.mp3");
         assert_eq!(std::fs::read(&file).unwrap(), vec![7u8; 2048]);
         std::fs::write(&file, b"mine").unwrap();
-        let again = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        let again = save_audio_in(&db.user(), &cache, &target, &stored.hash).await;
         let line = saved_line(&target, again);
         assert!(
             line.starts_with("It is in the chat, but Could not write songs/theme.mp3: "),
@@ -1535,7 +1545,7 @@ mod tests {
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"mine");
         target.overwrite = true;
-        let replaced = save_audio_in(&db, &cache, &target, &stored.hash).await;
+        let replaced = save_audio_in(&db.user(), &cache, &target, &stored.hash).await;
         assert_eq!(saved_line(&target, replaced), "Wrote songs/theme.mp3.");
         assert_eq!(std::fs::read(&file).unwrap(), vec![7u8; 2048]);
 
@@ -1545,7 +1555,7 @@ mod tests {
             ..job
         };
         let owner = (Some("chat-1".to_string()), None);
-        let failed = keep_song(&db, &cache, &server, &gone, &parsed, owner)
+        let failed = keep_song(&db.user(), &cache, &server, &gone, &parsed, owner)
             .await
             .unwrap_err();
         assert!(failed.contains("refused the audio download"), "{failed}");
@@ -1645,7 +1655,7 @@ mod tests {
             &server,
             "ace-step",
             &bed(None),
-            (&db, &cache),
+            (&db.user(), &cache),
             &cancel,
             FAST,
         )
@@ -1653,7 +1663,7 @@ mod tests {
         .unwrap();
         assert_eq!(said, Some(30.0));
         assert_eq!(
-            crate::audio_cache::store::read_bytes(&db, &cache, &hash).unwrap(),
+            crate::audio_cache::store::read_bytes(&db.user(), &cache, &hash).unwrap(),
             vec![7u8; 2048]
         );
         assert_eq!(fake.posted.lock().unwrap()[0]["duration"], 240.0);
@@ -1665,9 +1675,16 @@ mod tests {
             start: 240.0,
             end: 480.0,
         }));
-        make_job_song(&server, "ace-step", &longer, (&db, &cache), &cancel, FAST)
-            .await
-            .unwrap();
+        make_job_song(
+            &server,
+            "ace-step",
+            &longer,
+            (&db.user(), &cache),
+            &cancel,
+            FAST,
+        )
+        .await
+        .unwrap();
         let form = fake.posted.lock().unwrap()[1].as_str().unwrap().to_string();
         assert!(
             form.contains("name=\"audio\"; filename=\"intro.mp3\""),
@@ -1684,9 +1701,16 @@ mod tests {
             end: 2.0,
         }));
         assert_eq!(
-            make_job_song(&server, "ace-step", &gone, (&db, &cache), &cancel, FAST)
-                .await
-                .unwrap_err(),
+            make_job_song(
+                &server,
+                "ace-step",
+                &gone,
+                (&db.user(), &cache),
+                &cancel,
+                FAST
+            )
+            .await
+            .unwrap_err(),
             "That song is no longer in the audio cache."
         );
         assert_eq!(fake.posted.lock().unwrap().len(), 2);
@@ -1715,9 +1739,10 @@ mod tests {
             ..bed(None)
         };
         let started = std::time::Instant::now();
-        let (hash, said) = make_job_song(&server, &model, &first, (&db, &cache), &cancel, POLL)
-            .await
-            .unwrap();
+        let (hash, said) =
+            make_job_song(&server, &model, &first, (&db.user(), &cache), &cancel, POLL)
+                .await
+                .unwrap();
         eprintln!("song {hash} said {said:?} in {:?}", started.elapsed());
         let (start, end, duration) =
             haruspex_core::job_media::extend_fields(said.unwrap_or(30.0), 20.0, false);
@@ -1732,10 +1757,16 @@ mod tests {
             ..first.clone()
         };
         let started = std::time::Instant::now();
-        let (extended, said) =
-            make_job_song(&server, &model, &longer, (&db, &cache), &cancel, POLL)
-                .await
-                .unwrap();
+        let (extended, said) = make_job_song(
+            &server,
+            &model,
+            &longer,
+            (&db.user(), &cache),
+            &cancel,
+            POLL,
+        )
+        .await
+        .unwrap();
         eprintln!(
             "extended {extended} said {said:?} in {:?}",
             started.elapsed()
@@ -1744,7 +1775,7 @@ mod tests {
         if !out.is_empty() {
             std::fs::create_dir_all(&out).unwrap();
             for (name, h) in [("song", &hash), ("extended", &extended)] {
-                let bytes = crate::audio_cache::store::read_bytes(&db, &cache, h).unwrap();
+                let bytes = crate::audio_cache::store::read_bytes(&db.user(), &cache, h).unwrap();
                 let to = std::path::Path::new(&out).join(format!("{name}-{}.mp3", &h[..12]));
                 std::fs::write(&to, bytes).unwrap();
                 eprintln!("kept {}", to.display());

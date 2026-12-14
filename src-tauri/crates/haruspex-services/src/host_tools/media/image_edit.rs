@@ -26,7 +26,7 @@ use super::image::{
     app_env, deliver, entries_with_keys, random_seed, runs_here, Entry, ImageArgs, Inpaint, Made,
 };
 use super::job_images::route_drawn;
-use super::{failed, prepare_save, read_picture, trimmed, HeadlessMedia};
+use super::{failed, prepare_save, read_picture, trimmed, TurnMedia};
 
 /// A model no probe has answered for counts as taking this many pictures
 /// (`UNPROBED_EDIT_PICTURES`), so a list nobody has probed still offers editing.
@@ -237,7 +237,7 @@ fn alt_of(prompt: &str) -> String {
     prompt.chars().take(60).collect()
 }
 
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let prompt = trimmed(args.get("prompt")).to_string();
     if prompt.is_empty() {
         return failed("edit_image needs a \"prompt\" saying what to change.");
@@ -280,7 +280,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         } else {
             format!("also[{}]", i - 1)
         };
-        match read_picture(reference, &what, ctx, &media.db, &image_dir) {
+        match read_picture(reference, &what, ctx, &media.user, &image_dir) {
             Ok(picture) => {
                 if i == 0 {
                     first = (picture.width, picture.height);

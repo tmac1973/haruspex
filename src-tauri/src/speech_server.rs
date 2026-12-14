@@ -3,7 +3,7 @@
 pub use haruspex_services::speech_server::*;
 use tauri::AppHandle;
 
-use crate::db::Database;
+use crate::db::UserDb;
 
 /// Speak `text` on a llama.cpp `/tts` server, in the saved voice `voice`
 /// (its name or id) when given, into the audio cache.
@@ -11,7 +11,7 @@ use crate::db::Database;
 #[allow(clippy::too_many_arguments)]
 pub async fn speech_server_synthesize(
     app: AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     base_url: String,
     api_key: Option<String>,
     model: String,

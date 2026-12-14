@@ -7,7 +7,7 @@
 use super::MAX_AUDIO_BYTES;
 use super::{commit_file, link_best_effort, normalize_mime, StoreMeta};
 use crate::blob_cache::{self, hash_bytes, is_valid_hash};
-use crate::db::{AudioRow, Database};
+use crate::db::{AudioRow, UserDb};
 use crate::http_util::{stream_to_file, DownloadError};
 use log::debug;
 use serde::Serialize;
@@ -32,7 +32,7 @@ pub struct StoredAudio {
 /// in Rust can be tested.
 #[allow(clippy::too_many_arguments)]
 pub async fn store_url_in(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     url: &str,
     api_key: &str,
@@ -204,7 +204,7 @@ fn keep_audio_part(fetched: Downloaded, boundary: &str, dir: &Path) -> Result<Do
 
 /// Commit a download to the cache: check its type, then move, insert, link.
 pub fn store_download(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     fetched: Downloaded,
     mime_hint: Option<&str>,
@@ -261,7 +261,7 @@ pub fn temp_name() -> String {
 /// speech made here: hash it, then move, insert and link it.
 #[allow(clippy::too_many_arguments)]
 pub async fn store_file(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     temp: &Path,
     mime: &'static str,
@@ -306,7 +306,7 @@ pub fn decode_title(raw: &str) -> Option<String> {
 }
 
 pub fn store_bytes(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     bytes: &[u8],
     mime: &str,
@@ -318,7 +318,7 @@ pub fn store_bytes(
 
 /// [`store_bytes`], with a title for the player and a saved file.
 pub fn store_bytes_titled(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     bytes: &[u8],
     mime: &str,
@@ -371,7 +371,7 @@ pub fn dropped_mime(path: &Path) -> Option<&'static str> {
 }
 
 pub fn store_dropped(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     path: &Path,
     conversation_id: Option<&str>,
@@ -398,7 +398,7 @@ pub fn store_dropped(
 /// The audio a chat's or Code session's messages show by hash, linked to it
 /// so the sweep keeps it. Unknown and malformed hashes are skipped.
 pub async fn audio_rehydrate(
-    db: &Database,
+    db: &UserDb,
     hashes: Vec<String>,
     conversation_id: Option<String>,
     code_session_id: Option<String>,
@@ -412,7 +412,7 @@ pub async fn audio_rehydrate(
 }
 
 pub fn rehydrate(
-    db: &Database,
+    db: &UserDb,
     hashes: &[String],
     conversation_id: Option<&str>,
     code_session_id: Option<&str>,
@@ -427,7 +427,7 @@ pub fn rehydrate(
     Ok(rows)
 }
 
-pub fn read_bytes(db: &Database, dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
+pub fn read_bytes(db: &UserDb, dir: &Path, hash: &str) -> Result<Vec<u8>, String> {
     let path = cached_path(db, dir, hash)?;
     let len = std::fs::metadata(&path)
         .map_err(|_| "Audio not found".to_string())?
@@ -438,7 +438,7 @@ pub fn read_bytes(db: &Database, dir: &Path, hash: &str) -> Result<Vec<u8>, Stri
     std::fs::read(&path).map_err(|e| format!("Could not read the audio: {e}"))
 }
 
-pub fn save_in_folder(db: &Database, dir: &Path, hash: &str, to: &Path) -> Result<(), String> {
+pub fn save_in_folder(db: &UserDb, dir: &Path, hash: &str, to: &Path) -> Result<(), String> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("Could not make {}: {e}", parent.display()))?;
@@ -446,17 +446,17 @@ pub fn save_in_folder(db: &Database, dir: &Path, hash: &str, to: &Path) -> Resul
     blob_cache::save_as(&cached_path(db, dir, hash)?, to, "file")
 }
 
-pub fn save_as(db: &Database, dir: &Path, hash: &str, to: &Path) -> Result<(), String> {
+pub fn save_as(db: &UserDb, dir: &Path, hash: &str, to: &Path) -> Result<(), String> {
     blob_cache::save_as(&cached_path(db, dir, hash)?, to, "song")
 }
 
-pub fn cached_path(db: &Database, dir: &Path, hash: &str) -> Result<PathBuf, String> {
+pub fn cached_path(db: &UserDb, dir: &Path, hash: &str) -> Result<PathBuf, String> {
     blob_cache::find(dir, hash, |h| Ok(db.audio_by_hash(h)?.is_some()))?
         .ok_or_else(|| "Audio not found".to_string())
 }
 
 /// Bytes the cache holds, linked or not.
-pub async fn audio_cache_size(db: &Database) -> Result<i64, String> {
+pub async fn audio_cache_size(db: &UserDb) -> Result<i64, String> {
     db.audio_total_bytes()
 }
 
@@ -535,9 +535,9 @@ mod tests {
         format!("http://{addr}")
     }
 
-    fn setup(name: &str) -> (Database, crate::test_util::TestDir) {
-        let db = Database::open_in_memory();
-        db.user().create_conversation("chat-1", "Chat").unwrap();
+    fn setup(name: &str) -> (UserDb, crate::test_util::TestDir) {
+        let db = UserDb::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 

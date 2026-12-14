@@ -14,6 +14,7 @@
 //!
 //! The same rules as `createWriteGuard` in `src/lib/code/folders.ts`.
 
+use crate::db::UserDb;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -44,14 +45,37 @@ pub trait CodeWriteHost: Send + Sync {
     async fn release_folder(&self, session_id: &str);
 
     /// Save `paths` as they are, before the turn that opened at message
-    /// `turn_at` changes them. Never fails: a checkpoint must not stop a write.
-    async fn save_before(&self, session_id: &str, turn_at: i64, folder: &Path, paths: &[String]);
+    /// `turn_at` changes them, in `user`'s tables (the session's owner).
+    /// Never fails: a checkpoint must not stop a write.
+    async fn save_before(
+        &self,
+        user: &UserDb,
+        session_id: &str,
+        turn_at: i64,
+        folder: &Path,
+        paths: &[String],
+    );
 
     /// Note what `paths` hold after a write.
-    async fn note_after(&self, session_id: &str, turn_at: i64, folder: &Path, paths: &[String]);
+    async fn note_after(
+        &self,
+        user: &UserDb,
+        session_id: &str,
+        turn_at: i64,
+        folder: &Path,
+        paths: &[String],
+    );
 
-    /// Tell the folder's other sessions that `session_id`'s turn changed `files`.
-    async fn record_changed(&self, folder: &Path, session_id: &str, title: &str, files: &[String]);
+    /// Tell `user`'s other sessions in the folder that `session_id`'s turn
+    /// changed `files`.
+    async fn record_changed(
+        &self,
+        user: &UserDb,
+        folder: &Path,
+        session_id: &str,
+        title: &str,
+        files: &[String],
+    );
 }
 
 /// Leases kept in memory, and nothing saved: what a core with no host has.
@@ -91,9 +115,9 @@ impl CodeWriteHost for LocalCodeWriteHost {
         self.leases.lock_or_recover().remove(session_id);
     }
 
-    async fn save_before(&self, _: &str, _: i64, _: &Path, _: &[String]) {}
-    async fn note_after(&self, _: &str, _: i64, _: &Path, _: &[String]) {}
-    async fn record_changed(&self, _: &Path, _: &str, _: &str, _: &[String]) {}
+    async fn save_before(&self, _: &UserDb, _: &str, _: i64, _: &Path, _: &[String]) {}
+    async fn note_after(&self, _: &UserDb, _: &str, _: i64, _: &Path, _: &[String]) {}
+    async fn record_changed(&self, _: &UserDb, _: &Path, _: &str, _: &str, _: &[String]) {}
 }
 
 /// What a write is told while another session has the folder.
@@ -212,6 +236,7 @@ pub struct TurnWriteGuard {
     title: String,
     owner: String,
     folder: PathBuf,
+    user: Option<UserDb>,
     /// The message the turn opened at: its files are saved under it. `None`
     /// keeps no checkpoints (a turn nothing can rewind to).
     turn_at: Option<i64>,
@@ -235,6 +260,9 @@ pub struct TurnWriteGuardOptions {
     pub owner: String,
     pub folder: PathBuf,
     pub turn_at: Option<i64>,
+    /// The session owner's tables, where checkpoints and notices go. None
+    /// keeps only the lease: nothing is saved.
+    pub user: Option<UserDb>,
 }
 
 impl TurnWriteGuard {
@@ -245,6 +273,7 @@ impl TurnWriteGuard {
             title: options.title,
             owner: options.owner,
             folder: options.folder,
+            user: options.user,
             turn_at: options.turn_at,
             state: Mutex::new(GuardState::default()),
         }
@@ -282,9 +311,9 @@ impl TurnWriteGuard {
     /// Returns what each held, for [`Self::after_write`].
     pub async fn before_write(&self, paths: &[String]) -> Result<Vec<Option<String>>, String> {
         self.acquire().await?;
-        if let Some(turn_at) = self.turn_at {
+        if let (Some(turn_at), Some(user)) = (self.turn_at, &self.user) {
             self.host
-                .save_before(&self.session_id, turn_at, &self.folder, paths)
+                .save_before(user, &self.session_id, turn_at, &self.folder, paths)
                 .await;
         }
         Ok(paths.iter().map(|path| self.text_of(path)).collect())
@@ -292,9 +321,9 @@ impl TurnWriteGuard {
 
     /// After the tool ran: note what the files hold now.
     pub async fn after_write(&self, paths: &[String], before: Vec<Option<String>>) {
-        if let Some(turn_at) = self.turn_at {
+        if let (Some(turn_at), Some(user)) = (self.turn_at, &self.user) {
             self.host
-                .note_after(&self.session_id, turn_at, &self.folder, paths)
+                .note_after(user, &self.session_id, turn_at, &self.folder, paths)
                 .await;
         }
         let mut state = self.state.lock_or_recover();
@@ -328,9 +357,9 @@ impl TurnWriteGuard {
             let changed: Vec<String> = std::mem::take(&mut state.changed).into_iter().collect();
             (std::mem::take(&mut state.held), changed)
         };
-        if !changed.is_empty() {
+        if let (false, Some(user)) = (changed.is_empty(), &self.user) {
             self.host
-                .record_changed(&self.folder, &self.session_id, &self.title, &changed)
+                .record_changed(user, &self.folder, &self.session_id, &self.title, &changed)
                 .await;
         }
         if held {
@@ -353,6 +382,7 @@ mod tests {
                 owner: "test".into(),
                 folder: folder.to_path_buf(),
                 turn_at: Some(0),
+                user: None,
             },
         )
     }

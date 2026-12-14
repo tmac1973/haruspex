@@ -227,7 +227,7 @@ pub enum FormShape {
 
 /// The files to send, read from the audio cache where they are named by hash.
 pub fn resolve_uploads(
-    db: &crate::db::Database,
+    db: &crate::db::UserDb,
     audio_dir: &std::path::Path,
     image_dir: &std::path::Path,
     files: Vec<UploadFile>,

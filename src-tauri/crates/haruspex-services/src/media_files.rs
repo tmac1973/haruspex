@@ -2,7 +2,6 @@
 //! or converting sound files into the audio cache.
 
 use crate::audio_cache::store::{dropped_mime, store_dropped, store_file, temp_name, StoredAudio};
-use crate::db::Database;
 use crate::fs_tools::path::{
     refuse_if_exists, resolve_in_workdir, workdir_path_for_write, write_bytes_to_workdir,
 };
@@ -12,7 +11,7 @@ use std::time::Duration;
 
 /// [`fs_save_cached_image`], with the cache it reads passed in.
 pub async fn save_cached_image_in(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &std::path::Path,
     hash: &str,
     workdir: &str,
@@ -29,7 +28,7 @@ pub async fn save_cached_image_in(
 
 /// [`fs_save_cached_audio`], with the cache it reads passed in.
 pub async fn save_cached_audio_in(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &std::path::Path,
     hash: &str,
     workdir: &str,
@@ -117,7 +116,7 @@ async fn run_ffmpeg(
 
 /// [`audio_cache_import`] with the cache passed in, for a caller in Rust.
 pub async fn import_audio_in(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     working_dir: &str,
     path: &str,

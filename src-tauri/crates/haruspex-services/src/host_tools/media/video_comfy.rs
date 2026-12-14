@@ -670,7 +670,7 @@ async fn upload(
 ) -> Result<String, VideoError> {
     let env = run.env;
     let parts = crate::comfy::resolve_uploads(
-        &env.db,
+        &env.user,
         &env.audio_dir,
         &env.image_dir,
         vec![UploadFile {
@@ -846,7 +846,7 @@ async fn keep(
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
         stored = crate::audio_cache::store::store_url_in(
-            &env.db,
+            &env.user,
             &env.audio_dir,
             &url,
             &server.api_key,
@@ -860,7 +860,7 @@ async fn keep(
     let mut stored = stored;
     if stored.mime == AVI {
         stored = crate::video::ops::cache_webm_in(
-            &env.db,
+            &env.user,
             &env.audio_dir,
             &stored.hash,
             title,
@@ -1488,7 +1488,8 @@ mod tests {
         assert_eq!((made.seed, made.mime.as_str()), (7, "video/webm"));
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db.user(), &c.env.audio_dir, &made.hash)
+                .unwrap();
         assert_eq!(bytes, b"WEBM clip");
 
         let handle = handle.unwrap();
@@ -1520,7 +1521,7 @@ mod tests {
         let base = server(seen.clone()).await;
         let c = caches();
         let picture = crate::image_cache::store_generated(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.image_dir,
             &png(),
             "image/png".into(),
@@ -1570,7 +1571,7 @@ mod tests {
         let base = server(seen.clone()).await;
         let c = caches();
         let picture = crate::image_cache::store_generated(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.image_dir,
             &png(),
             "image/png".into(),
@@ -1580,7 +1581,7 @@ mod tests {
         )
         .unwrap();
         let speech = crate::audio_cache::store::store_bytes(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.audio_dir,
             b"RIFF fake speech",
             "audio/wav",

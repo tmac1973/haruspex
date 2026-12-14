@@ -120,7 +120,7 @@ pub fn read_song(
     raw: &str,
     what: &str,
     ctx: &ToolExecContext,
-    db: &Database,
+    db: &crate::db::UserDb,
     audio_dir: &Path,
 ) -> Result<(String, Vec<u8>, PathBuf), String> {
     let reference = raw.trim();
@@ -195,7 +195,7 @@ pub async fn resolve_song(
     db: &Database,
     audio_dir: &Path,
 ) -> Result<Song, String> {
-    let (name, bytes, file) = read_song(raw, what, ctx, db, audio_dir)?;
+    let (name, bytes, file) = read_song(raw, what, ctx, &super::user_of(ctx)?, audio_dir)?;
     let measured = super::job_media::measured_file(db, &file, &bytes).await;
     let seconds = checked_seconds(measured, what)?;
     Ok(Song {
@@ -255,12 +255,20 @@ mod tests {
         let db = Database::open_in_memory();
         let cache = crate::test_util::temp_dir("music_source_attached");
         let store = |bytes: &[u8]| {
-            crate::audio_cache::store::store_bytes(&db, &cache, bytes, "audio/wav", None, None)
-                .unwrap()
-                .hash
+            crate::audio_cache::store::store_bytes(
+                &db.user(),
+                &cache,
+                bytes,
+                "audio/wav",
+                None,
+                None,
+            )
+            .unwrap()
+            .hash
         };
         let (one, two) = (store(&wav(3)), store(&wav(5)));
-        let c = ctx(None, vec![one.clone(), two]);
+        let mut c = ctx(None, vec![one.clone(), two]);
+        c.user_db = Some(db.user());
         let song = resolve_song("attached", "style_reference", &c, &db, &cache)
             .await
             .unwrap();
@@ -280,7 +288,7 @@ mod tests {
         );
 
         let wrong = |raw: &str, c: &ToolExecContext| {
-            read_song(raw, "style_reference", c, &db, &cache).unwrap_err()
+            read_song(raw, "style_reference", c, &db.user(), &cache).unwrap_err()
         };
         assert_eq!(
             wrong("attached:3", &c),
@@ -310,14 +318,16 @@ mod tests {
         std::fs::create_dir(dir.path().join("songs")).unwrap();
         std::fs::write(dir.path().join("songs/Mine.WAV"), wav(4)).unwrap();
         std::fs::write(dir.path().join("long.wav"), wav(601)).unwrap();
-        let c = ctx(Some(dir.path()), Vec::new());
+        let mut c = ctx(Some(dir.path()), Vec::new());
+        c.user_db = Some(db.user());
         let song = resolve_song("songs/Mine.WAV", "source", &c, &db, &cache)
             .await
             .unwrap();
         assert_eq!((song.name.as_str(), song.seconds), ("Mine.WAV", 4.0));
 
-        let wrong = |raw: &'static str, c: ToolExecContext| {
+        let wrong = |raw: &'static str, mut c: ToolExecContext| {
             let (db, cache) = (&db, &cache);
+            c.user_db = Some(db.user());
             async move {
                 resolve_song(raw, "source", &c, db, cache)
                     .await

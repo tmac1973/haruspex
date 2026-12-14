@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_video::{
     need_of, VideoCaps, VideoError, VideoErrorKind, VideoJobHandle, VideoModel, VideoRequest,
@@ -38,21 +38,29 @@ use super::MediaHost;
 pub struct AppJobVideo {
     host: MediaHost,
     db: Database,
+    /// Whose tables what a job makes is kept in: the instance's own user
+    /// until jobs belong to users (#1782).
+    user: UserDb,
 }
 
 impl AppJobVideo {
-    pub fn new(host: MediaHost, db: Database) -> Self {
-        Self { host, db }
+    pub fn new(host: MediaHost, db: Database, user: UserDb) -> Self {
+        Self { host, db, user }
     }
 
     fn env(&self) -> Result<Env, VideoError> {
-        app_env(&self.host, &self.db).map_err(|e| VideoError::new(VideoErrorKind::Unconfigured, e))
+        app_env(&self.host, &self.db, &self.user)
+            .map_err(|e| VideoError::new(VideoErrorKind::Unconfigured, e))
     }
 }
 
 /// The host the core is given.
-pub fn host(host: MediaHost, db: Database) -> Arc<dyn haruspex_core::job_video::JobVideoHost> {
-    Arc::new(AppJobVideo::new(host, db))
+pub fn host(
+    host: MediaHost,
+    db: Database,
+    user: UserDb,
+) -> Arc<dyn haruspex_core::job_video::JobVideoHost> {
+    Arc::new(AppJobVideo::new(host, db, user))
 }
 
 /// The video models that are on, as a job sees them.

@@ -72,7 +72,7 @@ fn read_image(row: &rusqlite::Row<'_>) -> rusqlite::Result<ImageRow> {
     })
 }
 
-impl Database {
+impl UserDb {
     /// Look one image up by the URL it was fetched from.
     ///
     /// This is the whole of the rehydration path: a row proves the URL passed

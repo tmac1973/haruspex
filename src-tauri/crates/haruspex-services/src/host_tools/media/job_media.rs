@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_media::{
     JobMediaHost, JobSoundHost, MusicPlace, SongRequest, Sound, MEDIA_COMMANDS,
@@ -74,6 +74,9 @@ pub fn music_place(db: &Database) -> MusicPlace {
 pub struct AppJobSound {
     host: MediaHost,
     db: Database,
+    /// Whose tables what a job makes is kept in: the instance's own user
+    /// until jobs belong to users (#1782).
+    user: UserDb,
 }
 
 impl AppJobSound {
@@ -105,8 +108,12 @@ impl AppJobSound {
 
 /// How long a cached song is: a WAV's header, else ffprobe; `None` when
 /// neither can tell (`measuredSong`).
-async fn measured(db: &Database, dir: &std::path::Path, hash: &str) -> Option<f64> {
-    let path = crate::audio_cache::store::cached_path(db, dir, hash).ok()?;
+async fn measured(
+    (db, user): (&Database, &UserDb),
+    dir: &std::path::Path,
+    hash: &str,
+) -> Option<f64> {
+    let path = crate::audio_cache::store::cached_path(user, dir, hash).ok()?;
     let bytes = std::fs::read(&path).ok()?;
     measured_file(db, &path, &bytes).await
 }
@@ -158,13 +165,13 @@ impl JobSoundHost for AppJobSound {
         let dir = self.host.audio_dir()?;
         let (hash, said) = if self.on_ace() {
             let ace = AceServer::from_settings(&self.db);
-            super::music_ace::make_job_song(&ace, request, (&self.db, &dir), cancel, POLL).await?
+            super::music_ace::make_job_song(&ace, request, (&self.user, &dir), cancel, POLL).await?
         } else {
             let (server, chosen) = self.server().await;
-            make_job_song(&server, &chosen, request, (&self.db, &dir), cancel, POLL).await?
+            make_job_song(&server, &chosen, request, (&self.user, &dir), cancel, POLL).await?
         };
         // The server says the length it planned; the file says the truth.
-        let secs = measured(&self.db, &dir, &hash)
+        let secs = measured((&self.db, &self.user), &dir, &hash)
             .await
             .or(said)
             .unwrap_or(request.duration_sec);
@@ -190,7 +197,7 @@ impl JobSoundHost for AppJobSound {
         let engine = engine_of(&self.db);
         let spoken = speak_for(
             &self.host,
-            &self.db,
+            (&self.db, &self.user),
             &args,
             engine,
             (None, None),
@@ -207,6 +214,9 @@ impl JobSoundHost for AppJobSound {
 pub struct AppJobMedia {
     host: MediaHost,
     db: Database,
+    /// Whose tables what a job makes is kept in: the instance's own user
+    /// until jobs belong to users (#1782).
+    user: UserDb,
 }
 
 fn arg<T: DeserializeOwned>(name: &str, args: &Value) -> Result<T, String> {
@@ -420,7 +430,7 @@ impl AppJobMedia {
             }
             Call::Still(a) => answer(
                 video::still_extract(a.working_dir, a.episode, a.request, a.settings, |hash| {
-                    video::cached_clip(&self.db, self.host.audio_dir(), hash)
+                    video::cached_clip(&self.user, self.host.audio_dir(), hash)
                 })
                 .await?,
             ),
@@ -444,13 +454,13 @@ impl AppJobMedia {
                     std::path::Path::new(&a.workdir),
                     &a.rel_path,
                 )?;
-                crate::audio_cache::store::save_in_folder(&self.db, &dir, &a.hash, &to)?;
+                crate::audio_cache::store::save_in_folder(&self.user, &dir, &a.hash, &to)?;
                 Ok(Value::Null)
             }
             Call::ImportAudio(a) => {
                 let dir = self.host.audio_dir()?;
                 let stored = crate::media_files::import_audio_in(
-                    &self.db,
+                    &self.user,
                     &dir,
                     &a.working_dir,
                     &a.path,
@@ -505,13 +515,18 @@ impl JobMediaHost for AppJobMedia {
 }
 
 /// The hosts as the core takes them.
-pub fn hosts(host: MediaHost, db: Database) -> (Arc<dyn JobSoundHost>, Arc<dyn JobMediaHost>) {
+pub fn hosts(
+    host: MediaHost,
+    db: Database,
+    user: UserDb,
+) -> (Arc<dyn JobSoundHost>, Arc<dyn JobMediaHost>) {
     (
         Arc::new(AppJobSound {
             host: host.clone(),
             db: db.clone(),
+            user: user.clone(),
         }),
-        Arc::new(AppJobMedia { host, db }),
+        Arc::new(AppJobMedia { host, db, user }),
     )
 }
 

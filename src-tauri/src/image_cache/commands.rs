@@ -7,7 +7,7 @@ use super::{
     cache_dir, evict_to_cap, hash_bytes, row_for, store_generated, sweep_orphans, write_bytes,
     ImageRequest,
 };
-use crate::db::{Database, ImageRow};
+use crate::db::{ImageRow, UserDb};
 use crate::proxy::ProxyConfig;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use log::debug;
@@ -27,7 +27,7 @@ use log::debug;
 #[tauri::command]
 pub async fn image_resolve(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     conversation_id: String,
     requests: Vec<ImageRequest>,
     proxy: Option<ProxyConfig>,
@@ -122,7 +122,7 @@ pub async fn image_resolve(
 /// `image_resolve` because the cascade that unlinks them runs on the delete
 /// path, which knows nothing about the cache directory.
 #[tauri::command]
-pub async fn image_sweep(app: AppHandle, db: State<'_, Database>) -> Result<(), String> {
+pub async fn image_sweep(app: AppHandle, db: State<'_, UserDb>) -> Result<(), String> {
     let dir = cache_dir(&app)?;
     sweep_orphans(&db, &dir)
 }
@@ -152,7 +152,7 @@ pub async fn image_sweep(app: AppHandle, db: State<'_, Database>) -> Result<(), 
 #[tauri::command]
 pub async fn image_store_bytes(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     bytes: Vec<u8>,
     mime: String,
     width: u32,
@@ -181,7 +181,7 @@ pub async fn image_store_bytes(
 #[tauri::command]
 pub async fn image_mask_prepare(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     source: MaskSource,
     area: Option<haruspex_core::image_ops::mask::MaskArea>,
     extend: Option<haruspex_core::image_ops::mask::MaskExtend>,
@@ -231,7 +231,7 @@ pub async fn image_mask_prepare(
 #[tauri::command]
 pub async fn image_mask_change(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<f32, String> {
     let tauri::ipc::InvokeBody::Raw(edited) = request.body() else {
@@ -264,7 +264,7 @@ pub async fn image_mask_change(
 #[tauri::command]
 pub async fn image_mask_finish(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<tauri::ipc::Response, String> {
     let tauri::ipc::InvokeBody::Raw(edited) = request.body() else {
@@ -300,7 +300,7 @@ pub async fn image_mask_finish(
 #[tauri::command]
 pub async fn image_store_upscaled(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<StoredUpscale, String> {
     let tauri::ipc::InvokeBody::Raw(upscaled) = request.body() else {
@@ -346,7 +346,7 @@ pub async fn image_store_upscaled(
 /// it however the earlier link went. Unknown hashes are skipped.
 #[tauri::command]
 pub async fn image_rehydrate_local(
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     conversation_id: String,
     hashes: Vec<String>,
 ) -> Result<Vec<ImageRow>, String> {
@@ -359,7 +359,7 @@ pub async fn image_rehydrate_local(
 #[tauri::command]
 pub async fn image_read_bytes(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
     read_cached(&db, &cache_dir(&app)?, &hash).map(tauri::ipc::Response::new)
@@ -371,7 +371,7 @@ pub async fn image_read_bytes(
 #[tauri::command]
 pub async fn image_read_rgb(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
     let bytes = read_cached(&db, &cache_dir(&app)?, &hash)?;
@@ -388,7 +388,7 @@ pub async fn image_read_rgb(
 #[tauri::command]
 pub async fn image_save_as(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
     path: String,
 ) -> Result<(), String> {

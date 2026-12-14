@@ -65,7 +65,7 @@ fn strings(
         .map_err(|e| format!("Failed to read audio row: {}", e))
 }
 
-impl Database {
+impl UserDb {
     /// Insert an audio row. `OR IGNORE`: the same bytes again keep the first
     /// row, and the caller touches it instead.
     pub fn insert_audio(&self, audio: &AudioRow) -> Result<(), String> {

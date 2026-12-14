@@ -306,7 +306,7 @@ pub async fn video_frames(
 #[allow(clippy::too_many_arguments)]
 pub async fn video_mux_audio(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
+    db: tauri::State<'_, haruspex_core::db::UserDb>,
     video_hash: String,
     audio_hash: String,
     title: Option<String>,
@@ -334,7 +334,7 @@ pub async fn video_mux_audio(
 #[allow(clippy::too_many_arguments)]
 pub async fn video_cache_webm(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
+    db: tauri::State<'_, haruspex_core::db::UserDb>,
     hash: String,
     title: Option<String>,
     conversation_id: Option<String>,
@@ -369,7 +369,7 @@ pub async fn video_still_extract(
 #[allow(clippy::too_many_arguments)]
 pub async fn video_upscale_input(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
+    db: tauri::State<'_, haruspex_core::db::UserDb>,
     working_dir: Option<String>,
     path: Option<String>,
     hash: Option<String>,
@@ -455,7 +455,7 @@ pub fn video_thumbnail_from_image(
 fn cached_clip(app: &tauri::AppHandle, hash: &str) -> Result<std::path::PathBuf, String> {
     use tauri::Manager;
     haruspex_services::video::ops::cached_clip(
-        &app.state::<crate::db::Database>(),
+        &app.state::<crate::db::UserDb>(),
         crate::audio_cache::cache_dir(app),
         hash,
     )

@@ -38,10 +38,10 @@ use super::video_toolchest;
 use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_cached_audio, setting, text_setting,
-    trimmed, HeadlessMedia, SaveTarget,
+    trimmed, SaveTarget, TurnMedia,
 };
 use crate::video::binaries::BinaryOverrides;
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 
 pub const SECTION: &str = "Settings → Video generation";
 const NEEDS_WINDOW: &str = "it needs the Haruspex window open on this computer";
@@ -198,7 +198,10 @@ pub async fn entries_on(db: &Database) -> Vec<Entry> {
 pub struct Env {
     /// How often a job is asked how it is doing.
     pub poll: Duration,
+    /// Settings.
     pub db: Database,
+    /// The caches' rows: the tables of the user the clip is made for.
+    pub user: UserDb,
     /// The audio cache, which keeps clips and speech.
     pub audio_dir: PathBuf,
     /// The image cache, which keeps the pictures a clip starts or ends on.
@@ -212,7 +215,7 @@ pub struct Env {
 }
 
 /// The app's caches and Settings → Video editing's tools.
-pub fn app_env(host: &MediaHost, db: &Database) -> Result<Env, String> {
+pub fn app_env(host: &MediaHost, db: &Database, user: &UserDb) -> Result<Env, String> {
     let overrides = serde_json::json!({
         "ffmpeg": text_setting(db, "videoFfmpegPath"),
         "ffprobe": text_setting(db, "videoFfprobePath"),
@@ -223,6 +226,7 @@ pub fn app_env(host: &MediaHost, db: &Database) -> Result<Env, String> {
     Ok(Env {
         poll: POLL,
         db: db.clone(),
+        user: user.clone(),
         audio_dir: host.audio_dir()?,
         image_dir: host.image_dir()?,
         overrides: serde_json::from_value(overrides).unwrap_or_default(),
@@ -270,7 +274,7 @@ pub struct Shape {
 /// lengths and sizes. `(width, height, frames, fps)` when it can't be probed.
 pub async fn what_was_made(env: &Env, hash: &str, fallback: (u32, u32, u32, f64)) -> Shape {
     let (width, height, frames, fps) = fallback;
-    let info = crate::video::ops::probe_cached_in(&env.db, &env.audio_dir, hash, &env.overrides)
+    let info = crate::video::ops::probe_cached_in(&env.user, &env.audio_dir, hash, &env.overrides)
         .await
         .map_err(|e| log::warn!("could not probe a generated clip: {e}"))
         .ok();
@@ -885,13 +889,13 @@ fn keep_picture(
         width,
         height,
         format,
-    } = super::read_picture(reference, what, ctx, &env.db, &env.image_dir)?;
+    } = super::read_picture(reference, what, ctx, &env.user, &env.image_dir)?;
     let hash = match cached {
         Some(hash) => hash,
         None => {
             let mime = format.map_or("image/png", |f| f.to_mime_type()).to_string();
             let hash = crate::image_cache::store_generated(
-                &env.db,
+                &env.user,
                 &env.image_dir,
                 &bytes,
                 mime,
@@ -901,7 +905,7 @@ fn keep_picture(
             )
             .map_err(|_| format!("{what} could not be kept."))?;
             if let Some(id) = &owner.code_session_id {
-                let _ = env.db.link_code_session_image(id, &hash);
+                let _ = env.user.link_code_session_image(id, &hash);
             }
             hash
         }
@@ -981,7 +985,7 @@ async fn kept_speech(
                     );
                 };
                 let stored = crate::media_files::import_audio_in(
-                    &env.db,
+                    &env.user,
                     &env.audio_dir,
                     &workdir.to_string_lossy(),
                     value,
@@ -1003,7 +1007,7 @@ async fn kept_speech(
             }
         };
         let info =
-            crate::video::ops::probe_cached_in(&env.db, &env.audio_dir, &hash, &env.overrides)
+            crate::video::ops::probe_cached_in(&env.user, &env.audio_dir, &hash, &env.overrides)
                 .await
                 .map_err(|e| format!("Could not read the speech: {e}"))?;
         if info.audio.is_empty() {
@@ -1025,7 +1029,7 @@ pub async fn with_speech(
     owner: &Owner,
 ) -> (VideoResult, Option<String>) {
     let muxed = crate::video::ops::mux_audio_in(
-        &env.db,
+        &env.user,
         &env.audio_dir,
         &made.hash,
         audio,
@@ -1066,12 +1070,12 @@ fn title_of(prompt: &str) -> String {
 }
 
 /// `generate_video`.
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let parsed = match parse_args(args, ctx.profile) {
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
-    let env = match app_env(&media.host, &media.db) {
+    let env = match app_env(&media.host, &media.db, &media.user) {
         Ok(env) => env,
         Err(e) => return failed(format!("Could not make it: {e}")),
     };
@@ -1091,7 +1095,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 
 /// The rest of `generate_video`, once a model is chosen.
 async fn make(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     parsed: &VideoArgs,
     routed: Routed,
     on: &[Entry],
@@ -1265,7 +1269,7 @@ impl Clip {
     /// it and save it (`runVideoJob`).
     async fn make(
         &self,
-        media: &HeadlessMedia,
+        media: &TurnMedia,
         on: &[Entry],
         routed: Routed,
         run: Run<'_>,

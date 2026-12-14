@@ -12,11 +12,11 @@ use super::{
 };
 use crate::code::checkout::github_repo;
 use crate::code::git::{self, Place};
-use crate::db::{CodeSessionPr, CodeSessionPrPatch, Database};
+use crate::db::{CodeSessionPr, CodeSessionPrPatch, UserDb};
 use serde::{Deserialize, Serialize};
 
 /// Where a session's git runs, and its folder there.
-pub fn session_place(db: &Database, session_id: &str) -> Result<(Place, String), String> {
+pub fn session_place(db: &UserDb, session_id: &str) -> Result<(Place, String), String> {
     let row = db.load_code_session(session_id)?;
     Ok((Place::new(row.wsl_distro), row.root))
 }
@@ -40,7 +40,7 @@ pub async fn origin_repo(place: &Place, root: &str) -> Option<String> {
 /// Read `pr` and bind it to the session, replacing any PR bound before.
 /// Refuses a PR that isn't open.
 async fn bind(
-    db: &Database,
+    db: &UserDb,
     api: &dyn PrApi,
     session_id: &str,
     pr: PrRef,
@@ -72,7 +72,7 @@ async fn bind(
 /// **Link PR…**: bind the PR at `url`, which must be in the session's own
 /// repository (`origin`).
 pub async fn link(
-    db: &Database,
+    db: &UserDb,
     api: &dyn PrApi,
     session_id: &str,
     url: &str,
@@ -92,7 +92,7 @@ pub async fn link(
 /// open PR for `branch` is bound, if there is one. Nothing on the default
 /// branch, or in a folder whose `origin` isn't on github.com.
 pub async fn find(
-    db: &Database,
+    db: &UserDb,
     api: &dyn PrApi,
     session_id: &str,
     branch: &str,
@@ -125,7 +125,7 @@ pub async fn find(
 /// the MCP server has no tool for it. Saves the switch and what GitHub now
 /// says, and returns the row.
 pub async fn set_auto_merge(
-    db: &Database,
+    db: &UserDb,
     api: &dyn PrApi,
     session_id: &str,
     enabled: bool,
@@ -181,7 +181,7 @@ pub const MAX_LOGS: usize = 3;
 /// already red gets fixed. Returns the row, and whether there are events for
 /// the session to take now.
 pub fn set_auto_fix(
-    db: &Database,
+    db: &UserDb,
     session_id: &str,
     enabled: bool,
 ) -> PrResult<(CodeSessionPr, bool)> {
@@ -222,7 +222,7 @@ pub fn set_auto_fix(
 /// the write re-reads the row, so events the watcher held meanwhile are
 /// included. Returns the result and, when the row changed, the saved row.
 pub async fn take_pending(
-    db: &Database,
+    db: &UserDb,
     api: &dyn PrApi,
     session_id: &str,
     max_tries: u32,
@@ -453,8 +453,8 @@ mod tests {
     const REPO: &str = "tmac1973/haruspex";
     const URL: &str = "https://github.com/tmac1973/haruspex/pull/7";
 
-    fn db_with_session() -> (Database, String) {
-        let db = Database::open_in_memory();
+    fn db_with_session() -> (UserDb, String) {
+        let db = UserDb::open_in_memory();
         let dir = std::env::temp_dir();
         let row = db
             .create_code_session(dir.to_str().unwrap(), None, None)
@@ -676,7 +676,7 @@ mod tests {
 
     // ── Auto-merge ──────────────────────────────────────────────────────
 
-    async fn bound(db: &Database, id: &str, via: PrVia) {
+    async fn bound(db: &UserDb, id: &str, via: PrVia) {
         link(db, &FakeApi::open(), id, URL, None, origin())
             .await
             .unwrap();
@@ -795,7 +795,7 @@ mod tests {
         }
     }
 
-    async fn linked(api: &FakeApi) -> (Database, String) {
+    async fn linked(api: &FakeApi) -> (UserDb, String) {
         let (db, id) = db_with_session();
         link(&db, api, &id, URL, None, origin()).await.unwrap();
         (db, id)

@@ -4,12 +4,12 @@ use super::autofix::TakeResult;
 use super::watch::{AppSink, PrSink, PrWatcher};
 use super::*;
 use crate::code_tools::git;
-use crate::db::{CodeSessionPr, Database};
+use crate::db::{CodeSessionPr, UserDb};
 
 /// The session's bound PR, if any.
 #[tauri::command]
 pub async fn code_pr_get(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     session_id: String,
 ) -> Result<Option<CodeSessionPr>, String> {
     db.code_session_pr(&session_id)
@@ -19,7 +19,7 @@ pub async fn code_pr_get(
 /// server to fall back on when gh can't be used.
 #[tauri::command]
 pub async fn code_pr_link(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     session_id: String,
     url: String,
@@ -35,7 +35,7 @@ pub async fn code_pr_link(
 /// `branch`.
 #[tauri::command]
 pub async fn code_pr_find(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     session_id: String,
     branch: String,
@@ -70,7 +70,7 @@ pub async fn code_pr_find(
 /// The badge's Auto-merge switch.
 #[tauri::command]
 pub async fn code_pr_set_auto_merge(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     watcher: tauri::State<'_, std::sync::Arc<PrWatcher>>,
     session_id: String,
@@ -90,7 +90,7 @@ pub async fn code_pr_set_auto_merge(
 #[tauri::command]
 pub async fn code_pr_set_auto_fix(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     session_id: String,
     enabled: bool,
 ) -> Result<CodeSessionPr, String> {
@@ -109,7 +109,7 @@ pub async fn code_pr_set_auto_fix(
 #[tauri::command]
 pub async fn code_pr_take_pending(
     app: tauri::AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     session_id: String,
     max_tries: u32,
@@ -132,7 +132,7 @@ pub async fn code_pr_take_pending(
 /// The failed logs of a session's PR's checks, for the Auto-fix message.
 #[tauri::command]
 pub async fn code_pr_failed_logs(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     factory: tauri::State<'_, PrApiFactory>,
     session_id: String,
     checks: Vec<PrCheck>,
@@ -148,7 +148,7 @@ pub async fn code_pr_failed_logs(
 /// Stop watching the session's PR and forget it.
 #[tauri::command]
 pub async fn code_pr_unlink(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     session_id: String,
 ) -> Result<(), String> {
     db.delete_code_session_pr(&session_id)

@@ -674,7 +674,7 @@ async fn finish(
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
         stored = crate::audio_cache::store::store_url_in(
-            &env.db,
+            &env.user,
             &env.audio_dir,
             &url,
             &server.api_key,
@@ -688,7 +688,7 @@ async fn finish(
     let mut stored = stored;
     if stored.mime == AVI {
         stored = crate::video::ops::cache_webm_in(
-            &env.db,
+            &env.user,
             &env.audio_dir,
             &stored.hash,
             title,
@@ -758,7 +758,7 @@ pub async fn generate(
     let created = if files.is_empty() {
         json_call(server.request("POST", JOBS_ROUTE, Some(body)), cancel).await?
     } else {
-        let parts = crate::comfy::resolve_uploads(&env.db, &env.audio_dir, &env.image_dir, files)
+        let parts = crate::comfy::resolve_uploads(&env.user, &env.audio_dir, &env.image_dir, files)
             .map_err(|e| video_error(e, JOBS_ROUTE))?;
         let mut call = server.request("POST", JOBS_ROUTE, Some(body));
         call.timeout_ms = UPLOAD_TIMEOUT_MS;
@@ -820,8 +820,9 @@ pub async fn upscale(
         cache: Some(UploadCache::Audio),
         bytes: None,
     };
-    let parts = crate::comfy::resolve_uploads(&env.db, &env.audio_dir, &env.image_dir, vec![file])
-        .map_err(|e| video_error(e, UPSCALE_JOBS_ROUTE))?;
+    let parts =
+        crate::comfy::resolve_uploads(&env.user, &env.audio_dir, &env.image_dir, vec![file])
+            .map_err(|e| video_error(e, UPSCALE_JOBS_ROUTE))?;
     let mut call = server.request("POST", UPSCALE_JOBS_ROUTE, Some(upscale_body(req)));
     call.timeout_ms = UPSCALE_UPLOAD_TIMEOUT_MS;
     let created = stoppable(call, cancel, |call| {
@@ -846,7 +847,7 @@ pub async fn upscale(
     let stored = tokio::select! {
         _ = cancel.cancelled() => return Err(VideoError::cancelled()),
         stored = crate::audio_cache::store::store_url_in(
-            &env.db,
+            &env.user,
             &env.audio_dir,
             &url,
             &server.api_key,
@@ -1085,6 +1086,7 @@ pub mod fake {
         Caches {
             env: Env {
                 poll: std::time::Duration::from_millis(5),
+                user: db.user(),
                 db,
                 audio_dir: audio.to_path_buf(),
                 image_dir: image.to_path_buf(),
@@ -1357,7 +1359,8 @@ mod tests {
         assert!(!made.kept && !made.continued);
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db.user(), &c.env.audio_dir, &made.hash)
+                .unwrap();
         assert_eq!(bytes, b"WEBM video");
         let handle = handle.unwrap();
         assert_eq!((handle.id.as_str(), handle.model.as_str()), ("j1", "ti2v"));
@@ -1401,7 +1404,7 @@ mod tests {
         let base = serve(fake.clone()).await;
         let c = caches();
         let picture = crate::image_cache::store_generated(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.image_dir,
             &png(),
             "image/png".into(),
@@ -1411,7 +1414,7 @@ mod tests {
         )
         .unwrap();
         let speech = crate::audio_cache::store::store_bytes(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.audio_dir,
             b"RIFF fake speech",
             "audio/wav",

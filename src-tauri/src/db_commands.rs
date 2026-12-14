@@ -489,7 +489,7 @@ pub async fn db_list_due_jobs(
 
 #[tauri::command]
 pub async fn code_session_list(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
 ) -> Result<Vec<CodeSessionSummary>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.list_code_sessions()).await
@@ -501,7 +501,7 @@ pub async fn code_session_list(
 /// repository instead, as a worktree fork does.
 #[tauri::command]
 pub async fn code_session_create(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     root: String,
     wsl_distro: Option<String>,
     backend: Option<String>,
@@ -540,7 +540,7 @@ const NEW_SESSION_BRANCH: &str = "session";
 
 #[tauri::command]
 pub async fn code_session_load(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     id: String,
 ) -> Result<CodeSessionRow, String> {
     let db = state.inner().clone();
@@ -551,7 +551,7 @@ pub async fn code_session_load(
 /// what the turn told the agent (see `CodeSessionRow`); absent leaves them.
 #[tauri::command]
 pub async fn code_session_save(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     id: String,
     thread: String,
     title: Option<String>,
@@ -570,7 +570,7 @@ pub async fn code_session_save(
 /// [`Database::set_code_session_root`].
 #[tauri::command]
 pub async fn code_session_set_root(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     id: String,
     root: String,
     wsl_distro: Option<String>,
@@ -582,7 +582,7 @@ pub async fn code_session_set_root(
 
 #[tauri::command]
 pub async fn code_session_update_meta(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     id: String,
     patch: CodeSessionMetaPatch,
 ) -> Result<(), String> {
@@ -592,7 +592,7 @@ pub async fn code_session_update_meta(
 
 #[tauri::command]
 pub async fn code_session_delete(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
     id: String,
@@ -613,7 +613,7 @@ pub async fn code_session_delete(
 /// removed again, branch and all.
 #[tauri::command]
 pub async fn code_session_fork(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, haruspex_core::db::UserDb>,
     id: String,
     at: usize,
     mode: CodeForkMode,

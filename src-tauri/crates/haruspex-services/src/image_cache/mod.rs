@@ -22,7 +22,7 @@ pub mod license;
 pub mod store;
 
 use crate::blob_cache;
-use crate::db::{Database, ImageRow};
+use crate::db::{ImageRow, UserDb};
 use axum::http::StatusCode;
 use log::{debug, warn};
 use serde::Deserialize;
@@ -95,7 +95,7 @@ pub fn write_bytes(dir: &Path, hash: &str, bytes: &[u8]) -> Result<(), String> {
 
 /// Drop rows whose bytes push the cache past [`MAX_CACHE_BYTES`], oldest use
 /// first. Files go before rows — see `db/images.rs` on why that order.
-pub fn evict_to_cap(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn evict_to_cap(db: &UserDb, dir: &Path) -> Result<(), String> {
     let doomed = db.images_to_evict(MAX_CACHE_BYTES)?;
     if doomed.is_empty() {
         return Ok(());
@@ -111,7 +111,7 @@ pub fn evict_to_cap(db: &Database, dir: &Path) -> Result<(), String> {
 /// Run at startup and after a conversation is deleted. The `ON DELETE CASCADE`
 /// on `conversation_images` unlinks; this is what actually frees the bytes,
 /// and it is what makes "delete the chat, delete its images" true.
-pub fn sweep_orphans(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn sweep_orphans(db: &UserDb, dir: &Path) -> Result<(), String> {
     let orphans = db.unreferenced_image_hashes()?;
     if !orphans.is_empty() {
         debug!("sweeping {} unreferenced images", orphans.len());
@@ -154,7 +154,7 @@ pub fn row_for(hash: String, req: &ImageRequest, fetched: &fetch::FetchedImage) 
 /// link it to `conversation_id` when there is one. The app's
 /// `image_store_bytes` command and the owner API's attachments both use it.
 pub fn store_generated(
-    db: &Database,
+    db: &UserDb,
     dir: &std::path::Path,
     bytes: &[u8],
     mime: String,
@@ -200,7 +200,7 @@ pub fn store_generated(
 /// Link an image to a conversation, logging rather than failing: a chat that
 /// is not saved yet has no row to link to, and the image is linked again when
 /// its message is shown (`image_rehydrate_local`).
-pub fn link_best_effort(db: &Database, conversation_id: Option<&str>, hash: &str) {
+pub fn link_best_effort(db: &UserDb, conversation_id: Option<&str>, hash: &str) {
     if let Some(id) = conversation_id {
         if let Err(e) = db.link_image(id, hash) {
             debug!("could not link generated image {hash} to {id} yet: {e}");
@@ -230,7 +230,7 @@ pub fn check_storable(bytes: &[u8]) -> Result<(), String> {
 
 /// One cached image's type and bytes, by an already validated hash, from the
 /// cache in `dir`, marked as used.
-pub fn load_in(db: &Database, dir: &Path, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
+pub fn load_in(db: &UserDb, dir: &Path, hash: &str) -> Result<(String, Vec<u8>), StatusCode> {
     let row = match db.image_by_hash(hash) {
         Ok(Some(row)) => row,
         Ok(None) => return Err(StatusCode::NOT_FOUND),

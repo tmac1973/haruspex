@@ -5,7 +5,7 @@ use tauri::{AppHandle, State};
 
 use super::sweep_orphans;
 use super::{cache_dir, clear_unlinked};
-use crate::db::{AudioRow, Database};
+use crate::db::{AudioRow, UserDb};
 use std::path::Path;
 
 /// Download `url` into the cache and link it to the chat or Code session
@@ -19,7 +19,7 @@ use std::path::Path;
 #[tauri::command]
 pub async fn audio_store_url(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     url: String,
     api_key: Option<String>,
     mime_hint: Option<String>,
@@ -49,7 +49,7 @@ pub async fn audio_store_url(
 #[tauri::command]
 pub async fn audio_store_bytes(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<StoredAudio, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -73,7 +73,7 @@ pub async fn audio_store_bytes(
 /// so the sweep keeps it. Unknown and malformed hashes are skipped.
 #[tauri::command]
 pub async fn audio_rehydrate(
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hashes: Vec<String>,
     conversation_id: Option<String>,
     code_session_id: Option<String>,
@@ -92,7 +92,7 @@ pub async fn audio_rehydrate(
 #[tauri::command]
 pub async fn audio_read_bytes(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
 ) -> Result<tauri::ipc::Response, String> {
     read_bytes(&db, &cache_dir(&app)?, &hash).map(tauri::ipc::Response::new)
@@ -104,7 +104,7 @@ pub async fn audio_read_bytes(
 #[tauri::command]
 pub async fn audio_save_in_folder(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
     workdir: String,
     rel_path: String,
@@ -118,7 +118,7 @@ pub async fn audio_save_in_folder(
 #[tauri::command]
 pub async fn audio_save_as(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
     path: String,
 ) -> Result<(), String> {
@@ -127,18 +127,18 @@ pub async fn audio_save_as(
 
 /// Bytes the cache holds, linked or not.
 #[tauri::command]
-pub async fn audio_cache_size(db: State<'_, Database>) -> Result<i64, String> {
+pub async fn audio_cache_size(db: State<'_, UserDb>) -> Result<i64, String> {
     haruspex_services::audio_cache::store::audio_cache_size(&db).await
 }
 
 /// Delete every unlinked file now. Linked audio stays.
 #[tauri::command]
-pub async fn audio_cache_clear(app: AppHandle, db: State<'_, Database>) -> Result<(), String> {
+pub async fn audio_cache_clear(app: AppHandle, db: State<'_, UserDb>) -> Result<(), String> {
     clear_unlinked(&db, &cache_dir(&app)?)
 }
 
 /// The startup sweep, on demand.
 #[tauri::command]
-pub async fn audio_sweep(app: AppHandle, db: State<'_, Database>) -> Result<(), String> {
+pub async fn audio_sweep(app: AppHandle, db: State<'_, UserDb>) -> Result<(), String> {
     sweep_orphans(&db, &cache_dir(&app)?, crate::time_util::now_ms())
 }

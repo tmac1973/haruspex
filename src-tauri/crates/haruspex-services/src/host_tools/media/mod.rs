@@ -58,7 +58,7 @@ pub mod video_upscale;
 
 use std::path::PathBuf;
 
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::events::{CoreEvent, EventBus};
 use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
 use haruspex_core::time_util::now_ms;
@@ -118,6 +118,24 @@ impl MediaHost {
 pub struct HeadlessMedia {
     host: MediaHost,
     db: Database,
+}
+
+/// [`HeadlessMedia`] for one call: what it makes, and the cached pictures and
+/// sounds it reads, are in `user`'s tables (the user whose turn it is).
+#[derive(Clone)]
+pub struct TurnMedia {
+    host: MediaHost,
+    /// Settings.
+    db: Database,
+    user: UserDb,
+}
+
+/// The tables of the user whose turn this is: what a media tool reads from
+/// or keeps in the caches is theirs.
+pub fn user_of(ctx: &ToolExecContext) -> Result<UserDb, String> {
+    ctx.user_db
+        .clone()
+        .ok_or_else(|| "Media can be made only in a user's turn.".to_string())
 }
 
 /// Settings → Video editing's ffmpeg, ffprobe and melt.
@@ -249,14 +267,22 @@ impl HeadlessMedia {
         if ctx.external.as_ref().is_some_and(|ext| ext.supports(name)) {
             return None;
         }
+        let media = match user_of(ctx) {
+            Ok(user) => &TurnMedia {
+                host: self.host.clone(),
+                db: self.db.clone(),
+                user,
+            },
+            Err(e) => return Some(failed(e)),
+        };
         Some(match name {
-            "generate_speech" => speech::run(self, args, ctx).await,
-            "generate_music" => music::run(self, args, ctx).await,
-            "generate_image" => image::run(self, args, ctx).await,
-            "edit_image" => image_edit::run(self, args, ctx).await,
-            "upscale_image" => image_upscale::run(self, args, ctx).await,
-            "upscale_video" => video_upscale::run(self, args, ctx).await,
-            "generate_video" => video::run(self, args, ctx).await,
+            "generate_speech" => speech::run(media, args, ctx).await,
+            "generate_music" => music::run(media, args, ctx).await,
+            "generate_image" => image::run(media, args, ctx).await,
+            "edit_image" => image_edit::run(media, args, ctx).await,
+            "upscale_image" => image_upscale::run(media, args, ctx).await,
+            "upscale_video" => video_upscale::run(media, args, ctx).await,
+            "generate_video" => video::run(media, args, ctx).await,
             _ => return None,
         })
     }
@@ -414,9 +440,9 @@ pub fn prepare_save(
 }
 
 /// Copy cached audio to a settled target; the answer's line saying how it went.
-pub async fn save_cached_audio(media: &HeadlessMedia, target: &SaveTarget, hash: &str) -> String {
+pub async fn save_cached_audio(media: &TurnMedia, target: &SaveTarget, hash: &str) -> String {
     let written = match media.host.audio_dir() {
-        Ok(dir) => save_audio_in(&media.db, &dir, target, hash).await,
+        Ok(dir) => save_audio_in(&media.user, &dir, target, hash).await,
         Err(e) => Err(e),
     };
     saved_line(target, written)
@@ -424,7 +450,7 @@ pub async fn save_cached_audio(media: &HeadlessMedia, target: &SaveTarget, hash:
 
 /// Copy cached audio from the cache in `dir` to a settled target.
 pub async fn save_audio_in(
-    db: &Database,
+    db: &UserDb,
     dir: &std::path::Path,
     target: &SaveTarget,
     hash: &str,
@@ -443,7 +469,7 @@ pub async fn save_audio_in(
 
 /// Copy a cached picture from the cache in `dir` to a settled target.
 pub async fn save_image_in(
-    db: &Database,
+    db: &UserDb,
     dir: &std::path::Path,
     target: &SaveTarget,
     hash: &str,
@@ -512,7 +538,7 @@ pub fn read_picture(
     reference: &str,
     what: &str,
     ctx: &ToolExecContext,
-    db: &Database,
+    db: &crate::db::UserDb,
     image_dir: &std::path::Path,
 ) -> Result<NamedPicture, String> {
     let reference = reference.trim();
@@ -591,7 +617,7 @@ fn attached_number(lower: &str) -> Option<usize> {
 /// the image cache by its `haruspex-img:` URL.
 fn attached_bytes(
     url: &str,
-    db: &Database,
+    db: &crate::db::UserDb,
     image_dir: &std::path::Path,
 ) -> Option<(Vec<u8>, Option<String>)> {
     if let Some(hash) = crate::image_cache::hash_from_url(url) {
@@ -615,7 +641,7 @@ fn read_attached(
     n: usize,
     what: &str,
     urls: &[String],
-    db: &Database,
+    db: &UserDb,
     image_dir: &std::path::Path,
 ) -> Result<(String, Vec<u8>, Option<String>), String> {
     if urls.is_empty() {
@@ -775,17 +801,18 @@ mod tests {
             })
         };
         let urls = [png(1), png(2)];
-        let (name, bytes, cached) = read_attached(2, "image", &urls, &db, dir.path()).unwrap();
+        let (name, bytes, cached) =
+            read_attached(2, "image", &urls, &db.user(), dir.path()).unwrap();
         assert_eq!(
             (name.as_str(), bytes, cached),
             ("attached-2.png", vec![2, 2], None)
         );
         assert_eq!(
-            read_attached(3, "image", &urls, &db, dir.path()).unwrap_err(),
+            read_attached(3, "image", &urls, &db.user(), dir.path()).unwrap_err(),
             "image: there are 2 attached pictures; use attached:1 to attached:2."
         );
         assert_eq!(
-            read_attached(1, "also[0]", &[], &db, dir.path()).unwrap_err(),
+            read_attached(1, "also[0]", &[], &db.user(), dir.path()).unwrap_err(),
             "also[0]: the user hasn't attached a picture."
         );
     }

@@ -99,9 +99,8 @@ fn is_set(title: &str) -> bool {
     !t.is_empty() && !t.starts_with('/')
 }
 
-fn has_title(core: &HaruspexCore, session_id: &str) -> bool {
-    core.db
-        .load_code_session(session_id)
+fn has_title(user: &crate::db::UserDb, session_id: &str) -> bool {
+    user.load_code_session(session_id)
         .map(|row| is_set(&row.title))
         .unwrap_or(true)
 }
@@ -115,7 +114,14 @@ pub async fn name_session(
     from: String,
     user_id: Option<String>,
 ) {
-    if from.trim().is_empty() || has_title(&core, &session_id) {
+    let scope = match core.scopes.get(user_id.as_deref()) {
+        Ok(scope) => scope,
+        Err(e) => {
+            log::warn!("naming a session: opening the user's data failed: {e}");
+            return;
+        }
+    };
+    if from.trim().is_empty() || has_title(&scope.db, &session_id) {
         return;
     }
     let mut cfg = AgentTurnConfig::new(
@@ -124,13 +130,7 @@ pub async fn name_session(
         descriptor,
     );
     cfg.thinking_enabled = false;
-    match core.scopes.get(user_id.as_deref()) {
-        Ok(scope) => cfg.scope = Some(scope),
-        Err(e) => {
-            log::warn!("naming a session: opening the user's data failed: {e}");
-            return;
-        }
-    }
+    cfg.scope = Some(scope.clone());
     cfg.max_iterations = Some(1);
     cfg.max_response_tokens = TITLE_TOKENS;
     cfg.override_tools = Some(Vec::new());
@@ -158,19 +158,19 @@ pub async fn name_session(
         generated
     };
     // Renamed while the call ran: the user's name stays.
-    if title.is_empty() || has_title(&core, &session_id) {
+    if title.is_empty() || has_title(&scope.db, &session_id) {
         return;
     }
     let patch = CodeSessionMetaPatch {
         title: Some(title.clone()),
         ..Default::default()
     };
-    if let Err(e) = core.db.update_code_session_meta(&session_id, &patch) {
+    if let Err(e) = scope.db.update_code_session_meta(&session_id, &patch) {
         log::debug!("[code] saving the title of {session_id} failed: {e}");
         return;
     }
-    core.events
-        .for_user(user_id.as_deref())
+    scope
+        .events
         .publish(CoreEvent::CodeSessionRenamed { session_id, title });
 }
 

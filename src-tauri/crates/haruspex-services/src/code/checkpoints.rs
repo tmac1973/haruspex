@@ -17,7 +17,7 @@
 //! The rows live in the database (`code_checkpoints`), so they survive a
 //! restart and go when the session is deleted.
 
-use crate::db::{CheckpointBefore, CheckpointRow, Database};
+use crate::db::{CheckpointBefore, CheckpointRow, UserDb};
 use crate::fs_tools::path::resolve_in_workdir;
 use crate::hash_util::hex;
 use serde::Serialize;
@@ -93,7 +93,7 @@ fn resolve(workdir: &str, rel: &str) -> Option<PathBuf> {
 /// Save the files a write may change, as they are now, unless this turn
 /// already has them. A path that can't be resolved or read is skipped: a
 /// checkpoint must never stop a write.
-pub fn save_before(db: &Database, session: &str, turn_at: i64, workdir: &str, paths: &[String]) {
+pub fn save_before(db: &UserDb, session: &str, turn_at: i64, workdir: &str, paths: &[String]) {
     for rel in paths {
         let Some(path) = resolve(workdir, rel) else {
             continue;
@@ -118,7 +118,7 @@ pub fn save_before(db: &Database, session: &str, turn_at: i64, workdir: &str, pa
 /// Note what the files hold after a write. A file the turn has no `before`
 /// for (a tool that named it only once it had written it) is marked as not
 /// kept; one the turn has left as it found it is dropped.
-pub fn record_after(db: &Database, session: &str, turn_at: i64, workdir: &str, paths: &[String]) {
+pub fn record_after(db: &UserDb, session: &str, turn_at: i64, workdir: &str, paths: &[String]) {
     for rel in paths {
         let Some(path) = resolve(workdir, rel) else {
             continue;
@@ -266,12 +266,7 @@ fn judge(
 }
 
 /// What rewinding `session` to message `at` would do to its files.
-pub fn plan(
-    db: &Database,
-    session: &str,
-    at: i64,
-    workdir: &str,
-) -> Result<Vec<RewindFile>, String> {
+pub fn plan(db: &UserDb, session: &str, at: i64, workdir: &str) -> Result<Vec<RewindFile>, String> {
     let rows = db.code_checkpoints_from(session, at)?;
     Ok(plan_rows(rows, workdir)
         .into_iter()
@@ -299,7 +294,7 @@ fn put_back(path: &Path, before: &CheckpointBefore) -> std::io::Result<()> {
 /// that is `ready`, and each `changed` one named in `overwrite`; then forget
 /// the checkpoints of the turns cut.
 pub fn rewind(
-    db: &Database,
+    db: &UserDb,
     session: &str,
     at: i64,
     workdir: &str,
@@ -340,14 +335,14 @@ mod tests {
     use super::*;
 
     struct Fixture {
-        db: Database,
+        db: UserDb,
         dir: tempfile::TempDir,
         id: String,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let db = Database::open_in_memory();
+            let db = UserDb::open_in_memory();
             let dir = tempfile::tempdir().unwrap();
             let id = db
                 .create_code_session(&dir.path().to_string_lossy(), None, None)

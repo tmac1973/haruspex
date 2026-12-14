@@ -33,6 +33,13 @@ impl HostRpcEnv for AppEnv {
     fn db(&self) -> &Database {
         self.0.state::<Database>().inner()
     }
+    fn scopes(&self) -> &haruspex_core::scope::UserScopes {
+        &self
+            .0
+            .state::<Arc<haruspex_core::HaruspexCore>>()
+            .inner()
+            .scopes
+    }
     fn models(&self) -> &ModelManager {
         self.0.state::<ModelManager>().inner()
     }

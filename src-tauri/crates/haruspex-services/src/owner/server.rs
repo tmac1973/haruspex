@@ -87,12 +87,14 @@ pub trait Images: Send + Sync + 'static {
     /// The cached image for each URL a message shows: a source URL the
     /// desktop fetched, or one of its own image URLs. Unknown URLs are left
     /// out; nothing is fetched.
-    fn lookup(&self, urls: &[String]) -> Vec<(String, ImageRow)>;
+    /// `user` is the caller's (`OwnerClient::user_id`): each method reads or
+    /// keeps in that user's cache.
+    fn lookup(&self, user: Option<&str>, urls: &[String]) -> Vec<(String, ImageRow)>;
     /// One image's type and bytes, by hash.
-    fn bytes(&self, hash: &str) -> Option<(String, Vec<u8>)>;
+    fn bytes(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)>;
     /// Keep a picture a client sends, to attach to a message. Refused unless
     /// it decodes as one of the types a message can carry.
-    fn store(&self, bytes: Vec<u8>) -> Result<StoredImage, String>;
+    fn store(&self, user: Option<&str>, bytes: Vec<u8>) -> Result<StoredImage, String>;
 }
 
 /// An uploaded picture, as `/api/v1/upload` answers.
@@ -106,8 +108,9 @@ pub struct StoredImage {
 
 /// The desktop's audio cache, read only, for `/api/v1/audio/<hash>`.
 pub trait Audio: Send + Sync + 'static {
-    /// One cached file's type and path, by hash.
-    fn file(&self, hash: &str) -> Option<(String, PathBuf)>;
+    /// One cached file's type and path, by hash, in `user`'s cache (the
+    /// caller's `OwnerClient::user_id`).
+    fn file(&self, user: Option<&str>, hash: &str) -> Option<(String, PathBuf)>;
 }
 
 /// Most image URLs one lookup may ask about: a long chat's worth.
@@ -971,8 +974,8 @@ async fn images(
             .unwrap_or_default(),
         Err(_) => return refuse(StatusCode::BAD_REQUEST, "the body is not JSON"),
     };
-    let source = state.images.clone();
-    let found = tokio::task::spawn_blocking(move || source.lookup(&urls))
+    let (source, user) = (state.images.clone(), client.user_id.clone());
+    let found = tokio::task::spawn_blocking(move || source.lookup(user.as_deref(), &urls))
         .await
         .unwrap_or_default();
     let map: serde_json::Map<String, Value> = found
@@ -1009,8 +1012,8 @@ async fn upload(
             "a picture can be at most 16 MB",
         );
     };
-    let source = state.images.clone();
-    let stored = tokio::task::spawn_blocking(move || source.store(bytes.to_vec()))
+    let (source, user) = (state.images.clone(), client.user_id.clone());
+    let stored = tokio::task::spawn_blocking(move || source.store(user.as_deref(), bytes.to_vec()))
         .await
         .unwrap_or_else(|e| Err(e.to_string()));
     match stored {
@@ -1061,8 +1064,8 @@ async fn image(
     if !is_valid_hash(&hash) {
         return refuse(StatusCode::NOT_FOUND, "no such image");
     }
-    let source = state.images.clone();
-    let found = tokio::task::spawn_blocking(move || source.bytes(&hash))
+    let (source, user) = (state.images.clone(), client.user_id.clone());
+    let found = tokio::task::spawn_blocking(move || source.bytes(user.as_deref(), &hash))
         .await
         .ok()
         .flatten();
@@ -1112,9 +1115,9 @@ async fn audio(
         .get(RANGE)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let source = state.audio.clone();
+    let (source, user) = (state.audio.clone(), client.user_id.clone());
     let found = tokio::task::spawn_blocking(move || {
-        let (mime, path) = source.file(&hash)?;
+        let (mime, path) = source.file(user.as_deref(), &hash)?;
         range::read(&path, wanted.as_deref())
             .ok()
             .map(|s| (mime, s))
@@ -1279,7 +1282,7 @@ mod tests {
     }
 
     impl Audio for StubAudio {
-        fn file(&self, hash: &str) -> Option<(String, PathBuf)> {
+        fn file(&self, _: Option<&str>, hash: &str) -> Option<(String, PathBuf)> {
             if hash != song_hash() {
                 return None;
             }
@@ -1293,16 +1296,16 @@ mod tests {
     }
 
     impl Images for StubImages {
-        fn lookup(&self, urls: &[String]) -> Vec<(String, ImageRow)> {
+        fn lookup(&self, _: Option<&str>, urls: &[String]) -> Vec<(String, ImageRow)> {
             urls.iter()
                 .filter(|u| *u == "https://example.com/cat.png")
                 .map(|u| (u.clone(), cat_row()))
                 .collect()
         }
-        fn bytes(&self, hash: &str) -> Option<(String, Vec<u8>)> {
+        fn bytes(&self, _: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
             (hash == cat_hash()).then(|| ("image/png".into(), vec![1, 2, 3, 4]))
         }
-        fn store(&self, bytes: Vec<u8>) -> Result<StoredImage, String> {
+        fn store(&self, _: Option<&str>, bytes: Vec<u8>) -> Result<StoredImage, String> {
             if !bytes.starts_with(b"\x89PNG") {
                 return Err("Image failed to decode".into());
             }

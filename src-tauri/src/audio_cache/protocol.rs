@@ -12,7 +12,7 @@
 use super::cache_dir;
 use super::range::{self, Slice};
 use crate::blob_cache::is_valid_hash;
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::protocol_util::empty;
 use log::warn;
 use std::path::PathBuf;
@@ -80,7 +80,7 @@ pub fn locate(app: &AppHandle, hash: &str) -> Result<(String, PathBuf), StatusCo
         warn!("audio cache dir unavailable: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    super::locate_in(&app.state::<Database>(), &dir, hash)
+    super::locate_in(&app.state::<UserDb>(), &dir, hash)
 }
 
 /// The last path segment, if it is exactly a hash. The path-traversal guard.

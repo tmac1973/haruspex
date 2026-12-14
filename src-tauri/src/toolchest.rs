@@ -24,12 +24,11 @@ pub async fn toolchest_bytes(call: ComfyCall) -> Result<Response, ComfyError> {
 #[tauri::command]
 pub async fn toolchest_upload(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
     call: ComfyCall,
     files: Vec<crate::comfy::UploadFile>,
     fields: Option<bool>,
 ) -> Result<serde_json::Value, ComfyError> {
-    let parts = crate::comfy::resolve_app_uploads(&app, &db, files)?;
+    let parts = crate::comfy::resolve_app_uploads(&app, files)?;
     let shape = if fields == Some(true) {
         crate::comfy::FormShape::Fields
     } else {

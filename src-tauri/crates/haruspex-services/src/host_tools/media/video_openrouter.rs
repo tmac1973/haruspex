@@ -864,7 +864,7 @@ fn check(entry: &Entry, m: &VideoModel, req: &VideoRequest) -> Result<(), VideoE
 
 /// A picture from the image cache as a data URL (`dataUrlOf`).
 fn data_url_of(image: &CachedFile, env: &Env) -> Result<String, VideoError> {
-    let bytes = crate::image_cache::store::read_cached(&env.db, &env.image_dir, &image.hash)
+    let bytes = crate::image_cache::store::read_cached(&env.user, &env.image_dir, &image.hash)
         .map_err(|_| rejected(format!("{} is no longer in the image cache.", image.name)))?;
     let mime = image::guess_format(&bytes).map_or("image/png", |f| f.to_mime_type());
     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -976,7 +976,7 @@ async fn keep(
     );
     let not_kept = |e: String| rejected(format!("The clip could not be kept: {e}"));
     crate::audio_cache::store::store_bytes_titled(
-        &env.db,
+        &env.user,
         &env.audio_dir,
         &bytes,
         mime,
@@ -1479,7 +1479,8 @@ mod tests {
         assert_eq!((made.width, made.height), (1280, 720));
         assert!(made.url.ends_with(&made.hash));
         let bytes =
-            crate::audio_cache::store::read_bytes(&c.env.db, &c.env.audio_dir, &made.hash).unwrap();
+            crate::audio_cache::store::read_bytes(&c.env.db.user(), &c.env.audio_dir, &made.hash)
+                .unwrap();
         assert_eq!(bytes, b"CLIP gen-1");
         let handle = handle.unwrap();
         assert_eq!(
@@ -1530,7 +1531,7 @@ mod tests {
         let base = serve(fake.clone()).await;
         let c = caches_at(&base);
         let picture = crate::image_cache::store_generated(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.image_dir,
             &png(),
             "image/png".into(),
@@ -1605,7 +1606,7 @@ mod tests {
         }
         // Reference pictures refused with a 400 may be why: the next model is tried.
         let picture = crate::image_cache::store_generated(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.image_dir,
             &png(),
             "image/png".into(),

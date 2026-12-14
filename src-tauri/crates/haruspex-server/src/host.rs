@@ -141,6 +141,9 @@ impl HostRpcEnv for ServerHost {
     fn db(&self) -> &Database {
         &self.s().db
     }
+    fn scopes(&self) -> &haruspex_core::scope::UserScopes {
+        &self.s().core.scopes
+    }
     fn models(&self) -> &ModelManager {
         &self.s().models
     }
@@ -307,6 +310,7 @@ impl OwnerHost for ServerHost {
         let s = self.s();
         Ok(DataMedia::new(
             s.db.clone(),
+            s.core.scopes.clone(),
             s.folders.data.clone(),
             s.folders.cache.clone(),
         ))

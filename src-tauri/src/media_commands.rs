@@ -4,7 +4,7 @@ pub use haruspex_services::media_files::*;
 
 use crate::audio_cache::commands::{store_bytes, store_dropped, StoredAudio};
 use crate::audio_cache::{cache_dir, MAX_AUDIO_BYTES};
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::video::binaries::{self, BinaryOverrides, Tool};
 use std::path::Path;
 use tauri::{AppHandle, State};
@@ -18,7 +18,7 @@ use tauri::{AppHandle, State};
 #[tauri::command]
 pub async fn fs_save_cached_image(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
     workdir: String,
     rel_path: String,
@@ -35,7 +35,7 @@ pub async fn fs_save_cached_image(
 #[tauri::command]
 pub async fn fs_save_cached_audio(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     hash: String,
     workdir: String,
     rel_path: String,
@@ -55,7 +55,7 @@ pub async fn fs_save_cached_audio(
 #[tauri::command]
 pub async fn audio_store_dropped(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     path: String,
     conversation_id: Option<String>,
     code_session_id: Option<String>,
@@ -97,7 +97,7 @@ pub async fn audio_store_dropped(
 #[tauri::command]
 pub async fn audio_cache_import(
     app: AppHandle,
-    db: State<'_, Database>,
+    db: State<'_, UserDb>,
     working_dir: String,
     path: String,
     conversation_id: Option<String>,
