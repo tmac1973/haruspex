@@ -44,7 +44,7 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|p| p.is_dir())
 }
 
-fn roots() -> Vec<String> {
+fn jump_points() -> Vec<String> {
     let mut out: Vec<String> = home_dir()
         .map(|h| display(&std::fs::canonicalize(&h).unwrap_or(h)))
         .into_iter()
@@ -72,16 +72,40 @@ fn display(path: &Path) -> String {
 
 /// List the subfolders of `args.path` (the home folder when it's empty).
 pub fn list_host_folders(args: &HostFolderListArgs) -> Result<HostFolderListing, String> {
+    list_host_folders_within(args, None)
+}
+
+/// [`list_host_folders`] for someone held to `roots` (`workspaces`): it
+/// starts in the first, lists nothing outside them, and offers them as the
+/// places to jump to.
+pub fn list_host_folders_within(
+    args: &HostFolderListArgs,
+    roots: Option<&[PathBuf]>,
+) -> Result<HostFolderListing, String> {
     let raw = args.path.as_deref().map(str::trim).unwrap_or("");
-    let start = if raw.is_empty() {
-        home_dir().ok_or("There is no home folder to start from.")?
-    } else {
-        PathBuf::from(raw)
+    let own: Option<Vec<PathBuf>> = roots.map(|roots| {
+        roots
+            .iter()
+            .filter_map(|r| std::fs::canonicalize(r).ok())
+            .collect()
+    });
+    let start = match (raw.is_empty(), &own) {
+        (false, _) => PathBuf::from(raw),
+        (true, None) => home_dir().ok_or("There is no home folder to start from.")?,
+        (true, Some(own)) => own
+            .first()
+            .cloned()
+            .ok_or("None of your folders is there yet: ask an admin to make it.")?,
     };
     let dir = std::fs::canonicalize(&start)
         .map_err(|e| format!("Can't open '{}': {e}", start.display()))?;
     if !dir.is_dir() {
         return Err(format!("'{}' is not a folder.", display(&dir)));
+    }
+    if let Some(roots) = roots {
+        if !crate::workspaces::inside(&dir, roots) {
+            return Err(format!("'{}' is outside your folders.", display(&dir)));
+        }
     }
     let show_hidden = args.show_hidden.unwrap_or(false);
     let entries =
@@ -98,10 +122,16 @@ pub fn list_host_folders(args: &HostFolderListArgs) -> Result<HostFolderListing,
     folders.truncate(MAX_FOLDERS);
     Ok(HostFolderListing {
         path: display(&dir),
-        parent: dir.parent().map(display),
+        parent: dir
+            .parent()
+            .filter(|p| roots.is_none_or(|roots| crate::workspaces::inside(p, roots)))
+            .map(display),
         folders,
         truncated,
-        roots: roots(),
+        roots: match &own {
+            Some(own) => own.iter().map(|r| display(r)).collect(),
+            None => jump_points(),
+        },
     })
 }
 
@@ -132,6 +162,28 @@ mod tests {
 
         let hidden = list_host_folders(&args(tmp.path(), true)).unwrap();
         assert_eq!(hidden.folders, [".git", "Alpha", "beta", "gamma"]);
+    }
+
+    #[test]
+    fn someone_held_to_folders_lists_only_inside_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bob = tmp.path().join("bob");
+        std::fs::create_dir_all(bob.join("project")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("ann")).unwrap();
+        let roots = vec![bob.clone()];
+        let canon = std::fs::canonicalize(&bob).unwrap();
+
+        let start = list_host_folders_within(&HostFolderListArgs::default(), Some(&roots)).unwrap();
+        assert_eq!(start.path, display(&canon));
+        assert_eq!(start.folders, ["project"]);
+        assert_eq!(start.parent, None);
+        assert_eq!(start.roots, [display(&canon)]);
+
+        let inner =
+            list_host_folders_within(&args(&bob.join("project"), false), Some(&roots)).unwrap();
+        assert_eq!(inner.parent, Some(display(&canon)));
+        let err = list_host_folders_within(&args(tmp.path(), false), Some(&roots)).unwrap_err();
+        assert!(err.contains("outside your folders"), "{err}");
     }
 
     #[test]

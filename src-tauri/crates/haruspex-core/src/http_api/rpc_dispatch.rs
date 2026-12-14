@@ -380,10 +380,7 @@ pub async fn handle_rpc(
             let validated_workdir = if role.is_owner() {
                 match parsed.workdir.as_deref() {
                     Some(raw) if !raw.trim().is_empty() => {
-                        match crate::tools::native::fs::validate_remote_workdir(
-                            raw,
-                            &state.core.data_dir,
-                        ) {
+                        match state.core.folder_for(role.user_id(), raw) {
                             Ok(canon) => Some(canon.to_string_lossy().into_owned()),
                             Err(msg) => return forbidden_msg(msg),
                         }
@@ -731,10 +728,7 @@ pub async fn handle_rpc(
             let safe_path = if parsed.path.trim().is_empty() {
                 String::new()
             } else {
-                match crate::tools::native::fs::validate_remote_workdir(
-                    &parsed.path,
-                    &state.core.data_dir,
-                ) {
+                match state.core.folder_for(role.user_id(), &parsed.path) {
                     Ok(canon) => canon.to_string_lossy().into_owned(),
                     Err(msg) => return forbidden_msg(msg),
                 }
@@ -908,10 +902,7 @@ pub async fn handle_rpc(
                 };
             if let Some(raw_wd) = req.workdir.as_deref() {
                 if !raw_wd.trim().is_empty() {
-                    match crate::tools::native::fs::validate_remote_workdir(
-                        raw_wd,
-                        &state.core.data_dir,
-                    ) {
+                    match state.core.folder_for(role.user_id(), raw_wd) {
                         Ok(canon) => req.workdir = Some(canon.to_string_lossy().into_owned()),
                         Err(msg) => return forbidden_msg(msg),
                     }
@@ -1056,7 +1047,11 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            match crate::services::list_host_folders(&parsed) {
+            let roots = match state.core.roots_for(role.user_id()) {
+                Ok(roots) => roots,
+                Err(e) => return forbidden_msg(e),
+            };
+            match crate::services::list_host_folders_within(&parsed, roots.as_deref()) {
                 Ok(listing) => (StatusCode::OK, Json(json!(listing))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
             }

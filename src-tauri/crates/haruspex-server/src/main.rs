@@ -283,7 +283,11 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
     // With users, each has `users/<id>/` of their own: the first start with
     // them moves what is here to the first admin.
     let user_files = if haruspex_core::user_files::prepare(&db, &data)? {
+        // Each user works in their own folder, `--workspaces`/<name>.
+        let workspaces = haruspex_core::workspaces::Workspaces::new(&folders.workspaces);
+        workspaces.prepare(&db)?;
         haruspex_core::scope::UserFilesMode::PerUser {
+            workspaces: Some(folders.workspaces.clone()),
             // The skills Haruspex ships go into each user's `skills/`.
             prepare: Some(Arc::new(|paths: &haruspex_core::scope::UserPaths| {
                 haruspex_services::skills::seed_shipped_in(&paths.root)
@@ -458,6 +462,7 @@ mod tests {
             cache: dir.path().join("cache"),
             resources: None,
             web: None,
+            workspaces: dir.path().join("workspaces"),
         };
         std::fs::create_dir_all(&folders.data).unwrap();
         std::fs::create_dir_all(&folders.cache).unwrap();

@@ -46,6 +46,11 @@ const backend = vi.hoisted(() => {
 				}
 				case 'user_set_password':
 					return null;
+				case 'user_set_folders':
+					users = users.map((u) =>
+						u.id === args.id ? { ...u, workspaceRoots: args.folders as string[] } : u
+					);
+					return users.find((u) => u.id === args.id);
 				case 'user_remove':
 					users = users.filter((u) => u.id !== args.id);
 					return null;
@@ -145,6 +150,27 @@ describe('Settings → Users', () => {
 		expect(backend.calls.find((c) => c.cmd === 'user_set_password')?.args).toEqual({
 			id: 'u1',
 			password: 'fresh password'
+		});
+	});
+
+	it("edits the folders of a user who isn't an admin, one per line", async () => {
+		backend.reset([
+			ann,
+			{ ...ann, id: 'u2', name: 'bob', admin: false, workspaceRoots: ['/srv/a'] }
+		]);
+		render(UsersSection);
+		// An admin works anywhere: only bob has the button.
+		const buttons = await screen.findAllByRole('button', { name: 'Folders…' });
+		expect(buttons).toHaveLength(1);
+		await fireEvent.click(buttons[0]);
+		const box = screen.getByLabelText('More folders for bob') as HTMLTextAreaElement;
+		expect(box.value).toBe('/srv/a');
+		await fireEvent.input(box, { target: { value: '/srv/a\n\n /srv/b \n' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText("Saved bob's folders.");
+		expect(backend.calls.find((c) => c.cmd === 'user_set_folders')?.args).toEqual({
+			id: 'u2',
+			folders: ['/srv/a', '/srv/b']
 		});
 	});
 });

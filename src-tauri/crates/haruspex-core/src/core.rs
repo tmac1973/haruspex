@@ -86,6 +86,9 @@ pub struct HaruspexCore {
     pub db: Arc<InstanceDb>,
     /// Each user's tables, folders and events (`scope`).
     pub scopes: crate::scope::UserScopes,
+    /// The folders each server user may work in; `None` on the desktop and
+    /// a server with no users, where nobody is held to any.
+    pub workspaces: Option<crate::workspaces::Workspaces>,
     pub models: ModelManager,
     pub events: EventBus,
     pub queue: Arc<InferenceQueue>,
@@ -115,6 +118,23 @@ pub struct HaruspexCore {
 }
 
 impl HaruspexCore {
+    /// The folders `user_id` may work in; `None` when they are held to none
+    /// (`workspaces`).
+    pub fn roots_for(&self, user_id: Option<&str>) -> Result<Option<Vec<PathBuf>>, String> {
+        match (&self.workspaces, user_id) {
+            (Some(workspaces), Some(id)) => workspaces.roots_for(&self.db, id),
+            _ => Ok(None),
+        }
+    }
+
+    /// `raw` as a working folder for `user_id`: one a remote client may name
+    /// (`validate_remote_workdir`), inside their folders when they are held
+    /// to some. Canonical.
+    pub fn folder_for(&self, user_id: Option<&str>, raw: &str) -> Result<PathBuf, String> {
+        let roots = self.roots_for(user_id)?;
+        crate::workspaces::check_folder(raw, &self.data_dir, roots.as_deref())
+    }
+
     pub fn new(cfg: HaruspexCoreConfig) -> Self {
         let python_data_dir = cfg
             .models_dir
@@ -140,25 +160,33 @@ impl HaruspexCore {
                 python_data_dir.clone(),
             )
         }));
-        let scopes = match cfg.user_files {
-            crate::scope::UserFilesMode::Shared => crate::scope::UserScopes::new(
-                cfg.db.clone(),
-                cfg.events.clone(),
-                python_data_dir.clone(),
+        let (scopes, workspaces) = match cfg.user_files {
+            crate::scope::UserFilesMode::Shared => (
+                crate::scope::UserScopes::new(
+                    cfg.db.clone(),
+                    cfg.events.clone(),
+                    python_data_dir.clone(),
+                ),
+                None,
             ),
-            crate::scope::UserFilesMode::PerUser { prepare } => {
+            crate::scope::UserFilesMode::PerUser {
+                prepare,
+                workspaces,
+            } => (
                 crate::scope::UserScopes::with_user_files(
                     cfg.db.clone(),
                     cfg.events.clone(),
                     python_data_dir.clone(),
                     prepare,
-                )
-            }
+                ),
+                workspaces.map(crate::workspaces::Workspaces::new),
+            ),
         };
         Self {
             data_dir: python_data_dir,
             db: cfg.db,
             scopes,
+            workspaces,
             models,
             events: cfg.events,
             queue: cfg.queue,

@@ -91,8 +91,13 @@ pub enum UserFilesMode {
     #[default]
     Shared,
     /// In `users/<id>/` (`crate::user_files`), each folder made ready by
-    /// `prepare` the first time it opens.
-    PerUser { prepare: Option<PrepareUser> },
+    /// `prepare` the first time it opens, and each user held to their
+    /// `workspaces` folders.
+    PerUser {
+        prepare: Option<PrepareUser>,
+        /// The folder their own folders are in (`crate::workspaces`).
+        workspaces: Option<PathBuf>,
+    },
 }
 
 /// Each server user's own file, opened when first asked for.

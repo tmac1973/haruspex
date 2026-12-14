@@ -34,6 +34,10 @@ Open the server's address and enter your name and password. A sign-in lasts 30 d
 
 In Settings → Remote control each device belongs to a user and shows their name. **Belongs to** picks whose a new device is; it signs in as that person, with what they may do.
 
+## Your folders
+
+If you aren't an admin, you work only in your own folders. Each person has one on the server, named after them (under `/srv/haruspex` unless the admin chose another place). An admin can add more in Settings → Users → Folders…. The folder picker, and the working folders of chats, Code sessions and jobs, stay inside them. Admins can pick any folder.
+
 ## What people who aren't admins get
 
 Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Anything that would run as the server's own account is for admins: they have no Shell tab, and their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
@@ -48,6 +52,6 @@ Until you change one, it follows the server's. When an admin changes the look, t
 
 ## What it doesn't do yet
 
-- Keep people's files apart. A Code turn can read and edit any folder the server can reach, and a job that runs commands runs them as the server. Give accounts only to people you would share one login with.
+- Fully sandbox people. A job that runs commands runs them as the server's own account. Give accounts only to people you would share one login with.
 - Give each person their own API keys, MCP servers or shell. Only admins add MCP servers.
 - Add email or calendar accounts: Settings → Integrations doesn't work in a browser yet.

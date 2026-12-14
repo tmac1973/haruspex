@@ -42,6 +42,8 @@ pub struct Folders {
     pub resources: Option<PathBuf>,
     /// The built web client (`npm run build`), served at `/`.
     pub web: Option<PathBuf>,
+    /// Where each user's own folder is made (`--workspaces`).
+    pub workspaces: PathBuf,
 }
 
 /// The core and every service the server runs.

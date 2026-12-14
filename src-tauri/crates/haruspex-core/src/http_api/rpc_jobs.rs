@@ -90,6 +90,25 @@ struct UpdateJobArgs {
     input: JobInput,
 }
 
+/// Hold a job's working folder to its user's folders (`workspaces`), when
+/// they are held to some: the folder a run works in.
+fn check_job_folder(
+    state: &HttpApiState,
+    role: &crate::http_api::Role,
+    input: &mut JobInput,
+) -> Result<(), String> {
+    let Some(roots) = state.core.roots_for(role.user_id())? else {
+        return Ok(());
+    };
+    if input.working_dir.trim().is_empty() {
+        return Ok(());
+    }
+    let canon =
+        crate::workspaces::check_folder(&input.working_dir, &state.core.data_dir, Some(&roots))?;
+    input.working_dir = canon.to_string_lossy().into_owned();
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SetArchivedArgs {
@@ -304,20 +323,30 @@ pub fn dispatch(
             }
         }
         "db_create_job" => {
-            let a: CreateJobArgs = match serde_json::from_value(args) {
+            let mut a: CreateJobArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            if let Err(e) = check_job_folder(state, role, &mut a.input) {
+                return Some(
+                    redacted_error(&state.core, StatusCode::FORBIDDEN, &e).into_response(),
+                );
+            }
             match user_db!(state, role, some).create_job(&a.input) {
                 Ok(id) => ok_json(id),
                 Err(e) => err_500(state, &e),
             }
         }
         "db_update_job" => {
-            let a: UpdateJobArgs = match serde_json::from_value(args) {
+            let mut a: UpdateJobArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            if let Err(e) = check_job_folder(state, role, &mut a.input) {
+                return Some(
+                    redacted_error(&state.core, StatusCode::FORBIDDEN, &e).into_response(),
+                );
+            }
             match user_db!(state, role, some).update_job(a.id, &a.input) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
