@@ -33,6 +33,7 @@ pub fn event_visible_to_role(event: &CoreEvent, role: &Role) -> bool {
             | CoreEvent::SettingsChanged { .. }
             | CoreEvent::NotebookChanged { .. }
             | CoreEvent::MemoryChanged {}
+            | CoreEvent::CodeSessionRenamed { .. }
             | CoreEvent::TaskChanged { .. }
             | CoreEvent::ShellOutput { .. }
             | CoreEvent::ShellExit { .. } => false,

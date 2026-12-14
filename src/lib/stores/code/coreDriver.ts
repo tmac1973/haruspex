@@ -279,7 +279,8 @@ function codeTurnRequest(
 		customInstructions: instructions || null,
 		maxIterations: s.codeMaxIterationsEnabled ? s.codeMaxIterations : null,
 		title: host.title,
-		checkpointAt
+		checkpointAt,
+		nameFrom: host.nameFrom
 	};
 }
 

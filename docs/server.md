@@ -173,7 +173,10 @@ A job's pictures, clips and music are made as the app makes them with its
 window closed. The MCP servers turned on in Settings → MCP servers start
 with the server, as they do with the app, and turns see their tools. Code
 turns take a folder's lease, save files for Rewind and get worktrees for
-jobs and writing subtasks, as in the app. Memory's embedder and notebooks'
+jobs and writing subtasks, as in the app. The server names a Code session
+after its first reply, so a phone that closed its tab mid-turn still finds
+it named. Leaving a chat in a browser distils it into memory then, as in
+the app. Memory's embedder and notebooks'
 scratch folder (`notebook_work/`) live in the data folder. A job's notice, which the app shows as a desktop notification,
 goes to the log. The Shell tab's live terminal works from a browser, when
 Settings → Remote control → Allow remote shell access is on; its output goes

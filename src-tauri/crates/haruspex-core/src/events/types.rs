@@ -131,6 +131,9 @@ pub enum CoreEvent {
         /// The cards added or changed; empty when that isn't known.
         card_ids: Vec<String>,
     },
+    /// Core named a Code session after its first turn
+    /// (`code::session_title`), so an open session and the list show it.
+    CodeSessionRenamed { session_id: String, title: String },
     /// Core saved, rewrote or removed long-term memories (an extraction
     /// pass, or `remember_this`), so a shown count reads them again.
     MemoryChanged {},

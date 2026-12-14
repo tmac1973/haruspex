@@ -150,6 +150,11 @@ export interface CodeSessionHost {
 	turnDone: Promise<void> | null;
 	cutCleanup: (() => void) | null;
 	named: boolean;
+	/**
+	 * What core names the session from after the turn being sent (its first
+	 * message, or the skill it ran); `null` once it has a name.
+	 */
+	nameFrom: string | null;
 	closed: boolean;
 	flushing: boolean;
 	noticesHeld: boolean;
