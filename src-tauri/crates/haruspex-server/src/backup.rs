@@ -35,7 +35,7 @@ const FORMAT: u32 = 1;
 
 const MANIFEST: &str = "manifest.json";
 const SECRETS: &str = "secrets.enc";
-const DATABASE: &str = "haruspex.db";
+pub(crate) const DATABASE: &str = "haruspex.db";
 
 /// The lock a running server holds on its data folder.
 pub const LOCK_FILE: &str = "server.lock";
@@ -555,7 +555,7 @@ pub fn passphrase(file: Option<&Path>, confirm: bool) -> Result<Option<String>, 
 }
 
 #[cfg(unix)]
-fn prompt_hidden(prompt: &str) -> Result<String, String> {
+pub(crate) fn prompt_hidden(prompt: &str) -> Result<String, String> {
     use std::os::fd::AsRawFd;
     eprint!("{prompt}");
     let _ = std::io::stderr().flush();
@@ -579,7 +579,7 @@ fn prompt_hidden(prompt: &str) -> Result<String, String> {
 }
 
 #[cfg(not(unix))]
-fn prompt_hidden(_prompt: &str) -> Result<String, String> {
+pub(crate) fn prompt_hidden(_prompt: &str) -> Result<String, String> {
     Err("Give the passphrase with --passphrase-file or HARUSPEX_BACKUP_PASSPHRASE.".into())
 }
 

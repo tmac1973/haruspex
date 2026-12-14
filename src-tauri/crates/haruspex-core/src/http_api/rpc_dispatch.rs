@@ -1045,7 +1045,9 @@ pub async fn handle_rpc(
             {
                 return resp;
             }
-            if let Some(resp) = crate::http_api::rpc_shell::dispatch(&state, cmd.as_str(), args) {
+            if let Some(resp) =
+                crate::http_api::rpc_shell::dispatch(&state, &role, cmd.as_str(), args)
+            {
                 return resp;
             }
             (

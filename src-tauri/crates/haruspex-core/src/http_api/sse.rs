@@ -108,7 +108,7 @@ fn async_stream(
                 if matches!(
                     next.event,
                     CoreEvent::ShellOutput { .. } | CoreEvent::ShellExit { .. }
-                ) && !remote_shell_enabled(&db)
+                ) && (!role.may_use_shell() || !remote_shell_enabled(&db))
                 {
                     continue;
                 }

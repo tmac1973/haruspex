@@ -108,6 +108,18 @@ pub trait TokenRedeemer: Send + Sync {
     fn redeem(&self, candidate: &str) -> Option<(String, Role)>;
 }
 
+/// Signing in with a name and a password, on a server with users
+/// (`haruspex-services`' `owner::users`). The token it gives goes in the
+/// session cookie and is checked by the [`TokenValidator`] like a device's.
+pub trait PasswordLogin: Send + Sync {
+    /// Whether this server has users to sign in as.
+    fn enabled(&self) -> bool;
+    /// The cookie's token and the role, when the name and password match.
+    fn sign_in(&self, name: &str, password: &str) -> Option<(String, Role)>;
+    /// End the sign-in behind a cookie's token. Not one: nothing happens.
+    fn sign_out(&self, token: &str);
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase")]
 pub enum Role {
@@ -118,6 +130,11 @@ pub enum Role {
         /// computer or an in-process token.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         device_id: Option<String>,
+        /// The server user this is (`db::users`): signed in with a
+        /// password, or a device bound to them. None on the desktop and on a
+        /// server with no users.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user_id: Option<String>,
     },
     Guest {
         conversation_id: String,
@@ -142,6 +159,7 @@ impl Role {
         Role::Owner {
             scopes,
             device_id: None,
+            user_id: None,
         }
     }
 
@@ -150,6 +168,29 @@ impl Role {
         Role::Owner {
             scopes,
             device_id: Some(device_id.into()),
+            user_id: None,
+        }
+    }
+
+    /// This role, as the server user `user_id`.
+    pub fn for_user(self, user_id: Option<String>) -> Self {
+        match self {
+            Role::Owner {
+                scopes, device_id, ..
+            } => Role::Owner {
+                scopes,
+                device_id,
+                user_id,
+            },
+            guest => guest,
+        }
+    }
+
+    /// The server user behind this role, if any.
+    pub fn user_id(&self) -> Option<&str> {
+        match self {
+            Role::Owner { user_id, .. } => user_id.as_deref(),
+            Role::Guest { .. } => None,
         }
     }
 
@@ -158,6 +199,18 @@ impl Role {
         match self {
             Role::Owner { device_id, .. } => device_id.as_deref(),
             Role::Guest { .. } => None,
+        }
+    }
+
+    /// Whether this client may use the remote shell, which runs as the
+    /// server's own account: anyone on a server without users, and only an
+    /// admin on one with them (Settings → Remote control still has to allow
+    /// it).
+    pub fn may_use_shell(&self) -> bool {
+        match self {
+            Role::Owner { user_id: None, .. } => true,
+            Role::Owner { scopes, .. } => scopes.admin,
+            Role::Guest { .. } => false,
         }
     }
 
@@ -264,6 +317,7 @@ pub struct AuthConfig {
     peer_trust: Arc<RwLock<Option<Arc<dyn PeerTrustChecker>>>>,
     token_validator: Arc<RwLock<Option<Arc<dyn TokenValidator>>>>,
     token_redeemer: Arc<RwLock<Option<Arc<dyn TokenRedeemer>>>>,
+    password_login: Arc<RwLock<Option<Arc<dyn PasswordLogin>>>>,
     throttle: AuthThrottle,
     guests: crate::http_api::guests::Guests,
     /// Owners only from this computer: Remote control listens on this
@@ -339,6 +393,21 @@ impl AuthConfig {
         if let Ok(mut g) = self.token_redeemer.write() {
             *g = redeemer;
         }
+    }
+
+    pub fn set_password_login(&self, login: Option<Arc<dyn PasswordLogin>>) {
+        if let Ok(mut g) = self.password_login.write() {
+            *g = login;
+        }
+    }
+
+    /// Signing in with a name and a password, while the server has users.
+    pub fn password_login(&self) -> Option<Arc<dyn PasswordLogin>> {
+        self.password_login
+            .read()
+            .ok()
+            .and_then(|g| g.clone())
+            .filter(|login| login.enabled())
     }
 
     pub fn add_owner_token(&self, token: impl Into<String>) {
@@ -604,6 +673,31 @@ pub fn build_session_cookie(token: &str, secure: bool) -> String {
     }
 }
 
+/// How long a password sign-in lasts after its last use: 30 days. The
+/// browser's cookie is set again for as long whenever the page loads.
+pub const LOGIN_LIFETIME_SECS: i64 = 30 * 86_400;
+
+/// A password sign-in's token starts with this; a device's with `hsx_`.
+pub const LOGIN_TOKEN_PREFIX: &str = "hsu_";
+
+/// The `Set-Cookie` value for a password sign-in: it lasts `max_age`
+/// seconds in the browser, as the sign-in does on the server.
+pub fn build_login_cookie(token: &str, secure: bool, max_age: i64) -> String {
+    format!("{}; Max-Age={max_age}", build_session_cookie(token, secure))
+}
+
+/// A request's session cookie, if it has one.
+pub fn session_cookie(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(k, _)| *k == SESSION_COOKIE)
+        .map(|(_, v)| v.trim().to_string())
+}
+
 /// Format the `Set-Cookie` header value that clears `haruspex_session`.
 pub fn build_clear_session_cookie(secure: bool) -> String {
     if secure {
@@ -616,6 +710,27 @@ pub fn build_clear_session_cookie(secure: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_a_server_with_users_only_an_admin_gets_the_shell() {
+        let mut admin = OwnerScopes::ALL;
+        admin.admin = true;
+        assert!(Role::owner_all().may_use_shell(), "no users: as before");
+        assert!(Role::owner_with_scopes(admin)
+            .for_user(Some("ann".into()))
+            .may_use_shell());
+        assert!(!Role::owner_all()
+            .for_user(Some("bob".into()))
+            .may_use_shell());
+        let guest = Role::Guest {
+            conversation_id: "c".into(),
+            allowed_tools: Vec::new(),
+            guest_id: None,
+            name: None,
+        };
+        assert!(!guest.may_use_shell());
+        assert_eq!(guest.clone().for_user(Some("x".into())), guest);
+    }
 
     fn with(name: header::HeaderName, value: &str) -> HeaderMap {
         let mut h = HeaderMap::new();

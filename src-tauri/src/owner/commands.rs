@@ -39,7 +39,7 @@ pub fn owner_client_create(
     name: String,
     scopes: Vec<Scope>,
 ) -> Result<CreatedOwnerClient, String> {
-    create_client(&api, &name, &scopes)
+    create_client(&api, &name, &scopes, None)
 }
 
 /// A new pairing link for a device. Its token can't be shown again, so this

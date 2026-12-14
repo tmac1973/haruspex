@@ -34,6 +34,11 @@ pub trait OwnerHost: Send + Sync {
     fn web_root(&self) -> Option<PathBuf>;
     /// Turn the engine on or off to match the server.
     fn set_engine(&self, on: bool);
+    /// The server's users, who sign in with a password. None in the
+    /// desktop app, which never has users.
+    fn users(&self) -> Option<Arc<super::users::Users>> {
+        None
+    }
 }
 
 /// Managed state: the running server, if any, and the devices.
@@ -408,6 +413,7 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
         core_api: Some(core_api_state),
         owner_access: owner_on,
         owner_local_only,
+        users: host.users(),
     };
     let running = server::start(services, port, bind_all, tls).await?;
     *api.running.lock_or_recover() = Some(running);
@@ -417,12 +423,14 @@ pub async fn reconcile(api: &OwnerApi, host: &dyn OwnerHost) -> Result<OwnerApiS
     Ok(status(api))
 }
 
+/// Add a device, belonging to `user_id` on a server with users.
 pub fn create_client(
     api: &OwnerApi,
     name: &str,
     scopes: &[Scope],
+    user_id: Option<&str>,
 ) -> Result<CreatedOwnerClient, String> {
-    let (client, token) = api.clients()?.create(name, scopes)?;
+    let (client, token) = api.clients()?.create(name, scopes, user_id)?;
     let pair_code = api.pairing.issue(&token)?;
     Ok(CreatedOwnerClient {
         client,
@@ -600,6 +608,7 @@ mod tests {
             core_api: None,
             owner_access: true,
             owner_local_only: false,
+            users: None,
         };
         let tls = crate::owner::tls::server_config(&identity).unwrap();
         let running = server::start(services, 0, false, tls).await.unwrap();
@@ -643,7 +652,7 @@ mod tests {
     fn without_a_data_folder_every_device_command_says_why() {
         let api = OwnerApi::load(None);
         assert_eq!(
-            create_client(&api, "Phone", &a_scope()).unwrap_err(),
+            create_client(&api, "Phone", &a_scope(), None).unwrap_err(),
             NO_DEVICE_FOLDER
         );
         assert_eq!(pair_client(&api, "abc").unwrap_err(), NO_DEVICE_FOLDER);
@@ -656,7 +665,7 @@ mod tests {
         let file = dir.join("owner-clients.json");
         std::fs::write(&file, b"{ not json").unwrap();
         let api = api_in(&dir);
-        let err = create_client(&api, "Phone", &a_scope()).unwrap_err();
+        let err = create_client(&api, "Phone", &a_scope(), None).unwrap_err();
         assert!(err.contains("owner-clients.json"), "{err}");
         assert!(revoke_client(&api, "abc").is_err());
         assert_eq!(std::fs::read(&file).unwrap(), b"{ not json");
@@ -666,8 +675,8 @@ mod tests {
     fn a_device_is_refused_without_a_name_or_a_permission() {
         let dir = temp_dir("owner_refuse");
         let api = api_in(&dir);
-        assert!(create_client(&api, "  ", &a_scope()).is_err());
-        assert!(create_client(&api, "Phone", &[]).is_err());
+        assert!(create_client(&api, "  ", &a_scope(), None).is_err());
+        assert!(create_client(&api, "Phone", &[], None).is_err());
         assert!(api.clients().unwrap().list().is_empty());
     }
 
@@ -675,7 +684,7 @@ mod tests {
     fn a_new_device_gets_a_code_that_pairs_a_browser_with_its_token() {
         let dir = temp_dir("owner_create");
         let api = api_in(&dir);
-        let made = create_client(&api, "Phone", &a_scope()).unwrap();
+        let made = create_client(&api, "Phone", &a_scope(), None).unwrap();
         assert_eq!(made.client.name, "Phone");
         assert_eq!(
             api.pairing.redeem(&made.pair_code),
@@ -694,7 +703,7 @@ mod tests {
     fn pairing_again_replaces_the_token() {
         let dir = temp_dir("owner_pair");
         let api = api_in(&dir);
-        let made = create_client(&api, "Phone", &a_scope()).unwrap();
+        let made = create_client(&api, "Phone", &a_scope(), None).unwrap();
         let again = pair_client(&api, &made.client.id).unwrap();
         assert_ne!(again.token, made.token);
         assert_eq!(
@@ -717,7 +726,7 @@ mod tests {
     fn revoking_ends_the_token_and_says_whether_there_was_a_device() {
         let dir = temp_dir("owner_revoke");
         let api = api_in(&dir);
-        let made = create_client(&api, "Phone", &a_scope()).unwrap();
+        let made = create_client(&api, "Phone", &a_scope(), None).unwrap();
         assert_eq!(revoke_client(&api, "nope"), Ok(false));
         assert_eq!(revoke_client(&api, &made.client.id), Ok(true));
         assert!(api.clients().unwrap().authenticate(&made.token).is_none());
@@ -728,7 +737,7 @@ mod tests {
     fn a_created_device_never_shows_its_token_in_a_log() {
         let dir = temp_dir("owner_debug");
         let api = api_in(&dir);
-        let made = create_client(&api, "Phone", &a_scope()).unwrap();
+        let made = create_client(&api, "Phone", &a_scope(), None).unwrap();
         let shown = format!("{made:?}");
         assert!(!shown.contains(&made.token));
         assert!(!shown.contains(&made.pair_code));

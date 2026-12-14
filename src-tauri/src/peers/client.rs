@@ -350,7 +350,7 @@ mod tests {
         let err = c.op(&json!({ "type": "sessions.list" })).await.unwrap_err();
         assert_eq!(err, NOT_LET_IN);
 
-        let (_, token) = o.clients.create("laptop", &[Scope::Read]).unwrap();
+        let (_, token) = o.clients.create("laptop", &[Scope::Read], None).unwrap();
         crate::secrets::seed_for_test(&token_key(ID), &token);
         let c = PeerClient::new(o.config("127.0.0.1", PeerAuthKind::Token)).unwrap();
         assert!(c.op(&json!({ "type": "sessions.list" })).await.is_ok());

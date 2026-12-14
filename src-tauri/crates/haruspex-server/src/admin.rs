@@ -35,9 +35,13 @@ pub struct ServerHostRpc {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct CreateArgs {
     name: String,
     scopes: Vec<Scope>,
+    /// The user the device belongs to, on a server with users.
+    #[serde(default)]
+    user_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -90,7 +94,7 @@ async fn call(
         "owner_clients_list" => to_json(owner.clients()?.list()),
         "owner_client_create" => {
             let a: CreateArgs = parse(args)?;
-            to_json(api::create_client(owner, &a.name, &a.scopes)?)
+            to_json(create_device(host, owner, a)?)
         }
         "owner_client_pair" => to_json(api::pair_client(owner, &parse::<IdArgs>(args)?.id)?),
         "owner_client_revoke" => to_json(api::revoke_client(owner, &parse::<IdArgs>(args)?.id)?),
@@ -101,6 +105,21 @@ async fn call(
         "owner_api_apply" => apply(host, owner).await,
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Add a device. On a server with users it must belong to one of them.
+fn create_device(
+    host: &ServerHost,
+    owner: &Arc<OwnerApi>,
+    a: CreateArgs,
+) -> Result<api::CreatedOwnerClient, String> {
+    let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
+    let user_id = match (users.any(), a.user_id) {
+        (false, _) => None,
+        (true, Some(id)) if users.get(&id).is_some() => Some(id),
+        (true, _) => return Err("Choose the user the device belongs to.".into()),
+    };
+    api::create_client(owner, &a.name, &a.scopes, user_id.as_deref())
 }
 
 /// Put Settings → Remote control's port and network back to what is being

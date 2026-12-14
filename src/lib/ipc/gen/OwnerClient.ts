@@ -8,4 +8,9 @@ export type OwnerClient = { id: string, name: string, scopes: Array<Scope>,
 /**
  * Unix seconds.
  */
-createdAt: number, lastSeen: number | null, };
+createdAt: number, lastSeen: number | null, 
+/**
+ * The server user it belongs to (`db::users`). None on the desktop and
+ * on a server with no users.
+ */
+userId?: string, };

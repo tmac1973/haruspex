@@ -113,6 +113,7 @@ impl Other {
             core_api: None,
             owner_access: true,
             owner_local_only: false,
+            users: None,
         };
         let running = start(services, self.port, false, self.tls.clone())
             .await

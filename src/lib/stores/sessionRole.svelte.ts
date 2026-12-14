@@ -4,14 +4,20 @@
  * - On Desktop (`isTauriRuntime()`): always `owner` with zero network calls.
  * - In Remote Browser: queries `GET /api/v1/session` using the `HttpOnly`
  *   session cookie, or exchanges `?invite=<token>` via `POST /api/v1/auth/session`
- *   and strips the token from the address bar.
+ *   and strips the token from the address bar. On a server with users it
+ *   signs in with a name and password (`POST /api/v1/auth/login`).
  */
 
 import { isTauriRuntime } from '#lib/ipc/transport.ts';
 
 export type SessionRoleState =
 	| { status: 'loading' }
-	| { status: 'unauthenticated'; error: string | null }
+	| {
+			status: 'unauthenticated';
+			error: string | null;
+			/** The server has users: sign in with a name and password. */
+			passwordLogin?: boolean;
+	  }
 	| {
 			status: 'owner';
 			/** Administers this computer: a device with Settings on a server with no window. */
@@ -20,6 +26,8 @@ export type SessionRoleState =
 			settings: boolean;
 			/** The paired device this browser signed in as; none on the desktop or a trusted computer. */
 			deviceId: string | null;
+			/** The server user this is; none on the desktop or a server with no users. */
+			userId: string | null;
 	  }
 	| {
 			status: 'guest';
@@ -36,7 +44,8 @@ const WINDOW_ROLE: SessionRoleState = {
 	status: 'owner',
 	admin: false,
 	settings: true,
-	deviceId: null
+	deviceId: null,
+	userId: null
 };
 
 let roleState = $state<SessionRoleState>(isTauriRuntime() ? WINDOW_ROLE : { status: 'loading' });
@@ -70,6 +79,25 @@ export function sessionDeviceId(): string | null {
 	return roleState.status === 'owner' ? roleState.deviceId : null;
 }
 
+/** The server user this browser is, if the server has users. */
+export function sessionUserId(): string | null {
+	return roleState.status === 'owner' ? roleState.userId : null;
+}
+
+/**
+ * Whether this client may have the Shell tab: it runs as the server's own
+ * account, so on a server with users only an admin does.
+ */
+export function mayUseShell(): boolean {
+	return roleState.status === 'owner' && (roleState.userId === null || roleState.admin);
+}
+
+/** An unauthenticated state that keeps whether the server signs in with a password. */
+function signedOut(error: string | null, passwordLogin?: boolean): SessionRoleState {
+	const known = roleState.status === 'unauthenticated' ? roleState.passwordLogin : undefined;
+	return { status: 'unauthenticated', error, passwordLogin: passwordLogin ?? known };
+}
+
 function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 	if (data.role === 'owner') {
 		const scopes = (data.scopes ?? {}) as Record<string, unknown>;
@@ -78,7 +106,8 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 			admin: scopes.admin === true,
 			// The server checks every change; an answer without scopes is let try.
 			settings: scopes.settings !== false,
-			deviceId: typeof data.device_id === 'string' ? data.device_id : null
+			deviceId: typeof data.device_id === 'string' ? data.device_id : null,
+			userId: typeof data.user_id === 'string' ? data.user_id : null
 		};
 	}
 	if (data.role === 'guest' && typeof data.conversation_id === 'string') {
@@ -99,7 +128,7 @@ function parseRolePayload(data: Record<string, unknown>): SessionRoleState {
 export async function authenticateRemoteToken(token: string): Promise<boolean> {
 	const trimmed = token.trim();
 	if (!trimmed) {
-		roleState = { status: 'unauthenticated', error: 'Please enter a token or invite code.' };
+		roleState = signedOut('Please enter a token or invite code.');
 		return false;
 	}
 	try {
@@ -113,20 +142,42 @@ export async function authenticateRemoteToken(token: string): Promise<boolean> {
 			body: JSON.stringify({ token: trimmed })
 		});
 		if (!res.ok) {
-			roleState = {
-				status: 'unauthenticated',
-				error: (await errorOf(res)) ?? 'Invalid or expired access token.'
-			};
+			roleState = signedOut((await errorOf(res)) ?? 'Invalid or expired access token.');
 			return false;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
 		roleState = parseRolePayload(data);
 		return roleState.status === 'owner' || roleState.status === 'guest';
 	} catch (e) {
-		roleState = {
-			status: 'unauthenticated',
-			error: e instanceof Error ? e.message : 'Unable to reach Haruspex server.'
-		};
+		roleState = signedOut(e instanceof Error ? e.message : 'Unable to reach Haruspex server.');
+		return false;
+	}
+}
+
+/** Sign in to a server with users. Resolves to whether it worked. */
+export async function signInWithPassword(name: string, password: string): Promise<boolean> {
+	if (!name.trim() || !password) {
+		roleState = signedOut('Enter your name and password.', true);
+		return false;
+	}
+	try {
+		const res = await fetch('/api/v1/auth/login', {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json', 'X-Haruspex': '1' },
+			body: JSON.stringify({ name: name.trim(), password })
+		});
+		if (!res.ok) {
+			roleState = signedOut((await errorOf(res)) ?? 'Wrong name or password.', true);
+			return false;
+		}
+		roleState = parseRolePayload((await res.json()) as Record<string, unknown>);
+		return roleState.status === 'owner';
+	} catch (e) {
+		roleState = signedOut(
+			e instanceof Error ? e.message : 'Unable to reach Haruspex server.',
+			true
+		);
 		return false;
 	}
 }
@@ -168,18 +219,22 @@ export async function resolveSessionRole(): Promise<SessionRoleState> {
 			headers: { 'X-Haruspex': '1' }
 		});
 		if (!res.ok) {
-			// Guest chat full says so; anything else is the sign-in page.
-			roleState = {
-				status: 'unauthenticated',
-				error: res.status === 503 ? await errorOf(res) : null
+			// Guest chat full says so; anything else is the sign-in page,
+			// with a name and password when the server has users.
+			const body = (await res.json().catch(() => ({}))) as {
+				error?: unknown;
+				passwordLogin?: unknown;
 			};
+			const error =
+				res.status === 503 && typeof body.error === 'string' && body.error ? body.error : null;
+			roleState = signedOut(error, body.passwordLogin === true);
 			return roleState;
 		}
 		const data = (await res.json()) as Record<string, unknown>;
 		roleState = parseRolePayload(data);
 		return roleState;
 	} catch {
-		roleState = { status: 'unauthenticated', error: 'Unable to reach Haruspex server.' };
+		roleState = signedOut('Unable to reach Haruspex server.');
 		return roleState;
 	}
 }
@@ -218,12 +273,14 @@ export function setGuestName(name: string): Promise<void> {
 
 export async function logoutRemoteSession(): Promise<void> {
 	if (isTauriRuntime()) return;
+	// A user signs back in with a password; a device with its token.
+	const hadUser = sessionUserId() !== null;
 	await fetch('/api/v1/auth/logout', {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'X-Haruspex': '1' }
 	}).catch(() => {});
-	roleState = { status: 'unauthenticated', error: null };
+	roleState = { status: 'unauthenticated', error: null, passwordLogin: hadUser };
 }
 
 export function __resetSessionRoleForTest(): void {

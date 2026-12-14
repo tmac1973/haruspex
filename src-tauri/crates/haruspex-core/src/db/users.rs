@@ -1,0 +1,467 @@
+//! The people who sign in to a server, and their signed-in browsers.
+//!
+//! A server with no users works as it always has: paired devices and
+//! trusted computers. Its first user turns it multi-user (`has_users`).
+//! The desktop app never has users.
+//!
+//! Only a password's hash is kept (argon2, made in `haruspex-services`'
+//! `owner::users`), and only a login token's SHA-256: neither is a secret,
+//! and a lost one is replaced rather than recovered.
+
+use super::*;
+use rusqlite::{params, OptionalExtension};
+
+/// What a user may do in a shell (`docs/server.md`). Only `off` is enforced
+/// so far: the Shell tab and the remote terminal are the admin's alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ShellAccess {
+    #[default]
+    Off,
+    /// A terminal in the command sandbox, seeing only the user's workspaces.
+    Sandboxed,
+    /// A terminal as the user's own login on the server, over ssh.
+    HostAccount,
+}
+
+impl ShellAccess {
+    fn as_str(self) -> &'static str {
+        match self {
+            ShellAccess::Off => "off",
+            ShellAccess::Sandboxed => "sandboxed",
+            ShellAccess::HostAccount => "host_account",
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        match s {
+            "sandboxed" => ShellAccess::Sandboxed,
+            "host_account" => ShellAccess::HostAccount,
+            _ => ShellAccess::Off,
+        }
+    }
+}
+
+/// A user as Settings shows them. Never carries the password's hash.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct User {
+    pub id: String,
+    /// What they sign in with; unique, ignoring case.
+    pub name: String,
+    /// Instance settings, models, API keys, users and MCP installs.
+    pub admin: bool,
+    pub shell: ShellAccess,
+    /// The folders Code and chat may work in, beyond the user's default.
+    pub workspace_roots: Vec<String>,
+    /// Unix seconds.
+    #[ts(type = "number")]
+    pub created_at: i64,
+}
+
+/// A change to a user; `None` leaves a field as it is.
+#[derive(Clone, Debug, Default, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UserPatch {
+    #[serde(default)]
+    #[ts(optional)]
+    pub admin: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub shell: Option<ShellAccess>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub workspace_roots: Option<Vec<String>>,
+}
+
+const USER_COLUMNS: &str = "id, name, admin, shell, workspace_roots, created_at";
+
+fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    let roots: String = r.get(4)?;
+    Ok(User {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        admin: r.get::<_, i64>(2)? != 0,
+        shell: ShellAccess::parse(&r.get::<_, String>(3)?),
+        workspace_roots: serde_json::from_str(&roots).unwrap_or_default(),
+        created_at: r.get(5)?,
+    })
+}
+
+/// A name a user may have: 1–64 characters, letters, digits, `.`, `_`, `-`.
+pub fn valid_user_name(name: &str) -> bool {
+    (1..=64).contains(&name.chars().count())
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+impl Database {
+    /// Whether this server has users, which makes it multi-user.
+    pub fn has_users(&self) -> Result<bool, String> {
+        self.conn()
+            .query_row("SELECT EXISTS (SELECT 1 FROM users)", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map(|n| n != 0)
+            .map_err(|e| format!("Users query failed: {e}"))
+    }
+
+    /// Every user, oldest first.
+    pub fn list_users(&self) -> Result<Vec<User>, String> {
+        let conn = self.conn();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT {USER_COLUMNS} FROM users ORDER BY created_at, rowid"
+            ))
+            .map_err(|e| format!("Users query failed: {e}"))?;
+        let rows = stmt
+            .query_map([], user_row)
+            .map_err(|e| format!("Users query failed: {e}"))?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|e| format!("Users query failed: {e}"))
+    }
+
+    pub fn get_user(&self, id: &str) -> Result<Option<User>, String> {
+        self.conn()
+            .query_row(
+                &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"),
+                params![id],
+                user_row,
+            )
+            .optional()
+            .map_err(|e| format!("User query failed: {e}"))
+    }
+
+    /// A user by the name they sign in with, ignoring case, and their
+    /// password's hash.
+    pub fn user_for_login(&self, name: &str) -> Result<Option<(User, String)>, String> {
+        self.conn()
+            .query_row(
+                &format!(
+                    "SELECT {USER_COLUMNS}, password_hash FROM users
+                     WHERE name = ?1 COLLATE NOCASE"
+                ),
+                params![name.trim()],
+                |r| Ok((user_row(r)?, r.get::<_, String>(6)?)),
+            )
+            .optional()
+            .map_err(|e| format!("User query failed: {e}"))
+    }
+
+    /// Add a user. Refused when the name is taken (ignoring case) or not one
+    /// a user may have.
+    pub fn create_user(
+        &self,
+        name: &str,
+        password_hash: &str,
+        admin: bool,
+        now: i64,
+    ) -> Result<User, String> {
+        let name = name.trim();
+        if !valid_user_name(name) {
+            return Err(
+                "A user name is 1 to 64 letters, digits, dots, dashes or underscores".into(),
+            );
+        }
+        let user = User {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            admin,
+            shell: ShellAccess::Off,
+            workspace_roots: Vec::new(),
+            created_at: now,
+        };
+        let conn = self.conn();
+        let taken: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE name = ?1 COLLATE NOCASE)",
+                params![name],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n != 0)
+            .map_err(|e| format!("User query failed: {e}"))?;
+        if taken {
+            return Err(format!("There is already a user called {name}"));
+        }
+        conn.execute(
+            "INSERT INTO users (id, name, password_hash, admin, shell, workspace_roots,
+                                created_at, password_changed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, '[]', ?6, ?6)",
+            params![
+                user.id,
+                user.name,
+                password_hash,
+                admin as i64,
+                user.shell.as_str(),
+                now
+            ],
+        )
+        .map_err(|e| format!("Adding the user failed: {e}"))?;
+        Ok(user)
+    }
+
+    /// Replace a user's password and sign out every browser they had.
+    pub fn set_user_password(&self, id: &str, password_hash: &str, now: i64) -> Result<(), String> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Password change failed: {e}"))?;
+        let changed = tx
+            .execute(
+                "UPDATE users SET password_hash = ?2, password_changed_at = ?3 WHERE id = ?1",
+                params![id, password_hash, now],
+            )
+            .map_err(|e| format!("Password change failed: {e}"))?;
+        if changed == 0 {
+            return Err("No such user".into());
+        }
+        tx.execute("DELETE FROM user_logins WHERE user_id = ?1", params![id])
+            .map_err(|e| format!("Password change failed: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("Password change failed: {e}"))
+    }
+
+    /// Change what a user may do. Refused when it would leave no admin.
+    pub fn update_user(&self, id: &str, patch: &UserPatch) -> Result<User, String> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("User update failed: {e}"))?;
+        let changed = tx
+            .execute(
+                "UPDATE users SET
+                    admin = COALESCE(?2, admin),
+                    shell = COALESCE(?3, shell),
+                    workspace_roots = COALESCE(?4, workspace_roots)
+                 WHERE id = ?1",
+                params![
+                    id,
+                    patch.admin.map(i64::from),
+                    patch.shell.map(ShellAccess::as_str),
+                    patch
+                        .workspace_roots
+                        .as_ref()
+                        .map(|r| serde_json::to_string(r).unwrap_or_else(|_| "[]".into()))
+                ],
+            )
+            .map_err(|e| format!("User update failed: {e}"))?;
+        if changed == 0 {
+            return Err("No such user".into());
+        }
+        refuse_no_admin(&tx)?;
+        let user = tx
+            .query_row(
+                &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"),
+                params![id],
+                user_row,
+            )
+            .map_err(|e| format!("User update failed: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("User update failed: {e}"))?;
+        Ok(user)
+    }
+
+    /// Remove a user and sign out their browsers. Refused for the last admin.
+    /// Their devices are the caller's to revoke (`owner::clients`).
+    pub fn delete_user(&self, id: &str) -> Result<bool, String> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Removing the user failed: {e}"))?;
+        tx.execute("DELETE FROM user_logins WHERE user_id = ?1", params![id])
+            .map_err(|e| format!("Removing the user failed: {e}"))?;
+        let removed = tx
+            .execute("DELETE FROM users WHERE id = ?1", params![id])
+            .map_err(|e| format!("Removing the user failed: {e}"))?;
+        refuse_no_admin(&tx)?;
+        tx.commit()
+            .map_err(|e| format!("Removing the user failed: {e}"))?;
+        Ok(removed > 0)
+    }
+
+    /// Keep a new sign-in: the SHA-256 of its token, good until `expires_at`.
+    pub fn create_user_login(
+        &self,
+        token_hash: &str,
+        user_id: &str,
+        now: i64,
+        expires_at: i64,
+    ) -> Result<(), String> {
+        let conn = self.conn();
+        // Gone sign-ins go whenever a new one is kept.
+        conn.execute(
+            "DELETE FROM user_logins WHERE expires_at <= ?1",
+            params![now],
+        )
+        .map_err(|e| format!("Sign-in failed: {e}"))?;
+        conn.execute(
+            "INSERT INTO user_logins (token_hash, user_id, created_at, last_seen, expires_at)
+             VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![token_hash, user_id, now, expires_at],
+        )
+        .map_err(|e| format!("Sign-in failed: {e}"))?;
+        Ok(())
+    }
+
+    /// The user a sign-in belongs to, while it hasn't expired. A sign-in used
+    /// more than `refresh_after` seconds since it was last extended runs
+    /// until `now + lifetime` from now on, so one in use never expires.
+    pub fn user_for_login_token(
+        &self,
+        token_hash: &str,
+        now: i64,
+        lifetime: i64,
+        refresh_after: i64,
+    ) -> Result<Option<User>, String> {
+        let conn = self.conn();
+        let found = conn
+            .query_row(
+                &format!(
+                    "SELECT {}, l.last_seen FROM user_logins l JOIN users u ON u.id = l.user_id
+                     WHERE l.token_hash = ?1 AND l.expires_at > ?2",
+                    USER_COLUMNS
+                        .split(", ")
+                        .map(|c| format!("u.{c}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                params![token_hash, now],
+                |r| Ok((user_row(r)?, r.get::<_, i64>(6)?)),
+            )
+            .optional()
+            .map_err(|e| format!("Sign-in query failed: {e}"))?;
+        let Some((user, last_seen)) = found else {
+            return Ok(None);
+        };
+        if now - last_seen >= refresh_after {
+            conn.execute(
+                "UPDATE user_logins SET last_seen = ?2, expires_at = ?3 WHERE token_hash = ?1",
+                params![token_hash, now, now + lifetime],
+            )
+            .map_err(|e| format!("Sign-in update failed: {e}"))?;
+        }
+        Ok(Some(user))
+    }
+
+    /// Sign out one browser.
+    pub fn delete_user_login(&self, token_hash: &str) -> Result<(), String> {
+        self.conn()
+            .execute(
+                "DELETE FROM user_logins WHERE token_hash = ?1",
+                params![token_hash],
+            )
+            .map(|_| ())
+            .map_err(|e| format!("Sign-out failed: {e}"))
+    }
+}
+
+/// Fail when users exist and none is an admin: nobody could manage them.
+fn refuse_no_admin(conn: &rusqlite::Connection) -> Result<(), String> {
+    let (users, admins): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(*), COALESCE(SUM(admin), 0) FROM users",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| format!("Users query failed: {e}"))?;
+    if users > 0 && admins == 0 {
+        return Err("A server with users needs at least one admin".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn db() -> Database {
+        Database::open_in_memory()
+    }
+
+    #[test]
+    fn a_name_is_unique_ignoring_case() {
+        let db = db();
+        assert!(!db.has_users().unwrap());
+        let ann = db.create_user("Ann", "h1", true, 1).unwrap();
+        assert!(db.has_users().unwrap());
+        assert!(db.create_user("ann", "h2", false, 2).is_err());
+        assert!(db.create_user("bad name", "h", false, 2).is_err());
+        assert!(db.create_user("", "h", false, 2).is_err());
+        let (found, hash) = db.user_for_login(" ANN ").unwrap().unwrap();
+        assert_eq!(found, ann);
+        assert_eq!(hash, "h1");
+        assert!(db.user_for_login("bob").unwrap().is_none());
+    }
+
+    #[test]
+    fn the_last_admin_stays() {
+        let db = db();
+        let ann = db.create_user("ann", "h", true, 1).unwrap();
+        let bob = db.create_user("bob", "h", false, 2).unwrap();
+        let demote = UserPatch {
+            admin: Some(false),
+            ..Default::default()
+        };
+        assert!(db.update_user(&ann.id, &demote).is_err());
+        assert!(db.delete_user(&ann.id).is_err());
+        assert!(db.get_user(&ann.id).unwrap().unwrap().admin);
+
+        let promoted = db
+            .update_user(
+                &bob.id,
+                &UserPatch {
+                    admin: Some(true),
+                    shell: Some(ShellAccess::Sandboxed),
+                    workspace_roots: Some(vec!["/srv/a".into()]),
+                },
+            )
+            .unwrap();
+        assert!(promoted.admin);
+        assert_eq!(promoted.shell, ShellAccess::Sandboxed);
+        assert_eq!(promoted.workspace_roots, vec!["/srv/a".to_string()]);
+        assert!(db.delete_user(&ann.id).unwrap());
+        assert_eq!(db.list_users().unwrap(), vec![promoted]);
+    }
+
+    #[test]
+    fn a_sign_in_slides_and_ends() {
+        let db = db();
+        let ann = db.create_user("ann", "h", true, 0).unwrap();
+        let day = 86_400;
+        db.create_user_login("t1", &ann.id, 0, 30 * day).unwrap();
+        let find = |now| db.user_for_login_token("t1", now, 30 * day, 60).unwrap();
+        // Used on day 29, it runs to day 59.
+        assert_eq!(find(29 * day).unwrap().id, ann.id);
+        assert!(find(58 * day).is_some());
+        assert!(find(200 * day).is_none());
+
+        db.create_user_login("t2", &ann.id, 0, 30 * day).unwrap();
+        db.delete_user_login("t2").unwrap();
+        assert!(db.user_for_login_token("t2", 1, day, 60).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_new_password_signs_everyone_out() {
+        let db = db();
+        let ann = db.create_user("ann", "old", true, 0).unwrap();
+        db.create_user_login("t", &ann.id, 0, 100).unwrap();
+        db.set_user_password(&ann.id, "new", 5).unwrap();
+        assert!(db.user_for_login_token("t", 1, 100, 60).unwrap().is_none());
+        assert_eq!(db.user_for_login("ann").unwrap().unwrap().1, "new");
+        assert!(db.set_user_password("nobody", "x", 5).is_err());
+    }
+
+    #[test]
+    fn removing_a_user_signs_them_out() {
+        let db = db();
+        db.create_user("ann", "h", true, 0).unwrap();
+        let bob = db.create_user("bob", "h", false, 0).unwrap();
+        db.create_user_login("t", &bob.id, 0, 100).unwrap();
+        assert!(db.delete_user(&bob.id).unwrap());
+        assert!(db.user_for_login_token("t", 1, 100, 60).unwrap().is_none());
+    }
+}

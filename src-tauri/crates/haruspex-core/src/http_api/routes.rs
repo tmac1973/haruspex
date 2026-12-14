@@ -180,6 +180,72 @@ async fn auth_create_session(
     }
 }
 
+#[derive(Deserialize)]
+struct LoginBody {
+    name: String,
+    password: String,
+}
+
+/// Sign in with a name and a password, on a server with users. A wrong
+/// pair counts toward the address's throttle, as a wrong token does.
+async fn auth_login(
+    State(state): State<HttpApiState>,
+    peer_ip: Option<axum::Extension<crate::http_api::PeerIp>>,
+    headers: HeaderMap,
+    Json(body): Json<LoginBody>,
+) -> impl IntoResponse {
+    if crate::http_api::auth::cross_site(&headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Cross-site requests are refused" })),
+        )
+            .into_response();
+    }
+    let ip = peer_ip.map(|e| e.0 .0);
+    if state.auth.is_throttled(ip) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "Too many failed attempts; wait a minute" })),
+        )
+            .into_response();
+    }
+    let Some(login) = state.auth.password_login() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "This server has no users to sign in as" })),
+        )
+            .into_response();
+    };
+    // Hashing a password takes a while: off the async workers.
+    let signed_in = tokio::task::spawn_blocking(move || login.sign_in(&body.name, &body.password))
+        .await
+        .ok()
+        .flatten();
+    match signed_in {
+        Some((token, role)) => {
+            let cookie = crate::http_api::auth::build_login_cookie(
+                &token,
+                state.secure_cookies,
+                crate::http_api::auth::LOGIN_LIFETIME_SECS,
+            );
+            (
+                StatusCode::OK,
+                [(axum::http::header::SET_COOKIE, cookie)],
+                Json(json!(role)),
+            )
+                .into_response()
+        }
+        None => {
+            state.auth.record_auth_failure(ip);
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "Wrong name or password" })),
+            )
+                .into_response()
+        }
+    }
+}
+
 async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> impl IntoResponse {
     if crate::http_api::auth::cross_site(&headers) {
         return (
@@ -187,6 +253,13 @@ async fn auth_logout(State(state): State<HttpApiState>, headers: HeaderMap) -> i
             Json(json!({ "error": "Cross-site requests are refused" })),
         )
             .into_response();
+    }
+    // A password sign-in ends on the server too, not only in this browser.
+    if let (Some(token), Some(login)) = (
+        crate::http_api::auth::session_cookie(&headers),
+        state.auth.password_login(),
+    ) {
+        login.sign_out(&token);
     }
     let cookie = build_clear_session_cookie(state.secure_cookies);
     let guest = crate::http_api::guests::Guests::clear_cookie(state.secure_cookies);
@@ -208,6 +281,28 @@ async fn get_session(
 ) -> impl IntoResponse {
     let ip = peer_ip.map(|e| e.0 .0);
     match state.auth.authenticate_request_quiet(&headers, ip, true) {
+        // A password sign-in's cookie runs for another 30 days from each
+        // page load, as the sign-in does on the server.
+        Ok(role) if role.user_id().is_some() => {
+            match crate::http_api::auth::session_cookie(&headers)
+                .filter(|t| t.starts_with(crate::http_api::auth::LOGIN_TOKEN_PREFIX))
+            {
+                Some(token) => (
+                    StatusCode::OK,
+                    [(
+                        axum::http::header::SET_COOKIE,
+                        crate::http_api::auth::build_login_cookie(
+                            &token,
+                            state.secure_cookies,
+                            crate::http_api::auth::LOGIN_LIFETIME_SECS,
+                        ),
+                    )],
+                    Json(json!(role)),
+                )
+                    .into_response(),
+                None => (StatusCode::OK, Json(json!(role))).into_response(),
+            }
+        }
         Ok(role) => (StatusCode::OK, Json(json!(role))).into_response(),
         // Guest chat's "These computers" / "My whole network": a browser that
         // comes in without the link gets a guest's cookie here, the page's
@@ -223,7 +318,13 @@ async fn get_session(
             {
                 state.auth.record_auth_failure(ip);
             }
-            (code, Json(json!({ "error": "Unauthorized" }))).into_response()
+            // The page shows a name and password form when it may sign in.
+            let password_login = state.auth.password_login().is_some();
+            (
+                code,
+                Json(json!({ "error": "Unauthorized", "passwordLogin": password_login })),
+            )
+                .into_response()
         }
     }
 }
@@ -623,6 +724,7 @@ pub fn build_router(state: HttpApiState) -> Router {
         .route("/app/", get(redirect_app_to_root))
         .route("/api/v1/session", get(get_session))
         .route("/api/v1/auth/session", post(auth_create_session))
+        .route("/api/v1/auth/login", post(auth_login))
         .route("/api/v1/auth/logout", post(auth_logout))
         .route(
             "/api/v1/guest/new-chat",

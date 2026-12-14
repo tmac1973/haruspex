@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { callRpc, isTauriRuntime } from '#lib/ipc/transport.ts';
 	import { getLiveSettings } from '#lib/stores/settings.ts';
+	import { mayUseShell } from '#lib/stores/sessionRole.svelte.ts';
 	import ShellPane from '#lib/components/shell/ShellPane.svelte';
 	import ShellTabStrip from '#lib/components/shell/ShellTabStrip.svelte';
 	import { getActiveTab } from '#lib/stores/activeTab.svelte.ts';
@@ -19,7 +20,9 @@
 	let platformSupported = $state<boolean>(true);
 
 	const isDesktop = isTauriRuntime();
-	const remoteShellAllowed = $derived(isDesktop || getLiveSettings().ownerApiAllowShell);
+	const remoteShellAllowed = $derived(
+		isDesktop || (getLiveSettings().ownerApiAllowShell && mayUseShell())
+	);
 
 	const sessions = $derived(getShellSessions());
 	const activeId = $derived(getActiveShellId());
