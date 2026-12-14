@@ -614,9 +614,72 @@ pub fn setup_command_config(
     args: Vec<String>,
     proxy: Option<&ProxyConfig>,
 ) -> Result<SpawnConfig, String> {
+    let get = |var: &str| std::env::var(var).ok();
+    let args = expand_setup_args(args, || {
+        blender_config_base(get).and_then(|base| newest_blender_addons(&base))
+    });
     let mut spawn = setup_command_in(&servers_root.join(&config.id), config, args, proxy)?;
-    add_desktop_session_env(&mut spawn.env, |var| std::env::var(var).ok());
+    add_desktop_session_env(&mut spawn.env, get);
     Ok(spawn)
+}
+
+/// A setup argument's stand-in for the newest Blender's own add-ons folder
+/// ([`newest_blender_addons`]). Blender's add-on installer otherwise updates
+/// whatever copy it finds first, which after a Blender upgrade is the old
+/// version's folder: "installed", and never loaded by the Blender in use.
+pub const BLENDER_ADDONS: &str = "$blender.addons";
+
+/// `args` with [`BLENDER_ADDONS`] filled in. An argument that names it is
+/// dropped when there is no Blender folder to name, so the program decides
+/// as it would have.
+fn expand_setup_args(
+    args: Vec<String>,
+    blender_addons: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<String> {
+    if !args.iter().any(|a| a.contains(BLENDER_ADDONS)) {
+        return args;
+    }
+    let addons = blender_addons();
+    args.into_iter()
+        .filter_map(|arg| match (&addons, arg.contains(BLENDER_ADDONS)) {
+            (_, false) => Some(arg),
+            (Some(dir), true) => Some(arg.replace(BLENDER_ADDONS, &dir.to_string_lossy())),
+            (None, true) => None,
+        })
+        .collect()
+}
+
+/// Where Blender keeps a folder of settings for each version it has run.
+fn blender_config_base(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = |var: &str| get(var).filter(|v| !v.is_empty()).map(PathBuf::from);
+    if cfg!(windows) {
+        Some(set("APPDATA")?.join("Blender Foundation").join("Blender"))
+    } else if cfg!(target_os = "macos") {
+        Some(set("HOME")?.join("Library/Application Support/Blender"))
+    } else {
+        let config = set("XDG_CONFIG_HOME").or_else(|| Some(set("HOME")?.join(".config")))?;
+        Some(config.join("blender"))
+    }
+}
+
+/// `scripts/addons` in the highest version folder under `base` (`4.2`,
+/// `5.3`), compared as numbers so 5.10 comes after 5.9. `None` when Blender
+/// has never run.
+fn newest_blender_addons(base: &Path) -> Option<PathBuf> {
+    let version = |name: &str| {
+        let (major, minor) = name.split_once('.')?;
+        Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
+    };
+    std::fs::read_dir(base)
+        .ok()?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            version(&name).map(|v| (v, name))
+        })
+        .max()
+        .map(|(_, name)| base.join(name).join("scripts").join("addons"))
 }
 
 /// What a setup command needs from the desktop session to open a browser or
@@ -1477,6 +1540,96 @@ mod tests {
         let mut expected = server.args[..server.args.len() - 1].to_vec();
         expected.extend(["auth".to_string(), "login".to_string()]);
         assert_eq!(setup.args, expected);
+    }
+
+    #[test]
+    fn blender_addons_go_to_the_newest_version_not_an_old_copy() {
+        let base = tempfile::tempdir().unwrap();
+        // An old install in 5.2 (what the add-on installer would update), a
+        // newer Blender in 5.3 and 5.10, and folders that aren't versions.
+        let old = base.path().join("5.2/scripts/addons");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("blender_mcp.py"), "# old").unwrap();
+        for dir in ["5.3/extensions", "5.10", "5.9", "config", "6.x"] {
+            std::fs::create_dir_all(base.path().join(dir)).unwrap();
+        }
+        std::fs::write(base.path().join("7.0"), "a file, not a version").unwrap();
+        assert_eq!(
+            newest_blender_addons(base.path()),
+            Some(base.path().join("5.10").join("scripts").join("addons"))
+        );
+        let none = tempfile::tempdir().unwrap();
+        assert_eq!(newest_blender_addons(none.path()), None);
+        assert_eq!(newest_blender_addons(&none.path().join("missing")), None);
+    }
+
+    #[test]
+    fn the_blender_addons_argument_is_filled_in_or_left_out() {
+        let args = || {
+            vec![
+                "install-addon".to_string(),
+                format!("--addons-dir={BLENDER_ADDONS}"),
+            ]
+        };
+        assert_eq!(
+            expand_setup_args(args(), || Some(PathBuf::from("/b/5.3/scripts/addons"))),
+            ["install-addon", "--addons-dir=/b/5.3/scripts/addons"]
+        );
+        assert_eq!(expand_setup_args(args(), || None), ["install-addon"]);
+        // Nothing is looked up for a step that doesn't ask.
+        assert_eq!(
+            expand_setup_args(vec!["auth".into()], || panic!("looked up")),
+            ["auth"]
+        );
+    }
+
+    #[test]
+    fn blenders_settings_folder_is_where_each_system_keeps_it() {
+        let get = |pairs: &'static [(&'static str, &'static str)]| {
+            move |var: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == var)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        let found = blender_config_base(get(&[
+            ("HOME", "/home/me"),
+            ("APPDATA", r"C:\Users\me\AppData\Roaming"),
+        ]));
+        let want = if cfg!(windows) {
+            PathBuf::from(r"C:\Users\me\AppData\Roaming")
+                .join("Blender Foundation")
+                .join("Blender")
+        } else if cfg!(target_os = "macos") {
+            PathBuf::from("/home/me/Library/Application Support/Blender")
+        } else {
+            PathBuf::from("/home/me/.config/blender")
+        };
+        assert_eq!(found, Some(want));
+        if cfg!(target_os = "linux") {
+            assert_eq!(
+                blender_config_base(get(&[("HOME", "/home/me"), ("XDG_CONFIG_HOME", "/cfg")])),
+                Some(PathBuf::from("/cfg/blender"))
+            );
+        }
+        assert_eq!(blender_config_base(get(&[])), None);
+    }
+
+    #[test]
+    fn blenders_install_step_asks_for_the_newest_addons_folder() {
+        let catalog = super::super::catalog::load().unwrap();
+        let entry = catalog.entry("blender").unwrap();
+        let args = entry
+            .setup
+            .iter()
+            .find_map(|s| match s {
+                super::super::catalog::SetupStep::Command { args, .. } => Some(args.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(args[0], "install-addon");
+        assert!(args.iter().any(|a| a.contains(BLENDER_ADDONS)), "{args:?}");
     }
 
     #[tokio::test]

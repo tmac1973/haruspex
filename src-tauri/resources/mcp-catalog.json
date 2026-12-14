@@ -284,9 +284,10 @@
           "kind": "command",
           "label": "Install the Blender add-on",
           "args": [
-            "install-addon"
+            "install-addon",
+            "--addons-dir=$blender.addons"
           ],
-          "help": "Copies the add-on into Blender's add-ons folder. Blender should be closed while this runs."
+          "help": "Copies the add-on into the add-ons folder of the newest Blender you have opened. Blender should be closed while this runs."
         },
         {
           "kind": "instruction",

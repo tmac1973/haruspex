@@ -9,11 +9,11 @@ MCP servers give the assistant tools from other software: GitHub, Notion, Blende
 
 ## Add an MCP server
 
-- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each says its setup before you add it.
+- **Add from the catalog** opens a list you can search and filter by what adding takes: **Runs on this computer** (GitHub, Google Drive & Sheets, Browser (Playwright)), **Sign in** (Notion, Linear, Sentry, Suno and GitHub (sign in), hosted by the service, nothing installed) or **Needs an app** (Blender, Godot). Each shows its setup first.
 - **Add a server on this computer** runs an MCP program you already have.
-- **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one. Otherwise leave it blank.
+- **Add a remote server** connects to a server's URL, on your network or on the internet. Paste a token if the service gives you one.
 
-**Stop** disconnects a running server, and **Enabled** takes effect at once: off stops it, on starts it.
+**Stop** disconnects a running server. **Enabled** acts at once: off stops it, on starts it.
 
 Each server has **Tools**, a switch per tool. Catalog servers start with a recommended set on; others all off. Tools marked "asks first" ask before they run. Each tool uses context unless tools load when needed (`tool-loading`). Pictures a tool returns reach models that read images.
 
@@ -21,7 +21,7 @@ Each server has **Tools**, a switch per tool. Catalog servers start with a recom
 
 **Edit** changes a local server's program, arguments and secrets; a blank secret is kept. Home's GitHub card uses the GitHub server and its token's access (`home` page).
 
-**Blender and Godot** need the app running with its MCP addon; the card says when it is "not connected".
+**Blender and Godot** need the app running with its MCP addon; the card says when it is "not connected". Blender's addon goes to the newest Blender you've opened.
 
 ## Manage servers from Remote control
 
@@ -48,11 +48,11 @@ Home's GitHub cards, filing issues from a notebook, GitHub request jobs and a Co
 
 ## Update an MCP server
 
-When a release brings a newer version of a catalog server, its card shows **Update**. The old version works until you click it. It keeps setup, sign-ins and tool switches, and resets **Always allow**. Playwright downloads its browser again (about 200 MB). If the new version won't start, the old one comes back. It waits for a running tool. A version Haruspex knows is unsafe won't start; its card says why, and Update fixes it.
+When a release brings a newer version of a catalog server, its card shows **Update**. The old version works until you click it. It keeps setup, sign-ins and tool switches, and resets **Always allow**. Playwright downloads its browser again (about 200 MB). If the new version won't start, the old one returns. It waits for a running tool. A version Haruspex knows is unsafe won't start; its card says why, and Update fixes it.
 
 ## Test a web app in a browser
 
-**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own go to `.haruspex/playwright/`. The browser closes after 5 idle minutes. Setup downloads its own Chromium (400 MB). It never uses your own browser or logins.
+**Browser (Playwright)** from the catalog lets the assistant open pages in a headless Chromium, use them, and read their console and network requests. It reaches `localhost`, so the Code tab can test the app it builds; 3D pages use your GPU. Files you ask for go to the working folder; its own go to `.haruspex/playwright/`. It closes after 5 idle minutes. Setup downloads its own Chromium (400 MB); it never uses your browser or logins.
 
 Its tools are on by default. Reading a page, its console and requests, screenshots, and opening a page on `localhost` run without asking; the rest ask first, and **Always allow** stops asking for that tool.
 
