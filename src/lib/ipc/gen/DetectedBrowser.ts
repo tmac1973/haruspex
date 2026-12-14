@@ -16,4 +16,9 @@ version: string,
  * True when this came from the settings override or the env var, so the
  * UI can explain a choice the user might not remember making.
  */
-from_override: boolean, };
+from_override: boolean, 
+/**
+ * Why the browser path in settings didn't work, when detection went on
+ * to find this one instead: the user should hear their path was wrong.
+ */
+override_error: string | null, };

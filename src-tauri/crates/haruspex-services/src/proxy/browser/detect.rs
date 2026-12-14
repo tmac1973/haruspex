@@ -23,6 +23,9 @@ pub struct DetectedBrowser {
     /// True when this came from the settings override or the env var, so the
     /// UI can explain a choice the user might not remember making.
     pub from_override: bool,
+    /// Why the browser path in settings didn't work, when detection went on
+    /// to find this one instead: the user should hear their path was wrong.
+    pub override_error: Option<String>,
 }
 
 /// Why detection failed, with the ground it covered — a bare "not found" turns
@@ -228,6 +231,7 @@ pub fn detect(override_path: Option<&str>) -> DetectionResult {
                     path,
                     version,
                     from_override: true,
+                    override_error: None,
                 })
             }
             Err(e) => override_error = Some(e),
@@ -254,6 +258,7 @@ pub fn detect(override_path: Option<&str>) -> DetectionResult {
                 path: shown,
                 version,
                 from_override: false,
+                override_error,
             });
         }
     }
@@ -309,13 +314,20 @@ mod tests {
     fn failure_lists_the_locations_searched() {
         // An override that cannot verify: detection continues, but the override
         // error is preserved so a stale setting reads as a broken setting.
-        let result = detect(Some("/nonexistent/browser-xyz"));
-        if let Err(failure) = result {
-            assert!(!failure.searched.is_empty());
-            assert!(failure.override_error.is_some());
+        // On a machine with a real browser, detection finds it, and still
+        // says the override was wrong.
+        match detect(Some("/nonexistent/browser-xyz")) {
+            Err(failure) => {
+                assert!(!failure.searched.is_empty());
+                assert!(failure.override_error.is_some());
+            }
+            Ok(found) => {
+                assert!(!found.from_override);
+                assert!(
+                    found.override_error.is_some(),
+                    "a broken override went unmentioned"
+                );
+            }
         }
-        // When a real browser IS installed (dev machines, some CI), detection
-        // succeeding is also a valid outcome — the assertion above only applies
-        // to the failure case, so both are accepted here deliberately.
     }
 }

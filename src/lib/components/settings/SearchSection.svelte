@@ -189,6 +189,11 @@
 					Using <strong>{browser.version}</strong> — <code>{browser.path}</code>
 					{#if browser.from_override}(set manually below){/if}
 				</p>
+				{#if browser.override_error}
+					<p class="override-warn" title={browser.override_error}>
+						The browser path below didn't work, so Haruspex is using this one.
+					</p>
+				{/if}
 			{:else if browserFailure}
 				<div class="warn-card">
 					<strong>No Chrome or Chromium found.</strong>
@@ -283,6 +288,12 @@
 
 	.hint {
 		margin: 0 0 16px 0;
+	}
+
+	.override-warn {
+		margin: -10px 0 16px 0;
+		color: var(--warning, #b4791f);
+		font-size: 0.85rem;
 	}
 
 	.provider-nudge {
