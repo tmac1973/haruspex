@@ -145,14 +145,17 @@ pub fn wire(host: &ServerHost) {
     // job or an account changes; with no window they are synced here, at
     // start and then every minute. A missed hint is caught by the job's own
     // schedule.
-    let (watch, db, host) = (s.email_watch.clone(), s.db.clone(), email_watch_host(s));
-    // The instance's own user's jobs, until the watchers span every user.
-    let user = s.core.scopes.local().db;
+    let (watch, db, scopes, runner) = (
+        s.email_watch.clone(),
+        s.db.clone(),
+        s.core.scopes.clone(),
+        s.jobs.clone(),
+    );
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(EMAIL_WATCH_SYNC);
         loop {
             tick.tick().await;
-            watch.sync_from_database(&host, &db, &user);
+            watch.sync_all(&scopes, &db, |scope| email_watch_host(&runner, scope));
         }
     });
 
@@ -160,7 +163,12 @@ pub fn wire(host: &ServerHost) {
     pr_watch::start(
         s.core.scopes.clone(),
         pr_api_factory(s.mcp.clone()),
-        Arc::new(LogPrSink),
+        Arc::new(|scope: &haruspex_core::scope::UserScope| {
+            let sink: Arc<dyn PrSink> = Arc::new(LogPrSink {
+                user: scope.user_id().map(str::to_string),
+            });
+            sink
+        }),
         Arc::new(PrWatcher::default()),
     );
 
@@ -190,18 +198,27 @@ pub fn wire(host: &ServerHost) {
     });
 }
 
-/// The PR watcher's news goes to the log: there is no window for a badge.
-/// What it sees is saved on the session's PR row all the same.
-struct LogPrSink;
+/// The PR watcher's news goes to the log, with whose session it is: there
+/// is no window for a badge. What it sees is saved on the session's PR row
+/// all the same.
+struct LogPrSink {
+    user: Option<String>,
+}
+
+impl LogPrSink {
+    fn whose(&self) -> &str {
+        self.user.as_deref().unwrap_or("-")
+    }
+}
 
 impl PrSink for LogPrSink {
     fn changed(&self, row: &CodeSessionPr, error: Option<String>) {
         if let Some(error) = error {
-            log::info!("[pr] {}: {error}", row.session_id);
+            log::info!("[pr] user {} {}: {error}", self.whose(), row.session_id);
         }
     }
     fn event(&self, row: &CodeSessionPr, event: &PrEvent) {
-        log::info!("[pr] {}: {event:?}", row.session_id);
+        log::info!("[pr] user {} {}: {event:?}", self.whose(), row.session_id);
     }
     fn pending(&self, _row: &CodeSessionPr) {}
 }
@@ -250,11 +267,16 @@ pub fn stored_cameras(db: &haruspex_services::db::Database) -> StoredCameras {
 /// How often the inbox watchers are matched to the saved jobs and accounts.
 const EMAIL_WATCH_SYNC: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Watchers' status goes to the log; a hit starts the server's job runner.
-fn email_watch_host(s: &crate::host::Server) -> EmailWatchHost {
-    let (runner, scope) = (s.jobs.clone(), s.core.scopes.local());
+/// One user's watchers: their status goes to the log, and a hit starts that
+/// user's job on the server's job runner.
+fn email_watch_host(
+    runner: &Arc<haruspex_core::jobs::JobRunner>,
+    scope: &haruspex_core::scope::UserScope,
+) -> EmailWatchHost {
+    let (runner, scope) = (runner.clone(), scope.clone());
+    let whose = scope.user_id().unwrap_or("-").to_string();
     EmailWatchHost {
-        status: Arc::new(|status| log::debug!("[email] watchers: {status:?}")),
+        status: Arc::new(move |status| log::debug!("[email] user {whose} watchers: {status:?}")),
         runner: Arc::new(move || Some((runner.clone(), scope.clone()))),
     }
 }

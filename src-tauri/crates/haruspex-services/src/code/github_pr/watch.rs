@@ -21,7 +21,7 @@ use super::{
 };
 use crate::db::{CodeSessionPr, CodeSessionPrPatch, UserDb};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
-use haruspex_core::scope::UserScopes;
+use haruspex_core::scope::{UserScope, UserScopes};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -171,6 +171,9 @@ pub trait PrSink: Send + Sync {
     /// Auto-fix holds events for the session.
     fn pending(&self, row: &CodeSessionPr);
 }
+
+/// The sink for one user's sessions, so what it tells says whose they are.
+pub type SinkFor = Arc<dyn Fn(&UserScope) -> Arc<dyn PrSink> + Send + Sync>;
 
 // ── Polling ─────────────────────────────────────────────────────────────
 
@@ -393,33 +396,25 @@ impl PrWatcher {
     }
 }
 
-/// Start the loop, once: polls with `factory`'s clients and tells `sink`.
-/// Call it inside a Tokio runtime: the loop is `tokio::spawn`ed.
-/// Every user's sessions are watched: `scopes.all()` each round.
-pub fn start(
-    scopes: UserScopes,
-    factory: PrApiFactory,
-    sink: Arc<dyn PrSink>,
-    watcher: Arc<PrWatcher>,
-) {
+/// Start the loop, once: polls with `factory`'s clients and tells each
+/// user's `sink`. Call it inside a Tokio runtime: the loop is
+/// `tokio::spawn`ed. Every user's sessions are watched: `scopes.all()` each
+/// round.
+pub fn start(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: Arc<PrWatcher>) {
     if watcher.started.swap(true, Ordering::SeqCst) {
         return;
     }
     tokio::spawn(run(scopes, factory, sink, watcher));
 }
 
-async fn run(
-    scopes: UserScopes,
-    factory: PrApiFactory,
-    sink: Arc<dyn PrSink>,
-    watcher: Arc<PrWatcher>,
-) {
+async fn run(scopes: UserScopes, factory: PrApiFactory, sink: SinkFor, watcher: Arc<PrWatcher>) {
     // The first round polls every open PR: the catch-up after a restart.
     let mut all = true;
     loop {
         let now = Utc::now();
         let mut next = later(now, MAX_SLEEP);
         for scope in scopes.all() {
+            let sink = sink(&scope);
             next = next.min(poll_due(&scope.db, &factory, &sink, now, all).await);
         }
         let planned = (next - Utc::now()).to_std().unwrap_or_default();

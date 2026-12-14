@@ -31,7 +31,7 @@
 use crate::sync_util::LockExt;
 use haruspex_core::db::UserDb;
 use haruspex_core::jobs::JobRunner;
-use haruspex_core::scope::UserScope;
+use haruspex_core::scope::{UserScope, UserScopes};
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -267,8 +267,7 @@ struct State {
 
 /// What the watchers report to: who hears each change of status, and the job
 /// runner a request candidate starts, with whose jobs they watch, once there
-/// is one. That is the instance's own user until the watchers span every
-/// user (#1782).
+/// is one.
 #[derive(Clone)]
 pub struct EmailWatchHost {
     pub status: Arc<dyn Fn(Vec<EmailWatchStatus>) + Send + Sync>,
@@ -408,6 +407,54 @@ impl EmailWatch {
             if runner.owns_job(&scope, job_id) {
                 runner.request_arrived(&scope, job_id);
             }
+        }
+    }
+}
+
+/// Every user's watchers, each user's apart, since job ids are only unique
+/// within one user's file: for a host with no window, which syncs them all.
+#[derive(Clone, Default)]
+pub struct UserEmailWatches {
+    by_user: Arc<Mutex<HashMap<Option<String>, EmailWatch>>>,
+}
+
+impl UserEmailWatches {
+    /// Watch what every user's saved jobs and the saved accounts call for,
+    /// and stop the watchers of users who are gone. `host` is the host for
+    /// one user's watchers.
+    pub fn sync_all(
+        &self,
+        scopes: &UserScopes,
+        db: &crate::db::Database,
+        host: impl Fn(&UserScope) -> EmailWatchHost,
+    ) {
+        let scopes = scopes.all();
+        let watches: Vec<(EmailWatch, UserScope)> = {
+            let mut by_user = self.by_user.lock_or_recover();
+            by_user.retain(|user, watch| {
+                let kept = scopes.iter().any(|s| s.user_id() == user.as_deref());
+                if !kept {
+                    watch.stop_all();
+                }
+                kept
+            });
+            scopes
+                .into_iter()
+                .map(|scope| {
+                    let user = scope.user_id().map(str::to_string);
+                    (by_user.entry(user).or_default().clone(), scope)
+                })
+                .collect()
+        };
+        for (watch, scope) in watches {
+            watch.sync_from_database(&host(&scope), db, &scope.db);
+        }
+    }
+
+    /// Stop every user's watchers, on exit.
+    pub fn stop_all(&self) {
+        for (_, watch) in self.by_user.lock_or_recover().drain() {
+            watch.stop_all();
         }
     }
 }

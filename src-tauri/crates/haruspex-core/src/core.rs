@@ -53,6 +53,8 @@ pub struct HaruspexCoreConfig {
     pub web_research: Option<Arc<dyn WebResearchService>>,
     pub email: Option<Arc<dyn EmailService>>,
     pub tools: Option<ToolRegistry>,
+    /// Where each user's data is: the data folder's, or their own.
+    pub user_files: crate::scope::UserFilesMode,
 }
 
 impl HaruspexCoreConfig {
@@ -71,6 +73,7 @@ impl HaruspexCoreConfig {
             web_research: None,
             email: None,
             tools: None,
+            user_files: crate::scope::UserFilesMode::Shared,
         }
     }
 }
@@ -137,11 +140,21 @@ impl HaruspexCore {
                 python_data_dir.clone(),
             )
         }));
-        let scopes = crate::scope::UserScopes::new(
-            cfg.db.clone(),
-            cfg.events.clone(),
-            python_data_dir.clone(),
-        );
+        let scopes = match cfg.user_files {
+            crate::scope::UserFilesMode::Shared => crate::scope::UserScopes::new(
+                cfg.db.clone(),
+                cfg.events.clone(),
+                python_data_dir.clone(),
+            ),
+            crate::scope::UserFilesMode::PerUser { prepare } => {
+                crate::scope::UserScopes::with_user_files(
+                    cfg.db.clone(),
+                    cfg.events.clone(),
+                    python_data_dir.clone(),
+                    prepare,
+                )
+            }
+        };
         Self {
             data_dir: python_data_dir,
             db: cfg.db,

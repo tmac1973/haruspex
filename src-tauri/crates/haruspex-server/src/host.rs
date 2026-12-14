@@ -63,8 +63,8 @@ pub struct Server {
     pub terminals: haruspex_services::shell::ShellManager,
     /// The cameras' ambient-log watchers.
     pub cameras: haruspex_services::camera::watcher::WatcherRegistry,
-    /// Research by email's inbox watchers.
-    pub email_watch: haruspex_services::email::watch::EmailWatch,
+    /// Research by email's inbox watchers, each user's apart.
+    pub email_watch: haruspex_services::email::watch::UserEmailWatches,
     /// `run_command`'s background processes.
     pub code_bg: haruspex_services::command_run::background::CodeBgManager,
     pub video_whisper: VideoWhisper,
