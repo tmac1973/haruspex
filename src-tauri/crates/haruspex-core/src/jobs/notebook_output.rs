@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::db::notebook_rows::RowOp;
 use crate::db::notebooks::{NotebookCard, NotebookSummary};
-use crate::db::{Database, JobWithSteps, NewCard};
+use crate::db::{Database, JobWithSteps, NewCard, UserDb};
 use crate::events::EventBus;
 use crate::jobs::pipelines::audit::notebook as audit;
 use crate::settings::{get_section_value, SettingsSection};
@@ -172,8 +172,10 @@ fn apply(
 /// Bring the job's notebook up to date with this run, or make it when the
 /// job has none yet (or it was deleted) and remember it on the job. If a card
 /// changed while this read it, it reads and tries once more.
+/// The first pair is the instance's tables (settings, notebooks for now) and the
+/// job's owner's.
 fn update_kept(
-    db: &Database,
+    (db, user): (&Database, &UserDb),
     job: &JobWithSteps,
     run_id: i64,
     result: &Value,
@@ -183,7 +185,7 @@ fn update_kept(
 ) -> Result<Option<(NotebookSummary, bool)>, String> {
     let source = source(job, run_id);
     // Read the job again: an earlier run may have just made its notebook.
-    let config: Value = db
+    let config: Value = user
         .get_job(job.id)
         .ok()
         .and_then(|j| j.type_config)
@@ -208,7 +210,7 @@ fn update_kept(
                 &notebook.id,
                 &touched.iter().map(String::as_str).collect::<Vec<_>>(),
             );
-            if let Err(e) = db.set_job_config_key(job.id, NOTEBOOK_ID_KEY, &json!(notebook.id)) {
+            if let Err(e) = user.set_job_config_key(job.id, NOTEBOOK_ID_KEY, &json!(notebook.id)) {
                 log::warn!(
                     "jobs: the notebook wasn't kept on job {}; the next run makes another: {e}",
                     job.id
@@ -244,6 +246,7 @@ fn update_kept(
 /// off, the Notebooks tab or lean mode rules it out, or the result was empty.
 pub fn save_run_results(
     db: &Database,
+    user: &UserDb,
     bus: &EventBus,
     job: &JobWithSteps,
     run_id: i64,
@@ -265,20 +268,22 @@ pub fn save_run_results(
     match mode_of(&config) {
         Mode::Off => Ok(None),
         Mode::One => Ok(
-            update_kept(db, job, run_id, result, &kind, &when, bus)?.map(|(notebook, created)| {
-                let message = if created {
-                    format!(
-                        "Saved {}'s results to a new notebook, {}.",
-                        job.name, notebook.title
-                    )
-                } else {
-                    format!("Updated {} with {}'s results.", notebook.title, job.name)
-                };
-                Saved {
-                    notebook_id: notebook.id,
-                    message,
-                }
-            }),
+            update_kept((db, user), job, run_id, result, &kind, &when, bus)?.map(
+                |(notebook, created)| {
+                    let message = if created {
+                        format!(
+                            "Saved {}'s results to a new notebook, {}.",
+                            job.name, notebook.title
+                        )
+                    } else {
+                        format!("Updated {} with {}'s results.", notebook.title, job.name)
+                    };
+                    Saved {
+                        notebook_id: notebook.id,
+                        message,
+                    }
+                },
+            ),
         ),
         Mode::New => {
             let cards = (kind.cards)(result);

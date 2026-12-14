@@ -534,7 +534,14 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            match state.core.db.api_key_references() {
+            // An admin sees what every user names, since a key is the
+            // instance's; anyone else their own.
+            let users = if role.is_admin() || role.user_id().is_none() {
+                state.core.scopes.all().into_iter().map(|s| s.db).collect()
+            } else {
+                vec![user_db!(state, role)]
+            };
+            match crate::db::api_key_references_of(&users) {
                 Ok(list) => (StatusCode::OK, Json(json!(list))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
                     .into_response(),
@@ -753,7 +760,8 @@ pub async fn handle_rpc(
                 .as_deref()
                 .filter(|t| JOB_TRIGGERS.contains(t))
                 .unwrap_or("manual");
-            match state.jobs.run_now(parsed.job_id, trigger) {
+            let scope = crate::http_api::rpc_util::user_scope!(state, role);
+            match state.jobs.run_now(&scope, parsed.job_id, trigger) {
                 Ok(run_id) => (StatusCode::OK, Json(json!(run_id))).into_response(),
                 Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
             }
@@ -766,14 +774,18 @@ pub async fn handle_rpc(
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
-            let ok = state.jobs.cancel_run(parsed.run_id);
+            let ok = state.jobs.cancel_run(role.user_id(), parsed.run_id);
             (StatusCode::OK, Json(json!(ok))).into_response()
         }
         "jobs_active_runs" | "jobs_list_active" => {
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            (StatusCode::OK, Json(json!(state.jobs.list_active()))).into_response()
+            (
+                StatusCode::OK,
+                Json(json!(state.jobs.list_active(role.user_id()))),
+            )
+                .into_response()
         }
         "settings_get_all" | "settings_load_all" => {
             // Read, as `GET /api/v1/settings` explains.
@@ -1021,7 +1033,7 @@ pub async fn handle_rpc(
                 return resp;
             }
             if let Some(resp) =
-                crate::http_api::rpc_jobs::dispatch(&state, cmd.as_str(), args.clone())
+                crate::http_api::rpc_jobs::dispatch(&state, &role, cmd.as_str(), args.clone())
             {
                 return resp;
             }

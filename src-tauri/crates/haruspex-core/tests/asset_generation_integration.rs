@@ -123,7 +123,9 @@ impl JobImageHost for Images {
 async fn harness(script: Vec<Reply>, images: Option<Arc<Images>>) -> Harness {
     let h = harness_with(script, Reply::Text("unexpected request".into()), 0, |_| {}).await;
     if let Some(images) = images {
-        h.core.set_job_images(images);
+        h.core.set_job_images(haruspex_core::same_for_all::<
+            dyn haruspex_core::job_images::JobImageHost,
+        >(images));
     }
     h
 }
@@ -171,7 +173,7 @@ async fn a_run_from_a_written_spec_makes_the_assets_reports_and_hands_off_to_cod
     std::fs::create_dir_all(ws.join("assets")).unwrap();
     std::fs::write(ws.join(SPEC_PATH), spec_json()).unwrap();
     let cfg = config(json!({ "coding_run": { "plan_dir": "plan/" } }));
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "asset_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -223,14 +225,16 @@ async fn a_run_from_a_written_spec_makes_the_assets_reports_and_hands_off_to_cod
     assert!(ws.join("assets/contact-sheet.png").is_file());
 
     // The coding run is made and started, told where the spec is.
-    let coding =
-        h.db.list_jobs()
-            .unwrap()
-            .into_iter()
-            .find(|j| j.job_type == "autonomous_coding")
-            .expect("a coding job");
+    let coding = h
+        .user
+        .list_jobs()
+        .unwrap()
+        .into_iter()
+        .find(|j| j.job_type == "autonomous_coding")
+        .expect("a coding job");
     let coding_cfg: Value = serde_json::from_str(
-        h.db.get_job(coding.id)
+        h.user
+            .get_job(coding.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -240,7 +244,7 @@ async fn a_run_from_a_written_spec_makes_the_assets_reports_and_hands_off_to_cod
     assert_eq!(coding_cfg["plan_dir"], "plan/");
     assert_eq!(coding_cfg["asset_spec_path"], SPEC_PATH);
     assert!(coding_cfg["missing_assets"].is_array());
-    let coding_runs = h.db.list_job_runs(coding.id).unwrap();
+    let coding_runs = h.user.list_job_runs(coding.id).unwrap();
     assert!(
         step_output(&run, 4).starts_with(&format!(
             "Started coding job {} (run {}) against {SPEC_PATH}.",
@@ -249,8 +253,8 @@ async fn a_run_from_a_written_spec_makes_the_assets_reports_and_hands_off_to_cod
         "{}",
         step_output(&run, 4)
     );
-    h.runner.cancel_run(coding_runs[0].id);
-    wait_for_run(&h.db, coding_runs[0].id).await;
+    h.runner.cancel_run(None, coding_runs[0].id);
+    wait_for_run(&h.user, coding_runs[0].id).await;
 }
 
 #[tokio::test]
@@ -264,7 +268,7 @@ async fn a_chained_run_starts_the_next_job_and_tells_its_coding_run_what_is_miss
     std::fs::create_dir_all(ws.join("assets")).unwrap();
     std::fs::write(ws.join(SPEC_PATH), spec_json()).unwrap();
     let next_id = make_job(
-        &h.db,
+        &h.user,
         "model_generation",
         Some(&ws),
         Some(json!({ "coding_run": { "plan_dir": "plan/" } })),
@@ -274,7 +278,7 @@ async fn a_chained_run_starts_the_next_job_and_tells_its_coding_run_what_is_miss
         "coding_run": { "plan_dir": "plan/" },
         "chain_next_job_id": next_id,
     }));
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "asset_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -293,13 +297,14 @@ async fn a_chained_run_starts_the_next_job_and_tells_its_coding_run_what_is_miss
         "{}",
         step_output(&run, 3)
     );
-    let next_runs = h.db.list_job_runs(next_id).unwrap();
+    let next_runs = h.user.list_job_runs(next_id).unwrap();
     assert_eq!(
         step_output(&run, 4),
         format!("Started job {next_id} (run {}).", next_runs[0].id)
     );
     let next_cfg: Value = serde_json::from_str(
-        h.db.get_job(next_id)
+        h.user
+            .get_job(next_id)
             .unwrap()
             .type_config
             .as_deref()
@@ -311,14 +316,14 @@ async fn a_chained_run_starts_the_next_job_and_tells_its_coding_run_what_is_miss
         json!({ "plan_dir": "plan/", "missing_assets": ["slime"] })
     );
     assert!(
-        !h.db
+        !h.user
             .list_jobs()
             .unwrap()
             .iter()
             .any(|j| j.job_type == "autonomous_coding"),
         "the next job starts the coding run"
     );
-    wait_for_run(&h.db, next_runs[0].id).await;
+    wait_for_run(&h.user, next_runs[0].id).await;
 }
 
 #[tokio::test]
@@ -334,7 +339,7 @@ async fn a_run_with_no_spec_writes_one_from_the_description() {
     let h = harness(script, Some(Arc::new(Images::default()))).await;
     let ws = h.workspace("ws");
     let cfg = config(json!({ "description": "A tiny treasure game", "target_size": 32 }));
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "asset_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -385,7 +390,7 @@ async fn a_run_with_no_spec_and_no_description_fails_honestly() {
     let h = harness(vec![], Some(Arc::new(Images::default()))).await;
     let ws = h.workspace("ws");
     let job_id = make_job(
-        &h.db,
+        &h.user,
         "asset_generation",
         Some(&ws),
         Some(config(json!({}))),
@@ -413,7 +418,7 @@ async fn a_run_with_no_image_backend_fails_before_it_starts() {
     std::fs::create_dir_all(ws.join("assets")).unwrap();
     std::fs::write(ws.join(SPEC_PATH), spec_json()).unwrap();
     let job_id = make_job(
-        &h.db,
+        &h.user,
         "asset_generation",
         Some(&ws),
         Some(config(json!({}))),
@@ -464,14 +469,14 @@ async fn an_attended_run_shows_the_anchor_in_the_question_that_approves_it() {
     std::fs::create_dir_all(ws.join("assets")).unwrap();
     std::fs::write(ws.join(SPEC_PATH), spec_json()).unwrap();
     let cfg = config(json!({ "run_mode": "attended", "anchor_attempts": 2 }));
-    let job_id = make_job(&h.db, "asset_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "asset_generation", Some(&ws), Some(cfg), &[]);
     let user = Arc::new(Approver::default());
 
     let run_id = h
         .runner
-        .run_now_with_delegate(job_id, "manual", user.clone())
+        .run_now_with_delegate(&h.scope(), job_id, "manual", user.clone())
         .unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let asked = user.asked.lock().unwrap().clone();

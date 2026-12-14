@@ -29,6 +29,9 @@
 //! runner a hit starts.
 
 use crate::sync_util::LockExt;
+use haruspex_core::db::UserDb;
+use haruspex_core::jobs::JobRunner;
+use haruspex_core::scope::UserScope;
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -223,13 +226,13 @@ fn plan(running: &HashMap<i64, String>, wanted: &HashMap<i64, String>) -> (Vec<i
 }
 
 /// The watchers the saved Research by email jobs and email accounts call for.
-pub fn saved_entries(db: &crate::db::Database) -> Vec<EmailWatchEntry> {
-    let jobs: Vec<(i64, serde_json::Value)> = db
+pub fn saved_entries(db: &crate::db::Database, user: &UserDb) -> Vec<EmailWatchEntry> {
+    let jobs: Vec<(i64, serde_json::Value)> = user
         .list_jobs()
         .unwrap_or_default()
         .into_iter()
         .filter(|summary| summary.job_type == "email_research")
-        .filter_map(|summary| db.get_job(summary.id).ok())
+        .filter_map(|summary| user.get_job(summary.id).ok())
         .map(|job| {
             let config = job
                 .type_config
@@ -263,11 +266,14 @@ struct State {
 }
 
 /// What the watchers report to: who hears each change of status, and the job
-/// runner a request candidate starts, once there is one.
+/// runner a request candidate starts, with whose jobs they watch, once there
+/// is one. That is the instance's own user until the watchers span every
+/// user (#1782).
 #[derive(Clone)]
 pub struct EmailWatchHost {
     pub status: Arc<dyn Fn(Vec<EmailWatchStatus>) + Send + Sync>,
-    pub runner: Arc<dyn Fn() -> Option<Arc<haruspex_core::jobs::JobRunner>> + Send + Sync>,
+    #[allow(clippy::type_complexity)]
+    pub runner: Arc<dyn Fn() -> Option<(Arc<JobRunner>, UserScope)> + Send + Sync>,
 }
 
 /// The running inbox watchers, managed as app state.
@@ -302,8 +308,13 @@ impl EmailWatch {
     /// Start the watchers the saved jobs and accounts call for. The window
     /// does this whenever either changes (`syncEmailWatch`); a start into the
     /// tray has no window, so it is done once from here.
-    pub fn start_from_database(&self, host: &EmailWatchHost, db: &crate::db::Database) {
-        let entries = saved_entries(db);
+    pub fn start_from_database(
+        &self,
+        host: &EmailWatchHost,
+        db: &crate::db::Database,
+        user: &UserDb,
+    ) {
+        let entries = saved_entries(db, user);
         if !entries.is_empty() {
             self.set(host, entries);
         }
@@ -311,8 +322,13 @@ impl EmailWatch {
 
     /// Watch what the saved jobs and accounts call for now, stopping the
     /// watchers of jobs that are gone: for a host with no window to sync them.
-    pub fn sync_from_database(&self, host: &EmailWatchHost, db: &crate::db::Database) {
-        self.set(host, saved_entries(db));
+    pub fn sync_from_database(
+        &self,
+        host: &EmailWatchHost,
+        db: &crate::db::Database,
+        user: &UserDb,
+    ) {
+        self.set(host, saved_entries(db, user));
     }
 
     /// Watch exactly these jobs: start new ones, stop gone ones, and restart
@@ -388,9 +404,9 @@ impl EmailWatch {
         if self.lock().running.get(&job_id).map(|r| r.generation) != Some(generation) {
             return;
         }
-        if let Some(runner) = (host.runner)() {
-            if runner.owns_job(job_id) {
-                runner.request_arrived(job_id);
+        if let Some((runner, scope)) = (host.runner)() {
+            if runner.owns_job(&scope, job_id) {
+                runner.request_arrived(&scope, job_id);
             }
         }
     }

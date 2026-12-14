@@ -548,7 +548,7 @@ async fn list_jobs(
         )
             .into_response();
     }
-    match state.core.db.list_jobs() {
+    match user_db!(state, role).list_jobs() {
         Ok(jobs) => (StatusCode::OK, Json(json!(jobs))).into_response(),
         Err(e) => {
             redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e).into_response()
@@ -576,7 +576,8 @@ async fn run_job(
         )
             .into_response();
     }
-    match state.jobs.run_now(id, "web") {
+    let scope = crate::http_api::rpc_util::user_scope!(state, role);
+    match state.jobs.run_now(&scope, id, "web") {
         Ok(run_id) => (StatusCode::OK, Json(json!({ "runId": run_id }))).into_response(),
         Err(e) => redacted_error(&state.core, StatusCode::BAD_REQUEST, &e).into_response(),
     }

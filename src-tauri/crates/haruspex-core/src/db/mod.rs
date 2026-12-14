@@ -1672,7 +1672,7 @@ pub mod types;
 pub mod users;
 pub mod vector;
 
-pub use api_key_refs::ApiKeyReference;
+pub use api_key_refs::{api_key_references_of, ApiKeyReference};
 pub use audio::AudioRow;
 pub use camera_events::{AlertLevel, CameraEvent, CameraEventFilter, HourCounts, NewCameraEvent};
 pub use code_checkpoints::{CheckpointBefore, CheckpointRow};

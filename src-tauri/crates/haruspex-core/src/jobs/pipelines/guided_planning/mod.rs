@@ -1472,7 +1472,7 @@ impl Planner<'_> {
             parent_run_id: Some(self.ctx.run_id),
         };
         model.apply(&mut input);
-        match self.ctx.core.db.create_job(&input) {
+        match self.ctx.scope.db.create_job(&input) {
             Ok(id) => Some(id),
             Err(e) => {
                 log::warn!("guided_planning: the {job_type} job wasn't created: {e}");

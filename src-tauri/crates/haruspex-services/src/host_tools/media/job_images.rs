@@ -40,8 +40,7 @@ const NONE_CAN_DRAW: &str = "No image model in Settings → Image generation can
 pub struct AppJobImages {
     host: MediaHost,
     db: Database,
-    /// Whose tables what a job makes is kept in: the instance's own user
-    /// until jobs belong to users (#1782).
+    /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
@@ -548,9 +547,11 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
     Ok((png, img.width(), img.height()))
 }
 
-/// The host as the core takes it.
-pub fn host(host: MediaHost, db: Database, user: UserDb) -> Arc<dyn JobImageHost> {
-    Arc::new(AppJobImages::new(host, db, user))
+/// The host as the core takes it: one for each run's owner.
+pub fn host(host: MediaHost, db: Database) -> haruspex_core::HostFor<dyn JobImageHost> {
+    Arc::new(move |user: &UserDb| {
+        Arc::new(AppJobImages::new(host.clone(), db.clone(), user.clone())) as Arc<dyn JobImageHost>
+    })
 }
 
 #[cfg(test)]

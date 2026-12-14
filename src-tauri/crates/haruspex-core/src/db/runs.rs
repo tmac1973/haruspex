@@ -1,7 +1,7 @@
 use super::*;
 use rusqlite::params;
 
-impl Database {
+impl UserDb {
     pub fn create_job_run(
         &self,
         job_id: i64,

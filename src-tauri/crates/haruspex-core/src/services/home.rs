@@ -22,7 +22,7 @@ pub fn build_home_snapshot(
     user: &crate::db::UserDb,
 ) -> Result<HomeDashboardSnapshot, String> {
     let conversations = user.list_conversations().unwrap_or_default();
-    let jobs = db.list_jobs().unwrap_or_default();
+    let jobs = user.list_jobs().unwrap_or_default();
     let code_sessions = user.list_code_sessions().unwrap_or_default();
     let memory_count = db.count_memories().unwrap_or(0);
     Ok(HomeDashboardSnapshot {

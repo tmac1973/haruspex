@@ -201,7 +201,7 @@ pub async fn db_truncate_messages(
 
 #[tauri::command]
 pub async fn db_create_job(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     input: JobInput,
 ) -> Result<i64, String> {
     let db = state.inner().clone();
@@ -212,30 +212,27 @@ pub async fn db_create_job(
 /// names: Settings → API keys' "Used by".
 #[tauri::command]
 pub async fn api_key_references(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
 ) -> Result<Vec<ApiKeyReference>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.api_key_references()).await
 }
 
 #[tauri::command]
-pub async fn db_list_jobs(state: tauri::State<'_, Database>) -> Result<Vec<JobSummary>, String> {
+pub async fn db_list_jobs(state: tauri::State<'_, UserDb>) -> Result<Vec<JobSummary>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.list_jobs()).await
 }
 
 #[tauri::command]
-pub async fn db_get_job(
-    state: tauri::State<'_, Database>,
-    id: i64,
-) -> Result<JobWithSteps, String> {
+pub async fn db_get_job(state: tauri::State<'_, UserDb>, id: i64) -> Result<JobWithSteps, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.get_job(id)).await
 }
 
 #[tauri::command]
 pub async fn db_update_job(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: i64,
     input: JobInput,
 ) -> Result<(), String> {
@@ -248,7 +245,7 @@ pub async fn db_update_job(
 /// out of the database.
 #[tauri::command]
 pub async fn db_set_job_api_key_ref(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: i64,
     key_id: String,
 ) -> Result<(), String> {
@@ -257,14 +254,14 @@ pub async fn db_set_job_api_key_ref(
 }
 
 #[tauri::command]
-pub async fn db_delete_job(state: tauri::State<'_, Database>, id: i64) -> Result<(), String> {
+pub async fn db_delete_job(state: tauri::State<'_, UserDb>, id: i64) -> Result<(), String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.delete_job(id)).await
 }
 
 #[tauri::command]
 pub async fn db_replace_job_steps(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     steps: Vec<JobStepInput>,
 ) -> Result<(), String> {
@@ -297,7 +294,7 @@ pub async fn db_delete_prompt(state: tauri::State<'_, Database>, id: i64) -> Res
 
 #[tauri::command]
 pub async fn db_create_job_run(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     trigger: String,
     step_prompts: Vec<String>,
@@ -311,7 +308,7 @@ pub async fn db_create_job_run(
 
 #[tauri::command]
 pub async fn db_mark_run_started(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     started_at: i64,
 ) -> Result<(), String> {
@@ -321,7 +318,7 @@ pub async fn db_mark_run_started(
 
 #[tauri::command]
 pub async fn db_set_run_environment(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     model_id: Option<String>,
     model_thinking: Option<bool>,
@@ -343,7 +340,7 @@ pub async fn db_set_run_environment(
 
 #[tauri::command]
 pub async fn db_mark_run_finished(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     status: String,
     finished_at: i64,
@@ -358,7 +355,7 @@ pub async fn db_mark_run_finished(
 
 #[tauri::command]
 pub async fn db_mark_run_step_started(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     ordering: i64,
     started_at: i64,
@@ -377,7 +374,7 @@ pub async fn db_mark_run_step_started(
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn db_mark_run_step_finished(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     ordering: i64,
     status: String,
@@ -405,7 +402,7 @@ pub async fn db_mark_run_step_finished(
 
 #[tauri::command]
 pub async fn db_list_job_runs(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<Vec<JobRunSummary>, String> {
     let db = state.inner().clone();
@@ -414,7 +411,7 @@ pub async fn db_list_job_runs(
 
 #[tauri::command]
 pub async fn db_job_runs_set_result(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
     json: String,
 ) -> Result<(), String> {
@@ -424,7 +421,7 @@ pub async fn db_job_runs_set_result(
 
 #[tauri::command]
 pub async fn db_get_job_run(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     run_id: i64,
 ) -> Result<JobRunWithSteps, String> {
     let db = state.inner().clone();
@@ -432,23 +429,20 @@ pub async fn db_get_job_run(
 }
 
 #[tauri::command]
-pub async fn db_recover_orphan_runs(state: tauri::State<'_, Database>) -> Result<i64, String> {
+pub async fn db_recover_orphan_runs(state: tauri::State<'_, UserDb>) -> Result<i64, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.recover_orphan_runs()).await
 }
 
 #[tauri::command]
-pub async fn db_delete_job_run(
-    state: tauri::State<'_, Database>,
-    run_id: i64,
-) -> Result<(), String> {
+pub async fn db_delete_job_run(state: tauri::State<'_, UserDb>, run_id: i64) -> Result<(), String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.delete_job_run(run_id)).await
 }
 
 #[tauri::command]
 pub async fn db_delete_all_job_runs(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<i64, String> {
     let db = state.inner().clone();
@@ -457,7 +451,7 @@ pub async fn db_delete_all_job_runs(
 
 #[tauri::command]
 pub async fn db_set_job_next_due_at(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     next_due_at: Option<i64>,
 ) -> Result<(), String> {
@@ -467,7 +461,7 @@ pub async fn db_set_job_next_due_at(
 
 #[tauri::command]
 pub async fn db_job_set_archived(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     archived: bool,
 ) -> Result<(), String> {
@@ -477,7 +471,7 @@ pub async fn db_job_set_archived(
 
 #[tauri::command]
 pub async fn db_list_due_jobs(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     now_ms: i64,
 ) -> Result<Vec<JobSummary>, String> {
     let db = state.inner().clone();
@@ -647,7 +641,7 @@ pub async fn code_session_fork(
 
 #[tauri::command]
 pub async fn db_job_runs_list_recent(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     limit: i64,
 ) -> Result<Vec<RecentRun>, String> {
     let db = state.inner().clone();
@@ -655,16 +649,14 @@ pub async fn db_job_runs_list_recent(
 }
 
 #[tauri::command]
-pub async fn db_home_cards_list(
-    state: tauri::State<'_, Database>,
-) -> Result<Vec<HomeCard>, String> {
+pub async fn db_home_cards_list(state: tauri::State<'_, UserDb>) -> Result<Vec<HomeCard>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.list_home_cards()).await
 }
 
 #[tauri::command]
 pub async fn db_home_cards_create(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     card_type: String,
     job_id: Option<i64>,
@@ -680,7 +672,7 @@ pub async fn db_home_cards_create(
 
 #[tauri::command]
 pub async fn db_home_cards_update(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     size: Option<String>,
     config: Option<String>,
@@ -695,7 +687,7 @@ pub async fn db_home_cards_update(
 
 #[tauri::command]
 pub async fn db_home_cards_set_result(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     last_result: String,
     updated_at: i64,
@@ -709,7 +701,7 @@ pub async fn db_home_cards_set_result(
 
 #[tauri::command]
 pub async fn db_home_cards_delete(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
 ) -> Result<(), String> {
     let db = state.inner().clone();
@@ -718,7 +710,7 @@ pub async fn db_home_cards_delete(
 
 #[tauri::command]
 pub async fn db_home_cards_reorder(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     ids: Vec<String>,
 ) -> Result<(), String> {
     let db = state.inner().clone();

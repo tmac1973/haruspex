@@ -35,7 +35,7 @@ fn verdict(args: Value) -> Reply {
 fn audit_job(h: &Harness, config: Value) -> (i64, std::path::PathBuf) {
     let ws = h.workspace("repo");
     std::fs::write(ws.join("a.ts"), "export const a = 1;\n").unwrap();
-    let job_id = make_job(&h.db, "audit", Some(&ws), Some(config), &[PROMPT]);
+    let job_id = make_job(&h.user, "audit", Some(&ws), Some(config), &[PROMPT]);
     (job_id, ws)
 }
 
@@ -47,7 +47,7 @@ fn output(run: &haruspex_core::db::JobRunWithSteps, step: usize) -> &str {
 async fn a_run_plans_three_samples_and_a_synthesis_by_default() {
     let h = harness(vec![], findings(&[])).await;
     let ws = h.workspace("repo");
-    let job_id = make_job(&h.db, "audit", Some(&ws), None, &[PROMPT]);
+    let job_id = make_job(&h.user, "audit", Some(&ws), None, &[PROMPT]);
 
     let run = run_job(&h, job_id).await;
 
@@ -339,10 +339,10 @@ async fn cancelling_during_a_sample_marks_the_run_and_that_step_cancelled() {
     let h = harness_with(vec![], findings(&[]), 500, |_| {}).await;
     let (job_id, _ws) = audit_job(&h, json!({ "num_runs": 3 }));
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
-    assert!(h.runner.cancel_run(run_id));
-    let run = wait_for_run(&h.db, run_id).await;
+    assert!(h.runner.cancel_run(None, run_id));
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "cancelled");
     assert_eq!(run.steps[0].status, "cancelled");
@@ -433,7 +433,8 @@ async fn a_kept_notebook_is_updated_and_a_finding_gone_is_marked_not_found() {
         .unwrap()
         .to_string();
     let config: Value = serde_json::from_str(
-        h.db.get_job(job_id)
+        h.user
+            .get_job(job_id)
             .unwrap()
             .type_config
             .as_deref()

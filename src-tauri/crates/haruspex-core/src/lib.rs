@@ -55,4 +55,4 @@ pub mod time_util;
 pub mod tools;
 pub mod wsl_path;
 
-pub use core::{HaruspexCore, HaruspexCoreConfig};
+pub use core::{same_for_all, HaruspexCore, HaruspexCoreConfig, HostFor};

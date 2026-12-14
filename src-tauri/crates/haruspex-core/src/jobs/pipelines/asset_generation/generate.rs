@@ -36,7 +36,7 @@ use super::types::{EntryOutcome, EntryStatus, SheetOutcome};
 
 /// What the generation loop draws with, checks with and writes to.
 pub struct GenerateDeps<'a> {
-    /// The image models (`ctx.core.job_images()`).
+    /// The image models (`ctx.job_images()`).
     pub images: &'a dyn JobImageHost,
     /// The image pipeline. [`super::deps::OpsImaging`] outside tests.
     pub imaging: &'a dyn AssetImaging,

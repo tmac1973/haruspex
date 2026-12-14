@@ -12,10 +12,11 @@ pub fn watch_host(app: &AppHandle) -> EmailWatchHost {
         status: Arc::new(move |status| {
             let _ = emitter.emit("email://watch-status", status);
         }),
+        // The desktop's one user.
         runner: Arc::new(move || {
-            states
-                .try_state::<Arc<haruspex_core::jobs::JobRunner>>()
-                .map(|runner| runner.inner().clone())
+            let runner = states.try_state::<Arc<haruspex_core::jobs::JobRunner>>()?;
+            let core = states.try_state::<Arc<haruspex_core::HaruspexCore>>()?;
+            Some((runner.inner().clone(), core.scopes.local()))
         }),
     }
 }

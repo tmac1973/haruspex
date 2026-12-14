@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::db::{JobInput, JobStepInput, StepStats};
 use crate::http_api::routes::{redacted_error, HttpApiState};
-use crate::http_api::rpc_util::{bad_args, err_500, ok_json};
+use crate::http_api::rpc_util::{bad_args, err_500, ok_json, user_db};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,11 +199,16 @@ struct MarkStepFinishedArgs {
 
 /// Dispatch Home cards, Jobs, and Job runs Owner RPCs. Returns `None` if `cmd`
 /// is not handled by this module.
-pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+pub fn dispatch(
+    state: &HttpApiState,
+    role: &crate::http_api::Role,
+    cmd: &str,
+    args: Value,
+) -> Option<axum::response::Response> {
     let db = &state.core.db;
     let resp = match cmd {
         // --- Home cards ---
-        "db_home_cards_list" => match db.list_home_cards() {
+        "db_home_cards_list" => match user_db!(state, role, some).list_home_cards() {
             Ok(v) => ok_json(v),
             Err(e) => err_500(state, &e),
         },
@@ -212,7 +217,13 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.create_home_card(&a.id, &a.card_type, a.job_id, &a.size, &a.config) {
+            match user_db!(state, role, some).create_home_card(
+                &a.id,
+                &a.card_type,
+                a.job_id,
+                &a.size,
+                &a.config,
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -222,7 +233,12 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.update_home_card(&a.id, a.size.as_deref(), a.config.as_deref(), a.notify) {
+            match user_db!(state, role, some).update_home_card(
+                &a.id,
+                a.size.as_deref(),
+                a.config.as_deref(),
+                a.notify,
+            ) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -232,7 +248,11 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.set_home_card_result(&a.id, &a.last_result, a.updated_at) {
+            match user_db!(state, role, some).set_home_card_result(
+                &a.id,
+                &a.last_result,
+                a.updated_at,
+            ) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -242,7 +262,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.delete_home_card(&a.id) {
+            match user_db!(state, role, some).delete_home_card(&a.id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -252,7 +272,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.reorder_home_cards(&a.ids) {
+            match user_db!(state, role, some).reorder_home_cards(&a.ids) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -263,14 +283,14 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.list_recent_runs(a.limit) {
+            match user_db!(state, role, some).list_recent_runs(a.limit) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
         }
 
         // --- Jobs ---
-        "db_list_jobs" => match db.list_jobs() {
+        "db_list_jobs" => match user_db!(state, role, some).list_jobs() {
             Ok(v) => ok_json(v),
             Err(e) => err_500(state, &e),
         },
@@ -279,7 +299,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.get_job(a.job_id) {
+            match user_db!(state, role, some).get_job(a.job_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -289,7 +309,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.create_job(&a.input) {
+            match user_db!(state, role, some).create_job(&a.input) {
                 Ok(id) => ok_json(id),
                 Err(e) => err_500(state, &e),
             }
@@ -299,7 +319,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.update_job(a.id, &a.input) {
+            match user_db!(state, role, some).update_job(a.id, &a.input) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -309,7 +329,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.delete_job(a.job_id) {
+            match user_db!(state, role, some).delete_job(a.job_id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -319,7 +339,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.set_job_archived(a.job_id, a.archived) {
+            match user_db!(state, role, some).set_job_archived(a.job_id, a.archived) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -329,7 +349,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.list_due_jobs(a.now_ms) {
+            match user_db!(state, role, some).list_due_jobs(a.now_ms) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -339,7 +359,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.set_job_next_due_at(a.job_id, a.next_due_at) {
+            match user_db!(state, role, some).set_job_next_due_at(a.job_id, a.next_due_at) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -349,7 +369,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.replace_job_steps(a.job_id, &a.steps) {
+            match user_db!(state, role, some).replace_job_steps(a.job_id, &a.steps) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -361,7 +381,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.list_job_runs(a.job_id) {
+            match user_db!(state, role, some).list_job_runs(a.job_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -371,7 +391,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.get_job_run(a.run_id) {
+            match user_db!(state, role, some).get_job_run(a.run_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -381,7 +401,8 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.create_job_run(a.job_id, &a.trigger, &a.step_prompts) {
+            match user_db!(state, role, some).create_job_run(a.job_id, &a.trigger, &a.step_prompts)
+            {
                 Ok(id) => ok_json(id),
                 Err(e) => err_500(state, &e),
             }
@@ -391,7 +412,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.delete_job_run(a.run_id) {
+            match user_db!(state, role, some).delete_job_run(a.run_id) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -401,7 +422,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.delete_all_job_runs(a.job_id) {
+            match user_db!(state, role, some).delete_all_job_runs(a.job_id) {
                 Ok(n) => ok_json(n),
                 Err(e) => err_500(state, &e),
             }
@@ -411,7 +432,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.mark_run_started(a.run_id, a.started_at) {
+            match user_db!(state, role, some).mark_run_started(a.run_id, a.started_at) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -421,7 +442,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.set_run_environment(
+            match user_db!(state, role, some).set_run_environment(
                 a.run_id,
                 a.model_id.as_deref(),
                 a.model_thinking,
@@ -437,7 +458,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.set_run_result(a.run_id, &a.json) {
+            match user_db!(state, role, some).set_run_result(a.run_id, &a.json) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -447,7 +468,12 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.mark_run_finished(a.run_id, &a.status, a.finished_at, a.error.as_deref()) {
+            match user_db!(state, role, some).mark_run_finished(
+                a.run_id,
+                &a.status,
+                a.finished_at,
+                a.error.as_deref(),
+            ) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -457,7 +483,12 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.mark_run_step_started(a.run_id, a.ordering, a.started_at, &a.prompt_rendered) {
+            match user_db!(state, role, some).mark_run_step_started(
+                a.run_id,
+                a.ordering,
+                a.started_at,
+                &a.prompt_rendered,
+            ) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -467,7 +498,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.mark_run_step_finished(
+            match user_db!(state, role, some).mark_run_step_finished(
                 a.run_id,
                 a.ordering,
                 &a.status,
@@ -480,7 +511,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Err(e) => err_500(state, &e),
             }
         }
-        "db_recover_orphan_runs" => match db.recover_orphan_runs() {
+        "db_recover_orphan_runs" => match user_db!(state, role, some).recover_orphan_runs() {
             Ok(n) => ok_json(n),
             Err(e) => err_500(state, &e),
         },

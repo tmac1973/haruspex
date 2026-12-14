@@ -293,7 +293,7 @@ async fn a_run_from_a_written_spec_builds_until_the_judge_passes_and_hands_off_t
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let cfg = config(json!({ "coding_run": { "plan_dir": "plan/" } }));
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -384,14 +384,16 @@ async fn a_run_from_a_written_spec_builds_until_the_judge_passes_and_hands_off_t
     );
 
     // The coding run is made and started, told where the spec is.
-    let coding =
-        h.db.list_jobs()
-            .unwrap()
-            .into_iter()
-            .find(|j| j.job_type == "autonomous_coding")
-            .expect("a coding job");
+    let coding = h
+        .user
+        .list_jobs()
+        .unwrap()
+        .into_iter()
+        .find(|j| j.job_type == "autonomous_coding")
+        .expect("a coding job");
     let coding_cfg: Value = serde_json::from_str(
-        h.db.get_job(coding.id)
+        h.user
+            .get_job(coding.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -401,7 +403,7 @@ async fn a_run_from_a_written_spec_builds_until_the_judge_passes_and_hands_off_t
     assert_eq!(coding_cfg["plan_dir"], "plan/");
     assert_eq!(coding_cfg["models_spec_path"], SPEC_PATH);
     assert_eq!(coding_cfg["missing_models"], json!([]));
-    let coding_runs = h.db.list_job_runs(coding.id).unwrap();
+    let coding_runs = h.user.list_job_runs(coding.id).unwrap();
     assert!(
         step_output(&run, 4).starts_with(&format!(
             "Started coding job {} (run {}) against {SPEC_PATH}.",
@@ -410,8 +412,8 @@ async fn a_run_from_a_written_spec_builds_until_the_judge_passes_and_hands_off_t
         "{}",
         step_output(&run, 4)
     );
-    h.runner.cancel_run(coding_runs[0].id);
-    wait_for_run(&h.db, coding_runs[0].id).await;
+    h.runner.cancel_run(None, coding_runs[0].id);
+    wait_for_run(&h.user, coding_runs[0].id).await;
 }
 
 #[tokio::test]
@@ -429,7 +431,7 @@ async fn a_run_with_no_spec_writes_one_from_the_description() {
     let (h, _) = harness(script, Some(judge)).await;
     let ws = h.workspace("ws");
     let cfg = config(json!({ "description": "A warehouse game" }));
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -521,18 +523,20 @@ async fn an_attended_review_shows_the_sheet_and_rebuilds_a_model_with_the_note()
         check("crate"),
     ];
     let (h, _) = harness(script, Some(judge.clone())).await;
-    h.core.set_job_images(Arc::new(Cache::default()));
+    h.core.set_job_images(haruspex_core::same_for_all::<
+        dyn haruspex_core::job_images::JobImageHost,
+    >(Arc::new(Cache::default())));
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let cfg = json!({ "run_mode": "attended", "rounds": 1 });
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
     let user = Reviewer::new(&["Make it twice as tall", "Keep"]);
 
     let run_id = h
         .runner
-        .run_now_with_delegate(job_id, "manual", user.clone())
+        .run_now_with_delegate(&h.scope(), job_id, "manual", user.clone())
         .unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let asked = user.asked.lock().unwrap().clone();
@@ -598,14 +602,14 @@ async fn a_dismissed_review_stops_the_run() {
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let cfg = json!({ "run_mode": "attended" });
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
     let user = Reviewer::new(&[]);
 
     let run_id = h
         .runner
-        .run_now_with_delegate(job_id, "manual", user.clone())
+        .run_now_with_delegate(&h.scope(), job_id, "manual", user.clone())
         .unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "cancelled", "{:?}", run.error);
     assert_eq!(user.asked.lock().unwrap().len(), 1);
@@ -617,7 +621,7 @@ async fn an_attended_run_nobody_can_answer_fails_before_any_turn() {
     let (h, _) = harness(vec![], Some(Judge::new(vec![]))).await;
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), None, &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), None, &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -655,7 +659,7 @@ async fn the_animate_stage_writes_clips_and_puts_back_a_build_module_it_changed(
     let ws = h.workspace("ws");
     write_spec(&ws, vec![fox_entry()]);
     let job_id = make_job(
-        &h.db,
+        &h.user,
         "model_generation",
         Some(&ws),
         Some(config(json!({}))),
@@ -707,7 +711,7 @@ async fn a_run_with_no_judge_fails_before_any_turn() {
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let job_id = make_job(
-        &h.db,
+        &h.user,
         "model_generation",
         Some(&ws),
         Some(config(json!({}))),
@@ -740,7 +744,7 @@ async fn a_write_outside_the_models_folder_is_refused() {
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let job_id = make_job(
-        &h.db,
+        &h.user,
         "model_generation",
         Some(&ws),
         Some(config(json!({}))),
@@ -778,7 +782,7 @@ async fn a_model_that_never_builds_fails_the_run_after_writing_the_report() {
     let ws = h.workspace("ws");
     write_spec(&ws, vec![crate_entry()]);
     let cfg = config(json!({ "rounds": 1 }));
-    let job_id = make_job(&h.db, "model_generation", Some(&ws), Some(cfg), &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(&ws), Some(cfg), &[]);
 
     let run = run_job(&h, job_id).await;
 

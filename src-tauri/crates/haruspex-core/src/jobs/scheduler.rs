@@ -14,8 +14,9 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::core::HaruspexCore;
-use crate::db::{Database, JobSummary};
+use crate::db::{Database, JobSummary, UserDb};
 use crate::jobs::runner::JobRunner;
+use crate::scope::UserScope;
 use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 use crate::tools::HeadlessInteractionDelegate;
@@ -55,13 +56,13 @@ fn card_uses_existing_job(card_config: &str) -> bool {
 /// card was given, is the user's own and keeps its schedule. Research by
 /// email and GitHub requests always run: their answers go out by email or to
 /// GitHub, so nobody needs the card to see them.
-pub fn is_paused_with_home(db: &Database, job: &JobSummary) -> bool {
+pub fn is_paused_with_home(db: &Database, user: &UserDb, job: &JobSummary) -> bool {
     if ui_flag(db, "homeTab", true)
         || matches!(job.job_type.as_str(), "email_research" | "github_requests")
     {
         return false;
     }
-    match db.list_home_cards() {
+    match user.list_home_cards() {
         Ok(cards) => cards.iter().any(|card| {
             card.job_id == Some(job.id)
                 && card.card_type != "pinned_job"
@@ -212,10 +213,21 @@ impl JobScheduler {
         self.cancel.cancel();
     }
 
-    /// One tick at `now_ms`. Returns how many runs it queued.
+    /// One tick at `now_ms`, over every user's jobs. Returns how many runs
+    /// it queued.
     pub fn tick_at(&self, now_ms: i64) -> usize {
+        self.core
+            .scopes
+            .all()
+            .iter()
+            .map(|scope| self.tick_for(scope, now_ms))
+            .sum()
+    }
+
+    /// One tick of `scope`'s jobs.
+    fn tick_for(&self, scope: &UserScope, now_ms: i64) -> usize {
         let db = &self.core.db;
-        let due = match db.list_due_jobs(now_ms) {
+        let due = match scope.db.list_due_jobs(now_ms) {
             Ok(list) => list,
             Err(e) => {
                 log::warn!("jobs::scheduler: due jobs not read: {e}");
@@ -243,7 +255,7 @@ impl JobScheduler {
                     job.schedule_kind
                 );
             }
-            if let Err(e) = db.set_job_next_due_at(job.id, next) {
+            if let Err(e) = scope.db.set_job_next_due_at(job.id, next) {
                 // Leaving the old due time would run the job on every tick.
                 log::warn!(
                     "jobs::scheduler: job {} not rescheduled, skipped: {e}",
@@ -251,11 +263,12 @@ impl JobScheduler {
                 );
                 continue;
             }
-            if is_paused_by_lean(db, &job.job_type) || is_paused_with_home(db, &job) {
+            if is_paused_by_lean(db, &job.job_type) || is_paused_with_home(db, &scope.db, &job) {
                 log::info!("jobs::scheduler: job {} is paused, run skipped", job.id);
                 continue;
             }
             match self.runner.run_now_with_delegate(
+                scope,
                 job.id,
                 "scheduled",
                 Arc::new(HeadlessInteractionDelegate),

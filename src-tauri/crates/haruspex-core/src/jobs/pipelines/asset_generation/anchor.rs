@@ -314,7 +314,6 @@ impl AnchorUser for ContextAnchorUser<'_> {
     async fn show_image(&self, png: &[u8], width: u32, height: u32) -> Option<QuestionImage> {
         let hash = self
             .ctx
-            .core
             .job_images()?
             .store_image(png, width, height)
             .await?;

@@ -11,7 +11,7 @@ use crate::agent::{
     run_agent_loop, run_ephemeral_turn, AgentRuntime, AgentTurnConfig, AgentTurnResult,
     ChatMessage, TokenCalibrationMap,
 };
-use crate::db::Database;
+use crate::db::{Database, UserDb};
 use crate::events::EventBus;
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
@@ -28,6 +28,16 @@ use crate::tools::{
     ExternalToolDelegate, InteractionDelegate, NoopScreenCaptureService, ScreenCaptureService,
     ToolRegistry,
 };
+
+/// Makes a host for one user, so what a job makes lands in its owner's
+/// tables (#1782).
+pub type HostFor<T> = Arc<dyn Fn(&UserDb) -> Arc<T> + Send + Sync>;
+
+/// A [`HostFor`] that hands every user `host`: for tests, and a host that
+/// keeps nothing of a user's.
+pub fn same_for_all<T: ?Sized + Send + Sync + 'static>(host: Arc<T>) -> HostFor<T> {
+    Arc::new(move |_: &UserDb| host.clone())
+}
 
 /// Configuration passed when constructing [`HaruspexCore`].
 pub struct HaruspexCoreConfig {
@@ -94,10 +104,10 @@ pub struct HaruspexCore {
     job_worktrees: Arc<RwLock<Option<Arc<dyn crate::job_worktree::JobWorktreeHost>>>>,
     subtask_worktrees: Arc<RwLock<Option<Arc<dyn crate::subtask_worktree::SubtaskWorktreeHost>>>>,
     notifier: Arc<RwLock<Option<Arc<dyn crate::notify::Notifier>>>>,
-    job_images: Arc<RwLock<Option<Arc<dyn crate::job_images::JobImageHost>>>>,
-    job_video: Arc<RwLock<Option<Arc<dyn crate::job_video::JobVideoHost>>>>,
-    job_sound: Arc<RwLock<Option<Arc<dyn crate::job_media::JobSoundHost>>>>,
-    job_media: Arc<RwLock<Option<Arc<dyn crate::job_media::JobMediaHost>>>>,
+    job_images: Arc<RwLock<Option<HostFor<dyn crate::job_images::JobImageHost>>>>,
+    job_video: Arc<RwLock<Option<HostFor<dyn crate::job_video::JobVideoHost>>>>,
+    job_sound: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobSoundHost>>>>,
+    job_media: Arc<RwLock<Option<HostFor<dyn crate::job_media::JobMediaHost>>>>,
     model_judges: Arc<RwLock<Option<Arc<dyn crate::model_judge::ModelJudgeHost>>>>,
     notebook_work_root: Arc<RwLock<Option<PathBuf>>>,
 }
@@ -251,40 +261,43 @@ impl HaruspexCore {
         }
     }
 
-    /// The host's image models, for a job that draws.
-    pub fn set_job_images(&self, host: Arc<dyn crate::job_images::JobImageHost>) {
+    /// The host's image models, for a job that draws, made for each run's owner.
+    pub fn set_job_images(&self, make: HostFor<dyn crate::job_images::JobImageHost>) {
         if let Ok(mut guard) = self.job_images.write() {
-            *guard = Some(host);
+            *guard = Some(make);
         }
     }
 
-    /// The host's image models; `None` in a core with no host for them.
-    pub fn job_images(&self) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
-        self.job_images.read().ok().and_then(|g| g.clone())
+    /// The host's image models; `None` in a core with no host for them. What it makes goes to `user`.
+    pub fn job_images(&self, user: &UserDb) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
+        let make = self.job_images.read().ok().and_then(|g| g.clone())?;
+        Some(make(user))
     }
 
-    /// The host's video models, for a job that makes clips.
-    pub fn set_job_video(&self, host: Arc<dyn crate::job_video::JobVideoHost>) {
+    /// The host's video models, for a job that makes clips, made for each run's owner.
+    pub fn set_job_video(&self, make: HostFor<dyn crate::job_video::JobVideoHost>) {
         if let Ok(mut guard) = self.job_video.write() {
-            *guard = Some(host);
+            *guard = Some(make);
         }
     }
 
-    /// The host's video models; `None` in a core with no host for them.
-    pub fn job_video(&self) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
-        self.job_video.read().ok().and_then(|g| g.clone())
+    /// The host's video models; `None` in a core with no host for them. What it makes goes to `user`.
+    pub fn job_video(&self, user: &UserDb) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
+        let make = self.job_video.read().ok().and_then(|g| g.clone())?;
+        Some(make(user))
     }
 
-    /// The host's music and speech, for a job with sound.
-    pub fn set_job_sound(&self, host: Arc<dyn crate::job_media::JobSoundHost>) {
+    /// The host's music and speech, for a job with sound, made for each run's owner.
+    pub fn set_job_sound(&self, make: HostFor<dyn crate::job_media::JobSoundHost>) {
         if let Ok(mut guard) = self.job_sound.write() {
-            *guard = Some(host);
+            *guard = Some(make);
         }
     }
 
-    /// The host's music and speech; `None` in a core with no host for them.
-    pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
-        self.job_sound.read().ok().and_then(|g| g.clone())
+    /// The host's music and speech; `None` in a core with no host for them. What it makes goes to `user`.
+    pub fn job_sound(&self, user: &UserDb) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
+        let make = self.job_sound.read().ok().and_then(|g| g.clone())?;
+        Some(make(user))
     }
 
     /// Where each notebook's scratch folder lives (`<root>/<notebook id>`):
@@ -300,16 +313,17 @@ impl HaruspexCore {
         self.notebook_work_root.read().ok().and_then(|g| g.clone())
     }
 
-    /// The host's video and audio commands, for a job that cuts and renders.
-    pub fn set_job_media(&self, host: Arc<dyn crate::job_media::JobMediaHost>) {
+    /// The host's video and audio commands, for a job that cuts and renders, made for each run's owner.
+    pub fn set_job_media(&self, make: HostFor<dyn crate::job_media::JobMediaHost>) {
         if let Ok(mut guard) = self.job_media.write() {
-            *guard = Some(host);
+            *guard = Some(make);
         }
     }
 
-    /// The host's video and audio commands; `None` in a core with no host.
-    pub fn job_media(&self) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
-        self.job_media.read().ok().and_then(|g| g.clone())
+    /// The host's video and audio commands; `None` in a core with no host. What it makes goes to `user`.
+    pub fn job_media(&self, user: &UserDb) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
+        let make = self.job_media.read().ok().and_then(|g| g.clone())?;
+        Some(make(user))
     }
 
     /// The host's text embedder. Without one, memory is off.

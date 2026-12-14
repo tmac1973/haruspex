@@ -7,7 +7,7 @@ mod common;
 
 use serde_json::{json, Value};
 
-use haruspex_core::db::{Database, NewCard};
+use haruspex_core::db::{Database, NewCard, UserDb};
 use haruspex_core::jobs::pipelines::notebook_refresh::REFRESH_TOOLS;
 
 use common::{harness_with, make_job, result_of, run_job, Harness, Reply};
@@ -50,7 +50,7 @@ fn seed(db: &Database) -> (String, String, String) {
     (nb.id, card.id, row)
 }
 
-fn refresh_job(db: &Database, notebook_id: &str) -> i64 {
+fn refresh_job(db: &UserDb, notebook_id: &str) -> i64 {
     let config =
         json!({ "notebookId": notebook_id, "instruction": "Update the prices in Shortlist." });
     make_job(db, "notebook_refresh", None, Some(config), &[])
@@ -73,7 +73,7 @@ async fn runs_one_turn_with_the_notebook_and_web_tools_and_records_what_changed(
         ),
         Reply::Text("Kali LP-6 is now $99.50.".into()),
     ]);
-    let job_id = refresh_job(&h.db, &nb);
+    let job_id = refresh_job(&h.user, &nb);
 
     let run = run_job(&h, job_id).await;
 
@@ -134,7 +134,7 @@ async fn stamps_its_changes_with_the_run_so_history_can_undo_them() {
         ),
         Reply::Text("Done.".into()),
     ]);
-    let job_id = refresh_job(&h.db, &nb);
+    let job_id = refresh_job(&h.user, &nb);
 
     let run = run_job(&h, job_id).await;
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
@@ -164,7 +164,7 @@ async fn stamps_its_changes_with_the_run_so_history_can_undo_them() {
 async fn says_so_when_nothing_changed() {
     let h = harness(vec![]).await;
     let (nb, _, _) = seed(&h.db);
-    let job_id = refresh_job(&h.db, &nb);
+    let job_id = refresh_job(&h.user, &nb);
 
     let run = run_job(&h, job_id).await;
 
@@ -182,7 +182,7 @@ async fn fails_when_its_notebook_is_gone_or_in_trash() {
     h.db.notebook_set_deleted(&nb, true).unwrap();
 
     for notebook in [nb.as_str(), "no-such-notebook"] {
-        let run = run_job(&h, refresh_job(&h.db, notebook)).await;
+        let run = run_job(&h, refresh_job(&h.user, notebook)).await;
         assert_eq!(run.status, "failed");
         assert_eq!(
             run.error.as_deref(),

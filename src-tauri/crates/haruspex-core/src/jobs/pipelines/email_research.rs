@@ -434,11 +434,11 @@ fn account_for(ctx: &PipelineContext, config: &Config) -> Result<Value, String> 
 /// claims per inbox.
 fn account_taken_by(ctx: &PipelineContext, account_id: &str) -> Result<Option<i64>, String> {
     let mut owners = Vec::new();
-    for summary in ctx.core.db.list_jobs()? {
+    for summary in ctx.scope.db.list_jobs()? {
         if summary.job_type != "email_research" || summary.id == ctx.job.id {
             continue;
         }
-        let job = ctx.core.db.get_job(summary.id)?;
+        let job = ctx.scope.db.get_job(summary.id)?;
         let config: Value = job
             .type_config
             .as_deref()

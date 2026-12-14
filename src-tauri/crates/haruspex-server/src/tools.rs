@@ -95,20 +95,14 @@ pub fn wire(host: &ServerHost) {
         .set_job_images(haruspex_services::host_tools::media::job_images::host(
             host.media_host(),
             s.db.clone(),
-            // Jobs belong to the instance until they have owners (#1782).
-            s.core.scopes.local().db,
         ));
     s.core
         .set_job_video(haruspex_services::host_tools::media::job_video::host(
             host.media_host(),
             s.db.clone(),
-            s.core.scopes.local().db,
         ));
-    let (sound, media) = haruspex_services::host_tools::media::job_media::hosts(
-        host.media_host(),
-        s.db.clone(),
-        s.core.scopes.local().db,
-    );
+    let (sound, media) =
+        haruspex_services::host_tools::media::job_media::hosts(host.media_host(), s.db.clone());
     s.core.set_job_sound(sound);
     s.core.set_job_media(media);
 
@@ -160,11 +154,13 @@ pub fn wire(host: &ServerHost) {
     // start and then every minute. A missed hint is caught by the job's own
     // schedule.
     let (watch, db, host) = (s.email_watch.clone(), s.db.clone(), email_watch_host(s));
+    // The instance's own user's jobs, until the watchers span every user.
+    let user = s.core.scopes.local().db;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(EMAIL_WATCH_SYNC);
         loop {
             tick.tick().await;
-            watch.sync_from_database(&host, &db);
+            watch.sync_from_database(&host, &db, &user);
         }
     });
 
@@ -264,10 +260,10 @@ const EMAIL_WATCH_SYNC: std::time::Duration = std::time::Duration::from_secs(60)
 
 /// Watchers' status goes to the log; a hit starts the server's job runner.
 fn email_watch_host(s: &crate::host::Server) -> EmailWatchHost {
-    let runner = s.jobs.clone();
+    let (runner, scope) = (s.jobs.clone(), s.core.scopes.local());
     EmailWatchHost {
         status: Arc::new(|status| log::debug!("[email] watchers: {status:?}")),
-        runner: Arc::new(move || Some(runner.clone())),
+        runner: Arc::new(move || Some((runner.clone(), scope.clone()))),
     }
 }
 

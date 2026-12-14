@@ -16,7 +16,7 @@
 //! [`PipelineContext`]. Tests use [`fake::FakeTurns`].
 //!
 //! The image backends are already a trait
-//! ([`crate::job_images::JobImageHost`], from `ctx.core.job_images()`). The
+//! ([`crate::job_images::JobImageHost`], from `ctx.job_images()`). The
 //! image pipeline (`crate::image_ops::ops`) is pure, so most stages call it
 //! directly and tests run it for real. The generation loop is the exception:
 //! its tests script what each normalization measured and how each sheet cut,

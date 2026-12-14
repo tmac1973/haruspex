@@ -63,7 +63,7 @@ fn card_from_row(row: &rusqlite::Row) -> rusqlite::Result<HomeCard> {
     })
 }
 
-impl Database {
+impl UserDb {
     /// Every card, in display order.
     pub fn list_home_cards(&self) -> Result<Vec<HomeCard>, String> {
         let conn = self.conn();

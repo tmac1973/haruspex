@@ -20,6 +20,7 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_media::{
     JobMediaHost, JobSoundHost, MusicPlace, SongRequest, Sound, MEDIA_COMMANDS,
 };
+use haruspex_core::HostFor;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::Value;
@@ -74,8 +75,7 @@ pub fn music_place(db: &Database) -> MusicPlace {
 pub struct AppJobSound {
     host: MediaHost,
     db: Database,
-    /// Whose tables what a job makes is kept in: the instance's own user
-    /// until jobs belong to users (#1782).
+    /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
@@ -214,8 +214,7 @@ impl JobSoundHost for AppJobSound {
 pub struct AppJobMedia {
     host: MediaHost,
     db: Database,
-    /// Whose tables what a job makes is kept in: the instance's own user
-    /// until jobs belong to users (#1782).
+    /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
@@ -518,15 +517,23 @@ impl JobMediaHost for AppJobMedia {
 pub fn hosts(
     host: MediaHost,
     db: Database,
-    user: UserDb,
-) -> (Arc<dyn JobSoundHost>, Arc<dyn JobMediaHost>) {
+) -> (HostFor<dyn JobSoundHost>, HostFor<dyn JobMediaHost>) {
+    let (sound_host, sound_db) = (host.clone(), db.clone());
     (
-        Arc::new(AppJobSound {
-            host: host.clone(),
-            db: db.clone(),
-            user: user.clone(),
+        Arc::new(move |user: &UserDb| {
+            Arc::new(AppJobSound {
+                host: sound_host.clone(),
+                db: sound_db.clone(),
+                user: user.clone(),
+            }) as Arc<dyn JobSoundHost>
         }),
-        Arc::new(AppJobMedia { host, db, user }),
+        Arc::new(move |user: &UserDb| {
+            Arc::new(AppJobMedia {
+                host: host.clone(),
+                db: db.clone(),
+                user: user.clone(),
+            }) as Arc<dyn JobMediaHost>
+        }),
     )
 }
 

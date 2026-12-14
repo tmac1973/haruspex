@@ -462,12 +462,16 @@ fn jobs_migration_creates_tables() {
 fn create_and_list_jobs() {
     let db = test_db();
     let id1 = db
+        .user()
         .create_job(&sample_job_input("Morning headlines"))
         .unwrap();
-    let id2 = db.create_job(&sample_job_input("Weekly digest")).unwrap();
+    let id2 = db
+        .user()
+        .create_job(&sample_job_input("Weekly digest"))
+        .unwrap();
     assert_ne!(id1, id2);
 
-    let jobs = db.list_jobs().unwrap();
+    let jobs = db.user().list_jobs().unwrap();
     assert_eq!(jobs.len(), 2);
     let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
     assert!(names.contains(&"Morning headlines"));
@@ -479,18 +483,19 @@ fn create_and_list_jobs() {
 #[test]
 fn get_job_returns_ordered_steps() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Job A")).unwrap();
-    db.replace_job_steps(
-        id,
-        &[
-            step("first prompt"),
-            deep_step("second prompt"),
-            step("third prompt"),
-        ],
-    )
-    .unwrap();
+    let id = db.user().create_job(&sample_job_input("Job A")).unwrap();
+    db.user()
+        .replace_job_steps(
+            id,
+            &[
+                step("first prompt"),
+                deep_step("second prompt"),
+                step("third prompt"),
+            ],
+        )
+        .unwrap();
 
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.steps.len(), 3);
     assert_eq!(job.steps[0].ordering, 0);
     assert_eq!(job.steps[0].prompt, "first prompt");
@@ -504,12 +509,15 @@ fn get_job_returns_ordered_steps() {
 #[test]
 fn replace_job_steps_overwrites_previous_set() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Job B")).unwrap();
-    db.replace_job_steps(id, &[step("a"), step("b"), step("c")])
+    let id = db.user().create_job(&sample_job_input("Job B")).unwrap();
+    db.user()
+        .replace_job_steps(id, &[step("a"), step("b"), step("c")])
         .unwrap();
-    db.replace_job_steps(id, &[deep_step("only one")]).unwrap();
+    db.user()
+        .replace_job_steps(id, &[deep_step("only one")])
+        .unwrap();
 
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.steps.len(), 1);
     assert_eq!(job.steps[0].ordering, 0);
     assert_eq!(job.steps[0].prompt, "only one");
@@ -519,38 +527,39 @@ fn replace_job_steps_overwrites_previous_set() {
 #[test]
 fn update_job_changes_fields_and_bumps_timestamp() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Original")).unwrap();
-    let before = db.get_job(id).unwrap();
+    let id = db.user().create_job(&sample_job_input("Original")).unwrap();
+    let before = db.user().get_job(id).unwrap();
 
     // Wait a millisecond so updated_at can actually advance
     std::thread::sleep(std::time::Duration::from_millis(2));
 
-    db.update_job(
-        id,
-        &JobInput {
-            name: "Renamed".to_string(),
-            description: None,
-            working_dir: "/tmp/other".to_string(),
-            auto_approve_tools: true,
-            job_type: "research".to_string(),
-            schedule_kind: "daily".to_string(),
-            schedule_config: Some(r#"{"time":"09:00"}"#.to_string()),
-            next_due_at: Some(1234567890),
-            type_config: None,
-            model_remote_base_url: None,
-            model_remote_api_key: None,
-            model_remote_api_key_id: None,
-            model_remote_model_id: None,
-            model_remote_context_size: None,
-            model_remote_vision_supported: None,
-            model_advanced: None,
-            parent_job_id: None,
-            parent_run_id: None,
-        },
-    )
-    .unwrap();
+    db.user()
+        .update_job(
+            id,
+            &JobInput {
+                name: "Renamed".to_string(),
+                description: None,
+                working_dir: "/tmp/other".to_string(),
+                auto_approve_tools: true,
+                job_type: "research".to_string(),
+                schedule_kind: "daily".to_string(),
+                schedule_config: Some(r#"{"time":"09:00"}"#.to_string()),
+                next_due_at: Some(1234567890),
+                type_config: None,
+                model_remote_base_url: None,
+                model_remote_api_key: None,
+                model_remote_api_key_id: None,
+                model_remote_model_id: None,
+                model_remote_context_size: None,
+                model_remote_vision_supported: None,
+                model_advanced: None,
+                parent_job_id: None,
+                parent_run_id: None,
+            },
+        )
+        .unwrap();
 
-    let after = db.get_job(id).unwrap();
+    let after = db.user().get_job(id).unwrap();
     assert_eq!(after.name, "Renamed");
     assert_eq!(after.description, None);
     assert_eq!(after.working_dir, "/tmp/other");
@@ -568,25 +577,25 @@ fn update_job_changes_fields_and_bumps_timestamp() {
 #[test]
 fn set_job_next_due_at_updates_only_that_column() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("A")).unwrap();
-    let before = db.get_job(id).unwrap();
+    let id = db.user().create_job(&sample_job_input("A")).unwrap();
+    let before = db.user().get_job(id).unwrap();
 
-    db.set_job_next_due_at(id, Some(42000)).unwrap();
-    let after = db.get_job(id).unwrap();
+    db.user().set_job_next_due_at(id, Some(42000)).unwrap();
+    let after = db.user().get_job(id).unwrap();
     assert_eq!(after.next_due_at, Some(42000));
     // Other fields are untouched.
     assert_eq!(after.name, before.name);
     assert_eq!(after.schedule_kind, before.schedule_kind);
 
-    db.set_job_next_due_at(id, None).unwrap();
-    let cleared = db.get_job(id).unwrap();
+    db.user().set_job_next_due_at(id, None).unwrap();
+    let cleared = db.user().get_job(id).unwrap();
     assert!(cleared.next_due_at.is_none());
 }
 
 #[test]
 fn set_job_next_due_at_errors_for_missing_job() {
     let db = test_db();
-    let result = db.set_job_next_due_at(9999, Some(1));
+    let result = db.user().set_job_next_due_at(9999, Some(1));
     assert!(result.is_err());
 }
 
@@ -598,28 +607,28 @@ fn list_due_jobs_returns_only_past_due_non_manual_rows() {
     due_now.schedule_kind = "interval".to_string();
     due_now.schedule_config = Some(r#"{"minutes":5}"#.to_string());
     due_now.next_due_at = Some(100);
-    let id_past = db.create_job(&due_now).unwrap();
+    let id_past = db.user().create_job(&due_now).unwrap();
 
     let mut future = sample_job_input("Future");
     future.schedule_kind = "daily".to_string();
     future.schedule_config = Some(r#"{"time":"09:00"}"#.to_string());
     future.next_due_at = Some(10_000);
-    let _id_future = db.create_job(&future).unwrap();
+    let _id_future = db.user().create_job(&future).unwrap();
 
     // Manual job with a (nonsense) next_due_at — must be excluded
     // because the scheduler should never fire manual jobs.
     let mut manual = sample_job_input("Manual");
     manual.schedule_kind = "manual".to_string();
     manual.next_due_at = Some(0);
-    db.create_job(&manual).unwrap();
+    db.user().create_job(&manual).unwrap();
 
     // Scheduled but next_due_at is NULL — also excluded.
     let mut null_due = sample_job_input("Null");
     null_due.schedule_kind = "hourly".to_string();
     null_due.next_due_at = None;
-    db.create_job(&null_due).unwrap();
+    db.user().create_job(&null_due).unwrap();
 
-    let due = db.list_due_jobs(500).unwrap();
+    let due = db.user().list_due_jobs(500).unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].id, id_past);
 }
@@ -631,21 +640,21 @@ fn list_due_jobs_orders_by_next_due_ascending() {
     a.schedule_kind = "interval".to_string();
     a.schedule_config = Some(r#"{"minutes":1}"#.to_string());
     a.next_due_at = Some(300);
-    let id_a = db.create_job(&a).unwrap();
+    let id_a = db.user().create_job(&a).unwrap();
 
     let mut b = sample_job_input("B");
     b.schedule_kind = "interval".to_string();
     b.schedule_config = Some(r#"{"minutes":1}"#.to_string());
     b.next_due_at = Some(100);
-    let id_b = db.create_job(&b).unwrap();
+    let id_b = db.user().create_job(&b).unwrap();
 
     let mut c = sample_job_input("C");
     c.schedule_kind = "interval".to_string();
     c.schedule_config = Some(r#"{"minutes":1}"#.to_string());
     c.next_due_at = Some(200);
-    let id_c = db.create_job(&c).unwrap();
+    let id_c = db.user().create_job(&c).unwrap();
 
-    let due = db.list_due_jobs(1_000).unwrap();
+    let due = db.user().list_due_jobs(1_000).unwrap();
     let ids: Vec<i64> = due.iter().map(|j| j.id).collect();
     assert_eq!(ids, vec![id_b, id_c, id_a]);
 }
@@ -653,15 +662,16 @@ fn list_due_jobs_orders_by_next_due_ascending() {
 #[test]
 fn update_missing_job_errors() {
     let db = test_db();
-    let result = db.update_job(9999, &sample_job_input("ghost"));
+    let result = db.user().update_job(9999, &sample_job_input("ghost"));
     assert!(result.is_err());
 }
 
 #[test]
 fn spawned_job_lists_its_parent() {
     let db = test_db();
-    let parent = db.create_job(&sample_job_input("Plan")).unwrap();
+    let parent = db.user().create_job(&sample_job_input("Plan")).unwrap();
     let child = db
+        .user()
         .create_job(&JobInput {
             parent_job_id: Some(parent),
             parent_run_id: Some(42),
@@ -669,7 +679,7 @@ fn spawned_job_lists_its_parent() {
         })
         .unwrap();
 
-    let jobs = db.list_jobs().unwrap();
+    let jobs = db.user().list_jobs().unwrap();
     let c = jobs.iter().find(|j| j.id == child).unwrap();
     assert_eq!(c.parent_job_id, Some(parent));
     assert_eq!(c.parent_run_id, Some(42));
@@ -677,8 +687,11 @@ fn spawned_job_lists_its_parent() {
     assert_eq!(p.parent_job_id, None);
 
     // An edit sends no parent, and must not drop the one the job has.
-    db.update_job(child, &sample_job_input("Renamed")).unwrap();
+    db.user()
+        .update_job(child, &sample_job_input("Renamed"))
+        .unwrap();
     let c = db
+        .user()
         .list_jobs()
         .unwrap()
         .into_iter()
@@ -690,8 +703,9 @@ fn spawned_job_lists_its_parent() {
 #[test]
 fn deleting_a_parent_keeps_its_children() {
     let db = test_db();
-    let parent = db.create_job(&sample_job_input("Plan")).unwrap();
+    let parent = db.user().create_job(&sample_job_input("Plan")).unwrap();
     let child = db
+        .user()
         .create_job(&JobInput {
             parent_job_id: Some(parent),
             parent_run_id: Some(1),
@@ -699,9 +713,9 @@ fn deleting_a_parent_keeps_its_children() {
         })
         .unwrap();
 
-    db.delete_job(parent).unwrap();
+    db.user().delete_job(parent).unwrap();
 
-    let jobs = db.list_jobs().unwrap();
+    let jobs = db.user().list_jobs().unwrap();
     assert_eq!(jobs.len(), 1);
     assert_eq!(jobs[0].id, child);
     assert_eq!(jobs[0].parent_job_id, None);
@@ -711,43 +725,47 @@ fn deleting_a_parent_keeps_its_children() {
 #[test]
 fn archiving_a_job_lists_when_and_a_schedule_unarchives_it() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Old plan")).unwrap();
-    assert_eq!(db.list_jobs().unwrap()[0].archived_at, None);
+    let id = db.user().create_job(&sample_job_input("Old plan")).unwrap();
+    assert_eq!(db.user().list_jobs().unwrap()[0].archived_at, None);
 
-    db.set_job_archived(id, true).unwrap();
-    assert!(db.list_jobs().unwrap()[0].archived_at.is_some());
+    db.user().set_job_archived(id, true).unwrap();
+    assert!(db.user().list_jobs().unwrap()[0].archived_at.is_some());
 
     // A manual edit keeps it archived.
-    db.update_job(id, &sample_job_input("Old plan, renamed"))
+    db.user()
+        .update_job(id, &sample_job_input("Old plan, renamed"))
         .unwrap();
-    assert!(db.list_jobs().unwrap()[0].archived_at.is_some());
+    assert!(db.user().list_jobs().unwrap()[0].archived_at.is_some());
 
-    db.set_job_archived(id, false).unwrap();
-    assert_eq!(db.list_jobs().unwrap()[0].archived_at, None);
+    db.user().set_job_archived(id, false).unwrap();
+    assert_eq!(db.user().list_jobs().unwrap()[0].archived_at, None);
 
-    db.set_job_archived(id, true).unwrap();
-    db.update_job(
-        id,
-        &JobInput {
-            schedule_kind: "daily".into(),
-            ..sample_job_input("Old plan")
-        },
-    )
-    .unwrap();
-    assert_eq!(db.list_jobs().unwrap()[0].archived_at, None);
+    db.user().set_job_archived(id, true).unwrap();
+    db.user()
+        .update_job(
+            id,
+            &JobInput {
+                schedule_kind: "daily".into(),
+                ..sample_job_input("Old plan")
+            },
+        )
+        .unwrap();
+    assert_eq!(db.user().list_jobs().unwrap()[0].archived_at, None);
 
-    assert!(db.set_job_archived(id + 99, true).is_err());
+    assert!(db.user().set_job_archived(id + 99, true).is_err());
 }
 
 #[test]
 fn delete_job_cascades_to_steps() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Doomed")).unwrap();
-    db.replace_job_steps(id, &[step("x"), step("y")]).unwrap();
+    let id = db.user().create_job(&sample_job_input("Doomed")).unwrap();
+    db.user()
+        .replace_job_steps(id, &[step("x"), step("y")])
+        .unwrap();
 
-    db.delete_job(id).unwrap();
+    db.user().delete_job(id).unwrap();
 
-    assert_eq!(db.list_jobs().unwrap().len(), 0);
+    assert_eq!(db.user().list_jobs().unwrap().len(), 0);
     let conn = db.conn.lock().unwrap();
     let count: i64 = conn
         .query_row("SELECT count(*) FROM job_steps", [], |r| r.get(0))
@@ -758,7 +776,10 @@ fn delete_job_cascades_to_steps() {
 #[test]
 fn delete_job_cascades_to_runs_and_run_steps() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Run-bearing")).unwrap();
+    let id = db
+        .user()
+        .create_job(&sample_job_input("Run-bearing"))
+        .unwrap();
     // Insert a synthetic run + run step directly; the runner that
     // populates these lands in a later phase, but FK cascade should
     // already be in place.
@@ -780,7 +801,7 @@ fn delete_job_cascades_to_runs_and_run_steps() {
         .unwrap();
     }
 
-    db.delete_job(id).unwrap();
+    db.user().delete_job(id).unwrap();
     let conn = db.conn.lock().unwrap();
     let runs: i64 = conn
         .query_row("SELECT count(*) FROM job_runs", [], |r| r.get(0))
@@ -795,7 +816,7 @@ fn delete_job_cascades_to_runs_and_run_steps() {
 #[test]
 fn delete_job_run_removes_one_and_cascades_steps() {
     let db = test_db();
-    let job_id = db.create_job(&sample_job_input("rj")).unwrap();
+    let job_id = db.user().create_job(&sample_job_input("rj")).unwrap();
     let mut run_ids = vec![];
     {
         let conn = db.conn.lock().unwrap();
@@ -818,9 +839,9 @@ fn delete_job_run_removes_one_and_cascades_steps() {
         }
     }
 
-    db.delete_job_run(run_ids[0]).unwrap();
+    db.user().delete_job_run(run_ids[0]).unwrap();
 
-    let remaining = db.list_job_runs(job_id).unwrap();
+    let remaining = db.user().list_job_runs(job_id).unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].id, run_ids[1]);
 
@@ -838,8 +859,8 @@ fn delete_job_run_removes_one_and_cascades_steps() {
 #[test]
 fn delete_all_job_runs_clears_only_target_job() {
     let db = test_db();
-    let keep_id = db.create_job(&sample_job_input("keep")).unwrap();
-    let wipe_id = db.create_job(&sample_job_input("wipe")).unwrap();
+    let keep_id = db.user().create_job(&sample_job_input("keep")).unwrap();
+    let wipe_id = db.user().create_job(&sample_job_input("wipe")).unwrap();
     {
         let conn = db.conn.lock().unwrap();
         for jid in [keep_id, wipe_id, wipe_id] {
@@ -852,22 +873,23 @@ fn delete_all_job_runs_clears_only_target_job() {
         }
     }
 
-    let n = db.delete_all_job_runs(wipe_id).unwrap();
+    let n = db.user().delete_all_job_runs(wipe_id).unwrap();
     assert_eq!(n, 2);
-    assert_eq!(db.list_job_runs(wipe_id).unwrap().len(), 0);
-    assert_eq!(db.list_job_runs(keep_id).unwrap().len(), 1);
+    assert_eq!(db.user().list_job_runs(wipe_id).unwrap().len(), 0);
+    assert_eq!(db.user().list_job_runs(keep_id).unwrap().len(), 1);
 }
 
 #[test]
 fn list_jobs_reports_step_count() {
     let db = test_db();
-    let id_a = db.create_job(&sample_job_input("A")).unwrap();
-    let id_b = db.create_job(&sample_job_input("B")).unwrap();
-    db.replace_job_steps(id_a, &[step("s1"), step("s2")])
+    let id_a = db.user().create_job(&sample_job_input("A")).unwrap();
+    let id_b = db.user().create_job(&sample_job_input("B")).unwrap();
+    db.user()
+        .replace_job_steps(id_a, &[step("s1"), step("s2")])
         .unwrap();
-    db.replace_job_steps(id_b, &[step("only")]).unwrap();
+    db.user().replace_job_steps(id_b, &[step("only")]).unwrap();
 
-    let jobs = db.list_jobs().unwrap();
+    let jobs = db.user().list_jobs().unwrap();
     let by_id: HashMap<i64, &JobSummary> = jobs.iter().map(|j| (j.id, j)).collect();
     assert_eq!(by_id[&id_a].step_count, 2);
     assert_eq!(by_id[&id_b].step_count, 1);
@@ -878,6 +900,7 @@ fn schedule_config_round_trips_as_opaque_json() {
     let db = test_db();
     let json = r#"{"day":"mon","time":"09:30"}"#.to_string();
     let id = db
+        .user()
         .create_job(&JobInput {
             name: "Weekly".to_string(),
             description: None,
@@ -899,7 +922,7 @@ fn schedule_config_round_trips_as_opaque_json() {
             parent_run_id: None,
         })
         .unwrap();
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.schedule_config, Some(json));
 }
 
@@ -910,6 +933,7 @@ fn type_config_and_model_override_round_trip() {
     // frontend's audit module serializes, but any string must round-trip.
     let cfg = r#"{"num_runs":5,"output_file":"AUDIT.md","max_iterations":250}"#;
     let id = db
+        .user()
         .create_job(&JobInput {
             name: "Dup audit".to_string(),
             description: None,
@@ -931,7 +955,7 @@ fn type_config_and_model_override_round_trip() {
             parent_run_id: None,
         })
         .unwrap();
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.job_type, "audit");
     assert_eq!(job.type_config.as_deref(), Some(cfg));
     assert_eq!(
@@ -950,6 +974,7 @@ fn type_config_and_model_override_round_trip() {
 
     // The list view carries the discriminator for badges.
     let summary = db
+        .user()
         .list_jobs()
         .unwrap()
         .into_iter()
@@ -995,10 +1020,11 @@ fn type_config_migration_folds_legacy_columns() {
     // Re-running the full migration folds the legacy columns into JSON.
     db.migrate().unwrap();
 
-    let jobs = db.list_jobs().unwrap();
+    let jobs = db.user().list_jobs().unwrap();
     let audit = jobs.iter().find(|j| j.name == "Legacy audit").unwrap();
     let cfg: serde_json::Value = serde_json::from_str(
-        db.get_job(audit.id)
+        db.user()
+            .get_job(audit.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -1012,7 +1038,8 @@ fn type_config_migration_folds_legacy_columns() {
 
     let planner = jobs.iter().find(|j| j.name == "Legacy planner").unwrap();
     let cfg: serde_json::Value = serde_json::from_str(
-        db.get_job(planner.id)
+        db.user()
+            .get_job(planner.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -1023,11 +1050,11 @@ fn type_config_migration_folds_legacy_columns() {
     assert_eq!(cfg["plan_output_dir"], "plan/x/");
 
     let research = jobs.iter().find(|j| j.name == "Legacy research").unwrap();
-    assert_eq!(db.get_job(research.id).unwrap().type_config, None);
+    assert_eq!(db.user().get_job(research.id).unwrap().type_config, None);
 
     // Idempotent: a second migrate() leaves the folded JSON alone.
     db.migrate().unwrap();
-    let again = db.get_job(audit.id).unwrap().type_config.unwrap();
+    let again = db.user().get_job(audit.id).unwrap().type_config.unwrap();
     let cfg: serde_json::Value = serde_json::from_str(&again).unwrap();
     assert_eq!(cfg["num_runs"], 5);
 }
@@ -1035,14 +1062,14 @@ fn type_config_migration_folds_legacy_columns() {
 #[test]
 fn existing_jobs_default_to_research_type() {
     let db = test_db();
-    let id = db.create_job(&sample_job_input("Legacy")).unwrap();
-    assert_eq!(db.get_job(id).unwrap().job_type, "research");
+    let id = db.user().create_job(&sample_job_input("Legacy")).unwrap();
+    assert_eq!(db.user().get_job(id).unwrap().job_type, "research");
 }
 
 fn job_with_steps(db: &Database, name: &str, prompts: &[&str]) -> i64 {
-    let job_id = db.create_job(&sample_job_input(name)).unwrap();
+    let job_id = db.user().create_job(&sample_job_input(name)).unwrap();
     let steps: Vec<JobStepInput> = prompts.iter().map(|p| step(p)).collect();
-    db.replace_job_steps(job_id, &steps).unwrap();
+    db.user().replace_job_steps(job_id, &steps).unwrap();
     job_id
 }
 
@@ -1052,6 +1079,7 @@ fn create_job_run_inserts_run_plus_pending_steps() {
     let job_id = job_with_steps(&db, "Pipelined", &["step a", "step b"]);
 
     let run_id = db
+        .user()
         .create_job_run(
             job_id,
             "manual",
@@ -1059,7 +1087,7 @@ fn create_job_run_inserts_run_plus_pending_steps() {
         )
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.job_id, job_id);
     assert_eq!(run.status, "queued");
     assert_eq!(run.trigger, "manual");
@@ -1085,6 +1113,7 @@ fn step_stats_round_trip_and_absence_is_not_zero() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Stats", &["a", "b"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string(), "b".to_string()])
         .unwrap();
 
@@ -1101,13 +1130,15 @@ fn step_stats_round_trip_and_absence_is_not_zero() {
         trim_events: 4,
         pressure_max: Some("forced".into()),
     };
-    db.mark_run_step_finished(run_id, 0, "succeeded", Some("out"), None, 200, Some(&stats))
+    db.user()
+        .mark_run_step_finished(run_id, 0, "succeeded", Some("out"), None, 200, Some(&stats))
         .unwrap();
     // Second step ran no model calls at all.
-    db.mark_run_step_finished(run_id, 1, "succeeded", Some("out"), None, 300, None)
+    db.user()
+        .mark_run_step_finished(run_id, 1, "succeeded", Some("out"), None, 300, None)
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     let recorded = run.steps[0].stats.as_ref().expect("step 0 recorded stats");
     assert_eq!(recorded.tokens_prompt, 186_000);
     assert_eq!(recorded.tokens_completion, 22_800);
@@ -1138,6 +1169,7 @@ fn step_stats_preserve_the_estimated_flag() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Estimated", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
     let stats = StepStats {
@@ -1145,10 +1177,11 @@ fn step_stats_preserve_the_estimated_flag() {
         model_calls: 3,
         ..Default::default()
     };
-    db.mark_run_step_finished(run_id, 0, "succeeded", None, None, 10, Some(&stats))
+    db.user()
+        .mark_run_step_finished(run_id, 0, "succeeded", None, None, 10, Some(&stats))
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     let recorded = run.steps[0].stats.as_ref().unwrap();
     assert!(!recorded.tokens_reasoning_exact);
     assert_eq!(recorded.model_calls, 3);
@@ -1159,21 +1192,28 @@ fn run_lifecycle_transitions_persist_correctly() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Two-step", &["a", "b"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string(), "b".to_string()])
         .unwrap();
 
-    db.mark_run_started(run_id, 100).unwrap();
-    db.mark_run_step_started(run_id, 0, 100, "a").unwrap();
-    db.mark_run_step_finished(run_id, 0, "succeeded", Some("a-output"), None, 200, None)
+    db.user().mark_run_started(run_id, 100).unwrap();
+    db.user()
+        .mark_run_step_started(run_id, 0, 100, "a")
         .unwrap();
-    db.mark_run_step_started(run_id, 1, 200, "a-output\n\nb")
+    db.user()
+        .mark_run_step_finished(run_id, 0, "succeeded", Some("a-output"), None, 200, None)
         .unwrap();
-    db.mark_run_step_finished(run_id, 1, "succeeded", Some("b-output"), None, 300, None)
+    db.user()
+        .mark_run_step_started(run_id, 1, 200, "a-output\n\nb")
         .unwrap();
-    db.mark_run_finished(run_id, "succeeded", 300, None)
+    db.user()
+        .mark_run_step_finished(run_id, 1, "succeeded", Some("b-output"), None, 300, None)
+        .unwrap();
+    db.user()
+        .mark_run_finished(run_id, "succeeded", 300, None)
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.status, "succeeded");
     assert_eq!(run.started_at, Some(100));
     assert_eq!(run.finished_at, Some(300));
@@ -1195,25 +1235,27 @@ fn run_environment_round_trips_through_both_read_paths() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Planning", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
 
-    db.set_run_environment(
-        run_id,
-        Some("Qwen3.6-35B-A3B"),
-        Some(true),
-        Some("high"),
-        Some(32768),
-    )
-    .unwrap();
+    db.user()
+        .set_run_environment(
+            run_id,
+            Some("Qwen3.6-35B-A3B"),
+            Some(true),
+            Some("high"),
+            Some(32768),
+        )
+        .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.model_id.as_deref(), Some("Qwen3.6-35B-A3B"));
     assert_eq!(run.model_thinking, Some(true));
     assert_eq!(run.model_effort.as_deref(), Some("high"));
     assert_eq!(run.context_size, Some(32768));
 
-    let listed = db.list_job_runs(job_id).unwrap();
+    let listed = db.user().list_job_runs(job_id).unwrap();
     assert_eq!(listed[0].model_id.as_deref(), Some("Qwen3.6-35B-A3B"));
     assert_eq!(listed[0].model_thinking, Some(true));
     assert_eq!(listed[0].context_size, Some(32768));
@@ -1227,10 +1269,11 @@ fn run_environment_is_null_when_never_recorded() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Planning", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert!(run.model_id.is_none());
     assert!(run.model_thinking.is_none());
     assert!(run.model_effort.is_none());
@@ -1244,13 +1287,15 @@ fn run_environment_records_thinking_off_distinctly() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Planning", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
 
-    db.set_run_environment(run_id, Some("gpt-oss-120b"), Some(false), None, Some(8192))
+    db.user()
+        .set_run_environment(run_id, Some("gpt-oss-120b"), Some(false), None, Some(8192))
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.model_thinking, Some(false));
     assert!(run.model_effort.is_none());
 }
@@ -1260,20 +1305,26 @@ fn failure_path_records_error_on_run_and_step() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Will fail", &["a", "b"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "scheduled", &["a".to_string(), "b".to_string()])
         .unwrap();
 
-    db.mark_run_started(run_id, 10).unwrap();
-    db.mark_run_step_started(run_id, 0, 10, "a").unwrap();
-    db.mark_run_step_finished(run_id, 0, "succeeded", Some("ok"), None, 20, None)
+    db.user().mark_run_started(run_id, 10).unwrap();
+    db.user().mark_run_step_started(run_id, 0, 10, "a").unwrap();
+    db.user()
+        .mark_run_step_finished(run_id, 0, "succeeded", Some("ok"), None, 20, None)
         .unwrap();
-    db.mark_run_step_started(run_id, 1, 20, "ok\n\nb").unwrap();
-    db.mark_run_step_finished(run_id, 1, "failed", None, Some("boom"), 30, None)
+    db.user()
+        .mark_run_step_started(run_id, 1, 20, "ok\n\nb")
         .unwrap();
-    db.mark_run_finished(run_id, "failed", 30, Some("boom"))
+    db.user()
+        .mark_run_step_finished(run_id, 1, "failed", None, Some("boom"), 30, None)
+        .unwrap();
+    db.user()
+        .mark_run_finished(run_id, "failed", 30, Some("boom"))
         .unwrap();
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.status, "failed");
     assert_eq!(run.trigger, "scheduled");
     assert_eq!(run.error.as_deref(), Some("boom"));
@@ -1287,18 +1338,21 @@ fn list_job_runs_orders_newest_first() {
     let job_id = job_with_steps(&db, "Many runs", &["a"]);
 
     let r1 = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2));
     let r2 = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2));
     let r3 = db
+        .user()
         .create_job_run(job_id, "scheduled", &["a".to_string()])
         .unwrap();
 
-    let runs = db.list_job_runs(job_id).unwrap();
+    let runs = db.user().list_job_runs(job_id).unwrap();
     let ids: Vec<i64> = runs.iter().map(|r| r.id).collect();
     assert_eq!(ids, vec![r3, r2, r1]);
 }
@@ -1311,11 +1365,12 @@ fn mark_run_started_does_not_overwrite_already_running() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Idempotent", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
-    db.mark_run_started(run_id, 100).unwrap();
-    db.mark_run_started(run_id, 999).unwrap();
-    let run = db.get_job_run(run_id).unwrap();
+    db.user().mark_run_started(run_id, 100).unwrap();
+    db.user().mark_run_started(run_id, 999).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.started_at, Some(100));
 }
 
@@ -1324,14 +1379,15 @@ fn delete_job_cascades_runs_and_run_steps() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Doomed pipeline", &["a", "b"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string(), "b".to_string()])
         .unwrap();
-    db.mark_run_started(run_id, 1).unwrap();
-    db.mark_run_step_started(run_id, 0, 1, "a").unwrap();
+    db.user().mark_run_started(run_id, 1).unwrap();
+    db.user().mark_run_step_started(run_id, 0, 1, "a").unwrap();
 
-    db.delete_job(job_id).unwrap();
+    db.user().delete_job(job_id).unwrap();
 
-    assert!(db.list_job_runs(job_id).unwrap().is_empty());
+    assert!(db.user().list_job_runs(job_id).unwrap().is_empty());
     let conn = db.conn.lock().unwrap();
     let count: i64 = conn
         .query_row("SELECT count(*) FROM job_run_steps", [], |r| r.get(0))
@@ -1346,33 +1402,42 @@ fn recover_orphan_runs_sweeps_running_and_queued() {
 
     // One run that got as far as starting step 0, then the app died.
     let r1 = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string(), "b".to_string()])
         .unwrap();
-    db.mark_run_started(r1, 100).unwrap();
-    db.mark_run_step_started(r1, 0, 100, "a").unwrap();
+    db.user().mark_run_started(r1, 100).unwrap();
+    db.user().mark_run_step_started(r1, 0, 100, "a").unwrap();
 
     // One run that never even started (queued only).
     let r2 = db
+        .user()
         .create_job_run(job_id, "scheduled", &["a".to_string(), "b".to_string()])
         .unwrap();
 
     // One previously-completed run that must NOT be touched.
     let r3 = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string(), "b".to_string()])
         .unwrap();
-    db.mark_run_started(r3, 50).unwrap();
-    db.mark_run_step_started(r3, 0, 50, "a").unwrap();
-    db.mark_run_step_finished(r3, 0, "succeeded", Some("out"), None, 60, None)
+    db.user().mark_run_started(r3, 50).unwrap();
+    db.user().mark_run_step_started(r3, 0, 50, "a").unwrap();
+    db.user()
+        .mark_run_step_finished(r3, 0, "succeeded", Some("out"), None, 60, None)
         .unwrap();
-    db.mark_run_step_started(r3, 1, 60, "out\n\nb").unwrap();
-    db.mark_run_step_finished(r3, 1, "succeeded", Some("done"), None, 70, None)
+    db.user()
+        .mark_run_step_started(r3, 1, 60, "out\n\nb")
         .unwrap();
-    db.mark_run_finished(r3, "succeeded", 70, None).unwrap();
+    db.user()
+        .mark_run_step_finished(r3, 1, "succeeded", Some("done"), None, 70, None)
+        .unwrap();
+    db.user()
+        .mark_run_finished(r3, "succeeded", 70, None)
+        .unwrap();
 
-    let swept = db.recover_orphan_runs().unwrap();
+    let swept = db.user().recover_orphan_runs().unwrap();
     assert_eq!(swept, 2);
 
-    let run1 = db.get_job_run(r1).unwrap();
+    let run1 = db.user().get_job_run(r1).unwrap();
     assert_eq!(run1.status, "interrupted");
     assert!(run1.finished_at.is_some());
     assert!(run1.error.as_deref().unwrap_or("").contains("closed"));
@@ -1386,11 +1451,11 @@ fn recover_orphan_runs_sweeps_running_and_queued() {
         .contains("closed"));
     assert_eq!(run1.steps[1].status, "pending");
 
-    let run2 = db.get_job_run(r2).unwrap();
+    let run2 = db.user().get_job_run(r2).unwrap();
     assert_eq!(run2.status, "interrupted");
     assert_eq!(run2.steps[0].status, "pending");
 
-    let run3 = db.get_job_run(r3).unwrap();
+    let run3 = db.user().get_job_run(r3).unwrap();
     assert_eq!(run3.status, "succeeded");
     assert_eq!(run3.finished_at, Some(70));
 }
@@ -1400,16 +1465,17 @@ fn recover_orphan_runs_is_idempotent() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Orphan", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
-    db.mark_run_started(run_id, 1).unwrap();
+    db.user().mark_run_started(run_id, 1).unwrap();
 
-    let first = db.recover_orphan_runs().unwrap();
-    let second = db.recover_orphan_runs().unwrap();
+    let first = db.user().recover_orphan_runs().unwrap();
+    let second = db.user().recover_orphan_runs().unwrap();
     assert_eq!(first, 1);
     assert_eq!(second, 0);
 
-    let run = db.get_job_run(run_id).unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.status, "interrupted");
 }
 
@@ -1421,6 +1487,7 @@ fn recover_orphan_runs_preserves_existing_finished_at() {
     let db = test_db();
     let job_id = job_with_steps(&db, "Edge", &["a"]);
     let run_id = db
+        .user()
         .create_job_run(job_id, "manual", &["a".to_string()])
         .unwrap();
     {
@@ -1432,8 +1499,8 @@ fn recover_orphan_runs_preserves_existing_finished_at() {
         )
         .unwrap();
     }
-    db.recover_orphan_runs().unwrap();
-    let run = db.get_job_run(run_id).unwrap();
+    db.user().recover_orphan_runs().unwrap();
+    let run = db.user().get_job_run(run_id).unwrap();
     assert_eq!(run.status, "interrupted");
     assert_eq!(run.finished_at, Some(999));
 }
@@ -1494,6 +1561,7 @@ fn guided_planning_config_and_run_state_round_trip() {
     let db = test_db();
     let cfg = r#"{"initial_description":"Build a guided planning feature","plan_output_dir":"plan/guided-planning"}"#;
     let id = db
+        .user()
         .create_job(&JobInput {
             job_type: "guided_planning".to_string(),
             type_config: Some(cfg.to_string()),
@@ -1501,32 +1569,41 @@ fn guided_planning_config_and_run_state_round_trip() {
         })
         .unwrap();
 
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.job_type, "guided_planning");
     assert_eq!(job.type_config.as_deref(), Some(cfg));
 
     let run_id = db
+        .user()
         .create_job_run(id, "manual", &["go".to_string()])
         .unwrap();
 
     // New runs start with no planning state.
-    assert_eq!(db.get_job_run(run_id).unwrap().planning_state, None);
+    assert_eq!(db.user().get_job_run(run_id).unwrap().planning_state, None);
 
     // Persist a milestone blob and read it back via both run accessors.
     let blob = r#"{"stage":"planning","milestone":"overview_written"}"#;
-    db.set_run_planning_state(run_id, Some(blob)).unwrap();
+    db.user()
+        .set_run_planning_state(run_id, Some(blob))
+        .unwrap();
     assert_eq!(
-        db.get_job_run(run_id).unwrap().planning_state.as_deref(),
+        db.user()
+            .get_job_run(run_id)
+            .unwrap()
+            .planning_state
+            .as_deref(),
         Some(blob)
     );
     assert_eq!(
-        db.list_job_runs(id).unwrap()[0].planning_state.as_deref(),
+        db.user().list_job_runs(id).unwrap()[0]
+            .planning_state
+            .as_deref(),
         Some(blob)
     );
 
     // Parking as needs_input is a non-terminal status change.
-    db.set_run_status(run_id, "needs_input").unwrap();
-    assert_eq!(db.get_job_run(run_id).unwrap().status, "needs_input");
+    db.user().set_run_status(run_id, "needs_input").unwrap();
+    assert_eq!(db.user().get_job_run(run_id).unwrap().status, "needs_input");
 }
 
 // ---------------------------------------------------------------------------
@@ -2396,11 +2473,11 @@ fn a_jobs_inline_key_becomes_a_reference_and_nothing_else_changes() {
     input.model_remote_base_url = Some("https://api.example.com".into());
     input.model_remote_api_key = Some("sk-inline".into());
     input.model_remote_model_id = Some("m".into());
-    let id = db.create_job(&input).unwrap();
+    let id = db.user().create_job(&input).unwrap();
 
-    db.set_job_api_key_ref(id, "key_1").unwrap();
+    db.user().set_job_api_key_ref(id, "key_1").unwrap();
 
-    let job = db.get_job(id).unwrap();
+    let job = db.user().get_job(id).unwrap();
     assert_eq!(job.model_remote_api_key, None);
     assert_eq!(job.model_remote_api_key_id.as_deref(), Some("key_1"));
     assert_eq!(
@@ -2408,7 +2485,7 @@ fn a_jobs_inline_key_becomes_a_reference_and_nothing_else_changes() {
         Some("https://api.example.com")
     );
     assert_eq!(job.model_remote_model_id.as_deref(), Some("m"));
-    assert!(db.set_job_api_key_ref(id + 999, "key_1").is_err());
+    assert!(db.user().set_job_api_key_ref(id + 999, "key_1").is_err());
 }
 
 #[test]
@@ -3538,7 +3615,8 @@ fn a_failed_delete_rolls_the_whole_merge_back() {
 }
 
 fn card_ids(db: &Database) -> Vec<String> {
-    db.list_home_cards()
+    db.user()
+        .list_home_cards()
         .unwrap()
         .into_iter()
         .map(|c| c.id)
@@ -3549,22 +3627,25 @@ fn card_ids(db: &Database) -> Vec<String> {
 fn home_cards_are_added_at_the_end_and_reordered() {
     let db = test_db();
     for id in ["a", "b", "c"] {
-        db.create_home_card(id, "jobs", None, "normal", "{}")
+        db.user()
+            .create_home_card(id, "jobs", None, "normal", "{}")
             .unwrap();
     }
     assert_eq!(card_ids(&db), ["a", "b", "c"]);
 
-    db.reorder_home_cards(&["c".into(), "a".into(), "b".into()])
+    db.user()
+        .reorder_home_cards(&["c".into(), "a".into(), "b".into()])
         .unwrap();
     assert_eq!(card_ids(&db), ["c", "a", "b"]);
 
     // A card left out keeps its place after the listed ones.
-    db.reorder_home_cards(&["b".into()]).unwrap();
+    db.user().reorder_home_cards(&["b".into()]).unwrap();
     assert_eq!(card_ids(&db), ["b", "c", "a"]);
 
-    db.delete_home_card("c").unwrap();
+    db.user().delete_home_card("c").unwrap();
     assert_eq!(card_ids(&db), ["b", "a"]);
     let d = db
+        .user()
         .create_home_card("d", "jobs", None, "wide", "{}")
         .unwrap();
     assert_eq!(d.size, "wide");
@@ -3574,17 +3655,23 @@ fn home_cards_are_added_at_the_end_and_reordered() {
 #[test]
 fn home_card_update_changes_only_the_fields_given() {
     let db = test_db();
-    db.create_home_card("a", "jobs", None, "normal", "{\"x\":1}")
+    db.user()
+        .create_home_card("a", "jobs", None, "normal", "{\"x\":1}")
         .unwrap();
-    db.update_home_card("a", Some("wide"), None, None).unwrap();
-    db.update_home_card("a", None, None, Some(true)).unwrap();
-    let card = &db.list_home_cards().unwrap()[0];
+    db.user()
+        .update_home_card("a", Some("wide"), None, None)
+        .unwrap();
+    db.user()
+        .update_home_card("a", None, None, Some(true))
+        .unwrap();
+    let card = &db.user().list_home_cards().unwrap()[0];
     assert_eq!(card.size, "wide");
     assert_eq!(card.config, "{\"x\":1}");
     assert!(card.notify);
-    db.update_home_card("a", None, Some("{}"), Some(false))
+    db.user()
+        .update_home_card("a", None, Some("{}"), Some(false))
         .unwrap();
-    let card = &db.list_home_cards().unwrap()[0];
+    let card = &db.user().list_home_cards().unwrap()[0];
     assert_eq!(card.size, "wide");
     assert_eq!(card.config, "{}");
     assert!(!card.notify);
@@ -3593,12 +3680,13 @@ fn home_card_update_changes_only_the_fields_given() {
 #[test]
 fn deleting_a_job_clears_its_home_card_job_id() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Carded")).unwrap();
-    db.create_home_card("a", "pinned_job", Some(job), "normal", "{}")
+    let job = db.user().create_job(&sample_job_input("Carded")).unwrap();
+    db.user()
+        .create_home_card("a", "pinned_job", Some(job), "normal", "{}")
         .unwrap();
-    assert_eq!(db.list_home_cards().unwrap()[0].job_id, Some(job));
-    db.delete_job(job).unwrap();
-    let cards = db.list_home_cards().unwrap();
+    assert_eq!(db.user().list_home_cards().unwrap()[0].job_id, Some(job));
+    db.user().delete_job(job).unwrap();
+    let cards = db.user().list_home_cards().unwrap();
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].job_id, None);
 }
@@ -3606,8 +3694,8 @@ fn deleting_a_job_clears_its_home_card_job_id() {
 #[test]
 fn recent_runs_are_newest_first_across_jobs() {
     let db = test_db();
-    let a = db.create_job(&sample_job_input("A")).unwrap();
-    let b = db.create_job(&sample_job_input("B")).unwrap();
+    let a = db.user().create_job(&sample_job_input("A")).unwrap();
+    let b = db.user().create_job(&sample_job_input("B")).unwrap();
     {
         let conn = db.conn.lock().unwrap();
         // (job, queued, started, finished): ordered by the latest of the three.
@@ -3625,7 +3713,7 @@ fn recent_runs_are_newest_first_across_jobs() {
             .unwrap();
         }
     }
-    let runs = db.list_recent_runs(3).unwrap();
+    let runs = db.user().list_recent_runs(3).unwrap();
     let keys: Vec<(String, i64)> = runs
         .iter()
         .map(|r| (r.job_name.clone(), r.queued_at))
@@ -3637,17 +3725,22 @@ fn recent_runs_are_newest_first_across_jobs() {
 #[test]
 fn a_run_result_is_stored_and_read_back() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Carded")).unwrap();
-    let run = db.create_job_run(job, "manual", &["p".into()]).unwrap();
-    assert_eq!(db.get_job_run(run).unwrap().result_json, None);
+    let job = db.user().create_job(&sample_job_input("Carded")).unwrap();
+    let run = db
+        .user()
+        .create_job_run(job, "manual", &["p".into()])
+        .unwrap();
+    assert_eq!(db.user().get_job_run(run).unwrap().result_json, None);
 
-    db.set_run_result(run, r#"{"items":[]}"#).unwrap();
+    db.user().set_run_result(run, r#"{"items":[]}"#).unwrap();
     assert_eq!(
-        db.get_job_run(run).unwrap().result_json.as_deref(),
+        db.user().get_job_run(run).unwrap().result_json.as_deref(),
         Some(r#"{"items":[]}"#)
     );
     assert_eq!(
-        db.list_job_runs(job).unwrap()[0].result_json.as_deref(),
+        db.user().list_job_runs(job).unwrap()[0]
+            .result_json
+            .as_deref(),
         Some(r#"{"items":[]}"#)
     );
 }
@@ -3655,11 +3748,14 @@ fn a_run_result_is_stored_and_read_back() {
 #[test]
 fn a_fetched_card_keeps_its_result_and_when_it_was_fetched() {
     let db = test_db();
-    db.create_home_card("w", "weather", None, "normal", "{}")
+    db.user()
+        .create_home_card("w", "weather", None, "normal", "{}")
         .unwrap();
-    assert_eq!(db.list_home_cards().unwrap()[0].last_result, None);
-    db.set_home_card_result("w", r#"{"now":{}}"#, 1234).unwrap();
-    let card = &db.list_home_cards().unwrap()[0];
+    assert_eq!(db.user().list_home_cards().unwrap()[0].last_result, None);
+    db.user()
+        .set_home_card_result("w", r#"{"now":{}}"#, 1234)
+        .unwrap();
+    let card = &db.user().list_home_cards().unwrap()[0];
     assert_eq!(card.last_result.as_deref(), Some(r#"{"now":{}}"#));
     assert_eq!(card.updated_at, Some(1234));
 }
@@ -3735,7 +3831,7 @@ fn set_email_request_times(db: &Database, id: i64, at: i64) {
 #[test]
 fn an_email_request_is_recorded_once() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Email")).unwrap();
+    let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     assert!(db
         .email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
         .unwrap());
@@ -3757,7 +3853,7 @@ fn an_email_request_is_recorded_once() {
 #[test]
 fn an_email_request_patch_leaves_omitted_fields_and_clears_reason() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Email")).unwrap();
+    let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     let mut new = email_request(job, "a@x.example", "a@x.example");
     new.state = "ignored".into();
     new.reason = Some("no_sent_copy".into());
@@ -3809,7 +3905,7 @@ fn an_email_request_patch_leaves_omitted_fields_and_clears_reason() {
 #[test]
 fn email_requests_list_open_and_thread_in_order() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Email")).unwrap();
+    let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     for (n, (mid, state)) in [
         ("root@x.example", "answered"),
         ("follow@x.example", "sending"),
@@ -3850,8 +3946,8 @@ fn email_requests_list_open_and_thread_in_order() {
 #[test]
 fn email_requests_count_by_claim_time_and_reply_ids_cross_jobs() {
     let db = test_db();
-    let a = db.create_job(&sample_job_input("A")).unwrap();
-    let b = db.create_job(&sample_job_input("B")).unwrap();
+    let a = db.user().create_job(&sample_job_input("A")).unwrap();
+    let b = db.user().create_job(&sample_job_input("B")).unwrap();
     for (mid, claimed) in [
         ("one@x.example", Some(500)),
         ("two@x.example", Some(1500)),
@@ -3900,17 +3996,17 @@ fn email_requests_count_by_claim_time_and_reply_ids_cross_jobs() {
 #[test]
 fn deleting_the_job_deletes_its_email_requests() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Email")).unwrap();
+    let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     db.email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
         .unwrap();
-    db.delete_job(job).unwrap();
+    db.user().delete_job(job).unwrap();
     assert!(db.email_requests_list(job, 10).unwrap().is_empty());
 }
 
 #[test]
 fn pruning_email_requests_keeps_open_and_young_rows() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("Email")).unwrap();
+    let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     let day = 24 * 60 * 60 * 1000_i64;
     let now = 1_000 * day;
     for (mid, state, age_days) in [
@@ -3946,7 +4042,7 @@ fn pruning_email_requests_keeps_open_and_young_rows() {
         ]
     );
     // Nothing under 7 days old goes, whatever its state.
-    let other = db.create_job(&sample_job_input("Other")).unwrap();
+    let other = db.user().create_job(&sample_job_input("Other")).unwrap();
     let mut new = email_request(other, "fresh@x.example", "fresh@x.example");
     new.state = "ignored".into();
     db.email_request_insert(&new).unwrap();
@@ -4009,7 +4105,7 @@ fn set_github_request_times(db: &Database, id: i64, at: i64) {
 #[test]
 fn a_github_request_is_recorded_once_per_comment() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let id = db
         .github_request_insert(&github_request(job, 101, "queued"))
         .unwrap()
@@ -4032,7 +4128,7 @@ fn a_github_request_is_recorded_once_per_comment() {
     assert!(db.github_request_by_comment(job, 102).unwrap().is_none());
 
     // Another job may record the same comment.
-    let other = db.create_job(&sample_job_input("Other")).unwrap();
+    let other = db.user().create_job(&sample_job_input("Other")).unwrap();
     assert!(db
         .github_request_insert(&github_request(other, 101, "queued"))
         .unwrap()
@@ -4042,7 +4138,7 @@ fn a_github_request_is_recorded_once_per_comment() {
 #[test]
 fn a_github_request_with_a_bad_state_or_reason_is_refused() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert!(db
         .github_request_insert(&github_request(job, 1, "answered"))
         .is_err());
@@ -4069,7 +4165,7 @@ fn a_github_request_with_a_bad_state_or_reason_is_refused() {
 #[test]
 fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_state_at() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let id = db
         .github_request_insert(&github_request(job, 1, "queued"))
         .unwrap()
@@ -4134,7 +4230,7 @@ fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_stat
 #[test]
 fn github_requests_count_queued_rows_and_skip_ignored_ones() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let old = db
         .github_request_insert(&github_request(job, 1, "posted"))
         .unwrap()
@@ -4154,7 +4250,7 @@ fn github_requests_count_queued_rows_and_skip_ignored_ones() {
 #[test]
 fn a_github_request_keeps_its_issue_active_until_it_finishes() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert!(!db
         .github_requests_active_for_issue(job, "octo/widgets", 12)
         .unwrap());
@@ -4192,7 +4288,7 @@ fn a_github_request_keeps_its_issue_active_until_it_finishes() {
 #[test]
 fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let day = 24 * 60 * 60 * 1000_i64;
     let now = 400 * day;
     let add = |comment: i64, state: &str, age_days: i64, chained: Option<i64>, wt: Option<&str>| {
@@ -4243,7 +4339,7 @@ fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
 #[test]
 fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
     let db = test_db();
-    let job = db.create_job(&sample_job_input("GitHub")).unwrap();
+    let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert_eq!(
         db.github_request_cursor_get(job, "octo/widgets").unwrap(),
         None
@@ -4259,7 +4355,7 @@ fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
     );
     db.github_request_insert(&github_request(job, 1, "queued"))
         .unwrap();
-    db.delete_job(job).unwrap();
+    db.user().delete_job(job).unwrap();
     assert_eq!(
         db.github_request_cursor_get(job, "octo/widgets").unwrap(),
         None
@@ -4453,11 +4549,13 @@ fn api_key_references_list_remote_jobs_and_sessions() {
     let mut own_key = sample_job_input("Own key");
     own_key.model_remote_base_url = Some("http://box:3000".into());
     own_key.model_remote_api_key_id = Some("k1".into());
-    let own_key_id = db.create_job(&own_key).unwrap();
+    let own_key_id = db.user().create_job(&own_key).unwrap();
     let mut follows = sample_job_input("Follows server");
     follows.model_remote_base_url = Some("http://box:3000".into());
-    let follows_id = db.create_job(&follows).unwrap();
-    db.create_job(&sample_job_input("Settings model")).unwrap();
+    let follows_id = db.user().create_job(&follows).unwrap();
+    db.user()
+        .create_job(&sample_job_input("Settings model"))
+        .unwrap();
 
     let session = db
         .user()
@@ -4469,7 +4567,7 @@ fn api_key_references_list_remote_jobs_and_sessions() {
         .unwrap();
     db.user().create_code_session(root, None, None).unwrap();
 
-    let refs = db.api_key_references().unwrap();
+    let refs = db.user().api_key_references().unwrap();
     assert_eq!(
         refs,
         vec![

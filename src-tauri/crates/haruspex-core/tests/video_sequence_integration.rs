@@ -315,9 +315,15 @@ async fn harness(script: Vec<Reply>, bare: bool) -> (Harness, Arc<Video>, Arc<Me
     let video = Arc::new(Video::default());
     let media = Media::new(&ws);
     if !bare {
-        h.core.set_job_video(video.clone());
-        h.core.set_job_media(media.clone());
-        h.core.set_job_images(Arc::new(Cache));
+        h.core.set_job_video(haruspex_core::same_for_all::<
+            dyn haruspex_core::job_video::JobVideoHost,
+        >(video.clone()));
+        h.core.set_job_media(haruspex_core::same_for_all::<
+            dyn haruspex_core::job_media::JobMediaHost,
+        >(media.clone()));
+        h.core.set_job_images(haruspex_core::same_for_all::<
+            dyn haruspex_core::job_images::JobImageHost,
+        >(Arc::new(Cache)));
     }
     (h, video, media, ws)
 }
@@ -334,15 +340,15 @@ fn config(extra: Value) -> Value {
 }
 
 async fn run(h: &Harness, ws: &Path, config: Value, user: Option<Arc<User>>) -> JobRunWithSteps {
-    let job_id = make_job(&h.db, "video_sequence", Some(ws), Some(config), &[]);
+    let job_id = make_job(&h.user, "video_sequence", Some(ws), Some(config), &[]);
     let run_id = match user {
         Some(user) => h
             .runner
-            .run_now_with_delegate(job_id, "manual", user)
+            .run_now_with_delegate(&h.scope(), job_id, "manual", user)
             .unwrap(),
-        None => h.runner.run_now(job_id, "manual").unwrap(),
+        None => h.runner.run_now(&h.scope(), job_id, "manual").unwrap(),
     };
-    wait_for_run(&h.db, run_id).await
+    wait_for_run(&h.user, run_id).await
 }
 
 fn output(run: &JobRunWithSteps, step: usize) -> &str {

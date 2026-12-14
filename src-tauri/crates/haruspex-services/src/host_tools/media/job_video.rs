@@ -38,8 +38,7 @@ use super::MediaHost;
 pub struct AppJobVideo {
     host: MediaHost,
     db: Database,
-    /// Whose tables what a job makes is kept in: the instance's own user
-    /// until jobs belong to users (#1782).
+    /// Whose tables what a job makes is kept in: the run's owner.
     user: UserDb,
 }
 
@@ -54,13 +53,15 @@ impl AppJobVideo {
     }
 }
 
-/// The host the core is given.
+/// The host the core is given: one for each run's owner.
 pub fn host(
     host: MediaHost,
     db: Database,
-    user: UserDb,
-) -> Arc<dyn haruspex_core::job_video::JobVideoHost> {
-    Arc::new(AppJobVideo::new(host, db, user))
+) -> haruspex_core::HostFor<dyn haruspex_core::job_video::JobVideoHost> {
+    Arc::new(move |user: &UserDb| {
+        Arc::new(AppJobVideo::new(host.clone(), db.clone(), user.clone()))
+            as Arc<dyn haruspex_core::job_video::JobVideoHost>
+    })
 }
 
 /// The video models that are on, as a job sees them.
