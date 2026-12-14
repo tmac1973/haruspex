@@ -23,11 +23,10 @@ pub async fn comfy_bytes(call: ComfyCall) -> Result<Response, ComfyError> {
 #[tauri::command]
 pub async fn comfy_upload(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
     call: ComfyCall,
     files: Vec<UploadFile>,
 ) -> Result<serde_json::Value, ComfyError> {
-    let parts = resolve_app_uploads(&app, &db, files)?;
+    let parts = resolve_app_uploads(&app, files)?;
     upload_json(call, COMFYUI, parts, FormShape::Fields).await
 }
 
@@ -53,12 +52,12 @@ pub async fn comfy_clear_logs() {
 /// command does first.
 pub(crate) fn resolve_app_uploads(
     app: &tauri::AppHandle,
-    db: &crate::db::Database,
     files: Vec<UploadFile>,
 ) -> Result<Vec<FilePart>, ComfyError> {
+    use tauri::Manager;
     let invalid = |message| ComfyError::Invalid { message };
     resolve_uploads(
-        db,
+        &app.state::<crate::db::UserDb>(),
         &crate::audio_cache::cache_dir(app).map_err(invalid)?,
         &crate::image_cache::cache_dir(app).map_err(invalid)?,
         files,

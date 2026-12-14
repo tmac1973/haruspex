@@ -1,5 +1,6 @@
 //! Owner-only HTTP RPC handlers for Code sessions and Code agent turns.
 
+use crate::http_api::rpc_util::user_db;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -88,9 +89,8 @@ pub fn dispatch(
     cmd: &str,
     args: Value,
 ) -> Option<axum::response::Response> {
-    let db = &state.core.db;
     let resp = match cmd {
-        "code_session_list" => match db.list_code_sessions() {
+        "code_session_list" => match user_db!(state, role, some).list_code_sessions() {
             Ok(v) => ok_json(v),
             Err(e) => err_500(state, &e),
         },
@@ -99,7 +99,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.load_code_session(&a.id) {
+            match user_db!(state, role, some).load_code_session(&a.id) {
                 Ok(v) => ok_json(v),
                 Err(e) => redacted_error(&state.core, StatusCode::NOT_FOUND, &e).into_response(),
             }
@@ -124,7 +124,11 @@ pub fn dispatch(
                 wsl_distro: a.wsl_distro,
                 root: safe_root,
             };
-            match db.create_code_session_at(&loc, a.backend.as_deref(), a.effort.as_deref()) {
+            match user_db!(state, role, some).create_code_session_at(
+                &loc,
+                a.backend.as_deref(),
+                a.effort.as_deref(),
+            ) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -134,13 +138,17 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            if let Err(e) = db.save_code_session(&a.id, &a.thread, a.title.as_deref()) {
+            if let Err(e) =
+                user_db!(state, role, some).save_code_session(&a.id, &a.thread, a.title.as_deref())
+            {
                 return Some(err_500(state, &e));
             }
             if a.notices_seen_at.is_some() || a.agent_branch.is_some() {
-                if let Err(e) =
-                    db.set_code_session_seen(&a.id, a.notices_seen_at, a.agent_branch.as_deref())
-                {
+                if let Err(e) = user_db!(state, role, some).set_code_session_seen(
+                    &a.id,
+                    a.notices_seen_at,
+                    a.agent_branch.as_deref(),
+                ) {
                     return Some(err_500(state, &e));
                 }
             }
@@ -166,7 +174,7 @@ pub fn dispatch(
                 wsl_distro: a.wsl_distro,
                 root: safe_root,
             };
-            match db.set_code_session_location(&a.id, &loc) {
+            match user_db!(state, role, some).set_code_session_location(&a.id, &loc) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -176,7 +184,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.update_code_session_meta(&a.id, &a.patch) {
+            match user_db!(state, role, some).update_code_session_meta(&a.id, &a.patch) {
                 Ok(()) => ok_json(Value::Null),
                 Err(e) => err_500(state, &e),
             }
@@ -186,7 +194,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.delete_code_session(&a.id) {
+            match user_db!(state, role, some).delete_code_session(&a.id) {
                 Ok(()) => {
                     let core = state.core.clone();
                     tokio::spawn(async move { core.forget_python_sessions(vec![a.id]).await });
@@ -200,7 +208,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.fork_code_session(&a.id, a.at) {
+            match user_db!(state, role, some).fork_code_session(&a.id, a.at) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }

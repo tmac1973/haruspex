@@ -1,7 +1,7 @@
 //! Read aloud on this computer's speakers, over koko
 //! (`haruspex_services::tts::KokoServer`), and the TTS commands.
 
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::sidecar_util::sidecar_host;
 use log::{error, warn};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -213,7 +213,7 @@ pub async fn tts_synthesize_and_play(
 pub async fn tts_synthesize_to_cache(
     app: AppHandle,
     state: tauri::State<'_, TtsEngine>,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     text: String,
     voice: String,
     speed: Option<f32>,
@@ -245,7 +245,7 @@ pub async fn tts_synthesize_to_cache(
 #[tauri::command]
 pub async fn audio_stretch(
     app: AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     hash: String,
     factor: f64,
     title: Option<String>,

@@ -202,7 +202,9 @@ fn source_of(ctx: &ToolExecContext) -> String {
         match ctx.profile {
             ToolModeProfile::Job => set("job", None, None),
             ToolModeProfile::Code => {
-                let title = db
+                let title = ctx
+                    .user_db
+                    .as_ref()
                     .and_then(|d| d.list_code_sessions().ok())
                     .and_then(|all| all.into_iter().find(|s| s.id == session))
                     .map(|s| s.title);
@@ -723,7 +725,6 @@ impl NotebookAddCardTool {
     /// picture an image tool made.
     fn file_for_card(
         &self,
-        db: &Database,
         args: &Value,
         ctx: &ToolExecContext,
     ) -> Result<crate::notebook_files::StoredFile, String> {
@@ -739,7 +740,11 @@ impl NotebookAddCardTool {
                 .find(&image)
                 .map(|m| m.as_str().to_string())
                 .ok_or("image must be a haruspex-img:// URL.")?;
-            return crate::notebook_files::store_from_image(db, &self.data_dir, &hash);
+            let user = ctx
+                .user_db
+                .as_ref()
+                .ok_or("Pictures can be kept only in a user's turn.")?;
+            return crate::notebook_files::store_from_image(user, &self.data_dir, &hash);
         }
         let path = text_arg(args, "path");
         if path.trim().is_empty() {
@@ -823,7 +828,7 @@ impl NativeTool for NotebookAddCardTool {
                     card.meta = chart::build_chart_meta(db, &nb.id, &arg)?;
                 }
                 "attachment" | "image" => {
-                    let file = self.file_for_card(db, &args, ctx)?;
+                    let file = self.file_for_card(&args, ctx)?;
                     if card.title.trim().is_empty() {
                         card.title = match file.name.rsplit_once('.') {
                             Some((stem, _)) if !stem.is_empty() => stem.to_string(),

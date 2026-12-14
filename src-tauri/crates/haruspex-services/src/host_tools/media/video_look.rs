@@ -10,7 +10,7 @@
 //! ([`super::video_project`]), its speech ([`super::video_speech`]) and
 //! speech edits and saved voices ([`super::video_speech_edits`]).
 
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::tools::{
     ModelImage, ToolDefinition, ToolExecContext, ToolMeta, ToolModeProfile, ToolOutput,
 };
@@ -135,7 +135,10 @@ impl HeadlessVideo {
         Some(match name {
             "video_scenes" => self.scenes(args, &look).await,
             "video_frames" => self.frames(args, &look).await,
-            "video_still" => self.still(args, &look).await,
+            "video_still" => match super::user_of(ctx) {
+                Ok(user) => self.still(args, &look, &user).await,
+                Err(e) => refused(&e),
+            },
             _ => self.thumbnail(args, &look, ctx).await,
         })
     }
@@ -203,7 +206,7 @@ impl HeadlessVideo {
         }
     }
 
-    async fn still(&self, args: &Value, look: &Look) -> ToolOutput {
+    async fn still(&self, args: &Value, look: &Look, user: &UserDb) -> ToolOutput {
         let request = match parse_still(args) {
             Ok(r) => r,
             Err(e) => return refused(&e),
@@ -217,7 +220,7 @@ impl HeadlessVideo {
             episode(args),
             request,
             video_settings(&self.db),
-            |hash| video::cached_clip(&self.db, self.host.audio_dir(), hash),
+            |hash| video::cached_clip(user, self.host.audio_dir(), hash),
         )
         .await;
         let made = match made {

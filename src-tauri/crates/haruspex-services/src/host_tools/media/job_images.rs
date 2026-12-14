@@ -19,7 +19,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_images::{
     CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
@@ -40,11 +40,14 @@ const NONE_CAN_DRAW: &str = "No image model in Settings → Image generation can
 pub struct AppJobImages {
     host: MediaHost,
     db: Database,
+    /// Whose tables what a job makes is kept in: the instance's own user
+    /// until jobs belong to users (#1782).
+    user: UserDb,
 }
 
 impl AppJobImages {
-    pub fn new(host: MediaHost, db: Database) -> Self {
-        Self { host, db }
+    pub fn new(host: MediaHost, db: Database, user: UserDb) -> Self {
+        Self { host, db, user }
     }
 }
 
@@ -101,7 +104,7 @@ impl JobImageHost for AppJobImages {
             .image_dir()
             .map_err(|e| log::warn!("job image: no image cache: {e}"))
             .ok()?;
-        let (db, png) = (self.db.clone(), png.to_vec());
+        let (db, png) = (self.user.clone(), png.to_vec());
         let stored = tokio::task::spawn_blocking(move || {
             crate::image_cache::store_generated(
                 &db,
@@ -546,8 +549,8 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
 }
 
 /// The host as the core takes it.
-pub fn host(host: MediaHost, db: Database) -> Arc<dyn JobImageHost> {
-    Arc::new(AppJobImages::new(host, db))
+pub fn host(host: MediaHost, db: Database, user: UserDb) -> Arc<dyn JobImageHost> {
+    Arc::new(AppJobImages::new(host, db, user))
 }
 
 #[cfg(test)]

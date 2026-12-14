@@ -1,6 +1,6 @@
 pub use haruspex_services::code::github_pr::watch::*;
 
-use crate::db::{CodeSessionPr, CodeSessionPrPatch, Database};
+use crate::db::{CodeSessionPr, CodeSessionPrPatch, UserDb};
 use haruspex_services::code::github_pr::PrApiFactory;
 use serde::Serialize;
 use std::sync::Arc;
@@ -70,13 +70,16 @@ impl PrSink for AppSink {
 pub fn start(app: tauri::AppHandle) {
     use tauri::Manager;
     let watcher = app.state::<Arc<PrWatcher>>().inner().clone();
-    let db = app.state::<Database>().inner().clone();
+    let scopes = app
+        .state::<Arc<haruspex_core::HaruspexCore>>()
+        .scopes
+        .clone();
     let factory = app.state::<PrApiFactory>().inner().clone();
     // Setup runs on the main thread, which has no Tokio runtime, and the
     // watcher is `tokio::spawn`ed: start it from Tauri's runtime.
     tauri::async_runtime::spawn(async move {
         haruspex_services::code::github_pr::watch::start(
-            db,
+            scopes,
             factory,
             Arc::new(AppSink(app)),
             watcher,
@@ -87,7 +90,7 @@ pub fn start(app: tauri::AppHandle) {
 /// Poll the session's PR now: on window focus, and after a turn that pushed.
 #[tauri::command]
 pub async fn code_pr_poll_now(
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, UserDb>,
     watcher: tauri::State<'_, Arc<PrWatcher>>,
     session_id: String,
 ) -> Result<(), String> {

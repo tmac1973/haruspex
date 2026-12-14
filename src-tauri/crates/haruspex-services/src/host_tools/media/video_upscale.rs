@@ -22,7 +22,7 @@ use super::video::{
     answer_with, app_env, host_of, parse_seed, random_seed, with_speech, Env, Owner, Run,
 };
 use super::video_toolchest::{json_call, upscale, UpscaleRequest, TOOLCHEST};
-use super::{failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, HeadlessMedia};
+use super::{failed, owner_of, prepare_save, save_cached_audio, setting, trimmed, TurnMedia};
 use crate::video::ops::UpscaleInput;
 use haruspex_core::db::Database;
 
@@ -425,7 +425,7 @@ async fn clip_of(
         return Err("video must be a clip made in this conversation (its haruspex-video:// URL) here, as there is no working folder.".into());
     }
     crate::video::ops::upscale_input_in(
-        &env.db,
+        &env.user,
         &env.audio_dir,
         ctx.workdir.as_deref(),
         (hash.is_none().then_some(video), hash),
@@ -440,12 +440,12 @@ async fn clip_of(
 }
 
 /// `upscale_video`.
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let parsed = match parse_args(args, ctx.profile) {
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
     };
-    let env = match app_env(&media.host, &media.db) {
+    let env = match app_env(&media.host, &media.db, &media.user) {
         Ok(env) => env,
         Err(e) => return failed(format!("Could not upscale it: {e}")),
     };
@@ -561,7 +561,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 /// it (`runVideoJob` for an upscale): the clip, what was said on the way,
 /// and how saving went. A failure is named after the upscaler.
 async fn make(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     server: &Server,
     name: &str,
     request: &UpscaleRequest,
@@ -940,7 +940,7 @@ mod tests {
         let base = serve(fake.clone()).await;
         let c = caches();
         let avi = crate::audio_cache::store::store_bytes(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.audio_dir,
             b"RIFF fake avi",
             "video/x-msvideo",
@@ -1001,7 +1001,7 @@ mod tests {
         let base = serve(fake.clone()).await;
         let c = caches();
         let avi = crate::audio_cache::store::store_bytes(
-            &c.env.db,
+            &c.env.db.user(),
             &c.env.audio_dir,
             b"RIFF fake avi",
             "video/x-msvideo",

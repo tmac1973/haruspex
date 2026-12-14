@@ -221,7 +221,7 @@ fn patch_on(
     Ok(())
 }
 
-impl Database {
+impl UserDb {
     pub fn code_session_pr(&self, session_id: &str) -> Result<Option<CodeSessionPr>, String> {
         read_on(&self.conn(), session_id)
     }

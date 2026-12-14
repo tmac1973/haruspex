@@ -29,7 +29,7 @@ pub struct SeenMark {
     pub seen: i64,
 }
 
-impl Database {
+impl UserDb {
     pub fn insert_code_notice(
         &self,
         folder: &str,

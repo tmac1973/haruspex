@@ -29,7 +29,7 @@ use super::image::{
 use super::music::{call_error, Server};
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, read_picture, save_image_in, saved_line,
-    setting, trimmed, HeadlessMedia,
+    setting, trimmed, TurnMedia,
 };
 use haruspex_core::db::Database;
 
@@ -658,7 +658,7 @@ pub fn answer(
     lines.join(" ")
 }
 
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let scale = if args.get("scale").and_then(Value::as_u64) == Some(2) {
         2
     } else {
@@ -672,7 +672,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         trimmed(args.get("image")),
         "image",
         ctx,
-        &media.db,
+        &media.user,
         &image_dir,
     ) {
         Ok(source) => source,
@@ -705,7 +705,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
             return failed(why);
         }
         let source_hash = match keep_picture(
-            &media.db,
+            &media.user,
             &image_dir,
             &source.bytes,
             (source.width, source.height),
@@ -768,13 +768,19 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
         Ok(made) => made,
         Err(e) => return failed(e),
     };
-    let hash = match keep_picture(&media.db, &image_dir, &png, (width, height), owner_of(ctx)) {
+    let hash = match keep_picture(
+        &media.user,
+        &image_dir,
+        &png,
+        (width, height),
+        owner_of(ctx),
+    ) {
         Ok(hash) => hash,
         Err(_) => return failed("The picture was upscaled but could not be stored."),
     };
     let saved = match &target {
         Some(target) => {
-            let written = save_image_in(&media.db, &image_dir, target, &hash).await;
+            let written = save_image_in(&media.user, &image_dir, target, &hash).await;
             Some(saved_line(target, written))
         }
         None => None,

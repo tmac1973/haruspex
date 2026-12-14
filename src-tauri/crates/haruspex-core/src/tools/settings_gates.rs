@@ -129,10 +129,10 @@ pub fn subtask_parent(session_id: &str) -> Option<&str> {
 
 /// The helpers a Code session chose for itself (its `helpers` column, a JSON
 /// list of ids); `None` when it chose none and follows Settings.
-pub fn session_helpers(db: &Database, session_id: &str) -> Option<Vec<String>> {
+pub fn session_helpers(user: &crate::db::UserDb, session_id: &str) -> Option<Vec<String>> {
     // A subtask has its parent session's helpers.
     let session_id = subtask_parent(session_id).unwrap_or(session_id);
-    let stored = db.load_code_session(session_id).ok()?.helpers?;
+    let stored = user.load_code_session(session_id).ok()?.helpers?;
     serde_json::from_str(&stored).ok()
 }
 
@@ -225,24 +225,32 @@ mod tests {
         let (_dir, db) = db();
         let root = tempfile::tempdir().unwrap();
         let id = db
+            .user()
             .create_code_session(&root.path().to_string_lossy(), None, None)
             .unwrap()
             .id;
-        assert_eq!(session_helpers(&db, &id), None);
-        assert_eq!(session_helpers(&db, "nope"), None);
-        db.update_code_session_meta(
-            &id,
-            &crate::db::CodeSessionMetaPatch {
-                helpers: Some(Some(r#"["3d"]"#.to_string())),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(session_helpers(&db, &id), Some(vec!["3d".to_string()]));
+        assert_eq!(session_helpers(&db.user(), &id), None);
+        assert_eq!(session_helpers(&db.user(), "nope"), None);
+        db.user()
+            .update_code_session_meta(
+                &id,
+                &crate::db::CodeSessionMetaPatch {
+                    helpers: Some(Some(r#"["3d"]"#.to_string())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            session_helpers(&db.user(), &id),
+            Some(vec!["3d".to_string()])
+        );
         // Its subtasks have the same.
         let sub = format!("{id}{SUBTASK_SESSION_MARK}abc123");
         assert_eq!(subtask_parent(&sub), Some(id.as_str()));
-        assert_eq!(session_helpers(&db, &sub), Some(vec!["3d".to_string()]));
+        assert_eq!(
+            session_helpers(&db.user(), &sub),
+            Some(vec!["3d".to_string()])
+        );
     }
 
     #[test]

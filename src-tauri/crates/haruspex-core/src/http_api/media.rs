@@ -15,8 +15,9 @@ pub trait MediaResolver: Send + Sync {
     /// Load `(bytes, content_type)` for `(kind, id)` where `kind` is one of
     /// `"images"`, `"audio"`, `"video"`, `"artifacts"`, `"notebook-files"`,
     /// `"voices"` (a saved voice's clip) or `"staged"` (a file the host made
-    /// for a browser to download).
-    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)>;
+    /// for a browser to download), from the caches of `user_id` (the
+    /// caller; `None` is the desktop's one user).
+    fn load_media(&self, user_id: Option<&str>, kind: &str, id: &str) -> Option<(Vec<u8>, String)>;
 
     /// Return true if a Guest scoped to `conversation_id` is permitted to read
     /// `(kind, id)`. Defaults to `false` (strict fail-closed isolation).
@@ -29,7 +30,7 @@ pub trait MediaResolver: Send + Sync {
 pub struct EmptyMediaResolver;
 
 impl MediaResolver for EmptyMediaResolver {
-    fn load_media(&self, _kind: &str, _id: &str) -> Option<(Vec<u8>, String)> {
+    fn load_media(&self, _: Option<&str>, _kind: &str, _id: &str) -> Option<(Vec<u8>, String)> {
         None
     }
 }
@@ -69,7 +70,7 @@ pub async fn get_media(
             return (StatusCode::FORBIDDEN, Json(json!({ "error": "Forbidden" }))).into_response();
         }
     }
-    match state.media.load_media(&kind, &id) {
+    match state.media.load_media(role.user_id(), &kind, &id) {
         Some((bytes, content_type)) => (
             StatusCode::OK,
             [

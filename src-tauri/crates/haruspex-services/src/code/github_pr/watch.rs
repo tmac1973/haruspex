@@ -19,8 +19,9 @@ use super::commands::session_place;
 use super::{
     CheckState, Mergeable, PrApiFactory, PrCheck, PrComment, PrError, PrSnapshot, PrState, PrTarget,
 };
-use crate::db::{CodeSessionPr, CodeSessionPrPatch, Database};
+use crate::db::{CodeSessionPr, CodeSessionPrPatch, UserDb};
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use haruspex_core::scope::UserScopes;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -189,7 +190,7 @@ fn later(now: DateTime<Utc>, d: Duration) -> DateTime<Utc> {
 
 /// Read one PR, save it, and report. Returns when to poll it next.
 pub async fn poll_one(
-    db: &Database,
+    db: &UserDb,
     factory: &PrApiFactory,
     sink: &dyn PrSink,
     mut row: CodeSessionPr,
@@ -333,10 +334,11 @@ fn auto_fix_after(
     held
 }
 
-/// Poll every open PR that is due (all of them when `all`), at most
-/// [`PARALLEL`] at once. Returns when the loop should next wake.
+/// Poll every open PR in `db` (one user's tables) that is due (all of them
+/// when `all`), at most [`PARALLEL`] at once. Returns when the loop should
+/// next wake.
 pub async fn poll_due(
-    db: &Database,
+    db: &UserDb,
     factory: &PrApiFactory,
     sink: &Arc<dyn PrSink>,
     now: DateTime<Utc>,
@@ -393,19 +395,33 @@ impl PrWatcher {
 
 /// Start the loop, once: polls with `factory`'s clients and tells `sink`.
 /// Call it inside a Tokio runtime: the loop is `tokio::spawn`ed.
-pub fn start(db: Database, factory: PrApiFactory, sink: Arc<dyn PrSink>, watcher: Arc<PrWatcher>) {
+/// Every user's sessions are watched: `scopes.all()` each round.
+pub fn start(
+    scopes: UserScopes,
+    factory: PrApiFactory,
+    sink: Arc<dyn PrSink>,
+    watcher: Arc<PrWatcher>,
+) {
     if watcher.started.swap(true, Ordering::SeqCst) {
         return;
     }
-    tokio::spawn(run(db, factory, sink, watcher));
+    tokio::spawn(run(scopes, factory, sink, watcher));
 }
 
-async fn run(db: Database, factory: PrApiFactory, sink: Arc<dyn PrSink>, watcher: Arc<PrWatcher>) {
+async fn run(
+    scopes: UserScopes,
+    factory: PrApiFactory,
+    sink: Arc<dyn PrSink>,
+    watcher: Arc<PrWatcher>,
+) {
     // The first round polls every open PR: the catch-up after a restart.
     let mut all = true;
     loop {
         let now = Utc::now();
-        let next = poll_due(&db, &factory, &sink, now, all).await;
+        let mut next = later(now, MAX_SLEEP);
+        for scope in scopes.all() {
+            next = next.min(poll_due(&scope.db, &factory, &sink, now, all).await);
+        }
         let planned = (next - Utc::now()).to_std().unwrap_or_default();
         let before = Utc::now();
         tokio::select! {
@@ -753,7 +769,7 @@ mod tests {
     }
 
     /// A session with a bound PR #`number`, last polled with nothing seen.
-    fn bound(db: &Database, number: u64, next_poll_at: Option<&str>) -> String {
+    fn bound(db: &UserDb, number: u64, next_poll_at: Option<&str>) -> String {
         let id = db
             .create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
             .unwrap()
@@ -780,7 +796,7 @@ mod tests {
 
     #[tokio::test]
     async fn polls_only_what_is_due_and_saves_it() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let due = bound(&db, 1, Some("2026-11-28T11:59:00Z"));
         let later_one = bound(&db, 2, Some("2026-11-28T12:03:00Z"));
         let (api, calls) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
@@ -810,7 +826,7 @@ mod tests {
 
     #[tokio::test]
     async fn catch_up_polls_everything() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         bound(&db, 1, Some("2026-11-28T13:00:00Z"));
         bound(&db, 2, None);
         let (api, calls) = fake(Ok(snap("a", vec![])));
@@ -823,7 +839,7 @@ mod tests {
 
     #[tokio::test]
     async fn quiet_prs_back_off() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let quiet = CodeSessionPrPatch {
             quiet_since: Some(Some("2026-11-28T11:00:00Z".into())),
@@ -861,7 +877,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_signed_out_gh_switches_to_mcp() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let (api, calls) = fake(Err(PrError::SignedOut));
         let sink: Arc<dyn PrSink> = Arc::new(Sink::default());
@@ -877,7 +893,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_poll_reports_and_retries_later() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let calls = Arc::new(Mutex::new(Vec::new()));
         let api = Arc::new(FakeApi {
@@ -910,7 +926,7 @@ mod tests {
 
     #[tokio::test]
     async fn merged_prs_stop_being_watched() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let mut merged = snap("a", vec![]);
         merged.state = PrState::Merged;
@@ -926,7 +942,7 @@ mod tests {
         assert!(db.code_session_pr(&id).unwrap().is_some(), "the row stays");
     }
 
-    fn auto_fix_on(db: &Database, id: &str) {
+    fn auto_fix_on(db: &UserDb, id: &str) {
         let patch = CodeSessionPrPatch {
             auto_fix: Some(true),
             ..Default::default()
@@ -936,7 +952,7 @@ mod tests {
 
     #[tokio::test]
     async fn auto_fix_holds_failures_and_wakes_the_session() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         auto_fix_on(&db, &id);
         let (api, _) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
@@ -967,7 +983,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_auto_fix_nothing_is_held() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let (api, _) = fake(Ok(snap("a", vec![check("ci", CheckState::Failure)])));
         let sink = Arc::new(Sink::default());
@@ -986,7 +1002,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_passing_check_clears_its_tries_and_merging_stops_auto_fix() {
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = bound(&db, 1, None);
         let patch = CodeSessionPrPatch {
             auto_fix: Some(true),
@@ -1041,7 +1057,7 @@ mod tests {
         let real: PrApiFactory = Arc::new(|t: PrTarget| {
             Arc::new(PrClient::new(Arc::new(PlaceRunner::new(t.place)), None)) as Arc<dyn PrApi>
         });
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         let id = db
             .create_code_session(std::env::temp_dir().to_str().unwrap(), None, None)
             .unwrap()

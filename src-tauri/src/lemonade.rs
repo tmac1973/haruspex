@@ -17,11 +17,10 @@ pub async fn lemonade_json(call: ComfyCall) -> Result<serde_json::Value, ComfyEr
 #[tauri::command]
 pub async fn lemonade_upload(
     app: tauri::AppHandle,
-    db: tauri::State<'_, crate::db::Database>,
     call: ComfyCall,
     files: Vec<crate::comfy::UploadFile>,
 ) -> Result<serde_json::Value, ComfyError> {
-    let parts = crate::comfy::resolve_app_uploads(&app, &db, files)?;
+    let parts = crate::comfy::resolve_app_uploads(&app, files)?;
     crate::comfy::upload_json(call, LEMONADE, parts, crate::comfy::FormShape::Fields).await
 }
 

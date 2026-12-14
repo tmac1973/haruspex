@@ -545,19 +545,19 @@ mod tests {
     }
 
     impl Images for Nothing {
-        fn lookup(&self, _urls: &[String]) -> Vec<(String, crate::db::ImageRow)> {
+        fn lookup(&self, _: Option<&str>, _urls: &[String]) -> Vec<(String, crate::db::ImageRow)> {
             Vec::new()
         }
-        fn bytes(&self, _hash: &str) -> Option<(String, Vec<u8>)> {
+        fn bytes(&self, _: Option<&str>, _hash: &str) -> Option<(String, Vec<u8>)> {
             None
         }
-        fn store(&self, _bytes: Vec<u8>) -> Result<StoredImage, String> {
+        fn store(&self, _: Option<&str>, _bytes: Vec<u8>) -> Result<StoredImage, String> {
             Err("no images".into())
         }
     }
 
     impl Audio for Nothing {
-        fn file(&self, _hash: &str) -> Option<(String, PathBuf)> {
+        fn file(&self, _: Option<&str>, _hash: &str) -> Option<(String, PathBuf)> {
             None
         }
     }

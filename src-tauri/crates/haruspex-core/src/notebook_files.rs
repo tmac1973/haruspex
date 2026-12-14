@@ -13,8 +13,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::db::Database;
-
 /// The largest notebook file another computer or the web client may read.
 pub const MAX_SHARED_BYTES: usize = 25 * 1_048_576;
 
@@ -181,7 +179,11 @@ pub fn store_named_path(dir: &Path, path: &Path) -> Result<StoredFile, String> {
 /// Keep a picture from the image cache (`<data_dir>/images`, one an image
 /// tool made) as a notebook file, so the cache evicting it later can't break
 /// the card.
-pub fn store_from_image(db: &Database, data_dir: &Path, hash: &str) -> Result<StoredFile, String> {
+pub fn store_from_image(
+    db: &crate::db::UserDb,
+    data_dir: &Path,
+    hash: &str,
+) -> Result<StoredFile, String> {
     let gone = || "That picture is no longer kept.".to_string();
     if !is_valid_hash(hash) {
         return Err(gone());
@@ -262,6 +264,7 @@ pub fn safe_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
 
     #[test]
     fn a_file_is_kept_once_by_its_content() {
@@ -297,27 +300,28 @@ mod tests {
         let hash = crate::hash_util::sha256_bytes(png);
         std::fs::create_dir_all(tmp.path().join("images")).unwrap();
         std::fs::write(tmp.path().join("images").join(&hash), png).unwrap();
-        assert!(store_from_image(&db, tmp.path(), &hash).is_err());
-        db.insert_image(&crate::db::ImageRow {
-            hash: hash.clone(),
-            source_url: String::new(),
-            source: "generated".into(),
-            mime: "image/png".into(),
-            width: 4,
-            height: 4,
-            bytes: png.len() as i64,
-            license: None,
-            attribution: None,
-            description_url: None,
-            embeddable: false,
-            created_at: 0,
-            last_used_at: 0,
-        })
-        .unwrap();
-        let kept = store_from_image(&db, tmp.path(), &hash).unwrap();
+        assert!(store_from_image(&db.user(), tmp.path(), &hash).is_err());
+        db.user()
+            .insert_image(&crate::db::ImageRow {
+                hash: hash.clone(),
+                source_url: String::new(),
+                source: "generated".into(),
+                mime: "image/png".into(),
+                width: 4,
+                height: 4,
+                bytes: png.len() as i64,
+                license: None,
+                attribution: None,
+                description_url: None,
+                embeddable: false,
+                created_at: 0,
+                last_used_at: 0,
+            })
+            .unwrap();
+        let kept = store_from_image(&db.user(), tmp.path(), &hash).unwrap();
         assert_eq!(kept.name, "picture.png");
         assert_eq!(kept.mime, "image/png");
         assert!(tmp.path().join("notebook_files").join(&kept.hash).is_file());
-        assert!(store_from_image(&db, tmp.path(), "nope").is_err());
+        assert!(store_from_image(&db.user(), tmp.path(), "nope").is_err());
     }
 }

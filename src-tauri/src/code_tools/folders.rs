@@ -1,6 +1,5 @@
 pub use haruspex_services::code::folders::*;
 
-use crate::db::Database;
 use tauri::Manager;
 
 /// Take the writer lease on `folder` for `session_id`. Returns `None` when
@@ -42,7 +41,7 @@ pub async fn code_notice_record(
     files: Vec<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = app.state::<Database>();
+        let db = app.state::<haruspex_core::db::UserDb>();
         app.state::<CodeFolders>().record(
             &db,
             &key(&folder, wsl_distro.as_deref()),
@@ -66,7 +65,7 @@ pub async fn code_notices_take(
     since: i64,
 ) -> Result<FileNotices, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let db = app.state::<Database>();
+        let db = app.state::<haruspex_core::db::UserDb>();
         app.state::<CodeFolders>().take_notices(
             &db,
             &key(&folder, wsl_distro.as_deref()),

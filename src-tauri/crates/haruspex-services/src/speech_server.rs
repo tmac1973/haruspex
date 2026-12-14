@@ -240,7 +240,7 @@ pub async fn speech_server_models(
 #[allow(clippy::too_many_arguments)]
 pub async fn synthesize_to_cache(
     data_dir: Result<&std::path::Path, String>,
-    db: &haruspex_core::db::Database,
+    db: &crate::db::UserDb,
     base_url: String,
     api_key: Option<String>,
     model: String,

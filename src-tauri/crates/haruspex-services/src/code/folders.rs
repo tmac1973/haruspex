@@ -30,7 +30,7 @@
 //! WSL session's (Windows) as `wsl:<distro>:<linux path>`, so the same Linux
 //! path in two distros is two folders and never meets a host one.
 
-use crate::db::{Database, StoredNotice};
+use crate::db::{StoredNotice, UserDb};
 use crate::sync_util::LockExt;
 use crate::wsl_path::wsl_key;
 use serde::Serialize;
@@ -169,7 +169,7 @@ impl CodeFolders {
     /// Record that `session`'s turn changed `files` in `folder`.
     pub fn record(
         &self,
-        db: &Database,
+        db: &UserDb,
         folder: &str,
         session: &str,
         title: &str,
@@ -194,7 +194,7 @@ impl CodeFolders {
     /// Other sessions' changes in folders overlapping `folder` since `since`.
     pub fn take_notices(
         &self,
-        db: &Database,
+        db: &UserDb,
         folder: &str,
         session: &str,
         since: i64,
@@ -243,7 +243,7 @@ fn file_notice(n: &StoredNotice) -> FileNotice {
 /// in an overlapping folder has heard (its saved `notices_seen_at` is past
 /// them; a deleted session no longer counts), those older than a day, and
 /// all but the newest [`NOTICE_CAP`].
-fn prune(db: &Database, now: i64) -> Result<(), String> {
+fn prune(db: &UserDb, now: i64) -> Result<(), String> {
     let stored = db.code_notices()?;
     if stored.is_empty() {
         return Ok(());
@@ -360,7 +360,7 @@ mod tests {
     #[test]
     fn a_wsl_sessions_notices_reach_its_distro_only() {
         let f = CodeFolders::default();
-        let db = Database::open_in_memory();
+        let db = UserDb::open_in_memory();
         for (id, distro) in [("a", "Ubuntu"), ("b", "Ubuntu"), ("c", "Debian")] {
             db.create_code_session_at(
                 &crate::command_run::wsl::CodeLocation {
@@ -436,8 +436,8 @@ mod tests {
     }
 
     /// A database holding sessions `(id, root)` that have heard nothing yet.
-    fn db_with(sessions: &[(&str, &str)]) -> Database {
-        let db = Database::open_in_memory();
+    fn db_with(sessions: &[(&str, &str)]) -> UserDb {
+        let db = UserDb::open_in_memory();
         for (id, root) in sessions {
             db.insert_test_code_session(id, root, 0);
         }

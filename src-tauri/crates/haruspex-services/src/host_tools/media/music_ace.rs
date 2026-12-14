@@ -549,7 +549,7 @@ pub async fn make_song(
 /// Keep a finished song in the audio cache at `dir`, for the chat or Code
 /// session `owner`.
 pub async fn keep(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &std::path::Path,
     server: &AceServer,
     synth: &str,
@@ -587,7 +587,7 @@ pub fn song_of(rendered: &Rendered, server: &AceServer, asked: (i64, u64), url: 
 pub async fn make_job_song(
     server: &AceServer,
     req: &SongRequest,
-    (db, audio_dir): (&Database, &std::path::Path),
+    (db, audio_dir): (&crate::db::UserDb, &std::path::Path),
     cancel: &CancellationToken,
     every: Duration,
 ) -> Result<(String, Option<f64>), String> {
@@ -977,7 +977,7 @@ mod tests {
         db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("ace_song_cache");
         let stored = keep(
-            &db,
+            &db.user(),
             &cache,
             &ace,
             &made.id,
@@ -986,7 +986,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let kept = crate::audio_cache::store::read_bytes(&db, &cache, &stored.hash).unwrap();
+        let kept = crate::audio_cache::store::read_bytes(&db.user(), &cache, &stored.hash).unwrap();
         assert_eq!(kept, vec![7u8; 2048]);
     }
 
@@ -1156,7 +1156,7 @@ mod tests {
         let db = Database::open_in_memory();
         let cache = crate::test_util::temp_dir("ace_job_cache");
         let source = crate::audio_cache::store::store_bytes(
-            &db,
+            &db.user(),
             &cache,
             b"RIFF\0\0\0\0WAVE-source-song",
             "audio/wav",
@@ -1173,7 +1173,7 @@ mod tests {
         let (hash, said) = make_job_song(
             &ace,
             &bed(Some(repaint)),
-            (&db, &cache),
+            (&db.user(), &cache),
             &CancellationToken::new(),
             FAST,
         )
@@ -1193,7 +1193,7 @@ mod tests {
             "{sent}"
         );
         assert!(sent.contains("WAVE-source-song"), "{sent}");
-        let kept = crate::audio_cache::store::read_bytes(&db, &cache, &hash).unwrap();
+        let kept = crate::audio_cache::store::read_bytes(&db.user(), &cache, &hash).unwrap();
         assert_eq!(kept, vec![7u8; 2048]);
 
         // A new bed is composed first, at the job's length.
@@ -1201,7 +1201,7 @@ mod tests {
         let (_, said) = make_job_song(
             &ace,
             &bed(None),
-            (&db, &cache),
+            (&db.user(), &cache),
             &CancellationToken::new(),
             FAST,
         )

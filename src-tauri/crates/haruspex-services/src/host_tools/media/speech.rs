@@ -14,9 +14,9 @@ use serde_json::Value;
 use super::MediaHost;
 use super::{
     api_key, cache_url, failed, minutes_and_seconds, owner_of, prepare_save, save_cached_audio,
-    text_setting, trimmed, HeadlessMedia, SaveTarget,
+    text_setting, trimmed, SaveTarget, TurnMedia,
 };
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 
 const MIN_SPEED: f64 = 0.5;
 const MAX_SPEED: f64 = 2.0;
@@ -329,7 +329,7 @@ pub fn engine_of(db: &Database) -> Engine {
 
 /// Speak `args` into the audio cache with the chosen engine.
 async fn speak(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     args: &SpeechArgs,
     engine: Engine,
     ctx: &ToolExecContext,
@@ -337,7 +337,7 @@ async fn speak(
     let overrides = super::video_binary_overrides(ctx);
     speak_for(
         &media.host,
-        &media.db,
+        (&media.db, &media.user),
         args,
         engine,
         owner_of(ctx),
@@ -350,7 +350,7 @@ async fn speak(
 /// stretching with the video tools `overrides` names.
 pub async fn speak_for(
     host: &MediaHost,
-    db: &Database,
+    (db, user): (&Database, &UserDb),
     args: &SpeechArgs,
     engine: Engine,
     (conversation_id, code_session_id): (Option<String>, Option<String>),
@@ -370,7 +370,7 @@ pub async fn speak_for(
             &host.koko,
             &host.sidecars,
             host.data_dir.as_deref().ok(),
-            db,
+            user,
             &host.audio_dir()?,
             args.text.clone(),
             voice,
@@ -395,7 +395,7 @@ pub async fn speak_for(
     let key = api_key(db, &text_setting(db, "speechServerApiKeyId")).await;
     let made = crate::speech_server::synthesize_to_cache(
         host.data_dir.as_deref().map_err(Clone::clone),
-        db,
+        user,
         text_setting(db, "speechServerBaseUrl"),
         key,
         model,
@@ -417,7 +417,7 @@ pub async fn speak_for(
     // The server can't change pace, so a speed other than 1 is applied after.
     if (args.speed - 1.0).abs() > 0.001 {
         let stretched = crate::tts::stretch_cached(
-            db,
+            user,
             &host.audio_dir()?,
             spoken.hash.clone(),
             args.speed,
@@ -435,7 +435,7 @@ pub async fn speak_for(
 
 /// Speak what `args` asks for; its answer, or why it was not made.
 async fn run_one(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     args: &SpeechArgs,
     engine: Engine,
     ctx: &ToolExecContext,
@@ -457,7 +457,7 @@ async fn run_one(
 }
 
 /// `generate_speech`.
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let engine = engine_of(&media.db);
     let default_voice = match text_setting(&media.db, "ttsVoice") {
         saved if saved.is_empty() => DEFAULT_VOICE.to_string(),

@@ -10,7 +10,6 @@ pub mod transfer;
 pub mod work;
 
 use crate::blob_cache;
-use crate::db::Database;
 use crate::ipc_util::header;
 use std::path::{Path, PathBuf};
 use tauri::AppHandle;
@@ -134,7 +133,7 @@ pub async fn notebook_file_open(app: AppHandle, hash: String, name: String) -> R
 #[tauri::command]
 pub async fn notebook_file_from_image(
     app: AppHandle,
-    db: tauri::State<'_, Database>,
+    db: tauri::State<'_, haruspex_core::db::UserDb>,
     hash: String,
 ) -> Result<StoredFile, String> {
     use tauri::Manager;
@@ -164,6 +163,7 @@ pub async fn notebook_file_save_as(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Database;
     use crate::test_util::temp_dir;
 
     #[test]

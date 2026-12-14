@@ -31,9 +31,9 @@ use super::music::{call_error, served_by, CallError, Server};
 use super::MediaHost;
 use super::{
     api_key, cache_url, failed, owner_of, prepare_save, save_image_in, saved_line, setting,
-    trimmed, HeadlessMedia,
+    trimmed, TurnMedia,
 };
-use haruspex_core::db::Database;
+use haruspex_core::db::{Database, UserDb};
 
 /// The image backend this module speaks to.
 pub const TOOLCHEST: &str = "llama-toolchest";
@@ -1361,8 +1361,12 @@ pub const TEST_PROMPT: &str = "a red apple on a plain background";
 /// Settings → Image generation's Test generation, for a browser on Remote
 /// control: one picture on the saved entry `id`, whether it is on or not,
 /// kept in the image cache (linked to nothing, so the next sweep lets it go).
-/// Its hash.
-pub async fn test_generation(host: &MediaHost, db: &Database, id: &str) -> Result<String, String> {
+/// Its hash. It is kept in `user`'s cache (whoever pressed Test).
+pub async fn test_generation(
+    host: &MediaHost,
+    (db, user): (&Database, &UserDb),
+    id: &str,
+) -> Result<String, String> {
     let saved = setting(db, "imageModels");
     let index = saved
         .as_ref()
@@ -1412,7 +1416,7 @@ pub async fn test_generation(host: &MediaHost, db: &Database, id: &str) -> Resul
     .await?;
     let cache = host.image_dir()?;
     keep_picture(
-        db,
+        user,
         &cache,
         &made.bytes,
         (args.width, args.height),
@@ -1421,7 +1425,7 @@ pub async fn test_generation(host: &MediaHost, db: &Database, id: &str) -> Resul
 }
 
 pub fn keep_picture(
-    db: &Database,
+    db: &crate::db::UserDb,
     dir: &std::path::Path,
     bytes: &[u8],
     (width, height): (u32, u32),
@@ -1443,7 +1447,7 @@ pub fn keep_picture(
 }
 
 /// `generate_image`.
-pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
+pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let parsed = match parse_args(args) {
         Ok(parsed) => parsed,
         Err(e) => return failed(e),
@@ -1515,7 +1519,7 @@ pub async fn run(media: &HeadlessMedia, args: &Value, ctx: &ToolExecContext) -> 
 /// Keep a made picture in the image cache, save it where the call said, and
 /// answer with it: shown to a model that sees (`answerWithImage`).
 pub async fn deliver(
-    media: &HeadlessMedia,
+    media: &TurnMedia,
     ctx: &ToolExecContext,
     made: &Made,
     size: (u32, u32),
@@ -1527,7 +1531,7 @@ pub async fn deliver(
         Ok(cache) => cache,
         Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
     };
-    let hash = match keep_picture(&media.db, &cache, &made.bytes, size, owner_of(ctx)) {
+    let hash = match keep_picture(&media.user, &cache, &made.bytes, size, owner_of(ctx)) {
         Ok(hash) => hash,
         Err(e) => return failed(format!("The image was drawn but could not be stored: {e}")),
     };
@@ -1535,7 +1539,7 @@ pub async fn deliver(
 
     let saved = match target {
         Some(target) => {
-            let written = save_image_in(&media.db, &cache, target, &hash).await;
+            let written = save_image_in(&media.user, &cache, target, &hash).await;
             Some(saved_line(target, written))
         }
         None => None,
@@ -1797,24 +1801,24 @@ mod tests {
         let folder = crate::test_util::temp_dir("media_image_folder");
 
         let owner = (Some("chat-1".to_string()), None);
-        let hash = keep_picture(&db, &cache, &png(), (4, 4), owner).unwrap();
-        let kept = crate::image_cache::store::read_cached(&db, &cache, &hash).unwrap();
+        let hash = keep_picture(&db.user(), &cache, &png(), (4, 4), owner).unwrap();
+        let kept = crate::image_cache::store::read_cached(&db.user(), &cache, &hash).unwrap();
         assert_eq!(kept, png());
         // Nothing at all is not kept.
-        assert!(keep_picture(&db, &cache, b"", (4, 4), (None, None)).is_err());
+        assert!(keep_picture(&db.user(), &cache, b"", (4, 4), (None, None)).is_err());
 
         let mut target = SaveTarget {
             workdir: folder.to_string_lossy().into_owned(),
             path: "art/fox.png".into(),
             overwrite: false,
         };
-        let written = save_image_in(&db, &cache, &target, &hash).await;
+        let written = save_image_in(&db.user(), &cache, &target, &hash).await;
         assert_eq!(saved_line(&target, written), "Wrote art/fox.png.");
         let file = folder.join("art").join("fox.png");
         assert_eq!(std::fs::read(&file).unwrap(), png());
         // Nobody is there to ask, so a file is replaced only when told to.
         std::fs::write(&file, b"mine").unwrap();
-        let again = save_image_in(&db, &cache, &target, &hash).await;
+        let again = save_image_in(&db.user(), &cache, &target, &hash).await;
         let line = saved_line(&target, again);
         assert!(
             line.starts_with("It is in the chat, but Could not write art/fox.png: "),
@@ -1822,7 +1826,7 @@ mod tests {
         );
         assert_eq!(std::fs::read(&file).unwrap(), b"mine");
         target.overwrite = true;
-        let replaced = save_image_in(&db, &cache, &target, &hash).await;
+        let replaced = save_image_in(&db.user(), &cache, &target, &hash).await;
         assert_eq!(saved_line(&target, replaced), "Wrote art/fox.png.");
         assert_eq!(std::fs::read(&file).unwrap(), png());
     }

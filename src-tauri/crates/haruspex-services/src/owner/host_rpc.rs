@@ -48,6 +48,8 @@ use crate::whisper::WhisperServer;
 /// server keeps, and its folders.
 pub trait HostRpcEnv: Send + Sync + 'static {
     fn db(&self) -> &Database;
+    /// Each user's tables, for a command that reads or keeps a caller's own.
+    fn scopes(&self) -> &haruspex_core::scope::UserScopes;
     fn models(&self) -> &ModelManager;
     fn llama(&self) -> &LlamaServer;
     /// What llama-server starts with: its folders, window and models.
@@ -666,6 +668,8 @@ async fn call(
 ) -> Result<Value, String> {
     let e: &dyn HostRpcEnv = &*env;
     let db = e.db();
+    // The caller's own tables: their cached pictures and sounds.
+    let user = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
     match cmd {
         "task_list" => {
             let a: TaskOwner = parse(args)?;
@@ -758,8 +762,12 @@ async fn call(
         "image_test_generation" => {
             let a: CallId = parse(args)?;
             to_json(
-                crate::host_tools::media::image::test_generation(&e.media_host(), db, &a.id)
-                    .await?,
+                crate::host_tools::media::image::test_generation(
+                    &e.media_host(),
+                    (db, &user()?),
+                    &a.id,
+                )
+                .await?,
             )
         }
         "image_test_stop" => {
@@ -770,9 +778,9 @@ async fn call(
         "music_test_stop" => to_json(crate::host_tools::media::test_runs::stop(
             crate::host_tools::media::test_runs::MUSIC,
         )),
-        "music_test_generation" => {
-            to_json(crate::host_tools::media::music::test_clip(&e.media_host(), db).await?)
-        }
+        "music_test_generation" => to_json(
+            crate::host_tools::media::music::test_clip(&e.media_host(), (db, &user()?)).await?,
+        ),
         "openrouter_key_status" => {
             let a: KeyOnly = parse(args)?;
             openrouter_key_status(db, &a.api_key).await
@@ -822,7 +830,7 @@ async fn call(
         "voices_list" => to_json(crate::voices::list(&voices_root(e)?)),
         "image_rehydrate_local" => {
             let a: RehydrateLocal = parse(args)?;
-            crate::image_cache::store::rehydrate_local(db, &a.conversation_id, &a.hashes)
+            crate::image_cache::store::rehydrate_local(&user()?, &a.conversation_id, &a.hashes)
                 .and_then(to_json)
         }
         "voice_set_ref_text" => {
@@ -1099,10 +1107,10 @@ async fn call(
         }
         "list_audio_input_devices" => to_json(e.audio_input_devices()?),
         "list_audio_output_devices" => to_json(e.audio_output_devices()?),
-        "audio_cache_size" => to_json(crate::audio_cache::store::audio_cache_size(db).await?),
+        "audio_cache_size" => to_json(crate::audio_cache::store::audio_cache_size(&user()?).await?),
         "audio_cache_clear" => {
             crate::audio_cache::clear_unlinked(
-                db,
+                &user()?,
                 &crate::audio_cache::cache_dir_in(&e.data_dir()?)?,
             )?;
             Ok(Value::Null)

@@ -30,7 +30,7 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
         external: None,
         screen: Arc::new(NoopScreenCaptureService),
         db: Some(db.clone()),
-        user_db: None,
+        user_db: Some(db.user()),
         bus: EventBus::default(),
         redactor: SecretRedactor::new(),
         cancel: CancellationToken::new(),
@@ -1050,22 +1050,23 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     let img = crate::hash_util::sha256_bytes(png);
     std::fs::create_dir_all(data.path().join("images")).unwrap();
     std::fs::write(data.path().join("images").join(&img), png).unwrap();
-    db.insert_image(&crate::db::ImageRow {
-        hash: img.clone(),
-        source_url: String::new(),
-        source: "generated".into(),
-        mime: "image/png".into(),
-        width: 2,
-        height: 2,
-        bytes: png.len() as i64,
-        license: None,
-        attribution: None,
-        description_url: None,
-        embeddable: false,
-        created_at: 0,
-        last_used_at: 0,
-    })
-    .unwrap();
+    db.user()
+        .insert_image(&crate::db::ImageRow {
+            hash: img.clone(),
+            source_url: String::new(),
+            source: "generated".into(),
+            mime: "image/png".into(),
+            width: 2,
+            height: 2,
+            bytes: png.len() as i64,
+            license: None,
+            attribution: None,
+            description_url: None,
+            embeddable: false,
+            created_at: 0,
+            last_used_at: 0,
+        })
+        .unwrap();
     let pic = run(
         &tool,
         json!({"notebook": nb, "kind": "image", "title": "Cover", "image": format!("haruspex-img://localhost/{img}")}),

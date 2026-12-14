@@ -184,7 +184,7 @@ impl haruspex_core::http_api::Speech for StubSpeech {
 struct StubMediaResolver;
 
 impl haruspex_core::http_api::MediaResolver for StubMediaResolver {
-    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
+    fn load_media(&self, _: Option<&str>, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
         match (kind, id) {
             ("images", "owner-img") => Some((b"OWNER-PNG".to_vec(), "image/png".into())),
             ("images", "guest-img") => Some((b"GUEST-PNG".to_vec(), "image/png".into())),

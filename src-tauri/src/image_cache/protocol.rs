@@ -20,7 +20,7 @@
 //! works unchanged across both platform forms.
 
 use super::cache_dir;
-use crate::db::Database;
+use crate::db::UserDb;
 use crate::protocol_util::empty;
 pub use haruspex_services::image_cache::hash_from_path;
 use log::warn;
@@ -47,7 +47,7 @@ pub fn load(app: &AppHandle, hash: &str) -> Result<(String, Vec<u8>), StatusCode
         warn!("image cache dir unavailable: {}", e);
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
-    super::load_in(&app.state::<Database>(), &dir, hash)
+    super::load_in(&app.state::<UserDb>(), &dir, hash)
 }
 
 /// Lets every webview display `haruspex-img:` URLs from a page served over

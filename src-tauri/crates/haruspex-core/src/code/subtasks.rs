@@ -936,6 +936,9 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
                         owner: "core".into(),
                         folder: host_folder(&copy.folder, copy.wsl.as_deref()),
                         turn_at: None,
+                        // No turn opened it, so there is no checkpoint to save;
+                        // the notices go to the session owner's other sessions.
+                        user: core.scopes.get(card.bus.user()).ok().map(|s| s.db),
                     },
                 ))
             });

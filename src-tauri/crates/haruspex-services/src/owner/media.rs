@@ -11,13 +11,17 @@ use serde_json::Value;
 
 use super::server::{Audio, Images, StoredImage};
 use super::staging;
-use crate::db::{Database, ImageRow};
+use crate::db::{Database, ImageRow, UserDb};
 use crate::{audio_cache, image_cache, notebook_files, voices};
+use haruspex_core::scope::UserScopes;
 
 /// The app's files, by the folders they live in.
 #[derive(Clone)]
 pub struct DataMedia {
+    /// Notebook files' rows.
     db: Database,
+    /// The image and audio caches' rows, each user's own.
+    scopes: UserScopes,
     /// The app data directory: `images/`, `audio/`, `notebook_files/`,
     /// `voices/`.
     data_dir: PathBuf,
@@ -26,9 +30,10 @@ pub struct DataMedia {
 }
 
 impl DataMedia {
-    pub fn new(db: Database, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
+    pub fn new(db: Database, scopes: UserScopes, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
         DataMedia {
             db,
+            scopes,
             data_dir,
             cache_dir,
         }
@@ -46,9 +51,18 @@ impl DataMedia {
         staging::dir_in(&self.cache_dir)
     }
 
-    fn image(&self, hash: &str) -> Option<(String, Vec<u8>)> {
+    /// `user`'s tables; `None` when they can't be opened (logged).
+    fn user(&self, user: Option<&str>) -> Option<UserDb> {
+        self.scopes
+            .get(user)
+            .map(|s| s.db)
+            .map_err(|e| log::warn!("[owner] a user's data can't be opened: {e}"))
+            .ok()
+    }
+
+    fn image(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
         let dir = self.images_dir().ok()?;
-        image_cache::load_in(&self.db, &dir, hash).ok()
+        image_cache::load_in(&self.user(user)?, &dir, hash).ok()
     }
 
     fn notebook_file(&self, hash: &str) -> Option<(String, Vec<u8>)> {
@@ -56,9 +70,9 @@ impl DataMedia {
         notebook_files::load_in(&self.db, &dir, hash).ok()
     }
 
-    fn audio(&self, hash: &str) -> Option<(String, PathBuf)> {
+    fn audio(&self, user: Option<&str>, hash: &str) -> Option<(String, PathBuf)> {
         let dir = audio_cache::cache_dir_in(&self.data_dir).ok()?;
-        audio_cache::locate_in(&self.db, &dir, hash).ok()
+        audio_cache::locate_in(&self.user(user)?, &dir, hash).ok()
     }
 }
 
@@ -67,11 +81,11 @@ fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 impl haruspex_core::http_api::MediaResolver for DataMedia {
-    fn load_media(&self, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
+    fn load_media(&self, user: Option<&str>, kind: &str, id: &str) -> Option<(Vec<u8>, String)> {
         match kind {
-            "images" => self.image(id).map(|(mime, bytes)| (bytes, mime)),
+            "images" => self.image(user, id).map(|(mime, bytes)| (bytes, mime)),
             "audio" => self
-                .audio(id)
+                .audio(user, id)
                 .and_then(|(mime, path)| read(&path).map(|b| (b, mime))),
             "notebook-files" => self.notebook_file(id).map(|(mime, bytes)| (bytes, mime)),
             "voices" => {
@@ -126,19 +140,22 @@ fn to_json<T: serde::Serialize>(v: Result<T, String>) -> Result<Value, String> {
 
 /// The audio cache, for the server's audio route.
 impl Audio for DataMedia {
-    fn file(&self, hash: &str) -> Option<(String, PathBuf)> {
-        self.audio(hash)
+    fn file(&self, user: Option<&str>, hash: &str) -> Option<(String, PathBuf)> {
+        self.audio(user, hash)
     }
 }
 
 /// The image cache, for the server's image routes.
 impl Images for DataMedia {
-    fn lookup(&self, urls: &[String]) -> Vec<(String, ImageRow)> {
+    fn lookup(&self, user: Option<&str>, urls: &[String]) -> Vec<(String, ImageRow)> {
+        let Some(db) = self.user(user) else {
+            return Vec::new();
+        };
         urls.iter()
             .filter_map(|url| {
                 let row = match image_cache::hash_from_url(url) {
-                    Some(hash) => self.db.image_by_hash(&hash),
-                    None => self.db.image_by_source_url(url),
+                    Some(hash) => db.image_by_hash(&hash),
+                    None => db.image_by_source_url(url),
                 };
                 row.ok().flatten().map(|row| (url.clone(), row))
             })
@@ -147,8 +164,8 @@ impl Images for DataMedia {
 
     /// A cached picture, or else a notebook's kept file (its pictures and
     /// attachments) up to 25 MB.
-    fn bytes(&self, hash: &str) -> Option<(String, Vec<u8>)> {
-        self.image(hash).or_else(|| {
+    fn bytes(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
+        self.image(user, hash).or_else(|| {
             self.notebook_file(hash)
                 .filter(|(_, b)| b.len() <= notebook_files::MAX_SHARED_BYTES)
         })
@@ -156,7 +173,7 @@ impl Images for DataMedia {
 
     /// Kept as the app keeps a picture it drew: nothing was borrowed, and the
     /// message that carries it links it to its conversation.
-    fn store(&self, bytes: Vec<u8>) -> Result<StoredImage, String> {
+    fn store(&self, user: Option<&str>, bytes: Vec<u8>) -> Result<StoredImage, String> {
         let image = image_cache::fetch::verify_bytes(bytes, "")?;
         if !image_cache::fetch::is_accepted_mime(&image.mime) {
             return Err(format!(
@@ -165,8 +182,9 @@ impl Images for DataMedia {
             ));
         }
         let dir = self.images_dir()?;
+        let db = self.scopes.get(user)?.db;
         let hash = image_cache::store_generated(
-            &self.db,
+            &db,
             &dir,
             &image.bytes,
             image.mime.clone(),
@@ -199,26 +217,28 @@ mod tests {
     fn media(name: &str) -> (DataMedia, TestDir, TestDir) {
         let data = temp_dir(&format!("{name}_data"));
         let cache = temp_dir(&format!("{name}_cache"));
-        let m = DataMedia::new(
-            Database::open_in_memory(),
+        let db = Database::open_in_memory();
+        let scopes = UserScopes::new(
+            std::sync::Arc::new(db.clone()),
+            haruspex_core::events::EventBus::default(),
             data.to_path_buf(),
-            cache.to_path_buf(),
         );
+        let m = DataMedia::new(db, scopes, data.to_path_buf(), cache.to_path_buf());
         (m, data, cache)
     }
 
     #[test]
     fn a_stored_picture_is_served_by_hash_and_by_its_own_url() {
         let (m, _d, _c) = media("media_picture");
-        let stored = m.store(png()).unwrap();
+        let stored = m.store(None, png()).unwrap();
         assert_eq!((stored.mime.as_str(), stored.width), ("image/png", 3));
 
-        let (bytes, mime) = m.load_media("images", &stored.hash).unwrap();
+        let (bytes, mime) = m.load_media(None, "images", &stored.hash).unwrap();
         assert_eq!((mime.as_str(), bytes), ("image/png", png()));
-        assert_eq!(m.bytes(&stored.hash).unwrap().1, png());
+        assert_eq!(m.bytes(None, &stored.hash).unwrap().1, png());
 
         let url = format!("haruspex-img://localhost/{}", stored.hash);
-        let found = m.lookup(&[url.clone(), "https://example.com/x.png".into()]);
+        let found = m.lookup(None, &[url.clone(), "https://example.com/x.png".into()]);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, url);
     }
@@ -226,7 +246,7 @@ mod tests {
     #[test]
     fn what_is_not_a_picture_is_refused() {
         let (m, _d, _c) = media("media_refused");
-        assert!(m.store(b"not an image".to_vec()).is_err());
+        assert!(m.store(None, b"not an image".to_vec()).is_err());
     }
 
     #[test]
@@ -242,7 +262,7 @@ mod tests {
         let dir = m.notebook_dir().unwrap();
         assert_eq!(std::fs::read(dir.join(&hash)).unwrap(), b"some notes");
         // Served only once a card refers to it, as the app's scheme is.
-        assert!(m.load_media("notebook-files", &hash).is_none());
+        assert!(m.load_media(None, "notebook-files", &hash).is_none());
     }
 
     #[test]
@@ -254,12 +274,12 @@ mod tests {
             .unwrap();
         let id = up["id"].as_str().unwrap();
         assert!(id.ends_with(".zip"), "{id}");
-        let (bytes, mime) = m.load_media("staged", id).unwrap();
+        let (bytes, mime) = m.load_media(None, "staged", id).unwrap();
         assert_eq!(
             (bytes.as_slice(), mime.as_str()),
             (&b"PK"[..], "application/zip")
         );
-        assert!(m.load_media("staged", "../secret").is_none());
+        assert!(m.load_media(None, "staged", "../secret").is_none());
     }
 
     #[test]
@@ -268,22 +288,22 @@ mod tests {
         let dir = voices::voices_dir_in(&data).join("narrator");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("reference.wav"), b"RIFFwav").unwrap();
-        let (bytes, mime) = m.load_media("voices", "narrator").unwrap();
+        let (bytes, mime) = m.load_media(None, "voices", "narrator").unwrap();
         assert_eq!(
             (bytes.as_slice(), mime.as_str()),
             (&b"RIFFwav"[..], "audio/wav")
         );
-        assert!(m.load_media("voices", "../narrator").is_none());
+        assert!(m.load_media(None, "voices", "../narrator").is_none());
     }
 
     #[test]
     fn unknown_kinds_and_hashes_are_nothing() {
         let (m, _d, _c) = media("media_unknown");
         let hash = "a".repeat(64);
-        assert!(m.load_media("images", &hash).is_none());
-        assert!(m.load_media("audio", &hash).is_none());
-        assert!(m.load_media("video", &hash).is_none());
-        assert!(m.file(&hash).is_none());
+        assert!(m.load_media(None, "images", &hash).is_none());
+        assert!(m.load_media(None, "audio", &hash).is_none());
+        assert!(m.load_media(None, "video", &hash).is_none());
+        assert!(m.file(None, &hash).is_none());
         assert!(m.upload("other", "x", "", Vec::new()).is_none());
     }
 }

@@ -600,6 +600,7 @@ impl haruspex_core::code::CodeWriteHost for RecordingWriteHost {
     }
     async fn save_before(
         &self,
+        _: &haruspex_core::db::UserDb,
         session: &str,
         turn_at: i64,
         _: &std::path::Path,
@@ -610,7 +611,14 @@ impl haruspex_core::code::CodeWriteHost for RecordingWriteHost {
             .unwrap()
             .push(format!("before {session}@{turn_at} {}", paths.join(",")));
     }
-    async fn note_after(&self, session: &str, turn_at: i64, _: &std::path::Path, paths: &[String]) {
+    async fn note_after(
+        &self,
+        _: &haruspex_core::db::UserDb,
+        session: &str,
+        turn_at: i64,
+        _: &std::path::Path,
+        paths: &[String],
+    ) {
         self.saved
             .lock()
             .unwrap()
@@ -618,6 +626,7 @@ impl haruspex_core::code::CodeWriteHost for RecordingWriteHost {
     }
     async fn record_changed(
         &self,
+        _: &haruspex_core::db::UserDb,
         _: &std::path::Path,
         session: &str,
         title: &str,
@@ -769,7 +778,9 @@ async fn a_wsl_session_works_in_its_distro_through_the_share() {
     .await;
     let data = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
-    let row = db
+    // The desktop's user's tables are in the same file.
+    let row = haruspex_core::db::UserDb::open(&data.path().join("code.db"))
+        .unwrap()
         .create_code_session_at(
             &haruspex_core::db::types::CodeLocation {
                 wsl_distro: Some("Ubuntu-24.04".into()),
@@ -1490,7 +1501,9 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
     .await;
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("code.db")).unwrap());
-    let row = db
+    // The desktop's user's tables are in the same file.
+    let user = haruspex_core::db::UserDb::open(&dir.path().join("code.db")).unwrap();
+    let row = user
         .create_code_session(&dir.path().to_string_lossy(), None, None)
         .unwrap();
     if !title_before.is_empty() {
@@ -1498,7 +1511,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
             title: Some(title_before.into()),
             ..Default::default()
         };
-        db.update_code_session_meta(&row.id, &patch).unwrap();
+        user.update_code_session_meta(&row.id, &patch).unwrap();
     }
     let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
         db.clone(),
@@ -1546,7 +1559,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let title = db.load_code_session(&row.id).unwrap().title;
+    let title = user.load_code_session(&row.id).unwrap().title;
     (title, renamed)
 }
 

@@ -23,7 +23,7 @@ pub mod range;
 pub mod store;
 
 use crate::blob_cache;
-use crate::db::{AudioRow, Database};
+use crate::db::{AudioRow, UserDb};
 use axum::http::StatusCode;
 use log::{debug, warn};
 use std::path::{Path, PathBuf};
@@ -45,7 +45,7 @@ pub fn cache_dir_in(data_dir: &Path) -> Result<PathBuf, String> {
 
 /// One cached file's type and path in the cache at `dir`, by an already
 /// validated hash, marked as played.
-pub fn locate_in(db: &Database, dir: &Path, hash: &str) -> Result<(String, PathBuf), StatusCode> {
+pub fn locate_in(db: &UserDb, dir: &Path, hash: &str) -> Result<(String, PathBuf), StatusCode> {
     let row = match db.audio_by_hash(hash) {
         Ok(Some(row)) => row,
         Ok(None) => return Err(StatusCode::NOT_FOUND),
@@ -103,7 +103,7 @@ pub struct StoreMeta<'a> {
 /// Move a fully written temp file into the cache as `hash`, insert its row,
 /// link it, and evict to the cap. The temp file is consumed either way.
 pub fn commit_file(
-    db: &Database,
+    db: &UserDb,
     dir: &Path,
     temp: &Path,
     hash: &str,
@@ -139,7 +139,7 @@ pub fn commit_file(
 /// not saved yet has no row to link to, and is linked again when its message
 /// is shown (`audio_rehydrate`).
 pub fn link_best_effort(
-    db: &Database,
+    db: &UserDb,
     conversation_id: Option<&str>,
     code_session_id: Option<&str>,
     hash: &str,
@@ -157,11 +157,11 @@ pub fn link_best_effort(
 }
 
 /// Drop unlinked audio, oldest play first, while over [`MAX_AUDIO_CACHE_BYTES`].
-pub fn evict_to_cap(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn evict_to_cap(db: &UserDb, dir: &Path) -> Result<(), String> {
     evict_to(db, dir, MAX_AUDIO_CACHE_BYTES)
 }
 
-fn evict_to(db: &Database, dir: &Path, cap: i64) -> Result<(), String> {
+fn evict_to(db: &UserDb, dir: &Path, cap: i64) -> Result<(), String> {
     let doomed = db.audio_to_evict(cap)?;
     if doomed.is_empty() {
         return Ok(());
@@ -173,7 +173,7 @@ fn evict_to(db: &Database, dir: &Path, cap: i64) -> Result<(), String> {
 
 /// Free unlinked audio older than the grace period, then delete files that
 /// have no row (crash leftovers, `.part` files). Run at startup.
-pub fn sweep_orphans(db: &Database, dir: &Path, now_ms: i64) -> Result<(), String> {
+pub fn sweep_orphans(db: &UserDb, dir: &Path, now_ms: i64) -> Result<(), String> {
     let orphans = db.unlinked_audio_before(now_ms - UNLINKED_GRACE_MS)?;
     if !orphans.is_empty() {
         debug!("sweeping {} unlinked audio files", orphans.len());
@@ -186,7 +186,7 @@ pub fn sweep_orphans(db: &Database, dir: &Path, now_ms: i64) -> Result<(), Strin
 
 /// Delete every unlinked file now, grace period or not: Settings → Music generation's
 /// "Clear unused audio".
-pub fn clear_unlinked(db: &Database, dir: &Path) -> Result<(), String> {
+pub fn clear_unlinked(db: &UserDb, dir: &Path) -> Result<(), String> {
     let doomed = db.unlinked_audio_before(i64::MAX)?;
     blob_cache::remove_files(dir, &doomed, "audio");
     db.delete_audio(&doomed)
@@ -199,14 +199,14 @@ mod tests {
     use crate::db::types::CodeLocation;
     use crate::test_util::{temp_dir, TestDir};
 
-    fn setup(name: &str) -> (Database, TestDir) {
-        let db = Database::open_in_memory();
-        db.user().create_conversation("chat-1", "Chat").unwrap();
+    fn setup(name: &str) -> (UserDb, TestDir) {
+        let db = UserDb::open_in_memory();
+        db.create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 
     fn store(
-        db: &Database,
+        db: &UserDb,
         dir: &Path,
         body: &[u8],
         chat: Option<&str>,
@@ -305,10 +305,10 @@ mod tests {
     #[test]
     fn storing_the_same_bytes_twice_links_both() {
         let (db, dir) = setup("audio-twice");
-        db.user().create_conversation("chat-2", "Other").unwrap();
+        db.create_conversation("chat-2", "Other").unwrap();
         let hash = store(&db, &dir, b"same", Some("chat-1"), None);
         store(&db, &dir, b"same", Some("chat-2"), None);
-        db.user().delete_conversation("chat-1").unwrap();
+        db.delete_conversation("chat-1").unwrap();
         sweep_orphans(&db, &dir, later()).unwrap();
         assert!(db.audio_by_hash(&hash).unwrap().is_some(), "still chat-2's");
     }

@@ -54,6 +54,9 @@ pub fn data_media(app: &AppHandle) -> Result<DataMedia, String> {
         .map_err(|e| format!("No cache folder: {e}"))?;
     Ok(DataMedia::new(
         app.state::<Database>().inner().clone(),
+        app.state::<std::sync::Arc<haruspex_core::HaruspexCore>>()
+            .scopes
+            .clone(),
         data,
         cache,
     ))

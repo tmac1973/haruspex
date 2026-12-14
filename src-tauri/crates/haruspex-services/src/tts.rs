@@ -468,7 +468,7 @@ pub async fn synthesize_to_cache(
     koko: &KokoServer,
     sidecars: &crate::sidecar_util::SidecarHost,
     data_dir: Option<&Path>,
-    db: &haruspex_core::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     text: String,
     voice: String,
@@ -525,7 +525,7 @@ pub fn atempo_chain(factor: f64) -> Result<String, String> {
 /// can't speak at another speed itself.
 #[allow(clippy::too_many_arguments)]
 pub async fn stretch_cached(
-    db: &haruspex_core::db::Database,
+    db: &crate::db::UserDb,
     dir: &Path,
     hash: String,
     factor: f64,

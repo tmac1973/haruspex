@@ -211,7 +211,7 @@ fn ctx(s: &Setup, window: Option<Arc<FakeWindow>>) -> ToolExecContext {
         read_only: false,
         workdir: Some(s.folder.clone()),
         db: Some(s.db.clone()),
-        user_db: None,
+        user_db: Some(s.core.scopes.local().db),
         bus: s.core.events.clone(),
         redactor: s.core.redactor.clone(),
         screen: s.core.screen.clone(),
@@ -534,10 +534,11 @@ async fn refuses_without_a_model_in_a_read_only_session_and_on_a_held_or_foreign
 #[tokio::test]
 async fn a_session_that_set_no_delegate_has_none_whatever_settings_say() {
     let s = setup(Some("http://127.0.0.1:9"), json!({}));
-    let row =
-        s.db.create_code_session(&s.folder.to_string_lossy(), None, None)
-            .unwrap();
-    s.db.update_code_session_meta(
+    let user = s.core.scopes.local().db;
+    let row = user
+        .create_code_session(&s.folder.to_string_lossy(), None, None)
+        .unwrap();
+    user.update_code_session_meta(
         &row.id,
         &haruspex_core::db::CodeSessionMetaPatch {
             helper_config: Some(Some(json!({ "3d": { "backend": null } }).to_string())),

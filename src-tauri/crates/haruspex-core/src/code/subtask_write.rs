@@ -465,6 +465,7 @@ mod tests {
                 owner: "core".into(),
                 folder: folder.to_path_buf(),
                 turn_at: None,
+                user: None,
             },
         ))
     }

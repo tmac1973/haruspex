@@ -58,7 +58,7 @@ pub struct CheckpointRow {
     pub after: Option<String>,
 }
 
-impl Database {
+impl UserDb {
     /// Save `before` for the turn's file, unless the turn already has it:
     /// the first write of a turn is the one that counts.
     pub fn insert_code_checkpoint(

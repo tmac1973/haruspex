@@ -1,13 +1,14 @@
 pub use haruspex_services::code::checkpoints::*;
 
-use crate::db::Database;
+use crate::db::UserDb;
 use tauri::Manager;
 
+/// `f` on the desktop's user's tables, off the async threads.
 async fn on_db<T: Send + 'static>(
     app: tauri::AppHandle,
-    f: impl FnOnce(&Database) -> T + Send + 'static,
+    f: impl FnOnce(&UserDb) -> T + Send + 'static,
 ) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(move || f(&app.state::<Database>()))
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<UserDb>()))
         .await
         .map_err(|e| format!("checkpoint task panicked: {e}"))
 }
