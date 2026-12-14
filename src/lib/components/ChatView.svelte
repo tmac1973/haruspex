@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
+	import { mayUseShell } from '#lib/stores/sessionRole.svelte.ts';
 	import ConversationSidebar from '#lib/components/ConversationSidebar.svelte';
 	import ThinkingIndicator from '#lib/components/ThinkingIndicator.svelte';
 	import SearchStepComponent from '#lib/components/SearchStep.svelte';
@@ -824,8 +825,8 @@
 					{#if can.screenCapture}
 						<ScreenCaptureButton onCapture={(url) => pendingImages.addUrls([url])} />
 					{/if}
-					<!-- Lean mode has no Shell tab to open it in. -->
-					{#if !getLiveSettings().leanMode && can.openInShell}
+					<!-- Lean mode has no Shell tab to open it in, nor a server's non-admin. -->
+					{#if !getLiveSettings().leanMode && can.openInShell && mayUseShell()}
 						<button
 							class="open-shell-btn"
 							onclick={handleOpenInShell}

@@ -99,7 +99,12 @@
 	import { startCoreEventBridge } from '#lib/stores/coreEventBridge.svelte.ts';
 	import { startWindowPrompts } from '#lib/stores/windowPrompts.ts';
 	import { followSettingsChangedElsewhere } from '#lib/stores/settings/followElsewhere.ts';
-	import { getSessionRole, resolveSessionRole } from '#lib/stores/sessionRole.svelte.ts';
+	import {
+		getSessionRole,
+		logoutRemoteSession,
+		resolveSessionRole,
+		sessionUserId
+	} from '#lib/stores/sessionRole.svelte.ts';
 	import { hydrateSettingsFromSqlite } from '#lib/stores/settings/sqliteSync.ts';
 	import { reloadSettingsFromStorage } from '#lib/stores/settings/state.ts';
 	import RemoteAuthGate from '#lib/components/RemoteAuthGate.svelte';
@@ -288,6 +293,12 @@
 	// Other clients' way into this window's Code sessions (plan/archive/remote-api/).
 	// Does nothing outside the main and Code windows, or while Rust has it off.
 	let sessionRole = $derived(getSessionRole());
+
+	/** Sign a server's user out, and start the page afresh for whoever's next. */
+	async function signOut(): Promise<void> {
+		await logoutRemoteSession();
+		location.reload();
+	}
 
 	let remoteHydrated = false;
 	$effect(() => {
@@ -1079,6 +1090,29 @@
 					></path>
 				</svg>
 			</button>
+			{#if sessionUserId() !== null}
+				<button
+					class="header-icon-btn"
+					title="Sign out"
+					aria-label="Sign out"
+					onclick={() => void signOut()}
+				>
+					<svg
+						width="18"
+						height="18"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+						<polyline points="16 17 21 12 16 7"></polyline>
+						<line x1="21" y1="12" x2="9" y2="12"></line>
+					</svg>
+				</button>
+			{/if}
 		</div>
 	</header>
 

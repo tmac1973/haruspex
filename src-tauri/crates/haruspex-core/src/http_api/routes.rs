@@ -316,15 +316,21 @@ async fn get_session(
             if code == StatusCode::UNAUTHORIZED
                 && crate::http_api::auth::brings_credential(&headers)
             {
-                state.auth.record_auth_failure(ip);
+                state.auth.record_credential_failure(ip, &headers);
             }
             // The page shows a name and password form when it may sign in.
             let password_login = state.auth.password_login().is_some();
-            (
-                code,
-                Json(json!({ "error": "Unauthorized", "passwordLogin": password_login })),
-            )
-                .into_response()
+            let body = Json(json!({ "error": "Unauthorized", "passwordLogin": password_login }));
+            // A session cookie that no longer works (signed out elsewhere, a
+            // new password, another Haruspex on this host: cookies ignore the
+            // port) goes, so the page's next calls don't bring it.
+            if code == StatusCode::UNAUTHORIZED
+                && crate::http_api::auth::session_cookie(&headers).is_some()
+            {
+                let clear = crate::http_api::auth::build_login_cookie("", state.secure_cookies, 0);
+                return (code, [(axum::http::header::SET_COOKIE, clear)], body).into_response();
+            }
+            (code, body).into_response()
         }
     }
 }
