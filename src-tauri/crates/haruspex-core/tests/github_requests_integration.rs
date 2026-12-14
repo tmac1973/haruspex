@@ -347,7 +347,7 @@ async fn setup(script: Vec<Reply>) -> Setup {
 }
 
 fn rows(s: &Setup) -> Vec<GitHubRequestRow> {
-    let mut rows = s.h.db.github_requests_list(s.job_id, 50).unwrap();
+    let mut rows = s.h.user.github_requests_list(s.job_id, 50).unwrap();
     rows.sort_by_key(|r| r.id);
     rows
 }
@@ -489,7 +489,7 @@ async fn a_post_that_landed_before_a_cut_off_is_not_posted_again() {
         now() - 30_000,
     );
     let id =
-        s.h.db
+        s.h.user
             .github_request_insert(&NewGitHubRequest {
                 job_id: s.job_id,
                 repo: REPO.into(),
@@ -504,7 +504,7 @@ async fn a_post_that_landed_before_a_cut_off_is_not_posted_again() {
             })
             .unwrap()
             .unwrap();
-    s.h.db
+    s.h.user
         .github_request_update(
             id,
             &GitHubRequestPatch {
@@ -668,7 +668,7 @@ fn fixing_row(s: &Setup, status: &str, error: Option<&str>) -> (i64, PathBuf) {
     }
     let id = s
         .h
-        .db
+        .user
         .github_request_insert(&NewGitHubRequest {
             job_id: s.job_id,
             repo: REPO.into(),
@@ -683,7 +683,7 @@ fn fixing_row(s: &Setup, status: &str, error: Option<&str>) -> (i64, PathBuf) {
         })
         .unwrap()
         .unwrap();
-    s.h.db
+    s.h.user
         .github_request_update(
             id,
             &GitHubRequestPatch {
@@ -781,7 +781,7 @@ async fn a_coding_run_still_going_is_waited_for_and_a_failed_one_fails_the_fix()
 
     let run = run_job(&s.h, s.job_id).await;
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    let row = s.h.db.github_request_get(id).unwrap().unwrap();
+    let row = s.h.user.github_request_get(id).unwrap().unwrap();
     assert_eq!((row.state.as_str(), row.attempts), ("fixing", 0));
     assert!(s.gh.posted().is_empty());
 
@@ -792,7 +792,7 @@ async fn a_coding_run_still_going_is_waited_for_and_a_failed_one_fails_the_fix()
         .unwrap();
     let run = run_job(&s.h, s.job_id).await;
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
-    let row = s.h.db.github_request_get(id).unwrap().unwrap();
+    let row = s.h.user.github_request_get(id).unwrap().unwrap();
     assert_eq!(row.state, "failed");
     assert_eq!(row.reason.as_deref(), Some("run_failed"));
     assert!(row.worktree.is_some(), "a failed fix keeps its worktree");

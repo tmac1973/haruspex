@@ -93,6 +93,14 @@ pub struct MediaHost {
 }
 
 impl MediaHost {
+    /// This host as `user` uses it: the background tasks it starts are theirs.
+    pub fn for_user(&self, user: Option<&str>) -> MediaHost {
+        MediaHost {
+            tasks: self.tasks.as_ref().map(|t| t.for_user(user)),
+            ..self.clone()
+        }
+    }
+
     fn data(&self) -> Result<&std::path::Path, String> {
         self.data_dir.as_deref().map_err(Clone::clone)
     }
@@ -269,7 +277,7 @@ impl HeadlessMedia {
         }
         let media = match user_of(ctx) {
             Ok(user) => &TurnMedia {
-                host: self.host.clone(),
+                host: self.host.for_user(ctx.user_id()),
                 db: self.db.clone(),
                 user,
             },

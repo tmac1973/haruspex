@@ -266,7 +266,7 @@ impl Fixture {
 
     fn row(&self, message_id: &str) -> EmailRequestRow {
         self.h
-            .db
+            .user
             .email_request_get(self.job_id, message_id)
             .unwrap()
             .unwrap_or_else(|| panic!("no row for {message_id}"))
@@ -275,7 +275,7 @@ impl Fixture {
     /// Record a request as an earlier run left it.
     fn leave_row(&self, message_id: &str, state: &str, patch: EmailRequestPatch) -> i64 {
         self.h
-            .db
+            .user
             .email_request_insert(&NewEmailRequest {
                 job_id: self.job_id,
                 message_id: message_id.into(),
@@ -290,7 +290,7 @@ impl Fixture {
             .unwrap();
         let id = self.row(message_id).id;
         self.h
-            .db
+            .user
             .email_request_update(
                 id,
                 &EmailRequestPatch {
@@ -753,7 +753,7 @@ async fn mail_from_before_the_job_was_made_is_never_answered() {
     assert_eq!(f.mail.calls(), ["scan"]);
     assert!(f
         .h
-        .db
+        .user
         .email_request_get(f.job_id, "m1@x")
         .unwrap()
         .is_none());
@@ -867,7 +867,7 @@ async fn an_arrival_while_the_job_runs_starts_one_more_run_after_it() {
     // No second run beside the first: the job has one run at a time.
     assert_eq!(f.h.user.list_job_runs(f.job_id).unwrap().len(), 1);
     eventually("the second is answered", || {
-        f.h.db
+        f.h.user
             .email_request_get(f.job_id, "m2@x")
             .unwrap()
             .is_some_and(|r| r.state == "answered")

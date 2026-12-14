@@ -25,6 +25,7 @@ use haruspex_core::job_images::{
     CatalogueModel, DrawingModel, ImageCapabilities, ImageError, ImageErrorKind, ImageRequest,
     ImageResult, JobImageHost,
 };
+use haruspex_core::scope::UserScope;
 
 use super::image::{
     app_env, entries_with_keys, order_for, place_of, random_seed, read_entries, runs_here,
@@ -549,8 +550,12 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
 
 /// The host as the core takes it: one for each run's owner.
 pub fn host(host: MediaHost, db: Database) -> haruspex_core::HostFor<dyn JobImageHost> {
-    Arc::new(move |user: &UserDb| {
-        Arc::new(AppJobImages::new(host.clone(), db.clone(), user.clone())) as Arc<dyn JobImageHost>
+    Arc::new(move |scope: &UserScope| {
+        Arc::new(AppJobImages::new(
+            host.for_user(scope.user_id()),
+            db.clone(),
+            scope.db.clone(),
+        )) as Arc<dyn JobImageHost>
     })
 }
 

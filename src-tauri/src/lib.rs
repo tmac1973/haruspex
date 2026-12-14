@@ -355,6 +355,7 @@ pub fn run() {
             // The desktop's one user's tables, for the commands that read
             // their chats (#1782).
             app.manage(core_facade.scopes.local().db);
+            app.manage(core_facade.scopes.clone());
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);
@@ -411,11 +412,12 @@ pub fn run() {
                     .inner()
                     .clone();
                 app.manage(tasks::BackgroundTasks::new(
-                    Some(app.state::<Database>().inner().clone()),
-                    std::sync::Arc::new(move |t| {
+                    Some(app.state::<haruspex_core::scope::UserScopes>().inner().clone()),
+                    std::sync::Arc::new(move |user, t| {
                         let _ = changed.emit("task://changed", t);
                         if let Ok(task) = serde_json::to_value(t) {
-                            bus.publish(haruspex_core::events::CoreEvent::TaskChanged { task });
+                            bus.for_user(user)
+                                .publish(haruspex_core::events::CoreEvent::TaskChanged { task });
                         }
                     }),
                     std::sync::Arc::new(move |id| {

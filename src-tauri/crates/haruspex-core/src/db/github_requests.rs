@@ -248,7 +248,7 @@ fn text_set(col: &str, arg: usize) -> String {
     format!("{col} = CASE WHEN ?{arg} = '' THEN NULL ELSE COALESCE(?{arg}, {col}) END")
 }
 
-impl Database {
+impl UserDb {
     pub fn github_request_get(&self, id: i64) -> Result<Option<GitHubRequestRow>, String> {
         self.conn()
             .query_row(

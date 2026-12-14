@@ -205,7 +205,6 @@ pub fn dispatch(
     cmd: &str,
     args: Value,
 ) -> Option<axum::response::Response> {
-    let db = &state.core.db;
     let resp = match cmd {
         // --- Home cards ---
         "db_home_cards_list" => match user_db!(state, role, some).list_home_cards() {
@@ -520,7 +519,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.email_requests_list(a.job_id, a.limit) {
+            match user_db!(state, role, some).email_requests_list(a.job_id, a.limit) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -530,7 +529,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.email_requests_open(a.job_id) {
+            match user_db!(state, role, some).email_requests_open(a.job_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -540,7 +539,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.github_requests_list(a.job_id, a.limit) {
+            match user_db!(state, role, some).github_requests_list(a.job_id, a.limit) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -550,7 +549,7 @@ pub fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.github_requests_open(a.job_id) {
+            match user_db!(state, role, some).github_requests_open(a.job_id) {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }

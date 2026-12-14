@@ -20,6 +20,7 @@ use haruspex_core::inference::CancellationToken;
 use haruspex_core::job_media::{
     JobMediaHost, JobSoundHost, MusicPlace, SongRequest, Sound, MEDIA_COMMANDS,
 };
+use haruspex_core::scope::UserScope;
 use haruspex_core::HostFor;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -520,18 +521,18 @@ pub fn hosts(
 ) -> (HostFor<dyn JobSoundHost>, HostFor<dyn JobMediaHost>) {
     let (sound_host, sound_db) = (host.clone(), db.clone());
     (
-        Arc::new(move |user: &UserDb| {
+        Arc::new(move |scope: &UserScope| {
             Arc::new(AppJobSound {
-                host: sound_host.clone(),
+                host: sound_host.for_user(scope.user_id()),
                 db: sound_db.clone(),
-                user: user.clone(),
+                user: scope.db.clone(),
             }) as Arc<dyn JobSoundHost>
         }),
-        Arc::new(move |user: &UserDb| {
+        Arc::new(move |scope: &UserScope| {
             Arc::new(AppJobMedia {
-                host: host.clone(),
+                host: host.for_user(scope.user_id()),
                 db: db.clone(),
-                user: user.clone(),
+                user: scope.db.clone(),
             }) as Arc<dyn JobMediaHost>
         }),
     )

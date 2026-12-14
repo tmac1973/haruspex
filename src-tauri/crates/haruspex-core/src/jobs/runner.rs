@@ -276,9 +276,7 @@ impl JobRunner {
             mine.again.store(true, Ordering::SeqCst);
             return true;
         }
-        let waiting = self
-            .shared
-            .core
+        let waiting = scope
             .db
             .email_requests_open(job_id)
             .is_ok_and(|rows| rows.iter().any(|r| r.state == "waiting_sent"));

@@ -483,8 +483,9 @@ fn prepare(ctx: &PipelineContext) -> Result<Run<'_>, String> {
 }
 
 impl Run<'_> {
-    fn db(&self) -> &crate::db::Database {
-        &self.ctx.core.db
+    /// The job's owner's tables, where their requests are.
+    fn db(&self) -> &crate::db::UserDb {
+        &self.ctx.scope.db
     }
 
     fn update(&self, id: i64, patch: EmailRequestPatch) -> Result<(), String> {
@@ -999,7 +1000,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
         run.answer_log.join("\n")
     };
     ctx.finish_step(ANSWER, &output, run.stats.as_ref());
-    if let Err(e) = ctx.core.db.email_requests_prune(ctx.job.id) {
+    if let Err(e) = ctx.scope.db.email_requests_prune(ctx.job.id) {
         log::warn!("email_research: prune failed: {e}");
     }
     Ok(PipelineOutcome::with_result(json!({

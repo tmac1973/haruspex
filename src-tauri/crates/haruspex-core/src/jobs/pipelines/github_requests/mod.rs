@@ -35,7 +35,7 @@ use std::sync::Arc;
 use chrono::{Local, TimeZone};
 use serde_json::{json, Value};
 
-use crate::db::{Database, GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
+use crate::db::{GitHubRequestPatch, GitHubRequestRow, NewGitHubRequest};
 use crate::job_worktree::{job_worktree_key, JobWorktree, JobWorktreeHost};
 use crate::jobs::pipelines::{PipelineContext, PipelineOutcome, TurnSpec, TurnTools};
 use crate::time_util::now_ms;
@@ -154,8 +154,9 @@ fn cancelled(ctx: &PipelineContext, e: String) -> Result<String, String> {
 }
 
 impl Run<'_> {
-    fn db(&self) -> &Database {
-        &self.ctx.core.db
+    /// The job's owner's tables, where their requests are.
+    fn db(&self) -> &crate::db::UserDb {
+        &self.ctx.scope.db
     }
 
     fn job_id(&self) -> i64 {
