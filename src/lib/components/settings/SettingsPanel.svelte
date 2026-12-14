@@ -547,6 +547,38 @@
 		max-width: 640px;
 	}
 
+	/* A phone on Remote control: the rail becomes a strip above the pane,
+	   which scrolls sideways, so the pane gets the screen's whole width. */
+	@media (max-width: 720px) {
+		.settings-layout {
+			flex-direction: column;
+		}
+
+		.rail {
+			flex: none;
+			flex-direction: row;
+			gap: 4px;
+			padding: 8px 10px;
+			border-right: none;
+			border-bottom: 1px solid var(--border);
+			overflow-x: auto;
+			overflow-y: hidden;
+		}
+
+		.group-label {
+			display: none;
+		}
+
+		.rail-item {
+			flex: none;
+			white-space: nowrap;
+		}
+
+		.pane {
+			padding: 14px 16px 60px;
+		}
+	}
+
 	/* Only there to switch every control off at once; no box of its own. */
 	.pane-fieldset {
 		border: 0;
