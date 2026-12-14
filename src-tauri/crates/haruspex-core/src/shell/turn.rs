@@ -61,6 +61,11 @@ pub struct ShellSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub project_instructions: Option<String>,
+    /// The server user the turn is for, set from the caller by the HTTP API
+    /// and never read from a request: the turn's events are stamped with it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub user_id: Option<String>,
 }
 
 fn default_os() -> String {
@@ -257,6 +262,7 @@ impl ShellTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Shell;
+        cfg.user_id = req.user_id.clone();
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
         // Settings → Shell → Max steps; none when it is off (the default).
         cfg.max_iterations = step_limit(&self.core.db, SHELL_STEP_LIMIT);

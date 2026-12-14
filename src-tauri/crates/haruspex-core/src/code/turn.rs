@@ -190,6 +190,11 @@ pub struct CodeSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub name_from: Option<String>,
+    /// The server user the turn is for, set from the caller by the HTTP API
+    /// and never read from a request: the turn's events are stamped with it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub user_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ts_rs::TS)]
@@ -627,6 +632,8 @@ impl CodeTurnService {
 
         let mut cfg = AgentTurnConfig::new(req.session_id.clone(), turn_id.clone(), descriptor);
         cfg.profile = ToolModeProfile::Code;
+        cfg.user_id = req.user_id.clone();
+        let turn_user = cfg.user_id.clone();
         cfg.defer_tools = Some(defer_tools);
         cfg.read_only = req.read_only;
         cfg.workdir = Some(repo_path.clone());
@@ -737,6 +744,7 @@ impl CodeTurnService {
                     descriptor,
                     sid.clone(),
                     from,
+                    turn_user,
                 ));
             }
             *end.lock_or_recover() = Some(TurnEnd {

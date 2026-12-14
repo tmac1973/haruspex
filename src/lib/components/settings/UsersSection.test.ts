@@ -1,0 +1,150 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+
+// A server's users as haruspex-server keeps them, with its rules.
+const backend = vi.hoisted(() => {
+	type U = {
+		id: string;
+		name: string;
+		admin: boolean;
+		shell: string;
+		workspaceRoots: string[];
+		createdAt: number;
+	};
+	let users: U[] = [];
+	const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+	return {
+		calls,
+		reset(initial: U[] = []) {
+			users = initial;
+			calls.length = 0;
+		},
+		handle(cmd: string, args: Record<string, unknown> = {}): unknown {
+			calls.push({ cmd, args });
+			switch (cmd) {
+				case 'users_list':
+					return users;
+				case 'user_add': {
+					const user = {
+						id: `u${users.length + 1}`,
+						name: args.name as string,
+						admin: (args.admin as boolean) || users.length === 0,
+						shell: 'off',
+						workspaceRoots: [],
+						createdAt: 1
+					};
+					users = [...users, user];
+					return user;
+				}
+				case 'user_set_admin': {
+					const others = users.filter((u) => u.admin && u.id !== args.id);
+					if (!args.admin && others.length === 0) {
+						throw new Error('A server with users needs at least one admin');
+					}
+					users = users.map((u) => (u.id === args.id ? { ...u, admin: args.admin as boolean } : u));
+					return users.find((u) => u.id === args.id);
+				}
+				case 'user_set_password':
+					return null;
+				case 'user_remove':
+					users = users.filter((u) => u.id !== args.id);
+					return null;
+				default:
+					return null;
+			}
+		}
+	};
+});
+
+vi.mock('@tauri-apps/api/core', async () =>
+	(await import('#lib/testing/invoke.ts')).mockTauriCore(
+		{},
+		(cmd: string, args?: Record<string, unknown>) => backend.handle(cmd, args)
+	)
+);
+
+import UsersSection from './UsersSection.svelte';
+
+const ann = {
+	id: 'u1',
+	name: 'Ann',
+	admin: true,
+	shell: 'off',
+	workspaceRoots: [],
+	createdAt: 1
+};
+
+beforeEach(() => backend.reset());
+
+describe('Settings → Users', () => {
+	it('says the first user turns sign-in on', async () => {
+		render(UsersSection);
+		await screen.findByText('Adding a user turns on sign-in for everyone.');
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a user…' }));
+		// The first user is always an admin.
+		const admin = screen.getByLabelText('Admin') as HTMLInputElement;
+		expect(admin.checked).toBe(true);
+		expect(admin.disabled).toBe(true);
+	});
+
+	it('adds a user, who needs a long enough password', async () => {
+		backend.reset([ann]);
+		render(UsersSection);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Add a user…' }));
+		await fireEvent.input(screen.getByLabelText('Name'), { target: { value: ' bob ' } });
+		await fireEvent.input(screen.getByLabelText('Password'), { target: { value: 'short' } });
+		const add = screen.getByRole('button', { name: 'Add user' }) as HTMLButtonElement;
+		expect(add.disabled).toBe(true);
+		await fireEvent.input(screen.getByLabelText('Password'), {
+			target: { value: 'long enough' }
+		});
+		await fireEvent.click(add);
+
+		await screen.findByText('Added bob.');
+		screen.getByText('bob');
+		expect(backend.calls.find((c) => c.cmd === 'user_add')?.args).toEqual({
+			name: 'bob',
+			password: 'long enough',
+			admin: false
+		});
+	});
+
+	it("shows the server's refusal to demote the last admin, and leaves the box ticked", async () => {
+		backend.reset([ann]);
+		render(UsersSection);
+		const box = (await screen.findByLabelText('Admin')) as HTMLInputElement;
+		await fireEvent.click(box);
+		await screen.findByRole('alert');
+		screen.getByText(/at least one admin/);
+		await waitFor(() => expect(box.checked).toBe(true));
+	});
+
+	it('removes a user after asking', async () => {
+		backend.reset([ann, { ...ann, id: 'u2', name: 'bob', admin: false }]);
+		render(UsersSection);
+		const removes = await screen.findAllByRole('button', { name: 'Remove' });
+		await fireEvent.click(removes[1]);
+		await screen.findByText('Remove bob?');
+		const dialog = screen.getByRole('dialog');
+		await fireEvent.click(
+			Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Remove')!
+		);
+		await waitFor(() => expect(screen.queryByText('bob')).toBeNull());
+		expect(backend.calls.some((c) => c.cmd === 'user_remove' && c.args.id === 'u2')).toBe(true);
+	});
+
+	it('gives a user a new password', async () => {
+		backend.reset([ann]);
+		render(UsersSection);
+		await fireEvent.click(await screen.findByRole('button', { name: 'New password…' }));
+		await fireEvent.input(screen.getByLabelText('New password for Ann'), {
+			target: { value: 'fresh password' }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await screen.findByText('New password for Ann. Their browsers are signed out.');
+		expect(backend.calls.find((c) => c.cmd === 'user_set_password')?.args).toEqual({
+			id: 'u1',
+			password: 'fresh password'
+		});
+	});
+});

@@ -119,6 +119,24 @@ impl Users {
             .set_user_password(id, &hash_password(password)?, now_secs())
     }
 
+    /// Make a user an admin or not. Refused when it would leave no admin.
+    pub fn set_admin(&self, id: &str, admin: bool) -> Result<User, String> {
+        let patch = haruspex_core::db::UserPatch {
+            admin: Some(admin),
+            ..Default::default()
+        };
+        self.db.update_user(id, &patch)
+    }
+
+    /// Remove a user, signing out their browsers. Refused for the last
+    /// admin. Their devices are the caller's to revoke.
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        match self.db.delete_user(id)? {
+            true => Ok(()),
+            false => Err("No such user".into()),
+        }
+    }
+
     /// A user by name, ignoring case.
     pub fn by_name(&self, name: &str) -> Option<User> {
         self.db.user_for_login(name).ok().flatten().map(|(u, _)| u)

@@ -108,6 +108,9 @@ struct ToolCallScope {
     write_guard: Option<std::sync::Arc<crate::code_writes::TurnWriteGuard>>,
     /// Where it shows its progress on its step.
     progress: StepProgress,
+    /// The tools its turn may not use, which a sub-agent it starts may not
+    /// use either.
+    denied_tools: std::collections::HashSet<String>,
 }
 
 tokio::task_local! {
@@ -135,6 +138,15 @@ pub fn current_write_guard() -> Option<std::sync::Arc<crate::code_writes::TurnWr
         .try_with(|call| call.write_guard.clone())
         .ok()
         .flatten()
+}
+
+/// The tools the turn whose tool call is running may not use, for a tool
+/// that starts a sub-agent (`delegate`): a child never gets a tool its parent
+/// was denied. Empty outside a model turn's tool call.
+pub fn current_denied_tools() -> std::collections::HashSet<String> {
+    TOOL_CALL
+        .try_with(|call| call.denied_tools.clone())
+        .unwrap_or_default()
 }
 
 /// The files a call writes, as it names them: `check_3d`'s .glb too, at its
@@ -394,6 +406,7 @@ pub async fn execute_tool_batch(
                                     ),
                                     id: step_id,
                                     write_guard: config.write_guard.clone(),
+                                    denied_tools: config.denied_tools.clone(),
                                 },
                                 run_tool(config, registry, exec_ctx, &tool_name, args),
                             )
@@ -451,6 +464,7 @@ pub async fn execute_tool_batch(
                                 ToolCallScope {
                                     id: call.id.clone(),
                                     write_guard: config.write_guard.clone(),
+                                    denied_tools: config.denied_tools.clone(),
                                     progress: StepProgress::new(
                                         exec_ctx.bus.clone(),
                                         exec_ctx.redactor.clone(),

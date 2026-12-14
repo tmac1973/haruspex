@@ -263,6 +263,14 @@ pub struct SequencedEvent {
     #[ts(type = "number")]
     pub seq: u64,
     pub event: CoreEvent,
+    /// The server user whose work this is (a turn they started, a shell they
+    /// opened), stamped by the bus handle it was published through
+    /// ([`super::EventBus::for_user`]). None: the instance's own (models,
+    /// server status, jobs), and everything on the desktop or a server with
+    /// no users.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub user_id: Option<String>,
 }
 
 /// A background task a step shows, by its id in the task registry.

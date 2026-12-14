@@ -265,7 +265,9 @@ impl Database {
         Ok(user)
     }
 
-    /// Remove a user and sign out their browsers. Refused for the last admin.
+    /// Remove a user and sign out their browsers. Refused for the last admin,
+    /// even as the last user: a server back to no users would let trusted
+    /// computers in again, which nobody should do by removing themselves.
     /// Their devices are the caller's to revoke (`owner::clients`).
     pub fn delete_user(&self, id: &str) -> Result<bool, String> {
         let mut conn = self.conn();
@@ -277,7 +279,14 @@ impl Database {
         let removed = tx
             .execute("DELETE FROM users WHERE id = ?1", params![id])
             .map_err(|e| format!("Removing the user failed: {e}"))?;
-        refuse_no_admin(&tx)?;
+        let admins: i64 = tx
+            .query_row("SELECT COUNT(*) FROM users WHERE admin = 1", [], |r| {
+                r.get(0)
+            })
+            .map_err(|e| format!("Removing the user failed: {e}"))?;
+        if removed > 0 && admins == 0 {
+            return Err("The last admin can't be removed: make someone else an admin first".into());
+        }
         tx.commit()
             .map_err(|e| format!("Removing the user failed: {e}"))?;
         Ok(removed > 0)
@@ -424,6 +433,10 @@ mod tests {
         assert_eq!(promoted.shell, ShellAccess::Sandboxed);
         assert_eq!(promoted.workspace_roots, vec!["/srv/a".to_string()]);
         assert!(db.delete_user(&ann.id).unwrap());
+        assert_eq!(db.list_users().unwrap(), vec![promoted.clone()]);
+        // The last admin stays even as the last user: no users would let
+        // trusted computers back in.
+        assert!(db.delete_user(&bob.id).is_err());
         assert_eq!(db.list_users().unwrap(), vec![promoted]);
     }
 

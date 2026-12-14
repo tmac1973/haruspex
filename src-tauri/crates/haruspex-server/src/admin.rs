@@ -10,7 +10,7 @@ use haruspex_core::events::CoreEvent;
 use haruspex_core::http_api::{HostRpc, HostRpcAccess, HostRpcFuture};
 use haruspex_core::settings::{get_section_value, put_section_value, SettingsSection};
 use haruspex_services::owner::api::{self, OwnerApi, OwnerApiConfig};
-use haruspex_services::owner::clients::Scope;
+use haruspex_services::owner::clients::{Clients, Scope};
 use haruspex_services::owner::host_rpc::EnvHostRpc;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -26,6 +26,11 @@ const COMMANDS: &[&str] = &[
     "owner_client_pair",
     "owner_client_revoke",
     "owner_trusted_hosts",
+    "users_list",
+    "user_add",
+    "user_set_admin",
+    "user_set_password",
+    "user_remove",
 ];
 
 /// The services' host commands, and the administrator's on top.
@@ -47,6 +52,26 @@ struct CreateArgs {
 #[derive(Deserialize)]
 struct IdArgs {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct AddUserArgs {
+    name: String,
+    password: String,
+    #[serde(default)]
+    admin: bool,
+}
+
+#[derive(Deserialize)]
+struct SetAdminArgs {
+    id: String,
+    admin: bool,
+}
+
+#[derive(Deserialize)]
+struct SetPasswordArgs {
+    id: String,
+    password: String,
 }
 
 fn parse<T: DeserializeOwned>(args: Value) -> Result<T, String> {
@@ -99,12 +124,74 @@ async fn call(
         "owner_client_pair" => to_json(api::pair_client(owner, &parse::<IdArgs>(args)?.id)?),
         "owner_client_revoke" => to_json(api::revoke_client(owner, &parse::<IdArgs>(args)?.id)?),
         "owner_trusted_hosts" => to_json(owner.trust().resolve_all().await),
+        "users_list" | "user_add" | "user_set_admin" | "user_set_password" | "user_remove" => {
+            let users = haruspex_services::owner::users::Users::new(host.0.db.clone());
+            users_call(users, &*owner.clients()?, cmd, args).await
+        }
         // The page sends what it wants, but the server always serves, and the
         // command line's port and --bind-all win: it goes by the saved
         // settings, as at start.
         "owner_api_apply" => apply(host, owner).await,
         other => Err(format!("Unknown RPC command: {other}")),
     }
+}
+
+/// Settings → Remote control → Users. Hashing a password takes a while, so
+/// the calls that do run off the async workers.
+async fn users_call(
+    users: haruspex_services::owner::users::Users,
+    devices: &Clients,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, String> {
+    match cmd {
+        "users_list" => to_json(users.list()?),
+        "user_add" => {
+            let a: AddUserArgs = parse(args)?;
+            let first = !users.any();
+            let user = blocking(move || users.add(&a.name, &a.password, a.admin)).await?;
+            // As on the command line: the first user takes the devices
+            // paired before there were users.
+            if first {
+                devices.bind_unowned(&user.id)?;
+            }
+            log::info!("[admin] added user {}", user.name);
+            to_json(user)
+        }
+        "user_set_admin" => {
+            let a: SetAdminArgs = parse(args)?;
+            let user = users.set_admin(&a.id, a.admin)?;
+            log::info!(
+                "[admin] {} is {}an admin",
+                user.name,
+                if user.admin { "" } else { "not " }
+            );
+            to_json(user)
+        }
+        "user_set_password" => {
+            let a: SetPasswordArgs = parse(args)?;
+            let id = a.id.clone();
+            blocking(move || users.set_password(&a.id, &a.password)).await?;
+            log::info!("[admin] new password for user {id}");
+            Ok(Value::Null)
+        }
+        "user_remove" => {
+            let a: IdArgs = parse(args)?;
+            users.remove(&a.id)?;
+            let gone = devices.revoke_user(&a.id)?;
+            log::info!("[admin] removed user {} and {gone} device(s)", a.id);
+            Ok(Value::Null)
+        }
+        other => Err(format!("Unknown RPC command: {other}")),
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Add a device. On a server with users it must belong to one of them.
@@ -178,4 +265,129 @@ async fn apply(host: &ServerHost, owner: &Arc<OwnerApi>) -> Result<Value, String
     status.port = Some(wanted.port);
     status.bind_all = wanted.bind_all;
     to_json(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use haruspex_core::db::Database;
+    use haruspex_services::owner::users::Users;
+    use serde_json::json;
+
+    async fn run(
+        users: &Users,
+        devices: &Clients,
+        cmd: &str,
+        args: Value,
+    ) -> Result<Value, String> {
+        users_call(users.clone(), devices, cmd, args).await
+    }
+
+    #[tokio::test]
+    async fn an_admin_adds_promotes_resets_and_removes_users() {
+        let db = Database::open_in_memory();
+        let users = Users::new(db);
+        let devices = Clients::in_memory();
+        let (old_phone, _) = devices.create("Old phone", &Scope::ALL, None).unwrap();
+
+        // The first user is an admin, asked or not, and takes the old devices.
+        let ann = run(
+            &users,
+            &devices,
+            "user_add",
+            json!({ "name": "Ann", "password": "long enough" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ann["admin"], true);
+        let ann_id = ann["id"].as_str().unwrap().to_string();
+        let owner_of = |id: &str| {
+            devices
+                .list()
+                .into_iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.user_id)
+        };
+        assert_eq!(owner_of(&old_phone.id).as_deref(), Some(ann_id.as_str()));
+
+        let bob = run(
+            &users,
+            &devices,
+            "user_add",
+            json!({ "name": "bob", "password": "long enough" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bob["admin"], false);
+        let bob_id = bob["id"].as_str().unwrap().to_string();
+        // Names are unique ignoring case, and passwords have a floor.
+        assert!(run(
+            &users,
+            &devices,
+            "user_add",
+            json!({ "name": "BOB", "password": "long enough" })
+        )
+        .await
+        .is_err());
+        assert!(run(
+            &users,
+            &devices,
+            "user_add",
+            json!({ "name": "cy", "password": "short" })
+        )
+        .await
+        .is_err());
+
+        // The last admin stays one.
+        assert!(run(
+            &users,
+            &devices,
+            "user_set_admin",
+            json!({ "id": ann_id, "admin": false })
+        )
+        .await
+        .is_err());
+        let bob = run(
+            &users,
+            &devices,
+            "user_set_admin",
+            json!({ "id": bob_id, "admin": true }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bob["admin"], true);
+
+        // A new password signs bob out.
+        let (token, _) = users.sign_in("bob", "long enough").unwrap();
+        run(
+            &users,
+            &devices,
+            "user_set_password",
+            json!({ "id": bob_id, "password": "another one" }),
+        )
+        .await
+        .unwrap();
+        assert!(users.signed_in(&token).is_none());
+        assert!(users.sign_in("bob", "another one").is_some());
+
+        // Removing bob takes his devices and sign-ins with him.
+        let (bobs_laptop, _) = devices
+            .create("Laptop", &Scope::ALL, Some(&bob_id))
+            .unwrap();
+        run(&users, &devices, "user_remove", json!({ "id": bob_id }))
+            .await
+            .unwrap();
+        assert!(devices.list().iter().all(|c| c.id != bobs_laptop.id));
+        assert!(devices.list().iter().any(|c| c.id == old_phone.id));
+        let listed = run(&users, &devices, "users_list", json!({}))
+            .await
+            .unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        // And Ann, the last admin, can't be removed.
+        assert!(
+            run(&users, &devices, "user_remove", json!({ "id": ann_id }))
+                .await
+                .is_err()
+        );
+    }
 }

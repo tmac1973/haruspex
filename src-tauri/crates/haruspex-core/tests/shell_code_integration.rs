@@ -187,6 +187,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
 
     svc.send_turn(
         ShellSendTurnRequest {
+            user_id: None,
             session_id: "sh-1".into(),
             content: "list files".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
@@ -277,6 +278,7 @@ async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -
     let mut rx = core.events.subscribe();
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: "code-trust".into(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "inspect repo".into(),
@@ -341,6 +343,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
 
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: "code-1".into(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "inspect repo".into(),
@@ -415,6 +418,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
     code_svc
         .send_turn(
             CodeSendTurnRequest {
+                user_id: None,
                 session_id: "code-ro".into(),
                 repo_root: dir.path().to_string_lossy().into_owned(),
                 content: "Second question".into(),
@@ -467,6 +471,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
     shell_svc
         .send_turn(
             ShellSendTurnRequest {
+                user_id: None,
                 session_id: "sh-hist".into(),
                 content: "Follow up".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
@@ -548,6 +553,7 @@ async fn turn_ended(rx: &mut haruspex_core::events::EventReceiver, session: &str
 
 fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSendTurnRequest {
     CodeSendTurnRequest {
+        user_id: None,
         session_id: session.into(),
         repo_root: repo.to_string_lossy().into_owned(),
         content: content.into(),
@@ -1501,6 +1507,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
     let mut rx = core.events.subscribe();
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: row.id.clone(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "the build fails".into(),
@@ -1560,4 +1567,119 @@ async fn core_names_a_code_session_after_its_first_turn() {
     let (title, renamed) = name_a_session("", None).await;
     assert_eq!(title, "");
     assert!(renamed.is_empty());
+}
+
+/// A Code turn that may not run commands (a server user who isn't an
+/// admin, or the remote shell off) can't get one run through a subtask
+/// either: `delegate`'s child is denied what its parent was.
+#[tokio::test]
+async fn a_subtask_never_gets_a_tool_its_parent_was_denied() {
+    let (base_url, recorded) = spawn_mock_llm(|idx, _| match idx {
+        0 => sse_tool(
+            "d1",
+            "delegate",
+            json!({ "task": "run the tests and say what fails", "label": "Tests" }),
+        ),
+        1 => sse_text("Couldn't run them: I have no tool that runs commands."),
+        _ => sse_text("The subtask couldn't run the tests."),
+    })
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&data.path().join("code.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db,
+        data.path().join("models"),
+    )));
+    core.tools
+        .set_host_bridge(Arc::new(DelegateBridge(Arc::downgrade(&core))));
+    let svc = CodeTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    let mut req = code_request("no-cmds", repo.path(), "check the tests");
+    req.checkpoint_at = None;
+    let denied: std::collections::HashSet<String> = ["run_command", "install_package"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    svc.send_turn_with_denied_tools(req, None, None, denied)
+        .unwrap();
+    turn_ended(&mut rx, "no-cmds").await;
+
+    let reqs = recorded.lock().unwrap().clone();
+    let offered = |r: &Value| -> Vec<String> {
+        r["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["function"]["name"].as_str().map(String::from))
+            .collect()
+    };
+    let child = reqs
+        .iter()
+        .find(|r| {
+            r["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|s| s.contains("YOUR TASK"))
+        })
+        .expect("the subtask asked its model");
+    let child_tools = offered(child);
+    assert!(
+        child_tools.iter().any(|t| t == "fs_read_text"),
+        "the subtask has its other tools: {child_tools:?}"
+    );
+    for gone in ["run_command", "install_package"] {
+        assert!(
+            !offered(&reqs[0]).iter().any(|t| t == gone),
+            "parent offered {gone}"
+        );
+        assert!(
+            !child_tools.iter().any(|t| t == gone),
+            "subtask offered {gone}"
+        );
+    }
+}
+
+/// Offers `delegate`, run as services' host bridge runs it.
+struct DelegateBridge(std::sync::Weak<HaruspexCore>);
+
+#[async_trait]
+impl haruspex_core::tools::HostToolBridge for DelegateBridge {
+    fn definitions(
+        &self,
+    ) -> Vec<(
+        haruspex_core::tools::ToolDefinition,
+        haruspex_core::tools::ToolMeta,
+    )> {
+        vec![(
+            haruspex_core::tools::ToolDefinition::function(
+                "delegate",
+                "Hand a task to a subtask.",
+                json!({
+                    "type": "object",
+                    "properties": { "task": { "type": "string" }, "label": { "type": "string" } },
+                    "required": ["task"]
+                }),
+            ),
+            haruspex_core::tools::ToolMeta {
+                name: "delegate".into(),
+                family: "code".into(),
+                deferred_on_lean: false,
+                covering_skill: None,
+                parallel_safe: true,
+            },
+        )]
+    }
+
+    async fn execute(
+        &self,
+        name: &str,
+        args: Value,
+        ctx: &haruspex_core::tools::ToolExecContext,
+    ) -> Option<haruspex_core::tools::ToolOutput> {
+        let core = self.0.upgrade()?;
+        (name == "delegate")
+            .then_some(haruspex_core::code::subtasks::execute_delegate(&core, &args, ctx).await)
+    }
 }

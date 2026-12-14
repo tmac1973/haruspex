@@ -349,10 +349,15 @@ impl HaruspexCore {
     }
 
     pub fn agent_runtime(&self) -> AgentRuntime<'_> {
+        self.agent_runtime_on(&self.events)
+    }
+
+    /// The agent's runtime, publishing on `bus`: a user's handle for their turn.
+    fn agent_runtime_on<'a>(&'a self, bus: &'a crate::events::EventBus) -> AgentRuntime<'a> {
         AgentRuntime {
             client: &self.inference,
             queue: &self.queue,
-            bus: &self.events,
+            bus,
             redactor: &self.redactor,
             registry: &self.tools,
             calibrations: &self.calibrations,
@@ -371,7 +376,9 @@ impl HaruspexCore {
         cancel: CancellationToken,
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
-        let runtime = self.agent_runtime();
+        // The turn's events are its user's (none on the desktop).
+        let bus = self.events.for_user(config.user_id.as_deref());
+        let runtime = self.agent_runtime_on(&bus);
         let config = self.without_switched_off_tools(config);
         run_agent_loop(config, messages, &runtime, interaction, external, cancel).await
     }
@@ -431,7 +438,9 @@ impl HaruspexCore {
         cancel: CancellationToken,
     ) -> Result<AgentTurnResult, InferenceError> {
         let external = external_override.or_else(|| self.external_delegate());
-        let runtime = self.agent_runtime();
+        // The turn's events are its user's (none on the desktop).
+        let bus = self.events.for_user(config.user_id.as_deref());
+        let runtime = self.agent_runtime_on(&bus);
         let config = self.without_switched_off_tools(config);
         run_ephemeral_turn(
             config,

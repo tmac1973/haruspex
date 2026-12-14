@@ -31,7 +31,7 @@ With either of the last two, open the address shown under **Open on your other c
 
 Each device with a token has its own permissions: **Read** (list and follow sessions), **Drive** (start, send, steer and stop), **Approve** (answer **Run this command?** and the agent's questions) and **Settings** (off for a new device, which then sees Settings without changing it; on haruspex-server, every setting). **New link** gives a device a fresh link and a new token; **Revoke** cuts it off at once.
 
-A haruspex-server with users asks for a name and password; only admins change settings or get the Shell tab.
+On a haruspex-server with users, everyone signs in with a name and password (see `server-users`).
 
 ## Use it from a browser
 

@@ -442,6 +442,8 @@ async fn chat_send(
         return resp;
     }
     let req = ChatSendTurnRequest {
+        user_id: role.user_id().map(str::to_string),
+        denied_tools: crate::http_api::rpc_shell::denied_for(&role),
         conversation_id: body.conversation_id,
         content: body.content,
         workdir: None,

@@ -91,6 +91,17 @@ pub struct ChatSendTurnRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub deep_research: Option<bool>,
+    /// The server user the turn is for, set from the caller by the HTTP API
+    /// and never read from a request: the turn's events are stamped with it.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub user_id: Option<String>,
+    /// Tools the caller may not have the turn use, set by the HTTP API (the
+    /// command tools, for a server user who isn't an admin) and never read
+    /// from a request.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub denied_tools: std::collections::HashSet<String>,
 }
 
 /// How a turn ended: its final answer, or the error that stopped it.
@@ -480,6 +491,7 @@ impl ChatTurnService {
 
         let mut cfg = AgentTurnConfig::new(conv_id.clone(), turn_id.clone(), descriptor.clone());
         cfg.profile = ToolModeProfile::Chat;
+        cfg.user_id = req.user_id.clone();
         cfg.defer_tools = Some(defer_tools);
         cfg.workdir = req.workdir.as_deref().map(PathBuf::from);
         cfg.thinking_enabled = req.thinking_enabled.unwrap_or(true);
@@ -510,6 +522,7 @@ impl ChatTurnService {
             // with a focus; `fetch_url` would put whole pages in the context.
             cfg.denied_tools.insert("fetch_url".into());
         }
+        cfg.denied_tools.extend(req.denied_tools.iter().cloned());
         cfg.steering = steering;
 
         let delegate = interaction
@@ -536,6 +549,7 @@ impl ChatTurnService {
                 // Shown while the answer streams; the saved answer carries
                 // the same step.
                 core.events
+                    .for_user(cfg.user_id.as_deref())
                     .publish(recall_step_event(&conv_id_clone, &turn_id_clone, &recalled));
             }
             let result = core
@@ -622,6 +636,8 @@ impl ChatTurnService {
             .collect::<Vec<_>>()
             .join("\n\n");
         let req = ChatSendTurnRequest {
+            user_id: None,
+            denied_tools: Default::default(),
             conversation_id,
             content,
             workdir,

@@ -11,7 +11,7 @@
 //! runs [`SUBTASKS_AT_ONCE`] at a time. Mirrors the window's `delegate`
 //! (`agent/tools/delegate.ts`, `code/runSubtask.ts`) before #1607 removed it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -434,7 +434,12 @@ pub async fn run_read_subtask(
     task: &str,
     cancel: CancellationToken,
 ) -> Result<SubtaskRun, String> {
-    run_subtask_child(core, session_id, descriptor, workdir, task, cancel, None).await
+    let owner = SubtaskOwner {
+        session_id,
+        user_id: None,
+        denied: None,
+    };
+    run_subtask_child(core, owner, descriptor, workdir, task, cancel, None).await
 }
 
 /// What a writing subtask's child needs beyond a reader's.
@@ -459,17 +464,32 @@ impl WriteChild<'_> {
     }
 }
 
+/// Whose a subtask is: its session, and the server user of the turn that
+/// started it (none on the desktop), whose its events are.
+#[derive(Clone, Copy)]
+pub struct SubtaskOwner<'a> {
+    pub session_id: &'a str,
+    pub user_id: Option<&'a str>,
+    /// The tools the parent turn may not use: the subtask may not either.
+    pub denied: Option<&'a HashSet<String>>,
+}
+
 /// Run one subtask in `workdir` to its report: a reader, or with `write` a
 /// writer in its own copy.
 pub async fn run_subtask_child(
     core: &HaruspexCore,
-    session_id: &str,
+    owner: SubtaskOwner<'_>,
     descriptor: BackendDescriptor,
     workdir: PathBuf,
     task: &str,
     cancel: CancellationToken,
     write: Option<WriteChild<'_>>,
 ) -> Result<SubtaskRun, String> {
+    let SubtaskOwner {
+        session_id,
+        user_id,
+        denied: parent_denied,
+    } = owner;
     let turn_id = format!("subtask-{}", uuid::Uuid::new_v4());
     let rounds = subtask_max_rounds(&core.db);
     let timeout = code_setting(&core.db, "codeRunCommandTimeoutSecs")
@@ -478,6 +498,8 @@ pub async fn run_subtask_child(
     let context_size = descriptor.context_size;
     let mut cfg = AgentTurnConfig::new(session_id, turn_id, descriptor);
     cfg.profile = ToolModeProfile::Code;
+    // The parent turn's user: its subtasks' events are theirs too.
+    cfg.user_id = user_id.map(str::to_string);
     cfg.read_only = write.is_none();
     cfg.workdir = Some(workdir.clone());
     cfg.max_iterations = Some(rounds);
@@ -502,6 +524,9 @@ pub async fn run_subtask_child(
     };
     for tool in denied {
         cfg.denied_tools.insert((*tool).into());
+    }
+    if let Some(parent) = parent_denied {
+        cfg.denied_tools.extend(parent.iter().cloned());
     }
     // Like the window's: subtasks don't get the video tools.
     cfg.denied_tools
@@ -672,6 +697,8 @@ struct SubtaskJob {
     guard: Option<Arc<crate::code_writes::TurnWriteGuard>>,
     slots: Arc<Semaphore>,
     background: bool,
+    /// The tools the parent turn may not use.
+    parent_denied: HashSet<String>,
 }
 
 /// What a finished subtask hands its parent.
@@ -783,6 +810,7 @@ pub async fn execute_delegate(
             session_slots(&ctx.session_id)
         },
         background,
+        parent_denied: crate::agent::iteration::current_denied_tools(),
     };
     if background {
         tokio::spawn(async move {
@@ -822,6 +850,7 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         guard,
         slots,
         background,
+        parent_denied,
     } = job;
     let id = card.card.lock_or_recover().id.clone();
     let _running = Running::register(&id, stop.clone());
@@ -877,9 +906,14 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         Some(copy) => host_folder(&copy.worktree.root, copy.wsl.as_deref()),
         None => workdir,
     };
+    let owner = SubtaskOwner {
+        session_id: &session,
+        user_id: card.bus.user(),
+        denied: Some(&parent_denied),
+    };
     let run = run_subtask_child(
         &core,
-        &session,
+        owner,
         descriptor,
         child_dir,
         &task,

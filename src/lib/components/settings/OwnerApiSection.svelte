@@ -36,6 +36,7 @@
 		type Scope,
 		type TrustedHost
 	} from '#lib/owner/service.ts';
+	import { listUsers, type User } from '#lib/owner/users.ts';
 	import { errMessage } from '#lib/utils/error.ts';
 	import WhoCanConnect from '#lib/components/settings/WhoCanConnect.svelte';
 	import OtherComputers from '#lib/components/settings/OtherComputers.svelte';
@@ -101,6 +102,9 @@
 	let adding = $state(false);
 	let newName = $state('');
 	let newScopes = $state<Scope[]>([...DEFAULT_SCOPES]);
+	/** The server's users, and who a new device is for (none: the admin adding it). */
+	let users = $state<User[]>([]);
+	let newOwner = $state<string | null>(null);
 	/** The link and token just made, until the user says they have them. */
 	let shown = $state<{ name: string; token: string; link: string | null } | null>(null);
 	let qr = $state<QrMatrix | null>(null);
@@ -136,14 +140,22 @@
 
 	async function refresh(): Promise<void> {
 		try {
-			[status, devices, found] = await Promise.all([
+			[status, devices, found, users] = await Promise.all([
 				ownerApiStatus(),
 				listOwnerClients(),
-				ownerTrustedHosts()
+				ownerTrustedHosts(),
+				// A server with users: each device is someone's.
+				sessionUserId() !== null ? listUsers() : Promise.resolve([])
 			]);
 		} catch (e) {
 			error = errMessage(e);
 		}
+	}
+
+	/** Whose a device is, on a server with users. */
+	function ownerName(device: OwnerClient): string | null {
+		if (!device.userId) return null;
+		return users.find((u) => u.id === device.userId)?.name ?? null;
 	}
 
 	async function apply(): Promise<void> {
@@ -199,10 +211,11 @@
 	async function add(): Promise<void> {
 		error = null;
 		try {
-			await show(await createOwnerClient(newName, newScopes, sessionUserId()));
+			await show(await createOwnerClient(newName, newScopes, newOwner ?? sessionUserId()));
 			adding = false;
 			newName = '';
 			newScopes = [...DEFAULT_SCOPES];
+			newOwner = null;
 			devices = await listOwnerClients();
 		} catch (e) {
 			error = errMessage(e);
@@ -356,9 +369,9 @@
 									</span>{/if}
 							</span>
 							<span class="meta">
-								{device.scopes.map((s) => SCOPE_LABELS[s].label).join(', ')} · {seen(
-									device.lastSeen
-								)}
+								{[ownerName(device), device.scopes.map((s) => SCOPE_LABELS[s].label).join(', ')]
+									.filter(Boolean)
+									.join(' · ')} · {seen(device.lastSeen)}
 							</span>
 							<button
 								class="btn btn-small"
@@ -442,6 +455,25 @@
 							bind:value={newName}
 						/>
 					</div>
+					{#if users.length > 0}
+						<div class="field">
+							<label
+								for="owner-device-user"
+								title="The device signs in as them, with what they may do."
+							>
+								Belongs to
+							</label>
+							<select
+								id="owner-device-user"
+								value={newOwner ?? sessionUserId() ?? ''}
+								onchange={(e) => (newOwner = e.currentTarget.value)}
+							>
+								{#each users as user (user.id)}
+									<option value={user.id}>{user.name}</option>
+								{/each}
+							</select>
+						</div>
+					{/if}
 					<div class="row">
 						{#each ALL_SCOPES as scope (scope)}
 							<label class="scope" title={SCOPE_LABELS[scope].title}>

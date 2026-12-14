@@ -22,5 +22,6 @@ export type Category =
 	| 'videoEditing'
 	| 'remote'
 	| 'remoteControl'
+	| 'users'
 	| 'feedback'
 	| 'licences';

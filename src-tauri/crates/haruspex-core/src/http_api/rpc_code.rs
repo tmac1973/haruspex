@@ -82,7 +82,12 @@ struct ForkArgs {
 }
 
 /// Dispatch Code Owner RPCs. Returns `None` if `cmd` is not a code command.
-pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+pub fn dispatch(
+    state: &HttpApiState,
+    role: &crate::http_api::Role,
+    cmd: &str,
+    args: Value,
+) -> Option<axum::response::Response> {
     let db = &state.core.db;
     let resp = match cmd {
         "code_session_list" => match db.list_code_sessions() {
@@ -209,6 +214,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            req.user_id = role.user_id().map(str::to_string);
             match crate::tools::native::fs::validate_remote_workdir(
                 &req.repo_root,
                 &state.core.data_dir,
@@ -221,9 +227,12 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 }
             }
             let mut denied = std::collections::HashSet::new();
-            if !crate::http_api::rpc_shell::is_remote_shell_allowed(state) {
-                // Prevent Code turns from bypassing the remote-shell gate via `run_command`.
-                denied.insert("run_command".to_string());
+            if !role.may_use_shell() || !crate::http_api::rpc_shell::is_remote_shell_allowed(state)
+            {
+                // A Code turn runs no command for someone who may not use the
+                // shell, nor when the remote shell is off: the commands run
+                // as the server's own account. Its subtasks inherit this.
+                denied.extend(crate::http_api::rpc_shell::command_tools());
             }
             match code_svc.send_turn_with_denied_tools(
                 req,

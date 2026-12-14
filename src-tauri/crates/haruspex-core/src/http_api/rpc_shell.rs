@@ -18,8 +18,15 @@ use crate::shell::ShellSendTurnRequest;
 /// `shell_resize`, `shell_kill`, `shell_list_shells`, etc.), keeping `haruspex-core`
 /// decoupled from Tauri and platform PTY crates.
 pub trait ShellPtyBridge: Send + Sync {
-    /// Dispatch a `shell_*` PTY command. Returns `Ok(None)` if `cmd` is unknown.
-    fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String>;
+    /// Dispatch a `shell_*` PTY command for `user_id` (the server user
+    /// asking, whose terminal it is; None on the desktop or a server with no
+    /// users). Returns `Ok(None)` if `cmd` is unknown.
+    fn dispatch(
+        &self,
+        cmd: &str,
+        args: Value,
+        user_id: Option<&str>,
+    ) -> Result<Option<Value>, String>;
 }
 
 /// Check `app_settings` (`remote.ownerApiAllowShell`), defaulting to `false`.
@@ -42,6 +49,32 @@ struct SessionIdArgs {
 struct SteerShellArgs {
     session_id: String,
     message: String,
+}
+
+/// The tools that run something as the server's own account, outside the
+/// Python sandbox: a command, a terminal's keys, and a package's install
+/// (its build scripts run on the host). A turn for someone who may not use
+/// the shell ([`crate::http_api::Role::may_use_shell`]) doesn't get them.
+pub(crate) const COMMAND_TOOLS: &[&str] = &[
+    "run_command",
+    "shell_input",
+    "shell_interrupt",
+    "install_package",
+];
+
+/// [`COMMAND_TOOLS`], as a turn's denied tools take them.
+pub(crate) fn command_tools() -> impl Iterator<Item = String> {
+    COMMAND_TOOLS.iter().map(|t| t.to_string())
+}
+
+/// What a chat turn for `role` may not use: the command tools, unless they
+/// may use the shell.
+pub(crate) fn denied_for(role: &crate::http_api::Role) -> std::collections::HashSet<String> {
+    if role.may_use_shell() {
+        Default::default()
+    } else {
+        command_tools().collect()
+    }
 }
 
 /// Dispatch `shell_*` Owner RPCs. Enforces `ownerApiAllowShell` server-side:
@@ -82,10 +115,11 @@ pub fn dispatch(
                 return Some(err_500(state, "Shell turn service is not configured"));
             };
             let inner = args.get("req").cloned().unwrap_or(args);
-            let req: ShellSendTurnRequest = match serde_json::from_value(inner) {
+            let mut req: ShellSendTurnRequest = match serde_json::from_value(inner) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            req.user_id = role.user_id().map(str::to_string);
             match shell_svc.send_turn(req, Some(Arc::new(state.web_interaction.clone()))) {
                 Ok(ack) => Some(ok_json(ack)),
                 Err(e) => Some(err_500(state, &e)),
@@ -113,11 +147,36 @@ pub fn dispatch(
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;
-            match pty.dispatch(cmd, args) {
+            match pty.dispatch(cmd, args, role.user_id()) {
                 Ok(Some(val)) => Some((StatusCode::OK, Json(val)).into_response()),
                 Ok(None) => None,
                 Err(e) => Some(err_500(state, &e)),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod command_tool_tests {
+    use super::*;
+    use crate::http_api::{OwnerScopes, Role};
+
+    /// Someone who may not use the shell can't run a command through a
+    /// chat or Code turn either: those run as the server's own account too.
+    #[test]
+    fn a_user_who_isnt_an_admin_gets_no_command_tools() {
+        let mut admin = OwnerScopes::ALL;
+        admin.admin = true;
+        assert!(
+            denied_for(&Role::owner_all()).is_empty(),
+            "no users: as before"
+        );
+        assert!(
+            denied_for(&Role::owner_with_scopes(admin).for_user(Some("ann".into()))).is_empty()
+        );
+        let bob = denied_for(&Role::owner_all().for_user(Some("bob".into())));
+        for tool in ["run_command", "install_package", "shell_input"] {
+            assert!(bob.contains(tool), "{tool}");
         }
     }
 }

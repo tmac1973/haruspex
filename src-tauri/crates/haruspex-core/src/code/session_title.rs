@@ -113,6 +113,7 @@ pub async fn name_session(
     descriptor: BackendDescriptor,
     session_id: String,
     from: String,
+    user_id: Option<String>,
 ) {
     if from.trim().is_empty() || has_title(&core, &session_id) {
         return;
@@ -123,6 +124,7 @@ pub async fn name_session(
         descriptor,
     );
     cfg.thinking_enabled = false;
+    cfg.user_id = user_id.clone();
     cfg.max_iterations = Some(1);
     cfg.max_response_tokens = TITLE_TOKENS;
     cfg.override_tools = Some(Vec::new());
@@ -162,6 +164,7 @@ pub async fn name_session(
         return;
     }
     core.events
+        .for_user(user_id.as_deref())
         .publish(CoreEvent::CodeSessionRenamed { session_id, title });
 }
 

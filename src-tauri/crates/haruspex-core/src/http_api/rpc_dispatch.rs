@@ -377,6 +377,8 @@ pub async fn handle_rpc(
                 None
             };
             let req = ChatSendTurnRequest {
+                user_id: role.user_id().map(str::to_string),
+                denied_tools: crate::http_api::rpc_shell::denied_for(&role),
                 conversation_id: parsed.conversation_id,
                 content: parsed.content,
                 workdir: validated_workdir,
@@ -1041,7 +1043,7 @@ pub async fn handle_rpc(
                 return resp;
             }
             if let Some(resp) =
-                crate::http_api::rpc_code::dispatch(&state, cmd.as_str(), args.clone())
+                crate::http_api::rpc_code::dispatch(&state, &role, cmd.as_str(), args.clone())
             {
                 return resp;
             }

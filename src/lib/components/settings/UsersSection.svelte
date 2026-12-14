@@ -1,0 +1,351 @@
+<script lang="ts">
+	/**
+	 * Settings → Users: a server's users, for an admin's browser. Each signs
+	 * in with a name and password; admins change settings, the devices and the
+	 * users, and get the Shell tab. Changes that take this browser's own
+	 * rights away reload the page, so it shows what's left.
+	 */
+	import { onMount } from 'svelte';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import {
+		MIN_PASSWORD_CHARS,
+		addUser,
+		listUsers,
+		removeUser,
+		setUserAdmin,
+		setUserPassword,
+		type User
+	} from '#lib/owner/users.ts';
+	import { sessionUserId } from '#lib/stores/sessionRole.svelte.ts';
+	import { errMessage } from '#lib/utils/error.ts';
+
+	let users = $state<User[]>([]);
+	let loaded = $state(false);
+	let error = $state<string | null>(null);
+	let busy = $state(false);
+
+	let adding = $state(false);
+	let newName = $state('');
+	let newPassword = $state('');
+	let newAdmin = $state(false);
+
+	/** The user whose new password is being typed. */
+	let resetting = $state<string | null>(null);
+	let resetPassword = $state('');
+	let removing = $state<User | null>(null);
+	let notice = $state<string | null>(null);
+
+	const me = $derived(sessionUserId());
+
+	onMount(() => void refresh());
+
+	async function refresh(): Promise<void> {
+		try {
+			users = await listUsers();
+			error = null;
+		} catch (e) {
+			error = errMessage(e);
+		} finally {
+			loaded = true;
+		}
+	}
+
+	/** Run a change; `reload` when it changes what this browser may do. */
+	async function act(change: () => Promise<unknown>, reload = false): Promise<boolean> {
+		busy = true;
+		error = null;
+		notice = null;
+		try {
+			await change();
+			if (reload) {
+				location.reload();
+				return true;
+			}
+			await refresh();
+			return true;
+		} catch (e) {
+			error = errMessage(e);
+			return false;
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function add(): Promise<void> {
+		// The first user makes this a server with users: this browser's
+		// device becomes theirs, which the page only sees after a reload.
+		const first = users.length === 0;
+		const name = newName.trim();
+		if (await act(() => addUser(name, newPassword, newAdmin), first)) {
+			adding = false;
+			newName = '';
+			newPassword = '';
+			newAdmin = false;
+			notice = `Added ${name}.`;
+		}
+	}
+
+	async function toggleAdmin(user: User, box: HTMLInputElement): Promise<void> {
+		const admin = box.checked;
+		if (!(await act(() => setUserAdmin(user.id, admin), user.id === me && !admin))) {
+			// The server refused (the last admin): the user didn't change, so
+			// nothing re-renders the box. Put it back.
+			box.checked = user.admin;
+		}
+	}
+
+	async function savePassword(user: User): Promise<void> {
+		const password = resetPassword;
+		if (await act(() => setUserPassword(user.id, password), user.id === me)) {
+			resetting = null;
+			resetPassword = '';
+			notice = `New password for ${user.name}. Their browsers are signed out.`;
+		}
+	}
+
+	function confirmRemove(): void {
+		const user = removing!;
+		removing = null;
+		void act(() => removeUser(user.id), user.id === me);
+	}
+</script>
+
+<section class="settings-section">
+	<h3>Users</h3>
+
+	{#if loaded && users.length === 0}
+		<p
+			class="hint"
+			title="From then on everyone signs in with a name and password, and trusted computers get nothing. The first user is an admin and gets the devices added so far, this browser's included."
+		>
+			Adding a user turns on sign-in for everyone.
+		</p>
+	{/if}
+
+	{#if users.length > 0}
+		<ul class="list">
+			{#each users as user (user.id)}
+				<li>
+					<span class="name">
+						{user.name}{#if user.id === me}
+							<span class="meta you" title="Changing yourself here applies at once.">(you)</span>
+						{/if}
+					</span>
+					<label
+						class="admin"
+						title="Admins change settings, the devices and the users, and get the Shell tab. A server keeps at least one."
+					>
+						<input
+							type="checkbox"
+							checked={user.admin}
+							disabled={busy}
+							onchange={(e) => void toggleAdmin(user, e.currentTarget)}
+						/>
+						Admin
+					</label>
+					<span class="spacer"></span>
+					<button
+						class="btn btn-small"
+						title="Give them a new password. Every browser they're signed in on is signed out."
+						disabled={busy}
+						onclick={() => {
+							resetting = resetting === user.id ? null : user.id;
+							resetPassword = '';
+						}}
+					>
+						New password…
+					</button>
+					<button
+						class="btn btn-small btn-danger"
+						title="Remove them, sign out their browsers and revoke their devices."
+						disabled={busy}
+						onclick={() => (removing = user)}
+					>
+						Remove
+					</button>
+					{#if resetting === user.id}
+						<form
+							class="made reset"
+							onsubmit={(e) => {
+								e.preventDefault();
+								void savePassword(user);
+							}}
+						>
+							<div class="field">
+								<label for="user-reset-{user.id}">New password for {user.name}</label>
+								<input
+									id="user-reset-{user.id}"
+									type="password"
+									autocomplete="new-password"
+									bind:value={resetPassword}
+								/>
+							</div>
+							<div class="row">
+								<button
+									class="btn btn-small btn-primary"
+									type="submit"
+									disabled={busy || resetPassword.length < MIN_PASSWORD_CHARS}
+									title="At least {MIN_PASSWORD_CHARS} characters."
+								>
+									Save
+								</button>
+								<button class="btn btn-small" type="button" onclick={() => (resetting = null)}>
+									Cancel
+								</button>
+							</div>
+						</form>
+					{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	{#if error}
+		<p class="error" role="alert">{error}</p>
+	{:else if notice}
+		<p class="hint" role="status">{notice}</p>
+	{/if}
+
+	{#if adding}
+		<form
+			class="made"
+			onsubmit={(e) => {
+				e.preventDefault();
+				void add();
+			}}
+		>
+			<div class="field">
+				<label for="user-new-name" title="What they sign in with. Case doesn't matter.">Name</label>
+				<input
+					id="user-new-name"
+					maxlength="64"
+					autocomplete="off"
+					autocapitalize="none"
+					spellcheck="false"
+					bind:value={newName}
+				/>
+			</div>
+			<div class="field">
+				<label for="user-new-password" title="At least {MIN_PASSWORD_CHARS} characters.">
+					Password
+				</label>
+				<input
+					id="user-new-password"
+					type="password"
+					autocomplete="new-password"
+					bind:value={newPassword}
+				/>
+			</div>
+			<label
+				class="admin"
+				title={users.length === 0
+					? 'The first user is always an admin.'
+					: 'Admins change settings, the devices and the users, and get the Shell tab.'}
+			>
+				<input
+					type="checkbox"
+					checked={newAdmin || users.length === 0}
+					disabled={users.length === 0}
+					onchange={(e) => (newAdmin = e.currentTarget.checked)}
+				/>
+				Admin
+			</label>
+			<div class="row">
+				<button
+					class="btn btn-small btn-primary"
+					type="submit"
+					disabled={busy || !newName.trim() || newPassword.length < MIN_PASSWORD_CHARS}
+				>
+					Add user
+				</button>
+				<button class="btn btn-small" type="button" onclick={() => (adding = false)}>
+					Cancel
+				</button>
+			</div>
+		</form>
+	{:else if loaded}
+		<button class="btn btn-small" disabled={busy} onclick={() => (adding = true)}>
+			Add a user…
+		</button>
+	{/if}
+</section>
+
+{#if removing}
+	<ConfirmDialog
+		open
+		title="Remove {removing.name}?"
+		message={removing.id === me
+			? 'You will be signed out here, and your devices revoked.'
+			: 'Their browsers are signed out and their devices revoked.'}
+		confirmLabel="Remove"
+		destructive
+		onconfirm={confirmRemove}
+		oncancel={() => (removing = null)}
+	/>
+{/if}
+
+<style>
+	.list {
+		list-style: none;
+		margin: 8px 0;
+		padding: 0;
+	}
+
+	.list li {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		padding: 5px 0;
+	}
+
+	.reset {
+		flex-basis: 100%;
+	}
+
+	.name {
+		font-weight: 500;
+	}
+
+	.meta {
+		color: var(--text-secondary);
+		font-size: 0.8rem;
+	}
+
+	.you {
+		margin-left: 0.35em;
+	}
+
+	.spacer {
+		flex: 1;
+	}
+
+	.admin {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 0.85rem;
+	}
+
+	.made {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px;
+		margin: 4px 0 8px;
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.row {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		flex-wrap: wrap;
+	}
+
+	.error {
+		color: var(--error, #b42318);
+		font-size: 0.85rem;
+	}
+</style>

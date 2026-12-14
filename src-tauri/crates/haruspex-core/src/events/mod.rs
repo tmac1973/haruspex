@@ -20,9 +20,15 @@ pub use types::{
 pub const DEFAULT_BUS_CAPACITY: usize = 2_048;
 
 /// Shared, cloneable event bus assigning monotonic `seq: u64` numbers.
+///
+/// A handle may carry a user ([`Self::for_user`]): everything published
+/// through it is stamped with that user's id, so work done for a user (their
+/// turn, their shell) is theirs without each call site saying so. Every
+/// handle shares one stream and one sequence.
 #[derive(Clone, Debug)]
 pub struct EventBus {
     inner: Arc<EventBusInner>,
+    user: Option<Arc<str>>,
 }
 
 #[derive(Debug)]
@@ -46,13 +52,32 @@ impl EventBus {
                 tx,
                 seq: AtomicU64::new(0),
             }),
+            user: None,
         }
+    }
+
+    /// This bus, stamping what is published through it with `user_id`
+    /// (None: the instance's own, unstamped).
+    pub fn for_user(&self, user_id: Option<&str>) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            user: user_id.map(Arc::from),
+        }
+    }
+
+    /// The user this handle stamps its events with, if any.
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
     }
 
     /// Publish an event, returning its assigned 1-based monotonic sequence number.
     pub fn publish(&self, event: CoreEvent) -> u64 {
         let seq = self.inner.seq.fetch_add(1, Ordering::AcqRel) + 1;
-        let _ = self.inner.tx.send(SequencedEvent { seq, event });
+        let _ = self.inner.tx.send(SequencedEvent {
+            seq,
+            event,
+            user_id: self.user.as_deref().map(str::to_string),
+        });
         seq
     }
 
@@ -90,6 +115,7 @@ impl EventReceiver {
                 Some(SequencedEvent {
                     seq: last_seq,
                     event: CoreEvent::ResyncRequired { last_seq },
+                    user_id: None,
                 })
             }
             Err(broadcast::error::RecvError::Closed) => None,
@@ -105,6 +131,7 @@ impl EventReceiver {
                 Some(SequencedEvent {
                     seq: last_seq,
                     event: CoreEvent::ResyncRequired { last_seq },
+                    user_id: None,
                 })
             }
             Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
@@ -143,6 +170,38 @@ mod tests {
                 section: "inference".into()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn a_users_handle_stamps_their_events_on_the_one_stream() {
+        let bus = EventBus::new(16);
+        let mut rx = bus.subscribe();
+        let bobs = bus.for_user(Some("bob"));
+        assert_eq!(bobs.user(), Some("bob"));
+        bobs.publish(CoreEvent::SettingsChanged {
+            section: "a".into(),
+        });
+        bus.publish(CoreEvent::SettingsChanged {
+            section: "b".into(),
+        });
+        bobs.for_user(None).publish(CoreEvent::SettingsChanged {
+            section: "c".into(),
+        });
+
+        let got: Vec<_> = (0..3).map(|_| rx.try_recv().unwrap()).collect();
+        assert_eq!(
+            got.iter()
+                .map(|e| (e.seq, e.user_id.as_deref()))
+                .collect::<Vec<_>>(),
+            [(1, Some("bob")), (2, None), (3, None)]
+        );
+        // On the wire it's `userId`, and absent when nobody's.
+        let wire = serde_json::to_value(&got[0]).unwrap();
+        assert_eq!(wire["userId"], "bob");
+        assert!(serde_json::to_value(&got[1])
+            .unwrap()
+            .get("userId")
+            .is_none());
     }
 
     #[tokio::test]

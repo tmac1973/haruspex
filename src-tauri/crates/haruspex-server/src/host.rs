@@ -89,13 +89,15 @@ impl Server {
     /// shell tools' PTYs, on the server's terminals. Their output goes out as
     /// core events.
     pub fn shell_pty(&self) -> haruspex_services::shell::remote_bridge::ShellPtyBridgeImpl {
+        let (events, resources) = (self.core.events.clone(), self.folders.resources.clone());
         haruspex_services::shell::remote_bridge::ShellPtyBridgeImpl::new(
             self.terminals.clone(),
-            haruspex_services::shell::core_io(
-                self.core.events.clone(),
-                self.folders.resources.clone(),
-            ),
+            haruspex_services::shell::core_io(events.clone(), resources.clone()),
         )
+        // A user's terminal's output is theirs.
+        .with_user_io(move |user| {
+            haruspex_services::shell::core_io(events.for_user(Some(user)), resources.clone())
+        })
     }
 
     pub fn sidecars(&self) -> SidecarHost {
