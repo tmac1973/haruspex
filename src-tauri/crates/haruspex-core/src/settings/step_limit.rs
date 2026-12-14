@@ -76,6 +76,18 @@ pub fn step_limit(db: &InstanceDb, setting: StepLimitSetting) -> Option<u32> {
     step_limit_from(section.as_ref(), setting)
 }
 
+/// The limit `setting` gives as `user` set it (`settings::personal`).
+pub fn step_limit_for(
+    db: &InstanceDb,
+    user: &crate::db::UserDb,
+    setting: StepLimitSetting,
+) -> Option<u32> {
+    let section = super::personal::get_section_value_for(db, user, setting.section)
+        .ok()
+        .flatten();
+    step_limit_from(section.as_ref(), setting)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

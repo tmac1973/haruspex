@@ -359,7 +359,7 @@ pub async fn speak_for(
     let title = (!args.title.is_empty()).then(|| args.title.clone());
     if engine == Engine::Kokoro {
         let voice = args.voice.clone().unwrap_or_else(|| {
-            let saved = text_setting(db, "ttsVoice");
+            let saved = voice_setting(db, user);
             if saved.is_empty() {
                 DEFAULT_VOICE.to_string()
             } else {
@@ -456,10 +456,20 @@ async fn run_one(
     Ok(answer(args, &made, &url, saved.as_deref()))
 }
 
+/// Settings → Audio → Voice, as the turn's user chose it
+/// (`settings::personal`).
+fn voice_setting(db: &InstanceDb, user: &UserDb) -> String {
+    haruspex_core::settings::personal::value_for(db, user, "ttsVoice")
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
 /// `generate_speech`.
 pub async fn run(media: &TurnMedia, args: &Value, ctx: &ToolExecContext) -> ToolOutput {
     let engine = engine_of(&media.db);
-    let default_voice = match text_setting(&media.db, "ttsVoice") {
+    let default_voice = match voice_setting(&media.db, &media.user) {
         saved if saved.is_empty() => DEFAULT_VOICE.to_string(),
         saved => saved,
     };

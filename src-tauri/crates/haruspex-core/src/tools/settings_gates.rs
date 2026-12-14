@@ -11,7 +11,7 @@
 
 use serde_json::Value;
 
-use crate::db::InstanceDb;
+use crate::db::{InstanceDb, UserDb};
 use crate::settings::{get_section_value, section_for_app_key};
 
 /// One switch: the setting, what it is when never saved, and the tool
@@ -45,6 +45,14 @@ const SWITCHES: &[Switch] = &[
         families: &["video"],
     },
 ];
+
+/// `key` as `user` sees it (`settings::personal`), or the instance's.
+fn setting_for(db: &InstanceDb, user: Option<&UserDb>, key: &str) -> Option<Value> {
+    match user {
+        Some(user) => crate::settings::personal::value_for(db, user, key),
+        None => setting(db, key),
+    }
+}
 
 fn setting(db: &InstanceDb, key: &str) -> Option<Value> {
     get_section_value(db, section_for_app_key(key))
@@ -93,10 +101,11 @@ pub const CODE_HELPER_TOOLS: &[(&str, &str)] = &[("check_3d", "3d"), ("delegate_
 /// Settings says (`sessionHelpers`).
 pub fn code_helpers_switched_off(
     db: &InstanceDb,
+    user: Option<&UserDb>,
     session: Option<&[String]>,
     named: impl Fn(&str) -> bool,
 ) -> Vec<&'static str> {
-    let helpers = setting(db, "codeHelpers");
+    let helpers = setting_for(db, user, "codeHelpers");
     CODE_HELPER_TOOLS
         .iter()
         .filter(|(tool, helper)| {
@@ -137,11 +146,11 @@ pub fn session_helpers(user: &crate::db::UserDb, session_id: &str) -> Option<Vec
 }
 
 /// The tool families switched off in Settings right now.
-pub fn families_switched_off(db: &InstanceDb) -> Vec<&'static str> {
+pub fn families_switched_off(db: &InstanceDb, user: Option<&UserDb>) -> Vec<&'static str> {
     let mut off: Vec<&'static str> = SWITCHES
         .iter()
         .filter(|switch| {
-            !setting(db, switch.setting)
+            !setting_for(db, user, switch.setting)
                 .and_then(|v| v.as_bool())
                 .unwrap_or(switch.default_on)
         })
@@ -185,24 +194,24 @@ mod tests {
         let job_naming_it = |name: &str| name == "check_3d";
         // Off until switched on.
         assert_eq!(
-            code_helpers_switched_off(&db, None, code_turn),
+            code_helpers_switched_off(&db, None, None, code_turn),
             ["check_3d", "delegate_3d"]
         );
         assert_eq!(
-            code_helpers_switched_off(&db, None, job_naming_it),
+            code_helpers_switched_off(&db, None, None, job_naming_it),
             ["delegate_3d"]
         );
         save(&db, "codeHelpers", json!({ "3d": false }));
         assert_eq!(
-            code_helpers_switched_off(&db, None, code_turn),
+            code_helpers_switched_off(&db, None, None, code_turn),
             ["check_3d", "delegate_3d"]
         );
         assert_eq!(
-            code_helpers_switched_off(&db, None, job_naming_it),
+            code_helpers_switched_off(&db, None, None, job_naming_it),
             ["delegate_3d"]
         );
         save(&db, "codeHelpers", json!({ "3d": true }));
-        assert!(code_helpers_switched_off(&db, None, code_turn).is_empty());
+        assert!(code_helpers_switched_off(&db, None, None, code_turn).is_empty());
     }
 
     #[test]
@@ -211,11 +220,11 @@ mod tests {
         let code_turn = |_: &str| false;
         let chose = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         // Off in Settings, on in the session.
-        assert!(code_helpers_switched_off(&db, Some(&chose(&["3d"])), code_turn).is_empty());
+        assert!(code_helpers_switched_off(&db, None, Some(&chose(&["3d"])), code_turn).is_empty());
         // On in Settings, left out by the session.
         save(&db, "codeHelpers", json!({ "3d": true }));
         assert_eq!(
-            code_helpers_switched_off(&db, Some(&chose(&[])), code_turn),
+            code_helpers_switched_off(&db, None, Some(&chose(&[])), code_turn),
             ["check_3d", "delegate_3d"]
         );
     }
@@ -256,7 +265,7 @@ mod tests {
     #[test]
     fn nothing_saved_means_the_defaults() {
         let (_dir, db) = db();
-        let mut off = families_switched_off(&db);
+        let mut off = families_switched_off(&db, None);
         off.sort_unstable();
         // Python and notebooks are on until switched off; the rest are off
         // until switched on, and there is no camera.
@@ -305,7 +314,7 @@ mod tests {
         save(&db, "videoEditingEnabled", json!(true));
         save(&db, "notebooksTab", json!(false));
         save(&db, "cameras", json!([{ "id": "front-door" }]));
-        let mut off = families_switched_off(&db);
+        let mut off = families_switched_off(&db, None);
         off.sort_unstable();
         assert_eq!(off, ["notebooks", "python"]);
     }

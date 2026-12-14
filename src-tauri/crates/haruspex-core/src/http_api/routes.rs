@@ -606,7 +606,12 @@ async fn get_settings(
         )
             .into_response();
     }
-    match crate::settings::load_all_frontend(&state.core.db) {
+    // With the caller's own personal settings laid over the instance's.
+    let user = match crate::http_api::rpc_util::user_db_for(&state, &role) {
+        Ok(db) => db,
+        Err(resp) => return *resp,
+    };
+    match crate::settings::personal::load_all_frontend_for(&state.core.db, &user) {
         Ok(snap) => {
             let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
             crate::settings::redact_for_remote(&mut val, &state.core.redactor);

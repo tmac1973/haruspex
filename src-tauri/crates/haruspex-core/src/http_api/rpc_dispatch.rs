@@ -224,6 +224,22 @@ fn require_owner_settings(role: &Role) -> Result<(), axum::response::Response> {
     }
 }
 
+/// The answer for a settings write that was refused.
+fn settings_error(
+    state: &HttpApiState,
+    e: crate::settings::RemoteSettingsError,
+) -> axum::response::Response {
+    match e {
+        crate::settings::RemoteSettingsError::Forbidden(msg) => forbidden_msg(msg),
+        crate::settings::RemoteSettingsError::BadRequest(msg) => {
+            redacted_error(&state.core, StatusCode::BAD_REQUEST, &msg).into_response()
+        }
+        crate::settings::RemoteSettingsError::Internal(msg) => {
+            redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &msg).into_response()
+        }
+    }
+}
+
 #[allow(clippy::result_large_err)]
 fn require_admin(role: &Role) -> Result<(), axum::response::Response> {
     if role.is_admin() {
@@ -792,7 +808,8 @@ pub async fn handle_rpc(
             if let Err(resp) = require_owner_read(&role) {
                 return resp;
             }
-            match crate::settings::load_all_frontend(&state.core.db) {
+            let user = user_db!(state, role);
+            match crate::settings::personal::load_all_frontend_for(&state.core.db, &user) {
                 Ok(snap) => {
                     let mut val = serde_json::to_value(&snap).unwrap_or_else(|_| json!({}));
                     crate::settings::redact_for_remote(&mut val, &state.core.redactor);
@@ -850,6 +867,22 @@ pub async fn handle_rpc(
             (StatusCode::OK, Json(json!(spend))).into_response()
         }
         "settings_reset_defaults" => {
+            // A user with their own file resets their own personal
+            // settings; the instance's take Settings. A guest has neither.
+            if !role.is_owner() {
+                return forbidden();
+            }
+            let user = user_db!(state, role);
+            let own = !user.same_file_as(&state.core.db);
+            if own {
+                if let Err(e) = crate::settings::personal::reset_personal(&user) {
+                    return redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &e)
+                        .into_response();
+                }
+                if !role.can_write_settings() {
+                    return (StatusCode::OK, Json(json!(null))).into_response();
+                }
+            }
             if let Err(resp) = require_owner_settings(&role) {
                 return resp;
             }
@@ -920,7 +953,12 @@ pub async fn handle_rpc(
             if !parsed.section.is_frontend() {
                 return forbidden();
             }
-            match crate::settings::get_section_value(&state.core.db, parsed.section) {
+            let user = user_db!(state, role);
+            match crate::settings::personal::get_section_value_for(
+                &state.core.db,
+                &user,
+                parsed.section,
+            ) {
                 Ok(mut val) => {
                     if let Some(ref mut inner) = val {
                         crate::settings::redact_for_remote(inner, &state.core.redactor);
@@ -936,16 +974,48 @@ pub async fn handle_rpc(
             }
         }
         "settings_update_section" => {
-            if let Err(resp) = require_owner_settings(&role) {
-                return resp;
-            }
             let parsed: SettingsUpdateArgs = match serde_json::from_value(args) {
                 Ok(v) => v,
                 Err(e) => return bad_args(e),
             };
+            let scope = crate::http_api::rpc_util::user_scope!(state, role);
+            // On a server where each user has their own file, their personal
+            // settings go there: anyone signed in may change their own.
+            let own = !scope.db.same_file_as(&state.core.db);
+            if own && !role.can_write_settings() {
+                if !role.is_owner() {
+                    return forbidden();
+                }
+                return match crate::settings::personal::put_personal_keys(
+                    &state.core.db,
+                    &scope.db,
+                    parsed.section,
+                    &parsed.value,
+                ) {
+                    Ok(()) => {
+                        scope
+                            .events
+                            .publish(crate::events::CoreEvent::SettingsChanged {
+                                section: parsed.section.as_str().to_string(),
+                            });
+                        (StatusCode::OK, Json(json!(null))).into_response()
+                    }
+                    Err(e) => settings_error(&state, e),
+                };
+            }
+            if let Err(resp) = require_owner_settings(&role) {
+                return resp;
+            }
             // An administrator's browser stands in for the window, so the
             // settings that stay on the computer are its to change too.
-            let saved = if role.is_admin() {
+            let saved = if role.is_admin() && own {
+                crate::settings::personal::put_section_value_split(
+                    &state.core.db,
+                    &scope.db,
+                    parsed.section,
+                    &parsed.value,
+                )
+            } else if role.is_admin() {
                 crate::settings::put_section_value_admin(
                     &state.core.db,
                     parsed.section,
@@ -973,14 +1043,7 @@ pub async fn handle_rpc(
                         });
                     (StatusCode::OK, Json(json!(null))).into_response()
                 }
-                Err(crate::settings::RemoteSettingsError::Forbidden(msg)) => forbidden_msg(msg),
-                Err(crate::settings::RemoteSettingsError::BadRequest(msg)) => {
-                    redacted_error(&state.core, StatusCode::BAD_REQUEST, &msg).into_response()
-                }
-                Err(crate::settings::RemoteSettingsError::Internal(msg)) => {
-                    redacted_error(&state.core, StatusCode::INTERNAL_SERVER_ERROR, &msg)
-                        .into_response()
-                }
+                Err(e) => settings_error(&state, e),
             }
         }
         // A browser has no folder dialog: its picker walks the host's folders

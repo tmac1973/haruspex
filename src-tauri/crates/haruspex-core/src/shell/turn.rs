@@ -209,11 +209,12 @@ impl ShellTurnService {
             os_name: req.os_name.clone(),
         });
         let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
-        let user_skills = self.core.scopes.get(req.user_id.as_deref())?.paths.skills();
+        let scope = self.core.scopes.get(req.user_id.as_deref())?;
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
-            Some(&user_skills),
+            Some(&scope.paths.skills()),
             cwd_path.as_deref(),
             Some(&self.core.db),
+            Some(&scope.db),
         );
         if let Some(skills_sec) =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries)

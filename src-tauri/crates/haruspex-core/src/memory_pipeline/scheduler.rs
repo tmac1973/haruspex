@@ -67,6 +67,15 @@ impl MemoryExtractionScheduler {
     }
 
     /// Change the quiet delay (tests).
+    /// Whether memory works for `user_id` now: their Settings → Memory, and
+    /// an embedder with its model on disk.
+    fn memory_on_for(&self, user_id: Option<&str>) -> bool {
+        let core = &self.inner.core;
+        core.scopes
+            .get(user_id)
+            .is_ok_and(|scope| core.active_memory_embedder_for(&scope.db).is_some())
+    }
+
     pub fn set_quiet_delay(&self, delay: Duration) {
         *self.inner.quiet.lock_or_recover() = delay;
     }
@@ -75,7 +84,7 @@ impl MemoryExtractionScheduler {
     /// timer.
     pub fn note_turn_finished(&self, user_id: Option<&str>, conversation_id: &str) {
         let key: ConvKey = (user_id.map(str::to_string), conversation_id.to_string());
-        if self.inner.core.active_memory_embedder().is_none() {
+        if !self.memory_on_for(user_id) {
             return;
         }
         let delay = *self.inner.quiet.lock_or_recover();
@@ -113,7 +122,7 @@ impl MemoryExtractionScheduler {
     /// The user left their `conversation_id`: distil it now rather than
     /// after the quiet delay.
     pub fn extract_now(&self, user_id: Option<&str>, conversation_id: &str) {
-        if self.inner.core.active_memory_embedder().is_none() {
+        if !self.memory_on_for(user_id) {
             return;
         }
         let key: ConvKey = (user_id.map(str::to_string), conversation_id.to_string());
@@ -161,11 +170,9 @@ impl MemoryExtractionScheduler {
         loop {
             let (next, cancel) = {
                 let mut state = self.inner.state.lock_or_recover();
-                // Re-checked every time: memory can be switched off midway
-                // through a backlog, and the rest of it must not run.
-                if self.inner.core.active_memory_embedder().is_none() {
-                    state.queued.clear();
-                }
+                // Memory can be switched off midway through a backlog: each
+                // conversation's extraction checks its user's switch again
+                // and stores nothing once it is off.
                 let Some(next) = state.queued.pop_front() else {
                     state.running = false;
                     state.current = None;

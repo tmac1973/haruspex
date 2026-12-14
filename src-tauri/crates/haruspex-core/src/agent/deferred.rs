@@ -51,11 +51,12 @@ pub fn turn_defers_tools(
 /// listed.
 pub fn held_back_families(
     db: &crate::db::InstanceDb,
+    user: Option<&crate::db::UserDb>,
     registry: &ToolRegistry,
     tier: crate::inference::ModelCapabilityTier,
     defer: Option<bool>,
 ) -> Vec<String> {
-    let off = crate::tools::settings_gates::families_switched_off(db);
+    let off = crate::tools::settings_gates::families_switched_off(db, user);
     let policy = crate::tools::ToolPolicy {
         tier,
         defer,
@@ -338,7 +339,13 @@ mod defer_rule_tests {
         let db = crate::db::InstanceDb::open(&tmp.path().join("t.db")).unwrap();
         let mut registry = ToolRegistry::new();
         crate::tools::registry::register_default_external_schemas(&mut registry);
-        let families = held_back_families(&db, &registry, ModelCapabilityTier::Medium, Some(true));
+        let families = held_back_families(
+            &db,
+            None,
+            &registry,
+            ModelCapabilityTier::Medium,
+            Some(true),
+        );
         assert!(
             families.contains(&"documents (fs_write_slides, fs_write_spreadsheet)".to_string()),
             "{families:?}"

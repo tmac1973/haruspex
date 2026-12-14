@@ -5,6 +5,7 @@
 	 * until it chooses its own in the header's Extras menu. A helper with its
 	 * own settings shows their editor under the switch while it is on.
 	 */
+	import InstanceOnly from '#lib/components/settings/InstanceOnly.svelte';
 	import { helpers, type HelperDef } from '#lib/helpers/registry.ts';
 	import '#lib/helpers/index.ts';
 	import { getSettings, setCodeHelper } from '#lib/stores/settings.ts';
@@ -36,9 +37,11 @@
 		</label>
 		{#if h.settings && checked(h)}
 			<div class="helper-settings">
-				{#await h.settings.component() then { default: Editor }}
-					<Editor helperId={h.id} />
-				{/await}
+				<InstanceOnly>
+					{#await h.settings.component() then { default: Editor }}
+						<Editor helperId={h.id} />
+					{/await}
+				</InstanceOnly>
 			</div>
 		{/if}
 	{:else}

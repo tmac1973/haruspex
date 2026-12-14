@@ -539,6 +539,14 @@ impl UserDb {
     pub fn same_file_as(&self, other: &InstanceDb) -> bool {
         Arc::ptr_eq(&self.conn, &other.conn)
     }
+
+    /// This file's `app_settings`, where a server user keeps their personal
+    /// settings (`settings::personal`). On the desktop it is the instance's.
+    pub(crate) fn settings_file(&self) -> InstanceDb {
+        InstanceDb {
+            conn: self.conn.clone(),
+        }
+    }
 }
 
 /// The instance's own file: its settings, users, search statistics, camera

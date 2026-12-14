@@ -17,8 +17,8 @@ use crate::code::turn_writes::{CodeFileChange, TurnWriteGuard, TurnWriteGuardOpt
 use crate::core::HaruspexCore;
 use crate::inference::BackendDescriptor;
 use crate::prompts::{build_code_system_prompt, CodePromptContext};
-use crate::settings::step_limit::{clamp_step_limit, step_limit, CODE_STEP_LIMIT};
-use crate::settings::{get_section_value, SettingsSection};
+use crate::settings::get_section_value;
+use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CODE_STEP_LIMIT};
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{code_session_servers, turn_mcp_tools, McpTurnScope};
 use crate::tools::{
@@ -526,9 +526,12 @@ impl CodeTurnService {
         };
         // The repository's own instructions reach the turn only once the user
         // has said yes to them.
-        let agents_md =
-            crate::tools::native::skills::trusted_project_root(Some(&self.core.db), &repo_path)
-                .and_then(|_| load_agents_md(&repo_path));
+        let agents_md = crate::tools::native::skills::trusted_project_root(
+            Some(&self.core.db),
+            Some(&scope.db),
+            &repo_path,
+        )
+        .and_then(|_| load_agents_md(&repo_path));
         let mut system_prompt = build_code_system_prompt(&CodePromptContext {
             tier: descriptor.capability_tier,
             repo_root: req.repo_root.clone(),
@@ -547,6 +550,7 @@ impl CodeTurnService {
             Some(&scope.paths.skills()),
             Some(&repo_path),
             Some(&self.core.db),
+            Some(&scope.db),
         );
         if let Some(skills_sec) =
             crate::tools::native::skills::render_skills_prompt_section(&skills_entries)
@@ -559,15 +563,13 @@ impl CodeTurnService {
             .clone()
             .filter(|s| !s.trim().is_empty())
             .or_else(|| {
-                get_section_value(&self.core.db, SettingsSection::Code)
-                    .ok()
-                    .flatten()
-                    .and_then(|v| {
-                        v.get("codeCustomSystemPrompt")
-                            .and_then(|s| s.as_str())
-                            .map(String::from)
-                    })
-                    .filter(|s| !s.trim().is_empty())
+                crate::settings::personal::value_for(
+                    &self.core.db,
+                    &scope.db,
+                    "codeCustomSystemPrompt",
+                )
+                .and_then(|v| v.as_str().map(String::from))
+                .filter(|s| !s.trim().is_empty())
             });
         if let Some(extra) = extra_instructions {
             system_prompt.push_str("\n\n");
@@ -617,6 +619,7 @@ impl CodeTurnService {
         if defer_tools {
             let mut families = crate::agent::deferred::held_back_families(
                 &self.core.db,
+                Some(&scope.db),
                 &self.core.tools,
                 descriptor.capability_tier,
                 Some(true),
@@ -647,7 +650,7 @@ impl CodeTurnService {
         // is off (the default), as the window's own turns do.
         cfg.max_iterations = match req.max_iterations {
             Some(max_it) => Some(clamp_step_limit(max_it)),
-            None => step_limit(&self.core.db, CODE_STEP_LIMIT),
+            None => step_limit_for(&self.core.db, &scope.db, CODE_STEP_LIMIT),
         };
         cfg.denied_tools = denied_tools;
         cfg.mcp_allowlist = Some(mcp_tools);

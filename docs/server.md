@@ -176,8 +176,9 @@ Once a server has a user, nobody gets in without being someone:
   default). `--pair` is refused.
 - Trusted computers ("These computers", "My whole network") get nothing:
   a computer is no one in particular.
-- Only admins change settings and run anything as the server's own
-  account. Everyone else sees Settings read-only and has no Shell tab, and
+- Only admins change the server's settings and run anything as the
+  server's own account. Everyone else changes only their own settings (see
+  below), sees the rest read-only and has no Shell tab, and
   their chat and Code turns, subtasks included, are denied `run_command`,
   `install_package` and the terminal tools. A subtask is never offered a
   tool its parent turn was denied.
@@ -192,7 +193,7 @@ or an approval can answer it.
 Each user has their own chats, Code sessions, notebooks, jobs and their
 runs, memories, saved prompts, pictures, sounds, voices and skills, in
 `users/<id>/` in the data folder: a `haruspex.db` of their own beside those
-folders. What the server keeps once is shared: settings, models, MCP
+folders. What the server keeps once is shared: its settings, models, MCP
 servers, email and calendar accounts, cameras and search statistics, in the
 data folder's `haruspex.db`. The first time the server starts with users, it
 moves everything from before to the first admin, along with the devices
@@ -202,6 +203,18 @@ their folder for you to keep or delete. A backup takes every user's folder.
 Pictures, sounds, notebook files, voices and files on their way to or from a
 browser are served only from the asking user's own data, so knowing a link
 isn't enough to fetch someone else's.
+
+Each user also has settings of their own, kept in their own `haruspex.db`
+(`settings::personal`): the look, reply format, the Home and Notebooks tabs,
+their system prompts and step limits for Chat, Code and notebooks, thinking
+and effort, memory's switches, the voice, Code helpers and skills they
+switched off or trusted. A key a user never set reads the server's value,
+and an admin's change to the look, the tabs, step limits, thinking, memory,
+the voice or helpers is also the server's, so it is everyone else's default
+too. An admin's prompts, folders, notebooks and skills stay their own. The
+folders skills are read from (Settings → Skills → Other skill folders) are
+the server's: only an admin changes them. **Reset to defaults** forgets a
+user's own settings; an admin's also resets the server's.
 
 Data apart isn't a sandbox. A Code turn can still read and edit any folder
 the server can, and a job type that runs commands (autonomous coding) runs

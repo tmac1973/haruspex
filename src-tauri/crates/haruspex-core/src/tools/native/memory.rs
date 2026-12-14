@@ -17,7 +17,6 @@ use crate::memory_embedder::{
     embed_one, embedder_in, memory_enabled_setting, MemoryEmbedderSlot, DEDUPE_THRESHOLD,
     MEMORY_CATEGORIES,
 };
-use crate::settings::{get_section_value, SettingsSection};
 use crate::time_util::now_ms;
 use crate::tools::delegates::{ApprovalDecision, ApprovalRequest, ToolOutput};
 use crate::tools::registry::{NativeTool, ToolDefinition, ToolExecContext, ToolMeta};
@@ -99,14 +98,12 @@ one self-contained sentence about the user."
             .unwrap_or("fact");
 
         let embedder = embedder_in(&self.embedder).filter(|e| e.available());
-        let Some(embedder) = embedder.filter(|_| memory_enabled_setting(db)) else {
+        let Some(embedder) = embedder.filter(|_| memory_enabled_setting(db, user)) else {
             return ToolOutput::err(format!("Error: {MEMORY_OFF}"));
         };
 
-        let confirm_writes = get_section_value(db, SettingsSection::Integrations)
-            .ok()
-            .flatten()
-            .and_then(|v| v.get("memoryConfirmWrites").and_then(|b| b.as_bool()))
+        let confirm_writes = crate::settings::personal::value_for(db, user, "memoryConfirmWrites")
+            .and_then(|b| b.as_bool())
             .unwrap_or(true);
         if confirm_writes {
             let decision = ctx

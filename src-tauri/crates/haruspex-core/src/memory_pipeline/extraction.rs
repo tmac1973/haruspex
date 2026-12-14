@@ -359,7 +359,7 @@ pub async fn extract_memories(
         }
     };
     let user = &scope.db;
-    let Some(embedder) = core.active_memory_embedder() else {
+    let Some(embedder) = core.active_memory_embedder_for(user) else {
         return ExtractionResult::skipped(ExtractionSkip::Inactive);
     };
     let cursor = match user.get_memory_cursor(conversation_id) {
@@ -404,7 +404,7 @@ pub async fn extract_memories(
     };
     // Memory may have been switched off while the model ran: nothing from
     // this conversation is stored after that.
-    if cancel.is_cancelled() || core.active_memory_embedder().is_none() {
+    if cancel.is_cancelled() || core.active_memory_embedder_for(user).is_none() {
         return ExtractionResult::skipped(ExtractionSkip::Cancelled);
     }
     let candidates: Vec<SubmittedMemory> = parse_submitted_memories(args.as_ref())

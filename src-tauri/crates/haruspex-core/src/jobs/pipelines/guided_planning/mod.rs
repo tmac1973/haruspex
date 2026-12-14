@@ -255,6 +255,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
             &ctx.scope.paths.skills(),
             &workdir,
             &ctx.core.db,
+            &ctx.scope.db,
             name,
         )?),
         None => None,

@@ -254,7 +254,10 @@ pub fn save_run_results(
     let Some(kind) = kind_of(&job.job_type) else {
         return Ok(None);
     };
-    if !ui_flag(db, "notebooksTab", true) || ui_flag(db, "leanMode", false) {
+    let notebooks_tab = crate::settings::personal::value_for(db, user, "notebooksTab")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    if !notebooks_tab || ui_flag(db, "leanMode", false) {
         return Ok(None);
     }
     let config: Value = job

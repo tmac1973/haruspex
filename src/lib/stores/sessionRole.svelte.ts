@@ -74,6 +74,14 @@ export function canChangeSettings(): boolean {
 	return roleState.status === 'owner' && roleState.settings;
 }
 
+/**
+ * A server user who may change only their own settings (Settings → General,
+ * their prompts and step limits, skills, memory), not the server's.
+ */
+export function personalSettingsOnly(): boolean {
+	return roleState.status === 'owner' && !roleState.settings && roleState.userId !== null;
+}
+
 /** The paired device this browser signed in as, if any. */
 export function sessionDeviceId(): string | null {
 	return roleState.status === 'owner' ? roleState.deviceId : null;

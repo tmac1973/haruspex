@@ -28,8 +28,8 @@ use crate::memory_pipeline::{recall_for_turn, render_memory_section, MemoryExtra
 use crate::prompts::{
     build_chat_system_prompt, build_limited_chat_system_prompt, ChatPromptContext,
 };
-use crate::settings::step_limit::{clamp_step_limit, step_limit as step_limit_of, CHAT_STEP_LIMIT};
-use crate::settings::{get_section_value, SettingsSection};
+use crate::settings::step_limit::{clamp_step_limit, step_limit_for, CHAT_STEP_LIMIT};
+use crate::settings::SettingsSection;
 use crate::sync_util::LockExt;
 use crate::tools::mcp::access::{turn_mcp_tools, McpTurnScope};
 use crate::tools::{
@@ -50,16 +50,10 @@ example \"pricing tiers and free plan limits\", \"criticisms or downsides\", \
 or \"verbatim claims about deployment latency\". Each call processes one URL; \
 put the calls for several sources in one response.";
 
-/// Settings → Chat → Custom instructions, when there are some.
-fn custom_system_prompt(db: &crate::db::InstanceDb) -> Option<String> {
-    get_section_value(db, SettingsSection::Inference)
-        .ok()
-        .flatten()
-        .and_then(|v| {
-            v.get("customSystemPrompt")
-                .and_then(|s| s.as_str())
-                .map(String::from)
-        })
+/// Settings → Chat → Custom instructions, `user`'s own, when there are some.
+fn custom_system_prompt(db: &crate::db::InstanceDb, user: &crate::db::UserDb) -> Option<String> {
+    crate::settings::personal::value_for(db, user, "customSystemPrompt")
+        .and_then(|v| v.as_str().map(String::from))
         .filter(|s| !s.trim().is_empty())
 }
 
@@ -414,7 +408,7 @@ impl ChatTurnService {
             .map(|c| c.memory_enabled)
             .unwrap_or(false);
         let mem_embedder = (tool_allowlist.is_none() && conv_mem_enabled)
-            .then(|| self.core.active_memory_embedder())
+            .then(|| self.core.active_memory_embedder_for(&scope.db))
             .flatten();
         let mem_enabled = mem_embedder.is_some();
 
@@ -422,7 +416,7 @@ impl ChatTurnService {
             .custom_instructions
             .clone()
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| custom_system_prompt(&self.core.db));
+            .or_else(|| custom_system_prompt(&self.core.db, &scope.db));
 
         let workdir_path = req.workdir.as_deref().map(PathBuf::from);
         // A turn that cannot load a skill is not told which ones there are:
@@ -436,6 +430,7 @@ impl ChatTurnService {
                     Some(&scope.paths.skills()),
                     workdir_path.as_deref(),
                     Some(&self.core.db),
+                    Some(&scope.db),
                 )
             })
             .and_then(|entries| {
@@ -457,6 +452,7 @@ impl ChatTurnService {
         });
         let mut deferred_families = crate::agent::deferred::held_back_families(
             &self.core.db,
+            Some(&scope.db),
             &self.core.tools,
             descriptor.capability_tier,
             Some(defer_tools),
@@ -528,7 +524,7 @@ impl ChatTurnService {
         cfg.max_iterations = match (step_limit, req.max_iterations) {
             (Some(limit), _) => limit.map(clamp_step_limit),
             (None, Some(max_it)) => Some(clamp_step_limit(max_it)),
-            (None, None) => step_limit_of(&self.core.db, CHAT_STEP_LIMIT).map(|n| {
+            (None, None) => step_limit_for(&self.core.db, &scope.db, CHAT_STEP_LIMIT).map(|n| {
                 if deep_research {
                     n.max(DEEP_RESEARCH_MIN_STEPS)
                 } else {
@@ -641,9 +637,13 @@ impl ChatTurnService {
         let user = &scope.db;
         let conversation_id = user.conversation_for_notebook(notebook_id)?;
         let detail = user.notebook_get(notebook_id)?;
-        let ui = get_section_value(&self.core.db, SettingsSection::Ui)
-            .ok()
-            .flatten();
+        let ui = crate::settings::personal::get_section_value_for(
+            &self.core.db,
+            user,
+            SettingsSection::Ui,
+        )
+        .ok()
+        .flatten();
         let settings = notebook_chat_settings(ui.as_ref(), notebook_id);
         let (workdir, folder) = match settings.picked_folder.clone() {
             Some(dir) => (Some(dir), NotebookFolder::Picked),
@@ -656,7 +656,7 @@ impl ChatTurnService {
             }
         };
         let instructions = std::iter::once(notebook_context(&detail, folder))
-            .chain(custom_system_prompt(&self.core.db))
+            .chain(custom_system_prompt(&self.core.db, &scope.db))
             .collect::<Vec<_>>()
             .join("\n\n");
         let req = ChatSendTurnRequest {

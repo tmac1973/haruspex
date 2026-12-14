@@ -1,6 +1,6 @@
 ---
 title: Users on a server
-description: Give the people who share a haruspex-server their own sign-in, choose who administers it, and what that does and doesn't keep apart yet.
+description: Give the people who share a haruspex-server their own sign-in and settings, choose who administers it, and what that does and doesn't keep apart yet.
 ---
 
 # Users on a server
@@ -36,9 +36,15 @@ In Settings → Remote control each device belongs to a user and shows their nam
 
 ## What people who aren't admins get
 
-Chat, Code, Notebooks, Jobs and Home, as anyone does. They see Settings but can't change it. Anything that would run as the server's own account is for admins: they have no Shell tab, and their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
+Chat, Code, Notebooks, Jobs and Home, each with their own chats, sessions, notebooks, jobs and memories. Anything that would run as the server's own account is for admins: they have no Shell tab, and their chat and Code turns, subtasks included, can't run commands or install Python packages. The agent reads and edits files and runs Python in its sandbox instead.
+
+## Your own settings
+
+Everyone has some settings of their own, in Settings → General (theme, highlight color, reply format, the Home and Notebooks tabs), Settings → Chat and Settings → Code (the additional system prompt, max steps, Code helpers), Settings → Memory and Settings → Notebooks. Controls that apply to the whole server are greyed out for people who aren't admins.
+
+Until you change one, it follows the server's. When an admin changes the look, the tabs, step limits, thinking, memory or the voice, that becomes the default for everyone who hasn't chosen their own. An admin's system prompts stay theirs.
 
 ## What it doesn't do yet
 
-- Keep people's things apart. Everyone still sees every chat, notebook, Code session and job, and a Code turn can read and edit any folder the server can reach. Anyone can run a job, and a job that runs commands runs them as the server. Give accounts only to people you would share one login with.
-- Give each person their own settings, API keys, MCP servers or shell.
+- Keep people's files apart. A Code turn can read and edit any folder the server can reach, and a job that runs commands runs them as the server. Give accounts only to people you would share one login with.
+- Give each person their own API keys, MCP servers, email and calendar accounts, or shell.
