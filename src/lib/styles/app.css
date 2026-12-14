@@ -197,6 +197,10 @@ a {
 .settings-section:last-child {
 	margin-bottom: 0;
 }
+/* A card last inside an `InstanceOnly` fieldset still has cards after it. */
+.instance-only:not(:last-child) > .settings-section:last-child {
+	margin-bottom: 14px;
+}
 .settings-section h2 {
 	display: flex;
 	align-items: center;
