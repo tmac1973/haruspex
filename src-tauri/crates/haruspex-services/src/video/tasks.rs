@@ -444,7 +444,7 @@ mod tests {
             let sink = seen.clone();
             let tasks = BackgroundTasks::new(
                 None,
-                Arc::new(move |t| sink.lock().unwrap().push(t.clone())),
+                Arc::new(move |_, t| sink.lock().unwrap().push(t.clone())),
                 Arc::new(|_| {}),
             );
             let video = VideoTasks::new(None);
@@ -641,7 +641,7 @@ mod tests {
 
     /// Render the episode's project and wait for it.
     async fn render_now(wd: &str, settings: &VideoSettings) -> RenderResult {
-        let tasks = BackgroundTasks::new(None, Arc::new(|_| {}), Arc::new(|_| {}));
+        let tasks = BackgroundTasks::new(None, Arc::new(|_, _| {}), Arc::new(|_| {}));
         let req = RenderRequest {
             working_dir: wd.to_string(),
             episode: "ep1".into(),

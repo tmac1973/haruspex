@@ -267,14 +267,14 @@ impl HostToolBridge for HostTools {
             "command_stop" => Some(bg_commands::command_stop(&self.code_bg, &args, ctx).await),
             "task_status" => {
                 if let Some(id) = args.get("id").and_then(Value::as_str) {
-                    Some(match self.tasks.get(id) {
+                    Some(match self.tasks.for_user(ctx.user_id()).get(id) {
                         Some(t) => ToolOutput::ok(
                             serde_json::to_string_pretty(&t).unwrap_or_else(|_| "{}".into()),
                         ),
                         None => ToolOutput::err(format!("Task '{id}' not found.")),
                     })
                 } else {
-                    let list = self.tasks.list(None);
+                    let list = self.tasks.for_user(ctx.user_id()).list(None);
                     Some(ToolOutput::ok(
                         serde_json::to_string_pretty(&list).unwrap_or_else(|_| "[]".into()),
                     ))
@@ -284,7 +284,7 @@ impl HostToolBridge for HostTools {
                 let Some(id) = args.get("id").and_then(Value::as_str) else {
                     return Some(ToolOutput::err("Error: missing required argument 'id'"));
                 };
-                let ok = self.tasks.cancel(id);
+                let ok = self.tasks.for_user(ctx.user_id()).cancel(id);
                 Some(ToolOutput::ok(
                     json!({ "id": id, "cancelled": ok }).to_string(),
                 ))

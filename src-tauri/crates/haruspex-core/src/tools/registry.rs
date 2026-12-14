@@ -85,6 +85,13 @@ pub struct ToolExecContext {
     pub descriptor: Option<crate::inference::BackendDescriptor>,
 }
 
+impl ToolExecContext {
+    /// The server user whose turn this is, if any: the one its events carry.
+    pub fn user_id(&self) -> Option<&str> {
+        self.bus.user()
+    }
+}
+
 /// Metadata controlling how a tool is exposed across capability tiers and modes.
 #[derive(Clone, Debug)]
 pub struct ToolMeta {

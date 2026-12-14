@@ -28,7 +28,7 @@ fn json_value(s: Option<String>) -> Option<serde_json::Value> {
     s.and_then(|s| serde_json::from_str(&s).ok())
 }
 
-impl Database {
+impl UserDb {
     /// Insert a task, or replace the row it already has.
     pub fn save_task(&self, t: &BackgroundTask) -> Result<(), String> {
         self.conn()

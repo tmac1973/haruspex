@@ -169,7 +169,7 @@ pub mod tests {
         let heard = seen.clone();
         let tasks = BackgroundTasks::new(
             None,
-            Arc::new(move |t: &BackgroundTask| heard.lock().unwrap().push(t.clone())),
+            Arc::new(move |_, t: &BackgroundTask| heard.lock().unwrap().push(t.clone())),
             Arc::new(|_| {}),
         );
         (tasks, seen)

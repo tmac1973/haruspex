@@ -11,7 +11,7 @@ use crate::agent::{
     run_agent_loop, run_ephemeral_turn, AgentRuntime, AgentTurnConfig, AgentTurnResult,
     ChatMessage, TokenCalibrationMap,
 };
-use crate::db::{Database, UserDb};
+use crate::db::Database;
 use crate::events::EventBus;
 use crate::inference::{InferenceClient, InferenceError};
 use crate::inference_queue::InferenceQueue;
@@ -31,12 +31,12 @@ use crate::tools::{
 
 /// Makes a host for one user, so what a job makes lands in its owner's
 /// tables (#1782).
-pub type HostFor<T> = Arc<dyn Fn(&UserDb) -> Arc<T> + Send + Sync>;
+pub type HostFor<T> = Arc<dyn Fn(&crate::scope::UserScope) -> Arc<T> + Send + Sync>;
 
 /// A [`HostFor`] that hands every user `host`: for tests, and a host that
 /// keeps nothing of a user's.
 pub fn same_for_all<T: ?Sized + Send + Sync + 'static>(host: Arc<T>) -> HostFor<T> {
-    Arc::new(move |_: &UserDb| host.clone())
+    Arc::new(move |_: &crate::scope::UserScope| host.clone())
 }
 
 /// Configuration passed when constructing [`HaruspexCore`].
@@ -269,7 +269,10 @@ impl HaruspexCore {
     }
 
     /// The host's image models; `None` in a core with no host for them. What it makes goes to `user`.
-    pub fn job_images(&self, user: &UserDb) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
+    pub fn job_images(
+        &self,
+        user: &crate::scope::UserScope,
+    ) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
         let make = self.job_images.read().ok().and_then(|g| g.clone())?;
         Some(make(user))
     }
@@ -282,7 +285,10 @@ impl HaruspexCore {
     }
 
     /// The host's video models; `None` in a core with no host for them. What it makes goes to `user`.
-    pub fn job_video(&self, user: &UserDb) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
+    pub fn job_video(
+        &self,
+        user: &crate::scope::UserScope,
+    ) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
         let make = self.job_video.read().ok().and_then(|g| g.clone())?;
         Some(make(user))
     }
@@ -295,7 +301,10 @@ impl HaruspexCore {
     }
 
     /// The host's music and speech; `None` in a core with no host for them. What it makes goes to `user`.
-    pub fn job_sound(&self, user: &UserDb) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
+    pub fn job_sound(
+        &self,
+        user: &crate::scope::UserScope,
+    ) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
         let make = self.job_sound.read().ok().and_then(|g| g.clone())?;
         Some(make(user))
     }
@@ -321,7 +330,10 @@ impl HaruspexCore {
     }
 
     /// The host's video and audio commands; `None` in a core with no host. What it makes goes to `user`.
-    pub fn job_media(&self, user: &UserDb) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
+    pub fn job_media(
+        &self,
+        user: &crate::scope::UserScope,
+    ) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
         let make = self.job_media.read().ok().and_then(|g| g.clone())?;
         Some(make(user))
     }

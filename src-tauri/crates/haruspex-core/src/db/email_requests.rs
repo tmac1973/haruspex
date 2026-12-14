@@ -174,7 +174,7 @@ fn check_one(value: &str, allowed: &[&str], what: &str) -> Result<(), String> {
     }
 }
 
-impl Database {
+impl UserDb {
     /// The job's row for one request, if it has seen it.
     pub fn email_request_get(
         &self,

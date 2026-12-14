@@ -717,7 +717,7 @@ pub async fn db_home_cards_reorder(
 
 #[tauri::command]
 pub async fn db_email_requests_get(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     message_id: String,
 ) -> Result<Option<EmailRequestRow>, String> {
@@ -728,7 +728,7 @@ pub async fn db_email_requests_get(
 /// Record a request the job hasn't seen. Returns whether it was added.
 #[tauri::command]
 pub async fn db_email_requests_insert(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     row: NewEmailRequest,
 ) -> Result<bool, String> {
     let db = state.inner().clone();
@@ -737,7 +737,7 @@ pub async fn db_email_requests_insert(
 
 #[tauri::command]
 pub async fn db_email_requests_update(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: i64,
     patch: EmailRequestPatch,
 ) -> Result<(), String> {
@@ -747,7 +747,7 @@ pub async fn db_email_requests_update(
 
 #[tauri::command]
 pub async fn db_email_requests_list(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     limit: i64,
 ) -> Result<Vec<EmailRequestRow>, String> {
@@ -757,7 +757,7 @@ pub async fn db_email_requests_list(
 
 #[tauri::command]
 pub async fn db_email_requests_open(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<Vec<EmailRequestRow>, String> {
     let db = state.inner().clone();
@@ -766,7 +766,7 @@ pub async fn db_email_requests_open(
 
 #[tauri::command]
 pub async fn db_email_requests_thread(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     thread_id: String,
 ) -> Result<Vec<EmailRequestRow>, String> {
@@ -777,7 +777,7 @@ pub async fn db_email_requests_thread(
 /// The row whose reply has this Message-ID, in any job.
 #[tauri::command]
 pub async fn db_email_requests_by_reply_id(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     reply_message_id: String,
 ) -> Result<Option<EmailRequestRow>, String> {
     let db = state.inner().clone();
@@ -789,7 +789,7 @@ pub async fn db_email_requests_by_reply_id(
 
 #[tauri::command]
 pub async fn db_email_requests_count_since(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     since_ms: i64,
 ) -> Result<i64, String> {
@@ -802,7 +802,7 @@ pub async fn db_email_requests_count_since(
 
 #[tauri::command]
 pub async fn db_email_requests_prune(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<usize, String> {
     let db = state.inner().clone();
@@ -811,7 +811,7 @@ pub async fn db_email_requests_prune(
 
 #[tauri::command]
 pub async fn db_github_requests_get(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: i64,
 ) -> Result<Option<GitHubRequestRow>, String> {
     let db = state.inner().clone();
@@ -822,7 +822,7 @@ pub async fn db_github_requests_get(
 /// when it already had that comment.
 #[tauri::command]
 pub async fn db_github_requests_insert(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     row: NewGitHubRequest,
 ) -> Result<Option<i64>, String> {
     let db = state.inner().clone();
@@ -831,7 +831,7 @@ pub async fn db_github_requests_insert(
 
 #[tauri::command]
 pub async fn db_github_requests_update(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: i64,
     patch: GitHubRequestPatch,
 ) -> Result<(), String> {
@@ -841,7 +841,7 @@ pub async fn db_github_requests_update(
 
 #[tauri::command]
 pub async fn db_github_requests_list(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     limit: i64,
 ) -> Result<Vec<GitHubRequestRow>, String> {
@@ -851,7 +851,7 @@ pub async fn db_github_requests_list(
 
 #[tauri::command]
 pub async fn db_github_requests_open(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<Vec<GitHubRequestRow>, String> {
     let db = state.inner().clone();
@@ -860,7 +860,7 @@ pub async fn db_github_requests_open(
 
 #[tauri::command]
 pub async fn db_github_requests_issue(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     repo: String,
     issue_number: i64,
@@ -874,7 +874,7 @@ pub async fn db_github_requests_issue(
 
 #[tauri::command]
 pub async fn db_github_requests_by_comment(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     comment_id: i64,
 ) -> Result<Option<GitHubRequestRow>, String> {
@@ -887,7 +887,7 @@ pub async fn db_github_requests_by_comment(
 
 #[tauri::command]
 pub async fn db_github_requests_count_since(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     since_ms: i64,
 ) -> Result<i64, String> {
@@ -900,7 +900,7 @@ pub async fn db_github_requests_count_since(
 
 #[tauri::command]
 pub async fn db_github_requests_active_for_issue(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     repo: String,
     issue_number: i64,
@@ -914,7 +914,7 @@ pub async fn db_github_requests_active_for_issue(
 
 #[tauri::command]
 pub async fn db_github_requests_prune(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
 ) -> Result<GitHubRequestPruned, String> {
     let db = state.inner().clone();
@@ -923,7 +923,7 @@ pub async fn db_github_requests_prune(
 
 #[tauri::command]
 pub async fn db_github_request_cursor_get(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     repo: String,
 ) -> Result<Option<i64>, String> {
@@ -933,7 +933,7 @@ pub async fn db_github_request_cursor_get(
 
 #[tauri::command]
 pub async fn db_github_request_cursor_set(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     job_id: i64,
     repo: String,
     polled_at: i64,

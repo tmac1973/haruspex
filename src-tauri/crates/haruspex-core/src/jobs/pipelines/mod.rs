@@ -276,22 +276,22 @@ impl PipelineContext {
     /// The host's image models, keeping what they make in this run's
     /// owner's tables.
     pub fn job_images(&self) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
-        self.core.job_images(&self.scope.db)
+        self.core.job_images(&self.scope)
     }
 
     /// The host's video models, for this run's owner.
     pub fn job_video(&self) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
-        self.core.job_video(&self.scope.db)
+        self.core.job_video(&self.scope)
     }
 
     /// The host's music and speech, for this run's owner.
     pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
-        self.core.job_sound(&self.scope.db)
+        self.core.job_sound(&self.scope)
     }
 
     /// The host's video and audio commands, for this run's owner.
     pub fn job_media(&self) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
-        self.core.job_media(&self.scope.db)
+        self.core.job_media(&self.scope)
     }
 
     /// The runner this run is on, so the pipeline can start a chained run.

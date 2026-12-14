@@ -26,6 +26,7 @@ use haruspex_core::job_video::{
     need_of, VideoCaps, VideoError, VideoErrorKind, VideoJobHandle, VideoModel, VideoRequest,
     VideoResult, VideoUpdate,
 };
+use haruspex_core::scope::UserScope;
 
 use super::setting;
 use super::video::{
@@ -58,9 +59,12 @@ pub fn host(
     host: MediaHost,
     db: Database,
 ) -> haruspex_core::HostFor<dyn haruspex_core::job_video::JobVideoHost> {
-    Arc::new(move |user: &UserDb| {
-        Arc::new(AppJobVideo::new(host.clone(), db.clone(), user.clone()))
-            as Arc<dyn haruspex_core::job_video::JobVideoHost>
+    Arc::new(move |scope: &UserScope| {
+        Arc::new(AppJobVideo::new(
+            host.for_user(scope.user_id()),
+            db.clone(),
+            scope.db.clone(),
+        )) as Arc<dyn haruspex_core::job_video::JobVideoHost>
     })
 }
 

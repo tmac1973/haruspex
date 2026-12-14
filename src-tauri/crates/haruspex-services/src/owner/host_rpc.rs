@@ -670,18 +670,20 @@ async fn call(
     let db = e.db();
     // The caller's own tables: their cached pictures and sounds.
     let user = || e.scopes().get(caller.user_id.as_deref()).map(|s| s.db);
+    // The caller, whose background tasks are the ones they reach.
+    let who = caller.user_id.as_deref();
     match cmd {
         "task_list" => {
             let a: TaskOwner = parse(args)?;
-            to_json(tasks(e)?.list(a.owner.as_deref()))
+            to_json(tasks(e)?.for_user(who).list(a.owner.as_deref()))
         }
         "task_cancel" => {
             let a: CallId = parse(args)?;
-            to_json(tasks(e)?.cancel(&a.id))
+            to_json(tasks(e)?.for_user(who).cancel(&a.id))
         }
         "task_take_notices" => {
             let a: TaskOwned = parse(args)?;
-            to_json(tasks(e)?.take_notices(&a.owner))
+            to_json(tasks(e)?.for_user(who).take_notices(&a.owner))
         }
         "list_models" => to_json(e.models().list_models().await),
         "get_active_model_path" => {

@@ -342,10 +342,11 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
     let tasks = {
         let bus = events.clone();
         haruspex_services::tasks::BackgroundTasks::new(
-            Some(db.clone()),
-            Arc::new(move |t| {
+            Some(core.scopes.clone()),
+            Arc::new(move |user, t| {
                 if let Ok(task) = serde_json::to_value(t) {
-                    bus.publish(haruspex_core::events::CoreEvent::TaskChanged { task });
+                    bus.for_user(user)
+                        .publish(haruspex_core::events::CoreEvent::TaskChanged { task });
                 }
             }),
             // A window's own tasks are the only ones told to stop this way.

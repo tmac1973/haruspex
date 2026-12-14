@@ -13,9 +13,12 @@
 //! generation runner, through `task_update`). At launch a Rust task that was
 //! still running has died with the app, so it ends as failed, and its owner
 //! hears about it.
+//!
+//! Every task is its user's: saved in their tables, and seen, stopped and
+//! heard about only through a handle for them ([`BackgroundTasks::for_user`]).
 
-use crate::db::Database;
 use crate::sync_util::LockExt;
+use haruspex_core::scope::UserScopes;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -103,26 +106,33 @@ impl TaskPatch {
 /// deleted). A frontend follower treats it as a cancel.
 pub const TASK_GONE: &str = "TaskGone";
 
-/// Where changes go: `task://changed` in the app, anything in tests.
-pub type Emit = Arc<dyn Fn(&BackgroundTask) + Send + Sync>;
+/// Where changes go, with whose task it is: `task://changed` in the app,
+/// anything in tests.
+pub type Emit = Arc<dyn Fn(Option<&str>, &BackgroundTask) + Send + Sync>;
 /// How a frontend task is asked to stop: `task://cancel` in the app.
 pub type EmitCancel = Arc<dyn Fn(&str) + Send + Sync>;
 
 struct Entry {
     task: BackgroundTask,
+    /// The server user it is, or none for the instance's own user.
+    user: Option<Arc<str>>,
     /// A Rust task's stop, while it runs; taking it cancels.
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     last_progress: Option<Instant>,
 }
 
+/// The registry, as one user sees it: what it creates is theirs, and it
+/// reaches only their tasks. Clones share the registry.
 #[derive(Clone)]
 pub struct BackgroundTasks {
     inner: Arc<Inner>,
+    user: Option<Arc<str>>,
 }
 
 struct Inner {
     tasks: Mutex<HashMap<String, Entry>>,
-    db: Option<Database>,
+    /// Where each user's tasks are saved.
+    scopes: Option<UserScopes>,
     emit: Emit,
     emit_cancel: EmitCancel,
 }
@@ -130,68 +140,88 @@ struct Inner {
 impl BackgroundTasks {
     /// Load the saved tasks, ending the Rust ones that died with the last run
     /// and pruning ended ones past `KEEP_ENDED`.
-    pub fn new(db: Option<Database>, emit: Emit, emit_cancel: EmitCancel) -> Self {
+    /// The instance's own user's handle.
+    pub fn new(scopes: Option<UserScopes>, emit: Emit, emit_cancel: EmitCancel) -> Self {
         let now = crate::time_util::now_ms_u64();
         let keep_after = now.saturating_sub(KEEP_ENDED.as_millis() as u64);
         let mut map = HashMap::new();
-        let saved = db
-            .as_ref()
-            .map(|db| db.load_tasks())
-            .transpose()
-            .unwrap_or_else(|e| {
+        for scope in scopes.iter().flat_map(UserScopes::all) {
+            let user: Option<Arc<str>> = scope.user_id().map(Arc::from);
+            let saved = scope.db.load_tasks().unwrap_or_else(|e| {
                 log::warn!("background tasks: {e}");
-                None
-            })
-            .unwrap_or_default();
-        for mut task in saved {
-            if task.state.ended() && task.ended_ms.unwrap_or(task.started_ms) < keep_after {
-                if let Some(db) = &db {
-                    if let Err(e) = db.delete_task(&task.id) {
+                Vec::new()
+            });
+            for mut task in saved {
+                if task.state.ended() && task.ended_ms.unwrap_or(task.started_ms) < keep_after {
+                    if let Err(e) = scope.db.delete_task(&task.id) {
                         log::warn!("background task {}: failed to prune: {e}", task.id);
                     }
+                    continue;
                 }
-                continue;
-            }
-            if task.follower == TaskFollower::Rust && !task.state.ended() {
-                task.state = TaskState::Failed;
-                task.error = Some(ENDED_WITH_APP.into());
-                task.ended_ms = Some(now);
-                task.notice_delivered = false;
-                if let Some(db) = &db {
-                    if let Err(e) = db.save_task(&task) {
+                if task.follower == TaskFollower::Rust && !task.state.ended() {
+                    task.state = TaskState::Failed;
+                    task.error = Some(ENDED_WITH_APP.into());
+                    task.ended_ms = Some(now);
+                    task.notice_delivered = false;
+                    if let Err(e) = scope.db.save_task(&task) {
                         log::warn!("background task {}: {e}", task.id);
                     }
                 }
+                map.insert(
+                    task.id.clone(),
+                    Entry {
+                        task,
+                        user: user.clone(),
+                        cancel: None,
+                        last_progress: None,
+                    },
+                );
             }
-            map.insert(
-                task.id.clone(),
-                Entry {
-                    task,
-                    cancel: None,
-                    last_progress: None,
-                },
-            );
         }
         BackgroundTasks {
             inner: Arc::new(Inner {
                 tasks: Mutex::new(map),
-                db,
+                scopes,
                 emit,
                 emit_cancel,
             }),
+            user: None,
         }
+    }
+
+    /// The registry as `user` sees it (none: the instance's own user).
+    pub fn for_user(&self, user: Option<&str>) -> Self {
+        BackgroundTasks {
+            inner: self.inner.clone(),
+            user: user.map(Arc::from),
+        }
+    }
+
+    /// The user this handle is for.
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+
+    fn mine(&self, e: &Entry) -> bool {
+        e.user.as_deref() == self.user.as_deref()
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
         self.inner.tasks.lock_or_recover()
     }
 
-    fn save(&self, t: &BackgroundTask) {
-        if let Some(db) = &self.inner.db {
-            if let Err(e) = db.save_task(t) {
-                log::warn!("background task {}: {e}", t.id);
-            }
+    /// Save `t` in `user`'s tables, and say it changed.
+    fn save(&self, user: Option<&str>, t: &BackgroundTask) {
+        let Some(scopes) = &self.inner.scopes else {
+            return;
+        };
+        if let Err(e) = scopes.get(user).and_then(|s| s.db.save_task(t)) {
+            log::warn!("background task {}: {e}", t.id);
         }
+    }
+
+    fn emit(&self, user: Option<&str>, t: &BackgroundTask) {
+        (self.inner.emit)(user, t)
     }
 
     /// Record a new task and announce it.
@@ -234,22 +264,23 @@ impl BackgroundTasks {
             ended_ms: None,
             notice_delivered: false,
         };
-        self.save(&task);
+        self.save(self.user(), &task);
         self.lock().insert(
             task.id.clone(),
             Entry {
                 task: task.clone(),
+                user: self.user.clone(),
                 cancel: None,
                 last_progress: None,
             },
         );
-        (self.inner.emit)(&task);
+        self.emit(self.user(), &task);
         task
     }
 
     /// Give a running Rust task its stop.
     pub fn attach_cancel(&self, id: &str, cancel: tokio::sync::oneshot::Sender<()>) {
-        if let Some(e) = self.lock().get_mut(id) {
+        if let Some(e) = self.lock().get_mut(id).filter(|e| self.mine(e)) {
             e.cancel = Some(cancel);
         }
     }
@@ -261,7 +292,7 @@ impl BackgroundTasks {
         let now = Instant::now();
         let (task, send) = {
             let mut map = self.lock();
-            let e = map.get_mut(id).ok_or(TASK_GONE)?;
+            let e = map.get_mut(id).filter(|e| self.mine(e)).ok_or(TASK_GONE)?;
             if e.task.state.ended() && !progress_only {
                 // An ended task stays as it ended; a late follower's write is dropped.
                 return Ok(e.task.clone());
@@ -279,16 +310,19 @@ impl BackgroundTasks {
             (e.task.clone(), send)
         };
         if !progress_only {
-            self.save(&task);
+            self.save(self.user(), &task);
         }
         if send {
-            (self.inner.emit)(&task);
+            self.emit(self.user(), &task);
         }
         Ok(task)
     }
 
     pub fn get(&self, id: &str) -> Option<BackgroundTask> {
-        self.lock().get(id).map(|e| e.task.clone())
+        self.lock()
+            .get(id)
+            .filter(|e| self.mine(e))
+            .map(|e| e.task.clone())
     }
 
     /// Every task, or one owner's, oldest first.
@@ -296,14 +330,15 @@ impl BackgroundTasks {
         let mut all: Vec<BackgroundTask> = self
             .lock()
             .values()
-            .filter(|e| owner.is_none_or(|o| e.task.owner == o))
+            .filter(|e| self.mine(e) && owner.is_none_or(|o| e.task.owner == o))
             .map(|e| e.task.clone())
             .collect();
         all.sort_by_key(|t| t.started_ms);
         all
     }
 
-    /// A task of this kind that hasn't ended, if any.
+    /// A task of this kind that hasn't ended, if any, whoever's it is: one
+    /// render at a time on the machine.
     pub fn running(&self, kind: TaskKind) -> Option<String> {
         self.lock()
             .values()
@@ -317,7 +352,7 @@ impl BackgroundTasks {
     pub fn cancel(&self, id: &str) -> bool {
         let (follower, sender) = {
             let mut map = self.lock();
-            let Some(e) = map.get_mut(id) else {
+            let Some(e) = map.get_mut(id).filter(|e| self.mine(e)) else {
                 return false;
             };
             if e.task.state.ended() {
@@ -355,7 +390,10 @@ impl BackgroundTasks {
             let mut taken: Vec<BackgroundTask> = map
                 .values_mut()
                 .filter(|e| {
-                    e.task.owner == owner && e.task.state.ended() && !e.task.notice_delivered
+                    self.mine(e)
+                        && e.task.owner == owner
+                        && e.task.state.ended()
+                        && !e.task.notice_delivered
                 })
                 .map(|e| {
                     e.task.notice_delivered = true;
@@ -366,9 +404,9 @@ impl BackgroundTasks {
             taken
         };
         for t in &taken {
-            self.save(t);
+            self.save(self.user(), t);
             // Every window's mirror learns the notice has gone.
-            (self.inner.emit)(t);
+            self.emit(self.user(), t);
         }
         taken
     }
@@ -378,7 +416,7 @@ impl BackgroundTasks {
         let mut owners: Vec<String> = self
             .lock()
             .values()
-            .filter(|e| e.task.owner.starts_with(prefix))
+            .filter(|e| self.mine(e) && e.task.owner.starts_with(prefix))
             .map(|e| e.task.owner.clone())
             .collect();
         owners.sort();
@@ -393,17 +431,22 @@ impl BackgroundTasks {
         let ids: Vec<String> = self
             .lock()
             .values()
-            .filter(|e| e.task.owner == owner)
+            .filter(|e| self.mine(e) && e.task.owner == owner)
             .map(|e| e.task.id.clone())
             .collect();
         for id in &ids {
             self.cancel(id);
         }
-        self.lock().retain(|_, e| e.task.owner != owner);
-        if let Some(db) = &self.inner.db {
-            if let Err(e) = db.delete_tasks_for_owner(owner) {
-                log::warn!("background tasks for {owner}: {e}");
-            }
+        self.lock()
+            .retain(|_, e| !(self.mine(e) && e.task.owner == owner));
+        let Some(scopes) = &self.inner.scopes else {
+            return;
+        };
+        if let Err(e) = scopes
+            .get(self.user())
+            .and_then(|s| s.db.delete_tasks_for_owner(owner))
+        {
+            log::warn!("background tasks for {owner}: {e}");
         }
     }
 }
@@ -411,16 +454,34 @@ impl BackgroundTasks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use haruspex_core::db::{Database, UserDb};
+    use haruspex_core::events::EventBus;
 
     type Seen = Arc<Mutex<Vec<BackgroundTask>>>;
+    /// The user a change was emitted for, and the task's id.
+    type WhoseTask = (Option<String>, String);
 
-    fn registry(db: Option<Database>) -> (BackgroundTasks, Seen, Arc<Mutex<Vec<String>>>) {
+    /// Every user's tables, over one in-memory file.
+    fn scopes() -> UserScopes {
+        UserScopes::new(
+            Arc::new(Database::open_in_memory()),
+            EventBus::default(),
+            std::env::temp_dir(),
+        )
+    }
+
+    /// The instance's own user's tables in `scopes`.
+    fn local(scopes: &UserScopes) -> UserDb {
+        scopes.local().db
+    }
+
+    fn registry(scopes: Option<UserScopes>) -> (BackgroundTasks, Seen, Arc<Mutex<Vec<String>>>) {
         let seen: Seen = Arc::default();
         let cancels: Arc<Mutex<Vec<String>>> = Arc::default();
         let (s, c) = (seen.clone(), cancels.clone());
         let tasks = BackgroundTasks::new(
-            db,
-            Arc::new(move |t| s.lock().unwrap().push(t.clone())),
+            scopes,
+            Arc::new(move |_, t| s.lock().unwrap().push(t.clone())),
             Arc::new(move |id| c.lock().unwrap().push(id.into())),
         );
         (tasks, seen, cancels)
@@ -569,7 +630,7 @@ mod tests {
 
     #[test]
     fn launch_fails_rust_tasks_that_died_with_the_app_and_keeps_frontend_ones() {
-        let db = Database::open_in_memory();
+        let db = scopes();
         let (tasks, _, _) = registry(Some(db.clone()));
         let r = tasks.create(
             TaskKind::VideoRender,
@@ -609,7 +670,7 @@ mod tests {
 
     #[test]
     fn launch_prunes_tasks_that_ended_long_ago() {
-        let db = Database::open_in_memory();
+        let db = scopes();
         let (tasks, _, _) = registry(Some(db.clone()));
         let old = tasks.create(
             TaskKind::Image,
@@ -620,7 +681,7 @@ mod tests {
         );
         let mut t = tasks.update(&old.id, done()).unwrap();
         t.ended_ms = Some(1);
-        db.save_task(&t).unwrap();
+        local(&db).save_task(&t).unwrap();
         let recent = tasks.create(
             TaskKind::Image,
             "chat:a",
@@ -633,12 +694,12 @@ mod tests {
         let (again, _, _) = registry(Some(db.clone()));
         assert!(again.get(&old.id).is_none());
         assert!(again.get(&recent.id).is_some());
-        assert_eq!(db.load_tasks().unwrap().len(), 1);
+        assert_eq!(local(&db).load_tasks().unwrap().len(), 1);
     }
 
     #[test]
     fn removing_an_owner_stops_and_forgets_its_tasks() {
-        let db = Database::open_in_memory();
+        let db = scopes();
         let (tasks, _, cancels) = registry(Some(db.clone()));
         let a = tasks.create(
             TaskKind::Image,
@@ -662,7 +723,46 @@ mod tests {
             tasks.list(None).iter().map(|t| &t.id).collect::<Vec<_>>(),
             vec![&b.id]
         );
-        assert_eq!(db.load_tasks().unwrap().len(), 1);
+        assert_eq!(local(&db).load_tasks().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_users_handle_reaches_only_their_tasks() {
+        let seen: Arc<Mutex<Vec<WhoseTask>>> = Arc::default();
+        let s = seen.clone();
+        let tasks = BackgroundTasks::new(
+            Some(scopes()),
+            Arc::new(move |user, t| {
+                s.lock()
+                    .unwrap()
+                    .push((user.map(str::to_string), t.id.clone()))
+            }),
+            Arc::new(|_| {}),
+        );
+        let (ann, bob) = (tasks.for_user(Some("ann")), tasks.for_user(Some("bob")));
+        let a = ann.create(
+            TaskKind::Image,
+            "chat:a",
+            "A",
+            TaskFollower::Frontend,
+            serde_json::json!({}),
+        );
+        ann.update(&a.id, done()).unwrap();
+        assert_eq!(
+            seen.lock().unwrap()[0],
+            (Some("ann".to_string()), a.id.clone())
+        );
+
+        assert!(bob.list(None).is_empty());
+        assert!(tasks.list(None).is_empty());
+        assert!(bob.get(&a.id).is_none());
+        assert!(!bob.cancel(&a.id));
+        assert_eq!(bob.update(&a.id, done()).unwrap_err(), TASK_GONE);
+        assert!(bob.take_notices("chat:a").is_empty());
+        bob.remove_owner("chat:a");
+
+        assert_eq!(ann.list(None).len(), 1);
+        assert_eq!(ann.take_notices("chat:a").len(), 1);
     }
 
     #[test]

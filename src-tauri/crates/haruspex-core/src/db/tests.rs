@@ -3936,21 +3936,31 @@ fn an_email_request_is_recorded_once() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("Email")).unwrap();
     assert!(db
+        .user()
         .email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
         .unwrap());
     assert!(!db
+        .user()
         .email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
         .unwrap());
-    let row = db.email_request_get(job, "a@x.example").unwrap().unwrap();
+    let row = db
+        .user()
+        .email_request_get(job, "a@x.example")
+        .unwrap()
+        .unwrap();
     assert_eq!(row.references, vec!["older@mail.example"]);
     assert_eq!(row.auth, Some(crate::db::types::AuthResults::ABSENT));
     assert_eq!(row.state, "waiting_sent");
     assert_eq!(row.run_id, Some(7));
-    assert!(db.email_request_get(job, "b@x.example").unwrap().is_none());
+    assert!(db
+        .user()
+        .email_request_get(job, "b@x.example")
+        .unwrap()
+        .is_none());
     // A state or reason outside the list is refused.
     let mut bad = email_request(job, "c@x.example", "c@x.example");
     bad.state = "done".into();
-    assert!(db.email_request_insert(&bad).is_err());
+    assert!(db.user().email_request_insert(&bad).is_err());
 }
 
 #[test]
@@ -3960,38 +3970,49 @@ fn an_email_request_patch_leaves_omitted_fields_and_clears_reason() {
     let mut new = email_request(job, "a@x.example", "a@x.example");
     new.state = "ignored".into();
     new.reason = Some("no_sent_copy".into());
-    db.email_request_insert(&new).unwrap();
+    db.user().email_request_insert(&new).unwrap();
     let id = db
+        .user()
         .email_request_get(job, "a@x.example")
         .unwrap()
         .unwrap()
         .id;
 
-    db.email_request_update(
-        id,
-        &EmailRequestPatch {
-            question: Some("Which e-bike?".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let row = db.email_request_get(job, "a@x.example").unwrap().unwrap();
+    db.user()
+        .email_request_update(
+            id,
+            &EmailRequestPatch {
+                question: Some("Which e-bike?".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = db
+        .user()
+        .email_request_get(job, "a@x.example")
+        .unwrap()
+        .unwrap();
     assert_eq!(row.question.as_deref(), Some("Which e-bike?"));
     assert_eq!(row.state, "ignored");
     assert_eq!(row.reason.as_deref(), Some("no_sent_copy"));
 
-    db.email_request_update(
-        id,
-        &EmailRequestPatch {
-            state: Some("researching".into()),
-            reason: Some(String::new()),
-            claimed_at: Some(1000),
-            attempts: Some(1),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let row = db.email_request_get(job, "a@x.example").unwrap().unwrap();
+    db.user()
+        .email_request_update(
+            id,
+            &EmailRequestPatch {
+                state: Some("researching".into()),
+                reason: Some(String::new()),
+                claimed_at: Some(1000),
+                attempts: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = db
+        .user()
+        .email_request_get(job, "a@x.example")
+        .unwrap()
+        .unwrap();
     assert_eq!(row.state, "researching");
     assert_eq!(row.reason, None);
     assert_eq!(row.claimed_at, Some(1000));
@@ -4002,7 +4023,7 @@ fn an_email_request_patch_leaves_omitted_fields_and_clears_reason() {
         reply_kind: Some("other".into()),
         ..Default::default()
     };
-    assert!(db.email_request_update(id, &bad).is_err());
+    assert!(db.user().email_request_update(id, &bad).is_err());
 }
 
 #[test]
@@ -4025,23 +4046,26 @@ fn email_requests_list_open_and_thread_in_order() {
         };
         let mut new = email_request(job, mid, thread);
         new.state = state.to_string();
-        db.email_request_insert(&new).unwrap();
-        let id = db.email_request_get(job, mid).unwrap().unwrap().id;
+        db.user().email_request_insert(&new).unwrap();
+        let id = db.user().email_request_get(job, mid).unwrap().unwrap().id;
         set_email_request_times(&db, id, 1000 + n as i64);
     }
     let ids = |rows: Vec<EmailRequestRow>| -> Vec<String> {
         rows.into_iter().map(|r| r.message_id).collect()
     };
     assert_eq!(
-        ids(db.email_requests_list(job, 3).unwrap()),
+        ids(db.user().email_requests_list(job, 3).unwrap()),
         vec!["late@x.example", "other@x.example", "follow@x.example"]
     );
     assert_eq!(
-        ids(db.email_requests_open(job).unwrap()),
+        ids(db.user().email_requests_open(job).unwrap()),
         vec!["follow@x.example", "late@x.example"]
     );
     assert_eq!(
-        ids(db.email_requests_thread(job, "root@x.example").unwrap()),
+        ids(db
+            .user()
+            .email_requests_thread(job, "root@x.example")
+            .unwrap()),
         vec!["root@x.example", "follow@x.example"]
     );
 }
@@ -4056,54 +4080,64 @@ fn email_requests_count_by_claim_time_and_reply_ids_cross_jobs() {
         ("two@x.example", Some(1500)),
         ("three@x.example", None),
     ] {
-        db.email_request_insert(&email_request(a, mid, mid))
+        db.user()
+            .email_request_insert(&email_request(a, mid, mid))
             .unwrap();
-        let id = db.email_request_get(a, mid).unwrap().unwrap().id;
-        db.email_request_update(
-            id,
-            &EmailRequestPatch {
-                claimed_at: claimed,
-                reply_message_id: Some(format!("reply-{mid}")),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let id = db.user().email_request_get(a, mid).unwrap().unwrap().id;
+        db.user()
+            .email_request_update(
+                id,
+                &EmailRequestPatch {
+                    claimed_at: claimed,
+                    reply_message_id: Some(format!("reply-{mid}")),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
     }
-    assert_eq!(db.email_requests_count_since(a, 1000).unwrap(), 1);
-    assert_eq!(db.email_requests_count_since(a, 0).unwrap(), 2);
-    assert_eq!(db.email_requests_count_since(b, 0).unwrap(), 0);
+    assert_eq!(db.user().email_requests_count_since(a, 1000).unwrap(), 1);
+    assert_eq!(db.user().email_requests_count_since(a, 0).unwrap(), 2);
+    assert_eq!(db.user().email_requests_count_since(b, 0).unwrap(), 0);
     // One another computer took is not this computer's claim.
     let two = db
+        .user()
         .email_request_get(a, "two@x.example")
         .unwrap()
         .unwrap()
         .id;
-    db.email_request_update(
-        two,
-        &EmailRequestPatch {
-            state: Some("ignored".into()),
-            reason: Some("claimed_elsewhere".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert_eq!(db.email_requests_count_since(a, 0).unwrap(), 1);
+    db.user()
+        .email_request_update(
+            two,
+            &EmailRequestPatch {
+                state: Some("ignored".into()),
+                reason: Some("claimed_elsewhere".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(db.user().email_requests_count_since(a, 0).unwrap(), 1);
     let hit = db
+        .user()
         .email_request_by_reply_id("reply-two@x.example")
         .unwrap()
         .unwrap();
     assert_eq!(hit.job_id, a);
-    assert!(db.email_request_by_reply_id("nope").unwrap().is_none());
+    assert!(db
+        .user()
+        .email_request_by_reply_id("nope")
+        .unwrap()
+        .is_none());
 }
 
 #[test]
 fn deleting_the_job_deletes_its_email_requests() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("Email")).unwrap();
-    db.email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
+    db.user()
+        .email_request_insert(&email_request(job, "a@x.example", "a@x.example"))
         .unwrap();
     db.user().delete_job(job).unwrap();
-    assert!(db.email_requests_list(job, 10).unwrap().is_empty());
+    assert!(db.user().email_requests_list(job, 10).unwrap().is_empty());
 }
 
 #[test]
@@ -4123,12 +4157,13 @@ fn pruning_email_requests_keeps_open_and_young_rows() {
     ] {
         let mut new = email_request(job, mid, mid);
         new.state = state.into();
-        db.email_request_insert(&new).unwrap();
-        let id = db.email_request_get(job, mid).unwrap().unwrap().id;
+        db.user().email_request_insert(&new).unwrap();
+        let id = db.user().email_request_get(job, mid).unwrap().unwrap().id;
         set_email_request_times(&db, id, now - age_days * day);
     }
-    assert_eq!(db.email_requests_prune_at(job, now).unwrap(), 3);
+    assert_eq!(db.user().email_requests_prune_at(job, now).unwrap(), 3);
     let mut left: Vec<String> = db
+        .user()
         .email_requests_list(job, 50)
         .unwrap()
         .into_iter()
@@ -4148,8 +4183,8 @@ fn pruning_email_requests_keeps_open_and_young_rows() {
     let other = db.user().create_job(&sample_job_input("Other")).unwrap();
     let mut new = email_request(other, "fresh@x.example", "fresh@x.example");
     new.state = "ignored".into();
-    db.email_request_insert(&new).unwrap();
-    assert_eq!(db.email_requests_prune(other).unwrap(), 0);
+    db.user().email_request_insert(&new).unwrap();
+    assert_eq!(db.user().email_requests_prune(other).unwrap(), 0);
 }
 
 #[test]
@@ -4210,29 +4245,40 @@ fn a_github_request_is_recorded_once_per_comment() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let id = db
+        .user()
         .github_request_insert(&github_request(job, 101, "queued"))
         .unwrap()
         .unwrap();
     assert_eq!(
-        db.github_request_insert(&github_request(job, 101, "queued"))
+        db.user()
+            .github_request_insert(&github_request(job, 101, "queued"))
             .unwrap(),
         None
     );
-    let row = db.github_request_get(id).unwrap().unwrap();
+    let row = db.user().github_request_get(id).unwrap().unwrap();
     assert_eq!(row.repo, "octo/widgets");
     assert_eq!(row.comment_id, 101);
     assert_eq!(row.state, "queued");
     assert_eq!(row.attempts, 0);
     assert_eq!(row.state_at, row.created_at);
     assert_eq!(
-        db.github_request_by_comment(job, 101).unwrap().unwrap().id,
+        db.user()
+            .github_request_by_comment(job, 101)
+            .unwrap()
+            .unwrap()
+            .id,
         id
     );
-    assert!(db.github_request_by_comment(job, 102).unwrap().is_none());
+    assert!(db
+        .user()
+        .github_request_by_comment(job, 102)
+        .unwrap()
+        .is_none());
 
     // Another job may record the same comment.
     let other = db.user().create_job(&sample_job_input("Other")).unwrap();
     assert!(db
+        .user()
         .github_request_insert(&github_request(other, 101, "queued"))
         .unwrap()
         .is_some());
@@ -4243,13 +4289,15 @@ fn a_github_request_with_a_bad_state_or_reason_is_refused() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert!(db
+        .user()
         .github_request_insert(&github_request(job, 1, "answered"))
         .is_err());
     let mut bad = github_request(job, 2, "ignored");
     bad.reason = Some("no_sent_copy".into());
-    assert!(db.github_request_insert(&bad).is_err());
+    assert!(db.user().github_request_insert(&bad).is_err());
 
     let id = db
+        .user()
         .github_request_insert(&github_request(job, 3, "queued"))
         .unwrap()
         .unwrap();
@@ -4257,12 +4305,12 @@ fn a_github_request_with_a_bad_state_or_reason_is_refused() {
         state: Some("done".into()),
         ..Default::default()
     };
-    assert!(db.github_request_update(id, &state).is_err());
+    assert!(db.user().github_request_update(id, &state).is_err());
     let reason = GitHubRequestPatch {
         reason: Some("nope".into()),
         ..Default::default()
     };
-    assert!(db.github_request_update(id, &reason).is_err());
+    assert!(db.user().github_request_update(id, &reason).is_err());
 }
 
 #[test]
@@ -4270,6 +4318,7 @@ fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_stat
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let id = db
+        .user()
         .github_request_insert(&github_request(job, 1, "queued"))
         .unwrap()
         .unwrap();
@@ -4282,19 +4331,20 @@ fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_stat
         )
         .unwrap();
 
-    db.github_request_update(
-        id,
-        &GitHubRequestPatch {
-            state: Some("claiming".into()),
-            claim_nonce: Some("n-1".into()),
-            worktree: Some("/tmp/wt".into()),
-            reason: Some("post_failed".into()),
-            attempts: Some(1),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let row = db.github_request_get(id).unwrap().unwrap();
+    db.user()
+        .github_request_update(
+            id,
+            &GitHubRequestPatch {
+                state: Some("claiming".into()),
+                claim_nonce: Some("n-1".into()),
+                worktree: Some("/tmp/wt".into()),
+                reason: Some("post_failed".into()),
+                attempts: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = db.user().github_request_get(id).unwrap().unwrap();
     assert_eq!(row.state, "claiming");
     assert!(row.state_at > 5);
     assert_eq!(row.claim_nonce.as_deref(), Some("n-1"));
@@ -4311,18 +4361,19 @@ fn a_github_request_patch_keeps_omitted_fields_clears_empty_text_and_stamps_stat
             params![id],
         )
         .unwrap();
-    db.github_request_update(
-        id,
-        &GitHubRequestPatch {
-            state: Some("claiming".into()),
-            claim_nonce: Some(String::new()),
-            worktree: Some(String::new()),
-            reason: Some(String::new()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let row = db.github_request_get(id).unwrap().unwrap();
+    db.user()
+        .github_request_update(
+            id,
+            &GitHubRequestPatch {
+                state: Some("claiming".into()),
+                claim_nonce: Some(String::new()),
+                worktree: Some(String::new()),
+                reason: Some(String::new()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let row = db.user().github_request_get(id).unwrap().unwrap();
     assert_eq!(row.state_at, 5);
     assert_eq!(row.claim_nonce, None);
     assert_eq!(row.worktree, None);
@@ -4335,19 +4386,25 @@ fn github_requests_count_queued_rows_and_skip_ignored_ones() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     let old = db
+        .user()
         .github_request_insert(&github_request(job, 1, "posted"))
         .unwrap()
         .unwrap();
     set_github_request_times(&db, old, 1_000);
-    db.github_request_insert(&github_request(job, 2, "queued"))
+    db.user()
+        .github_request_insert(&github_request(job, 2, "queued"))
         .unwrap();
-    db.github_request_insert(&github_request(job, 3, "failed"))
+    db.user()
+        .github_request_insert(&github_request(job, 3, "failed"))
         .unwrap();
     let mut ignored = github_request(job, 4, "ignored");
     ignored.reason = Some("claimed_elsewhere".into());
-    db.github_request_insert(&ignored).unwrap();
-    assert_eq!(db.github_requests_count_since(job, 2_000).unwrap(), 2);
-    assert_eq!(db.github_requests_count_since(job, 0).unwrap(), 3);
+    db.user().github_request_insert(&ignored).unwrap();
+    assert_eq!(
+        db.user().github_requests_count_since(job, 2_000).unwrap(),
+        2
+    );
+    assert_eq!(db.user().github_requests_count_since(job, 0).unwrap(), 3);
 }
 
 #[test]
@@ -4355,33 +4412,40 @@ fn a_github_request_keeps_its_issue_active_until_it_finishes() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert!(!db
+        .user()
         .github_requests_active_for_issue(job, "octo/widgets", 12)
         .unwrap());
     let id = db
+        .user()
         .github_request_insert(&github_request(job, 1, "queued"))
         .unwrap()
         .unwrap();
     assert!(db
+        .user()
         .github_requests_active_for_issue(job, "octo/widgets", 12)
         .unwrap());
     assert!(!db
+        .user()
         .github_requests_active_for_issue(job, "octo/widgets", 13)
         .unwrap());
-    assert_eq!(db.github_requests_open(job).unwrap().len(), 1);
-    db.github_request_update(
-        id,
-        &GitHubRequestPatch {
-            state: Some("posted".into()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    assert_eq!(db.user().github_requests_open(job).unwrap().len(), 1);
+    db.user()
+        .github_request_update(
+            id,
+            &GitHubRequestPatch {
+                state: Some("posted".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert!(!db
+        .user()
         .github_requests_active_for_issue(job, "octo/widgets", 12)
         .unwrap());
-    assert!(db.github_requests_open(job).unwrap().is_empty());
+    assert!(db.user().github_requests_open(job).unwrap().is_empty());
     assert_eq!(
-        db.github_requests_issue(job, "octo/widgets", 12)
+        db.user()
+            .github_requests_issue(job, "octo/widgets", 12)
             .unwrap()
             .len(),
         1
@@ -4399,16 +4463,17 @@ fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
         if state == "ignored" {
             new.reason = Some("not_owner".into());
         }
-        let id = db.github_request_insert(&new).unwrap().unwrap();
-        db.github_request_update(
-            id,
-            &GitHubRequestPatch {
-                chained_job_id: chained,
-                worktree: wt.map(String::from),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let id = db.user().github_request_insert(&new).unwrap().unwrap();
+        db.user()
+            .github_request_update(
+                id,
+                &GitHubRequestPatch {
+                    chained_job_id: chained,
+                    worktree: wt.map(String::from),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         set_github_request_times(&db, id, now - age_days * day);
         id
     };
@@ -4419,7 +4484,7 @@ fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
     let recent_failed = add(5, "failed", 100, Some(79), Some("/wt/b"));
     let open = add(6, "fixing", 300, Some(80), Some("/wt/c"));
 
-    let pruned = db.github_requests_prune_at(job, now).unwrap();
+    let pruned = db.user().github_requests_prune_at(job, now).unwrap();
     assert_eq!(
         pruned,
         GitHubRequestPruned {
@@ -4428,6 +4493,7 @@ fn github_requests_prune_returns_what_it_deleted_outside_the_table() {
         }
     );
     let left: Vec<i64> = db
+        .user()
         .github_requests_list(job, 100)
         .unwrap()
         .into_iter()
@@ -4444,30 +4510,43 @@ fn a_github_request_cursor_round_trips_and_goes_with_its_job() {
     let db = test_db();
     let job = db.user().create_job(&sample_job_input("GitHub")).unwrap();
     assert_eq!(
-        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        db.user()
+            .github_request_cursor_get(job, "octo/widgets")
+            .unwrap(),
         None
     );
-    db.github_request_cursor_set(job, "octo/widgets", 10)
+    db.user()
+        .github_request_cursor_set(job, "octo/widgets", 10)
         .unwrap();
-    db.github_request_cursor_set(job, "octo/widgets", 20)
+    db.user()
+        .github_request_cursor_set(job, "octo/widgets", 20)
         .unwrap();
-    db.github_request_cursor_set(job, "octo/other", 5).unwrap();
+    db.user()
+        .github_request_cursor_set(job, "octo/other", 5)
+        .unwrap();
     assert_eq!(
-        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        db.user()
+            .github_request_cursor_get(job, "octo/widgets")
+            .unwrap(),
         Some(20)
     );
-    db.github_request_insert(&github_request(job, 1, "queued"))
+    db.user()
+        .github_request_insert(&github_request(job, 1, "queued"))
         .unwrap();
     db.user().delete_job(job).unwrap();
     assert_eq!(
-        db.github_request_cursor_get(job, "octo/widgets").unwrap(),
+        db.user()
+            .github_request_cursor_get(job, "octo/widgets")
+            .unwrap(),
         None
     );
     assert_eq!(
-        db.github_request_cursor_get(job, "octo/other").unwrap(),
+        db.user()
+            .github_request_cursor_get(job, "octo/other")
+            .unwrap(),
         None
     );
-    assert!(db.github_requests_list(job, 10).unwrap().is_empty());
+    assert!(db.user().github_requests_list(job, 10).unwrap().is_empty());
 }
 
 // ── code_session_prs ────────────────────────────────────────────────────
