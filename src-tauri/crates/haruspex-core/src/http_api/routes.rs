@@ -442,6 +442,7 @@ async fn chat_send(
         return resp;
     }
     let req = ChatSendTurnRequest {
+        user_id: role.user_id().map(str::to_string),
         conversation_id: body.conversation_id,
         content: body.content,
         workdir: None,

@@ -18,11 +18,36 @@ use crate::sync_util::LockExt;
 pub struct ShellPtyBridgeImpl {
     shell: ShellManager,
     io: ShellIo,
+    /// A user's terminal's sink, whose events are theirs; without it every
+    /// terminal uses `io`.
+    io_for_user: Option<UserIo>,
 }
+
+type UserIo = std::sync::Arc<dyn Fn(&str) -> ShellIo + Send + Sync>;
 
 impl ShellPtyBridgeImpl {
     pub fn new(shell: ShellManager, io: ShellIo) -> Self {
-        Self { shell, io }
+        Self {
+            shell,
+            io,
+            io_for_user: None,
+        }
+    }
+
+    /// Give a server user's terminals a sink of their own (their bus handle).
+    pub fn with_user_io(
+        mut self,
+        io_for_user: impl Fn(&str) -> ShellIo + Send + Sync + 'static,
+    ) -> Self {
+        self.io_for_user = Some(std::sync::Arc::new(io_for_user));
+        self
+    }
+
+    fn io_for(&self, user_id: Option<&str>) -> ShellIo {
+        match (user_id, &self.io_for_user) {
+            (Some(user), Some(io_for_user)) => io_for_user(user),
+            _ => self.io.clone(),
+        }
     }
 }
 
@@ -101,7 +126,12 @@ fn default_limit() -> usize {
 }
 
 impl ShellPtyBridge for ShellPtyBridgeImpl {
-    fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String> {
+    fn dispatch(
+        &self,
+        cmd: &str,
+        args: Value,
+        user_id: Option<&str>,
+    ) -> Result<Option<Value>, String> {
         let state = &self.shell;
         let val = match cmd {
             "shell_platform_supported" => json!(platform::platform_supported()),
@@ -109,7 +139,7 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             "shell_spawn" => {
                 let a: SpawnArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 let res = state.spawn_session(
-                    self.io.clone(),
+                    self.io_for(user_id),
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -123,7 +153,7 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
                 let a: RestartArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 state.sessions.lock_or_recover().remove(&a.session_id);
                 let res = state.spawn_session(
-                    self.io.clone(),
+                    self.io_for(user_id),
                     a.cols,
                     a.rows,
                     a.shell_override,
@@ -140,8 +170,11 @@ impl ShellPtyBridge for ShellPtyBridgeImpl {
             }
             "shell_mark_ready" => {
                 let a: SessionIdArgs = serde_json::from_value(args).map_err(|e| e.to_string())?;
+                // What it buffered goes out through its user's sink, as the
+                // rest of its output does.
+                let io = self.io_for(user_id);
                 state.with_session(a.session_id, |s| {
-                    s.mark_ready(&self.io, a.session_id);
+                    s.mark_ready(&io, a.session_id);
                     Ok(())
                 })?;
                 Value::Null
@@ -349,5 +382,79 @@ impl ShellPtyExecutor for ShellPtyBridgeImpl {
                 return Ok(output);
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use haruspex_core::events::{CoreEvent, EventBus};
+
+    /// A user's terminal, from spawn to exit, early output included, is
+    /// theirs on the event stream; a terminal nobody in particular opened
+    /// (the desktop, a server with no users) is nobody's.
+    #[test]
+    fn a_users_terminal_output_is_stamped_with_them_from_the_first_byte() {
+        let bus = EventBus::default();
+        let mut rx = bus.subscribe();
+        let users_bus = bus.clone();
+        let bridge = ShellPtyBridgeImpl::new(
+            ShellManager::default(),
+            super::super::core_io(bus.clone(), None),
+        )
+        .with_user_io(move |user| super::super::core_io(users_bus.for_user(Some(user)), None));
+
+        let spawn = |user: Option<&str>| -> SessionId {
+            let res = bridge
+                .dispatch(
+                    "shell_spawn",
+                    json!({ "cols": 80, "rows": 24, "shellOverride": "/bin/sh" }),
+                    user,
+                )
+                .unwrap()
+                .unwrap();
+            let id: SessionId = serde_json::from_value(res["sessionId"].clone()).unwrap();
+            // Output it makes before the page is ready is held, then sent.
+            std::thread::sleep(Duration::from_millis(200));
+            bridge
+                .dispatch("shell_mark_ready", json!({ "sessionId": id }), user)
+                .unwrap();
+            bridge
+                .dispatch(
+                    "shell_write",
+                    json!({ "sessionId": id, "data": "echo stamped\nexit\n" }),
+                    user,
+                )
+                .unwrap();
+            id
+        };
+        let anns = spawn(Some("ann")).to_string();
+        let nobodys = spawn(None).to_string();
+
+        let mut by_session: std::collections::HashMap<String, Vec<Option<String>>> =
+            Default::default();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut exits = 0;
+        while exits < 2 && Instant::now() < deadline {
+            match rx.try_recv() {
+                Some(ev) => {
+                    let id = match &ev.event {
+                        CoreEvent::ShellOutput { session_id, .. } => session_id.clone(),
+                        CoreEvent::ShellExit { session_id } => {
+                            exits += 1;
+                            session_id.clone()
+                        }
+                        _ => continue,
+                    };
+                    by_session.entry(id).or_default().push(ev.user_id);
+                }
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(exits, 2, "both terminals should exit");
+        let ann = &by_session[&anns];
+        assert!(ann.len() >= 2, "output and exit: {ann:?}");
+        assert!(ann.iter().all(|u| u.as_deref() == Some("ann")), "{ann:?}");
+        assert!(by_session[&nobodys].iter().all(Option::is_none));
     }
 }

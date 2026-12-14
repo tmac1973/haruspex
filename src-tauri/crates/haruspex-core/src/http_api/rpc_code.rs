@@ -82,7 +82,12 @@ struct ForkArgs {
 }
 
 /// Dispatch Code Owner RPCs. Returns `None` if `cmd` is not a code command.
-pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::response::Response> {
+pub fn dispatch(
+    state: &HttpApiState,
+    role: &crate::http_api::Role,
+    cmd: &str,
+    args: Value,
+) -> Option<axum::response::Response> {
     let db = &state.core.db;
     let resp = match cmd {
         "code_session_list" => match db.list_code_sessions() {
@@ -209,6 +214,7 @@ pub fn dispatch(state: &HttpApiState, cmd: &str, args: Value) -> Option<axum::re
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            req.user_id = role.user_id().map(str::to_string);
             match crate::tools::native::fs::validate_remote_workdir(
                 &req.repo_root,
                 &state.core.data_dir,

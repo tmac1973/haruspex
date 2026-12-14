@@ -57,6 +57,24 @@ The session is listed under **On desktop** and marked **Runs on desktop**. Promp
 
 Read more: other-computers, remote-control
 
+## Share a home server with your household
+
+Run haruspex-server on a box at home and give each person their own sign-in. Admins manage the users and settings; everyone else just uses it.
+
+Tab: a browser on any computer or phone on your network
+Required settings: haruspex-server; Settings → Users → Add a user… from an admin's browser, or `haruspex-server add-user NAME`
+
+Prompt:
+
+> Plan a week of packed lunches that the kids will actually eat.
+
+Example output:
+
+The browser asks for a name and password, then opens the app as that person. Settings → Users lists everyone with an **Admin** box, **New password…** and **Remove**, and each device in Settings → Remote control shows whose it is.
+<!-- media: Settings → Users with two people, and the sign-in form on a phone -->
+
+Read more: server-users, remote-control
+
 ## Drive Haruspex from a script
 
 Send operations to Remote control's HTTP API with a token: start chats and sessions, run jobs, or read Home's cards.
@@ -71,7 +89,7 @@ Prompt:
 Example output:
 
 ```json
-{"value": {"runId": "…"}}
+{ "value": { "runId": "…" } }
 ```
 
 Follow the run with `GET /api/v1/events`, which sends `job-run` as its status and steps change.
@@ -92,7 +110,7 @@ Prompt:
 Example output:
 
 ```json
-{"value": {"stopped": true}}
+{ "value": { "stopped": true } }
 ```
 
 `inference.stop` does the same for the local model server. Later, `inference.start` loads the model again, and `inference.server` says when it's `ready`.

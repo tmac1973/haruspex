@@ -210,6 +210,7 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
     let ack = svc
         .send_turn(
             ChatSendTurnRequest {
+                user_id: None,
                 conversation_id: "conv-1".into(),
                 content: "Make a dark mode chart".into(),
                 workdir: None,
@@ -392,6 +393,7 @@ async fn chat_turn_decodes_multimodal_respects_custom_prompt_and_memory_flag() {
 
     svc.send_turn(
         ChatSendTurnRequest {
+            user_id: None,
             conversation_id: "conv-mm".into(),
             content: "Describe this".into(),
             workdir: None,
@@ -486,6 +488,7 @@ async fn first_request(
 
 fn plain_request(conversation_id: &str, deep_research: bool) -> ChatSendTurnRequest {
     ChatSendTurnRequest {
+        user_id: None,
         conversation_id: conversation_id.into(),
         content: "Compare the two".into(),
         workdir: None,
@@ -670,6 +673,7 @@ async fn chat_tools_with(defer: &str) -> (Vec<String>, String) {
     let mut rx = core.events.subscribe();
     svc.send_turn(
         ChatSendTurnRequest {
+            user_id: None,
             conversation_id: format!("conv-defer-{defer}"),
             content: "Hello".into(),
             workdir: Some(dir.path().to_string_lossy().into_owned()),
@@ -922,4 +926,53 @@ async fn a_turn_that_defers_holds_each_mcp_server_back_until_it_is_loaded() {
         "switched off: {loaded}"
     );
     assert_eq!(mcp_names(&requests[1]), ["mcp__notion__search"]);
+}
+
+#[tokio::test]
+async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
+    let (base_url, _recorded) = spawn_mock_llm(|_, _| sse_text("Hello, Ann.")).await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(Database::open(&dir.path().join("chat.db")).unwrap());
+    let core = Arc::new(HaruspexCore::new(HaruspexCoreConfig::headless(
+        db.clone(),
+        dir.path().join("models"),
+    )));
+    let svc = ChatTurnService::new(core.clone());
+    svc.set_test_descriptor(Some(mock_descriptor(base_url)));
+    let mut rx = core.events.subscribe();
+
+    let mut req = plain_request("conv-ann", false);
+    req.user_id = Some("ann".into());
+    svc.send_turn(req, None, None).unwrap();
+    for _ in 0..100 {
+        let conv = db.get_conversation("conv-ann").unwrap();
+        if conv.messages.iter().any(|m| m.role == "assistant") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let mut events = Vec::new();
+    while let Some(ev) = rx.try_recv() {
+        events.push(ev);
+    }
+    // The turn's events, from start to finish, are Ann's.
+    let turn: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                &e.event,
+                CoreEvent::TokenDelta { .. } | CoreEvent::TurnComplete { .. }
+            )
+        })
+        .collect();
+    assert!(turn
+        .iter()
+        .any(|e| matches!(e.event, CoreEvent::TurnComplete { .. })));
+    assert!(turn.iter().all(|e| e.user_id.as_deref() == Some("ann")));
+    // A request from nowhere (the desktop) stamps nothing.
+    core.events.publish(CoreEvent::SettingsChanged {
+        section: "ui".into(),
+    });
+    assert_eq!(rx.try_recv().unwrap().user_id, None);
 }

@@ -4,4 +4,12 @@ import type { CoreEvent } from "./CoreEvent";
 /**
  * Envelope carrying a monotonically increasing sequence number alongside a [`CoreEvent`].
  */
-export type SequencedEvent = { seq: number, event: CoreEvent, };
+export type SequencedEvent = { seq: number, event: CoreEvent, 
+/**
+ * The server user whose work this is (a turn they started, a shell they
+ * opened), stamped by the bus handle it was published through
+ * ([`super::EventBus::for_user`]). None: the instance's own (models,
+ * server status, jobs), and everything on the desktop or a server with
+ * no users.
+ */
+userId?: string, };

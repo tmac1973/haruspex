@@ -18,8 +18,15 @@ use crate::shell::ShellSendTurnRequest;
 /// `shell_resize`, `shell_kill`, `shell_list_shells`, etc.), keeping `haruspex-core`
 /// decoupled from Tauri and platform PTY crates.
 pub trait ShellPtyBridge: Send + Sync {
-    /// Dispatch a `shell_*` PTY command. Returns `Ok(None)` if `cmd` is unknown.
-    fn dispatch(&self, cmd: &str, args: Value) -> Result<Option<Value>, String>;
+    /// Dispatch a `shell_*` PTY command for `user_id` (the server user
+    /// asking, whose terminal it is; None on the desktop or a server with no
+    /// users). Returns `Ok(None)` if `cmd` is unknown.
+    fn dispatch(
+        &self,
+        cmd: &str,
+        args: Value,
+        user_id: Option<&str>,
+    ) -> Result<Option<Value>, String>;
 }
 
 /// Check `app_settings` (`remote.ownerApiAllowShell`), defaulting to `false`.
@@ -82,10 +89,11 @@ pub fn dispatch(
                 return Some(err_500(state, "Shell turn service is not configured"));
             };
             let inner = args.get("req").cloned().unwrap_or(args);
-            let req: ShellSendTurnRequest = match serde_json::from_value(inner) {
+            let mut req: ShellSendTurnRequest = match serde_json::from_value(inner) {
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
+            req.user_id = role.user_id().map(str::to_string);
             match shell_svc.send_turn(req, Some(Arc::new(state.web_interaction.clone()))) {
                 Ok(ack) => Some(ok_json(ack)),
                 Err(e) => Some(err_500(state, &e)),
@@ -113,7 +121,7 @@ pub fn dispatch(
         }
         _ => {
             let pty = state.shell_pty.as_ref()?;
-            match pty.dispatch(cmd, args) {
+            match pty.dispatch(cmd, args, role.user_id()) {
                 Ok(Some(val)) => Some((StatusCode::OK, Json(val)).into_response()),
                 Ok(None) => None,
                 Err(e) => Some(err_500(state, &e)),

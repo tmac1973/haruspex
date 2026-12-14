@@ -78,6 +78,7 @@ const ORDER = [
 	'remote-control',
 	'remote-control-api',
 	'remote-control-api-settings',
+	'server-users',
 	'other-computers',
 	'settings',
 	'settings-tools',

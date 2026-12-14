@@ -434,7 +434,11 @@ pub async fn run_read_subtask(
     task: &str,
     cancel: CancellationToken,
 ) -> Result<SubtaskRun, String> {
-    run_subtask_child(core, session_id, descriptor, workdir, task, cancel, None).await
+    let owner = SubtaskOwner {
+        session_id,
+        user_id: None,
+    };
+    run_subtask_child(core, owner, descriptor, workdir, task, cancel, None).await
 }
 
 /// What a writing subtask's child needs beyond a reader's.
@@ -459,17 +463,29 @@ impl WriteChild<'_> {
     }
 }
 
+/// Whose a subtask is: its session, and the server user of the turn that
+/// started it (none on the desktop), whose its events are.
+#[derive(Clone, Copy)]
+pub struct SubtaskOwner<'a> {
+    pub session_id: &'a str,
+    pub user_id: Option<&'a str>,
+}
+
 /// Run one subtask in `workdir` to its report: a reader, or with `write` a
 /// writer in its own copy.
 pub async fn run_subtask_child(
     core: &HaruspexCore,
-    session_id: &str,
+    owner: SubtaskOwner<'_>,
     descriptor: BackendDescriptor,
     workdir: PathBuf,
     task: &str,
     cancel: CancellationToken,
     write: Option<WriteChild<'_>>,
 ) -> Result<SubtaskRun, String> {
+    let SubtaskOwner {
+        session_id,
+        user_id,
+    } = owner;
     let turn_id = format!("subtask-{}", uuid::Uuid::new_v4());
     let rounds = subtask_max_rounds(&core.db);
     let timeout = code_setting(&core.db, "codeRunCommandTimeoutSecs")
@@ -478,6 +494,8 @@ pub async fn run_subtask_child(
     let context_size = descriptor.context_size;
     let mut cfg = AgentTurnConfig::new(session_id, turn_id, descriptor);
     cfg.profile = ToolModeProfile::Code;
+    // The parent turn's user: its subtasks' events are theirs too.
+    cfg.user_id = user_id.map(str::to_string);
     cfg.read_only = write.is_none();
     cfg.workdir = Some(workdir.clone());
     cfg.max_iterations = Some(rounds);
@@ -877,9 +895,13 @@ async fn run_job(job: SubtaskJob) -> SubtaskEnd {
         Some(copy) => host_folder(&copy.worktree.root, copy.wsl.as_deref()),
         None => workdir,
     };
+    let owner = SubtaskOwner {
+        session_id: &session,
+        user_id: card.bus.user(),
+    };
     let run = run_subtask_child(
         &core,
-        &session,
+        owner,
         descriptor,
         child_dir,
         &task,

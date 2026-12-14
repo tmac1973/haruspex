@@ -1,0 +1,44 @@
+---
+title: Users on a server
+description: Give the people who share a haruspex-server their own sign-in, choose who administers it, and what that does and doesn't keep apart yet.
+---
+
+# Users on a server
+
+haruspex-server, the version of Haruspex with no window that runs on a home server, can have users. Each person signs in from a browser with a name and password. The desktop app has no users: it is yours alone.
+
+## Turn on sign-in
+
+Add the first user, either from the command line (`haruspex-server add-user NAME`, with the server stopped) or in Settings → Users from an administrator's browser. The first user is always an admin, and the devices added so far become theirs.
+
+From then on everyone signs in. "These computers" and "My whole network" in Settings → Remote control let nobody in, and `--pair` is refused. A server always keeps at least one admin, so sign-in can't be turned off again from a browser.
+
+## Add, change and remove users
+
+Settings → Users is there for admins only.
+
+- **Add a user…**: a name (case doesn't matter) and a password of at least 8 characters.
+- **Admin**: admins change settings, add and revoke devices, manage users, and get the Shell tab. The last admin can't be unticked or removed.
+- **New password…**: signs that person out of every browser.
+- **Remove**: signs them out and revokes their devices.
+
+The command line does the same: `haruspex-server users`, `add-user NAME --admin` and `reset-password NAME`.
+
+## Sign in and out
+
+Open the server's address and enter your name and password. A sign-in lasts 30 days from the last time you opened the page. **Sign out** is the arrow at the top right. Ten wrong passwords in a minute from one address block it for the rest of the minute.
+
+**Use a token or invite code** under the form signs in a device with its token, or a guest with an invite code.
+
+## Devices
+
+In Settings → Remote control each device belongs to a user and shows their name. **Belongs to** picks whose a new device is; it signs in as that person, with what they may do.
+
+## What people who aren't admins get
+
+Chat, Code, Notebooks, Jobs and Home, as anyone does. They see Settings but can't change it, and have no Shell tab, since the shell runs as the server's own account.
+
+## What it doesn't do yet
+
+- Keep people's things apart. Everyone still sees every chat, notebook, Code session and job, and a Code turn can run commands in any folder the server can reach. Give accounts only to people you would share one login with.
+- Give each person their own settings, API keys, MCP servers or shell.

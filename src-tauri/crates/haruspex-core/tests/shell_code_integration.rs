@@ -187,6 +187,7 @@ async fn shell_turn_approves_command_and_injects_terminal_note_and_nested_guard(
 
     svc.send_turn(
         ShellSendTurnRequest {
+            user_id: None,
             session_id: "sh-1".into(),
             content: "list files".into(),
             cwd: dir.path().to_string_lossy().into_owned(),
@@ -277,6 +278,7 @@ async fn code_system_prompt(prepare: impl FnOnce(&Database, &std::path::Path)) -
     let mut rx = core.events.subscribe();
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: "code-trust".into(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "inspect repo".into(),
@@ -341,6 +343,7 @@ async fn code_turn_injects_agents_md_and_runs_a_subtask() {
 
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: "code-1".into(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "inspect repo".into(),
@@ -415,6 +418,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
     code_svc
         .send_turn(
             CodeSendTurnRequest {
+                user_id: None,
                 session_id: "code-ro".into(),
                 repo_root: dir.path().to_string_lossy().into_owned(),
                 content: "Second question".into(),
@@ -467,6 +471,7 @@ async fn code_and_shell_preserve_history_and_code_enforces_read_only() {
     shell_svc
         .send_turn(
             ShellSendTurnRequest {
+                user_id: None,
                 session_id: "sh-hist".into(),
                 content: "Follow up".into(),
                 cwd: dir.path().to_string_lossy().into_owned(),
@@ -548,6 +553,7 @@ async fn turn_ended(rx: &mut haruspex_core::events::EventReceiver, session: &str
 
 fn code_request(session: &str, repo: &std::path::Path, content: &str) -> CodeSendTurnRequest {
     CodeSendTurnRequest {
+        user_id: None,
         session_id: session.into(),
         repo_root: repo.to_string_lossy().into_owned(),
         content: content.into(),
@@ -1501,6 +1507,7 @@ async fn name_a_session(title_before: &str, name_from: Option<&str>) -> (String,
     let mut rx = core.events.subscribe();
     svc.send_turn(
         CodeSendTurnRequest {
+            user_id: None,
             session_id: row.id.clone(),
             repo_root: dir.path().to_string_lossy().into_owned(),
             content: "the build fails".into(),

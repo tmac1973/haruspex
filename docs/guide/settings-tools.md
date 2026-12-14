@@ -89,6 +89,12 @@ Use your Code sessions from other computers. Off; port 8788.
 
 See the `remote-control` page.
 
+## Users
+
+On haruspex-server, for admins: who signs in, and who administers it.
+
+See the `server-users` page.
+
 ## Feedback
 
 - **Open feedback issue…**: a filled-in GitHub issue, API keys removed; check it first.

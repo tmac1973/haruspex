@@ -146,8 +146,9 @@ If every administrator's device is gone, pair a new one with `--pair NAME
 
 ## Users
 
-A server can have users, each signing in with a name and a password. Add
-them with the server stopped:
+A server can have users, each signing in with a name and a password. An
+admin manages them in Settings → Users, or from the command line with the
+server stopped:
 
 ```bash
 haruspex-server add-user ann --admin
@@ -159,7 +160,10 @@ haruspex-server reset-password bob
 The password comes from `--password-file F`, `$HARUSPEX_PASSWORD` or a
 prompt, and needs at least 8 characters. It is kept as an argon2id hash.
 The first user is always an admin, and takes over every device paired
-before there were users, so nothing that worked stops working.
+before there were users, so nothing that worked stops working. A server
+keeps at least one admin: the last one can't be demoted or removed, so
+sign-in can't be turned off again from a browser. Removing a user revokes
+their devices.
 
 Once a server has a user, nobody gets in without being someone:
 
@@ -167,13 +171,19 @@ Once a server has a user, nobody gets in without being someone:
   the last time the page was opened, and ends at once on **Sign out**, a new
   password, or when the user is removed. Wrong passwords count toward the
   same one-minute lockout as wrong tokens.
-- Every device belongs to a user. A device an admin adds in Settings →
-  Remote control is the admin's own. `--pair` is refused.
+- Every device belongs to a user, shown beside it in Settings → Remote
+  control; **Belongs to** picks whose a new one is (the admin's own by
+  default). `--pair` is refused.
 - Trusted computers ("These computers", "My whole network") get nothing:
   a computer is no one in particular.
 - Only admins change settings and use the Shell tab, which runs as the
   server's own account. Everyone else sees Settings read-only, and has no
   Shell tab.
+
+Events carry the user whose work they are (`userId` on `/api/v1/events`):
+their chat, Code and shell turns, Code subtasks and session names, and the
+output of terminals they open. Jobs, models and the server's own events
+carry none. Nothing filters on it yet; per-user data will (#1782).
 
 Users don't have their own data yet. Everyone still sees every chat,
 notebook, Code session and job, and Code's `run_command` can reach any

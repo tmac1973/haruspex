@@ -24,6 +24,7 @@
 	import VideoEditingSection from '#lib/components/settings/VideoEditingSection.svelte';
 	import RemoteSection from '#lib/components/settings/RemoteSection.svelte';
 	import OwnerApiSection from '#lib/components/settings/OwnerApiSection.svelte';
+	import UsersSection from '#lib/components/settings/UsersSection.svelte';
 	import FeedbackSection from '#lib/components/settings/FeedbackSection.svelte';
 	import LicencesSection from '#lib/components/settings/LicencesSection.svelte';
 	import type { Category } from '#lib/components/settings/categories.ts';
@@ -45,6 +46,8 @@
 		icon: string;
 		/** Things in the section that need the user; a count beside the label. */
 		badge?: () => number;
+		/** Whether the rail lists it at all; always, without this. */
+		shown?: () => boolean;
 	}
 
 	interface CategoryGroup {
@@ -194,6 +197,14 @@
 					label: 'Remote control',
 					subtitle: 'Use your Code sessions from your other computers.',
 					icon: '<rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect><line x1="12" y1="18" x2="12.01" y2="18"></line>'
+				},
+				{
+					id: 'users',
+					label: 'Users',
+					subtitle: 'Who signs in to this server.',
+					icon: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path>',
+					// A server's, for its admins: the desktop has no users.
+					shown: () => !isTauriRuntime() && isAdminSession()
 				}
 			]
 		},
@@ -227,7 +238,11 @@
 			// Settings → Agent became Settings → Chat.
 			const stored = localStorage.getItem(STORAGE_KEY);
 			const saved = (stored === 'agent' ? 'chat' : stored) as Category | null;
-			if (saved && !getSettingsNav().category && categories.some((c) => c.id === saved)) {
+			if (
+				saved &&
+				!getSettingsNav().category &&
+				categories.some((c) => c.id === saved && (c.shown?.() ?? true))
+			) {
 				activeCategory = saved;
 			}
 		} catch {
@@ -294,7 +309,7 @@
 	<nav class="rail thin-scroll" aria-label="Settings categories">
 		{#each groups as group (group.label)}
 			<span class="group-label">{group.label}</span>
-			{#each group.items as cat (cat.id)}
+			{#each group.items.filter((c) => c.shown?.() ?? true) as cat (cat.id)}
 				{@const badge = cat.badge?.() ?? 0}
 				<button
 					class="rail-item"
@@ -403,6 +418,8 @@
 					<RemoteSection />
 				{:else if activeCategory === 'remoteControl'}
 					<OwnerApiSection />
+				{:else if activeCategory === 'users'}
+					<UsersSection />
 				{:else if activeCategory === 'feedback'}
 					<FeedbackSection />
 				{:else if activeCategory === 'licences'}
