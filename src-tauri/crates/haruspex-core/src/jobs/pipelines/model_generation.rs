@@ -323,7 +323,6 @@ impl Run<'_> {
             .ok()?;
         let hash = self
             .ctx
-            .core
             .job_images()?
             .store_image(&png, width, height)
             .await?;

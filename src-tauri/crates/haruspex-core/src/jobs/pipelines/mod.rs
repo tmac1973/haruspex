@@ -214,6 +214,8 @@ pub const CANCELLED: &str = "Cancelled";
 /// Execution context passed to every Rust job pipeline.
 pub struct PipelineContext {
     pub core: Arc<HaruspexCore>,
+    /// Whose job this is: its tables, folders and events.
+    pub scope: crate::scope::UserScope,
     pub job: JobWithSteps,
     pub run_id: i64,
     pub descriptor: BackendDescriptor,
@@ -241,8 +243,10 @@ struct LiveProgress {
 }
 
 impl PipelineContext {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         core: Arc<HaruspexCore>,
+        scope: crate::scope::UserScope,
         job: JobWithSteps,
         run_id: i64,
         descriptor: BackendDescriptor,
@@ -253,6 +257,7 @@ impl PipelineContext {
         let workdir = (!job.working_dir.trim().is_empty()).then(|| PathBuf::from(&job.working_dir));
         Self {
             core,
+            scope,
             job,
             run_id,
             descriptor,
@@ -268,6 +273,27 @@ impl PipelineContext {
         }
     }
 
+    /// The host's image models, keeping what they make in this run's
+    /// owner's tables.
+    pub fn job_images(&self) -> Option<Arc<dyn crate::job_images::JobImageHost>> {
+        self.core.job_images(&self.scope.db)
+    }
+
+    /// The host's video models, for this run's owner.
+    pub fn job_video(&self) -> Option<Arc<dyn crate::job_video::JobVideoHost>> {
+        self.core.job_video(&self.scope.db)
+    }
+
+    /// The host's music and speech, for this run's owner.
+    pub fn job_sound(&self) -> Option<Arc<dyn crate::job_media::JobSoundHost>> {
+        self.core.job_sound(&self.scope.db)
+    }
+
+    /// The host's video and audio commands, for this run's owner.
+    pub fn job_media(&self) -> Option<Arc<dyn crate::job_media::JobMediaHost>> {
+        self.core.job_media(&self.scope.db)
+    }
+
     /// The runner this run is on, so the pipeline can start a chained run.
     pub fn with_runner(mut self, runner: crate::jobs::JobRunner) -> Self {
         self.runner = Some(runner);
@@ -279,12 +305,14 @@ impl PipelineContext {
         self.runner
             .as_ref()
             .ok_or("this run can't start another")?
-            .run_now(job_id, "chained")
+            .run_now(&self.scope, job_id, "chained")
     }
 
-    /// Stop run `run_id`. Whether it was running here.
+    /// Stop this user's run `run_id`. Whether it was running here.
     pub fn cancel_run(&self, run_id: i64) -> bool {
-        self.runner.as_ref().is_some_and(|r| r.cancel_run(run_id))
+        self.runner
+            .as_ref()
+            .is_some_and(|r| r.cancel_run(self.scope.user_id(), run_id))
     }
 
     /// Keep what the step in flight had done, for the runner to store on it
@@ -326,7 +354,7 @@ impl PipelineContext {
     }
 
     fn publish_live(&self, live: &LiveProgress) {
-        self.core.events.publish(CoreEvent::JobProgress {
+        self.scope.events.publish(CoreEvent::JobProgress {
             job_id: self.job.id,
             run_id: self.run_id,
             status: "running".into(),
@@ -361,7 +389,7 @@ impl PipelineContext {
         self.live_step.store(ordering, Ordering::SeqCst);
         self.steps_marked.store(true, Ordering::SeqCst);
         if let Err(e) =
-            self.core
+            self.scope
                 .db
                 .mark_run_step_started(self.run_id, ordering, now_ms(), prompt_rendered)
         {
@@ -386,7 +414,7 @@ impl PipelineContext {
         error: Option<&str>,
         stats: Option<&StepStats>,
     ) {
-        if let Err(e) = self.core.db.mark_run_step_finished(
+        if let Err(e) = self.scope.db.mark_run_step_finished(
             self.run_id,
             ordering,
             status,
@@ -419,6 +447,7 @@ impl PipelineContext {
         );
         cfg.profile = ToolModeProfile::Job;
         cfg.workdir = self.workdir.clone();
+        cfg.scope = Some(self.scope.clone());
         let inference = get_section_value(&self.core.db, SettingsSection::Inference)
             .ok()
             .flatten();
@@ -551,9 +580,8 @@ impl PipelineContext {
             read_only: false,
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
-            // A job is the instance's own until jobs have owners (#1782).
-            user_db: Some(self.core.scopes.local().db),
-            bus: self.core.events.clone(),
+            user_db: Some(self.scope.db.clone()),
+            bus: self.scope.events.clone(),
             redactor: self.core.redactor.clone(),
             screen: self.core.screen.clone(),
             interaction: self.interaction.clone(),

@@ -309,11 +309,7 @@ pub fn run() {
             // crash) can't go on: mark them interrupted, once, before this
             // session's runner takes any. Not the window's job: a webview
             // reload must not touch a run the core is still doing.
-            match core_facade.db.recover_orphan_runs() {
-                Ok(swept) if swept > 0 => log::info!("jobs: {swept} unfinished run(s) marked interrupted"),
-                Ok(_) => {}
-                Err(e) => log::warn!("jobs: unfinished runs not recovered: {e}"),
-            }
+            haruspex_core::jobs::recover_orphan_runs(&core_facade.scopes);
             let job_runner =
                 std::sync::Arc::new(haruspex_core::jobs::JobRunner::new(core_facade.clone()));
             let job_scheduler = std::sync::Arc::new(haruspex_core::jobs::JobScheduler::new(
@@ -559,17 +555,14 @@ pub fn run() {
                 core_arc.set_job_images(host_tools::media::job_images::host(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
-                    core_arc.scopes.local().db,
                 ));
                 core_arc.set_job_video(host_tools::media::job_video::host(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
-                    core_arc.scopes.local().db,
                 ));
                 let (sound, media) = host_tools::media::job_media::hosts(
                     host_tools::media::media_host(app.handle()),
                     app.state::<Database>().inner().clone(),
-                    core_arc.scopes.local().db,
                 );
                 core_arc.set_job_sound(sound);
                 core_arc.set_job_media(media);
@@ -681,6 +674,7 @@ pub fn run() {
                             .start_from_database(
                                 &integrations::email::watch_host::watch_host(&srv_app),
                                 &srv_db,
+                                &srv_app.state::<haruspex_core::db::UserDb>(),
                             );
                         server::auto_start_local_server_if_configured(srv_app, srv_db).await;
                     });

@@ -624,13 +624,13 @@ fn run_io(ctx: &PipelineContext, cfg: &VideoSequenceConfig) -> Result<RunIo, Sta
         .clone()
         .filter(|w| !w.as_os_str().is_empty())
         .ok_or_else(|| StageError::Failed(NO_WORKDIR.into()))?;
-    let (Some(video), Some(media)) = (ctx.core.job_video(), ctx.core.job_media()) else {
+    let (Some(video), Some(media)) = (ctx.job_video(), ctx.job_media()) else {
         return Err(StageError::Failed(NO_HOSTS.into()));
     };
     Ok(RunIo {
         video,
-        images: ctx.core.job_images(),
-        sound: ctx.core.job_sound(),
+        images: ctx.job_images(),
+        sound: ctx.job_sound(),
         media,
         files: files::RunFiles::new(Some(&workdir), &cfg.episode_dir),
         working_dir: workdir.to_string_lossy().into_owned(),

@@ -308,7 +308,7 @@ impl Run<'_> {
     /// confined, and never making a branch of its own.
     fn create_fix_job(&self, row: &GitHubRequestRow, worktree: &str) -> Result<i64, String> {
         let parent = &self.ctx.job;
-        self.db().create_job(&JobInput {
+        self.ctx.scope.db.create_job(&JobInput {
             name: format!("GitHub request: {}#{}", row.repo, row.issue_number),
             description: Some(format!("A fix asked for in {}", row.comment_url)),
             working_dir: worktree.into(),
@@ -333,7 +333,7 @@ impl Run<'_> {
     // ── Fix ─────────────────────────────────────────────────────────────
 
     fn fix_job_exists(&self, job_id: Option<i64>) -> bool {
-        job_id.is_some_and(|id| self.db().get_job(id).is_ok())
+        job_id.is_some_and(|id| self.ctx.scope.db.get_job(id).is_ok())
     }
 
     /// Start the row's coding job. The row stays in `fixing` for later Checks.
@@ -371,7 +371,7 @@ impl Run<'_> {
             return Ok(Settled::Done);
         }
         let job_id = row.chained_job_id.unwrap_or_default();
-        let last = self.db().list_job_runs(job_id)?.into_iter().next();
+        let last = self.ctx.scope.db.list_job_runs(job_id)?.into_iter().next();
         // No run (a stop before it started), or one the app closed under.
         let Some(last) = last.filter(|r| r.status != "interrupted") else {
             return Ok(Settled::Restart);

@@ -24,10 +24,11 @@ fn call(name: &'static str, args: serde_json::Value) -> Reply {
 
 /// A pipeline context for a job working in `ws`, on the harness's model.
 fn context(h: &Harness, ws: &std::path::Path) -> PipelineContext {
-    let job_id = make_job(&h.db, "model_generation", Some(ws), None, &[]);
+    let job_id = make_job(&h.user, "model_generation", Some(ws), None, &[]);
     PipelineContext::new(
         h.core.clone(),
-        h.db.get_job(job_id).unwrap(),
+        h.scope(),
+        h.user.get_job(job_id).unwrap(),
         1,
         h.descriptor.clone(),
         Arc::new(HeadlessInteractionDelegate),

@@ -342,7 +342,7 @@ async fn setup(script: Vec<Reply>) -> Setup {
         "repos": [{ "repo": REPO, "checkout": checkout.to_string_lossy() }],
         "dailyLimit": 5
     });
-    let job_id = make_job(&h.db, "github_requests", None, Some(config), &[]);
+    let job_id = make_job(&h.user, "github_requests", None, Some(config), &[]);
     Setup { h, gh, git, job_id }
 }
 
@@ -549,7 +549,7 @@ async fn a_run_with_github_off_or_a_working_folder_fails_and_says_why() {
 
     let ws = s.h.workspace("ws");
     let with_folder = make_job(
-        &s.h.db,
+        &s.h.user,
         "github_requests",
         Some(&ws),
         Some(json!({ "repos": [{ "repo": REPO, "checkout": "/x" }] })),
@@ -627,16 +627,16 @@ async fn a_fix_is_planned_on_its_branch_and_handed_to_a_coding_job() {
 
     // The coding job works there, confined, on the parent's model, and was started.
     let job_id = row.chained_job_id.expect("a coding job");
-    let job = s.h.db.get_job(job_id).unwrap();
+    let job = s.h.user.get_job(job_id).unwrap();
     assert_eq!(job.job_type, "autonomous_coding");
     assert_eq!(job.working_dir, worktree);
-    let summary = s.h.db.list_jobs().unwrap();
+    let summary = s.h.user.list_jobs().unwrap();
     let summary = summary.iter().find(|j| j.id == job_id).unwrap();
     assert_eq!(summary.parent_job_id, Some(s.job_id));
     let config: Value = serde_json::from_str(job.type_config.as_deref().unwrap()).unwrap();
     assert_eq!(config["confined"], true);
     assert_eq!(config["plan_dir"], ".haruspex-request");
-    let runs = s.h.db.list_job_runs(job_id).unwrap();
+    let runs = s.h.user.list_job_runs(job_id).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].trigger, "chained");
     assert!(run.steps[1]
@@ -644,8 +644,8 @@ async fn a_fix_is_planned_on_its_branch_and_handed_to_a_coding_job() {
         .as_deref()
         .unwrap()
         .contains("started the fix"));
-    s.h.runner.cancel_run(runs[0].id);
-    wait_for_run(&s.h.db, runs[0].id).await;
+    s.h.runner.cancel_run(None, runs[0].id);
+    wait_for_run(&s.h.user, runs[0].id).await;
 }
 
 /// A fix row whose coding run ended as `status`, as a Check finds it.
@@ -654,17 +654,17 @@ fn fixing_row(s: &Setup, status: &str, error: Option<&str>) -> (i64, PathBuf) {
     let worktree = s.h.workspace("worktrees/haruspex-r-7-1");
     std::fs::create_dir_all(worktree.join(".haruspex-request")).unwrap();
     std::fs::write(worktree.join(".haruspex-request/phase-01-fix.md"), PLAN).unwrap();
-    let coding = make_job(&s.h.db, "autonomous_coding", Some(&worktree), None, &[]);
+    let coding = make_job(&s.h.user, "autonomous_coding", Some(&worktree), None, &[]);
     let run_id =
-        s.h.db
+        s.h.user
             .create_job_run(coding, "chained", &["Run".to_string()])
             .unwrap();
     if status != "running" {
-        s.h.db
+        s.h.user
             .mark_run_finished(run_id, status, now(), error)
             .unwrap();
     } else {
-        s.h.db.mark_run_started(run_id, now()).unwrap();
+        s.h.user.mark_run_started(run_id, now()).unwrap();
     }
     let id = s
         .h
@@ -786,8 +786,8 @@ async fn a_coding_run_still_going_is_waited_for_and_a_failed_one_fails_the_fix()
     assert!(s.gh.posted().is_empty());
 
     let coding = row.chained_job_id.unwrap();
-    let last = s.h.db.list_job_runs(coding).unwrap()[0].id;
-    s.h.db
+    let last = s.h.user.list_job_runs(coding).unwrap()[0].id;
+    s.h.user
         .mark_run_finished(last, "failed", now(), Some("the build broke"))
         .unwrap();
     let run = run_job(&s.h, s.job_id).await;

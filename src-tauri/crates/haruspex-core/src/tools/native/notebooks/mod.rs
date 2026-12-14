@@ -191,7 +191,7 @@ fn source_of(ctx: &ToolExecContext) -> String {
         let name = found[1]
             .parse::<i64>()
             .ok()
-            .and_then(|id| db.and_then(|d| d.get_job(id).ok()))
+            .and_then(|id| ctx.user_db.as_ref().and_then(|u| u.get_job(id).ok()))
             .map_or_else(|| "a job".to_string(), |j| j.name);
         set(
             "job",

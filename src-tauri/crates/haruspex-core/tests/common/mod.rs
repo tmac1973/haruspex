@@ -17,11 +17,12 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
-use haruspex_core::db::{Database, JobInput, JobRunWithSteps, JobStepInput};
+use haruspex_core::db::{Database, JobInput, JobRunWithSteps, JobStepInput, UserDb};
 use haruspex_core::inference::{
     BackendDescriptor, BackendKind, ModelCapabilityTier, ReasoningMode,
 };
 use haruspex_core::jobs::JobRunner;
+use haruspex_core::scope::UserScope;
 use haruspex_core::{HaruspexCore, HaruspexCoreConfig};
 
 /// What the scripted model does with one request.
@@ -197,6 +198,8 @@ pub async fn spawn_mock_llm(
 pub struct Harness {
     pub dir: tempfile::TempDir,
     pub db: Arc<Database>,
+    /// The instance's own user's tables, where the jobs are.
+    pub user: UserDb,
     pub core: Arc<HaruspexCore>,
     pub runner: Arc<JobRunner>,
     pub llm: MockLlm,
@@ -204,6 +207,11 @@ pub struct Harness {
 }
 
 impl Harness {
+    /// The instance's own user, whose jobs these are.
+    pub fn scope(&self) -> UserScope {
+        self.core.scopes.local()
+    }
+
     /// A fresh working folder inside the harness's own.
     pub fn workspace(&self, name: &str) -> std::path::PathBuf {
         let path = self.dir.path().join(name);
@@ -230,6 +238,7 @@ pub async fn harness_with(
     Harness {
         dir,
         db,
+        user: core.scopes.local().db,
         core,
         runner,
         llm,
@@ -262,7 +271,7 @@ pub fn job_input(name: &str, job_type: &str) -> JobInput {
 
 /// Make a job of `job_type` with a working folder, a config and step prompts.
 pub fn make_job(
-    db: &Database,
+    db: &UserDb,
     job_type: &str,
     working_dir: Option<&std::path::Path>,
     config: Option<Value>,
@@ -288,7 +297,7 @@ pub fn make_job(
     job_id
 }
 
-pub async fn wait_for_run(db: &Database, run_id: i64) -> JobRunWithSteps {
+pub async fn wait_for_run(db: &UserDb, run_id: i64) -> JobRunWithSteps {
     for _ in 0..250 {
         let run = db.get_job_run(run_id).unwrap();
         if run.status != "queued" && run.status != "running" {
@@ -301,8 +310,8 @@ pub async fn wait_for_run(db: &Database, run_id: i64) -> JobRunWithSteps {
 
 /// Run job `job_id` by hand and wait for it to end.
 pub async fn run_job(h: &Harness, job_id: i64) -> JobRunWithSteps {
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    wait_for_run(&h.db, run_id).await
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    wait_for_run(&h.user, run_id).await
 }
 
 pub fn result_of(run: &JobRunWithSteps) -> Value {

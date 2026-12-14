@@ -2,7 +2,7 @@
 //! Settings → API keys' "Used by" line. Only ids and URLs: a key's value
 //! never leaves the secret store.
 
-use super::Database;
+use super::UserDb;
 use serde::Serialize;
 
 /// A job or Code session that runs on a remote server, with the key it names.
@@ -34,7 +34,7 @@ fn backend_refs(backend: &str) -> Option<(String, Option<String>)> {
     Some((url.to_string(), key))
 }
 
-impl Database {
+impl UserDb {
     /// Every job and Code session with its own remote server.
     pub fn api_key_references(&self) -> Result<Vec<ApiKeyReference>, String> {
         let conn = self.conn();
@@ -92,6 +92,16 @@ impl Database {
         }
         Ok(out)
     }
+}
+
+/// What every one of `users` names: a key is the instance's, so its "Used
+/// by" spans them.
+pub fn api_key_references_of(users: &[UserDb]) -> Result<Vec<ApiKeyReference>, String> {
+    let mut out = Vec::new();
+    for user in users {
+        out.extend(user.api_key_references()?);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

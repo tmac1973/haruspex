@@ -23,6 +23,7 @@ use crate::jobs::pipelines::{
     dispatch_pipeline, is_rust_owned_job_type, plan_step_prompts, PipelineContext,
 };
 use crate::jobs::scheduler::is_paused_by_lean;
+use crate::scope::UserScope;
 use crate::settings::{get_section_value, SettingsSection};
 use crate::sync_util::LockExt;
 use crate::time_util::now_ms;
@@ -47,7 +48,29 @@ pub struct ActiveJobRun {
     pub started_at: i64,
 }
 
+/// A run, by whose it is: each user's jobs and runs are numbered in their
+/// own tables, so a run id alone names a run only within one user's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct RunKey {
+    user: Option<String>,
+    run_id: i64,
+}
+
+impl RunKey {
+    fn new(user: Option<&str>, run_id: i64) -> Self {
+        Self {
+            user: user.map(String::from),
+            run_id,
+        }
+    }
+}
+
+/// A job, by whose it is: a user and their job id.
+type JobKey = (Option<String>, i64);
+
 struct ActiveEntry {
+    /// Whose run it is.
+    user: Option<String>,
     job_id: i64,
     run_id: i64,
     job_type: String,
@@ -107,7 +130,7 @@ fn holds_awake(ui: &Value, job_type: &str) -> bool {
 /// The state every run task shares with the runner.
 struct Shared {
     core: Arc<HaruspexCore>,
-    active: Mutex<HashMap<i64, ActiveEntry>>,
+    active: Mutex<HashMap<RunKey, ActiveEntry>>,
     /// Woken whenever a run starts or leaves, for queued runs to look again.
     queue_changed: Notify,
     /// Woken when a job's schedule may have changed, for the scheduler to
@@ -118,8 +141,8 @@ struct Shared {
     write_guard: Arc<crate::code::CodeWriteGuard>,
     /// A descriptor tests point every run at, in place of the job's model.
     test_descriptor: Mutex<Option<BackendDescriptor>>,
-    /// Per job, the follow-up runs its last arrival still has to come.
-    arrivals: Mutex<HashMap<i64, Arc<FollowUps>>>,
+    /// Per user and job, the follow-up runs its last arrival still has to come.
+    arrivals: Mutex<HashMap<JobKey, Arc<FollowUps>>>,
     /// When follow-up runs may start, counted from the arrival.
     follow_up_delays: Mutex<Vec<Duration>>,
 }
@@ -180,23 +203,23 @@ impl JobRunner {
         *self.shared.follow_up_delays.lock_or_recover() = delays;
     }
 
-    /// Whether job `job_id` has a run queued or running.
-    fn is_busy(&self, job_id: i64) -> bool {
+    /// Whether `scope`'s job `job_id` has a run queued or running.
+    fn is_busy(&self, scope: &UserScope, job_id: i64) -> bool {
         self.shared
             .active
             .lock_or_recover()
             .values()
-            .any(|e| e.job_id == job_id)
+            .any(|e| e.job_id == job_id && e.user.as_deref() == scope.user_id())
     }
 
-    fn start_arrival_run(&self, job_id: i64) {
-        match self.run_now(job_id, "email") {
+    fn start_arrival_run(&self, scope: &UserScope, job_id: i64) {
+        match self.run_now(scope, job_id, "email") {
             Ok(run_id) => log::info!("jobs: something arrived for job {job_id} (run {run_id})"),
             Err(e) => log::warn!("jobs: job {job_id} did not start on an arrival: {e}"),
         }
     }
 
-    /// Something arrived for job `job_id` (a request in the inbox its watcher
+    /// Something arrived for `scope`'s job `job_id` (a request in the inbox its watcher
     /// saw): run it now, or after the run it has.
     ///
     /// An arrival is only a hint, and one run can miss what it hints at: a
@@ -206,23 +229,25 @@ impl JobRunner {
     /// delays: one does when an arrival came while the job was busy, or a
     /// request still waits for its Sent copy; when neither holds, the
     /// follow-ups end. A newer arrival replaces the ones before it.
-    pub fn request_arrived(&self, job_id: i64) {
+    pub fn request_arrived(&self, scope: &UserScope, job_id: i64) {
+        let key = (scope.user_id().map(String::from), job_id);
         let mine = Arc::new(FollowUps::default());
         if let Some(earlier) = self
             .shared
             .arrivals
             .lock_or_recover()
-            .insert(job_id, mine.clone())
+            .insert(key.clone(), mine.clone())
         {
             earlier.cancel.cancel();
         }
-        if self.is_busy(job_id) {
+        if self.is_busy(scope, job_id) {
             mine.again.store(true, Ordering::SeqCst);
         } else {
-            self.start_arrival_run(job_id);
+            self.start_arrival_run(scope, job_id);
         }
 
         let runner = self.clone();
+        let scope = scope.clone();
         let delays = self.shared.follow_up_delays.lock_or_recover().clone();
         tokio::spawn(async move {
             let started = tokio::time::Instant::now();
@@ -231,23 +256,23 @@ impl JobRunner {
                     _ = mine.cancel.cancelled() => return,
                     _ = tokio::time::sleep_until(started + delay) => {}
                 }
-                if !runner.follow_up(job_id, &mine) {
+                if !runner.follow_up(&scope, job_id, &mine) {
                     break;
                 }
             }
             // Done, unless a newer arrival took this job's place meanwhile.
             let mut arrivals = runner.shared.arrivals.lock_or_recover();
-            if arrivals.get(&job_id).is_some_and(|f| Arc::ptr_eq(f, &mine)) {
-                arrivals.remove(&job_id);
+            if arrivals.get(&key).is_some_and(|f| Arc::ptr_eq(f, &mine)) {
+                arrivals.remove(&key);
             }
         });
     }
 
     /// One follow-up of an arrival. `false` when there is nothing left to
     /// follow up.
-    fn follow_up(&self, job_id: i64, mine: &FollowUps) -> bool {
+    fn follow_up(&self, scope: &UserScope, job_id: i64, mine: &FollowUps) -> bool {
         // Still going: the next follow-up looks again.
-        if self.is_busy(job_id) {
+        if self.is_busy(scope, job_id) {
             mine.again.store(true, Ordering::SeqCst);
             return true;
         }
@@ -258,7 +283,7 @@ impl JobRunner {
             .email_requests_open(job_id)
             .is_ok_and(|rows| rows.iter().any(|r| r.state == "waiting_sent"));
         if mine.again.swap(false, Ordering::SeqCst) || waiting {
-            self.start_arrival_run(job_id);
+            self.start_arrival_run(scope, job_id);
             true
         } else {
             false
@@ -284,20 +309,21 @@ impl JobRunner {
         is_rust_owned_job_type(job_type)
     }
 
-    /// Whether this runner runs job `job_id`; false for one that is gone.
-    pub fn owns_job(&self, job_id: i64) -> bool {
-        self.shared
-            .core
+    /// Whether this runner runs `scope`'s job `job_id`; false for one that is
+    /// gone.
+    pub fn owns_job(&self, scope: &UserScope, job_id: i64) -> bool {
+        scope
             .db
             .get_job(job_id)
             .is_ok_and(|job| self.runs_job_type(&job.job_type))
     }
 
-    /// The runs queued or running now, oldest first.
-    pub fn list_active(&self) -> Vec<ActiveJobRun> {
+    /// `user`'s runs queued or running now, oldest first.
+    pub fn list_active(&self, user: Option<&str>) -> Vec<ActiveJobRun> {
         let guard = self.shared.active.lock_or_recover();
         let mut out: Vec<ActiveJobRun> = guard
             .values()
+            .filter(|e| e.user.as_deref() == user)
             .map(|e| ActiveJobRun {
                 job_id: e.job_id,
                 run_id: e.run_id,
@@ -311,10 +337,11 @@ impl JobRunner {
         out
     }
 
-    /// Cancel a queued or running run. `false` when this runner has no such run.
-    pub fn cancel_run(&self, run_id: i64) -> bool {
+    /// Cancel `user`'s queued or running run. `false` when this runner has no
+    /// such run.
+    pub fn cancel_run(&self, user: Option<&str>, run_id: i64) -> bool {
         let guard = self.shared.active.lock_or_recover();
-        match guard.get(&run_id) {
+        match guard.get(&RunKey::new(user, run_id)) {
             Some(entry) => {
                 entry.cancel.cancel();
                 true
@@ -324,20 +351,27 @@ impl JobRunner {
     }
 
     /// Queue a run nobody is there to answer for.
-    pub fn run_now(&self, job_id: i64, trigger: &str) -> Result<i64, String> {
-        self.run_now_with_delegate(job_id, trigger, Arc::new(HeadlessInteractionDelegate))
+    pub fn run_now(&self, scope: &UserScope, job_id: i64, trigger: &str) -> Result<i64, String> {
+        self.run_now_with_delegate(
+            scope,
+            job_id,
+            trigger,
+            Arc::new(HeadlessInteractionDelegate),
+        )
     }
 
-    /// Queue a run of job `job_id`, with the delegate its turns ask through.
-    /// Returns the run's id; `Err` when the job can't run here or as it stands.
+    /// Queue a run of `scope`'s job `job_id`, with the delegate its turns ask
+    /// through. Returns the run's id; `Err` when the job can't run here or as
+    /// it stands.
     pub fn run_now_with_delegate(
         &self,
+        scope: &UserScope,
         job_id: i64,
         trigger: &str,
         interaction: Arc<dyn InteractionDelegate>,
     ) -> Result<i64, String> {
         let db = &self.shared.core.db;
-        let job = db.get_job(job_id)?;
+        let job = scope.db.get_job(job_id)?;
         if !self.runs_job_type(&job.job_type) {
             return Err(format!("Haruspex has no {} job type.", job.job_type));
         }
@@ -345,12 +379,14 @@ impl JobRunner {
             return Err("Lean mode pauses this job type.".into());
         }
         let step_prompts = plan_step_prompts(&job)?;
-        let run_id = db.create_job_run(job_id, trigger, &step_prompts)?;
+        let run_id = scope.db.create_job_run(job_id, trigger, &step_prompts)?;
 
         let cancel = CancellationToken::new();
+        let key = RunKey::new(scope.user_id(), run_id);
         self.shared.active.lock_or_recover().insert(
-            run_id,
+            key.clone(),
             ActiveEntry {
+                user: key.user.clone(),
                 job_id,
                 run_id,
                 job_type: job.job_type.clone(),
@@ -363,7 +399,7 @@ impl JobRunner {
                 holds_awake: holds_awake(&ui_settings(db), &job.job_type),
             },
         );
-        self.shared.core.events.publish(CoreEvent::JobProgress {
+        scope.events.publish(CoreEvent::JobProgress {
             job_id,
             run_id,
             status: "queued".into(),
@@ -372,6 +408,7 @@ impl JobRunner {
         });
 
         let shared = self.shared.clone();
+        let scope = scope.clone();
         tokio::spawn(async move {
             shared.sync_keep_awake().await;
             // What the run writes is the run's, so its tools may tidy it.
@@ -379,11 +416,24 @@ impl JobRunner {
             crate::tools::created_files::in_run(
                 db,
                 run_id,
-                shared.execute(job, run_id, interaction, cancel),
+                shared.execute(scope, job, key, interaction, cancel),
             )
             .await;
         });
         Ok(run_id)
+    }
+}
+
+/// Mark interrupted the runs a previous session left queued or running (a
+/// hard close, a crash), in every user's tables: they can't go on. Done once,
+/// before a runner takes any.
+pub fn recover_orphan_runs(scopes: &crate::scope::UserScopes) {
+    for scope in scopes.all() {
+        match scope.db.recover_orphan_runs() {
+            Ok(n) if n > 0 => log::info!("jobs: {n} unfinished run(s) marked interrupted"),
+            Ok(_) => {}
+            Err(e) => log::warn!("jobs: unfinished runs not recovered: {e}"),
+        }
     }
 }
 
@@ -392,12 +442,21 @@ impl JobRunner {
 /// or why it failed. Saving never fails the run.
 fn with_notebook_save(
     core: &HaruspexCore,
+    scope: &UserScope,
     job: &JobWithSteps,
     run_id: i64,
     result: Value,
 ) -> Value {
     use crate::jobs::notebook_output::{save_run_results, SAVED_KEY};
-    let saved = match save_run_results(&core.db, &core.events, job, run_id, &result, now_ms()) {
+    let saved = match save_run_results(
+        &core.db,
+        &scope.db,
+        &scope.events,
+        job,
+        run_id,
+        &result,
+        now_ms(),
+    ) {
         Ok(None) => return result,
         Ok(Some(saved)) => json!({ "notebookId": saved.notebook_id, "message": saved.message }),
         Err(e) => {
@@ -452,17 +511,18 @@ pub(crate) fn resolve_columns_descriptor(
 /// Side by side, it waits for a running run of the same job or the same
 /// working folder.
 fn can_start_now(
-    active: &HashMap<i64, ActiveEntry>,
+    active: &HashMap<RunKey, ActiveEntry>,
     me: &ActiveEntry,
     one_at_a_time: bool,
 ) -> bool {
-    active.values().filter(|e| e.run_id != me.run_id).all(|e| {
+    let same_run = |e: &ActiveEntry| e.run_id == me.run_id && e.user == me.user;
+    active.values().filter(|e| !same_run(e)).all(|e| {
         if !e.running {
             let ahead = e.priority < me.priority
                 || (one_at_a_time && e.priority == me.priority && e.run_id < me.run_id);
             return !ahead;
         }
-        if one_at_a_time || e.job_id == me.job_id {
+        if one_at_a_time || (e.job_id == me.job_id && e.user == me.user) {
             return false;
         }
         match (&me.working_dir, &e.working_dir) {
@@ -508,7 +568,7 @@ impl Shared {
     /// it was cancelled first.
     async fn wait_for_turn(
         &self,
-        run_id: i64,
+        key: &RunKey,
         descriptor: &BackendDescriptor,
         cancel: &CancellationToken,
     ) -> bool {
@@ -526,10 +586,10 @@ impl Shared {
             {
                 let mut active = self.active.lock_or_recover();
                 let may_start = active
-                    .get(&run_id)
+                    .get(key)
                     .is_some_and(|me| can_start_now(&active, me, one_at_a_time));
                 if may_start {
-                    if let Some(me) = active.get_mut(&run_id) {
+                    if let Some(me) = active.get_mut(key) {
                         me.running = true;
                         me.started_at = now_ms();
                     }
@@ -548,29 +608,37 @@ impl Shared {
 
     async fn execute(
         self: Arc<Self>,
+        scope: UserScope,
         job: JobWithSteps,
-        run_id: i64,
+        key: RunKey,
         interaction: Arc<dyn InteractionDelegate>,
         cancel: CancellationToken,
     ) {
         let core = &self.core;
+        let run_id = key.run_id;
         let descriptor = self
             .test_descriptor
             .lock_or_recover()
             .clone()
             .unwrap_or_else(|| resolve_job_descriptor(&job, core));
 
-        if !self.wait_for_turn(run_id, &descriptor, &cancel).await {
-            self.finish(job.id, run_id, "cancelled", Some("Cancelled while queued"))
-                .await;
+        if !self.wait_for_turn(&key, &descriptor, &cancel).await {
+            self.finish(
+                &scope,
+                job.id,
+                &key,
+                "cancelled",
+                Some("Cancelled while queued"),
+            )
+            .await;
             return;
         }
 
         let started_at = now_ms();
-        log_db_error("run start", core.db.mark_run_started(run_id, started_at));
+        log_db_error("run start", scope.db.mark_run_started(run_id, started_at));
         log_db_error(
             "run environment",
-            core.db.set_run_environment(
+            scope.db.set_run_environment(
                 run_id,
                 Some(&descriptor.model_id),
                 Some(descriptor.reasoning_supported),
@@ -578,7 +646,7 @@ impl Shared {
                 Some(descriptor.context_size as i64),
             ),
         );
-        core.events.publish(CoreEvent::JobProgress {
+        scope.events.publish(CoreEvent::JobProgress {
             job_id: job.id,
             run_id,
             status: "running".into(),
@@ -588,6 +656,7 @@ impl Shared {
 
         let ctx = PipelineContext::new(
             core.clone(),
+            scope.clone(),
             job.clone(),
             run_id,
             descriptor,
@@ -601,10 +670,10 @@ impl Shared {
         match dispatch_pipeline(&ctx).await {
             Ok(outcome) => {
                 if let Some(result) = &outcome.result {
-                    let stored = with_notebook_save(core, &job, run_id, result.clone());
+                    let stored = with_notebook_save(core, &scope, &job, run_id, result.clone());
                     log_db_error(
                         "run result",
-                        core.db.set_run_result(run_id, &stored.to_string()),
+                        scope.db.set_run_result(run_id, &stored.to_string()),
                     );
                 }
                 if !ctx.steps_marked() {
@@ -616,7 +685,7 @@ impl Shared {
                         None,
                     );
                 }
-                self.finish(job.id, run_id, "succeeded", None).await;
+                self.finish(&scope, job.id, &key, "succeeded", None).await;
             }
             Err(err) => {
                 let status = if cancel.is_cancelled() {
@@ -638,22 +707,29 @@ impl Shared {
                     Some(&scrubbed),
                     None,
                 );
-                self.finish(job.id, run_id, status, Some(&scrubbed)).await;
+                self.finish(&scope, job.id, &key, status, Some(&scrubbed))
+                    .await;
             }
         }
     }
 
-    async fn finish(&self, job_id: i64, run_id: i64, status: &str, error: Option<&str>) {
+    async fn finish(
+        &self,
+        scope: &UserScope,
+        job_id: i64,
+        key: &RunKey,
+        status: &str,
+        error: Option<&str>,
+    ) {
+        let run_id = key.run_id;
         log_db_error(
             "run end",
-            self.core
-                .db
-                .mark_run_finished(run_id, status, now_ms(), error),
+            scope.db.mark_run_finished(run_id, status, now_ms(), error),
         );
-        self.active.lock_or_recover().remove(&run_id);
+        self.active.lock_or_recover().remove(key);
         self.queue_changed.notify_waiters();
         self.sync_keep_awake().await;
-        self.core.events.publish(CoreEvent::JobProgress {
+        scope.events.publish(CoreEvent::JobProgress {
             job_id,
             run_id,
             status: status.to_string(),
@@ -684,6 +760,7 @@ mod tests {
         priority: u8,
     ) -> ActiveEntry {
         ActiveEntry {
+            user: None,
             job_id,
             run_id,
             job_type: "research".into(),
@@ -697,8 +774,15 @@ mod tests {
         }
     }
 
-    fn active(entries: Vec<ActiveEntry>) -> HashMap<i64, ActiveEntry> {
-        entries.into_iter().map(|e| (e.run_id, e)).collect()
+    fn active(entries: Vec<ActiveEntry>) -> HashMap<RunKey, ActiveEntry> {
+        entries
+            .into_iter()
+            .map(|e| (RunKey::new(e.user.as_deref(), e.run_id), e))
+            .collect()
+    }
+
+    fn at(runs: &HashMap<RunKey, ActiveEntry>, run_id: i64) -> &ActiveEntry {
+        &runs[&RunKey::new(None, run_id)]
     }
 
     #[test]
@@ -709,9 +793,30 @@ mod tests {
             entry(3, 11, Some("/repo"), false, 0),
             entry(4, 12, Some("/other"), false, 0),
         ]);
-        assert!(!can_start_now(&runs, &runs[&2], false), "same job");
-        assert!(!can_start_now(&runs, &runs[&3], false), "same folder");
-        assert!(can_start_now(&runs, &runs[&4], false));
+        assert!(!can_start_now(&runs, at(&runs, 2), false), "same job");
+        assert!(!can_start_now(&runs, at(&runs, 3), false), "same folder");
+        assert!(can_start_now(&runs, at(&runs, 4), false));
+    }
+
+    #[test]
+    fn two_users_runs_of_the_same_ids_are_different_runs_but_share_a_folder() {
+        let mut ann = entry(1, 10, Some("/repo"), true, 0);
+        ann.user = Some("ann".into());
+        let mut bob = entry(1, 10, None, false, 0);
+        bob.user = Some("bob".into());
+        let mut bob_in_repo = entry(2, 11, Some("/repo"), false, 0);
+        bob_in_repo.user = Some("bob".into());
+        let runs = active(vec![ann, bob, bob_in_repo]);
+        let bobs = |run_id| &runs[&RunKey::new(Some("bob"), run_id)];
+        assert_eq!(runs.len(), 3, "run 1 is Ann's and Bob's");
+        assert!(
+            can_start_now(&runs, bobs(1), false),
+            "Bob's job 10 isn't Ann's"
+        );
+        assert!(
+            !can_start_now(&runs, bobs(2), false),
+            "the folder is the same"
+        );
     }
 
     #[test]
@@ -721,16 +826,16 @@ mod tests {
             entry(2, 11, None, false, 0),
             entry(3, 12, None, false, 0),
         ]);
-        assert!(can_start_now(&runs, &runs[&2], true));
-        assert!(!can_start_now(&runs, &runs[&3], true), "run 2 is ahead");
-        assert!(!can_start_now(&runs, &runs[&1], true), "lower priority");
+        assert!(can_start_now(&runs, at(&runs, 2), true));
+        assert!(!can_start_now(&runs, at(&runs, 3), true), "run 2 is ahead");
+        assert!(!can_start_now(&runs, at(&runs, 1), true), "lower priority");
 
         let busy = active(vec![
             entry(1, 10, None, true, 3),
             entry(2, 11, None, false, 0),
         ]);
-        assert!(!can_start_now(&busy, &busy[&2], true));
-        assert!(can_start_now(&busy, &busy[&2], false));
+        assert!(!can_start_now(&busy, at(&busy, 2), true));
+        assert!(can_start_now(&busy, at(&busy, 2), false));
     }
 
     #[test]
@@ -739,8 +844,8 @@ mod tests {
             entry(1, 10, None, false, 0),
             entry(2, 11, None, false, 3),
         ]);
-        assert!(!can_start_now(&runs, &runs[&2], false));
-        assert!(can_start_now(&runs, &runs[&1], false));
+        assert!(!can_start_now(&runs, at(&runs, 2), false));
+        assert!(can_start_now(&runs, at(&runs, 1), false));
     }
 
     #[test]

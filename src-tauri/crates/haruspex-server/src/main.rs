@@ -325,11 +325,7 @@ async fn build(folders: host::Folders) -> Result<(Arc<Server>, OwnerApi), String
             tools: None,
         },
     ));
-    match core.db.recover_orphan_runs() {
-        Ok(n) if n > 0 => log::info!("jobs: {n} unfinished run(s) marked interrupted"),
-        Ok(_) => {}
-        Err(e) => log::warn!("jobs: unfinished runs not recovered: {e}"),
-    }
+    haruspex_core::jobs::recover_orphan_runs(&core.scopes);
     let jobs = Arc::new(haruspex_core::jobs::JobRunner::new(core.clone()));
     let scheduler = Arc::new(haruspex_core::jobs::JobScheduler::new(
         core.clone(),

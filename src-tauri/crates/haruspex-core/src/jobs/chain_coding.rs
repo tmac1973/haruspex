@@ -42,7 +42,7 @@ pub struct CodingHandoff<'a> {
 
 /// How the run was started (`manual`, `scheduled`, `chained`, …).
 pub fn run_trigger(ctx: &PipelineContext) -> String {
-    ctx.core
+    ctx.scope
         .db
         .get_job_run(ctx.run_id)
         .map(|run| run.trigger)
@@ -129,7 +129,7 @@ pub fn handoff_to_coding(ctx: &PipelineContext, trigger: &str, opts: CodingHando
         Some(model) => model.apply(&mut input),
         None => ModelColumns::of(job).apply(&mut input),
     }
-    let coding_job_id = match ctx.core.db.create_job(&input) {
+    let coding_job_id = match ctx.scope.db.create_job(&input) {
         Ok(id) => id,
         Err(e) => {
             log::warn!("jobs: the coding job wasn't created: {e}");
@@ -155,7 +155,7 @@ pub fn handoff_to_coding(ctx: &PipelineContext, trigger: &str, opts: CodingHando
 /// knows that the coding run the next job starts must hear. True when saved,
 /// or when the job carries no coding run to tell.
 fn merge_into_coding_run(ctx: &PipelineContext, job_id: i64, fields: &Map<String, Value>) -> bool {
-    let Ok(next) = ctx.core.db.get_job(job_id) else {
+    let Ok(next) = ctx.scope.db.get_job(job_id) else {
         return false;
     };
     let config: Value = match next.type_config.as_deref() {
@@ -174,7 +174,7 @@ fn merge_into_coding_run(ctx: &PipelineContext, job_id: i64, fields: &Map<String
     coding_run.extend(fields.clone());
     let mut input = input_of(&next);
     input.type_config = Some(Value::Object(config).to_string());
-    ctx.core.db.update_job(job_id, &input).is_ok()
+    ctx.scope.db.update_job(job_id, &input).is_ok()
 }
 
 /// Start a job a chain created ahead of time: the 3D run a 2D run hands on

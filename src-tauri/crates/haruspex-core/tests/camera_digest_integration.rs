@@ -124,7 +124,7 @@ fn log_event(h: &Harness, camera_id: &str, caption: &str, minutes_ago: i64) -> i
 }
 
 fn digest_job(h: &Harness, config: Value) -> i64 {
-    make_job(&h.db, "camera_digest", None, Some(config), &[])
+    make_job(&h.user, "camera_digest", None, Some(config), &[])
 }
 
 /// Everything request `index` sent the model, as one string.

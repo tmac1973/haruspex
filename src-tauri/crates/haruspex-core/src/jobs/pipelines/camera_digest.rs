@@ -359,7 +359,9 @@ fn gather(ctx: &PipelineContext, config: &Config) -> Result<Gathered, String> {
     }
     let until = now_ms();
     let last_run = if config.period == Period::SinceLastRun {
-        db.list_job_runs(ctx.job.id)
+        ctx.scope
+            .db
+            .list_job_runs(ctx.job.id)
             .unwrap_or_default()
             .into_iter()
             .find(|r| r.id != ctx.run_id && r.status == "succeeded")

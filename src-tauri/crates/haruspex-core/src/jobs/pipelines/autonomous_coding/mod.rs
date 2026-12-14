@@ -1012,7 +1012,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
 async fn run_job(ctx: &PipelineContext) -> Result<(LoopSummary, String), String> {
     let cfg = parse_config(&ctx.type_config());
     let trigger = ctx
-        .core
+        .scope
         .db
         .get_job_run(ctx.run_id)
         .map(|run| run.trigger)

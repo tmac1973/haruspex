@@ -157,12 +157,12 @@ async fn run_with(
     let mut config = config;
     config["plan_output_dir"] = json!(OUT);
     config["web_research"] = json!(false);
-    let job_id = make_job(&h.db, "guided_planning", Some(&ws), Some(config), &[]);
+    let job_id = make_job(&h.user, "guided_planning", Some(&ws), Some(config), &[]);
     let run_id = h
         .runner
-        .run_now_with_delegate(job_id, "manual", user.clone())
+        .run_now_with_delegate(&h.scope(), job_id, "manual", user.clone())
         .unwrap();
-    (wait_for_run(&h.db, run_id).await, ws)
+    (wait_for_run(&h.user, run_id).await, ws)
 }
 
 fn step_output(run: &JobRunWithSteps, ordering: usize) -> &str {
@@ -305,7 +305,7 @@ async fn an_attended_run_interviews_writes_reviews_and_asks_for_each_approval() 
 async fn a_run_nobody_can_answer_fails_before_it_asks_the_model_anything() {
     let h = harness(vec![], text("unexpected request")).await;
     let ws = h.workspace("ws");
-    let job_id = make_job(&h.db, "guided_planning", Some(&ws), None, &[]);
+    let job_id = make_job(&h.user, "guided_planning", Some(&ws), None, &[]);
 
     let run = run_job(&h, job_id).await;
 
@@ -675,25 +675,25 @@ async fn a_chain_starts_a_coding_job_on_the_reviewed_plan() {
             ),
         "{handoff}"
     );
-    let jobs = h.db.list_jobs().unwrap();
+    let jobs = h.user.list_jobs().unwrap();
     let coding = jobs
         .iter()
         .find(|j| j.job_type == "autonomous_coding")
         .expect("a coding job");
     assert_eq!(coding.name, "guided_planning — coding");
     assert_eq!(coding.parent_job_id, Some(run.job_id));
-    let job = h.db.get_job(coding.id).unwrap();
+    let job = h.user.get_job(coding.id).unwrap();
     assert_eq!(job.working_dir, ws.to_string_lossy());
     assert_eq!(job.model_remote_model_id.as_deref(), Some("coder-35b"));
     let cfg: Value = serde_json::from_str(job.type_config.as_deref().unwrap()).unwrap();
     assert_eq!(cfg["plan_dir"], OUT);
     assert_eq!(cfg["max_turns"], 120);
     assert_eq!(cfg["open_findings"], json!([]));
-    let runs = h.db.list_job_runs(coding.id).unwrap();
+    let runs = h.user.list_job_runs(coding.id).unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].trigger, "chained");
-    h.runner.cancel_run(runs[0].id);
-    wait_for_run(&h.db, runs[0].id).await;
+    h.runner.cancel_run(None, runs[0].id);
+    wait_for_run(&h.user, runs[0].id).await;
 }
 
 #[tokio::test]
@@ -711,7 +711,7 @@ async fn a_chain_whose_review_broke_starts_nothing() {
         "Not started — verification did not run, so nothing has checked this plan"
     );
     assert!(!h
-        .db
+        .user
         .list_jobs()
         .unwrap()
         .iter()
@@ -844,7 +844,7 @@ async fn an_attended_run_lists_its_3d_models_and_makes_their_job_for_the_user() 
         .any(|t| t == "fs_write_text" || t == "ask_user_question"));
 
     let handoff = step_output(&run, 7);
-    let made = h.db.list_jobs().unwrap();
+    let made = h.user.list_jobs().unwrap();
     let models = made
         .iter()
         .find(|j| j.job_type == "model_generation")
@@ -857,7 +857,8 @@ async fn an_attended_run_lists_its_3d_models_and_makes_their_job_for_the_user() 
         )
     );
     let cfg: Value = serde_json::from_str(
-        h.db.get_job(models.id)
+        h.user
+            .get_job(models.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -867,7 +868,7 @@ async fn an_attended_run_lists_its_3d_models_and_makes_their_job_for_the_user() 
     assert_eq!(cfg["run_mode"], "attended");
     assert_eq!(cfg["spec_path"], "plan/app/models.json");
     assert!(
-        h.db.list_job_runs(models.id).unwrap().is_empty(),
+        h.user.list_job_runs(models.id).unwrap().is_empty(),
         "made, not started"
     );
 }
@@ -908,13 +909,14 @@ async fn a_chain_with_art_writes_the_spec_and_starts_the_asset_run_first() {
 
     // The asset run goes first, and starts the coding run itself when it is
     // done, on the coding stage's model and settings.
-    let jobs = h.db.list_jobs().unwrap();
+    let jobs = h.user.list_jobs().unwrap();
     let assets = jobs
         .iter()
         .find(|j| j.job_type == "asset_generation")
         .expect("an asset job");
     let cfg: Value = serde_json::from_str(
-        h.db.get_job(assets.id)
+        h.user
+            .get_job(assets.id)
             .unwrap()
             .type_config
             .as_deref()
@@ -938,16 +940,16 @@ async fn a_chain_with_art_writes_the_spec_and_starts_the_asset_run_first() {
             "Started asset job {} (run {}) on 1 asset(s) from plan/app/assets.json, on the \
              Settings model. It starts the coding run, on the Settings model, when it finishes.",
             assets.id,
-            h.db.list_job_runs(assets.id).unwrap()[0].id
+            h.user.list_job_runs(assets.id).unwrap()[0].id
         )
     );
     assert!(
         !jobs.iter().any(|j| j.job_type == "autonomous_coding"),
         "the asset run makes it"
     );
-    let runs = h.db.list_job_runs(assets.id).unwrap();
-    h.runner.cancel_run(runs[0].id);
-    wait_for_run(&h.db, runs[0].id).await;
+    let runs = h.user.list_job_runs(assets.id).unwrap();
+    h.runner.cancel_run(None, runs[0].id);
+    wait_for_run(&h.user, runs[0].id).await;
 }
 
 #[tokio::test]
@@ -973,15 +975,16 @@ async fn a_chain_with_art_but_no_image_model_says_so() {
         ),
         "{handoff}"
     );
-    let coding =
-        h.db.list_jobs()
-            .unwrap()
-            .into_iter()
-            .find(|j| j.job_type == "autonomous_coding")
-            .unwrap();
-    let runs = h.db.list_job_runs(coding.id).unwrap();
-    h.runner.cancel_run(runs[0].id);
-    wait_for_run(&h.db, runs[0].id).await;
+    let coding = h
+        .user
+        .list_jobs()
+        .unwrap()
+        .into_iter()
+        .find(|j| j.job_type == "autonomous_coding")
+        .unwrap();
+    let runs = h.user.list_job_runs(coding.id).unwrap();
+    h.runner.cancel_run(None, runs[0].id);
+    wait_for_run(&h.user, runs[0].id).await;
 }
 
 /// A user at the window, who has an editor: they open the overview in it,
@@ -1039,12 +1042,12 @@ async fn at_the_window_edit_here_opens_the_overview_in_the_editor_then_asks_agai
         "plan_output_dir": OUT,
         "web_research": false,
     });
-    let job_id = make_job(&h.db, "guided_planning", Some(&ws), Some(config), &[]);
+    let job_id = make_job(&h.user, "guided_planning", Some(&ws), Some(config), &[]);
     let run_id = h
         .runner
-        .run_now_with_delegate(job_id, "manual", user.clone())
+        .run_now_with_delegate(&h.scope(), job_id, "manual", user.clone())
         .unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let asked = user.asked.lock().unwrap().clone();

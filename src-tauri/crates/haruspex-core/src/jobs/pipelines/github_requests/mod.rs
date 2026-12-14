@@ -793,7 +793,7 @@ impl Run<'_> {
             }
         }
         for id in pruned.chained_job_ids {
-            if let Err(e) = self.db().delete_job(id) {
+            if let Err(e) = self.ctx.scope.db.delete_job(id) {
                 log::warn!("github_requests: fix job {id} removal failed: {e}");
             }
         }

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use haruspex_core::db::{Database, EmailRequestPatch, EmailRequestRow, NewEmailRequest};
+use haruspex_core::db::{Database, EmailRequestPatch, EmailRequestRow, NewEmailRequest, UserDb};
 use haruspex_core::settings::{put_section_value, SettingsSection};
 use haruspex_core::tools::native::email::{
     EmailListingSummary, EmailReplyRequest, EmailRequestCandidate, EmailService,
@@ -218,7 +218,7 @@ fn save_accounts(db: &Database, accounts: Value) {
     .unwrap();
 }
 
-fn make_job(db: &Database, config: Value) -> i64 {
+fn make_job(db: &UserDb, config: Value) -> i64 {
     let mut input = job_input("Ask by email", "email_research");
     input.type_config = Some(config.to_string());
     db.create_job(&input).unwrap()
@@ -238,7 +238,7 @@ async fn fixture_with(reply: Reply, config: Value) -> Fixture {
     })
     .await;
     save_accounts(&h.db, json!([account(true)]));
-    let job_id = make_job(&h.db, config);
+    let job_id = make_job(&h.user, config);
     Fixture { h, mail, job_id }
 }
 
@@ -394,7 +394,7 @@ async fn it_refuses_to_run_with_a_working_directory_before_reading_any_mail() {
     let mut input = job_input("With a folder", "email_research");
     input.type_config = Some(json!({ "accountId": "acct", "phrase": PHRASE }).to_string());
     input.working_dir = f.h.workspace("proj").to_string_lossy().into_owned();
-    let job_id = f.h.db.create_job(&input).unwrap();
+    let job_id = f.h.user.create_job(&input).unwrap();
 
     let run = run_job(&f.h, job_id).await;
 
@@ -409,7 +409,10 @@ async fn it_refuses_to_run_with_a_working_directory_before_reading_any_mail() {
 #[tokio::test]
 async fn it_refuses_to_run_beside_an_older_job_on_the_same_account() {
     let f = fixture().await;
-    let second = make_job(&f.h.db, json!({ "accountId": "acct", "phrase": "[other]" }));
+    let second = make_job(
+        &f.h.user,
+        json!({ "accountId": "acct", "phrase": "[other]" }),
+    );
 
     let run = run_job(&f.h, second).await;
 
@@ -439,7 +442,7 @@ async fn it_says_why_the_account_cannot_be_used() {
         run_job(&f.h, f.job_id).await.error.as_deref(),
         Some("The email account was removed — Settings → Integrations → Email.")
     );
-    let no_phrase = make_job(&f.h.db, json!({ "accountId": "other", "phrase": " " }));
+    let no_phrase = make_job(&f.h.user, json!({ "accountId": "other", "phrase": " " }));
     assert_eq!(
         run_job(&f.h, no_phrase).await.error.as_deref(),
         Some("This job has no trigger phrase.")
@@ -742,7 +745,7 @@ async fn a_failure_note_whose_state_was_not_saved_is_not_researched_again() {
 async fn mail_from_before_the_job_was_made_is_never_answered() {
     let f = fixture().await;
     let mut old = f.mail.deliver("m1@x", "[ask] old", "From last week");
-    old.internal_date_ms = f.h.db.get_job(f.job_id).unwrap().created_at - 1;
+    old.internal_date_ms = f.h.user.get_job(f.job_id).unwrap().created_at - 1;
     f.mail.candidates.lock().unwrap()[0] = old;
 
     run_job(&f.h, f.job_id).await;
@@ -798,7 +801,7 @@ async fn eventually(what: &str, done: impl Fn() -> bool) {
 }
 
 fn finished_runs(f: &Fixture) -> usize {
-    f.h.db
+    f.h.user
         .list_job_runs(f.job_id)
         .unwrap()
         .iter()
@@ -816,7 +819,7 @@ async fn an_arrival_is_followed_up_until_the_sent_copy_lands() {
     f.mail
         .deliver_untrusted("m1@x", "[ask] early", "A question");
 
-    f.h.runner.request_arrived(f.job_id);
+    f.h.runner.request_arrived(&f.h.scope(), f.job_id);
     eventually("the first run", || finished_runs(&f) == 1).await;
     assert_eq!(f.row("m1@x").state, "waiting_sent");
 
@@ -830,7 +833,7 @@ async fn an_arrival_is_followed_up_until_the_sent_copy_lands() {
 
     // Nothing waits any more, so the second follow-up starts no run.
     tokio::time::sleep(Duration::from_millis(700)).await;
-    let runs = f.h.db.list_job_runs(f.job_id).unwrap();
+    let runs = f.h.user.list_job_runs(f.job_id).unwrap();
     assert_eq!(runs.len(), 2);
     assert!(runs.iter().all(|r| r.trigger == "email"));
 }
@@ -846,23 +849,23 @@ async fn an_arrival_while_the_job_runs_starts_one_more_run_after_it() {
     })
     .await;
     save_accounts(&h.db, json!([account(true)]));
-    let job_id = make_job(&h.db, json!({ "accountId": "acct", "phrase": PHRASE }));
+    let job_id = make_job(&h.user, json!({ "accountId": "acct", "phrase": PHRASE }));
     let f = Fixture { h, mail, job_id };
     f.h.runner
         .set_follow_up_delays(vec![Duration::from_millis(900)]);
     f.mail.deliver("m1@x", "[ask] first", "One");
 
-    f.h.runner.request_arrived(f.job_id);
+    f.h.runner.request_arrived(&f.h.scope(), f.job_id);
     eventually("the first request is claimed", || {
         f.mail.calls().iter().any(|c| c.starts_with("move "))
     })
     .await;
     // A second request arrives while the first is researched.
     f.mail.deliver("m2@x", "[ask] second", "Two");
-    f.h.runner.request_arrived(f.job_id);
+    f.h.runner.request_arrived(&f.h.scope(), f.job_id);
 
     // No second run beside the first: the job has one run at a time.
-    assert_eq!(f.h.db.list_job_runs(f.job_id).unwrap().len(), 1);
+    assert_eq!(f.h.user.list_job_runs(f.job_id).unwrap().len(), 1);
     eventually("the second is answered", || {
         f.h.db
             .email_request_get(f.job_id, "m2@x")
@@ -871,7 +874,7 @@ async fn an_arrival_while_the_job_runs_starts_one_more_run_after_it() {
     })
     .await;
     assert_eq!(f.row("m1@x").state, "answered");
-    assert_eq!(f.h.db.list_job_runs(f.job_id).unwrap().len(), 2);
+    assert_eq!(f.h.user.list_job_runs(f.job_id).unwrap().len(), 2);
 }
 
 #[tokio::test]

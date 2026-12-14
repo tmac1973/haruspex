@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
-use haruspex_core::db::{Database, JobRunWithSteps};
+use haruspex_core::db::{Database, JobRunWithSteps, UserDb};
 use haruspex_core::events::{ChecklistEntry, CoreEvent};
 use haruspex_core::jobs::pipelines::autonomous_coding::loop_state::{
     parse_todo_plan, render_todo_plan, LoopPlan, PhaseInfo, PhaseVerify, TaskItem, TaskStatus,
@@ -535,7 +535,7 @@ impl Ended {
     }
 }
 
-async fn wait_for_end(db: &Database, run_id: i64) -> JobRunWithSteps {
+async fn wait_for_end(db: &UserDb, run_id: i64) -> JobRunWithSteps {
     for _ in 0..3000 {
         let run = db.get_job_run(run_id).unwrap();
         if run.status != "queued" && run.status != "running" {
@@ -556,7 +556,7 @@ async fn run(opts: Opts) -> Ended {
         Arc::new(move |kind: &'static str| {
             if kind == at {
                 if let Some((runner, run_id)) = cancel.get() {
-                    runner.cancel_run(*run_id);
+                    runner.cancel_run(None, *run_id);
                 }
             }
         }) as Arc<dyn Fn(&'static str) + Send + Sync>
@@ -623,10 +623,17 @@ async fn run(opts: Opts) -> Ended {
     for (key, value) in opts.config.as_object().unwrap() {
         config[key] = value.clone();
     }
-    let job_id = make_job(&db, "autonomous_coding", Some(&repo), Some(config), &[]);
-    let run_id = runner.run_now(job_id, opts.trigger).unwrap();
+    let scope = core.scopes.local();
+    let job_id = make_job(
+        &scope.db,
+        "autonomous_coding",
+        Some(&repo),
+        Some(config),
+        &[],
+    );
+    let run_id = runner.run_now(&scope, job_id, opts.trigger).unwrap();
     let _ = cancel.set((runner.clone(), run_id));
-    let run = wait_for_end(&db, run_id).await;
+    let run = wait_for_end(&scope.db, run_id).await;
     let mut checklists = Vec::new();
     while let Some(ev) = events.try_recv() {
         if let CoreEvent::JobProgress {

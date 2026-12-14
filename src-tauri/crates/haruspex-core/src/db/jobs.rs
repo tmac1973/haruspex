@@ -80,7 +80,7 @@ fn row_to_job_summary(row: &rusqlite::Row) -> rusqlite::Result<JobSummary> {
     })
 }
 
-impl Database {
+impl UserDb {
     pub fn create_job(&self, input: &JobInput) -> Result<i64, String> {
         let conn = self.conn();
         let now = chrono_now();

@@ -313,7 +313,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     let workdir = ctx.workdir.clone().ok_or(NO_WORKDIR)?;
     // The availability gate refuses to enqueue without a backend, so this
     // covers only a run that waited in the queue while the setting changed.
-    let images = ctx.core.job_images().ok_or(NO_BACKEND)?;
+    let images = ctx.job_images().ok_or(NO_BACKEND)?;
     let drawing = images.drawing_model().ok_or(NO_BACKEND)?;
     let catalogue = Catalogue::of(images.catalogue());
     let family = images.toolchest_family().await;

@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use haruspex_core::db::{Database, JobInput, JobStepInput};
+use haruspex_core::db::{Database, JobInput, JobStepInput, UserDb};
 use haruspex_core::events::CoreEvent;
 use haruspex_core::jobs::{JobScheduler, RUST_OWNED_JOB_TYPES};
 use haruspex_core::settings::{put_section_value, SettingsSection};
@@ -104,7 +104,7 @@ fn scheduled(mut input: JobInput, kind: &str, config: Option<&str>, due: i64) ->
     input
 }
 
-fn research_job(db: &Database, name: &str, steps: &[(&str, bool)]) -> i64 {
+fn research_job(db: &UserDb, name: &str, steps: &[(&str, bool)]) -> i64 {
     let job_id = db.create_job(&job_input(name, "research")).unwrap();
     let steps: Vec<JobStepInput> = steps
         .iter()
@@ -117,7 +117,7 @@ fn research_job(db: &Database, name: &str, steps: &[(&str, bool)]) -> i64 {
     job_id
 }
 
-fn digest_job(db: &Database, job_type: &str, config: Value) -> i64 {
+fn digest_job(db: &UserDb, job_type: &str, config: Value) -> i64 {
     let mut input = job_input(job_type, job_type);
     input.type_config = Some(config.to_string());
     db.create_job(&input).unwrap()
@@ -137,10 +137,14 @@ fn add_email_account(db: &Database) {
 #[tokio::test]
 async fn research_feeds_each_step_the_output_of_the_one_before() {
     let h = harness(vec![Reply::Text("Findings A".into())], 0).await;
-    let job_id = research_job(&h.db, "Chain", &[("Find A", false), ("Summarise it", true)]);
+    let job_id = research_job(
+        &h.user,
+        "Chain",
+        &[("Find A", false), ("Summarise it", true)],
+    );
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded");
     assert_eq!(h.llm.prompt(0), "Find A");
@@ -172,13 +176,13 @@ async fn a_failed_research_step_is_the_one_marked_failed_and_later_steps_stay_pe
     script.extend(std::iter::repeat_n(Reply::Error, 20));
     let h = harness(script, 0).await;
     let job_id = research_job(
-        &h.db,
+        &h.user,
         "Breaks",
         &[("One", false), ("Two", false), ("Three", false)],
     );
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "failed");
     assert!(run.error.is_some());
@@ -192,12 +196,12 @@ async fn a_failed_research_step_is_the_one_marked_failed_and_later_steps_stay_pe
 #[tokio::test]
 async fn a_research_job_with_no_steps_does_not_start() {
     let h = harness(vec![], 0).await;
-    let job_id = h.db.create_job(&job_input("Empty", "research")).unwrap();
+    let job_id = h.user.create_job(&job_input("Empty", "research")).unwrap();
 
-    let err = h.runner.run_now(job_id, "manual").unwrap_err();
+    let err = h.runner.run_now(&h.scope(), job_id, "manual").unwrap_err();
 
     assert_eq!(err, "This job has no steps.");
-    assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
+    assert!(h.user.list_job_runs(job_id).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -209,13 +213,13 @@ async fn email_digest_keeps_only_listed_mail_and_shows_what_imap_said() {
     let h = harness(vec![Reply::Text(format!("```json\n{pick}\n```"))], 0).await;
     add_email_account(&h.db);
     let job_id = digest_job(
-        &h.db,
+        &h.user,
         "email_digest",
         json!({ "accountIds": ["acct", "gone"], "rule": "bills", "hours": 12, "max": 5 }),
     );
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let prompts: Vec<&str> = run
@@ -256,10 +260,10 @@ async fn a_pick_that_cannot_be_read_is_asked_again_and_then_fails_the_run() {
     )
     .await;
     add_email_account(&h.db);
-    let job_id = digest_job(&h.db, "email_digest", json!({ "accountIds": ["acct"] }));
+    let job_id = digest_job(&h.user, "email_digest", json!({ "accountIds": ["acct"] }));
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(
         run.status, "failed",
@@ -279,10 +283,10 @@ async fn a_pick_that_cannot_be_read_is_asked_again_and_then_fails_the_run() {
 #[tokio::test]
 async fn an_email_digest_with_no_mail_asks_no_model() {
     let h = harness(vec![], 0).await;
-    let job_id = digest_job(&h.db, "email_digest", json!({ "accountIds": [] }));
+    let job_id = digest_job(&h.user, "email_digest", json!({ "accountIds": [] }));
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded");
     assert_eq!(run.steps[0].output.as_deref(), Some("No accounts to read."));
@@ -307,13 +311,13 @@ async fn news_digest_reads_feeds_through_the_web_service_and_shows_what_the_feed
     let pick = json!({ "items": [{ "id": id, "summary": "Rust ships 2.0" }] });
     let h = harness(vec![Reply::Text(pick.to_string())], 0).await;
     let job_id = digest_job(
-        &h.db,
+        &h.user,
         "news_digest",
         json!({ "feeds": [FEED_URL, "https://down.example/rss"], "interests": "rust" }),
     );
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    let run = wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "succeeded", "{:?}", run.error);
     let fetched = run.steps[0].output.as_deref().unwrap();
@@ -345,18 +349,19 @@ async fn news_digest_reads_feeds_through_the_web_service_and_shows_what_the_feed
 #[tokio::test]
 async fn the_runner_refuses_every_type_it_does_not_own() {
     let h = harness(vec![], 0).await;
-    let job_id =
-        h.db.create_job(&job_input("Not here", "no_such_type"))
-            .unwrap();
-    assert!(!h.runner.owns_job(job_id));
-    let err = h.runner.run_now(job_id, "manual").unwrap_err();
+    let job_id = h
+        .user
+        .create_job(&job_input("Not here", "no_such_type"))
+        .unwrap();
+    assert!(!h.runner.owns_job(&h.scope(), job_id));
+    let err = h.runner.run_now(&h.scope(), job_id, "manual").unwrap_err();
     assert!(err.contains("no no_such_type job type"), "{err}");
-    assert!(h.db.list_job_runs(job_id).unwrap().is_empty());
+    assert!(h.user.list_job_runs(job_id).unwrap().is_empty());
     for job_type in RUST_OWNED_JOB_TYPES {
-        let job_id = h.db.create_job(&job_input("Here", job_type)).unwrap();
-        assert!(h.runner.owns_job(job_id));
+        let job_id = h.user.create_job(&job_input("Here", job_type)).unwrap();
+        assert!(h.runner.owns_job(&h.scope(), job_id));
     }
-    assert!(!h.runner.owns_job(9_999), "a job that is gone");
+    assert!(!h.runner.owns_job(&h.scope(), 9_999), "a job that is gone");
     assert_eq!(h.llm.request_count(), 0);
 }
 
@@ -364,10 +369,10 @@ async fn the_runner_refuses_every_type_it_does_not_own() {
 async fn a_run_announces_queued_running_and_how_it_ended() {
     let h = harness(vec![], 0).await;
     let mut events = h.core.events.subscribe();
-    let job_id = research_job(&h.db, "Events", &[("One", false)]);
+    let job_id = research_job(&h.user, "Events", &[("One", false)]);
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
-    wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
+    wait_for_run(&h.user, run_id).await;
 
     let mut statuses = Vec::new();
     while let Some(ev) = events.try_recv() {
@@ -381,40 +386,71 @@ async fn a_run_announces_queued_running_and_how_it_ended() {
         }
     }
     assert_eq!(statuses, vec!["queued", "running", "succeeded"]);
-    assert!(h.runner.list_active().is_empty());
+    assert!(h.runner.list_active(None).is_empty());
+}
+
+#[tokio::test]
+async fn a_users_run_is_theirs_to_see_and_cancel_and_says_whose_it_is() {
+    let h = harness(vec![], 500).await;
+    let ann = h.core.scopes.get(Some("ann")).unwrap();
+    let mut events = h.core.events.subscribe();
+    let job_id = research_job(&ann.db, "Ann's", &[("One", false)]);
+
+    let run_id = h.runner.run_now(&ann, job_id, "manual").unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(h.runner.list_active(Some("ann")).len(), 1);
+    assert!(
+        h.runner.list_active(None).is_empty(),
+        "not the instance's own"
+    );
+    assert!(!h.runner.cancel_run(None, run_id), "someone else's run");
+    assert!(h.runner.cancel_run(Some("ann"), run_id));
+    assert_eq!(wait_for_run(&ann.db, run_id).await.status, "cancelled");
+
+    let mut whose = Vec::new();
+    while let Some(ev) = events.try_recv() {
+        if matches!(ev.event, CoreEvent::JobProgress { run_id: id, .. } if id == run_id) {
+            whose.push(ev.user_id);
+        }
+    }
+    assert!(whose.len() >= 3, "queued, running and cancelled: {whose:?}");
+    assert!(whose.iter().all(|u| u.as_deref() == Some("ann")));
 }
 
 #[tokio::test]
 async fn cancelling_a_run_marks_it_and_its_step_cancelled() {
     let h = harness(vec![], 500).await;
-    let job_id = research_job(&h.db, "Slow", &[("One", false)]);
+    let job_id = research_job(&h.user, "Slow", &[("One", false)]);
 
-    let run_id = h.runner.run_now(job_id, "manual").unwrap();
+    let run_id = h.runner.run_now(&h.scope(), job_id, "manual").unwrap();
     tokio::time::sleep(Duration::from_millis(60)).await;
-    assert_eq!(h.runner.list_active()[0].status, "running");
-    assert!(h.runner.cancel_run(run_id));
-    let run = wait_for_run(&h.db, run_id).await;
+    assert_eq!(h.runner.list_active(None)[0].status, "running");
+    assert!(h.runner.cancel_run(None, run_id));
+    let run = wait_for_run(&h.user, run_id).await;
 
     assert_eq!(run.status, "cancelled");
     assert_eq!(run.steps[0].status, "cancelled");
-    assert!(!h.runner.cancel_run(run_id), "it is no longer active");
+    assert!(!h.runner.cancel_run(None, run_id), "it is no longer active");
 }
 
 #[tokio::test]
 async fn one_at_a_time_never_overlaps_and_a_manual_run_jumps_a_scheduled_one() {
     let h = harness(vec![], 80).await;
     h.runner.set_serialize_all(true);
-    let first = research_job(&h.db, "First", &[("One", false)]);
-    let scheduled_job = research_job(&h.db, "Scheduled", &[("Two", false)]);
-    let manual = research_job(&h.db, "Manual", &[("Three", false)]);
+    let first = research_job(&h.user, "First", &[("One", false)]);
+    let scheduled_job = research_job(&h.user, "Scheduled", &[("Two", false)]);
+    let manual = research_job(&h.user, "Manual", &[("Three", false)]);
 
-    let r1 = h.runner.run_now(first, "manual").unwrap();
+    let r1 = h.runner.run_now(&h.scope(), first, "manual").unwrap();
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let r2 = h.runner.run_now(scheduled_job, "scheduled").unwrap();
-    let r3 = h.runner.run_now(manual, "manual").unwrap();
+    let r2 = h
+        .runner
+        .run_now(&h.scope(), scheduled_job, "scheduled")
+        .unwrap();
+    let r3 = h.runner.run_now(&h.scope(), manual, "manual").unwrap();
     let queued: Vec<(i64, String, String)> = h
         .runner
-        .list_active()
+        .list_active(None)
         .into_iter()
         .map(|r| (r.run_id, r.status, r.trigger))
         .collect();
@@ -427,8 +463,8 @@ async fn one_at_a_time_never_overlaps_and_a_manual_run_jumps_a_scheduled_one() {
         ]
     );
 
-    let (run2, run3) = tokio::join!(wait_for_run(&h.db, r2), wait_for_run(&h.db, r3));
-    wait_for_run(&h.db, r1).await;
+    let (run2, run3) = tokio::join!(wait_for_run(&h.user, r2), wait_for_run(&h.user, r3));
+    wait_for_run(&h.user, r1).await;
 
     assert_eq!(h.llm.max_concurrent.load(Ordering::SeqCst), 1);
     assert!(
@@ -440,16 +476,16 @@ async fn one_at_a_time_never_overlaps_and_a_manual_run_jumps_a_scheduled_one() {
 #[tokio::test]
 async fn two_runs_of_one_job_wait_for_each_other_but_other_jobs_do_not() {
     let h = harness(vec![], 80).await;
-    let job = research_job(&h.db, "Same", &[("One", false)]);
-    let other = research_job(&h.db, "Other", &[("Two", false)]);
+    let job = research_job(&h.user, "Same", &[("One", false)]);
+    let other = research_job(&h.user, "Other", &[("Two", false)]);
 
-    let a = h.runner.run_now(job, "manual").unwrap();
-    let b = h.runner.run_now(job, "manual").unwrap();
-    let c = h.runner.run_now(other, "manual").unwrap();
+    let a = h.runner.run_now(&h.scope(), job, "manual").unwrap();
+    let b = h.runner.run_now(&h.scope(), job, "manual").unwrap();
+    let c = h.runner.run_now(&h.scope(), other, "manual").unwrap();
     let (ra, rb, _) = tokio::join!(
-        wait_for_run(&h.db, a),
-        wait_for_run(&h.db, b),
-        wait_for_run(&h.db, c)
+        wait_for_run(&h.user, a),
+        wait_for_run(&h.user, b),
+        wait_for_run(&h.user, c)
     );
 
     assert!(rb.started_at.unwrap() >= ra.finished_at.unwrap());
@@ -460,64 +496,71 @@ async fn two_runs_of_one_job_wait_for_each_other_but_other_jobs_do_not() {
 async fn the_scheduler_runs_due_jobs_it_owns_and_leaves_the_rest_for_the_window() {
     let h = harness(vec![], 0).await;
     let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
-    let interval = research_job(&h.db, "Interval", &[("One", false)]);
-    h.db.update_job(
-        interval,
-        &scheduled(
-            job_input("Interval", "research"),
-            "interval",
-            Some(r#"{"minutes":30}"#),
-            1_000,
-        ),
-    )
-    .unwrap();
-    let hourly = research_job(&h.db, "Hourly", &[("Two", false)]);
-    h.db.update_job(
-        hourly,
-        &scheduled(job_input("Hourly", "research"), "hourly", None, 1_000),
-    )
-    .unwrap();
+    let interval = research_job(&h.user, "Interval", &[("One", false)]);
+    h.user
+        .update_job(
+            interval,
+            &scheduled(
+                job_input("Interval", "research"),
+                "interval",
+                Some(r#"{"minutes":30}"#),
+                1_000,
+            ),
+        )
+        .unwrap();
+    let hourly = research_job(&h.user, "Hourly", &[("Two", false)]);
+    h.user
+        .update_job(
+            hourly,
+            &scheduled(job_input("Hourly", "research"), "hourly", None, 1_000),
+        )
+        .unwrap();
     // Every real type runs in the core now; one it doesn't know is the window's.
-    let window_owned =
-        h.db.create_job(&scheduled(
+    let window_owned = h
+        .user
+        .create_job(&scheduled(
             job_input("Window only", "window_only_test"),
             "interval",
             Some(r#"{"minutes":30}"#),
             1_000,
         ))
         .unwrap();
-    let not_due = research_job(&h.db, "Later", &[("Three", false)]);
-    h.db.update_job(
-        not_due,
-        &scheduled(
-            job_input("Later", "research"),
-            "hourly",
-            None,
-            9_000_000_000_000,
-        ),
-    )
-    .unwrap();
+    let not_due = research_job(&h.user, "Later", &[("Three", false)]);
+    h.user
+        .update_job(
+            not_due,
+            &scheduled(
+                job_input("Later", "research"),
+                "hourly",
+                None,
+                9_000_000_000_000,
+            ),
+        )
+        .unwrap();
 
     let now = 1_800_000_000_000;
     assert_eq!(scheduler.tick_at(now), 2);
 
     for job_id in [interval, hourly] {
-        let runs = h.db.list_job_runs(job_id).unwrap();
+        let runs = h.user.list_job_runs(job_id).unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].trigger, "scheduled");
-        assert_eq!(wait_for_run(&h.db, runs[0].id).await.status, "succeeded");
+        assert_eq!(wait_for_run(&h.user, runs[0].id).await.status, "succeeded");
     }
-    let next_interval = h.db.get_job(interval).unwrap().next_due_at.unwrap();
+    let next_interval = h.user.get_job(interval).unwrap().next_due_at.unwrap();
     assert!(next_interval > now && next_interval <= now + 30 * 60_000);
     assert_eq!(
-        h.db.get_job(hourly).unwrap().next_due_at,
+        h.user.get_job(hourly).unwrap().next_due_at,
         Some((now / 3_600_000 + 1) * 3_600_000),
         "an hourly job stays scheduled"
     );
     // The window's scheduler owns this one: untouched, and not run.
-    assert_eq!(h.db.get_job(window_owned).unwrap().next_due_at, Some(1_000));
-    assert!(h.db.list_job_runs(window_owned).unwrap().is_empty());
-    assert!(h.db.list_job_runs(not_due).unwrap().is_empty());
+    assert_eq!(
+        h.user.get_job(window_owned).unwrap().next_due_at,
+        Some(1_000)
+    );
+    assert!(h.user.list_job_runs(window_owned).unwrap().is_empty());
+    assert!(h.user.list_job_runs(not_due).unwrap().is_empty());
 
     assert_eq!(scheduler.tick_at(now + 1), 0, "nothing is due twice");
 }
@@ -534,12 +577,12 @@ async fn request_of_a_job_with(model_advanced: Option<Value>, settings: Option<V
     if let Some(settings) = settings {
         put_section_value(&h.db, SettingsSection::Inference, &settings).unwrap();
     }
-    let job = research_job(&h.db, "Sampled", &[("One", false)]);
+    let job = research_job(&h.user, "Sampled", &[("One", false)]);
     let mut input = job_input("Sampled", "research");
     input.model_advanced = model_advanced.map(|v| v.to_string());
-    h.db.update_job(job, &input).unwrap();
-    let run_id = h.runner.run_now(job, "manual").unwrap();
-    assert_eq!(wait_for_run(&h.db, run_id).await.status, "succeeded");
+    h.user.update_job(job, &input).unwrap();
+    let run_id = h.runner.run_now(&h.scope(), job, "manual").unwrap();
+    assert_eq!(wait_for_run(&h.user, run_id).await.status, "succeeded");
     h.llm.request(0)
 }
 
@@ -593,18 +636,19 @@ async fn a_schedule_sync_through_the_runner_wakes_the_scheduler() {
     // Let the first tick find nothing.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 
-    let job = research_job(&h.db, "Edited", &[("One", false)]);
-    h.db.update_job(
-        job,
-        &scheduled(job_input("Edited", "research"), "hourly", None, 1_000),
-    )
-    .unwrap();
-    assert!(h.db.list_job_runs(job).unwrap().is_empty());
+    let job = research_job(&h.user, "Edited", &[("One", false)]);
+    h.user
+        .update_job(
+            job,
+            &scheduled(job_input("Edited", "research"), "hourly", None, 1_000),
+        )
+        .unwrap();
+    assert!(h.user.list_job_runs(job).unwrap().is_empty());
 
     h.runner.sync_schedule();
     let mut runs = Vec::new();
     for _ in 0..250 {
-        runs = h.db.list_job_runs(job).unwrap();
+        runs = h.user.list_job_runs(job).unwrap();
         if !runs.is_empty() {
             break;
         }
@@ -613,7 +657,7 @@ async fn a_schedule_sync_through_the_runner_wakes_the_scheduler() {
     scheduler.stop();
     assert_eq!(runs.len(), 1, "the sync did not wake the scheduler");
     assert_eq!(runs[0].trigger, "scheduled");
-    assert_eq!(wait_for_run(&h.db, runs[0].id).await.status, "succeeded");
+    assert_eq!(wait_for_run(&h.user, runs[0].id).await.status, "succeeded");
 }
 
 #[tokio::test]
@@ -621,14 +665,16 @@ async fn lean_mode_pauses_every_type_but_research() {
     let h = harness(vec![], 0).await;
     let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
     put_section_value(&h.db, SettingsSection::Ui, &json!({ "leanMode": true })).unwrap();
-    let research = research_job(&h.db, "Research", &[("One", false)]);
-    h.db.update_job(
-        research,
-        &scheduled(job_input("Research", "research"), "hourly", None, 1_000),
-    )
-    .unwrap();
-    let news =
-        h.db.create_job(&scheduled(
+    let research = research_job(&h.user, "Research", &[("One", false)]);
+    h.user
+        .update_job(
+            research,
+            &scheduled(job_input("Research", "research"), "hourly", None, 1_000),
+        )
+        .unwrap();
+    let news = h
+        .user
+        .create_job(&scheduled(
             job_input("News", "news_digest"),
             "hourly",
             None,
@@ -638,18 +684,18 @@ async fn lean_mode_pauses_every_type_but_research() {
 
     assert_eq!(scheduler.tick_at(1_800_000_000_000), 1);
 
-    assert_eq!(h.db.list_job_runs(research).unwrap().len(), 1);
-    assert!(h.db.list_job_runs(news).unwrap().is_empty());
+    assert_eq!(h.user.list_job_runs(research).unwrap().len(), 1);
+    assert!(h.user.list_job_runs(news).unwrap().is_empty());
     assert!(
-        h.db.get_job(news).unwrap().next_due_at.unwrap() > 1_000,
+        h.user.get_job(news).unwrap().next_due_at.unwrap() > 1_000,
         "a skipped run still moves the job's due time on"
     );
     assert_eq!(
-        h.runner.run_now(news, "manual").unwrap_err(),
+        h.runner.run_now(&h.scope(), news, "manual").unwrap_err(),
         "Lean mode pauses this job type."
     );
-    let run_id = h.db.list_job_runs(research).unwrap()[0].id;
-    wait_for_run(&h.db, run_id).await;
+    let run_id = h.user.list_job_runs(research).unwrap()[0].id;
+    wait_for_run(&h.user, run_id).await;
 }
 
 #[tokio::test]
@@ -658,40 +704,44 @@ async fn with_the_home_tab_off_only_a_cards_own_job_is_skipped() {
     let scheduler = JobScheduler::new(h.core.clone(), h.runner.clone());
     put_section_value(&h.db, SettingsSection::Ui, &json!({ "homeTab": false })).unwrap();
     let news_job = |name: &str| {
-        h.db.create_job(&scheduled(
-            job_input(name, "news_digest"),
-            "hourly",
-            None,
-            1_000,
-        ))
-        .unwrap()
+        h.user
+            .create_job(&scheduled(
+                job_input(name, "news_digest"),
+                "hourly",
+                None,
+                1_000,
+            ))
+            .unwrap()
     };
     let card_made = news_job("Made by a card");
     let card_given = news_job("Given to a card");
     let pinned = news_job("Pinned");
     let no_card = news_job("No card");
-    h.db.create_home_card("c1", "news", Some(card_made), "normal", "{}")
+    h.user
+        .create_home_card("c1", "news", Some(card_made), "normal", "{}")
         .unwrap();
-    h.db.create_home_card(
-        "c2",
-        "news",
-        Some(card_given),
-        "normal",
-        r#"{"existingJob":true}"#,
-    )
-    .unwrap();
-    h.db.create_home_card("c3", "pinned_job", Some(pinned), "normal", "{}")
+    h.user
+        .create_home_card(
+            "c2",
+            "news",
+            Some(card_given),
+            "normal",
+            r#"{"existingJob":true}"#,
+        )
+        .unwrap();
+    h.user
+        .create_home_card("c3", "pinned_job", Some(pinned), "normal", "{}")
         .unwrap();
 
     assert_eq!(scheduler.tick_at(1_800_000_000_000), 3);
 
-    assert!(h.db.list_job_runs(card_made).unwrap().is_empty());
+    assert!(h.user.list_job_runs(card_made).unwrap().is_empty());
     for job_id in [card_given, pinned, no_card] {
-        let runs = h.db.list_job_runs(job_id).unwrap();
+        let runs = h.user.list_job_runs(job_id).unwrap();
         assert_eq!(runs.len(), 1);
-        wait_for_run(&h.db, runs[0].id).await;
+        wait_for_run(&h.user, runs[0].id).await;
     }
     // Run now still runs a paused card's job.
-    let run_id = h.runner.run_now(card_made, "manual").unwrap();
-    wait_for_run(&h.db, run_id).await;
+    let run_id = h.runner.run_now(&h.scope(), card_made, "manual").unwrap();
+    wait_for_run(&h.user, run_id).await;
 }
