@@ -26,7 +26,7 @@
 //! password with that service and account, a Credential Manager generic
 //! credential with the target `{key}.{SERVICE}`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -284,6 +284,16 @@ impl EncryptedFile {
         write_private(&self.dir()?.join(SECRETS_FILE), &out)
     }
 
+    /// Every key the file holds, for a backup. Empty before [`init`].
+    pub fn keys(&self) -> Result<Vec<String>, String> {
+        let _guard = self.lock.lock_or_recover();
+        if !self.exists() {
+            return Ok(Vec::new());
+        }
+        let k = self.key()?;
+        Ok(self.load(&k)?.into_keys().collect())
+    }
+
     fn update(&self, f: impl FnOnce(&mut HashMap<String, String>)) -> Result<(), String> {
         let _guard = self.lock.lock_or_recover();
         let key = self.key()?;
@@ -498,6 +508,117 @@ pub fn init(app_data_dir: PathBuf) {
     let _ = DATA_DIR.set(app_data_dir);
 }
 
+/// The names (never the values) of the secrets saved or read on this
+/// machine, in `secret-keys.json` in the data directory, so a backup can
+/// find them: a system keychain can't be asked what it holds for us. A
+/// secret saved in the keychain by a build older than this joins the list
+/// the first time it is read.
+pub struct KeyIndex {
+    path: PathBuf,
+    keys: Mutex<Option<BTreeSet<String>>>,
+}
+
+const INDEX_FILE: &str = "secret-keys.json";
+
+impl KeyIndex {
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            path: dir.join(INDEX_FILE),
+            keys: Mutex::new(None),
+        }
+    }
+
+    fn with_keys<T>(&self, f: impl FnOnce(&mut BTreeSet<String>) -> T) -> T {
+        let mut guard = self.keys.lock_or_recover();
+        let keys = guard.get_or_insert_with(|| {
+            std::fs::read(&self.path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<BTreeSet<String>>(&b).ok())
+                .unwrap_or_default()
+        });
+        f(keys)
+    }
+
+    /// Record that `key` is (or no longer is) stored. Writes only on a change.
+    pub fn note(&self, key: &str, present: bool) {
+        if key.starts_with("haruspex:probe:") {
+            return;
+        }
+        self.with_keys(|keys| {
+            let changed = if present {
+                keys.insert(key.to_string())
+            } else {
+                keys.remove(key)
+            };
+            if changed {
+                let bytes = serde_json::to_vec_pretty(&*keys).unwrap_or_default();
+                if let Err(e) = write_private(&self.path, &bytes) {
+                    log::warn!("could not update the list of saved secrets: {e}");
+                }
+            }
+        });
+    }
+
+    pub fn keys(&self) -> Vec<String> {
+        self.with_keys(|keys| keys.iter().cloned().collect())
+    }
+}
+
+/// The index for the data directory [`init`] named, if it has been named.
+fn key_index() -> Option<&'static KeyIndex> {
+    static INDEX: OnceLock<KeyIndex> = OnceLock::new();
+    let dir = DATA_DIR.get()?;
+    Some(INDEX.get_or_init(|| KeyIndex::new(dir)))
+}
+
+fn note_key(key: &str, present: bool) {
+    if let Some(index) = key_index() {
+        index.note(key, present);
+    }
+}
+
+/// Every secret this machine's store holds that Haruspex knows the name of
+/// (the index and the encrypted file's own keys), with its value, for an
+/// instance backup. Blocking: call it off the async runtime.
+pub fn export_all() -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut names: BTreeSet<String> = key_index()
+        .map(|i| i.keys())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    if let Some(dir) = DATA_DIR.get() {
+        names.extend(EncryptedFile::new(dir.clone()).keys().unwrap_or_else(|e| {
+            log::warn!("could not list the secrets file: {e}");
+            Vec::new()
+        }));
+    }
+    let store = lasting_store();
+    let mut out = std::collections::BTreeMap::new();
+    for name in names {
+        match store.get(&name) {
+            Ok(Some(v)) => {
+                out.insert(name, v);
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("Could not read the saved secret {name}: {e}")),
+        }
+    }
+    Ok(out)
+}
+
+/// Put secrets from a backup into this machine's store, where it keeps
+/// what lasts. Blocking: call it off the async runtime.
+pub fn import_all(secrets: &std::collections::BTreeMap<String, String>) -> Result<usize, String> {
+    let store = lasting_store();
+    for (key, value) in secrets {
+        store
+            .set(key, value)
+            .map_err(|e| format!("Could not save the secret {key}: {e}"))?;
+        note_key(key, true);
+    }
+    Ok(secrets.len())
+}
+
 /// Secrets kept for this run only, where nothing that lasts can be written.
 fn session() -> &'static Memory {
     static SESSION: OnceLock<Memory> = OnceLock::new();
@@ -594,6 +715,7 @@ pub async fn get(key: &str) -> Result<Option<String>, String> {
         .map_err(|e| e.to_string())??;
     if let Some(v) = &found {
         remember(v);
+        note_key(key, true);
         cache().lock_or_recover().insert(key.to_string(), v.clone());
     }
     Ok(found)
@@ -608,6 +730,7 @@ pub fn get_blocking(key: &str) -> Result<Option<String>, String> {
     let found = store().get(key)?;
     if let Some(v) = &found {
         remember(v);
+        note_key(key, true);
         cache().lock_or_recover().insert(key.to_string(), v.clone());
     }
     Ok(found)
@@ -635,6 +758,7 @@ impl haruspex_core::secrets::SecretStore for AppSecretStore {
     fn set_secret(&self, key: &str, value: &str) -> Result<(), String> {
         remember(value);
         store().set(key, value)?;
+        note_key(key, true);
         cache()
             .lock_or_recover()
             .insert(key.to_string(), value.to_string());
@@ -643,6 +767,7 @@ impl haruspex_core::secrets::SecretStore for AppSecretStore {
 
     fn delete_secret(&self, key: &str) -> Result<(), String> {
         store().delete(key)?;
+        note_key(key, false);
         cache().lock_or_recover().remove(key);
         Ok(())
     }
@@ -789,9 +914,13 @@ pub async fn set(key: &str, value: &str) -> Result<(), String> {
     remember(value);
     cache().lock_or_recover().remove(key);
     let (key, value) = (key.to_string(), value.to_string());
-    tokio::task::spawn_blocking(move || store().set(&key, &value))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        store().set(&key, &value)?;
+        note_key(&key, true);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Delete a secret Rust itself stored. One that is not there is already
@@ -799,9 +928,13 @@ pub async fn set(key: &str, value: &str) -> Result<(), String> {
 pub async fn delete(key: &str) -> Result<(), String> {
     cache().lock_or_recover().remove(key);
     let key = key.to_string();
-    tokio::task::spawn_blocking(move || store().delete(&key))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        store().delete(&key)?;
+        note_key(&key, false);
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Secrets in memory: the session tier of [`store`], and a stand-in store in
@@ -1131,5 +1264,31 @@ mod tests {
         // A key written before DPAPI wrapping is used, and rewritten wrapped.
         assert_eq!(unwrap_key(&p, key.to_vec()).unwrap(), key.to_vec());
         assert_ne!(std::fs::read(&p).unwrap().len(), KEY_LEN);
+    }
+
+    #[test]
+    fn the_key_index_keeps_names_across_runs_and_skips_probes() {
+        let dir = tempfile::tempdir().unwrap();
+        let index = KeyIndex::new(dir.path());
+        index.note("apikey:a", true);
+        index.note("email:b", true);
+        index.note("haruspex:probe:1-0", true);
+        index.note("email:b", false);
+        let again = KeyIndex::new(dir.path());
+        assert_eq!(again.keys(), vec!["apikey:a".to_string()]);
+        let text = std::fs::read_to_string(dir.path().join(INDEX_FILE)).unwrap();
+        assert!(!text.contains("probe"));
+    }
+
+    #[test]
+    fn the_secrets_file_lists_its_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = EncryptedFile::new(dir.path());
+        assert!(file.keys().unwrap().is_empty());
+        file.set("mcp:x", "1").unwrap();
+        file.set("dav:y", "2").unwrap();
+        let mut keys = file.keys().unwrap();
+        keys.sort();
+        assert_eq!(keys, vec!["dav:y".to_string(), "mcp:x".to_string()]);
     }
 }

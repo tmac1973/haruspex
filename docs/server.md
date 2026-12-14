@@ -50,6 +50,45 @@ changes the database, it copies it to `backups/` in the data folder
 fails (a full disk, usually), the database is left as it was and the
 server doesn't start.
 
+## Back up and restore
+
+`haruspex-server backup FILE` writes the whole instance to one `.tar.gz`
+while the server keeps running: the database (a consistent copy), notebook
+files, pictures, sounds, voices, skills, paired devices and the
+certificate, and anything else in the data folder it doesn't know to skip.
+It leaves out what can be fetched again (models, MCP server installs,
+speech voices, the engines, logs and caches); `--with-models` adds the
+models. Run it as the service's user:
+
+```bash
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server backup /srv/backups/haruspex.tar.gz
+```
+
+Saved secrets (API keys, account passwords, MCP tokens) go in only
+encrypted, with a passphrase it asks for, or reads from
+`--passphrase-file` or `$HARUSPEX_BACKUP_PASSPHRASE` (for cron). With no
+passphrase they're left out. Keep the passphrase somewhere apart from the
+backup: without it the secrets can't be read back. A secret saved in a
+system keychain before this version is included once the server has used
+it.
+
+`haruspex-server restore FILE` puts a backup back. Stop the service first:
+the running server holds `server.lock` in the data folder and a restore
+won't start without it. The restore checks the backup and the passphrase
+before it changes anything, then moves whatever it replaces into
+`restore-previous-<time>/` in the data folder; delete that once you're
+happy. What the backup doesn't hold (models, say) is left alone. A backup
+from an older release restores, and the server upgrades its database when
+it next starts; one from a newer release is refused.
+
+```bash
+sudo systemctl stop haruspex-server
+sudo -u haruspex HARUSPEX_DATA_DIR=/var/lib/haruspex-server \
+  /opt/haruspex-server/haruspex-server restore /srv/backups/haruspex.tar.gz
+sudo systemctl start haruspex-server
+```
+
 ## Build and run
 
 ```bash

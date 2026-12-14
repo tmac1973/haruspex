@@ -11,11 +11,20 @@ rust-version = "1.95"
 haruspex-core = { path = "../haruspex-core" }
 haruspex-services = { path = "../haruspex-services" }
 async-trait = "0.1.92"
+base64 = "0.23"
+chrono = "0.4.45"
+flate2 = "1.1.10"
+ring = "0.17"
+rusqlite = { version = "0.43", features = ["bundled"] }
+tar = "0.4.46"
 log = { version = "0.4", features = ["std"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.50.0", features = ["rt-multi-thread", "macros", "signal", "sync", "time"] }
 url = "2.5.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.183"
 
 [dev-dependencies]
 tempfile = "3"

@@ -12,6 +12,8 @@ use crate::host::Folders;
 
 pub const USAGE: &str = "\
 usage: haruspex-server [options]
+       haruspex-server backup FILE [--with-models] [--passphrase-file F] [--data-dir DIR]
+       haruspex-server restore FILE [--passphrase-file F] [--data-dir DIR]
 
   --data-dir DIR    where the database, models and caches live
                     (default: $HARUSPEX_DATA_DIR, else ~/.local/share/haruspex-server)
@@ -23,10 +25,32 @@ usage: haruspex-server [options]
   --pair NAME       add a device and print a link that pairs a browser with it
   --admin           with --pair: the device administers the server (every
                     setting, the devices and Remote control)
-  -h, --help        show this";
+  -h, --help        show this
+
+backup writes the instance (database, notebooks, pictures, sounds, voices,
+skills, devices) to FILE, a .tar.gz, while the server runs. Models, MCP
+installs and caches are left out; --with-models adds the models. Saved
+secrets go in encrypted with a passphrase from --passphrase-file,
+$HARUSPEX_BACKUP_PASSPHRASE or a prompt; with none they're left out.
+restore puts FILE back. Stop the server first. What it replaces is moved
+to restore-previous-<time>/ in the data folder.";
+
+/// What the command line asks for.
+#[derive(Debug, Default, PartialEq)]
+pub enum Command {
+    #[default]
+    Serve,
+    Backup(PathBuf),
+    Restore(PathBuf),
+}
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Options {
+    pub command: Command,
+    /// `backup`: the models folder too.
+    pub with_models: bool,
+    /// `backup` and `restore`: where the passphrase for saved secrets is.
+    pub passphrase_file: Option<PathBuf>,
     pub data_dir: Option<PathBuf>,
     pub resources: Option<PathBuf>,
     pub web: Option<PathBuf>,
@@ -71,9 +95,32 @@ impl Options {
                 "--bind-all" => o.bind_all = true,
                 "--pair" => o.pair = Some(value("--pair")?),
                 "--admin" => o.admin = true,
+                "--with-models" => o.with_models = true,
+                "--passphrase-file" => o.passphrase_file = Some(value("--passphrase-file")?.into()),
+                "backup" | "restore" if o.command == Command::Serve => {
+                    let file: PathBuf = value(&arg)?.into();
+                    o.command = if arg == "backup" {
+                        Command::Backup(file)
+                    } else {
+                        Command::Restore(file)
+                    };
+                }
                 "-h" | "--help" => o.help = true,
                 other => return Err(format!("unknown option {other}")),
             }
+        }
+        let serving = o.command == Command::Serve;
+        if !serving && (o.pair.is_some() || o.port.is_some() || o.bind_all || o.web.is_some()) {
+            return Err(
+                "backup and restore take only --data-dir, --with-models and --passphrase-file"
+                    .into(),
+            );
+        }
+        if serving && (o.with_models || o.passphrase_file.is_some()) {
+            return Err("--with-models and --passphrase-file go with backup or restore".into());
+        }
+        if matches!(o.command, Command::Restore(_)) && o.with_models {
+            return Err("--with-models goes with backup".into());
         }
         if o.admin && o.pair.is_none() {
             return Err("--admin goes with --pair NAME".to_string());
@@ -224,6 +271,27 @@ mod tests {
         assert!(Options::parse(args(&["--window"]))
             .unwrap_err()
             .contains("unknown option"));
+    }
+
+    #[test]
+    fn backup_and_restore_take_a_file_and_their_own_options() {
+        let o = Options::parse(args(&[
+            "backup",
+            "/srv/b.tar.gz",
+            "--with-models",
+            "--passphrase-file",
+            "/root/p",
+        ]))
+        .unwrap();
+        assert_eq!(o.command, Command::Backup("/srv/b.tar.gz".into()));
+        assert!(o.with_models);
+        assert_eq!(o.passphrase_file, Some("/root/p".into()));
+        let r = Options::parse(args(&["--data-dir", "/d", "restore", "b.tar.gz"])).unwrap();
+        assert_eq!(r.command, Command::Restore("b.tar.gz".into()));
+        assert!(Options::parse(args(&["backup"])).is_err(), "needs a file");
+        assert!(Options::parse(args(&["backup", "b", "--pair", "x"])).is_err());
+        assert!(Options::parse(args(&["restore", "b", "--with-models"])).is_err());
+        assert!(Options::parse(args(&["--with-models"])).is_err());
     }
 
     #[test]
