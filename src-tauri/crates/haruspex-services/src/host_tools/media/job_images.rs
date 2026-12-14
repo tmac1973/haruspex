@@ -552,7 +552,7 @@ pub fn as_png(bytes: Vec<u8>) -> Result<(Vec<u8>, u32, u32), ImageError> {
 pub fn host(host: MediaHost, db: Database) -> haruspex_core::HostFor<dyn JobImageHost> {
     Arc::new(move |scope: &UserScope| {
         Arc::new(AppJobImages::new(
-            host.for_user(scope.user_id()),
+            host.for_scope(scope),
             db.clone(),
             scope.db.clone(),
         )) as Arc<dyn JobImageHost>

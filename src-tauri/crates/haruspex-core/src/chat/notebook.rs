@@ -40,8 +40,6 @@ pub enum NotebookFolder {
     Picked,
     /// The notebook's scratch folder.
     Scratch,
-    /// None: a core with no scratch root, and no folder picked.
-    None,
 }
 
 /// The text each turn's system prompt gets: which notebook, what's in it now,
@@ -65,7 +63,6 @@ pub fn notebook_context(detail: &NotebookDetail, folder: NotebookFolder) -> Stri
     match folder {
         NotebookFolder::Picked => parts.push(PICKED_NOTE.to_string()),
         NotebookFolder::Scratch => parts.push(SCRATCH_NOTE.to_string()),
-        NotebookFolder::None => {}
     }
     parts.join("\n\n")
 }
@@ -183,8 +180,6 @@ mod tests {
         assert!(text.contains(SCRATCH_NOTE));
         assert!(!text.contains(PICKED_NOTE));
         assert!(notebook_context(&detail(vec![]), NotebookFolder::Picked).contains(PICKED_NOTE));
-        let none = notebook_context(&detail(vec![]), NotebookFolder::None);
-        assert!(!none.contains(SCRATCH_NOTE) && !none.contains(PICKED_NOTE));
     }
 
     #[test]

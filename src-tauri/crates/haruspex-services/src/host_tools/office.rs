@@ -761,6 +761,7 @@ lines.on('line', (line) => {
             workdir: Some(dir.to_path_buf()),
             db: None,
             user_db: None,
+            user_paths: None,
             bus: haruspex_core::events::EventBus::default(),
             redactor: haruspex_core::secrets::SecretRedactor::new(),
             screen: std::sync::Arc::new(NoopScreenCaptureService),

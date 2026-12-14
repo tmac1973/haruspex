@@ -120,6 +120,7 @@ struct StubUploads;
 impl haruspex_core::http_api::UploadResolver for StubUploads {
     fn upload(
         &self,
+        _user: Option<&str>,
         kind: &str,
         name: &str,
         mime: &str,

@@ -394,7 +394,7 @@ pub async fn speak_for(
     }
     let key = api_key(db, &text_setting(db, "speechServerApiKeyId")).await;
     let made = crate::speech_server::synthesize_to_cache(
-        host.data_dir.as_deref().map_err(Clone::clone),
+        host.user_data(),
         user,
         text_setting(db, "speechServerBaseUrl"),
         key,

@@ -66,6 +66,9 @@ pub struct ToolExecContext {
     pub db: Option<Arc<Database>>,
     /// The turn's user's tables (`scope::UserScope::db`).
     pub user_db: Option<crate::db::UserDb>,
+    /// The turn's user's folders: their notebook files, skills, voices and
+    /// caches.
+    pub user_paths: Option<crate::scope::UserPaths>,
     pub bus: EventBus,
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
@@ -934,6 +937,7 @@ mod tests {
             screen: Arc::new(crate::tools::NoopScreenCaptureService),
             db: None,
             user_db: None,
+            user_paths: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             cancel: CancellationToken::new(),

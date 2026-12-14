@@ -31,6 +31,13 @@ fn ctx_for(db: &Arc<Database>, session: &str, profile: ToolModeProfile) -> ToolE
         screen: Arc::new(NoopScreenCaptureService),
         db: Some(db.clone()),
         user_db: Some(db.user()),
+        // A folder no test shares.
+        user_paths: Some(crate::scope::UserPaths {
+            root: std::env::temp_dir().join(format!(
+                "haruspex-nb-user-{}",
+                crate::hash_util::random_hex(6).unwrap()
+            )),
+        }),
         bus: EventBus::default(),
         redactor: SecretRedactor::new(),
         cancel: CancellationToken::new(),
@@ -80,15 +87,9 @@ impl crate::tools::native::python::PythonSandboxRunner for FakePython {
     }
 }
 
-/// `notebook_add_card`, keeping files in a folder no test shares.
+/// `notebook_add_card`, keeping files in the turn's user's folder.
 fn add_tool() -> NotebookAddCardTool {
-    NotebookAddCardTool::new(
-        std::env::temp_dir().join(format!(
-            "haruspex-nb-add-{}",
-            crate::hash_util::random_hex(6).unwrap()
-        )),
-        FakePython::answering(""),
-    )
+    NotebookAddCardTool::new(FakePython::answering(""))
 }
 
 /// `notebook_edit_card` with a Python sandbox that prints nothing.
@@ -1050,7 +1051,11 @@ async fn a_turn_adds_a_file_from_its_folder_or_a_picture_an_image_tool_made() {
     std::fs::write(work.path().join("report.pdf"), b"%PDF-1.7 tiny").unwrap();
     let mut ctx = chat(&db);
     ctx.workdir = Some(work.path().to_path_buf());
-    let tool = NotebookAddCardTool::new(data.path().to_path_buf(), FakePython::answering(""));
+    // The turn's user's folder: where their pictures and notebook files are.
+    ctx.user_paths = Some(crate::scope::UserPaths {
+        root: data.path().to_path_buf(),
+    });
+    let tool = NotebookAddCardTool::new(FakePython::answering(""));
     let nb = db.user().notebook_create("Files", &[]).unwrap().id;
 
     let added = run(
@@ -1132,7 +1137,7 @@ async fn a_python_card_runs_once_with_its_notebooks_tables_and_keeps_its_output(
     assert!(!table.is_error, "{}", table.content);
 
     let python = FakePython::answering(&format!("mean 129\n{RESULT_MARK}Name,Price\nJBL,129\n"));
-    let tool = NotebookAddCardTool::new(std::env::temp_dir(), python.clone());
+    let tool = NotebookAddCardTool::new(python.clone());
     let added = run(
         &tool,
         json!({"notebook": nb, "kind": "python", "title": "Mean", "code": "print('mean', tables['Shortlist']['Price'].mean())"}),
@@ -1201,7 +1206,7 @@ async fn a_python_card_is_saved_but_not_run_with_python_off() {
     let ctx = chat(&db);
     let nb = db.user().notebook_create("N", &[]).unwrap().id;
     let python = FakePython::answering("x");
-    let tool = NotebookAddCardTool::new(std::env::temp_dir(), python.clone());
+    let tool = NotebookAddCardTool::new(python.clone());
     let added = run(
         &tool,
         json!({"notebook": nb, "kind": "python", "code": "print(1)"}),

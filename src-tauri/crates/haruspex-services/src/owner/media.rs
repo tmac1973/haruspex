@@ -1,9 +1,9 @@
 //! What the owner API serves from and keeps on disk: the image and audio
 //! caches, notebook files, saved voices' clips and staged transfers. One
 //! [`DataMedia`] answers core's `/api/v1/media` and `/api/v1/upload` routes
-//! and the owner server's image and audio routes, from the folders a data
-//! directory and a cache directory hold, so a process with no window serves
-//! the same files the desktop app does.
+//! and the owner server's image and audio routes, from each user's folders
+//! and a cache directory, so a process with no window serves the same files
+//! the desktop app does.
 
 use std::path::{Path, PathBuf};
 
@@ -13,63 +13,64 @@ use super::server::{Audio, Images, StoredImage};
 use super::staging;
 use crate::db::{ImageRow, UserDb};
 use crate::{audio_cache, image_cache, notebook_files, voices};
-use haruspex_core::scope::UserScopes;
+use haruspex_core::scope::{UserScope, UserScopes};
 
 /// The app's files, by the folders they live in.
 #[derive(Clone)]
 pub struct DataMedia {
-    /// The image and audio caches' and notebook files' rows, each user's own.
+    /// Each user's tables and folders: their image and audio caches
+    /// (`images/`, `audio/`), notebook files and saved voices.
     scopes: UserScopes,
-    /// The app data directory: `images/`, `audio/`, `notebook_files/`,
-    /// `voices/`.
-    data_dir: PathBuf,
     /// The app cache directory: `browser-transfers/`.
     cache_dir: PathBuf,
 }
 
 impl DataMedia {
-    pub fn new(scopes: UserScopes, data_dir: PathBuf, cache_dir: PathBuf) -> Self {
-        DataMedia {
-            scopes,
-            data_dir,
-            cache_dir,
-        }
-    }
-
-    fn images_dir(&self) -> Result<PathBuf, String> {
-        image_cache::cache_dir_in(&self.data_dir)
-    }
-
-    fn notebook_dir(&self) -> Result<PathBuf, String> {
-        notebook_files::dir(&self.data_dir)
+    pub fn new(scopes: UserScopes, cache_dir: PathBuf) -> Self {
+        DataMedia { scopes, cache_dir }
     }
 
     fn staging_dir(&self) -> Result<PathBuf, String> {
         staging::dir_in(&self.cache_dir)
     }
 
-    /// `user`'s tables; `None` when they can't be opened (logged).
-    fn user(&self, user: Option<&str>) -> Option<UserDb> {
+    /// `user`'s scope; `None` when it can't be opened (logged).
+    fn scope(&self, user: Option<&str>) -> Option<UserScope> {
         self.scopes
             .get(user)
-            .map(|s| s.db)
             .map_err(|e| log::warn!("[owner] a user's data can't be opened: {e}"))
             .ok()
     }
 
+    /// `user`'s tables.
+    fn user(&self, user: Option<&str>) -> Option<UserDb> {
+        self.scope(user).map(|s| s.db)
+    }
+
     fn image(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
-        let dir = self.images_dir().ok()?;
-        image_cache::load_in(&self.user(user)?, &dir, hash).ok()
+        let scope = self.scope(user)?;
+        let dir = image_cache::cache_dir_in(&scope.paths.root).ok()?;
+        image_cache::load_in(&scope.db, &dir, hash).ok()
     }
 
     fn notebook_file(&self, user: Option<&str>, hash: &str) -> Option<(String, Vec<u8>)> {
-        let dir = self.notebook_dir().ok()?;
-        notebook_files::load_in(&self.user(user)?, &dir, hash).ok()
+        let scope = self.scope(user)?;
+        let dir = notebook_files::dir(&scope.paths.root).ok()?;
+        notebook_files::load_in(&scope.db, &dir, hash).ok()
     }
 
     fn audio(&self, user: Option<&str>, hash: &str) -> Option<(String, PathBuf)> {
-        let dir = audio_cache::cache_dir_in(&self.data_dir).ok()?;
-        audio_cache::locate_in(&self.user(user)?, &dir, hash).ok()
+        let scope = self.scope(user)?;
+        let dir = audio_cache::cache_dir_in(&scope.paths.root).ok()?;
+        audio_cache::locate_in(&scope.db, &dir, hash).ok()
+    }
+
+    /// A saved voice's reference clip.
+    fn voice(&self, user: Option<&str>, id: &str) -> Option<Vec<u8>> {
+        let root = voices::voices_dir_in(&self.scope(user)?.paths.root);
+        voices::reference_path(&root, id)
+            .ok()
+            .and_then(|path| read(&path))
     }
 }
 
@@ -87,13 +88,9 @@ impl haruspex_core::http_api::MediaResolver for DataMedia {
             "notebook-files" => self
                 .notebook_file(user, id)
                 .map(|(mime, bytes)| (bytes, mime)),
-            "voices" => {
-                let root = voices::voices_dir_in(&self.data_dir);
-                voices::reference_path(&root, id)
-                    .ok()
-                    .and_then(|path| read(&path))
-                    .map(|bytes| (bytes, "audio/wav".to_string()))
-            }
+            "voices" => self
+                .voice(user, id)
+                .map(|bytes| (bytes, "audio/wav".to_string())),
             "staged" => self
                 .staging_dir()
                 .and_then(|dir| staging::path_in(&dir, id))
@@ -111,17 +108,19 @@ impl haruspex_core::http_api::MediaResolver for DataMedia {
 impl haruspex_core::http_api::UploadResolver for DataMedia {
     fn upload(
         &self,
+        user: Option<&str>,
         kind: &str,
         name: &str,
         mime: &str,
         bytes: Vec<u8>,
     ) -> Option<Result<Value, String>> {
         match kind {
-            "notebook-file" => {
-                Some(to_json(self.notebook_dir().and_then(|dir| {
-                    notebook_files::keep_upload(&dir, name, mime, &bytes)
-                })))
-            }
+            "notebook-file" => Some(to_json(
+                self.scopes
+                    .get(user)
+                    .and_then(|scope| notebook_files::dir(&scope.paths.root))
+                    .and_then(|dir| notebook_files::keep_upload(&dir, name, mime, &bytes)),
+            )),
             "notebook-sheets" => Some(to_json(notebook_files::read_sheets_from_bytes(bytes))),
             "staged" => Some(to_json(
                 self.staging_dir()
@@ -180,10 +179,10 @@ impl Images for DataMedia {
                 image.mime
             ));
         }
-        let dir = self.images_dir()?;
-        let db = self.scopes.get(user)?.db;
+        let scope = self.scopes.get(user)?;
+        let dir = image_cache::cache_dir_in(&scope.paths.root)?;
         let hash = image_cache::store_generated(
-            &db,
+            &scope.db,
             &dir,
             &image.bytes,
             image.mime.clone(),
@@ -222,7 +221,7 @@ mod tests {
             haruspex_core::events::EventBus::default(),
             data.to_path_buf(),
         );
-        let m = DataMedia::new(scopes, data.to_path_buf(), cache.to_path_buf());
+        let m = DataMedia::new(scopes, cache.to_path_buf());
         (m, data, cache)
     }
 
@@ -250,15 +249,21 @@ mod tests {
 
     #[test]
     fn a_notebook_upload_is_kept_and_served() {
-        let (m, _d, _c) = media("media_notebook");
+        let (m, data, _c) = media("media_notebook");
         let kept = m
-            .upload("notebook-file", "notes.txt", "", b"some notes".to_vec())
+            .upload(
+                None,
+                "notebook-file",
+                "notes.txt",
+                "",
+                b"some notes".to_vec(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(kept["mime"], "text/plain");
         assert_eq!(kept["size"], 10);
         let hash = kept["hash"].as_str().unwrap().to_string();
-        let dir = m.notebook_dir().unwrap();
+        let dir = notebook_files::dir(&data).unwrap();
         assert_eq!(std::fs::read(dir.join(&hash)).unwrap(), b"some notes");
         // Served only once a card refers to it, as the app's scheme is.
         assert!(m.load_media(None, "notebook-files", &hash).is_none());
@@ -268,7 +273,7 @@ mod tests {
     fn a_staged_upload_comes_back_by_its_id() {
         let (m, _d, _c) = media("media_staged");
         let up = m
-            .upload("staged", "backup.zip", "", b"PK".to_vec())
+            .upload(None, "staged", "backup.zip", "", b"PK".to_vec())
             .unwrap()
             .unwrap();
         let id = up["id"].as_str().unwrap();
@@ -303,6 +308,6 @@ mod tests {
         assert!(m.load_media(None, "audio", &hash).is_none());
         assert!(m.load_media(None, "video", &hash).is_none());
         assert!(m.file(None, &hash).is_none());
-        assert!(m.upload("other", "x", "", Vec::new()).is_none());
+        assert!(m.upload(None, "other", "x", "", Vec::new()).is_none());
     }
 }

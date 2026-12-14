@@ -39,7 +39,7 @@ fn body_of(text: &str) -> String {
 /// The skill `name`, as a turn in `workdir` sees the skills: a trusted
 /// project's first. Errs with a message fit for the run's error.
 pub fn load(
-    data_dir: &Path,
+    user_skills: &Path,
     workdir: &Path,
     db: &Database,
     name: &str,
@@ -49,7 +49,7 @@ pub fn load(
             "Couldn't read the planning skill \"{name}\": {why}. Pick another in the job editor, or none."
         )
     };
-    let entry = list_skill_catalog(data_dir, Some(workdir), Some(db))
+    let entry = list_skill_catalog(Some(user_skills), Some(workdir), Some(db))
         .into_iter()
         .find(|e| e.name == name)
         .ok_or_else(|| fail(format!("no skill named \"{name}\"")))?;

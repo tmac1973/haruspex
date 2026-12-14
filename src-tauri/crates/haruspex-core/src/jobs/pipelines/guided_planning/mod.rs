@@ -252,7 +252,7 @@ pub async fn run(ctx: &PipelineContext) -> Result<PipelineOutcome, String> {
     // Read once, so editing the skill mid-run changes nothing a later stage sees.
     let skill = match &cfg.planning_skill {
         Some(name) => Some(skill::load(
-            &ctx.core.data_dir,
+            &ctx.scope.paths.skills(),
             &workdir,
             &ctx.core.db,
             name,

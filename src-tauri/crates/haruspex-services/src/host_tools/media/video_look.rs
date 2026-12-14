@@ -71,6 +71,20 @@ impl HeadlessVideo {
         args: &Value,
         ctx: &ToolExecContext,
     ) -> Option<ToolOutput> {
+        // As the turn's user: their caches, voices and background tasks.
+        let this = HeadlessVideo {
+            host: self.host.for_turn(ctx),
+            db: self.db.clone(),
+        };
+        this.execute_as_user(name, args, ctx).await
+    }
+
+    async fn execute_as_user(
+        &self,
+        name: &str,
+        args: &Value,
+        ctx: &ToolExecContext,
+    ) -> Option<ToolOutput> {
         let speech = super::video_speech::TOOLS.contains(&name);
         let edits = super::video_speech_edits::TOOLS.contains(&name);
         let project = super::video_project::TOOLS.contains(&name);

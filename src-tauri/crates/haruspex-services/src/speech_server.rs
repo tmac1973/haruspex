@@ -239,6 +239,7 @@ pub async fn speech_server_models(
 /// `data_dir` holds the saved voices and the audio cache.
 #[allow(clippy::too_many_arguments)]
 pub async fn synthesize_to_cache(
+    // The user's data folder: their voices and sound cache.
     data_dir: Result<&std::path::Path, String>,
     db: &crate::db::UserDb,
     base_url: String,

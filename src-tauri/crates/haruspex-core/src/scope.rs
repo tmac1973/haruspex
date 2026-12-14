@@ -45,11 +45,34 @@ impl UserScope {
     }
 }
 
-/// Where a user's files live.
+/// Where a user's files live. Each folder is named here, and made by
+/// whatever first writes to it.
 #[derive(Clone, Debug)]
 pub struct UserPaths {
     /// Their data folder: the app's own on the desktop.
     pub root: PathBuf,
+}
+
+impl UserPaths {
+    /// Files kept for their notebooks (`notebook_files::dir` makes it).
+    pub fn notebook_files(&self) -> PathBuf {
+        self.root.join("notebook_files")
+    }
+
+    /// The root of each notebook's scratch folder.
+    pub fn notebook_work(&self) -> PathBuf {
+        self.root.join("notebook_work")
+    }
+
+    /// Their saved voices.
+    pub fn voices(&self) -> PathBuf {
+        self.root.join("voices")
+    }
+
+    /// Their skills, with the shipped ones copied in.
+    pub fn skills(&self) -> PathBuf {
+        self.root.join("skills")
+    }
 }
 
 /// Hands out each user's scope.
@@ -116,6 +139,20 @@ mod tests {
         assert_eq!(local.user_id(), None);
         assert_eq!(local.paths.root, PathBuf::from("/data"));
         assert!(scopes.get(None).unwrap().db.same_file_as(&db));
+    }
+
+    #[test]
+    fn a_users_folders_are_under_their_root() {
+        let paths = UserPaths {
+            root: "/u/ann".into(),
+        };
+        assert_eq!(
+            paths.notebook_files(),
+            PathBuf::from("/u/ann/notebook_files")
+        );
+        assert_eq!(paths.notebook_work(), PathBuf::from("/u/ann/notebook_work"));
+        assert_eq!(paths.voices(), PathBuf::from("/u/ann/voices"));
+        assert_eq!(paths.skills(), PathBuf::from("/u/ann/skills"));
     }
 
     #[test]

@@ -581,6 +581,7 @@ impl PipelineContext {
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
             user_db: Some(self.scope.db.clone()),
+            user_paths: Some(self.scope.paths.clone()),
             bus: self.scope.events.clone(),
             redactor: self.core.redactor.clone(),
             screen: self.core.screen.clone(),

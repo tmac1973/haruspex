@@ -60,6 +60,7 @@ use std::path::PathBuf;
 
 use haruspex_core::db::{Database, UserDb};
 use haruspex_core::events::{CoreEvent, EventBus};
+use haruspex_core::scope::UserPaths;
 use haruspex_core::settings::{get_section_value, put_section_value, section_for_app_key};
 use haruspex_core::time_util::now_ms;
 use haruspex_core::tools::native::media_gen::generation_tool;
@@ -75,8 +76,12 @@ use crate::fs_tools::path::{refuse_if_exists, resolve_in_workdir, workdir_path_f
 /// builds its own.
 #[derive(Clone)]
 pub struct MediaHost {
-    /// The app's data folder, or why there is none.
+    /// The app's data folder, or why there is none: where the sidecars'
+    /// models are.
     pub data_dir: Result<PathBuf, String>,
+    /// The data folder of the user this host works for, where their caches
+    /// and voices are; none for the instance's own, whose is `data_dir`.
+    pub user_dir: Option<PathBuf>,
     /// Where a window hears that Settings changed.
     pub events: Option<EventBus>,
     /// The background task registry, when there is one.
@@ -93,31 +98,52 @@ pub struct MediaHost {
 }
 
 impl MediaHost {
-    /// This host as `user` uses it: the background tasks it starts are theirs.
-    pub fn for_user(&self, user: Option<&str>) -> MediaHost {
+    /// This host as `user` uses it: the background tasks it starts are
+    /// theirs, and what it keeps goes in their folder (`paths`; none keeps the
+    /// instance's).
+    pub fn for_user(&self, user: Option<&str>, paths: Option<&UserPaths>) -> MediaHost {
         MediaHost {
             tasks: self.tasks.as_ref().map(|t| t.for_user(user)),
+            user_dir: paths.map(|p| p.root.clone()),
             ..self.clone()
         }
+    }
+
+    /// This host for the user whose turn `ctx` is.
+    pub fn for_turn(&self, ctx: &ToolExecContext) -> MediaHost {
+        self.for_user(ctx.user_id(), ctx.user_paths.as_ref())
+    }
+
+    /// This host for `scope`'s user.
+    pub fn for_scope(&self, scope: &haruspex_core::scope::UserScope) -> MediaHost {
+        self.for_user(scope.user_id(), Some(&scope.paths))
     }
 
     fn data(&self) -> Result<&std::path::Path, String> {
         self.data_dir.as_deref().map_err(Clone::clone)
     }
 
-    /// The picture cache.
+    /// The data folder of the user this host works for.
+    pub fn user_data(&self) -> Result<&std::path::Path, String> {
+        match &self.user_dir {
+            Some(dir) => Ok(dir),
+            None => self.data(),
+        }
+    }
+
+    /// The user's picture cache.
     pub fn image_dir(&self) -> Result<PathBuf, String> {
-        crate::image_cache::cache_dir_in(self.data()?)
+        crate::image_cache::cache_dir_in(self.user_data()?)
     }
 
-    /// The sound cache.
+    /// The user's sound cache.
     pub fn audio_dir(&self) -> Result<PathBuf, String> {
-        crate::audio_cache::cache_dir_in(self.data()?)
+        crate::audio_cache::cache_dir_in(self.user_data()?)
     }
 
-    /// The saved voices.
+    /// The user's saved voices.
     pub fn voices_root(&self) -> Result<PathBuf, String> {
-        self.data().map(crate::voices::voices_dir_in)
+        self.user_data().map(crate::voices::voices_dir_in)
     }
 }
 
@@ -277,7 +303,7 @@ impl HeadlessMedia {
         }
         let media = match user_of(ctx) {
             Ok(user) => &TurnMedia {
-                host: self.host.for_user(ctx.user_id()),
+                host: self.host.for_turn(ctx),
                 db: self.db.clone(),
                 user,
             },

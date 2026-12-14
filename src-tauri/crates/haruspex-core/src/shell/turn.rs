@@ -209,8 +209,9 @@ impl ShellTurnService {
             os_name: req.os_name.clone(),
         });
         let cwd_path = (!req.cwd.trim().is_empty()).then(|| PathBuf::from(&req.cwd));
+        let user_skills = self.core.scopes.get(req.user_id.as_deref())?.paths.skills();
         let skills_entries = crate::tools::native::skills::list_skill_catalog(
-            &self.core.data_dir,
+            Some(&user_skills),
             cwd_path.as_deref(),
             Some(&self.core.db),
         );

@@ -433,7 +433,7 @@ impl ChatTurnService {
         let skills_section = may_load_skills
             .then(|| {
                 crate::tools::native::skills::list_skill_catalog(
-                    &self.core.data_dir,
+                    Some(&scope.paths.skills()),
                     workdir_path.as_deref(),
                     Some(&self.core.db),
                 )
@@ -637,7 +637,8 @@ impl ChatTurnService {
         from: TurnCaller,
     ) -> Result<ChatTurnAck, String> {
         let TurnCaller { remote, user_id } = from;
-        let user = self.core.scopes.get(user_id.as_deref())?.db;
+        let scope = self.core.scopes.get(user_id.as_deref())?;
+        let user = &scope.db;
         let conversation_id = user.conversation_for_notebook(notebook_id)?;
         let detail = user.notebook_get(notebook_id)?;
         let ui = get_section_value(&self.core.db, SettingsSection::Ui)
@@ -646,16 +647,13 @@ impl ChatTurnService {
         let settings = notebook_chat_settings(ui.as_ref(), notebook_id);
         let (workdir, folder) = match settings.picked_folder.clone() {
             Some(dir) => (Some(dir), NotebookFolder::Picked),
-            None => match self.core.notebook_work_root() {
-                Some(root) => {
-                    let dir = notebook_work_dir(&root, notebook_id)?;
-                    (
-                        Some(dir.to_string_lossy().into_owned()),
-                        NotebookFolder::Scratch,
-                    )
-                }
-                None => (None, NotebookFolder::None),
-            },
+            None => {
+                let dir = notebook_work_dir(&scope.paths.notebook_work(), notebook_id)?;
+                (
+                    Some(dir.to_string_lossy().into_owned()),
+                    NotebookFolder::Scratch,
+                )
+            }
         };
         let instructions = std::iter::once(notebook_context(&detail, folder))
             .chain(custom_system_prompt(&self.core.db))
