@@ -42,6 +42,7 @@ pub mod notebook_files;
 pub mod notify;
 pub mod path_util;
 pub mod prompts;
+pub mod scope;
 pub mod secrets;
 pub mod services;
 pub mod settings;

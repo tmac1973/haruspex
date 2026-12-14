@@ -347,9 +347,17 @@ async fn run_forced_tool(
 pub async fn extract_memories(
     core: &HaruspexCore,
     descriptor: BackendDescriptor,
+    user_id: Option<&str>,
     conversation_id: &str,
     cancel: CancellationToken,
 ) -> ExtractionResult {
+    let scope = match core.scopes.get(user_id) {
+        Ok(scope) => scope,
+        Err(e) => {
+            log::warn!("memory extraction: opening the user's data failed: {e}");
+            return ExtractionResult::skipped(ExtractionSkip::Failed);
+        }
+    };
     let Some(embedder) = core.active_memory_embedder() else {
         return ExtractionResult::skipped(ExtractionSkip::Inactive);
     };
@@ -364,7 +372,7 @@ pub async fn extract_memories(
     if !cursor.memory_enabled {
         return ExtractionResult::skipped(ExtractionSkip::Incognito);
     }
-    let conversation = match core.db.get_conversation(conversation_id) {
+    let conversation = match scope.db.get_conversation(conversation_id) {
         Ok(c) => c,
         Err(e) => {
             log::warn!("memory extraction: reading the conversation failed: {e}");

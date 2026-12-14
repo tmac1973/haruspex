@@ -405,6 +405,7 @@ mod tests {
             read_only: false,
             workdir,
             db: None,
+            user_db: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             screen: Arc::new(NoopScreenCaptureService),

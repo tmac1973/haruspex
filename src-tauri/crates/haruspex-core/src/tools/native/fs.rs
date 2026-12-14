@@ -430,6 +430,7 @@ pub(crate) mod tests {
             external: None,
             screen: Arc::new(NoopScreenCaptureService),
             db: None,
+            user_db: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             cancel: CancellationToken::new(),

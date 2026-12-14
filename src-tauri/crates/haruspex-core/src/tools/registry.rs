@@ -64,6 +64,8 @@ pub struct ToolExecContext {
     pub read_only: bool,
     pub workdir: Option<PathBuf>,
     pub db: Option<Arc<Database>>,
+    /// The turn's user's tables (`scope::UserScope::db`).
+    pub user_db: Option<crate::db::UserDb>,
     pub bus: EventBus,
     pub redactor: SecretRedactor,
     pub screen: Arc<dyn ScreenCaptureService>,
@@ -924,6 +926,7 @@ mod tests {
             external: None,
             screen: Arc::new(crate::tools::NoopScreenCaptureService),
             db: None,
+            user_db: None,
             bus: EventBus::default(),
             redactor: SecretRedactor::new(),
             cancel: CancellationToken::new(),

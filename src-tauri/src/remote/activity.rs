@@ -174,7 +174,12 @@ pub fn start(app: AppHandle) {
         let mut turns: HashMap<String, Turn> = HashMap::new();
         while let Some(ev) = rx.recv().await {
             let start = |conversation_id: &str| {
-                let conversation = core.db.get_conversation(conversation_id).ok();
+                let conversation = core
+                    .scopes
+                    .local()
+                    .db
+                    .get_conversation(conversation_id)
+                    .ok();
                 let title = conversation
                     .as_ref()
                     .map(|c| c.title.clone())

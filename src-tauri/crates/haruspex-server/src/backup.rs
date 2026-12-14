@@ -589,7 +589,7 @@ mod tests {
 
     fn instance(dir: &Path) {
         let db = haruspex_core::db::Database::open(&dir.join(DATABASE)).unwrap();
-        db.create_conversation("c1", "Kept").unwrap();
+        db.user().create_conversation("c1", "Kept").unwrap();
         std::fs::create_dir_all(dir.join("notebook_files/nb")).unwrap();
         std::fs::write(dir.join("notebook_files/nb/page.md"), "hello").unwrap();
         std::fs::write(dir.join("owner-clients.json"), "[]").unwrap();
@@ -600,7 +600,8 @@ mod tests {
 
     fn conversations(dir: &Path) -> Vec<String> {
         let db = haruspex_core::db::Database::open(&dir.join(DATABASE)).unwrap();
-        db.list_conversations()
+        db.user()
+            .list_conversations()
             .unwrap()
             .into_iter()
             .map(|c| c.title)
@@ -655,7 +656,7 @@ mod tests {
 
         let dst = tempfile::tempdir().unwrap();
         let db = haruspex_core::db::Database::open(&dst.path().join(DATABASE)).unwrap();
-        db.create_conversation("x", "Replaced").unwrap();
+        db.user().create_conversation("x", "Replaced").unwrap();
         drop(db);
         std::fs::create_dir_all(dst.path().join("models")).unwrap();
         std::fs::write(dst.path().join("models/mine.gguf"), "keep").unwrap();
@@ -726,7 +727,7 @@ mod tests {
         }
         let dst = tempfile::tempdir().unwrap();
         let db = haruspex_core::db::Database::open(&dst.path().join(DATABASE)).unwrap();
-        db.create_conversation("x", "Mine").unwrap();
+        db.user().create_conversation("x", "Mine").unwrap();
         drop(db);
         let err = restore(dst.path(), &file, Some("wrong")).err().unwrap();
         assert!(err.contains("Wrong passphrase"), "{err}");

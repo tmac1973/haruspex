@@ -499,7 +499,7 @@ pub async fn run_subtask_child(
     let mut cfg = AgentTurnConfig::new(session_id, turn_id, descriptor);
     cfg.profile = ToolModeProfile::Code;
     // The parent turn's user: its subtasks' events are theirs too.
-    cfg.user_id = user_id.map(str::to_string);
+    cfg.scope = Some(core.scopes.get(user_id)?);
     cfg.read_only = write.is_none();
     cfg.workdir = Some(workdir.clone());
     cfg.max_iterations = Some(rounds);

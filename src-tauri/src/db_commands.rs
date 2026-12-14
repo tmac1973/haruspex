@@ -7,10 +7,11 @@ use crate::db::*;
 /// work (worst case: deserializing a conversation's `steps` artifacts)
 /// stalls the webview. `Database` is a cloneable handle over the shared
 /// connection, so each command clones it and does the real work off-thread.
-pub(crate) async fn on_pool<T, F>(db: Database, f: F) -> Result<T, String>
+pub(crate) async fn on_pool<D, T, F>(db: D, f: F) -> Result<T, String>
 where
+    D: Send + 'static,
     T: Send + 'static,
-    F: FnOnce(Database) -> Result<T, String> + Send + 'static,
+    F: FnOnce(D) -> Result<T, String> + Send + 'static,
 {
     tauri::async_runtime::spawn_blocking(move || f(db))
         .await
@@ -19,7 +20,7 @@ where
 
 #[tauri::command]
 pub async fn db_list_conversations(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
 ) -> Result<Vec<ConversationSummary>, String> {
     let db = state.inner().clone();
     on_pool(db, move |db| db.list_conversations()).await
@@ -28,7 +29,7 @@ pub async fn db_list_conversations(
 /// The chats whose messages match `query`; see `Database::search_conversations`.
 #[tauri::command]
 pub async fn db_search_conversations(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     query: String,
 ) -> Result<Vec<String>, String> {
     let db = state.inner().clone();
@@ -37,7 +38,7 @@ pub async fn db_search_conversations(
 
 #[tauri::command]
 pub async fn db_get_conversation(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
 ) -> Result<ConversationWithMessages, String> {
     let db = state.inner().clone();
@@ -46,7 +47,7 @@ pub async fn db_get_conversation(
 
 #[tauri::command]
 pub async fn db_create_conversation(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     title: String,
 ) -> Result<(), String> {
@@ -56,7 +57,7 @@ pub async fn db_create_conversation(
 
 #[tauri::command]
 pub async fn db_save_message(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
     role: String,
     content: String,
@@ -84,7 +85,7 @@ pub async fn db_save_message(
 /// persisted at the start of streaming.
 #[tauri::command]
 pub async fn db_update_last_message_steps(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
     steps: Option<String>,
 ) -> Result<(), String> {
@@ -97,7 +98,7 @@ pub async fn db_update_last_message_steps(
 
 #[tauri::command]
 pub async fn db_rename_conversation(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     title: String,
 ) -> Result<(), String> {
@@ -107,7 +108,7 @@ pub async fn db_rename_conversation(
 
 #[tauri::command]
 pub async fn conversation_set_unread(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     unread: bool,
 ) -> Result<(), String> {
@@ -117,7 +118,7 @@ pub async fn conversation_set_unread(
 
 #[tauri::command]
 pub async fn conversation_set_working_dir(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     id: String,
     path: String,
 ) -> Result<(), String> {
@@ -127,7 +128,7 @@ pub async fn conversation_set_working_dir(
 
 #[tauri::command]
 pub async fn conversation_adopt_working_dir(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     path: String,
 ) -> Result<(), String> {
     let db = state.inner().clone();
@@ -136,7 +137,7 @@ pub async fn conversation_adopt_working_dir(
 
 #[tauri::command]
 pub async fn db_delete_conversation(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
     id: String,
@@ -159,7 +160,7 @@ fn forget_python_sessions(core: &std::sync::Arc<haruspex_core::HaruspexCore>, id
 
 #[tauri::command]
 pub async fn db_clear_all_conversations(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     core: tauri::State<'_, std::sync::Arc<haruspex_core::HaruspexCore>>,
     tasks: tauri::State<'_, crate::tasks::BackgroundTasks>,
 ) -> Result<(), String> {
@@ -177,7 +178,7 @@ pub async fn db_clear_all_conversations(
 
 #[tauri::command]
 pub async fn db_replace_messages(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
     messages: Vec<MessageInput>,
 ) -> Result<(), String> {
@@ -190,7 +191,7 @@ pub async fn db_replace_messages(
 
 #[tauri::command]
 pub async fn db_truncate_messages(
-    state: tauri::State<'_, Database>,
+    state: tauri::State<'_, UserDb>,
     conversation_id: String,
     keep: i64,
 ) -> Result<(), String> {
@@ -966,10 +967,12 @@ mod tests {
     fn on_pool_runs_the_work_against_the_shared_connection() {
         let db = test_db();
         tauri::async_runtime::block_on(async {
-            on_pool(db.clone(), |db| db.create_conversation("c1", "Hello"))
-                .await
-                .unwrap();
-            let list = on_pool(db.clone(), |db| db.list_conversations())
+            on_pool(db.clone(), |db| {
+                db.user().create_conversation("c1", "Hello")
+            })
+            .await
+            .unwrap();
+            let list = on_pool(db.clone(), |db| db.user().list_conversations())
                 .await
                 .unwrap();
             assert_eq!(list.len(), 1);
@@ -977,7 +980,7 @@ mod tests {
             assert_eq!(list[0].title, "Hello");
         });
         // The clone wrote through to the original handle.
-        assert_eq!(db.list_conversations().unwrap().len(), 1);
+        assert_eq!(db.user().list_conversations().unwrap().len(), 1);
     }
 
     #[test]

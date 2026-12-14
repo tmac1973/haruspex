@@ -6,6 +6,11 @@ rust-version = "1.95"
 license = "GPL-3.0-or-later"
 description = "Tauri-free core library for Haruspex (SQLite database, GGUF metadata, model fit, net auth, inference queue)"
 
+[features]
+# Test helpers for other crates' tests (`Database::user`). Never in a build
+# that ships: only dev-dependencies turn it on.
+test-util = []
+
 [dependencies]
 async-trait = "0.1.92"
 axum = { version = "0.8.4", default-features = false, features = ["http1", "json", "query", "tokio"] }

@@ -162,6 +162,7 @@ struct NotebookChatSendArgs {
 /// Dispatch Notebook Owner RPCs. Returns `None` if `cmd` is not a notebook command.
 pub async fn dispatch(
     state: &HttpApiState,
+    role: &crate::http_api::Role,
     cmd: &str,
     args: Value,
 ) -> Option<axum::response::Response> {
@@ -415,7 +416,9 @@ pub async fn dispatch(
                 Ok(v) => v,
                 Err(e) => return Some(bad_args(e)),
             };
-            match db.conversation_for_notebook(&a.notebook_id) {
+            match crate::http_api::rpc_util::user_db!(state, role, some)
+                .conversation_for_notebook(&a.notebook_id)
+            {
                 Ok(v) => ok_json(v),
                 Err(e) => err_500(state, &e),
             }
@@ -431,7 +434,7 @@ pub async fn dispatch(
                 Some(Arc::new(state.web_interaction.clone())),
                 None,
                 HostTurnOptions::default(),
-                true,
+                crate::chat::turn::TurnCaller::browser(role.user_id()),
             ) {
                 Ok(ack) => ok_json(ack),
                 Err(e) => err_500(state, &e),

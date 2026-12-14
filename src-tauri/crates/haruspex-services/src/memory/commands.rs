@@ -157,9 +157,12 @@ pub async fn memory_merge(
 /// after core's quiet delay. Async so the pass is spawned on the runtime.
 pub async fn memory_extract_now(
     service: &Arc<ChatTurnService>,
+    user_id: Option<&str>,
     conversation_id: String,
 ) -> Result<(), String> {
-    service.memory_scheduler().extract_now(&conversation_id);
+    service
+        .memory_scheduler()
+        .extract_now(user_id, &conversation_id);
     Ok(())
 }
 

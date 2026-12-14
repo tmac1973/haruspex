@@ -129,7 +129,7 @@ mod generated_tests {
 
     fn setup(name: &str) -> (Database, TestDir) {
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 
@@ -169,11 +169,11 @@ mod generated_tests {
     #[test]
     fn storing_the_same_picture_again_still_links_it() {
         let (db, dir) = setup("again");
-        db.create_conversation("chat-2", "Other").unwrap();
+        db.user().create_conversation("chat-2", "Other").unwrap();
         let hash =
             store_generated(&db, &dir, &png(), "image/png".into(), 4, 4, Some("chat-1")).unwrap();
         store_generated(&db, &dir, &png(), "image/png".into(), 4, 4, Some("chat-2")).unwrap();
-        db.delete_conversation("chat-1").unwrap();
+        db.user().delete_conversation("chat-1").unwrap();
         super::super::sweep_orphans(&db, &dir).unwrap();
         assert!(db.image_by_hash(&hash).unwrap().is_some(), "still chat-2's");
     }

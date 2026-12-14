@@ -21,6 +21,14 @@ pub enum HostRpcAccess {
     Admin,
 }
 
+/// Who is calling a host command.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HostRpcCaller {
+    /// The server user, for a command that works on their data. None on the
+    /// desktop and on a server with no users.
+    pub user_id: Option<String>,
+}
+
 pub type HostRpcFuture = Pin<Box<dyn Future<Output = Result<Value, String>> + Send>>;
 
 /// The host's own RPC commands.
@@ -28,8 +36,9 @@ pub trait HostRpc: Send + Sync {
     /// `None` when the host has no command `cmd`.
     fn access(&self, cmd: &str) -> Option<HostRpcAccess>;
 
-    /// Run `cmd`, which [`HostRpc::access`] named, with its JSON arguments.
-    fn call(&self, cmd: &str, args: Value) -> HostRpcFuture;
+    /// Run `cmd`, which [`HostRpc::access`] named, with its JSON arguments,
+    /// for `caller`.
+    fn call(&self, cmd: &str, args: Value, caller: HostRpcCaller) -> HostRpcFuture;
 }
 
 /// The default when the host answers no commands of its own.
@@ -40,7 +49,7 @@ impl HostRpc for NoHostRpc {
         None
     }
 
-    fn call(&self, cmd: &str, _: Value) -> HostRpcFuture {
+    fn call(&self, cmd: &str, _: Value, _: HostRpcCaller) -> HostRpcFuture {
         let msg = format!("Unknown RPC command: {cmd}");
         Box::pin(async move { Err(msg) })
     }

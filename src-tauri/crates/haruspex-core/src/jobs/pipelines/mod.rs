@@ -551,6 +551,8 @@ impl PipelineContext {
             read_only: false,
             workdir: self.workdir.clone(),
             db: Some(self.core.db.clone()),
+            // A job is the instance's own until jobs have owners (#1782).
+            user_db: Some(self.core.scopes.local().db),
             bus: self.core.events.clone(),
             redactor: self.core.redactor.clone(),
             screen: self.core.screen.clone(),

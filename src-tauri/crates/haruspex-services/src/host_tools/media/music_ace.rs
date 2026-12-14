@@ -974,7 +974,7 @@ mod tests {
 
         // Kept from the multipart answer: the song, not its latent.
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         let cache = crate::test_util::temp_dir("ace_song_cache");
         let stored = keep(
             &db,

@@ -226,6 +226,7 @@ mod tests {
             read_only: false,
             workdir: workdir.map(Path::to_path_buf),
             db: None,
+            user_db: None,
             bus: haruspex_core::events::EventBus::default(),
             redactor: haruspex_core::secrets::SecretRedactor::new(),
             screen: std::sync::Arc::new(NoopScreenCaptureService),

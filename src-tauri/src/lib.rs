@@ -356,6 +356,9 @@ pub fn run() {
                     async move { core.forget_python_sessions(Vec::new()).await },
                 );
             }
+            // The desktop's one user's tables, for the commands that read
+            // their chats (#1782).
+            app.manage(core_facade.scopes.local().db);
             app.manage(core_facade);
             app.manage(job_runner);
             app.manage(job_scheduler);

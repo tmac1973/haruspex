@@ -113,7 +113,7 @@ pub async fn memory_extract_now(
     service: tauri::State<'_, Arc<ChatTurnService>>,
     conversation_id: String,
 ) -> Result<(), String> {
-    haruspex_services::memory::commands::memory_extract_now(&service, conversation_id).await
+    haruspex_services::memory::commands::memory_extract_now(&service, None, conversation_id).await
 }
 
 /// Memory was switched off: drop every pending extraction pass, and stop the

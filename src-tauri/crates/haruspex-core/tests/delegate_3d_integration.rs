@@ -211,6 +211,7 @@ fn ctx(s: &Setup, window: Option<Arc<FakeWindow>>) -> ToolExecContext {
         read_only: false,
         workdir: Some(s.folder.clone()),
         db: Some(s.db.clone()),
+        user_db: None,
         bus: s.core.events.clone(),
         redactor: s.core.redactor.clone(),
         screen: s.core.screen.clone(),

@@ -537,7 +537,7 @@ mod tests {
 
     fn setup(name: &str) -> (Database, crate::test_util::TestDir) {
         let db = Database::open_in_memory();
-        db.create_conversation("chat-1", "Chat").unwrap();
+        db.user().create_conversation("chat-1", "Chat").unwrap();
         (db, temp_dir(name))
     }
 

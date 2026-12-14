@@ -1107,16 +1107,17 @@ mod tests {
     #[test]
     fn a_notebook_chat_is_kept_out_of_chat_and_purged_with_its_notebook() {
         let db = Database::open_in_memory();
-        db.create_conversation("plain", "Plain").unwrap();
+        db.user().create_conversation("plain", "Plain").unwrap();
         let nb = db.notebook_create("N", &[]).unwrap();
-        let id = db.conversation_for_notebook(&nb.id).unwrap();
+        let id = db.user().conversation_for_notebook(&nb.id).unwrap();
         assert_eq!(id, format!("notebook-{}", nb.id));
         assert_eq!(
-            db.conversation_for_notebook(&nb.id).unwrap(),
+            db.user().conversation_for_notebook(&nb.id).unwrap(),
             id,
             "made once"
         );
         let listed: Vec<String> = db
+            .user()
             .list_conversations()
             .unwrap()
             .into_iter()

@@ -179,6 +179,7 @@ objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std"
 devtools = ["tauri/devtools"]
 
 [dev-dependencies]
+haruspex-core = { path = "crates/haruspex-core", features = ["test-util"] }
 haruspex-services = { path = "crates/haruspex-services", features = ["test-util"] }
 # Unique, self-removing scratch directories for tests; see src/test_util.rs.
 tempfile = "3"

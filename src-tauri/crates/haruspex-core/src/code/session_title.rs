@@ -124,7 +124,13 @@ pub async fn name_session(
         descriptor,
     );
     cfg.thinking_enabled = false;
-    cfg.user_id = user_id.clone();
+    match core.scopes.get(user_id.as_deref()) {
+        Ok(scope) => cfg.scope = Some(scope),
+        Err(e) => {
+            log::warn!("naming a session: opening the user's data failed: {e}");
+            return;
+        }
+    }
     cfg.max_iterations = Some(1);
     cfg.max_response_tokens = TITLE_TOKENS;
     cfg.override_tools = Some(Vec::new());

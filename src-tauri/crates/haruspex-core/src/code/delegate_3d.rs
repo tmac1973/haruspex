@@ -1016,6 +1016,7 @@ async fn final_check(job: &Job, options: &Map<String, Value>) -> FinalCheck3d {
                 read_only: false,
                 workdir: Some(workdir.clone()),
                 db: Some(job.core.db.clone()),
+                user_db: None,
                 bus: job.core.events.clone(),
                 redactor: job.core.redactor.clone(),
                 screen: job.core.screen.clone(),

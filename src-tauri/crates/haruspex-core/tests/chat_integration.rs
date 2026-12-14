@@ -230,14 +230,14 @@ async fn chat_turn_streams_persists_and_invokes_delegates() {
 
     // Wait for assistant message to be committed.
     for _ in 0..100 {
-        let conv = db.get_conversation("conv-1").unwrap();
+        let conv = core.scopes.local().db.get_conversation("conv-1").unwrap();
         if conv.messages.iter().any(|m| m.role == "assistant") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
-    let conv = db.get_conversation("conv-1").unwrap();
+    let conv = core.scopes.local().db.get_conversation("conv-1").unwrap();
     assert_eq!(conv.messages.len(), 2);
     assert_eq!(conv.messages[1].content, "All done with your chart!");
 
@@ -318,9 +318,11 @@ async fn compaction_persists_to_sqlite() {
 
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open(&dir.path().join("compact.db")).unwrap());
-    db.create_conversation("conv-c", "Compact test").unwrap();
+    // The desktop user's chats, in the same file.
+    let user = haruspex_core::db::UserDb::open(&dir.path().join("compact.db")).unwrap();
+    user.create_conversation("conv-c", "Compact test").unwrap();
     for i in 0..10 {
-        db.save_message(
+        user.save_message(
             "conv-c",
             "user",
             &format!("u{i} {}", "a".repeat(200)),
@@ -329,7 +331,7 @@ async fn compaction_persists_to_sqlite() {
             None,
         )
         .unwrap();
-        db.save_message(
+        user.save_message(
             "conv-c",
             "assistant",
             &format!("a{i} {}", "b".repeat(200)),
@@ -348,9 +350,9 @@ async fn compaction_persists_to_sqlite() {
     let svc = ChatTurnService::new(core.clone());
     svc.set_test_descriptor(Some(desc.clone()));
 
-    let summary = svc.compact_conversation("conv-c").await.unwrap();
+    let summary = svc.compact_conversation("conv-c", None).await.unwrap();
     assert!(summary.contains("Summary of earlier turns."));
-    let conv = db.get_conversation("conv-c").unwrap();
+    let conv = user.get_conversation("conv-c").unwrap();
     assert_eq!(conv.messages[0].role, "system");
     assert!(conv.messages.len() < 20);
 }
@@ -581,7 +583,7 @@ async fn notebook_turn(
             None,
             None,
             Default::default(),
-            false,
+            haruspex_core::chat::turn::TurnCaller::window(),
         )
         .unwrap();
     for _ in 0..250 {
@@ -949,7 +951,13 @@ async fn a_users_turn_is_stamped_with_them_and_nobody_elses() {
     req.user_id = Some("ann".into());
     svc.send_turn(req, None, None).unwrap();
     for _ in 0..100 {
-        let conv = db.get_conversation("conv-ann").unwrap();
+        let conv = core
+            .scopes
+            .get(Some("ann"))
+            .unwrap()
+            .db
+            .get_conversation("conv-ann")
+            .unwrap();
         if conv.messages.iter().any(|m| m.role == "assistant") {
             break;
         }
