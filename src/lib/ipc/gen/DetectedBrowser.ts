@@ -9,7 +9,8 @@ export type DetectedBrowser = {
  */
 path: string, 
 /**
- * First line of `--version`, e.g. "Google Chrome 151.0.7922.137".
+ * Its version, e.g. "Google Chrome 151.0.7922.137": the first line of
+ * `--version`, or on Windows the executable's product name and version.
  */
 version: string, 
 /**
