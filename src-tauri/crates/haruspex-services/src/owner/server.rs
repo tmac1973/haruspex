@@ -71,6 +71,13 @@ pub use crate::server_util::BoxFuture;
 pub trait Dispatch: Send + Sync + 'static {
     fn op(&self, op: Value) -> BoxFuture<Result<Value, String>>;
     fn subscribe(&self) -> broadcast::Receiver<Value>;
+    /// Whether a desktop window stands behind these routes. A server has none,
+    /// and then `/api/v1/op/events` answers 404, which a page takes as "stop
+    /// following": an empty stream that ends at once would have it ask again
+    /// forever.
+    fn has_window(&self) -> bool {
+        true
+    }
 }
 
 /// The desktop's image cache, read only: the pictures in an answer are
@@ -897,6 +904,9 @@ async fn events(
     if let Some(r) = missing(&client, Scope::Read) {
         return r;
     }
+    if !state.dispatch.has_window() {
+        return refuse(StatusCode::NOT_FOUND, "This Haruspex runs with no window.");
+    }
     let mut response = Sse::new(event_stream(
         state.dispatch.subscribe(),
         state.stopping.clone(),
@@ -1191,6 +1201,7 @@ mod tests {
     /// channel the test publishes on.
     struct Stub {
         events: broadcast::Sender<Value>,
+        window: std::sync::atomic::AtomicBool,
         reply: Mutex<Result<Value, String>>,
         seen: Mutex<Vec<Value>>,
     }
@@ -1203,6 +1214,9 @@ mod tests {
         }
         fn subscribe(&self) -> broadcast::Receiver<Value> {
             self.events.subscribe()
+        }
+        fn has_window(&self) -> bool {
+            self.window.load(std::sync::atomic::Ordering::SeqCst)
         }
     }
 
@@ -1356,6 +1370,7 @@ mod tests {
         let (events, _) = broadcast::channel(4);
         let stub = Arc::new(Stub {
             events,
+            window: std::sync::atomic::AtomicBool::new(true),
             reply: Mutex::new(Ok(json!({ "started": true }))),
             seen: Mutex::new(Vec::new()),
         });
@@ -1932,6 +1947,30 @@ mod tests {
             .unwrap()
             .contains("; Secure"));
         assert_eq!(pair().await.unwrap().status(), 401);
+        h.running.stop();
+    }
+
+    #[tokio::test]
+    async fn with_no_window_the_events_route_says_so_once() {
+        // A page stops following on 404; an empty stream that closes at once
+        // had it list the window's prompts again every few seconds. (With no
+        // core API in this harness, the handler sits at `/api/v1/events`.)
+        let h = serve().await;
+        let token = h.token(&Scope::ALL);
+        let events = || {
+            h.http
+                .get(format!("{}/api/v1/events", h.base))
+                .bearer_auth(&token)
+                .send()
+        };
+        h.stub
+            .window
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(events().await.unwrap().status(), 404);
+        h.stub
+            .window
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(events().await.unwrap().status(), 200);
         h.running.stop();
     }
 

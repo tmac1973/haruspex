@@ -290,6 +290,10 @@ impl Dispatch for NoWindow {
     fn subscribe(&self) -> broadcast::Receiver<Value> {
         broadcast::channel(1).1
     }
+
+    fn has_window(&self) -> bool {
+        false
+    }
 }
 
 impl OwnerHost for ServerHost {
