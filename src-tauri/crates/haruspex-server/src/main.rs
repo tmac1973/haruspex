@@ -12,6 +12,7 @@
 //! a server makes it the administrator: there is no window to do that.
 
 mod admin;
+mod backup;
 mod host;
 mod options;
 mod tools;
@@ -42,6 +43,14 @@ fn main() {
         return;
     }
     haruspex_services::app_log::init();
+    if options.command != options::Command::Serve {
+        if let Err(e) = backup_or_restore(&options) {
+            log::error!("{e}");
+            eprintln!("haruspex-server: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -53,11 +62,60 @@ fn main() {
     }
 }
 
+/// `haruspex-server backup FILE` and `restore FILE`.
+fn backup_or_restore(options: &Options) -> Result<(), String> {
+    let data = options.folders()?.data;
+    match &options.command {
+        options::Command::Backup(file) => {
+            let pass = backup::passphrase(options.passphrase_file.as_deref(), true)?;
+            let r = backup::backup(&data, file, options.with_models, pass.as_deref())?;
+            println!(
+                "Backed up {} to {} ({:.1} MB).",
+                data.display(),
+                r.file.display(),
+                r.bytes as f64 / 1e6
+            );
+            match r.manifest.secrets {
+                Some(n) => println!("{n} saved secrets are in it, encrypted with your passphrase."),
+                None => println!("Saved secrets were left out: no passphrase."),
+            }
+            println!("Left out: {}", r.manifest.left_out.join(", "));
+        }
+        options::Command::Restore(file) => {
+            let pass = backup::passphrase(options.passphrase_file.as_deref(), false)?;
+            let r = backup::restore(&data, file, pass.as_deref())?;
+            println!(
+                "Restored the backup from {} (Haruspex {}) into {}.",
+                r.manifest.created_at,
+                r.manifest.app_version,
+                data.display()
+            );
+            match (r.manifest.secrets, r.secrets) {
+                (_, Some(n)) => println!("{n} saved secrets restored."),
+                (Some(n), None) => println!(
+                    "The backup has {n} saved secrets; without the passphrase they were left out. \
+                     Restore again with it, or enter them in Settings."
+                ),
+                (None, None) => {
+                    println!("The backup has no saved secrets: enter them in Settings.")
+                }
+            }
+            if let Some(prev) = r.previous {
+                println!("What it replaced is in {}.", prev.display());
+            }
+        }
+        options::Command::Serve => {}
+    }
+    Ok(())
+}
+
 async fn run(options: Options) -> Result<(), String> {
     let folders = options.folders()?;
     for dir in [&folders.data, &folders.cache] {
         std::fs::create_dir_all(dir).map_err(|e| format!("Can't create {}: {e}", dir.display()))?;
     }
+    // Held while the server runs, so a restore can't change the data under it.
+    let _lock = backup::lock(&folders.data)?;
     // The skills Haruspex ships go into `<data>/skills`, as the app puts them.
     haruspex_services::skills::seed_shipped_in(&folders.data);
     let (server, owner) = build(folders).await?;

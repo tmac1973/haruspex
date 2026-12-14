@@ -3143,11 +3143,18 @@ name = "haruspex-server"
 version = "0.2.28"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
+ "chrono",
+ "flate2",
  "haruspex-core",
  "haruspex-services",
+ "libc",
  "log",
+ "ring",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "tokio",
  "url",
