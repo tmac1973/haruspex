@@ -21,11 +21,12 @@
 		event.preventDefault();
 		submitting = true;
 		try {
-			if (passwordForm) {
-				if (await signInWithPassword(name, password)) password = '';
-			} else {
-				await authenticateRemoteToken(token);
-			}
+			const ok = passwordForm
+				? await signInWithPassword(name, password)
+				: await authenticateRemoteToken(token);
+			// Start afresh signed in: what the page opened before (its event
+			// stream, which a 401 closes for good) didn't have the cookie.
+			if (ok) location.reload();
 		} finally {
 			submitting = false;
 		}

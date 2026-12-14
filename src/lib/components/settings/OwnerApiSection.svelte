@@ -283,47 +283,57 @@
 			<p class="error" role="alert">{error}</p>
 		{/if}
 
-		<div class="block">
-			<WhoCanConnect
-				modes={MODES}
-				{mode}
-				hosts={trustedHosts}
-				{found}
-				onmode={setMode}
-				onhosts={setHosts}
+		{#if sessionUserId() !== null}
+			<!-- A server with users: no computer gets in without signing in. -->
+			<p
+				class="block hint"
+				title="This server has users, so trusted computers get nothing without signing in. Devices with a token still work, each as the user it belongs to."
 			>
-				{#if mode !== 'tokens'}
-					<label
-						class="row trusted-settings"
-						title="Lets these computers read and change settings from a script (settings.get, settings.patch). Secrets, accounts, MCP servers, Remote control and Guest chat stay off limits. Off, they can do everything else; settings need a device token with the Settings permission."
-					>
-						<input
-							type="checkbox"
-							bind:checked={trustedSettings}
-							onchange={apply}
-							disabled={busy}
-						/>
-						Let them change settings
-					</label>
-				{/if}
-				{#if mode !== 'tokens' && pageUrl}
-					<div class="row open">
-						<span
-							class="label inline"
-							title="Open this in a browser on a computer allowed above. No token or link needed.{status?.hostname
-								? ` ${status.hostname}'s name may work in place of the address.`
-								: ''} {CERT_HINT}"
+				Everyone signs in with a name and password.
+			</p>
+		{:else}
+			<div class="block">
+				<WhoCanConnect
+					modes={MODES}
+					{mode}
+					hosts={trustedHosts}
+					{found}
+					onmode={setMode}
+					onhosts={setHosts}
+				>
+					{#if mode !== 'tokens'}
+						<label
+							class="row trusted-settings"
+							title="Lets these computers read and change settings from a script (settings.get, settings.patch). Secrets, accounts, MCP servers, Remote control and Guest chat stay off limits. Off, they can do everything else; settings need a device token with the Settings permission."
 						>
-							Open on your other computer
-						</span>
-						<code class="value">{pageUrl}</code>
-						<button class="btn btn-small" onclick={() => copy(pageUrl!, 'page')}>
-							{copied === 'page' ? 'Copied' : 'Copy'}
-						</button>
-					</div>
-				{/if}
-			</WhoCanConnect>
-		</div>
+							<input
+								type="checkbox"
+								bind:checked={trustedSettings}
+								onchange={apply}
+								disabled={busy}
+							/>
+							Let them change settings
+						</label>
+					{/if}
+					{#if mode !== 'tokens' && pageUrl}
+						<div class="row open">
+							<span
+								class="label inline"
+								title="Open this in a browser on a computer allowed above. No token or link needed.{status?.hostname
+									? ` ${status.hostname}'s name may work in place of the address.`
+									: ''} {CERT_HINT}"
+							>
+								Open on your other computer
+							</span>
+							<code class="value">{pageUrl}</code>
+							<button class="btn btn-small" onclick={() => copy(pageUrl!, 'page')}>
+								{copied === 'page' ? 'Copied' : 'Copy'}
+							</button>
+						</div>
+					{/if}
+				</WhoCanConnect>
+			</div>
+		{/if}
 
 		<div class="block">
 			<span
